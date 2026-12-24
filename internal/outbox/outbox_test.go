@@ -133,7 +133,7 @@ func readStoredEvents(t *testing.T, s *store.Store, subject string) []storedEven
 
 func TestAppendTransitionStoresSequencedEventsInOneTransaction(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	first := sampleTransition()
 	second := sampleTransition()
 	second.Action = "registration_completed"
@@ -191,7 +191,7 @@ func assertStoredEvent(t *testing.T, index int, row storedEvent, first Transitio
 
 func TestAppendTransitionRollsBackWithTransaction(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := AppendTransition(ctx, tx, sampleTransition()); err != nil {
 			return err
@@ -208,7 +208,7 @@ func TestAppendTransitionRollsBackWithTransaction(t *testing.T) {
 
 func TestAppendTransitionRejectsInvalidAndStoreErrors(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	invalid := []Transition{
 		{Revision: 1, Action: "a", PreviousState: "p", NextState: "n", Time: outboxTime},
 		{Subject: "s", Revision: -1, Action: "a", PreviousState: "p", NextState: "n", Time: outboxTime},
@@ -245,7 +245,7 @@ func TestAppendTransitionRejectsInvalidAndStoreErrors(t *testing.T) {
 
 func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	req := "typeregstat-e3a-1"
 	base := OwnerNotice{
 		Request:            req,
@@ -329,7 +329,7 @@ func TestAppendOwnerNoticeIsStableAndIdempotent(t *testing.T) {
 
 func TestAppendSuspensionNoticeIsStableAndIdempotent(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	caseRef := "suspcase-e3b-1"
 	base := SuspensionNotice{
 		CaseReference: caseRef,

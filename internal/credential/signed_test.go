@@ -325,7 +325,7 @@ func e9aSignedIssueRequest(t *testing.T, signer *Signer, issuanceKey, taxpayer s
 
 func TestSignedIssueSignedPersistsAndDeduplicates(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedTaxpayer(t, st, "taxpayer-signed-1")
 	signer, _ := e9aSigner(t)
 	req := e9aSignedIssueRequest(t, signer, "registration:evt-1", "taxpayer-signed-1")
@@ -365,7 +365,7 @@ func TestSignedIssueSignedPersistsAndDeduplicates(t *testing.T) {
 
 func TestSignedIssueSignedValidationAndErrorPaths(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedTaxpayer(t, st, "taxpayer-signed-2")
 	signer, _ := e9aSigner(t)
 	valid := e9aSignedIssueRequest(t, signer, "registration:evt-2", "taxpayer-signed-2")
@@ -519,7 +519,7 @@ var _ store.DBTX = signedRowsDB{}
 
 func TestSignedListSignedQueryAndScanErrorPaths(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedTaxpayer(t, st, "taxpayer-signed-3")
 	signer, _ := e9aSigner(t)
 	for _, key := range []string{"registration:evt-b", "registration:evt-a"} {

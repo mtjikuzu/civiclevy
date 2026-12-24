@@ -139,7 +139,7 @@ func (d *testDatabase) tableCount(t *testing.T) int {
 	defer func() { _ = conn.Close(ctx) }()
 	var count int
 	if err := conn.QueryRow(ctx,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = 'public'`,
+		`SELECT count(*) FROM pg_tables WHERE schemaname = 'registry'`,
 	).Scan(&count); err != nil {
 		t.Fatalf("count tables in %s: %v", d.name, err)
 	}

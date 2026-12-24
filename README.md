@@ -62,6 +62,15 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it every business route answers `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
+### Database schema and roles
+
+Migration `00199_registry_schema_roles.sql` creates a dedicated `registry` schema and two fixed, cluster-wide login roles. Neither role name is configured by an environment variable:
+
+- `civiclevy_owner` owns the `registry` schema, tables, sequences, views, types and functions, and runs DDL.
+- `civiclevy_runtime` is the least-privileged service role. Each service pool connection switches to it and sets `search_path = registry`. It can read and write the registry tables the service needs, insert append-only records, execute registry functions and use registry sequences. It has no schema `CREATE` right, no ownership, no `UPDATE`, `DELETE` or `TRUNCATE` on append-only tables and no `UPDATE` or `DELETE` where the append-only triggers forbid them.
+
+Both roles have no rights on the `public` schema, and `PUBLIC` has no rights on `registry` or its objects. The first migration must run as a database owner or superuser, such as the `postgres` bootstrap URL above, so it can create the roles and move existing objects. After that, a deployment can connect `DATABASE_URL` as `civiclevy_owner` (with a password set for non-trust authentication) because `civiclevy_owner` is a member of `civiclevy_runtime` and the service pool switches to the runtime role. A superuser `DATABASE_URL` also works for local evaluation, with the same runtime session on privileged queries.
+
 ### Check a TIN or VAT number
 
 Open [the public lookup](http://localhost:8080/lookup) with JavaScript enabled. No login is required. The form shares the public API’s rate limit. Individual TINs return only validity and status. Business and VAT results can include dates and a signed consultation reference.

@@ -35,7 +35,7 @@ func newSnapshotFixture(t *testing.T) snapshotFixture {
 	}
 	url := migratedDatabaseURL(t, `INSERT INTO taxpayer(reference,party,tin,registered_on,status,created_at)
  VALUES ('taxpayer','party','private-tin',current_date,'active',now())`)
-	live, err := store.New(t.Context(), url)
+	live, err := store.New(t.Context(), url, store.WithoutRuntimeRole())
 	if err != nil {
 		t.Fatal(err)
 	}

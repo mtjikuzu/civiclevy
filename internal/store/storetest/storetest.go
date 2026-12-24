@@ -54,6 +54,30 @@ func New(t *testing.T) *store.Store {
 // callers can inspect failures.
 func Setup(t *testing.T) (*store.Store, error) {
 	t.Helper()
+	return setup(t)
+}
+
+// NewAdmin returns the same fresh migrated database as New, but leaves the
+// pool on the connection URL's session role so a test can deliberately run DDL
+// or bypass the runtime role's privileges. Ordinary tests use New so their
+// queries exercise the runtime role.
+func NewAdmin(t *testing.T) *store.Store {
+	t.Helper()
+	s, err := SetupAdmin(t)
+	if err != nil {
+		t.Fatalf("storetest: %v", err)
+	}
+	return s
+}
+
+// SetupAdmin is the error-returning form of NewAdmin.
+func SetupAdmin(t *testing.T) (*store.Store, error) {
+	t.Helper()
+	return setup(t, store.WithoutRuntimeRole())
+}
+
+func setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
+	t.Helper()
 	base := baseURL(t)
 	tmpl, err := migratedTemplate(t.Context(), base)
 	if err != nil {
@@ -63,7 +87,7 @@ func Setup(t *testing.T) (*store.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, err := store.New(context.Background(), u)
+	s, err := store.New(context.Background(), u, opts...)
 	if err != nil {
 		return nil, err
 	}

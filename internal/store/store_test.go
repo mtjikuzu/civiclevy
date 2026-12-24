@@ -58,6 +58,16 @@ func newTestStore(t *testing.T, url string) *store.Store {
 	return s
 }
 
+func newAdminTestStore(t *testing.T, url string) *store.Store {
+	t.Helper()
+	s, err := store.New(t.Context(), url, store.WithoutRuntimeRole())
+	if err != nil {
+		t.Fatalf("New admin: %v", err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
 func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
@@ -201,7 +211,7 @@ func TestUnreachableDatabase(t *testing.T) {
 
 func TestReadyWhenSchemaBehind(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := newAdminTestStore(t, integrationURL(t))
 	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
@@ -218,7 +228,7 @@ func TestReadyWhenSchemaBehind(t *testing.T) {
 
 func TestReadyWhenSchemaAhead(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := newAdminTestStore(t, integrationURL(t))
 	ctx := t.Context()
 
 	if err := s.Init(ctx); err != nil {
