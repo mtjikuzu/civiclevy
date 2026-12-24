@@ -340,8 +340,12 @@ type RegistrationView struct {
 	DetailsVersion        int
 	SourceRevision        int
 	SnapshotCutoff        time.Time
-	ViewState             string
-	Revision              int
+	// LearnedAt is when Filing first recorded facts for the registration,
+	// taken from the earliest registration_view_fact row. Back periods are
+	// measured against this day, not against the day a period is derived.
+	LearnedAt time.Time
+	ViewState string
+	Revision  int
 }
 
 type viewContent struct {
@@ -386,20 +390,26 @@ func (v RegistrationView) sameContent(other RegistrationView) bool {
 const registrationViewColumns = `registration_reference, taxpayer_reference, tin, tax_type,
 	branch_reference, fin, office, segment, owner_principal, parent_state, state,
 	effective_start, effective_end, frequency, fiscal_year_end, dormant, exempt,
-	details_version, source_revision, snapshot_cutoff, view_state, revision`
+	details_version, source_revision, snapshot_cutoff, view_state, revision,
+	(SELECT MIN(f.recorded_at) FROM registration_view_fact f
+	 WHERE f.registration_reference = registration_view.registration_reference)`
 
 func scanRegistrationView(row pgx.Row) (RegistrationView, error) {
 	var v RegistrationView
-	var cutoff *time.Time
+	var cutoff, learnedAt *time.Time
 	err := row.Scan(&v.RegistrationReference, &v.TaxpayerReference, &v.TIN, &v.TaxType,
 		&v.BranchReference, &v.FIN, &v.Office, &v.Segment, &v.OwnerPrincipal, &v.ParentState,
 		&v.State, &v.EffectiveStart, &v.EffectiveEnd, &v.Frequency, &v.FiscalYearEnd,
-		&v.Dormant, &v.Exempt, &v.DetailsVersion, &v.SourceRevision, &cutoff, &v.ViewState, &v.Revision)
+		&v.Dormant, &v.Exempt, &v.DetailsVersion, &v.SourceRevision, &cutoff, &v.ViewState,
+		&v.Revision, &learnedAt)
 	if err != nil {
 		return RegistrationView{}, err
 	}
 	if cutoff != nil {
 		v.SnapshotCutoff = cutoff.UTC()
+	}
+	if learnedAt != nil {
+		v.LearnedAt = learnedAt.UTC()
 	}
 	return v, nil
 }
