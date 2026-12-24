@@ -960,16 +960,16 @@ paths:
       operationId: post_api_v1_obligations_obligation_extension_requests
       tags: [Filing]
       summary: Request a filing extension
-      description: The obligation owner proposes an extension for an obligation that is not filed. Pack rules set the number of extensions, the length and how late a request may arrive. The request never moves the obligation or pauses the clock; it can be read and withdrawn through the shared filing-request paths.
+      description: The obligation owner proposes an extension for an obligation that is not filed, or an officer proposes an extension override with a reason when the obligation has reached the pack limit. Pack rules set the number of extensions, the length and how late a request may arrive. The request never moves the obligation or pauses the clock; an approved override uses the same extension fact marked as an override and moves the due date only after its senior approval chain completes.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [applicant]
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
         ownership: owner
-        office: none
+        office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+        description: The taxpayer applicant owner proposes an extension; an officer in the obligation's office and segment proposes an extension override beyond the pack limit. Another applicant receives 404; a caller without an allowed role receives 403 role_missing; an out-of-scope officer receives 403 office_scope.
       requestBody:
         required: true
         content:
@@ -13464,6 +13464,8 @@ components:
         extended: { type: boolean }
         extended_due_date: { type: string, format: date }
         extensions_used: { type: integer, minimum: 0 }
+        extension_override: { type: boolean, description: True when the latest extension was a senior override. }
+        extension_reason_category: { type: string, enum: [extension, statutory_override], description: Taxpayer-facing reason category of the latest extension. }
         state: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
         days_remaining: { type: integer, minimum: 0 }
         days_overdue: { type: integer, minimum: 1 }
@@ -13512,7 +13514,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [extension] }
+        kind: { type: string, enum: [extension, extension_override] }
         subject_kind: { type: string, enum: [obligation] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -13523,6 +13525,7 @@ components:
         requested_days: { type: integer, minimum: 1 }
         current_due_date: { type: string, format: date }
         proposed_due_date: { type: string, format: date }
+        reason_category: { type: string, enum: [extension, statutory_override], description: Public reason category; the free-text reason remains the internal note. }
         revision: { type: integer, minimum: 1 }
         history:
           type: array

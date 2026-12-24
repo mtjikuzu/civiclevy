@@ -1407,12 +1407,16 @@ parameter.
 ## Filing requests
 
 `POST /api/v1/obligations/{obligation}/extension-requests` lets the taxpayer
-owner propose an extension for an obligation that is not filed. The body
-requires a non-blank `reason` and may carry `requested_days`; omitted uses the
-pack extension length. The pack sets how many extensions an obligation may use,
-the length, the minimum notice before its due date and whether a request may
+owner propose an extension for an obligation that is not filed, or lets an
+officer in the obligation's office and segment propose an `extension_override`
+with a reason when the taxpayer is refused at the pack limit. The body requires
+a non-blank `reason` and may carry `requested_days`; omitted uses the pack
+extension length. The pack sets how many extensions an obligation may use, the
+length, the minimum notice before its due date and whether a request may
 arrive after it. The obligation's due date and state never change when a
-request is proposed.
+request is proposed. An override pins its senior approval chain and, once
+approved, writes the same extension fact marked as an override and moves the
+due date; the obligation list shows its reason category, not the internal note.
 
 `GET /api/v1/filing-requests/{request}` reads any kind of filing request with
 its state, reason, extension due dates when applicable, revision and history.

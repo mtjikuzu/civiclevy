@@ -30,6 +30,18 @@ var requestAccess = httproute.Access{
 	Description:       "The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.",
 }
 
+var extensionRequestAccess = httproute.Access{
+	Roles: []string{
+		string(auth.RoleApplicant), string(auth.RoleMaker), string(auth.RoleChecker),
+		string(auth.RoleAuditor), string(auth.RoleSupervisor),
+		string(auth.RoleCommissioner), string(auth.RoleService),
+	},
+	Ownership:         filingRequestAccessOwnerMode,
+	Office:            accessStaffScopeValue,
+	RequiresPrincipal: true,
+	Description:       "The taxpayer applicant owner proposes an extension; an officer in the obligation's office and segment proposes an extension override beyond the pack limit. Another applicant receives 404; a caller without an allowed role receives 403 role_missing; an out-of-scope officer receives 403 office_scope.",
+}
+
 var requestDecisionAccess = httproute.Access{
 	Roles: []string{
 		string(auth.RoleMaker), string(auth.RoleChecker), string(auth.RoleAuditor),
@@ -64,7 +76,7 @@ type requestHandler struct {
 func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
 	h := requestHandler{svc: NewRequestService(st, pack, c)}
 	mux := httproute.NewMux()
-	mux.Handle(ExtensionRequestsPath, h.handleCreateExtension, httproute.POST(requestAccess))
+	mux.Handle(ExtensionRequestsPath, h.handleCreateExtension, httproute.POST(extensionRequestAccess))
 	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestAccess))
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
