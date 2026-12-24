@@ -230,7 +230,7 @@ func (j *j51Journey) refusesStaleApproval() {
 	j.t.Helper()
 	resp := journeyCall(j.t, j.a, "stale approve succession", http.MethodPost,
 		j.approvalPath(), testTokenCheckerA, journeyBody(j.t, "stale approve succession", map[string]any{"revision": 1}))
-	journeyProblem(j.t, "stale approve succession", resp, http.StatusConflict)
+	journeyConflict(j.t, "stale approve succession", resp, "/revision", "stale_revision")
 }
 
 func (j *j51Journey) refusesSecondSuccession() {
@@ -238,7 +238,7 @@ func (j *j51Journey) refusesSecondSuccession() {
 	body := journeyBody(j.t, "second succession", j.successionBody(j.t, j51SupportReference))
 	resp := journeyCall(j.t, j.a, "second succession", http.MethodPost,
 		j.successionsPath(), testTokenMakerA, body)
-	journeyProblem(j.t, "second succession", resp, http.StatusConflict)
+	journeyConflict(j.t, "second succession", resp, "/succession", "succession_already_applied")
 }
 
 func (j *j51Journey) snapshot() j51State {
