@@ -78,7 +78,7 @@ channels:
         x-actions: [frequency_approve]
         payload: {$ref: '#/components/schemas/Event'}
       profile:
-        x-actions: [profile_amended, details_proposed, details_approved, profile_interval_recorded, amendment_tier_cleared, income_subtype_refined, ownership_declaration_approved, ownership_declaration_submitted, refund_certificate_proposed, refund_certificate_approved, accreditation_exemption_suspended, customs_code_linked, succession_approved, succession_recorded, succession_debt, pass_issued]
+        x-actions: [profile_amended, details_proposed, details_approved, profile_interval_recorded, amendment_tier_cleared, income_subtype_refined, ownership_declaration_approved, ownership_declaration_submitted, refund_certificate_proposed, refund_certificate_approved, accreditation_exemption_suspended, accreditation_extension_approved, accreditation_renewal_approved, accreditation_status_approved, customs_code_linked, succession_approved, succession_recorded, succession_debt, pass_issued]
         payload: {$ref: '#/components/schemas/Event'}
       routing:
         x-actions: [office_assigned, segmentation_recorded, annual_segmentation, transfer_accepted, transfer_case_opened, transfer_handed_over, transfer_rejected, transfer_segment_changed, transfer_withdrawn]
