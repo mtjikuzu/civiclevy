@@ -37,6 +37,7 @@ const (
 	requestCauseProposed   = "proposed"
 	requestCauseWithdrawn  = "withdrawn"
 	requestPointerReason   = "/reason"
+	requestPointerRoles    = "/roles"
 	requestPointerSubject  = "/obligation"
 	reasonExtensionTooLate = "extension_too_late"
 	reasonTooLong          = "too_long"

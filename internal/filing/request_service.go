@@ -80,7 +80,7 @@ func extensionRequestKind(actor auth.Principal) (string, error) {
 
 func requireOverrideProposer(actor auth.Principal) error {
 	if actor.ID == "" || !actor.HasAnyRole(decisionStaffRoles...) {
-		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+		return domain.NewForbidden(domain.ReasonRoleMissing, requestPointerRoles,
 			"caller lacks a role that may propose an extension override")
 	}
 	return nil
@@ -290,7 +290,7 @@ func (s *RequestService) proposeWaiver(ctx context.Context, tx pgx.Tx,
 
 func requireRequestMaker(actor auth.Principal) error {
 	if actor.ID == "" || !actor.HasRole(auth.RoleMaker) {
-		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+		return domain.NewForbidden(domain.ReasonRoleMissing, requestPointerRoles,
 			"caller lacks a role that may propose filing requests")
 	}
 	return nil
@@ -550,7 +550,7 @@ func (s *RequestService) validateExtension() error {
 
 func requireRequestApplicant(actor auth.Principal) error {
 	if actor.ID == "" || !actor.HasRole(auth.RoleApplicant) {
-		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+		return domain.NewForbidden(domain.ReasonRoleMissing, requestPointerRoles,
 			"caller lacks a role that may manage filing requests")
 	}
 	return nil
