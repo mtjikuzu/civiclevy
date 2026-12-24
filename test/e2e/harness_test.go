@@ -228,6 +228,9 @@ type app struct {
 	services      *wiring.Services
 	delivery      deliveryMode
 	filingStore   *store.Store
+	pack          *countrypack.Pack
+	packAdjust    func(*countrypack.Pack)
+	environment   map[string]string
 	server        *http.Server
 	listener      net.Listener
 	client        *http.Client
@@ -292,7 +295,13 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 
 func startAppWithDelivery(t *testing.T, dbURL string, adjust func(*countrypack.Pack), mode deliveryMode, environment map[string]string) *app {
 	t.Helper()
-	c := newMutableClock(testInstant)
+	return startAppWithClock(t, dbURL, adjust, mode, environment, newMutableClock(testInstant))
+}
+
+// startAppWithClock is startAppWithDelivery with an existing mutable clock, so
+// a restart can continue at the instant the stopped app had reached.
+func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack), mode deliveryMode, environment map[string]string, c *mutableClock) *app {
+	t.Helper()
 	pack, err := countrypack.Default(c)
 	if err != nil {
 		t.Fatalf("load country pack: %v", err)
@@ -357,6 +366,9 @@ func startAppWithDelivery(t *testing.T, dbURL string, adjust func(*countrypack.P
 		services:    services,
 		delivery:    mode,
 		filingStore: filingStore,
+		pack:        pack,
+		packAdjust:  adjust,
+		environment: environment,
 		server:      srv,
 		listener:    listener,
 		client:      &http.Client{Timeout: 5 * time.Second},
