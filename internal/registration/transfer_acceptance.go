@@ -113,7 +113,7 @@ func (s *Service) applyTransferAcceptanceTx(ctx context.Context, tx pgx.Tx, acto
 	if err := s.queueAcceptanceCertificate(ctx, tx, partyInfo.Application, c, now); err != nil {
 		return err
 	}
-	return s.writeAcceptanceHistory(ctx, tx, actor, requestID, c, priorSegment)
+	return s.writeAcceptanceHistory(ctx, tx, actor, requestID, c, priorSegment, now)
 }
 
 func (s *Service) applyRelocation(ctx context.Context, tx pgx.Tx, info partyRecord, c TransferCase, in profileIntervalRecordInput) error {
@@ -177,15 +177,39 @@ func transferAddressChanged(c TransferCase) bool {
 }
 
 func (s *Service) writeAcceptanceHistory(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	requestID string, c TransferCase, priorSegment string) error {
-	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: c.Reference, previousRevision: c.Revision, revision: c.Revision + 1, action: ActionTransferAccepted, actor: actor.ID, office: c.ToOffice, previous: TransferStateTransferred, next: TransferStateAccepted, changed: []string{fieldState, fieldAcceptedBy, "office", "service_group", fieldReservation}, reason: "transfer_accepted", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID, metadata: map[string]any{
+	requestID string, c TransferCase, priorSegment string, now time.Time) error {
+	effectiveDate := localDay(s.pack, now)
+	segment := c.ToSegment
+	if segment == "" {
+		segment = priorSegment
+	}
+	assignment := historyInput{
+		taxpayerReference: c.Taxpayer, effectiveDate: effectiveDate,
+		segment: segment, previousSegment: priorSegment,
+	}
+	accepted := assignment
+	accepted.target, accepted.previousRevision, accepted.revision = c.Reference, c.Revision, c.Revision+1
+	accepted.action, accepted.actor, accepted.office = ActionTransferAccepted, actor.ID, c.ToOffice
+	accepted.previous, accepted.next = TransferStateTransferred, TransferStateAccepted
+	accepted.changed = []string{fieldState, fieldAcceptedBy, "office", "service_group", fieldReservation}
+	accepted.reason, accepted.purpose, accepted.channel = "transfer_accepted", purposeTransfer, channelForActor(actor)
+	accepted.requestID = requestID
+	accepted.metadata = map[string]any{
 		"approved_by": c.ApprovedBy, "approved_office": c.FromOffice,
 		fieldAcceptedBy: string(actor.ID), metadataFromOffice: c.FromOffice,
 		fieldToOffice: c.ToOffice, "from_segment": priorSegment, "to_segment": c.ToSegment,
-	}}); err != nil {
+	}
+	if err := s.writeHistoryMetadata(ctx, tx, accepted); err != nil {
 		return err
 	}
-	return s.writeHistoryMetadata(ctx, tx, historyInput{target: c.Party, revision: c.Revision, action: ActionOfficeAssigned, actor: actor.ID, office: c.ToOffice, previous: c.FromOffice, next: c.ToOffice, changed: []string{"office", "service_group"}, reason: "transfer_accepted", purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID, metadata: map[string]any{"transfer": c.Reference, metadataFromOffice: c.FromOffice, fieldToOffice: c.ToOffice}})
+	assigned := assignment
+	assigned.target, assigned.revision, assigned.action = c.Party, c.Revision, ActionOfficeAssigned
+	assigned.actor, assigned.office, assigned.previous, assigned.next = actor.ID, c.ToOffice, c.FromOffice, c.ToOffice
+	assigned.changed = []string{"office", "service_group"}
+	assigned.reason, assigned.purpose, assigned.channel = "transfer_accepted", purposeTransfer, channelForActor(actor)
+	assigned.requestID = requestID
+	assigned.metadata = map[string]any{"transfer": c.Reference, metadataFromOffice: c.FromOffice, fieldToOffice: c.ToOffice}
+	return s.writeHistoryMetadata(ctx, tx, assigned)
 }
 
 func updateTransferCaseAccepted(ctx context.Context, db store.DBTX, reference, acceptor string,

@@ -126,10 +126,10 @@ func TestF1gLoaderRejectsInvalidComputations(t *testing.T) {
 			},
 		},
 		{
-			name:   "unknown kind including bracket",
+			name:   "unknown kind",
 			reason: "unknown computation kind",
 			mutate: func(def map[string]any) {
-				set(f1gComputations(def)[0].(map[string]any), "kind", "bracket")
+				set(f1gComputations(def)[0].(map[string]any), "kind", "tiered")
 			},
 		},
 		{

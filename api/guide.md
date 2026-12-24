@@ -571,6 +571,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `field_packet_conflict`
 - `bank_account_in_use`
 - `duplicate_hold`
+- `registration_not_eligible`
 - `rule_missing`
 
 ## Operations
@@ -1323,7 +1324,8 @@ Idempotency-Key: walkthrough-approve
 `GET /api/v1/return-definitions` lists every return form version loaded from
 the active country pack. Each definition carries its version, edition,
 effective dates, typed fields with required flags, the tax due field, the nil
-template, allowed channels and dated rate tables. A form version covers an
+template, allowed channels, dated rate tables and dated progressive bracket
+tables. A form version covers an
 inclusive `effective_from` and an exclusive `effective_until`; versions of one
 form meet without gaps or overlaps.
 

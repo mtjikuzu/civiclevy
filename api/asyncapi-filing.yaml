@@ -18,6 +18,8 @@ x-catalogue:
     - '#/channels/accounting/messages/liability_handoff_refused'
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
+  obligation_created:
+    - '#/channels/obligations/messages/created'
 channels:
   accounting:
     address: accounting.liability_handoffs
@@ -41,6 +43,13 @@ channels:
       liability_handoff_requested:
         x-actions: [liability_handoff_requested]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
+  obligations:
+    address: filing.obligations
+    description: Filing's obligation lifecycle events, ordered by registration reference.
+    messages:
+      created:
+        x-actions: [obligation_created]
+        payload: {$ref: '#/components/schemas/ObligationCreated'}
 components:
   schemas:
     Event:
@@ -115,6 +124,20 @@ components:
         first_filed_on: {type: string, format: date}
         lateness: {$ref: '#/components/schemas/LiabilityHandoffLateness'}
         refund_verify_hold: {type: boolean, description: 'True when Filing flags the credit for refund verification.'}
+    ObligationCreated:
+      type: object
+      required: [obligation, registration_reference, return_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date]
+      properties:
+        schema_id: {type: string, const: ObligationCreated}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        opens_on: {type: string, format: date}
+        statutory_due_date: {type: string, format: date}
+        effective_due_date: {type: string, format: date}
     Payload:
       type: object
       required: [schema_id, schema_version]

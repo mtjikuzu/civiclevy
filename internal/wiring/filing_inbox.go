@@ -53,6 +53,8 @@ var filingDestinationGrant = auth.Principal{Fields: []string{
 	"/effective_date",
 	"/schema_id",
 	"/schema_version",
+	"/segment",
+	"/previous_segment",
 	"/task_id",
 	"/ordering_key",
 	"/task_payload",
@@ -125,11 +127,11 @@ func (r filingSnapshotReader) RegistrationSnapshot(ctx context.Context, ref stri
 	return out, nil
 }
 
-func newFilingInbox(filingStore *store.Store, c clock.Clock, reader filing.SnapshotReader) *filing.ViewReceiver {
+func newFilingInbox(filingStore *store.Store, c clock.Clock, pack *countrypack.Pack, reader filing.SnapshotReader) *filing.ViewReceiver {
 	if filingStore == nil {
 		return nil
 	}
-	projector := filing.NewViewProjector(reader, c)
+	projector := filing.NewViewProjector(reader, c, pack)
 	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(projector.Apply))
 	return filing.NewViewReceiver(inbox)
 }
@@ -159,5 +161,10 @@ func filingInboxSubscriptions() []delivery.Subscription {
 		{EventType: filing.EventTypeTypeRegistrationActivated},
 		{EventType: filing.EventTypeAccountBound},
 		{EventType: filing.EventTypeDetailsApproved},
+		{EventType: filing.EventTypeOfficeAssigned},
+		{EventType: filing.EventTypeTransferAccepted},
+		{EventType: filing.EventTypeSegmentationRecorded},
+		{EventType: filing.EventTypeAnnualSegmentation},
+		{EventType: filing.EventTypeTransferSegmentChanged},
 	}
 }

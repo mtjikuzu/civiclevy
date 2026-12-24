@@ -36,18 +36,37 @@ type ReturnRateTable struct {
 	Rows []ReturnRateRow `json:"rows"`
 }
 
+// ReturnBracketBand is one progressive slice of a served dated bracket row.
+type ReturnBracketBand struct {
+	UpTo string `json:"up_to,omitempty"`
+	Rate string `json:"rate"`
+}
+
+// ReturnBracketRow is one served dated progressive band schedule.
+type ReturnBracketRow struct {
+	From  string              `json:"from"`
+	Until string              `json:"until,omitempty"`
+	Bands []ReturnBracketBand `json:"bands"`
+}
+
+// ReturnBracketTable is one named table of dated progressive band schedules.
+type ReturnBracketTable struct {
+	Rows []ReturnBracketRow `json:"rows"`
+}
+
 // ReturnDefinition is the served shape of one version of one return form.
 type ReturnDefinition struct {
-	ReturnType     string                     `json:"return_type"`
-	Version        int                        `json:"version"`
-	Edition        string                     `json:"edition"`
-	EffectiveFrom  string                     `json:"effective_from"`
-	EffectiveUntil string                     `json:"effective_until,omitempty"`
-	Fields         []ReturnDefinitionField    `json:"fields"`
-	TaxDueField    string                     `json:"tax_due_field"`
-	NilTemplate    map[string]json.RawMessage `json:"nil_template"`
-	Channels       []string                   `json:"channels"`
-	RateTables     map[string]ReturnRateTable `json:"rate_tables,omitempty"`
+	ReturnType     string                        `json:"return_type"`
+	Version        int                           `json:"version"`
+	Edition        string                        `json:"edition"`
+	EffectiveFrom  string                        `json:"effective_from"`
+	EffectiveUntil string                        `json:"effective_until,omitempty"`
+	Fields         []ReturnDefinitionField       `json:"fields"`
+	TaxDueField    string                        `json:"tax_due_field"`
+	NilTemplate    map[string]json.RawMessage    `json:"nil_template"`
+	Channels       []string                      `json:"channels"`
+	RateTables     map[string]ReturnRateTable    `json:"rate_tables,omitempty"`
+	BracketTables  map[string]ReturnBracketTable `json:"bracket_tables,omitempty"`
 }
 
 type handler struct {
@@ -158,7 +177,27 @@ func definitionView(def countrypack.ReturnDefinition) ReturnDefinition {
 		NilTemplate:    nilTemplate,
 		Channels:       append([]string(nil), def.Channels...),
 		RateTables:     rates,
+		BracketTables:  bracketTableView(def.BracketTables),
 	}
+}
+
+func bracketTableView(tables map[string]countrypack.BracketTable) map[string]ReturnBracketTable {
+	if len(tables) == 0 {
+		return nil
+	}
+	out := make(map[string]ReturnBracketTable, len(tables))
+	for name, table := range tables {
+		rows := make([]ReturnBracketRow, 0, len(table.Rows))
+		for _, row := range table.Rows {
+			bands := make([]ReturnBracketBand, 0, len(row.Bands))
+			for _, band := range row.Bands {
+				bands = append(bands, ReturnBracketBand{UpTo: band.UpTo, Rate: band.Rate})
+			}
+			rows = append(rows, ReturnBracketRow{From: row.From, Until: row.Until, Bands: bands})
+		}
+		out[name] = ReturnBracketTable{Rows: rows}
+	}
+	return out
 }
 
 func requireGet(w http.ResponseWriter, r *http.Request) bool {

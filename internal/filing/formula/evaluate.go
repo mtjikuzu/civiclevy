@@ -210,6 +210,8 @@ func evalComputation(comp Computation, target Field, state map[string]any, def D
 		return evalMultiplyRate(comp, target, state, def, day, policy)
 	case KindClamp:
 		return evalClamp(comp, target, state, policy)
+	case KindBracket:
+		return evalBracket(comp, target, state, def, day, policy)
 	default:
 		return nil, fmt.Errorf("%w: unknown computation kind", ErrInvalidDefinition)
 	}
@@ -382,6 +384,170 @@ func multiplyPercent(amount domain.Money, rate domain.Decimal, policy Policy) (d
 		return domain.Money{}, fmt.Errorf("money out of range")
 	}
 	return domain.NewMoney(policy.Currency, policy.Scale, whole.Int64())
+}
+
+func evalBracket(comp Computation, target Field, state map[string]any, def Definition, day string, policy Policy) (any, error) {
+	if target.Type != FieldTypeMoney {
+		return nil, fmt.Errorf("%w: bracket requires money target", ErrInvalidDefinition)
+	}
+	if len(comp.Inputs) != 1 {
+		return nil, fmt.Errorf("%w: bracket needs one input", ErrInvalidDefinition)
+	}
+	amount, err := moneyInput(state, comp.Inputs[0])
+	if err != nil {
+		return nil, err
+	}
+	table, ok := def.BracketTables[comp.BracketTable]
+	if !ok || comp.BracketTable == "" {
+		return nil, fmt.Errorf("%w: unknown bracket table", ErrInvalidDefinition)
+	}
+	bands, ok, err := lookupBracket(table, day)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, &RuleMissingError{Target: comp.Target, Table: comp.BracketTable, Day: day}
+	}
+	parsed, err := parseBracketBands(bands, policy)
+	if err != nil {
+		return nil, err
+	}
+	tax, err := bracketTax(amount, parsed, policy)
+	if err != nil {
+		return nil, fmt.Errorf("formula: bracket %s: %w", comp.Target, err)
+	}
+	return tax, nil
+}
+
+type parsedBand struct {
+	upper    domain.Money
+	hasUpper bool
+	rate     domain.Decimal
+}
+
+func parseBracketBands(bands []BracketBand, policy Policy) ([]parsedBand, error) {
+	if len(bands) == 0 {
+		return nil, fmt.Errorf("%w: bracket table has no bands", ErrInvalidDefinition)
+	}
+	lower, err := domain.NewMoney(policy.Currency, policy.Scale, 0)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	parsed := make([]parsedBand, 0, len(bands))
+	for i, band := range bands {
+		next, nextLower, err := parseBracketBand(band, i == len(bands)-1, lower, policy)
+		if err != nil {
+			return nil, err
+		}
+		parsed = append(parsed, next)
+		lower = nextLower
+	}
+	return parsed, nil
+}
+
+func parseBracketBand(band BracketBand, last bool, lower domain.Money, policy Policy) (parsedBand, domain.Money, error) {
+	rate, err := domain.ParseDecimal(band.Rate, maxRateFractionDigits)
+	if err != nil {
+		return parsedBand{}, lower, fmt.Errorf("%w: invalid bracket rate", ErrInvalidDefinition)
+	}
+	if band.UpTo == "" {
+		if !last {
+			return parsedBand{}, lower, fmt.Errorf("%w: open bracket band must be last", ErrInvalidDefinition)
+		}
+		return parsedBand{rate: rate}, lower, nil
+	}
+	if last {
+		return parsedBand{}, lower, fmt.Errorf("%w: last bracket band must be open-ended", ErrInvalidDefinition)
+	}
+	bound, err := moneyBound(band.UpTo, policy)
+	if err != nil {
+		return parsedBand{}, lower, fmt.Errorf("%w: invalid bracket bound", ErrInvalidDefinition)
+	}
+	order, err := bound.Compare(lower)
+	if err != nil || order <= 0 {
+		return parsedBand{}, lower, fmt.Errorf("%w: bracket bounds must increase", ErrInvalidDefinition)
+	}
+	return parsedBand{upper: bound, hasUpper: true, rate: rate}, bound, nil
+}
+
+func bracketTax(amount domain.Money, bands []parsedBand, policy Policy) (domain.Money, error) {
+	zero, err := domain.NewMoney(policy.Currency, policy.Scale, 0)
+	if err != nil {
+		return domain.Money{}, fmt.Errorf("%w: %w", ErrInvalidDefinition, err)
+	}
+	order, err := amount.Compare(zero)
+	if err != nil {
+		return domain.Money{}, fmt.Errorf("%w: bracket input unit", ErrInvalidValue)
+	}
+	if order <= 0 {
+		return zero, nil
+	}
+	lower := zero
+	total := zero
+	for _, band := range bands {
+		slice, reached, err := bracketSlice(amount, lower, band)
+		if err != nil {
+			return domain.Money{}, err
+		}
+		total, err = addBracketSlice(total, slice, band.rate, policy)
+		if err != nil {
+			return domain.Money{}, err
+		}
+		if !band.hasUpper || reached {
+			return total, nil
+		}
+		lower = band.upper
+	}
+	return total, nil
+}
+
+func bracketSlice(amount, lower domain.Money, band parsedBand) (domain.Money, bool, error) {
+	upper, reached := amount, true
+	if band.hasUpper {
+		order, err := amount.Compare(band.upper)
+		if err != nil {
+			return domain.Money{}, false, fmt.Errorf("%w: bracket band unit", ErrInvalidValue)
+		}
+		if order > 0 {
+			upper = band.upper
+			reached = false
+		}
+	}
+	slice, err := upper.Sub(lower)
+	if err != nil {
+		return domain.Money{}, false, fmt.Errorf("%w: bracket slice", ErrInvalidValue)
+	}
+	return slice, reached, nil
+}
+
+func addBracketSlice(total, slice domain.Money, rate domain.Decimal, policy Policy) (domain.Money, error) {
+	if slice.MinorUnits() <= 0 {
+		return total, nil
+	}
+	sliceTax, err := multiplyPercent(slice, rate, policy)
+	if err != nil {
+		return domain.Money{}, err
+	}
+	tax, err := total.Add(sliceTax)
+	if err != nil {
+		return domain.Money{}, fmt.Errorf("%w: bracket total", ErrInvalidValue)
+	}
+	return tax, nil
+}
+
+func lookupBracket(table BracketTable, day string) ([]BracketBand, bool, error) {
+	if !validDay(day) {
+		return nil, false, fmt.Errorf("%w: invalid bracket day", ErrInvalidValue)
+	}
+	for _, row := range table.Rows {
+		if !validDay(row.From) || row.Until != "" && (!validDay(row.Until) || row.Until <= row.From) {
+			return nil, false, fmt.Errorf("%w: invalid bracket row dates", ErrInvalidDefinition)
+		}
+		if day >= row.From && (row.Until == "" || day < row.Until) {
+			return row.Bands, true, nil
+		}
+	}
+	return nil, false, nil
 }
 
 func lookupRate(table RateTable, day string) (RateRow, bool, error) {

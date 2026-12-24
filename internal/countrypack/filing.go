@@ -21,8 +21,9 @@ const (
 
 // FilingPolicy holds the filing settings from the pack.
 type FilingPolicy struct {
-	ReturnTypes []ReturnType       `json:"returnTypes"`
-	Definitions []ReturnDefinition `json:"definitions,omitempty"`
+	ReturnTypes             []ReturnType       `json:"returnTypes"`
+	Definitions             []ReturnDefinition `json:"definitions,omitempty"`
+	ObligationHorizonMonths int                `json:"obligationHorizonMonths"`
 }
 
 // ReturnType names one return type, the tax type and cadences it serves, when
@@ -59,6 +60,9 @@ func (p *Pack) ReturnType(code string) (ReturnType, bool) {
 }
 
 func (p *Pack) checkFiling() error {
+	if err := p.checkObligationHorizon(); err != nil {
+		return err
+	}
 	if err := p.checkReturnTypes(); err != nil {
 		return err
 	}
@@ -69,6 +73,13 @@ func (p *Pack) checkFiling() error {
 		return err
 	}
 	return p.checkScheduledReturnTypes()
+}
+
+func (p *Pack) checkObligationHorizon() error {
+	if p.Filing.ObligationHorizonMonths <= 0 {
+		return invalid("filing.obligationHorizonMonths", reasonImpossibleRange)
+	}
+	return nil
 }
 
 func (p *Pack) checkReturnTypes() error {

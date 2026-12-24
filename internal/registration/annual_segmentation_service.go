@@ -43,8 +43,11 @@ func (s *Service) reviewAnnualCandidate(ctx context.Context, tx pgx.Tx, actor au
 		}
 		if err := s.writeHistory(ctx, tx, historyInput{
 			target: c.Party, revision: record.ProfileRevision, action: "annual_segmentation", actor: actor.ID, office: c.Office,
+			previous: c.Boundary, next: assignmentBoundary(record.SegmentationDecision),
 			changed: []string{"annual_segmentation"}, reason: record.RuleID, purpose: purposeSegmentation, channel: channelService, requestID: requestID,
-			metadata: map[string]any{"review_year": year, "years_below": review.YearsBelow, "recommend_demotion": review.RecommendDemotion},
+			metadata:          map[string]any{"review_year": year, "years_below": review.YearsBelow, "recommend_demotion": review.RecommendDemotion},
+			taxpayerReference: c.Taxpayer, effectiveDate: localDay(s.pack, now),
+			segment: c.Boundary, previousSegment: c.Boundary,
 		}); err != nil {
 			return err
 		}

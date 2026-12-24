@@ -136,7 +136,7 @@ func buildEventDeliveryWithModules(st, filingStore, accountingStore *store.Store
 	}
 	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
 	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
-	inbox := newFilingInbox(filingStore, c, reader)
+	inbox := newFilingInbox(filingStore, c, pack, reader)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
@@ -217,7 +217,10 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	case outbox.EventType(outbox.ActionFilingResumption):
 		return s.resumption.Receive(ctx, destination, event)
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
-		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved:
+		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved,
+		filing.EventTypeOfficeAssigned, filing.EventTypeTransferAccepted,
+		filing.EventTypeSegmentationRecorded, filing.EventTypeAnnualSegmentation,
+		filing.EventTypeTransferSegmentChanged:
 		if s.inbox == nil {
 			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
 		}

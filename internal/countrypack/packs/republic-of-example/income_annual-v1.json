@@ -1,0 +1,56 @@
+{
+  "returnType": "income_annual",
+  "version": 1,
+  "edition": "Simple Income 1",
+  "effectiveFrom": "2026-01-01",
+  "fields": [
+    { "id": "box_01_taxable_income", "type": "money", "required": true },
+    { "id": "box_02_tax_due", "type": "money", "required": true }
+  ],
+  "taxDueField": "box_02_tax_due",
+  "nilTemplate": {
+    "box_01_taxable_income": "0.00",
+    "box_02_tax_due": "0.00"
+  },
+  "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "computations": [
+    {
+      "target": "box_02_tax_due",
+      "kind": "bracket",
+      "inputs": ["box_01_taxable_income"],
+      "bracketTable": "income"
+    }
+  ],
+  "validations": [
+    {
+      "kind": "equals_computed",
+      "tier": "blocking",
+      "reason": "tax_due_mismatch",
+      "pointer": "/fields/box_02_tax_due",
+      "target": "box_02_tax_due"
+    },
+    {
+      "kind": "compare",
+      "tier": "blocking",
+      "reason": "taxable_income_negative",
+      "pointer": "/fields/box_01_taxable_income",
+      "left": "box_01_taxable_income",
+      "operator": "gte",
+      "value": "0.00"
+    }
+  ],
+  "bracketTables": {
+    "income": {
+      "rows": [
+        {
+          "from": "2026-01-01",
+          "bands": [
+            { "upTo": "50000.00", "rate": "0" },
+            { "upTo": "150000.00", "rate": "18" },
+            { "rate": "30" }
+          ]
+        }
+      ]
+    }
+  }
+}
