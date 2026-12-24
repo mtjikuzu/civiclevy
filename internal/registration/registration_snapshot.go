@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -24,6 +25,12 @@ type Snapshot struct {
 	Date                  string    `json:"date"`
 	Cutoff                time.Time `json:"cutoff"`
 	Eligibility           string    `json:"eligibility"`
+	TaxpayerReference     string    `json:"taxpayer_reference,omitempty"`
+	TIN                   string    `json:"tin,omitempty"`
+	Office                string    `json:"office,omitempty"`
+	Segment               string    `json:"segment,omitempty"`
+	OwnerPrincipal        string    `json:"owner_principal,omitempty"`
+	FiscalYearEnd         string    `json:"fiscal_year_end,omitempty"`
 	*DatedFacts
 }
 
@@ -48,8 +55,69 @@ func (s *Service) RegistrationSnapshotV1(ctx context.Context, actor auth.Princip
 		}
 		event.target, event.office = ref, office
 		view, err := s.datedRegistrations(ctx, tx, taxpayer, at, ref)
-		return view.snapshot(ref, at), nil, err
+		if err != nil {
+			return Snapshot{}, nil, err
+		}
+		result, err := s.snapshotWithFacts(ctx, tx, view, taxpayer, ref, at)
+		return result, nil, err
 	})
+}
+
+func (s *Service) snapshotWithFacts(ctx context.Context, tx pgx.Tx, view registryView,
+	taxpayer TaxpayerSummary, ref string, at registryTime) (Snapshot, error) {
+	result := view.snapshot(ref, at)
+	if result.DatedFacts == nil {
+		return result, nil
+	}
+	assignment, err := snapshotAssignmentAt(ctx, tx, taxpayer.Party, at)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	result.TaxpayerReference, result.TIN = taxpayer.Reference, taxpayer.TIN
+	result.Office, result.Segment, result.OwnerPrincipal = assignment.office, assignment.segment, assignment.owner
+	if s.incomeType(result.Type) {
+		result.FiscalYearEnd = view.fiscalYearEnd
+	}
+	return result, nil
+}
+
+type snapshotAssignment struct {
+	office, segment, owner string
+}
+
+func snapshotAssignmentAt(ctx context.Context, tx pgx.Tx, party string, at registryTime) (snapshotAssignment, error) {
+	var out snapshotAssignment
+	err := tx.QueryRow(ctx,
+		`SELECT
+		   COALESCE((SELECT h.next_state FROM history_record h
+		     WHERE h.target = p.reference AND h.action = $2
+		       AND h.recorded_at <= $4
+		       AND (h.recorded_at AT TIME ZONE 'UTC')::date <= $3::date
+		     ORDER BY h.recorded_at DESC, h.id DESC LIMIT 1), a.office),
+		   COALESCE((SELECT NULLIF(tc.to_segment, '') FROM history_record h
+		     JOIN transfer_case tc ON tc.reference = h.metadata->>'transfer'
+		     WHERE h.target = p.reference AND h.action = $2
+		       AND h.recorded_at <= $4
+		       AND (h.recorded_at AT TIME ZONE 'UTC')::date <= $3::date
+		       AND NULLIF(tc.to_segment, '') IS NOT NULL
+		     ORDER BY h.recorded_at DESC, h.id DESC LIMIT 1),
+		     (SELECT CASE WHEN d.service_group = 'hnwi' THEN d.service_group ELSE d.size END
+		      FROM segmentation_decision d
+		      WHERE d.party = p.reference AND d.size <> ''
+		      ORDER BY d.profile_revision, d.id LIMIT 1), ''),
+		   p.owner
+		 FROM party p JOIN party_application a ON a.reference = p.application
+		 WHERE p.reference = $1`, party, ActionOfficeAssigned, at.Date, at.Cutoff).
+		Scan(&out.office, &out.segment, &out.owner)
+	if err != nil {
+		return snapshotAssignment{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) incomeType(code string) bool {
+	tax, ok := s.pack.TaxDefinition(code)
+	return ok && (tax.Eligibility == countrypack.TaxTypeIncome || tax.Income != nil)
 }
 
 func (v registryView) snapshot(ref string, at registryTime) Snapshot {
