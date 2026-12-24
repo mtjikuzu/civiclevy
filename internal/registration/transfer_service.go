@@ -397,7 +397,12 @@ func (s *Service) openTransferCaseTx(ctx context.Context, tx pgx.Tx, actor auth.
 		action = ActionTransferSegmentChanged
 		changed = append(changed, "from_segment", "to_segment")
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: c.Reference, revision: c.Revision, action: action, actor: actor.ID, office: c.FromOffice, previous: "unassigned", next: c.State, changed: changed, reason: open.reason, purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	in := historyInput{target: c.Reference, revision: c.Revision, action: action, actor: actor.ID, office: c.FromOffice, previous: "unassigned", next: c.State, changed: changed, reason: open.reason, purpose: purposeTransfer, channel: channelForActor(actor), requestID: requestID}
+	if action == ActionTransferSegmentChanged {
+		in.taxpayerReference, in.effectiveDate = c.Taxpayer, localDay(s.pack, now)
+		in.segment, in.previousSegment = c.FromSegment, c.FromSegment
+	}
+	if err := s.writeHistory(ctx, tx, in); err != nil {
 		return TransferCase{}, err
 	}
 	return c, nil
