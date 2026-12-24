@@ -292,8 +292,8 @@ func publishDueDateChanged(ctx context.Context, tx pgx.Tx, obligation recalculab
 func registrationSubjectRevision(ctx context.Context, tx pgx.Tx, ref string) (int, error) {
 	var revision int
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE((SELECT revision FROM registration_view
-		 WHERE registration_reference = $1), 1)`, ref).Scan(&revision); err != nil {
+		`SELECT COALESCE((SELECT NULLIF(revision, 0) FROM registration_view
+		  WHERE registration_reference = $1), 1)`, ref).Scan(&revision); err != nil {
 		return 0, fmt.Errorf("read registration revision for %s: %w", ref, err)
 	}
 	return revision, nil

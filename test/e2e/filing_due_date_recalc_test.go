@@ -35,7 +35,7 @@ func TestFilingF2eHolidayCalendarChangeThroughRestart(t *testing.T) {
 		t.Fatalf("daily work date = %q, want 2027-01-21", result.Date)
 	}
 	december := readF2eObligation(t, restarted, vat.Reference, "2026-12-15")
-	if december.effective != "2027-01-20" || december.revision != 2 {
+	if december.effective != "2027-01-20" || december.revision != 3 {
 		t.Fatalf("December past due obligation = %+v, want effective 2027-01-20", december)
 	}
 	january := readF2eObligation(t, restarted, vat.Reference, "2027-01-01")

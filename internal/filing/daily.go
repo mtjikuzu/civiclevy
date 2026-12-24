@@ -21,6 +21,8 @@ const (
 	JobHorizon = "filing_horizon"
 	// JobOpen persists scheduled obligations whose filing window has opened.
 	JobOpen = "filing_open"
+	// JobOverdue persists open obligations whose effective due date has passed.
+	JobOverdue = "filing_overdue"
 )
 
 const (
@@ -46,14 +48,17 @@ func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock) *Daily {
 	return &Daily{store: st, pack: pack, clock: c}
 }
 
-// RunScheduledDaily runs the horizon stage and then the open stage for the
-// clock's statutory local day. A day already claimed or completed by another
-// run does nothing.
+// RunScheduledDaily runs the horizon, open, overdue and due date
+// recalculation stages in pack order for the clock's statutory local day. A
+// day already claimed or completed by another run does nothing.
 func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := d.RunHorizon(ctx); err != nil {
 		return err
 	}
 	if err := d.RunOpen(ctx); err != nil {
+		return err
+	}
+	if err := d.RunOverdue(ctx); err != nil {
 		return err
 	}
 	return d.RunDueDateRecalc(ctx)
@@ -75,6 +80,15 @@ func (d *Daily) RunOpen(ctx context.Context) error {
 		return err
 	}
 	return d.runStage(ctx, JobOpen, d.runOpen)
+}
+
+// RunOverdue claims and runs only the overdue stage for the clock's statutory
+// local day.
+func (d *Daily) RunOverdue(ctx context.Context) error {
+	if err := d.validate(); err != nil {
+		return err
+	}
+	return d.runStage(ctx, JobOverdue, d.runOverdue)
 }
 
 func (d *Daily) validate() error {
@@ -302,4 +316,165 @@ func openObligation(ctx context.Context, tx pgx.Tx, obligation scheduledObligati
 		fromState: ObligationScheduled, toState: ObligationOpen,
 		cause: obligationCauseOpened, actor: dailyActor, now: cutoff,
 	})
+}
+
+func (d *Daily) runOverdue(ctx context.Context, lease *jobs.Lease, day string, cutoff time.Time) error {
+	cursor := emptyCursorBase
+	for {
+		refs, err := d.overdueRegistrationsPage(ctx, cursor, day)
+		if err != nil {
+			return err
+		}
+		if len(refs) == 0 {
+			return nil
+		}
+		for _, ref := range refs {
+			if err := d.overdueRegistration(ctx, lease, ref, day, cutoff); err != nil {
+				return err
+			}
+		}
+		cursor = refs[len(refs)-1]
+	}
+}
+
+func (d *Daily) overdueRegistrationsPage(ctx context.Context, after, day string) ([]string, error) {
+	rows, err := d.store.Query(ctx,
+		`SELECT DISTINCT registration_reference FROM obligation
+		 WHERE state = $1 AND effective_due_date < $2 AND filed_return = ''
+		   AND registration_reference > $3
+		 ORDER BY registration_reference LIMIT $4`,
+		ObligationOpen, day, after, dailyPageSize)
+	if err != nil {
+		return nil, fmt.Errorf("page obligations to mark overdue: %w", err)
+	}
+	defer rows.Close()
+	return scanReferences(rows)
+}
+
+type overdueObligation struct {
+	reference             string
+	registrationReference string
+	effectiveDueDate      string
+	revision              int
+}
+
+func (d *Daily) overdueRegistration(ctx context.Context, lease *jobs.Lease,
+	ref, day string, cutoff time.Time,
+) error {
+	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		obligations, err := lockOverdueObligations(ctx, tx, ref, day)
+		if err != nil {
+			return err
+		}
+		for _, obligation := range obligations {
+			if err := markObligationOverdue(ctx, tx, obligation, day, cutoff); err != nil {
+				return err
+			}
+		}
+		return lease.Advance(ctx, tx)
+	})
+}
+
+func lockOverdueObligations(ctx context.Context, tx pgx.Tx, ref, day string) ([]overdueObligation, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT reference, registration_reference, effective_due_date, revision
+		 FROM obligation
+		 WHERE registration_reference = $1 AND state = $2
+		   AND effective_due_date < $3 AND filed_return = ''
+		 ORDER BY period_start, reference FOR UPDATE`,
+		ref, ObligationOpen, day)
+	if err != nil {
+		return nil, fmt.Errorf("lock open obligations for %s: %w", ref, err)
+	}
+	defer rows.Close()
+	var obligations []overdueObligation
+	for rows.Next() {
+		var obligation overdueObligation
+		if err := rows.Scan(&obligation.reference, &obligation.registrationReference,
+			&obligation.effectiveDueDate, &obligation.revision); err != nil {
+			return nil, fmt.Errorf("scan overdue obligation for %s: %w", ref, err)
+		}
+		obligations = append(obligations, obligation)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate overdue obligations for %s: %w", ref, err)
+	}
+	return obligations, nil
+}
+
+func markObligationOverdue(ctx context.Context, tx pgx.Tx, obligation overdueObligation,
+	day string, cutoff time.Time,
+) error {
+	tag, err := tx.Exec(ctx,
+		`UPDATE obligation SET state = $2, revision = revision + 1
+		 WHERE reference = $1 AND state = $3 AND revision = $4`,
+		obligation.reference, ObligationOverdue, ObligationOpen, obligation.revision)
+	if err != nil {
+		return fmt.Errorf("mark obligation %s overdue: %w", obligation.reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("mark obligation %s overdue: state changed concurrently", obligation.reference)
+	}
+	days, err := daysOverdue(day, obligation.effectiveDueDate)
+	if err != nil {
+		return err
+	}
+	sequence, err := nextObligationHistorySequence(ctx, tx, obligation.reference)
+	if err != nil {
+		return err
+	}
+	if err := appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
+		reference: obligation.reference, sequence: sequence,
+		fromState: ObligationOpen, toState: ObligationOverdue,
+		cause: obligationCauseOverdue, actor: dailyActor, now: cutoff,
+	}); err != nil {
+		return err
+	}
+	return publishObligationOverdue(ctx, tx, obligation, days, cutoff)
+}
+
+func daysOverdue(day, dueDate string) (int, error) {
+	today, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		return 0, fmt.Errorf("overdue statutory day %q: %w", day, err)
+	}
+	due, err := time.Parse(time.DateOnly, dueDate)
+	if err != nil {
+		return 0, fmt.Errorf("overdue due date %q: %w", dueDate, err)
+	}
+	return int(today.Sub(due) / (24 * time.Hour)), nil
+}
+
+func publishObligationOverdue(ctx context.Context, tx pgx.Tx,
+	obligation overdueObligation, days int, now time.Time,
+) error {
+	var revision int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE((SELECT NULLIF(revision, 0) FROM registration_view
+		                  WHERE registration_reference = $1), 1)`,
+		obligation.registrationReference).Scan(&revision); err != nil {
+		return fmt.Errorf("read registration revision for %s: %w", obligation.registrationReference, err)
+	}
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM outbox
+		 WHERE subject = $1 AND revision = $2`,
+		obligation.registrationReference, revision).Scan(&sequence); err != nil {
+		return fmt.Errorf("next obligation_overdue sequence for %s: %w", obligation.registrationReference, err)
+	}
+	payload := ObligationOverduePayload{
+		Obligation:            obligation.reference,
+		RegistrationReference: obligation.registrationReference,
+		DueDate:               obligation.effectiveDueDate,
+		DaysOverdue:           days,
+	}
+	event, err := NewEvent("obligation-overdue:"+obligation.reference+":"+obligation.effectiveDueDate,
+		ActionObligationOverdue, obligation.registrationReference, revision, sequence, now.UTC(), payload)
+	if err != nil {
+		return fmt.Errorf("build obligation_overdue event for %s: %w", obligation.reference, err)
+	}
+	if _, err := Append(ctx, tx, event); err != nil {
+		return fmt.Errorf("append obligation_overdue event for %s: %w", obligation.reference, err)
+	}
+	return nil
 }
