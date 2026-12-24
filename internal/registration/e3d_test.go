@@ -28,7 +28,7 @@ func newE3dServerAt(t *testing.T, at time.Time, opts ...Option) *testServer {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
 	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })

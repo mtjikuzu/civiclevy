@@ -19,6 +19,7 @@ type registryView struct {
 	members        []TypeRegistration
 	parentRevision int
 	profileKnown   bool
+	fiscalYearEnd  string
 }
 
 func (s *Service) registryRead(ctx context.Context, actor auth.Principal, tin, day, recorded string, event auditReadInput) (registryView, error) {
@@ -82,6 +83,9 @@ func (s *Service) datedRegistrations(ctx context.Context, tx pgx.Tx, taxpayer Ta
 		return registryView{}, err
 	}
 	view.profileKnown = found
+	if found && profile.Profile.FinancialYearEnd != nil {
+		view.fiscalYearEnd = *profile.Profile.FinancialYearEnd
+	}
 	var available []string
 	for _, reg := range members {
 		if reg.State == TypeRegistrationStateActive {

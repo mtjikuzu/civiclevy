@@ -6,14 +6,15 @@ import (
 	"time"
 )
 
-// RegistrationDeadlines counts business days on the pack's UTC calendar.
-// Weekdays use time.Weekday numbering (Sunday is zero).
+// RegistrationDeadlines counts business days on the pack's shared statutory
+// calendar. Weekdays and holidays are copied from the top-level calendar at
+// load; they are not pack settings of their own.
 type RegistrationDeadlines struct {
 	Review       int            `json:"review"`
 	Correction   int            `json:"correction"`
 	LegalOpinion int            `json:"legalOpinion"`
-	Weekdays     []time.Weekday `json:"weekdays"`
-	Holidays     []string       `json:"holidays"`
+	Weekdays     []time.Weekday `json:"-"`
+	Holidays     []string       `json:"-"`
 }
 
 func validBusinessDays(days int) bool {
@@ -29,29 +30,6 @@ func (d RegistrationDeadlines) validate() error {
 	}
 	if !validBusinessDays(d.LegalOpinion) {
 		return invalid("processing.deadlines.legalOpinion", reasonImpossibleRange)
-	}
-	const weekdays = "processing.deadlines.weekdays"
-	if len(d.Weekdays) == 0 {
-		return invalid(weekdays, reasonImpossibleRange)
-	}
-	for i, w := range d.Weekdays {
-		if w < time.Sunday || w > time.Saturday || slices.Contains(d.Weekdays[:i], w) {
-			return invalid(weekdays, reasonImpossibleRange)
-		}
-	}
-	return validateHolidays(d.Holidays)
-}
-
-func validateHolidays(days []string) error {
-	if days == nil {
-		return invalid("processing.deadlines.holidays", "missing holiday calendar")
-	}
-	seen := make(map[string]bool, len(days))
-	for _, day := range days {
-		if _, err := time.Parse(time.DateOnly, day); err != nil || seen[day] {
-			return invalid("processing.deadlines.holidays", "invalid or repeated holiday")
-		}
-		seen[day] = true
 	}
 	return nil
 }

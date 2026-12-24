@@ -43,7 +43,7 @@ func e2lThreeChanges(t *testing.T, key protected.Key) []ProtectedChange {
 
 func TestE2lThreeFieldPairsBindContext(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-audit-test-key"))
 	changes := e2lThreeChanges(t, key)
@@ -130,7 +130,7 @@ func assertMutationValues(t *testing.T, key protected.Key, changes []ProtectedCh
 
 func TestE2lFailedCommitLeavesNoRecords(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-failed-commit-key"))
 	rec := MutationRecord{
@@ -178,7 +178,7 @@ func TestE2lFailedCommitLeavesNoRecords(t *testing.T) {
 
 func TestE2lServiceIdentityActorPreserved(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-service-key"))
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{
@@ -223,7 +223,7 @@ func TestE2lServiceIdentityActorPreserved(t *testing.T) {
 
 func TestE2lTransportContexts(t *testing.T) {
 	t.Parallel()
-	transportStore := storetest.New(t)
+	transportStore := storetest.NewAdmin(t)
 	cases := []struct {
 		name        string
 		context     MutationContext
@@ -303,7 +303,7 @@ func TestE2lTransportContexts(t *testing.T) {
 
 func TestE2lVersionReferenceContext(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := MutationRecord{
 		Target:               "party-e2l-version",
@@ -344,7 +344,7 @@ func TestE2lVersionReferenceContext(t *testing.T) {
 
 func TestE2lRollbackSeveralPairs(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-partial-key"))
 	rec := MutationRecord{
@@ -392,7 +392,7 @@ func TestE2lRollbackSeveralPairs(t *testing.T) {
 
 func TestE2lMutationAuditValidationAndErrors(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-validation-key"))
 	base := MutationRecord{
@@ -439,7 +439,7 @@ func TestE2lMutationAuditValidationAndErrors(t *testing.T) {
 		t.Fatalf("explicit mutation row = %+v", entries)
 	}
 
-	closed := storetest.New(t)
+	closed := storetest.NewAdmin(t)
 	closed.Close()
 	if err := w.WriteMutation(t.Context(), closed, base); err == nil {
 		t.Fatal("WriteMutation on closed store = nil, want error")

@@ -44,7 +44,7 @@ func TestTaskDestinationClosedSet(t *testing.T) {
 
 func TestAppendTaskEventVersionedIdempotentAndTransactional(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	first := sampleTaskEvent()
 	appended, err := AppendTaskEvent(t.Context(), s, first)
 	requireNoError(t, "AppendTaskEvent first", err)
@@ -111,7 +111,7 @@ func TestAppendTaskEventVersionedIdempotentAndTransactional(t *testing.T) {
 
 func TestAppendTaskEventRejectsInvalidAndUnsupportedPayloads(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	invalid := []struct {
 		name   string
 		want   string
@@ -143,7 +143,7 @@ func TestAppendTaskEventRejectsInvalidAndUnsupportedPayloads(t *testing.T) {
 
 func TestReadAndDecodeTaskEventValidatePayload(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewAdmin(t)
 	appended, err := AppendTaskEvent(t.Context(), s, sampleTaskEvent())
 	requireNoError(t, "AppendTaskEvent", err)
 	task, err := ReadTaskEvent(appended)

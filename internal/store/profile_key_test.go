@@ -14,7 +14,7 @@ import (
 func TestProfileKeySurvivesNestedTransactions(t *testing.T) {
 	t.Parallel()
 	key := protected.ProfileKey([]byte("synthetic store key"))
-	st, err := store.New(t.Context(), storetest.URL(t), store.WithProfileKey(key))
+	st, err := store.New(t.Context(), storetest.URL(t), store.WithProfileKey(key), store.WithoutRuntimeRole())
 	if err != nil {
 		t.Fatal(err)
 	}

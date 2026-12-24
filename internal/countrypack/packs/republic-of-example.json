@@ -43,7 +43,12 @@
   "validFrom": "2026-01-01",
   "validUntil": "2035-12-31",
   "timezone": "UTC",
-  "calendar": "gregorian",
+  "calendar": {
+    "system": "gregorian",
+    "weekdays": [1, 2, 3, 4, 5],
+    "holidays": ["2026-01-01"],
+    "shiftDirection": "next"
+  },
   "currency": "example",
   "fractionalDigits": 2,
   "rounding": "half_up",
@@ -661,9 +666,7 @@
     "deadlines": {
       "review": 5,
       "correction": 10,
-      "legalOpinion": 5,
-      "weekdays": [1, 2, 3, 4, 5],
-      "holidays": ["2026-01-01"]
+      "legalOpinion": 5
     },
     "captureDays": 3,
     "digitalVatDeadlineHours": 48
@@ -679,6 +682,10 @@
     "deregistrationSerialPrefix": "CLDEREG",
     "refundTypes": ["VerifiableCredential", "VATRefundCertificate"],
     "refundSerialPrefix": "CLVAT",
+    "factOfFilingReceiptTypes": ["VerifiableCredential", "FactOfFilingReceiptCredential"],
+    "factOfFilingReceiptSerialPrefix": "CLFACTOF",
+    "filingReceiptTypes": ["VerifiableCredential", "FilingReceiptCredential"],
+    "filingReceiptSerialPrefix": "CLRECEIPT",
     "noticeTypes": ["VerifiableCredential", "DeregistrationNotice"],
     "noticeSerialPrefix": "CLNOTICE",
     "issuer": "did:example:republic-of-example-registry",

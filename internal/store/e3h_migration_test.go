@@ -11,7 +11,7 @@ import (
 func TestSuspensionExpiryReviewMigrationUpAndDown(t *testing.T) {
 	t.Parallel()
 	url := integrationURL(t)
-	st, err := store.New(t.Context(), url)
+	st, err := store.New(t.Context(), url, store.WithoutRuntimeRole())
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

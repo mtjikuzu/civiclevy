@@ -128,7 +128,7 @@ func TestRequestValidation(t *testing.T) {
 
 func TestEnqueueTxIdempotentAndListed(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedPartyApplication(t, st)
 	ctx := t.Context()
 
@@ -176,7 +176,7 @@ func TestEnqueueTxRejectsInvalidInput(t *testing.T) {
 	if _, err := EnqueueTx(t.Context(), nil, Request{}); err == nil {
 		t.Fatal("EnqueueTx nil tx = nil, want error")
 	}
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		_, enqueueErr := EnqueueTx(ctx, tx, Request{})
 		return enqueueErr
@@ -191,7 +191,7 @@ func TestListByAmendmentRejectsMissingInputsAndReportsQueryError(t *testing.T) {
 	if _, err := ListByAmendment(t.Context(), nil, "app-1"); err == nil {
 		t.Fatal("ListByAmendment nil db = nil, want error")
 	}
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	if _, err := ListByAmendment(t.Context(), st, ""); err == nil {
 		t.Fatal("ListByAmendment empty amendment = nil, want error")
 	}
@@ -205,7 +205,7 @@ func TestListByAmendmentRejectsMissingInputsAndReportsQueryError(t *testing.T) {
 
 func TestEnqueueTxReportsDatabaseFailure(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedPartyApplication(t, st)
 	if _, err := st.Exec(t.Context(), `DROP TABLE outbound_request`); err != nil {
 		t.Fatalf("drop outbound_request: %v", err)
@@ -254,7 +254,7 @@ func seedPartyApplication(t *testing.T, st *store.Store) {
 
 func TestListByKindFiltersAndRejectsMissingInputs(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	seedPartyApplication(t, st)
 	ctx := t.Context()
 	yearEnd := YearEndChangeRequest("app-1", "party-1", "taxpayer-1", "02-28", "12-31", testTime)

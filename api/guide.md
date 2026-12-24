@@ -31,7 +31,11 @@ reference. The reply gives the parent and type revisions, declaration version,
 frequency and historical eligibility for that registration. The registration
 ends on the exclusive `effective_end`. The declaration includes `details_end`.
 Treat `missing_evidence` as an undecided result. Only `eligible` confirms
-eligibility on the requested day.
+eligibility on the requested day. Optional facts identify the taxpayer
+(`taxpayer_reference`, `tin`), the office and segment assigned at the cutoff
+(`office`, `segment`), the owner principal (`owner_principal`) and, for income
+tax types, the taxpayer's fiscal year end (`fiscal_year_end`). Old readers
+ignore them, and missing evidence may omit them.
 
 The simulated Accounting module posts each registration's dated balance with
 `POST /api/v1/registrations/{registration_reference}/balance-snapshots`, as a

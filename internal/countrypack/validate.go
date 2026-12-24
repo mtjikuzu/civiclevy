@@ -136,8 +136,8 @@ func (p *Pack) checkEditionActive(now time.Time) error {
 }
 
 func (p *Pack) checkCalendarAndUnits() error {
-	if p.Calendar != "gregorian" {
-		return invalid("calendar", "unsupported calendar")
+	if err := p.Calendar.validate(); err != nil {
+		return err
 	}
 	if p.Timezone != "UTC" {
 		return invalid("timezone", "unsupported timezone")
@@ -1020,9 +1020,22 @@ func checkCredentialLinksAndTypes(c CredentialPolicy) error {
 	if err := checkCredentialTypes(c.DeregistrationTypes, "credential.deregistrationTypes"); err != nil {
 		return err
 	}
+	if !editionPattern.MatchString(c.FactOfFilingReceiptSerialPrefix) {
+		return invalid("credential.factOfFilingReceiptSerialPrefix", reasonSerialPrefix)
+	}
+	if err := checkCredentialTypes(c.FactOfFilingReceiptTypes, "credential.factOfFilingReceiptTypes"); err != nil {
+		return err
+	}
+	if !editionPattern.MatchString(c.FilingReceiptSerialPrefix) {
+		return invalid("credential.filingReceiptSerialPrefix", reasonSerialPrefix)
+	}
+	if err := checkCredentialTypes(c.FilingReceiptTypes, "credential.filingReceiptTypes"); err != nil {
+		return err
+	}
 	// Version 4-M fits 62 bytes in byte mode. Allow for the serial separator
 	// and the 16 hexadecimal digits appended to each configured prefix.
-	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.RefundSerialPrefix), len(c.DeregistrationSerialPrefix))
+	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.RefundSerialPrefix),
+		len(c.DeregistrationSerialPrefix), len(c.FactOfFilingReceiptSerialPrefix), len(c.FilingReceiptSerialPrefix))
 	if len(c.VerificationBaseURL())+longest+17 > 62 {
 		return invalid("credential.statusListURL", "verification link exceeds QR capacity")
 	}
