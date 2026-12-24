@@ -59,6 +59,7 @@ type ReturnDefinition struct {
 	NilTemplate    map[string]json.RawMessage `json:"nilTemplate"`
 	Channels       []string                   `json:"channels"`
 	Computations   []Computation              `json:"computations,omitempty"`
+	Validations    []ValidationRule           `json:"validations,omitempty"`
 	RateTables     map[string]RateTable       `json:"rateTables,omitempty"`
 }
 
@@ -178,14 +179,15 @@ func compareDefinitions(a, b ReturnDefinition) int {
 
 func (p *Pack) checkReturnDefinitions() error {
 	byType := map[string][]ReturnDefinition{}
-	for _, def := range p.Filing.Definitions {
+	for i := range p.Filing.Definitions {
+		def := &p.Filing.Definitions[i]
 		if _, ok := p.ReturnType(def.ReturnType); !ok {
 			return invalid("filing.definitions", "definition for unknown return type")
 		}
 		if err := p.checkReturnDefinition(def); err != nil {
 			return err
 		}
-		byType[def.ReturnType] = append(byType[def.ReturnType], def)
+		byType[def.ReturnType] = append(byType[def.ReturnType], *def)
 	}
 	codes := make([]string, 0, len(byType))
 	for code := range byType {
@@ -200,7 +202,7 @@ func (p *Pack) checkReturnDefinitions() error {
 	return nil
 }
 
-func (p *Pack) checkReturnDefinition(def ReturnDefinition) error {
+func (p *Pack) checkReturnDefinition(def *ReturnDefinition) error {
 	setting := settingReturnTypesPrefix + def.ReturnType + ".definitions"
 	if def.Version < 1 {
 		return invalid(setting, "version must be positive")
@@ -211,19 +213,22 @@ func (p *Pack) checkReturnDefinition(def ReturnDefinition) error {
 	if err := checkEffectiveRange(def.EffectiveFrom, def.EffectiveUntil); err != nil {
 		return invalid(setting, err.Error())
 	}
-	if err := checkDefinitionFields(def, setting); err != nil {
+	if err := checkDefinitionFields(*def, setting); err != nil {
 		return err
 	}
-	if err := p.checkDefinitionNilTemplate(def, setting); err != nil {
+	if err := p.checkDefinitionNilTemplate(*def, setting); err != nil {
 		return err
 	}
-	if err := checkDefinitionChannels(def, setting); err != nil {
+	if err := checkDefinitionChannels(*def, setting); err != nil {
 		return err
 	}
-	if err := checkDefinitionRateTables(def, setting); err != nil {
+	if err := checkDefinitionRateTables(*def, setting); err != nil {
 		return err
 	}
-	return p.checkDefinitionComputations(def, setting)
+	if err := p.checkDefinitionComputations(*def, setting); err != nil {
+		return err
+	}
+	return p.checkDefinitionValidations(def, setting)
 }
 
 func checkEffectiveRange(from, until string) error {
