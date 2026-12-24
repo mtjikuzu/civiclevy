@@ -19,16 +19,25 @@ import (
 // derived obligation.
 const ActionObligationCreated = "obligation_created"
 
+// ActionObligationOverdue is the Filing event published when the daily run
+// records that an obligation has become overdue.
+const ActionObligationOverdue = "obligation_overdue"
+
 // ObligationScheduled is the state a newly derived obligation starts in.
 const ObligationScheduled = "scheduled"
 
 // ObligationOpen is the state of an obligation whose filing window has opened.
 const ObligationOpen = "open"
 
+// ObligationOverdue is the state of an open obligation past its effective due
+// date with no accepted return.
+const ObligationOverdue = "overdue"
+
 const (
 	obligationReferencePrefix = "obligation-"
 	obligationCauseDerived    = "derived"
 	obligationCauseOpened     = "opened"
+	obligationCauseOverdue    = "overdue"
 )
 
 // Obligation is one derived filing duty for a registration, return type and
@@ -52,6 +61,41 @@ type Obligation struct {
 	EscalatedOn           string
 	ReviewFlag            bool
 	Revision              int
+}
+
+// ObligationClockState computes the state an obligation has on the given
+// statutory local day. Terminal and escalated stored states stay as stored;
+// time-driven states follow opens_on and the effective due date without
+// writing.
+func ObligationClockState(obligation Obligation, day string) string {
+	switch obligation.State {
+	case "filed", "cancelled", "waived":
+		return obligation.State
+	}
+	if day < obligation.OpensOn {
+		return ObligationScheduled
+	}
+	if day <= obligation.EffectiveDueDate {
+		return ObligationOpen
+	}
+	if obligation.State == "escalated" {
+		return obligation.State
+	}
+	return ObligationOverdue
+}
+
+// ObligationOverduePayload is the typed payload of an obligation_overdue
+// Filing event.
+type ObligationOverduePayload struct {
+	Obligation            string `json:"obligation"`
+	RegistrationReference string `json:"registration_reference"`
+	DueDate               string `json:"due_date"`
+	DaysOverdue           int    `json:"days_overdue"`
+}
+
+// Schema names the version 1 obligation_overdue payload.
+func (ObligationOverduePayload) Schema() domain.PayloadSchema {
+	return domain.VersionOne("ObligationOverdue")
 }
 
 // ObligationCreatedPayload is the typed payload of an obligation_created
