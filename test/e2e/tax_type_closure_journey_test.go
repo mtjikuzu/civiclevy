@@ -168,7 +168,7 @@ type j30Journey struct {
 // closure certificate and notice.
 func TestJ30CloseOneTaxTypeJourney(t *testing.T) {
 	t.Parallel()
-	a := startAppWithEventDelivery(t, newTestDatabase(t, "j30").url, true)
+	a := startAppWithEventDelivery(t, newTestDatabase(t, "j30").url)
 	fx := j30PrepareTaxpayer(t, a)
 	today := testInstant.Format(time.DateOnly)
 	journey := &j30Journey{

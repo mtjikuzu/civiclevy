@@ -177,18 +177,24 @@ func loadCredentialSource(ctx context.Context, tx pgx.Tx, kind, target string) (
 
 func loadRegistrationCredentialSource(ctx context.Context, tx pgx.Tx, application string) (credentialSource, bool, error) {
 	var source credentialSource
+	var purpose string
 	err := tx.QueryRow(ctx,
 		`SELECT COALESCE(a.taxpayer_ref, ''), COALESCE(t.tin, ''),
-		        COALESCE(to_char(t.registered_on, 'YYYY-MM-DD'), '')
+		        COALESCE(to_char(t.registered_on, 'YYYY-MM-DD'), ''), a.purpose
 		 FROM party_application a
 		 LEFT JOIN taxpayer t ON t.reference = a.taxpayer_ref
 		 WHERE a.reference = $1`, application,
-	).Scan(&source.taxpayer, &source.tin, &source.effectiveDate)
+	).Scan(&source.taxpayer, &source.tin, &source.effectiveDate, &purpose)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return credentialSource{}, false, fmt.Errorf("credential consumer: application %q not found", application)
 	}
 	if err != nil {
 		return credentialSource{}, false, fmt.Errorf("credential consumer: load application: %w", err)
+	}
+	// An amendment completes a profile change, not a registration. Its
+	// certificate replacement event owns reissuing the registration credential.
+	if purpose == PurposeProfileAmendment {
+		return credentialSource{}, false, nil
 	}
 	if strings.TrimSpace(source.taxpayer) == "" {
 		return credentialSource{}, false, nil
