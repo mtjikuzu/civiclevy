@@ -211,6 +211,98 @@ func TestCreateDatabaseUnreachable(t *testing.T) {
 	}
 }
 
+func TestCreateMigratedDatabaseUnreachable(t *testing.T) {
+	t.Parallel()
+	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
+	if err := CreateMigratedDatabase(t.Context(), base, "civiclevy_test_x", 0); err == nil {
+		t.Fatal("CreateMigratedDatabase against a closed port = nil, want error")
+	}
+}
+
+func TestCreateMigratedDatabaseClonesTemplate(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	name := DatabaseName("TestCreateMigratedDatabaseClonesTemplate")
+	if err := CreateMigratedDatabase(t.Context(), base, name, 0); err != nil {
+		t.Fatalf("CreateMigratedDatabase: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := dropDatabase(context.Background(), base, name); err != nil {
+			t.Errorf("drop migrated test database: %v", err)
+		}
+	})
+	u, err := DatabaseURL(base, name)
+	if err != nil {
+		t.Fatalf("DatabaseURL: %v", err)
+	}
+	conn, err := pgx.Connect(t.Context(), u)
+	if err != nil {
+		t.Fatalf("connect to cloned database: %v", err)
+	}
+	var tables int
+	if err := conn.QueryRow(t.Context(),
+		`SELECT count(*) FROM pg_tables WHERE schemaname = 'registry'`,
+	).Scan(&tables); err != nil {
+		_ = conn.Close(context.Background())
+		t.Fatalf("count cloned tables: %v", err)
+	}
+	var version int64
+	if err := conn.QueryRow(t.Context(),
+		`SELECT max(version_id) FROM registry.goose_db_version WHERE is_applied`,
+	).Scan(&version); err != nil {
+		_ = conn.Close(context.Background())
+		t.Fatalf("read cloned schema version: %v", err)
+	}
+	if err := conn.Close(context.Background()); err != nil {
+		t.Fatalf("close cloned connection: %v", err)
+	}
+	if tables == 0 || version == 0 {
+		t.Fatalf("clone tables=%d version=%d, want migrated schema", tables, version)
+	}
+}
+
+func TestClonedTemplateKeepsRegistryRoleGrants(t *testing.T) {
+	t.Parallel()
+	s := New(t)
+	ctx := t.Context()
+	var currentUser, currentSchema string
+	if err := s.QueryRow(ctx, `SELECT current_user, current_schema()`).Scan(&currentUser, &currentSchema); err != nil {
+		t.Fatalf("session identity: %v", err)
+	}
+	if currentUser != store.RuntimeRole || currentSchema != "registry" {
+		t.Fatalf("session = %s/%s, want %s/registry", currentUser, currentSchema, store.RuntimeRole)
+	}
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+		want  bool
+	}{
+		{name: "registry usage", query: `SELECT has_schema_privilege(current_user, 'registry', 'USAGE')`, want: true},
+		{name: "public usage denied", query: `SELECT has_schema_privilege(current_user, 'public', 'USAGE')`, want: false},
+		{name: "taxpayer select", query: `SELECT has_table_privilege(current_user, 'registry.taxpayer', 'SELECT')`, want: true},
+		{name: "taxpayer insert", query: `SELECT has_table_privilege(current_user, 'registry.taxpayer', 'INSERT')`, want: true},
+		{name: "audit record update denied", query: `SELECT has_table_privilege(current_user, 'registry.audit_record', 'UPDATE')`, want: false},
+		{
+			name: "default privileges copied",
+			query: `SELECT EXISTS (
+				SELECT 1 FROM pg_default_acl d JOIN pg_roles r ON r.oid = d.defaclrole
+				WHERE r.rolname = $1)`,
+			args: []any{store.OwnerRole},
+			want: true,
+		},
+	}
+	for _, check := range checks {
+		var got bool
+		if err := s.QueryRow(ctx, check.query, check.args...).Scan(&got); err != nil {
+			t.Fatalf("%s: %v", check.name, err)
+		}
+		if got != check.want {
+			t.Fatalf("%s = %v, want %v", check.name, got, check.want)
+		}
+	}
+}
+
 func TestDropDatabaseUnreachable(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"

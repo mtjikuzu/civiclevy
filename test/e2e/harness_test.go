@@ -85,7 +85,16 @@ func newTestDatabase(t *testing.T, label string) *testDatabase {
 // so concurrently running packages queue instead of starving each other.
 const dbStatementTimeout = 10 * time.Second
 
+// create clones the shared migrated template so a new test database starts
+// with every migration already applied. The template build and its roles are
+// guarded by storetest's advisory lock, and cloning carries the per-database
+// schema and grants.
 func (d *testDatabase) create() error {
+	return storetest.CreateMigratedDatabase(d.t.Context(), d.baseURL, d.name, dbStatementTimeout)
+}
+
+// createBlank creates an empty database without applying migrations.
+func (d *testDatabase) createBlank() error {
 	return storetest.CreateDatabase(d.t.Context(), d.baseURL, d.name, "", dbStatementTimeout)
 }
 
@@ -108,6 +117,9 @@ func (d *testDatabase) drop() error {
 }
 
 // reset drops and recreates only a database this harness created for the run.
+// It recreates an empty database so the reset regression test still exercises
+// applying the full migration set from a blank schema, distinct from
+// newTestDatabase which clones the migrated template.
 func (d *testDatabase) reset() error {
 	if !d.owned || !strings.HasPrefix(d.name, "civiclevy_test_") {
 		return fmt.Errorf("refusing to reset database %q not created by the test harness", d.name)
@@ -122,7 +134,7 @@ func (d *testDatabase) reset() error {
 	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{d.name}.Sanitize()+" WITH (FORCE)"); err != nil {
 		return fmt.Errorf("drop database: %w", err)
 	}
-	if err := d.create(); err != nil {
+	if err := d.createBlank(); err != nil {
 		return fmt.Errorf("recreate database: %w", err)
 	}
 	return nil
@@ -139,7 +151,8 @@ func (d *testDatabase) tableCount(t *testing.T) int {
 	defer func() { _ = conn.Close(ctx) }()
 	var count int
 	if err := conn.QueryRow(ctx,
-		`SELECT count(*) FROM pg_tables WHERE schemaname = 'registry'`,
+		`SELECT count(*) FROM pg_tables
+		 WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema'`,
 	).Scan(&count); err != nil {
 		t.Fatalf("count tables in %s: %v", d.name, err)
 	}
@@ -199,6 +212,7 @@ type app struct {
 	t             *testing.T
 	dbURL         string
 	store         *store.Store
+	filingStore   *store.Store
 	server        *http.Server
 	listener      net.Listener
 	client        *http.Client
@@ -258,6 +272,16 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 		st.Close()
 		t.Fatalf("apply migrations: %v", err)
 	}
+	filingStore, err := wiring.OpenFilingStore(t.Context(), dbURL)
+	if err != nil {
+		st.Close()
+		t.Fatalf("configure Filing store: %v", err)
+	}
+	if err := filingStore.Init(t.Context()); err != nil {
+		st.Close()
+		filingStore.Close()
+		t.Fatalf("apply Filing migrations: %v", err)
+	}
 
 	// Build the handler set exactly as the binary does with synthetic
 	// principals enabled. Only the clock, the harness-only test principals in
@@ -275,9 +299,10 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 		return ""
 	}
 	logger := slog.New(slog.DiscardHandler)
-	services, err := wiring.Build(st, pack, c, getenv, logger)
+	services, err := wiring.Build(st, pack, c, getenv, logger, wiring.WithFilingStore(filingStore))
 	if err != nil {
 		st.Close()
+		filingStore.Close()
 		t.Fatalf("build production services: %v", err)
 	}
 	services.Party.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
@@ -285,20 +310,22 @@ func startAppWithEnvironment(t *testing.T, dbURL string, adjust func(*countrypac
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		st.Close()
+		filingStore.Close()
 		t.Fatalf("listen on loopback: %v", err)
 	}
-	srv := wiring.NewHTTPServer(c, st, logger, resolver, wiring.Routes(pack, services))
+	srv := wiring.NewHTTPServer(c, &wiring.Stores{Registry: st, Filing: filingStore}, logger, resolver, wiring.Routes(pack, services))
 	a := &app{
-		t:        t,
-		dbURL:    dbURL,
-		store:    st,
-		server:   srv,
-		listener: listener,
-		client:   &http.Client{Timeout: 5 * time.Second},
-		baseURL:  "http://" + listener.Addr().String(),
-		resolver: resolver,
-		clock:    c,
-		errc:     make(chan error, 1),
+		t:           t,
+		dbURL:       dbURL,
+		store:       st,
+		filingStore: filingStore,
+		server:      srv,
+		listener:    listener,
+		client:      &http.Client{Timeout: 5 * time.Second},
+		baseURL:     "http://" + listener.Addr().String(),
+		resolver:    resolver,
+		clock:       c,
+		errc:        make(chan error, 1),
 	}
 	if events {
 		runtimeCtx, cancel := context.WithCancel(t.Context())
@@ -386,6 +413,9 @@ func (a *app) stop(t *testing.T) {
 			<-a.runtimeDone
 		}
 		a.store.Close()
+		if a.filingStore != nil {
+			a.filingStore.Close()
+		}
 	})
 }
 
