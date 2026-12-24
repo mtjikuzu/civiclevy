@@ -108,6 +108,22 @@ func NewConflict(reason Code, pointer, detail string) *Error {
 	return &Error{code: CodeConflict, msg: detail, reason: reason, pointer: pointer, detail: detail}
 }
 
+// NewForbidden returns a forbidden Error naming the forbidden rule, the JSON
+// Pointer it concerns and a safe detail. Empty pointer or detail fall back to
+// "/" and "forbidden".
+func NewForbidden(reason Code, pointer, detail string) *Error {
+	if reason == "" {
+		reason = "forbidden"
+	}
+	if pointer == "" {
+		pointer = "/"
+	}
+	if detail == "" {
+		detail = "forbidden"
+	}
+	return &Error{code: CodeForbidden, msg: detail, reason: reason, pointer: pointer, detail: detail}
+}
+
 // Error implements the error interface.
 func (e *Error) Error() string {
 	return string(e.code) + ": " + e.msg
@@ -145,7 +161,7 @@ func (e *Error) Detail() string {
 // Conflict reports the structured rule for a conflict Error.
 func (e *Error) Conflict() ConflictInfo {
 	reason := e.Reason()
-	if e.code != CodeConflict {
+	if e.code != CodeConflict && e.code != CodeForbidden {
 		reason = ""
 	}
 	return ConflictInfo{Pointer: e.Pointer(), Reason: reason, Detail: e.Detail()}
