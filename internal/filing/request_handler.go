@@ -19,6 +19,7 @@ const (
 	FilingRequestDecisionPath    = "/api/v1/filing-requests/{request}/decision"
 	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
 	FilingWorkPath               = "/api/v1/filing-work"
+	CancellationRequestsPath     = "/api/v1/returns/{return}/cancellation-requests"
 	filingRequestAccessOwnerMode = "owner"
 )
 
@@ -40,6 +41,14 @@ var requestDecisionAccess = httproute.Access{
 	SeparationOfDuty:  true,
 	RequiresPrincipal: true,
 	Description:       "An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
+}
+
+var cancellationRequestAccess = httproute.Access{
+	Roles:             []string{string(auth.RoleMaker)},
+	Ownership:         accessNoneValue,
+	Office:            accessStaffScopeValue,
+	RequiresPrincipal: true,
+	Description:       "A maker whose active office is in the return's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
 }
 
 var filingWorkAccess = httproute.Access{
@@ -69,6 +78,7 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) h
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
 	mux.Handle(FilingWorkPath, h.handleWork, httproute.GET(filingWorkAccess))
+	mux.Handle(CancellationRequestsPath, h.handleCreateCancellation, httproute.POST(cancellationRequestAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -88,6 +98,29 @@ func (h requestHandler) handleCreateExtension(w http.ResponseWriter, r *http.Req
 	}
 	view, err := h.svc.CreateExtensionRequest(r.Context(), actor,
 		r.PathValue("obligation"), in)
+	if err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/api/v1/filing-requests/"+view.Reference)
+	writeJSON(w, http.StatusCreated, view)
+}
+
+func (h requestHandler) handleCreateCancellation(w http.ResponseWriter, r *http.Request) {
+	if !requireRequestMethod(w, r, http.MethodPost) {
+		return
+	}
+	actor, ok := requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var in CancellationRequestInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.svc.CreateCancellationRequest(r.Context(), actor,
+		r.PathValue("return"), in)
 	if err != nil {
 		writeRequestError(w, r, err)
 		return

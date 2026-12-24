@@ -209,6 +209,8 @@ info:
     - `request_changed`
     - `draft_missing`
     - `draft_not_valid`
+    - `authority_initiated_not_cancellable`
+    - `version_in_flight`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1304,6 +1306,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/cancellation-requests:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_cancellation_requests
+      tags: [Filing]
+      summary: Ask to cancel a standing return version
+      description: A maker in the return's office and segment scope asks to cancel the standing version with a non-blank reason. Deemed versions and officer revisions answer 409 authority_initiated_not_cancellable, a version still being processed answers 409 version_in_flight and another open cancellation request answers 409 request_already_open. The request is proposed and changes nothing on the return until a second person approves it.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in the return's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CancellationRequest' }
+            examples:
+              example: { $ref: '#/components/examples/CancellationRequestExample' }
+      responses:
+        '201':
+          description: Proposed cancellation request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/draft:
     parameters:
@@ -10523,6 +10570,8 @@ components:
         - request_changed
         - draft_missing
         - draft_not_valid
+        - authority_initiated_not_cancellable
+        - version_in_flight
 
     ForbiddenReason:
       type: string
@@ -13628,6 +13677,12 @@ components:
       properties:
         reason: { type: string, maxLength: 500, description: Why more time is needed. }
         requested_days: { type: integer, minimum: 1, description: Requested extension length; omitted uses the pack length. }
+    CancellationRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the standing return version should be cancelled. }
     FilingRequestWithdrawal:
       type: object
       additionalProperties: false
@@ -13639,8 +13694,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [extension] }
-        subject_kind: { type: string, enum: [obligation] }
+        kind: { type: string, enum: [cancellation, extension] }
+        subject_kind: { type: string, enum: [obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
@@ -13677,8 +13732,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [extension] }
-        subject_kind: { type: string, enum: [obligation] }
+        kind: { type: string, enum: [cancellation, extension] }
+        subject_kind: { type: string, enum: [obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
@@ -15769,6 +15824,9 @@ components:
       value:
         revision: 1
         reason: No longer needed
+    CancellationRequestExample:
+      value:
+        reason: The return was filed for the wrong period
     FilingRequestDecisionExample:
       value:
         decision: approve

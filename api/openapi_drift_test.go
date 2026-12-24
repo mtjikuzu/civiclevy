@@ -280,6 +280,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
+		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
 		item.Path == "/api/v1/returns/{return}/submission") {
 		return "201"
 	}
@@ -574,6 +575,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CheckResultRequest":                    {reflect.TypeOf(registration.CheckResultRequest{}), []string{"revision", "provider", "cycle", "attempt", "outcome"}},
 		"ProfileInput":                          {profileInputType, nil},
 		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
+		"CancellationRequest":                   {reflect.TypeOf(filing.CancellationRequestInput{}), []string{"reason"}},
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},

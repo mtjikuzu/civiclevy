@@ -65,3 +65,20 @@ func TestF2gInvalidFilingApprovalRefusesLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestF5eReferencePackDeclaresCancellationApprovalChain(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	cancellation, err := pack.FilingApproval("cancellation")
+	if err != nil {
+		t.Fatalf("cancellation approval: %v", err)
+	}
+	if len(cancellation.Schedule.Chain) != 1 ||
+		cancellation.Schedule.Chain[0].Role != "checker" ||
+		cancellation.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("cancellation chain = %+v, want one checker", cancellation.Schedule.Chain)
+	}
+}
