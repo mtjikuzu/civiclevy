@@ -521,22 +521,39 @@ func TestF1bRefreshesViewOnActivationAndChangedSnapshot(t *testing.T) {
 	if got := countFactsByKind(t, st, "typereg-1", filing.FactFrequency); got != 2 {
 		t.Fatalf("frequency facts = %d, want superseded pair", got)
 	}
-	var supersedes int64
-	if err := st.QueryRow(t.Context(),
-		`SELECT supersedes FROM registration_view_fact
-		 WHERE registration_reference = $1 AND kind = $2 ORDER BY id DESC LIMIT 1`,
-		"typereg-1", filing.FactFrequency).Scan(&supersedes); err != nil || supersedes == 0 {
-		t.Fatalf("latest frequency fact supersedes = %d, %v", supersedes, err)
-	}
+	assertLatestFactSupersedes(t, st, "typereg-1", filing.FactFrequency)
 	if got := countFactsByKind(t, st, "typereg-1", filing.FactAssignment); got != 2 {
 		t.Fatalf("assignment facts after refresh = %d, want 2", got)
 	}
+}
 
+func assertLatestFactSupersedes(t *testing.T, st *store.Store, ref, kind string) {
+	t.Helper()
+	var supersedes int64
+	err := st.QueryRow(t.Context(),
+		`SELECT supersedes FROM registration_view_fact
+		 WHERE registration_reference = $1 AND kind = $2 ORDER BY id DESC LIMIT 1`,
+		ref, kind).Scan(&supersedes)
+	if err != nil || supersedes == 0 {
+		t.Fatalf("latest %s fact supersedes = %d, %v", kind, supersedes, err)
+	}
+}
+
+func TestF1bReadyViewHandlesDetailsOwnerEventsAndMissingSnapshot(t *testing.T) {
+	t.Parallel()
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
+		"typereg-1": {snapshot: monthlySnapshot("typereg-1")},
+	}}
+	receiver, st := newTestViewReceiver(t, reader)
+	if err := receiver.Receive(t.Context(), filing.Destination,
+		viewStartEvent(t, "evt-start-1", "typereg-1")); err != nil {
+		t.Fatalf("receive start: %v", err)
+	}
 	if err := receiver.Receive(t.Context(), filing.Destination,
 		viewDetailsEvent(t, "evt-details-1", "typereg-1")); err != nil {
 		t.Fatalf("receive details approved: %v", err)
 	}
-	if got := readStoredView(t, st, "typereg-1"); got.revision != 2 || got.office != "C" {
+	if got := readStoredView(t, st, "typereg-1"); got.revision != 1 || got.owner != "principal-owner" {
 		t.Fatalf("details event changed view = %+v", got)
 	}
 
@@ -545,7 +562,7 @@ func TestF1bRefreshesViewOnActivationAndChangedSnapshot(t *testing.T) {
 		t.Fatalf("receive ownerless account_bound: %v", err)
 	}
 	sameOwner := boundEvent(t, "evt-bound-same-owner", map[string]any{
-		"target": "party-1", "actor": "principal-next",
+		"target": "party-1", "actor": "principal-owner",
 	})
 	if err := receiver.Receive(t.Context(), filing.Destination, sameOwner); err != nil {
 		t.Fatalf("receive same-owner account_bound: %v", err)
@@ -556,8 +573,8 @@ func TestF1bRefreshesViewOnActivationAndChangedSnapshot(t *testing.T) {
 	if err := receiver.Receive(t.Context(), filing.Destination, dated); err != nil {
 		t.Fatalf("receive dated account_bound: %v", err)
 	}
-	view = readStoredView(t, st, "typereg-1")
-	if view.owner != "principal-final" || view.revision != 3 {
+	view := readStoredView(t, st, "typereg-1")
+	if view.owner != "principal-final" || view.revision != 2 {
 		t.Fatalf("view after dated account_bound = %+v", view)
 	}
 	var effectiveFrom string
@@ -579,7 +596,7 @@ func TestF1bRefreshesViewOnActivationAndChangedSnapshot(t *testing.T) {
 		viewActivationEvent(t, "evt-activate-missing", "typereg-1")); err != nil {
 		t.Fatalf("receive missing snapshot on ready view: %v", err)
 	}
-	if got := readStoredView(t, st, "typereg-1"); got.viewState != filing.ViewReady || got.revision != 3 {
+	if got := readStoredView(t, st, "typereg-1"); got.viewState != filing.ViewReady || got.revision != 2 {
 		t.Fatalf("missing snapshot changed ready view = %+v", got)
 	}
 }
@@ -631,7 +648,7 @@ func TestF1bMissingEvidenceBootstrappingRepeatsAndAccountBoundWithoutFact(t *tes
 
 func TestF1bProjectorDefaultsAndAccountBoundWithoutTargetChangesNothing(t *testing.T) {
 	t.Parallel()
-	if projector := filing.NewViewProjector(nil, nil); projector == nil {
+	if filing.NewViewProjector(nil, nil) == nil {
 		t.Fatal("NewViewProjector(nil, nil) = nil")
 	}
 	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{

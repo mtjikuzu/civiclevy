@@ -103,7 +103,7 @@ func TestFilingSnapshotReaderWrapsErrorsAndAllowsNilService(t *testing.T) {
 	if !errors.Is(err, failure) {
 		t.Fatalf("snapshot error = %v, want wrapped sentinel", err)
 	}
-	if reader := newFilingSnapshotReader(&fakeSnapshotService{}, nil); reader == nil {
+	if newFilingSnapshotReader(&fakeSnapshotService{}, nil) == nil {
 		t.Fatal("reader interface is nil")
 	}
 }

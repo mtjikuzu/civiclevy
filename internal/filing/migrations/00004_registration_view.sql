@@ -25,7 +25,7 @@ CREATE TABLE filing.registration_view (
     view_state             text        NOT NULL CHECK (view_state IN ('bootstrapping', 'ready', 'stale')),
     revision               integer     NOT NULL DEFAULT 1 CHECK (revision >= 1),
     CONSTRAINT registration_view_effective_dates_check
-        CHECK (effective_end = '' OR effective_start = '' OR effective_end >= effective_start)
+        CHECK (length(effective_end) = 0 OR length(effective_start) = 0 OR effective_end >= effective_start)
 );
 ALTER TABLE filing.registration_view OWNER TO civiclevy_owner;
 
@@ -46,7 +46,7 @@ CREATE TABLE filing.registration_view_fact (
     source_event           text        NOT NULL DEFAULT '',
     supersedes             bigint      REFERENCES filing.registration_view_fact(id),
     CONSTRAINT registration_view_fact_effective_dates_check
-        CHECK (effective_until = '' OR effective_until >= effective_from),
+        CHECK (length(effective_until) = 0 OR effective_until >= effective_from),
     CONSTRAINT registration_view_fact_value_object
         CHECK (jsonb_typeof(value) = 'object')
 );
