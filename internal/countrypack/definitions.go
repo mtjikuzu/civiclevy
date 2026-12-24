@@ -58,6 +58,7 @@ type ReturnDefinition struct {
 	TaxDueField    string                     `json:"taxDueField"`
 	NilTemplate    map[string]json.RawMessage `json:"nilTemplate"`
 	Channels       []string                   `json:"channels"`
+	Computations   []Computation              `json:"computations,omitempty"`
 	RateTables     map[string]RateTable       `json:"rateTables,omitempty"`
 }
 
@@ -222,7 +223,7 @@ func (p *Pack) checkReturnDefinition(def ReturnDefinition) error {
 	if err := checkDefinitionRateTables(def, setting); err != nil {
 		return err
 	}
-	return nil
+	return p.checkDefinitionComputations(def, setting)
 }
 
 func checkEffectiveRange(from, until string) error {
