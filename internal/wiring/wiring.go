@@ -218,10 +218,14 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				c = clock.RealClock{}
 			}
 			obligations := filing.NewObligationHandler(services.FilingStore, pack, c)
+			requests := filing.NewRequestHandler(services.FilingStore, pack, c)
 			opts = append(opts,
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
+				server.WithRoute(filing.ExtensionRequestsPath, requests),
+				server.WithRoute(filing.FilingRequestsPath, requests),
+				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
 			)
 		}
 		opts = append(opts, services.Routes...)
