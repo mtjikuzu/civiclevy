@@ -53,7 +53,7 @@ func (p *ViewProjector) applyFrequencyChange(ctx context.Context, tx pgx.Tx,
 		return malformed("frequency change event is missing a registration reference")
 	}
 	view, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
-	if err != nil || !found {
+	if err != nil || !found || view.State == registrationStateClosed {
 		return err
 	}
 	now := p.clock.Now().UTC()
@@ -166,7 +166,7 @@ func cancelFrequencyObligations(ctx context.Context, tx pgx.Tx, view Registratio
 		obligation := cancellableObligation{
 			reference: item.reference, state: item.state, revision: item.revision,
 		}
-		if err := cancelObligation(ctx, tx, view, obligation, obligationCauseFrequency, action); err != nil {
+		if err := cancelObligation(ctx, tx, view, obligation, obligationCauseFrequency, action, false); err != nil {
 			return err
 		}
 		item.state = ObligationCancelled
