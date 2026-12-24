@@ -394,6 +394,12 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 		t.Fatalf("ensureTemplate on existing template: %v", err)
 	}
 
+	assertTemplatePublished(t, base, staging, name)
+	assertCloneReady(t, base, name)
+}
+
+func assertTemplatePublished(t *testing.T, base, staging, name string) {
+	t.Helper()
 	admin, err := pgx.Connect(t.Context(), base)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
@@ -416,9 +422,12 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 	if allowConn {
 		t.Fatal("published template accepts connections, want it sealed")
 	}
+}
 
+func assertCloneReady(t *testing.T, base, template string) {
+	t.Helper()
 	clone := DatabaseName("clone")
-	if err := createDatabase(t.Context(), base, clone, name); err != nil {
+	if err := createDatabase(t.Context(), base, clone, template); err != nil {
 		t.Fatalf("clone template: %v", err)
 	}
 	t.Cleanup(func() {

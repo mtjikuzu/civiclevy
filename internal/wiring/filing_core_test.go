@@ -173,9 +173,25 @@ func TestFilingRoleCoreRefusalsArchiveAndGrants(t *testing.T) {
 
 func assertCoreGrantsMatchBothRuntimeRoles(t *testing.T, base string) {
 	t.Helper()
-	ctx := t.Context()
 	admin := connectURL(t, base)
-	rows, err := admin.Query(ctx, `
+	relations := coreRelationNames(t, admin)
+	want := coreRelationPrivileges()
+	if len(relations) != len(want) {
+		t.Fatalf("core relations = %v, want %d known relations", relations, len(want))
+	}
+	for _, name := range relations {
+		expected, known := want[name]
+		if !known {
+			t.Fatalf("unexpected core relation %s", name)
+		}
+		assertCoreRelationPrivileges(t, admin, name, expected)
+	}
+	assertCoreSchemaAndRoutineGrants(t, admin)
+}
+
+func coreRelationNames(t *testing.T, admin *pgx.Conn) []string {
+	t.Helper()
+	rows, err := admin.Query(t.Context(), `
 		SELECT c.relname
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = 'core' AND c.relkind IN ('r', 'p', 'f', 'v', 'm')
@@ -195,12 +211,15 @@ func assertCoreGrantsMatchBothRuntimeRoles(t *testing.T, base string) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate core relations: %v", err)
 	}
+	return relations
+}
 
+func coreRelationPrivileges() map[string]map[string]bool {
 	readOnly := map[string]bool{"SELECT": true}
 	appendOnly := map[string]bool{"SELECT": true, "INSERT": true}
 	readWrite := map[string]bool{"SELECT": true, "UPDATE": true}
 	mutable := map[string]bool{"SELECT": true, "INSERT": true, "UPDATE": true, "DELETE": true}
-	want := map[string]map[string]bool{
+	return map[string]map[string]bool{
 		"audit_checkpoint":   readOnly,
 		"audit_head":         readWrite,
 		"audit_link":         appendOnly,
@@ -213,36 +232,39 @@ func assertCoreGrantsMatchBothRuntimeRoles(t *testing.T, base string) {
 		"mutation_audit":     appendOnly,
 		"pack_archive":       appendOnly,
 	}
-	if len(relations) != len(want) {
-		t.Fatalf("core relations = %v, want %d known relations", relations, len(want))
-	}
-	privileges := []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"}
-	for _, name := range relations {
-		expected, known := want[name]
-		if !known {
-			t.Fatalf("unexpected core relation %s", name)
-		}
-		qualified := pgx.Identifier{"core", name}.Sanitize()
-		for _, privilege := range privileges {
-			var registryHas, filingHas bool
-			if err := admin.QueryRow(ctx, `
-				SELECT has_table_privilege($1, $2, $3),
-				       has_table_privilege($4, $2, $3)`,
-				registryRole, qualified, privilege, filingRole,
-			).Scan(&registryHas, &filingHas); err != nil {
-				t.Fatalf("read privileges on %s: %v", qualified, err)
-			}
-			if registryHas != filingHas {
-				t.Fatalf("%s %s = registry %v filing %v, want identical", qualified, privilege, registryHas, filingHas)
-			}
-			if registryHas != expected[privilege] {
-				t.Fatalf("%s %s = %v, want %v", qualified, privilege, registryHas, expected[privilege])
-			}
-		}
-	}
+}
 
+func assertCoreRelationPrivileges(t *testing.T, admin *pgx.Conn, name string, expected map[string]bool) {
+	t.Helper()
+	qualified := pgx.Identifier{"core", name}.Sanitize()
+	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
+		registryHas, filingHas := coreRelationPrivilege(t, admin, qualified, privilege)
+		if registryHas != filingHas {
+			t.Fatalf("%s %s = registry %v filing %v, want identical", qualified, privilege, registryHas, filingHas)
+		}
+		if registryHas != expected[privilege] {
+			t.Fatalf("%s %s = %v, want %v", qualified, privilege, registryHas, expected[privilege])
+		}
+	}
+}
+
+func coreRelationPrivilege(t *testing.T, admin *pgx.Conn, qualified, privilege string) (bool, bool) {
+	t.Helper()
+	var registryHas, filingHas bool
+	if err := admin.QueryRow(t.Context(), `
+		SELECT has_table_privilege($1, $2, $3),
+		       has_table_privilege($4, $2, $3)`,
+		registryRole, qualified, privilege, filingRole,
+	).Scan(&registryHas, &filingHas); err != nil {
+		t.Fatalf("read privileges on %s: %v", qualified, err)
+	}
+	return registryHas, filingHas
+}
+
+func assertCoreSchemaAndRoutineGrants(t *testing.T, admin *pgx.Conn) {
+	t.Helper()
 	var schemaUsageRegistry, schemaUsageFiling bool
-	if err := admin.QueryRow(ctx, `
+	if err := admin.QueryRow(t.Context(), `
 		SELECT has_schema_privilege($1, 'core', 'USAGE'),
 		       has_schema_privilege($2, 'core', 'USAGE')`,
 		registryRole, filingRole).Scan(&schemaUsageRegistry, &schemaUsageFiling); err != nil {
@@ -252,7 +274,7 @@ func assertCoreGrantsMatchBothRuntimeRoles(t *testing.T, base string) {
 		t.Fatalf("core USAGE = registry %v filing %v, want both", schemaUsageRegistry, schemaUsageFiling)
 	}
 	var routines, executable int
-	if err := admin.QueryRow(ctx, `
+	if err := admin.QueryRow(t.Context(), `
 		SELECT count(*),
 		       count(*) FILTER (
 		           WHERE has_function_privilege($1, p.oid, 'EXECUTE')
