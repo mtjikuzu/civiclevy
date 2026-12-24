@@ -16,6 +16,7 @@ const (
 	maxDueRuleDay    = 31
 	maxDueRuleDays   = 366
 	maxDueRuleMonths = 24
+	suffixCadences   = ".cadences"
 )
 
 // FilingPolicy holds the filing settings from the pack.
@@ -98,18 +99,18 @@ func (p *Pack) checkReturnType(rt ReturnType) error {
 
 func (p *Pack) checkReturnTypeCadences(setting string, tax TaxType, cadences []string) error {
 	if len(cadences) == 0 {
-		return invalid(setting+".cadences", "missing cadences")
+		return invalid(setting+suffixCadences, "missing cadences")
 	}
 	for i, cadence := range cadences {
 		months, ok := CadenceMonths(cadence)
 		if !ok || months == 0 {
-			return invalid(setting+".cadences", "unsupported cadence")
+			return invalid(setting+suffixCadences, "unsupported cadence")
 		}
 		if slices.Contains(cadences[:i], cadence) {
-			return invalid(setting+".cadences", reasonDuplicateCode)
+			return invalid(setting+suffixCadences, reasonDuplicateCode)
 		}
 		if !p.supportsCadence(tax, cadence) {
-			return invalid(setting+".cadences", "cadence not served by tax type")
+			return invalid(setting+suffixCadences, "cadence not served by tax type")
 		}
 	}
 	return nil
