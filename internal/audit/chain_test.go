@@ -76,7 +76,7 @@ func TestE14qConcurrentMutationsSurviveRestartOnceInCommitOrder(t *testing.T) {
 
 func TestE14qRollbackLeavesNoGapAndCopyRevealsFirstBrokenLink(t *testing.T) {
 	t.Parallel()
-	db := storetest.New(t)
+	db := storetest.NewAdmin(t)
 	ctx := t.Context()
 	initial := chainHead(t, db, 0)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
@@ -122,7 +122,7 @@ func TestE14qRollbackLeavesNoGapAndCopyRevealsFirstBrokenLink(t *testing.T) {
 
 func TestChainReportsStorageFailures(t *testing.T) {
 	t.Parallel()
-	db := storetest.New(t)
+	db := storetest.NewAdmin(t)
 	head := chainHead(t, db, 0)
 	head.Digest[0]++
 	if err := VerifyChain(t.Context(), db, head); err == nil || err.Error() != "broken audit link at position 0" {

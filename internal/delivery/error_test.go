@@ -14,7 +14,7 @@ import (
 
 func TestConstructorClockDefaultsAndEmptyMaterialize(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	dispatcher := NewDispatcher(nil, nil, Config{}, nil)
 	if dispatcher.clock == nil {
 		t.Fatal("NewDispatcher(nil clock) left clock nil")
@@ -36,7 +36,7 @@ func TestConstructorClockDefaultsAndEmptyMaterialize(t *testing.T) {
 
 func TestClosedStoreReturnsErrors(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	c := newTestClock(testInstant)
 	dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{"local": SenderFunc(
 		func(context.Context, string, outbox.Event) error { return nil })}))
@@ -70,7 +70,7 @@ func TestClosedStoreReturnsErrors(t *testing.T) {
 
 func TestClaimDecodeErrorIsReturned(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("decode-subject", "application_submitted", "draft", "submitted"))
 	if _, err := st.Exec(t.Context(),
@@ -96,7 +96,7 @@ func TestAttemptInsertErrorsReturned(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			st := storetest.New(t)
+			st := storetest.NewAdmin(t)
 			c := newTestClock(testInstant)
 			commitEvent(t, st, transition("attempt-error-subject", "application_submitted", "draft", "submitted"))
 			createFailTrigger(t, st, "event_delivery_attempt", "INSERT", "fail_attempt_insert")
@@ -135,7 +135,7 @@ func TestLeaseLostResultsAreIgnored(t *testing.T) {
 
 func runLeaseLostCase(t *testing.T, maxAttempts int, sendFail bool) {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("lease-lost-subject", "application_submitted", "draft", "submitted"))
 	cfg := testConfig()
@@ -182,7 +182,7 @@ func TestFailureWriteErrorsReturned(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			st := storetest.New(t)
+			st := storetest.NewAdmin(t)
 			c := newTestClock(testInstant)
 			commitEvent(t, st, transition("write-error-subject", "application_submitted", "draft", "submitted"))
 			createFailTriggerWhen(t, st, tt.table, tt.timing, "fail_write", tt.condition)
@@ -222,7 +222,7 @@ func TestRequeueDeadLetterInternalErrors(t *testing.T) {
 
 func runRequeueErrorCase(t *testing.T, tt requeueErrorCase) {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.NewAdmin(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("requeue-error-subject", "application_submitted", "draft", "submitted"))
 	cfg := testConfig()
@@ -279,7 +279,7 @@ func TestReceiverInsertErrors(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			st := storetest.New(t)
+			st := storetest.NewAdmin(t)
 			c := newTestClock(testInstant)
 			event := commitEvent(t, st, transition("receiver-error-subject", "application_submitted", "draft", "submitted"))
 			if _, err := st.Exec(t.Context(),
