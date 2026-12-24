@@ -19,11 +19,7 @@ var ErrYearEndPeriodTooLong = errors.New("year_end_period_too_long")
 // ObligationCancelled is the state of an obligation removed by a registry fact.
 const ObligationCancelled = "cancelled"
 
-const (
-	obligationCauseYearEnd = "year_end"
-	obligationStateFiled   = "filed"
-	obligationStateWaived  = "waived"
-)
+const obligationCauseYearEnd = "year_end"
 
 type staleViewRejection struct {
 	err error
