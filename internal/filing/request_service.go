@@ -1,0 +1,458 @@
+package filing
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const (
+	requestColumns   = `reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, payload, reason, revision`
+	requestOpenQuery = `SELECT state FROM request
+		WHERE kind = $1 AND subject_kind = $2 AND subject_reference = $3
+		  AND state IN ('draft', 'proposed', 'sent_back')
+		ORDER BY CASE state WHEN 'proposed' THEN 0 ELSE 1 END
+		LIMIT 1`
+	requestPointerWithdrawal = "/request"
+)
+
+// RequestService owns the shared Filing request record and extension requests.
+type RequestService struct {
+	store *store.Store
+	pack  *countrypack.Pack
+	clock clock.Clock
+}
+
+// NewRequestService builds the request service over a Filing store, pack and
+// injected clock.
+func NewRequestService(st *store.Store, pack *countrypack.Pack, c clock.Clock) *RequestService {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	return &RequestService{store: st, pack: pack, clock: c}
+}
+
+// CreateExtensionRequest proposes an extension for an obligation owned by
+// actor. The request never changes the obligation or its due date.
+func (s *RequestService) CreateExtensionRequest(ctx context.Context, actor auth.Principal,
+	obligationRef string, in ExtensionRequestInput,
+) (RequestView, error) {
+	if err := requireRequestApplicant(actor); err != nil {
+		return RequestView{}, err
+	}
+	if err := s.validate(); err != nil {
+		return RequestView{}, err
+	}
+	reason, days, err := validateExtensionRequest(in.Reason, in.RequestedDays, s.pack.Filing.Extensions)
+	if err != nil {
+		return RequestView{}, err
+	}
+	now := s.clock.Now().UTC()
+	day, err := s.pack.LocalDay(now)
+	if err != nil {
+		return RequestView{}, fmt.Errorf("extension request local day: %w", err)
+	}
+	var out RequestView
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := s.proposeExtension(ctx, tx, actor, obligationRef, reason, days, day, now)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return RequestView{}, err
+	}
+	return out, nil
+}
+
+func (s *RequestService) proposeExtension(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	obligationRef, reason string, days int, day string, now time.Time,
+) (RequestView, error) {
+	record, err := loadOwnedObligationForRequest(ctx, tx, actor, obligationRef)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if err := checkExtensionObligationState(record); err != nil {
+		return RequestView{}, err
+	}
+	if err := checkExtensionOpenRequest(ctx, tx, obligationRef); err != nil {
+		return RequestView{}, err
+	}
+	if err := checkExtensionLimit(ctx, tx, record, s.pack.Filing.Extensions.MaxPerObligation); err != nil {
+		return RequestView{}, err
+	}
+	ext := s.pack.Filing.Extensions
+	tooLate, err := extensionTooLate(day, record.EffectiveDueDate, ext.MinDaysBeforeDue, ext.AllowAfterDue)
+	if err != nil {
+		return RequestView{}, fmt.Errorf("check extension timing for %s: %w", obligationRef, err)
+	}
+	if tooLate {
+		return RequestView{}, &RequestValidationError{Issues: []RequestIssue{{
+			Pointer: requestPointerSubject, Reason: reasonExtensionTooLate,
+			Detail: "the obligation is too close to its due date for an extension request",
+		}}}
+	}
+	proposedDue, err := proposedExtensionDue(s.pack, record.EffectiveDueDate, days)
+	if err != nil {
+		return RequestView{}, fmt.Errorf("compute proposed due date for %s: %w", obligationRef, err)
+	}
+	payload, err := json.Marshal(ExtensionPayload{
+		RequestedDays: days, CurrentDueDate: record.EffectiveDueDate, ProposedDueDate: proposedDue,
+	})
+	if err != nil {
+		return RequestView{}, fmt.Errorf("encode extension payload: %w", err)
+	}
+	req := Request{
+		Reference: newRequestReference(), Kind: RequestKindExtension,
+		SubjectKind: RequestSubjectObligation, SubjectReference: obligationRef,
+		SubjectRevision: record.Revision, State: RequestStateProposed,
+		ProposedBy: string(actor.ID), Office: record.Office,
+		Payload: payload, Reason: reason, Revision: 1,
+	}
+	if err := insertRequest(ctx, tx, req); err != nil {
+		return RequestView{}, err
+	}
+	if err := appendRequestHistory(ctx, tx, req.Reference, 1, "", RequestStateProposed,
+		requestCauseProposed, string(actor.ID), now); err != nil {
+		return RequestView{}, err
+	}
+	history, err := loadRequestHistory(ctx, tx, req.Reference)
+	if err != nil {
+		return RequestView{}, err
+	}
+	return buildRequestView(req, history)
+}
+
+func loadOwnedObligationForRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	obligationRef string,
+) (obligationRecord, error) {
+	record, found, err := loadObligationForRequest(ctx, tx, obligationRef)
+	if err != nil {
+		return obligationRecord{}, err
+	}
+	if !found {
+		return obligationRecord{}, domain.ErrNotFound
+	}
+	if record.ViewState != ViewReady {
+		return obligationRecord{}, registrationViewNotReady()
+	}
+	if actor.ID == "" || record.OwnerPrincipal != string(actor.ID) {
+		return obligationRecord{}, domain.ErrNotFound
+	}
+	return record, nil
+}
+
+func checkExtensionObligationState(record obligationRecord) error {
+	if record.State == obligationStateFiled || record.FiledReturn != "" {
+		return domain.NewConflict(domain.ReasonObligationAlreadyFiled, requestPointerSubject,
+			"the obligation is already filed")
+	}
+	if record.State == obligationStateCancelled || record.State == obligationStateWaived {
+		return domain.NewConflict(domain.ReasonInvalidState, requestPointerSubject,
+			"the obligation is cancelled or waived and cannot be extended")
+	}
+	return nil
+}
+
+func checkExtensionOpenRequest(ctx context.Context, tx pgx.Tx, obligationRef string) error {
+	var state string
+	err := tx.QueryRow(ctx, requestOpenQuery, RequestKindExtension,
+		RequestSubjectObligation, obligationRef).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load open extension request for %s: %w", obligationRef, err)
+	}
+	if state == RequestStateProposed {
+		return domain.NewConflict(domain.ReasonExtensionAlreadyPending, requestPointerSubject,
+			"an extension request is already pending for the obligation")
+	}
+	return domain.NewConflict(domain.ReasonRequestAlreadyOpen, requestPointerSubject,
+		"a request of the same kind is already open for the obligation")
+}
+
+func checkExtensionLimit(ctx context.Context, tx pgx.Tx, record obligationRecord, limit int) error {
+	var approved int
+	obligationRef := record.Reference
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM request
+		 WHERE kind = $1 AND subject_kind = $2 AND subject_reference = $3 AND state = $4`,
+		RequestKindExtension, RequestSubjectObligation, obligationRef,
+		RequestStateApproved).Scan(&approved); err != nil {
+		return fmt.Errorf("count approved extensions for %s: %w", obligationRef, err)
+	}
+	if approved == 0 && record.ExtendedDueDate != "" {
+		approved = 1
+	}
+	if approved >= limit {
+		return domain.NewConflict(domain.ReasonExtensionLimitReached, requestPointerSubject,
+			"the obligation has reached the pack extension limit")
+	}
+	return nil
+}
+
+// GetRequest returns one request when actor proposed it.
+func (s *RequestService) GetRequest(ctx context.Context, actor auth.Principal,
+	ref string,
+) (RequestView, error) {
+	if err := requireRequestApplicant(actor); err != nil {
+		return RequestView{}, err
+	}
+	if s.store == nil {
+		return RequestView{}, errors.New("filing store unavailable")
+	}
+	req, found, err := loadRequest(ctx, s.store, ref, false)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if !found || req.ProposedBy != string(actor.ID) {
+		return RequestView{}, domain.ErrNotFound
+	}
+	history, err := loadRequestHistory(ctx, s.store, ref)
+	if err != nil {
+		return RequestView{}, err
+	}
+	return buildRequestView(req, history)
+}
+
+// WithdrawRequest moves a proposed request to withdrawn and appends its
+// history row.
+func (s *RequestService) WithdrawRequest(ctx context.Context, actor auth.Principal,
+	ref string, in RequestWithdrawalInput,
+) (RequestView, error) {
+	if err := requireRequestApplicant(actor); err != nil {
+		return RequestView{}, err
+	}
+	if err := validateWithdrawalRequest(in); err != nil {
+		return RequestView{}, err
+	}
+	if s.store == nil {
+		return RequestView{}, errors.New("filing store unavailable")
+	}
+	now := s.clock.Now().UTC()
+	var out RequestView
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := withdrawRequest(ctx, tx, actor, ref, in, now)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return RequestView{}, err
+	}
+	return out, nil
+}
+
+func withdrawRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	ref string, in RequestWithdrawalInput, now time.Time,
+) (RequestView, error) {
+	req, found, err := loadRequest(ctx, tx, ref, true)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if !found || req.ProposedBy != string(actor.ID) {
+		return RequestView{}, domain.ErrNotFound
+	}
+	if req.State != RequestStateProposed {
+		return RequestView{}, domain.NewConflict(domain.ReasonInvalidState, requestPointerWithdrawal,
+			"only a proposed request can be withdrawn")
+	}
+	if in.Revision != nil && *in.Revision != req.Revision {
+		return RequestView{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision",
+			"revision does not match the current request revision")
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE request SET state = $2, revision = revision + 1
+		 WHERE reference = $1 AND revision = $3 AND state = $4`,
+		ref, RequestStateWithdrawn, req.Revision, RequestStateProposed)
+	if err != nil {
+		return RequestView{}, fmt.Errorf("withdraw request %s: %w", ref, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return RequestView{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision",
+			"request changed before the withdrawal committed")
+	}
+	next, err := nextRequestHistorySequence(ctx, tx, ref)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if err := appendRequestHistory(ctx, tx, ref, next, RequestStateProposed,
+		RequestStateWithdrawn, requestCauseWithdrawn, string(actor.ID), now); err != nil {
+		return RequestView{}, err
+	}
+	req.State = RequestStateWithdrawn
+	req.Revision++
+	history, err := loadRequestHistory(ctx, tx, ref)
+	if err != nil {
+		return RequestView{}, err
+	}
+	return buildRequestView(req, history)
+}
+
+func (s *RequestService) validate() error {
+	if s == nil || s.store == nil {
+		return errors.New("filing store unavailable")
+	}
+	if s.pack == nil {
+		return errors.New("filing pack unavailable")
+	}
+	if s.pack.Filing.Extensions.Days <= 0 {
+		return errors.New("filing extensions are not configured")
+	}
+	return nil
+}
+
+func requireRequestApplicant(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasRole(auth.RoleApplicant) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
+			"caller lacks a role that may manage filing requests")
+	}
+	return nil
+}
+
+func loadObligationForRequest(ctx context.Context, tx pgx.Tx,
+	ref string,
+) (obligationRecord, bool, error) {
+	record, err := scanObligationRecord(tx.QueryRow(ctx,
+		`SELECT `+obligationReadColumns+`
+		 FROM obligation o JOIN registration_view rv
+		   ON rv.registration_reference = o.registration_reference
+		 WHERE o.reference = $1 AND rv.registration_reference = o.registration_reference
+		 FOR UPDATE OF o`, ref))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return obligationRecord{}, false, nil
+	}
+	if err != nil {
+		return obligationRecord{}, false, fmt.Errorf("load obligation %s for request: %w", ref, err)
+	}
+	return record, true, nil
+}
+
+func insertRequest(ctx context.Context, tx pgx.Tx, req Request) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO request
+		 (reference, kind, subject_kind, subject_reference, subject_revision, state,
+		  proposed_by, office, payload, schedule, reason, revision)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '{}'::jsonb, $10, $11)`,
+		req.Reference, req.Kind, req.SubjectKind, req.SubjectReference,
+		req.SubjectRevision, req.State, req.ProposedBy, req.Office,
+		req.Payload, req.Reason, req.Revision)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
+			pgErr.ConstraintName == "request_open_subject_key" {
+			return domain.NewConflict(domain.ReasonRequestAlreadyOpen, requestPointerSubject,
+				"a request of the same kind is already open for the subject")
+		}
+		return fmt.Errorf("insert request %s: %w", req.Reference, err)
+	}
+	return nil
+}
+
+type requestQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func loadRequest(ctx context.Context, q requestQuerier, ref string, forUpdate bool) (Request, bool, error) {
+	query := `SELECT ` + requestColumns + ` FROM request WHERE reference = $1`
+	if forUpdate {
+		query += " FOR UPDATE"
+	}
+	var req Request
+	err := q.QueryRow(ctx, query, ref).Scan(
+		&req.Reference, &req.Kind, &req.SubjectKind, &req.SubjectReference,
+		&req.SubjectRevision, &req.State, &req.ProposedBy, &req.Office,
+		&req.Payload, &req.Reason, &req.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Request{}, false, nil
+	}
+	if err != nil {
+		return Request{}, false, fmt.Errorf("load request %s: %w", ref, err)
+	}
+	return req, true, nil
+}
+
+func nextRequestHistorySequence(ctx context.Context, tx pgx.Tx, ref string) (int, error) {
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM request_history WHERE request = $1`,
+		ref).Scan(&sequence); err != nil {
+		return 0, fmt.Errorf("next request history sequence for %s: %w", ref, err)
+	}
+	return sequence, nil
+}
+
+func appendRequestHistory(ctx context.Context, tx pgx.Tx, ref string, sequence int,
+	fromState, toState, cause, actor string, at time.Time,
+) error {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO request_history
+		 (request, sequence, from_state, to_state, cause, actor, recorded_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		ref, sequence, fromState, toState, cause, actor, at.UTC()); err != nil {
+		return fmt.Errorf("append request history for %s: %w", ref, err)
+	}
+	return nil
+}
+
+func loadRequestHistory(ctx context.Context, q requestQuerier,
+	ref string,
+) ([]RequestHistoryEntry, error) {
+	rows, err := q.Query(ctx,
+		`SELECT sequence, from_state, to_state, cause, actor, recorded_at
+		 FROM request_history WHERE request = $1 ORDER BY sequence`, ref)
+	if err != nil {
+		return nil, fmt.Errorf("list request history %s: %w", ref, err)
+	}
+	defer rows.Close()
+	var history []RequestHistoryEntry
+	for rows.Next() {
+		var entry RequestHistoryEntry
+		if err := rows.Scan(&entry.Sequence, &entry.FromState, &entry.ToState,
+			&entry.Cause, &entry.Actor, &entry.RecordedAt); err != nil {
+			return nil, fmt.Errorf("scan request history %s: %w", ref, err)
+		}
+		history = append(history, entry)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate request history %s: %w", ref, err)
+	}
+	return history, nil
+}
+
+func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, error) {
+	view := RequestView{
+		Reference: req.Reference, Kind: req.Kind,
+		SubjectKind: req.SubjectKind, SubjectReference: req.SubjectReference,
+		SubjectRevision: req.SubjectRevision, State: req.State,
+		ProposedBy: req.ProposedBy, Office: req.Office, Reason: req.Reason,
+		Revision: req.Revision, History: history,
+	}
+	if req.Kind == RequestKindExtension {
+		var payload ExtensionPayload
+		if err := json.Unmarshal(req.Payload, &payload); err != nil {
+			return RequestView{}, fmt.Errorf("decode extension payload for %s: %w", req.Reference, err)
+		}
+		view.RequestedDays = payload.RequestedDays
+		view.CurrentDueDate = payload.CurrentDueDate
+		view.ProposedDueDate = payload.ProposedDueDate
+	}
+	return view, nil
+}
