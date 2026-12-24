@@ -1,0 +1,312 @@
+package filing
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/filing/calendar"
+)
+
+// ActionObligationCreated is the Filing event published for each newly
+// derived obligation.
+const ActionObligationCreated = "obligation_created"
+
+// ObligationScheduled is the state a newly derived obligation starts in.
+const ObligationScheduled = "scheduled"
+
+const (
+	obligationReferencePrefix = "obligation-"
+	obligationCauseDerived    = "derived"
+)
+
+// Obligation is one derived filing duty for a registration, return type and
+// period. PeriodEnd is exclusive.
+type Obligation struct {
+	Reference             string
+	RegistrationReference string
+	ReturnType            string
+	PeriodStart           string
+	PeriodEnd             string
+	OpensOn               string
+	StatutoryDueDate      string
+	EffectiveDueDate      string
+	ExtendedDueDate       string
+	State                 string
+	CancelReason          string
+	FinalPeriod           bool
+	OriginalPeriodEnd     string
+	FiledReturn           string
+	FirstFiledOn          string
+	EscalatedOn           string
+	ReviewFlag            bool
+	Revision              int
+}
+
+// ObligationCreatedPayload is the typed payload of an obligation_created
+// Filing event.
+type ObligationCreatedPayload struct {
+	Obligation            string `json:"obligation"`
+	RegistrationReference string `json:"registration_reference"`
+	ReturnType            string `json:"return_type"`
+	PeriodStart           string `json:"period_start"`
+	PeriodEnd             string `json:"period_end"`
+	OpensOn               string `json:"opens_on"`
+	StatutoryDueDate      string `json:"statutory_due_date"`
+	EffectiveDueDate      string `json:"effective_due_date"`
+}
+
+// Schema names the version 1 obligation_created payload.
+func (ObligationCreatedPayload) Schema() domain.PayloadSchema {
+	return domain.VersionOne("ObligationCreated")
+}
+
+// ObligationReference returns the stable reference for one registration,
+// return type and period start.
+func ObligationReference(registrationReference, returnType, periodStart string) string {
+	sum := sha256.Sum256([]byte(registrationReference + "\x00" + returnType + "\x00" + periodStart))
+	return obligationReferencePrefix + hex.EncodeToString(sum[:16])
+}
+
+// DeriveObligations computes the periods an active, scheduled, non-exempt,
+// non-dormant registration owes from its effective start through the pack's
+// horizon. It is a pure function of the view facts, the pack and the
+// statutory local day.
+func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf string) ([]Obligation, error) {
+	if view.ViewState != "" && view.ViewState != ViewReady {
+		return nil, nil
+	}
+	if view.RegistrationReference == "" {
+		return nil, fmt.Errorf("derive obligations: registration reference is missing")
+	}
+	if !registrationActive(view) {
+		return nil, domain.NewConflict(domain.ReasonRegistrationNotEligible,
+			"/registration_reference", "the registration is not active for that period")
+	}
+	if view.Dormant || view.Exempt {
+		return nil, nil
+	}
+	if pack == nil {
+		return nil, fmt.Errorf("derive obligations: pack is unavailable")
+	}
+	tax, found := pack.TaxDefinition(view.TaxType)
+	if !found || !tax.Scheduled {
+		return nil, nil
+	}
+	returnType, found := returnTypeFor(pack, view.TaxType, view.Frequency)
+	if !found {
+		return nil, nil
+	}
+	if pack.Filing.ObligationHorizonMonths <= 0 {
+		return nil, fmt.Errorf("derive obligations: pack obligation horizon is invalid")
+	}
+	through, err := horizonThrough(asOf, pack.Filing.ObligationHorizonMonths)
+	if err != nil {
+		return nil, err
+	}
+	return derivePeriods(view, pack, returnType, through)
+}
+
+func registrationActive(view RegistrationView) bool {
+	if view.State != "active" {
+		return false
+	}
+	return view.ParentState == "" || view.ParentState == "active"
+}
+
+func returnTypeFor(pack *countrypack.Pack, taxType, frequency string) (countrypack.ReturnType, bool) {
+	for _, returnType := range pack.Filing.ReturnTypes {
+		if returnType.TaxType != taxType {
+			continue
+		}
+		for _, cadence := range returnType.Cadences {
+			if cadence == frequency {
+				return returnType, true
+			}
+		}
+	}
+	return countrypack.ReturnType{}, false
+}
+
+func horizonThrough(asOf string, months int) (string, error) {
+	day, err := time.Parse(time.DateOnly, asOf)
+	if err != nil {
+		return "", fmt.Errorf("derive obligations: invalid statutory day %q: %w", asOf, err)
+	}
+	firstOfMonth := time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, time.UTC)
+	horizonEnd := firstOfMonth.AddDate(0, months, 0).AddDate(0, 0, -1)
+	return horizonEnd.Format(time.DateOnly), nil
+}
+
+func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType countrypack.ReturnType, through string) ([]Obligation, error) {
+	yearEnd := view.FiscalYearEnd
+	if yearEnd == "" {
+		yearEnd = pack.Taxes.FiscalYearEnd
+	}
+	periods, err := calendar.Periods(calendar.Schedule{
+		Frequency:      view.Frequency,
+		YearEnd:        yearEnd,
+		EffectiveStart: view.EffectiveStart,
+		Through:        through,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("derive obligations for %s: %w", view.RegistrationReference, err)
+	}
+	obligations := make([]Obligation, 0, len(periods))
+	for _, period := range periods {
+		due, err := calendar.ComputeDueDates(period, returnType, pack.Calendar)
+		if err != nil {
+			return nil, fmt.Errorf("derive obligations for %s: %w", view.RegistrationReference, err)
+		}
+		obligations = append(obligations, Obligation{
+			Reference:             ObligationReference(view.RegistrationReference, returnType.Code, period.Start),
+			RegistrationReference: view.RegistrationReference,
+			ReturnType:            returnType.Code,
+			PeriodStart:           period.Start,
+			PeriodEnd:             period.End,
+			OpensOn:               due.OpensOn,
+			StatutoryDueDate:      due.StatutoryDueDate,
+			EffectiveDueDate:      due.EffectiveDueDate,
+			State:                 ObligationScheduled,
+			Revision:              1,
+		})
+	}
+	return obligations, nil
+}
+
+// ReconcileObligations derives the registration's periods and stores every
+// missing obligation with its history and obligation_created event. Existing
+// obligations are left untouched.
+func ReconcileObligations(ctx context.Context, tx pgx.Tx, view RegistrationView, pack *countrypack.Pack,
+	asOf, sourceEvent, actor string, now time.Time,
+) error {
+	derived, err := DeriveObligations(view, pack, asOf)
+	if err != nil {
+		return err
+	}
+	if len(derived) == 0 {
+		return nil
+	}
+	existing, err := obligationKeys(ctx, tx, view.RegistrationReference)
+	if err != nil {
+		return err
+	}
+	for _, obligation := range derived {
+		if existing[obligationKey(obligation.ReturnType, obligation.PeriodStart)] {
+			continue
+		}
+		if err := storeObligation(ctx, tx, view, obligation, sourceEvent, actor, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func obligationKey(returnType, periodStart string) string {
+	return returnType + "\x00" + periodStart
+}
+
+func obligationKeys(ctx context.Context, tx pgx.Tx, registrationReference string) (map[string]bool, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT return_type, period_start FROM obligation WHERE registration_reference = $1`,
+		registrationReference)
+	if err != nil {
+		return nil, fmt.Errorf("list obligations for %s: %w", registrationReference, err)
+	}
+	defer rows.Close()
+	keys := make(map[string]bool)
+	for rows.Next() {
+		var returnType, periodStart string
+		if err := rows.Scan(&returnType, &periodStart); err != nil {
+			return nil, fmt.Errorf("scan obligation key for %s: %w", registrationReference, err)
+		}
+		keys[obligationKey(returnType, periodStart)] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate obligations for %s: %w", registrationReference, err)
+	}
+	return keys, nil
+}
+
+func storeObligation(ctx context.Context, tx pgx.Tx, view RegistrationView, obligation Obligation,
+	sourceEvent, actor string, now time.Time,
+) error {
+	tag, err := tx.Exec(ctx,
+		`INSERT INTO obligation
+		 (reference, registration_reference, return_type, period_start, period_end,
+		  opens_on, statutory_due_date, effective_due_date, state, revision)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		 ON CONFLICT (registration_reference, return_type, period_start) DO NOTHING`,
+		obligation.Reference, obligation.RegistrationReference, obligation.ReturnType,
+		obligation.PeriodStart, obligation.PeriodEnd, obligation.OpensOn,
+		obligation.StatutoryDueDate, obligation.EffectiveDueDate, obligation.State,
+		obligation.Revision)
+	if err != nil {
+		return fmt.Errorf("insert obligation %s: %w", obligation.Reference, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if err := appendObligationHistory(ctx, tx, obligation.Reference, sourceEvent, actor, now); err != nil {
+		return err
+	}
+	return publishObligationCreated(ctx, tx, view, obligation, now)
+}
+
+func appendObligationHistory(ctx context.Context, tx pgx.Tx, reference, sourceEvent, actor string, now time.Time) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO obligation_history
+		 (obligation, sequence, from_state, to_state, cause, source_event, actor, recorded_at)
+		 VALUES ($1, 1, '', $2, $3, $4, $5, $6)`,
+		reference, ObligationScheduled, obligationCauseDerived, sourceEvent, actor, now.UTC())
+	if err != nil {
+		return fmt.Errorf("append obligation history for %s: %w", reference, err)
+	}
+	return nil
+}
+
+func publishObligationCreated(ctx context.Context, tx pgx.Tx, view RegistrationView, obligation Obligation, now time.Time) error {
+	revision := view.Revision
+	if revision < 1 {
+		revision = 1
+	}
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM outbox
+		 WHERE subject = $1 AND revision = $2`,
+		view.RegistrationReference, revision).Scan(&sequence); err != nil {
+		return fmt.Errorf("next obligation_created sequence for %s: %w", view.RegistrationReference, err)
+	}
+	payload := ObligationCreatedPayload{
+		Obligation:            obligation.Reference,
+		RegistrationReference: obligation.RegistrationReference,
+		ReturnType:            obligation.ReturnType,
+		PeriodStart:           obligation.PeriodStart,
+		PeriodEnd:             obligation.PeriodEnd,
+		OpensOn:               obligation.OpensOn,
+		StatutoryDueDate:      obligation.StatutoryDueDate,
+		EffectiveDueDate:      obligation.EffectiveDueDate,
+	}
+	event, err := NewEvent("obligation-created:"+obligation.Reference, ActionObligationCreated,
+		view.RegistrationReference, revision, sequence, now.UTC(), payload)
+	if err != nil {
+		return fmt.Errorf("build obligation_created event for %s: %w", obligation.Reference, err)
+	}
+	if _, err := Append(ctx, tx, event); err != nil {
+		return fmt.Errorf("append obligation_created event for %s: %w", obligation.Reference, err)
+	}
+	return nil
+}
+
+func isRegistrationNotEligible(err error) bool {
+	var conflict domain.ConflictError
+	return errors.As(err, &conflict) &&
+		conflict.Conflict().Reason == domain.ReasonRegistrationNotEligible
+}

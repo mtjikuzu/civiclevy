@@ -129,7 +129,7 @@ func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Cl
 	}
 	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
 	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
-	inbox := newFilingInbox(filingStore, c, reader)
+	inbox := newFilingInbox(filingStore, c, pack, reader)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,

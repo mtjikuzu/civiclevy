@@ -5,11 +5,20 @@ info:
   description: |
     Filing publishes CloudEvents 1.0 from source urn:civiclevy:filing with
     type io.civiclevy.filing.<action>. Each message payload is a typed schema
-    carrying schema_id and schema_version 1. The catalogue starts empty and
-    grows with the Filing item that introduces each event and its payload.
+    carrying schema_id and schema_version 1. The catalogue grows with the
+    Filing item that introduces each event and its payload.
 defaultContentType: application/json
-x-catalogue: {}
-channels: {}
+x-catalogue:
+  obligation_created:
+    - '#/channels/obligations/messages/created'
+channels:
+  obligations:
+    address: filing.obligations
+    description: Filing's obligation lifecycle events, ordered by registration reference.
+    messages:
+      created:
+        x-actions: [obligation_created]
+        payload: {$ref: '#/components/schemas/ObligationCreated'}
 components:
   schemas:
     Event:
@@ -25,6 +34,20 @@ components:
         sequence: {type: integer, minimum: 1}
         revision: {type: integer, minimum: 0}
         data: {$ref: '#/components/schemas/Payload'}
+    ObligationCreated:
+      type: object
+      required: [obligation, registration_reference, return_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date]
+      properties:
+        schema_id: {type: string, const: ObligationCreated}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        opens_on: {type: string, format: date}
+        statutory_due_date: {type: string, format: date}
+        effective_due_date: {type: string, format: date}
     Payload:
       type: object
       required: [schema_id, schema_version]

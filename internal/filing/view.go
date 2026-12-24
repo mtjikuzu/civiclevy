@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 // Registration view states stored in filing.registration_view.
@@ -82,16 +83,23 @@ type SnapshotReader interface {
 type ViewProjector struct {
 	reader SnapshotReader
 	clock  clock.Clock
+	pack   *countrypack.Pack
 	mu     sync.Mutex
 }
 
 // NewViewProjector builds the registration view projector. A nil reader keeps
-// the projector inert for callers that only exercise the inbox ledger.
-func NewViewProjector(reader SnapshotReader, c clock.Clock) *ViewProjector {
+// the projector inert for callers that only exercise the inbox ledger. When a
+// pack is supplied, a ready active view derives its obligations in the same
+// transaction.
+func NewViewProjector(reader SnapshotReader, c clock.Clock, packs ...*countrypack.Pack) *ViewProjector {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	return &ViewProjector{reader: reader, clock: c}
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	return &ViewProjector{reader: reader, clock: c, pack: pack}
 }
 
 // Apply applies one validated event inside the inbox transaction.
@@ -143,7 +151,21 @@ func (p *ViewProjector) applyStart(ctx context.Context, tx pgx.Tx, event Event, 
 	}
 	view := viewFromSnapshot(ref, snap, cutoff)
 	facts := snapshotFacts(view, snap, event.ID, event.Time, cutoff)
-	return saveReadyView(ctx, tx, view, facts, now)
+	if err := saveReadyView(ctx, tx, view, facts, now); err != nil {
+		return err
+	}
+	if p.pack == nil {
+		return nil
+	}
+	day, err := p.pack.LocalDay(now)
+	if err != nil {
+		return fmt.Errorf("derive obligations local day for %s: %w", ref, err)
+	}
+	err = ReconcileObligations(ctx, tx, view, p.pack, day, event.ID, payload.Actor, now)
+	if err != nil && !isRegistrationNotEligible(err) {
+		return err
+	}
+	return nil
 }
 
 func viewRegistrationReference(payload inboxPayload) string {
