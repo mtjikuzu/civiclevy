@@ -221,10 +221,7 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	case outbox.TaskEventType:
 		return s.router.Send(ctx, destination, event)
 	case outbox.EventType(outbox.ActionYearEndChange):
-		if err := s.yearEnd.Receive(ctx, destination, event); err != nil {
-			return err
-		}
-		return s.deliverInstruction(ctx, destination, event)
+		return s.deliverYearEndChange(ctx, destination, event)
 	case outbox.EventType(outbox.ActionFilingResumption):
 		if err := s.resumption.Receive(ctx, destination, event); err != nil {
 			return err
@@ -249,6 +246,24 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	default:
 		return fmt.Errorf("filing destination received unsupported event type %q", event.Type)
 	}
+}
+
+func (s filingDestinationSender) deliverYearEndChange(ctx context.Context, destination string,
+	event outbox.Event,
+) error {
+	if s.inbox != nil {
+		converted, err := filingEventFromOutbox(event)
+		if err != nil {
+			return err
+		}
+		if err := s.inbox.Receive(ctx, destination, converted); err != nil {
+			return err
+		}
+	}
+	if err := s.yearEnd.Receive(ctx, destination, event); err != nil {
+		return err
+	}
+	return s.deliverInstruction(ctx, destination, event)
 }
 
 func (s filingDestinationSender) deliverInstruction(ctx context.Context, destination string,

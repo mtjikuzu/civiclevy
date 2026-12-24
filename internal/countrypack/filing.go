@@ -49,12 +49,13 @@ type FilingExtensions struct {
 // ReturnType names one return type, the tax type and cadences it serves, when
 // its filing window opens and the rule that computes its statutory due date.
 type ReturnType struct {
-	Code            string   `json:"code"`
-	TaxType         string   `json:"taxType"`
-	Cadences        []string `json:"cadences"`
-	Opens           string   `json:"opens"`
-	DueRule         DueRule  `json:"dueRule"`
-	DefinitionFiles []string `json:"definitionFiles,omitempty"`
+	Code                string   `json:"code"`
+	TaxType             string   `json:"taxType"`
+	Cadences            []string `json:"cadences"`
+	Opens               string   `json:"opens"`
+	DueRule             DueRule  `json:"dueRule"`
+	BackPeriodGraceDays int      `json:"backPeriodGraceDays,omitempty"`
+	DefinitionFiles     []string `json:"definitionFiles,omitempty"`
 }
 
 // DueRule computes a statutory due date from a period end. Its kind selects
@@ -161,6 +162,9 @@ func (p *Pack) checkReturnType(rt ReturnType) error {
 	}
 	if rt.Opens != ReturnOpenPeriodEnd && rt.Opens != ReturnOpenPeriodStart {
 		return invalid(setting+".opens", "unknown filing window opening")
+	}
+	if rt.BackPeriodGraceDays < 0 || rt.BackPeriodGraceDays > maxDueRuleDays {
+		return invalid(setting+".backPeriodGraceDays", reasonImpossibleRange)
 	}
 	return rt.DueRule.validate(setting + ".dueRule")
 }

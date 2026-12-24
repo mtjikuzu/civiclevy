@@ -130,6 +130,8 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 		EventTypeSegmentationRecorded, EventTypeAnnualSegmentation,
 		EventTypeTransferSegmentChanged:
 		return p.applyAssignment(ctx, tx, event, payload)
+	case EventTypeYearEndChange:
+		return p.applyYearEnd(ctx, tx, event, payload)
 	default:
 		return nil
 	}
@@ -173,6 +175,7 @@ func (p *ViewProjector) applyStart(ctx context.Context, tx pgx.Tx, event Event, 
 	}
 	err = ReconcileObligations(ctx, tx, ReconcileInput{
 		View: view, Pack: p.pack, AsOf: day,
+		LearnedOn:   learnedLocalDay(p.pack, event.Time, day),
 		SourceEvent: event.ID, Actor: payload.Actor, Now: now,
 	})
 	if err != nil && !isRegistrationNotEligible(err) {
