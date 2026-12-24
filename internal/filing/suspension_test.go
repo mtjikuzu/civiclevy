@@ -624,3 +624,85 @@ func editLifecyclePayload(t *testing.T, event *filing.Event, edit func(map[strin
 	edit(payload)
 	event.Data = inboxPayload(t, payload)
 }
+
+func TestF3bLifecycleFactsWithoutViewAreIgnored(t *testing.T) {
+	t.Parallel()
+	pack := f1dReferencePack(t)
+	at := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	_, receiver := newSuspensionReceiver(t, pack, nil, at)
+	events := []filing.Event{
+		lifecycleEvent(t, "evt-no-view-suspend", filing.EventTypeTypeRegistrationSuspended,
+			"type_registration_suspended", "typereg-absent", "2026-08-10"),
+		lifecycleEvent(t, "evt-no-view-taxpayer", filing.EventTypeTaxpayerReactivated,
+			"taxpayer_reactivated", "", "2026-11-05"),
+	}
+	for _, event := range events {
+		if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
+			t.Fatalf("receive %s without view: %v", event.Type, err)
+		}
+	}
+}
+
+func TestF3bInactiveRegistrationResumptionKeepsCancelledPeriods(t *testing.T) {
+	t.Parallel()
+	pack := f1dReferencePack(t)
+	pack.Filing.ObligationHorizonMonths = 3
+	at := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	const registration = "typereg-vat"
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
+		registration: {snapshot: monthlySnapshotFrom(registration, "2026-08-01", at)},
+	}}
+	st, receiver := newSuspensionReceiver(t, pack, reader, at)
+	startLifecycleRegistration(t, receiver, registration, "2026-08-01")
+	suspend := lifecycleEvent(t, "evt-taxpayer-suspend-inactive", filing.EventTypeTaxpayerSuspended,
+		"taxpayer_suspended", "", "2026-08-10")
+	if err := receiver.Receive(t.Context(), filing.Destination, suspend); err != nil {
+		t.Fatalf("receive taxpayer suspension: %v", err)
+	}
+	reactivate := lifecycleEvent(t, "evt-type-reactivate-inactive", filing.EventTypeTypeRegistrationReactivated,
+		"type_registration_reactivated", registration, "2026-11-05")
+	if err := receiver.Receive(t.Context(), filing.Destination, reactivate); err != nil {
+		t.Fatalf("receive type reactivation under taxpayer suspension: %v", err)
+	}
+	view := readStoredView(t, st, registration)
+	if view.state != "active" || view.parentState != "suspended" {
+		t.Fatalf("view after inactive reactivation = %+v, want active registration with suspended parent", view)
+	}
+	obligations := readLifecycleObligations(t, st, registration)
+	if got := obligations["2026-10-01"]; got.state != filing.ObligationCancelled {
+		t.Fatalf("October under taxpayer suspension = %+v, want cancelled", got)
+	}
+}
+
+func TestF3bResumptionWithoutPackRestoresPeriodsOnly(t *testing.T) {
+	t.Parallel()
+	pack := f1dReferencePack(t)
+	pack.Filing.ObligationHorizonMonths = 3
+	at := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
+	const registration = "typereg-vat"
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
+		registration: {snapshot: monthlySnapshotFrom(registration, "2026-08-01", at)},
+	}}
+	st, receiver := newSuspensionReceiver(t, pack, reader, at)
+	startLifecycleRegistration(t, receiver, registration, "2026-08-01")
+	suspend := lifecycleEvent(t, "evt-suspend-nopack", filing.EventTypeTypeRegistrationSuspended,
+		"type_registration_suspended", registration, "2026-08-10")
+	if err := receiver.Receive(t.Context(), filing.Destination, suspend); err != nil {
+		t.Fatalf("receive suspension: %v", err)
+	}
+	projector := filing.NewViewProjector(nil, clock.NewFixedClock(at))
+	noPack := filing.NewViewReceiver(filing.NewInbox(st, clock.NewFixedClock(at),
+		filing.WithInboxApply(projector.Apply)))
+	resume := lifecycleEvent(t, "evt-resume-nopack", filing.EventTypeTypeRegistrationReactivated,
+		"type_registration_reactivated", registration, "2026-10-05")
+	if err := noPack.Receive(t.Context(), filing.Destination, resume); err != nil {
+		t.Fatalf("receive resumption without pack: %v", err)
+	}
+	obligations := readLifecycleObligations(t, st, registration)
+	if got := obligations["2026-10-01"]; got.state != filing.ObligationScheduled {
+		t.Fatalf("October after resumption without pack = %+v, want restored scheduled", got)
+	}
+	if _, found := obligations["2026-11-01"]; found {
+		t.Fatal("resumption without pack derived November")
+	}
+}
