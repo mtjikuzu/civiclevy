@@ -81,7 +81,8 @@ func ObligationReference(registrationReference, returnType, periodStart string) 
 // statutory local day.
 func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf string) ([]Obligation, error) {
 	if view.ViewState != "" && view.ViewState != ViewReady {
-		return nil, nil
+		return nil, domain.NewConflict(domain.ReasonRegistrationViewNotReady, "/registration_reference",
+			"registration view is missing or stale; repair it from the registry snapshot before deriving obligations")
 	}
 	if view.RegistrationReference == "" {
 		return nil, fmt.Errorf("derive obligations: registration reference is missing")
