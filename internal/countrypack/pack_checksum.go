@@ -24,6 +24,10 @@ func (p *Pack) Checksum() string {
 	sort.Slice(canonical.Guards, func(i, j int) bool {
 		return canonical.Guards[i].Name < canonical.Guards[j].Name
 	})
+	canonical.Filing.Definitions = append([]ReturnDefinition(nil), p.Filing.Definitions...)
+	sort.Slice(canonical.Filing.Definitions, func(i, j int) bool {
+		return compareDefinitions(canonical.Filing.Definitions[i], canonical.Filing.Definitions[j]) < 0
+	})
 
 	data, err := json.Marshal(canonical)
 	if err != nil {
