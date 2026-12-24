@@ -105,28 +105,77 @@ func (i *Inbox) Receive(ctx context.Context, destination string, event Event) er
 		return fmt.Errorf("filing inbox store unavailable")
 	}
 	now := i.clock.Now().UTC()
+	var rejected error
 	err := i.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
-			`INSERT INTO inbox_event (source, event_id, type, subject, applied_at)
-			 VALUES ($1, $2, $3, $4, $5)
-			 ON CONFLICT (source, event_id) DO NOTHING`,
-			event.Source, event.ID, event.Type, event.Subject, now,
-		)
-		if err != nil {
-			return fmt.Errorf("record inbox event: %w", err)
+		applied, err := recordInboxEvent(ctx, tx, event, now)
+		if err != nil || !applied || i.apply == nil {
+			return err
 		}
-		if tag.RowsAffected() == 0 {
+		applyErr := i.apply(ctx, tx, event)
+		if applyErr == nil {
 			return nil
 		}
-		if i.apply != nil {
-			return i.apply(ctx, tx, event)
+		if !commitsRejection(applyErr) {
+			return applyErr
 		}
+		// Keep the durable side effect, such as marking a stale view, while
+		// leaving the event unconsumed so delivery retries and dead-letters it.
+		if err := dropInboxEvent(ctx, tx, event); err != nil {
+			return err
+		}
+		rejected = applyErr
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("receive event %s: %w", event.ID, err)
 	}
+	if rejected != nil {
+		return fmt.Errorf("receive event %s: %w", event.ID, rejected)
+	}
 	return nil
+}
+
+func recordInboxEvent(ctx context.Context, tx pgx.Tx, event Event, now time.Time) (bool, error) {
+	tag, err := tx.Exec(ctx,
+		`INSERT INTO inbox_event (source, event_id, type, subject, applied_at)
+		 VALUES ($1, $2, $3, $4, $5)
+		 ON CONFLICT (source, event_id) DO NOTHING`,
+		event.Source, event.ID, event.Type, event.Subject, now,
+	)
+	if err != nil {
+		return false, fmt.Errorf("record inbox event: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func dropInboxEvent(ctx context.Context, tx pgx.Tx, event Event) error {
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM inbox_event WHERE source = $1 AND event_id = $2`,
+		event.Source, event.ID); err != nil {
+		return fmt.Errorf("drop rejected inbox event: %w", err)
+	}
+	return nil
+}
+
+// commitRejection is implemented by apply errors whose transaction carries a
+// durable refusal effect that must commit while the event stays unconsumed.
+type commitRejection interface {
+	commitRejection() bool
+}
+
+func commitsRejection(err error) bool {
+	for err != nil {
+		rejected, ok := err.(commitRejection)
+		if ok && rejected.commitRejection() {
+			return true
+		}
+		unwrapper, ok := err.(interface{ Unwrap() error })
+		if !ok {
+			return false
+		}
+		err = unwrapper.Unwrap()
+	}
+	return false
 }
 
 func validateDelivery(destination string, event Event) error {
@@ -158,6 +207,9 @@ type inboxPayload struct {
 	Segment               string        `json:"segment"`
 	PreviousSegment       string        `json:"previous_segment"`
 	FiscalYearStart       string        `json:"fiscal_year_start"`
+	PreviousYearEnd       string        `json:"previous_year_end"`
+	NewYearEnd            string        `json:"new_year_end"`
+	TaxpayerRevision      int           `json:"taxpayer_revision"`
 	OrderingKey           string        `json:"ordering_key"`
 	DetailChange          *detailChange `json:"detail_change"`
 }
@@ -193,10 +245,10 @@ func validateInboxEvent(event Event, payload inboxPayload) error {
 	if event.Type != registryEventPrefix+payload.Action {
 		return malformed("event type %q does not match action %q", event.Type, payload.Action)
 	}
-	return validateEventPayload(event, payload)
+	return validateInboxPayload(event, payload)
 }
 
-func validateEventPayload(event Event, payload inboxPayload) error {
+func validateInboxPayload(event Event, payload inboxPayload) error {
 	switch event.Type {
 	case EventTypeFilingRegistrationStart:
 		return validateFilingStart(payload)
@@ -215,6 +267,8 @@ func validateEventPayload(event Event, payload inboxPayload) error {
 		EventTypeSegmentationRecorded, EventTypeAnnualSegmentation,
 		EventTypeTransferSegmentChanged:
 		return validateAssignmentEvent(payload)
+	case EventTypeYearEndChange:
+		return validateYearEndEvent(payload)
 	default:
 		return malformed("unsupported event type %q", event.Type)
 	}
@@ -229,6 +283,22 @@ func validateFrequencyChangeEvent(payload inboxPayload) error {
 	}
 	if _, ok := countrypack.CadenceMonths(payload.FilingCadence); !ok {
 		return malformed("frequency change event has unknown filing cadence %q", payload.FilingCadence)
+	}
+	return nil
+}
+
+func validateYearEndEvent(payload inboxPayload) error {
+	if payload.TaxpayerReference == "" {
+		return malformed("year end change is missing a taxpayer reference")
+	}
+	if !validYearEnd(payload.PreviousYearEnd) || !validYearEnd(payload.NewYearEnd) {
+		return malformed("year end change has invalid year end dates")
+	}
+	if payload.EffectiveDate != "" && !validDay(payload.EffectiveDate) {
+		return malformed("year end change has an invalid effective date")
+	}
+	if payload.TaxpayerRevision < 0 {
+		return malformed("year end change has an invalid taxpayer revision")
 	}
 	return nil
 }
@@ -309,7 +379,7 @@ func subscribed(eventType string) bool {
 		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
 		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,
 		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged,
-		EventTypeFrequencyApprove:
+		EventTypeFrequencyApprove, EventTypeYearEndChange:
 		return true
 	default:
 		return false

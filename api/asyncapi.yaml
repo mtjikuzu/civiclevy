@@ -470,6 +470,7 @@ components:
         taxpayer: {type: string}
         previous_year_end: {type: string}
         new_year_end: {type: string}
+        effective_date: {type: string, format: date}
         taxpayer_revision: {type: integer}
         instruction: {const: stub_period}
         created_at: {type: string, format: date-time}

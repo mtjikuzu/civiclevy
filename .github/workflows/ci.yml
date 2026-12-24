@@ -20,31 +20,48 @@ jobs:
     env:
       CIVICLEVY_TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres?sslmode=disable
       CIVICLEVY_REQUIRE_DB: "1"
-    services:
-      postgres:
-        image: mirror.gcr.io/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
+      # The database is disposable and tests create and drop a database per
+      # test. Run it on tmpfs with durability off and enough connections for the
+      # parallel packages, so template clones and deletes stay in memory.
+      - name: Start throwaway test database
+        run: |
+          docker run --detach --name civiclevy-pg \
+            --publish 5432:5432 \
+            --tmpfs /var/lib/postgresql:rw,size=4g \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_HOST_AUTH_METHOD=trust \
+            --env POSTGRES_DB=postgres \
+            mirror.gcr.io/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1 \
+            -c max_connections=500 \
+            -c fsync=off \
+            -c synchronous_commit=off \
+            -c full_page_writes=off
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      # setup-go keys its cache on go.sum, so entries never refresh after that
+      # file stops changing. A rolling key restores the newest main/PR cache
+      # (falling back by prefix) and saves a fresh one after the tests build.
+      - name: Restore Go cache
+        id: go-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-cache-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-cache-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
 
       - name: Verify gofmt
         run: |
@@ -66,16 +83,16 @@ jobs:
       - name: go build
         run: go build ./...
 
-      # The service database is discarded with the job, so crash durability buys
-      # nothing here. Turning it off removes the fsync and checkpoint cost of the
-      # per-test CREATE DATABASE and DROP DATABASE; test behaviour is unchanged.
-      - name: Disable durability on the throwaway test database
-        run: >
-          docker exec ${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1
-          -c "ALTER SYSTEM SET fsync = off"
-          -c "ALTER SYSTEM SET synchronous_commit = off"
-          -c "ALTER SYSTEM SET full_page_writes = off"
-          -c "SELECT pg_reload_conf()"
+      - name: Wait for throwaway test database
+        run: |
+          for _ in $(seq 1 30); do
+            if docker exec civiclevy-pg pg_isready -U postgres >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs civiclevy-pg
+          exit 1
 
       - name: Install keyboard journey driver
         run: |
@@ -84,7 +101,7 @@ jobs:
           echo "CHROME_DEVTOOLS_AXI_MCP_PATH=$RUNNER_TEMP/browser/node_modules/.bin/chrome-devtools-mcp" >> "$GITHUB_ENV"
 
       - name: go test
-        run: go test -count=1 -coverprofile=coverage.out -covermode=atomic ./...
+        run: go test -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic ./...
 
       - name: Verify coverage
         run: |
@@ -93,6 +110,15 @@ jobs:
             exit 1
           fi
 
+      - name: Save Go cache
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
       - name: SonarQube Cloud scan
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
@@ -100,3 +126,7 @@ jobs:
         with:
           args: >
             -Dsonar.qualitygate.wait=true
+
+      - name: Stop throwaway test database
+        if: always()
+        run: docker rm --force civiclevy-pg || true
