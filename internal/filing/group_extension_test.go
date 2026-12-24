@@ -226,22 +226,48 @@ func TestF5kProposesGroupExtensionWithTenMembersAndExactEligibility(t *testing.T
 	rec := f5kPropose(t, f.f2fFixture, f5kMakerA(), f5kBody("vat_monthly",
 		f5kPeriodStart, f5kNewDueDate, "  Regional flood delayed records  ", tins...))
 	view := decodeF2fView(t, rec, http.StatusCreated)
+	f5kAssertCreatedGroupView(t, rec, view)
+	members := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, f5kMakerA(), view.Reference),
+		http.StatusOK)
+	eligible, ineligible := f5kAssertTenMembers(t, members, tins)
+	if eligible != 8 || ineligible != 2 {
+		t.Fatalf("eligible=%d ineligible=%d, want 8 and 2", eligible, ineligible)
+	}
+	f5kAssertStoredGroupRequest(t, f, view.Reference, beforeObligations)
+}
+
+func f5kAssertCreatedGroupView(t *testing.T, rec *httptest.ResponseRecorder, view filing.RequestView) {
+	t.Helper()
 	if rec.Header().Get("Location") != "/api/v1/filing-requests/"+view.Reference {
 		t.Fatalf("Location = %q", rec.Header().Get("Location"))
 	}
-	if view.Kind != filing.RequestKindGroupExtension ||
-		view.SubjectKind != filing.RequestSubjectGroupExtension ||
-		view.SubjectReference != view.Reference || view.SubjectRevision != 1 ||
-		view.State != filing.RequestStateProposed || view.ProposedBy != "principal-maker-a" ||
-		view.Office != "A" || view.Reason != "Regional flood delayed records" ||
-		view.ReturnType != "vat_monthly" || view.PeriodStart != f5kPeriodStart ||
-		view.NewDueDate != f5kNewDueDate || view.Revision != 1 || len(view.History) != 1 {
+	checks := []struct{ name, got, want string }{
+		{"kind", view.Kind, filing.RequestKindGroupExtension},
+		{"subject_kind", view.SubjectKind, filing.RequestSubjectGroupExtension},
+		{"subject_reference", view.SubjectReference, view.Reference},
+		{"state", view.State, filing.RequestStateProposed},
+		{"proposed_by", view.ProposedBy, "principal-maker-a"},
+		{"office", view.Office, "A"},
+		{"reason", view.Reason, "Regional flood delayed records"},
+		{"return_type", view.ReturnType, "vat_monthly"},
+		{"period_start", view.PeriodStart, f5kPeriodStart},
+		{"new_due_date", view.NewDueDate, f5kNewDueDate},
+	}
+	for _, check := range checks {
+		if check.got != check.want {
+			t.Fatalf("%s = %q, want %q; request = %+v", check.name, check.got, check.want, view)
+		}
+	}
+	if view.SubjectRevision != 1 || view.Revision != 1 || len(view.History) != 1 {
 		t.Fatalf("group extension request = %+v", view)
 	}
 	assertF2fHistoryRow(t, view.History[0], 1, "", "proposed", "proposed", "principal-maker-a")
+}
 
-	members := f5kDecodeMembers(t, f5kReadMembers(t, f.f2fFixture, f5kMakerA(), view.Reference),
-		http.StatusOK)
+func f5kAssertTenMembers(t *testing.T, members []filing.GroupExtensionMemberView,
+	tins []string,
+) (int, int) {
+	t.Helper()
 	if len(members) != 10 {
 		t.Fatalf("members = %d, want 10", len(members))
 	}
@@ -275,9 +301,11 @@ func TestF5kProposesGroupExtensionWithTenMembersAndExactEligibility(t *testing.T
 			}
 		}
 	}
-	if eligible != 8 || ineligible != 2 {
-		t.Fatalf("eligible=%d ineligible=%d, want 8 and 2", eligible, ineligible)
-	}
+	return eligible, ineligible
+}
+
+func f5kAssertStoredGroupRequest(t *testing.T, f *f5kFixture, ref, beforeObligations string) {
+	t.Helper()
 	if got := readCount(t, f.st, `SELECT count(*) FROM group_extension_member`); got != 10 {
 		t.Fatalf("stored members = %d, want 10", got)
 	}
@@ -286,7 +314,7 @@ func TestF5kProposesGroupExtensionWithTenMembersAndExactEligibility(t *testing.T
 	}
 	var schedule string
 	if err := f.st.QueryRow(t.Context(),
-		`SELECT schedule::text FROM request WHERE reference = $1`, view.Reference).Scan(&schedule); err != nil {
+		`SELECT schedule::text FROM request WHERE reference = $1`, ref).Scan(&schedule); err != nil {
 		t.Fatalf("read pinned schedule: %v", err)
 	}
 	if !strings.Contains(schedule, `"role": "supervisor"`) {

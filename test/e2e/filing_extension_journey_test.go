@@ -228,88 +228,131 @@ func TestFilingJ32GroupExtensionProposalThroughHTTP(t *testing.T) {
 	if err != nil || skipped || unknownTin == "" {
 		t.Fatalf("issue unknown TIN: %q skipped=%v err=%v", unknownTin, skipped, err)
 	}
-	groupBody := func(tins ...string) string {
-		members := make([]map[string]string, 0, len(tins))
-		for _, tin := range tins {
-			members = append(members, map[string]string{"tin": tin})
-		}
-		return journeyBody(t, "group extension proposal", map[string]any{
-			"return_type": "vat_monthly", "period_start": testInstant.Format(time.DateOnly),
-			"new_due_date": "2027-02-19", "reason": "Regional flood delayed records",
-			"members": members,
-		})
-	}
-	snapshot := func(t *testing.T) f5kJourneySnapshot {
-		t.Helper()
-		return f5kJourneySnapshot{
-			Filing: filingSnapshot(t, a),
-			Requests: readJSONCount(t, a.filingStore,
-				`SELECT count(*) FROM filing.request`),
-			History: readJSONCount(t, a.filingStore,
-				`SELECT count(*) FROM filing.request_history`),
-			Members: readJSONCount(t, a.filingStore,
-				`SELECT count(*) FROM filing.group_extension_member`),
-		}
-	}
-
-	before := snapshot(t)
-	unknown := journeyCall(t, a, "group extension with unknown TIN", http.MethodPost,
-		"/api/v1/group-extension-requests", testTokenMakerA,
-		groupBody(fx.TIN, unknownTin))
-	journeyAssertIssue(t, "group extension with unknown TIN", unknown,
-		"/members/1/tin", "invalid_tin", "")
-	if got := snapshot(t); got != before {
-		t.Fatalf("refused unknown TIN changed snapshot: before=%+v after=%+v", before, got)
-	}
-	empty := journeyCall(t, a, "group extension with empty list", http.MethodPost,
-		"/api/v1/group-extension-requests", testTokenMakerA, groupBody())
-	journeyAssertIssue(t, "group extension with empty list", empty,
-		"/members", "member_list_empty", "")
-	if got := snapshot(t); got != before {
-		t.Fatalf("refused empty list changed snapshot: before=%+v after=%+v", before, got)
-	}
-	applicant := journeyCall(t, a, "applicant proposes group extension", http.MethodPost,
-		"/api/v1/group-extension-requests", testTokenApplicant1, groupBody(fx.TIN))
-	problem := journeyProblemResponse(t, "applicant proposes group extension", applicant,
-		http.StatusForbidden)
-	if len(problem.Errors) == 0 || problem.Errors[0].Pointer != "/roles" ||
-		problem.Errors[0].Reason != "role_missing" {
-		t.Fatalf("applicant problem = %+v, want /roles role_missing", problem.Errors)
-	}
-	if got := snapshot(t); got != before {
-		t.Fatalf("refused applicant proposal changed snapshot: before=%+v after=%+v", before, got)
-	}
+	f5kAssertProposalRefusals(t, a, fx.TIN, unknownTin)
 
 	created := journeyCall(t, a, "maker proposes group extension", http.MethodPost,
-		"/api/v1/group-extension-requests", testTokenMakerA, groupBody(fx.TIN))
+		"/api/v1/group-extension-requests", testTokenMakerA,
+		filingJ32GroupBody(t, fx.TIN))
 	view := journeyDecodeResponse[filing.RequestView](t, "maker proposes group extension",
 		created, http.StatusCreated)
-	if view.Kind != filing.RequestKindGroupExtension || view.State != "proposed" ||
-		view.ProposedBy != "principal-maker-a" || view.Office != "A" ||
-		view.ReturnType != "vat_monthly" || view.PeriodStart != testInstant.Format(time.DateOnly) ||
-		view.NewDueDate != "2027-02-19" || len(view.History) != 1 ||
-		created.Header.Get("Location") != "/api/v1/filing-requests/"+view.Reference {
-		t.Fatalf("group extension request = %+v location=%q", view, created.Header.Get("Location"))
-	}
+	f5kAssertJourneyRequest(t, created, view)
 	membersPath := "/api/v1/filing-requests/" + view.Reference + "/members"
 	listed := journeyCall(t, a, "maker lists group extension members", http.MethodGet,
 		membersPath, testTokenMakerA, "")
 	members := journeyDecodeResponse[[]filing.GroupExtensionMemberView](t,
 		"maker lists group extension members", listed, http.StatusOK)
-	if len(members) != 1 || members[0].Tin != fx.TIN ||
-		members[0].Eligibility != filing.GroupEligibilityEligible || members[0].Reason != "" ||
-		members[0].Obligation != obligation.Reference ||
-		members[0].PreviousDueDate != "2027-01-20" || members[0].NewDueDate != "2027-02-19" {
-		t.Fatalf("group extension members = %+v", members)
-	}
+	f5kAssertJourneyMember(t, members, fx.TIN, obligation.Reference)
 	assertFilingJ08DueDate(t, a, obligation.Reference, "2027-01-20", "open")
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.outbox WHERE event_type = $1`,
 		filing.EventType(filing.ActionObligationDueDateChanged)); got != 0 {
 		t.Fatalf("due date events = %d, want 0", got)
 	}
+	f5kAssertMemberReadRefusals(t, a, membersPath)
+}
 
-	accepted := snapshot(t)
+func filingJ32GroupBody(t *testing.T, tins ...string) string {
+	t.Helper()
+	members := make([]map[string]string, 0, len(tins))
+	for _, tin := range tins {
+		members = append(members, map[string]string{"tin": tin})
+	}
+	return journeyBody(t, "group extension proposal", map[string]any{
+		"return_type": "vat_monthly", "period_start": testInstant.Format(time.DateOnly),
+		"new_due_date": "2027-02-19", "reason": "Regional flood delayed records",
+		"members": members,
+	})
+}
+
+func f5kReadJourneySnapshot(t *testing.T, a *app) f5kJourneySnapshot {
+	t.Helper()
+	return f5kJourneySnapshot{
+		Filing:   filingSnapshot(t, a),
+		Requests: readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.request`),
+		History:  readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.request_history`),
+		Members:  readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.group_extension_member`),
+	}
+}
+
+func f5kAssertProposalRefusals(t *testing.T, a *app, fxTIN, unknownTin string) {
+	t.Helper()
+	before := f5kReadJourneySnapshot(t, a)
+	unknown := journeyCall(t, a, "group extension with unknown TIN", http.MethodPost,
+		"/api/v1/group-extension-requests", testTokenMakerA,
+		filingJ32GroupBody(t, fxTIN, unknownTin))
+	journeyAssertIssue(t, "group extension with unknown TIN", unknown,
+		"/members/1/tin", "invalid_tin", "")
+	if got := f5kReadJourneySnapshot(t, a); got != before {
+		t.Fatalf("refused unknown TIN changed snapshot: before=%+v after=%+v", before, got)
+	}
+	empty := journeyCall(t, a, "group extension with empty list", http.MethodPost,
+		"/api/v1/group-extension-requests", testTokenMakerA, filingJ32GroupBody(t))
+	journeyAssertIssue(t, "group extension with empty list", empty,
+		"/members", "member_list_empty", "")
+	if got := f5kReadJourneySnapshot(t, a); got != before {
+		t.Fatalf("refused empty list changed snapshot: before=%+v after=%+v", before, got)
+	}
+	applicant := journeyCall(t, a, "applicant proposes group extension", http.MethodPost,
+		"/api/v1/group-extension-requests", testTokenApplicant1, filingJ32GroupBody(t, fxTIN))
+	problem := journeyProblemResponse(t, "applicant proposes group extension", applicant,
+		http.StatusForbidden)
+	if len(problem.Errors) == 0 || problem.Errors[0].Pointer != "/roles" ||
+		problem.Errors[0].Reason != "role_missing" {
+		t.Fatalf("applicant problem = %+v, want /roles role_missing", problem.Errors)
+	}
+	if got := f5kReadJourneySnapshot(t, a); got != before {
+		t.Fatalf("refused applicant proposal changed snapshot: before=%+v after=%+v", before, got)
+	}
+}
+
+func f5kAssertJourneyRequest(t *testing.T, created httpResult, view filing.RequestView) {
+	t.Helper()
+	checks := []struct{ name, got, want string }{
+		{"kind", view.Kind, filing.RequestKindGroupExtension},
+		{"state", view.State, "proposed"},
+		{"proposed_by", view.ProposedBy, "principal-maker-a"},
+		{"office", view.Office, "A"},
+		{"return_type", view.ReturnType, "vat_monthly"},
+		{"period_start", view.PeriodStart, testInstant.Format(time.DateOnly)},
+		{"new_due_date", view.NewDueDate, "2027-02-19"},
+		{"location", created.Header.Get("Location"), "/api/v1/filing-requests/" + view.Reference},
+	}
+	for _, check := range checks {
+		if check.got != check.want {
+			t.Fatalf("%s = %q, want %q; request = %+v", check.name, check.got, check.want, view)
+		}
+	}
+	if len(view.History) != 1 {
+		t.Fatalf("request history = %+v, want one proposed row", view.History)
+	}
+}
+
+func f5kAssertJourneyMember(t *testing.T, members []filing.GroupExtensionMemberView,
+	tin, obligation string,
+) {
+	t.Helper()
+	if len(members) != 1 {
+		t.Fatalf("group extension members = %+v, want one", members)
+	}
+	got := members[0]
+	checks := []struct{ name, got, want string }{
+		{"tin", got.Tin, tin},
+		{"eligibility", got.Eligibility, filing.GroupEligibilityEligible},
+		{"reason", got.Reason, ""},
+		{"obligation", got.Obligation, obligation},
+		{"previous_due_date", got.PreviousDueDate, "2027-01-20"},
+		{"new_due_date", got.NewDueDate, "2027-02-19"},
+	}
+	for _, check := range checks {
+		if check.got != check.want {
+			t.Fatalf("member %s = %q, want %q; member = %+v", check.name, check.got, check.want, got)
+		}
+	}
+}
+
+func f5kAssertMemberReadRefusals(t *testing.T, a *app, membersPath string) {
+	t.Helper()
+	accepted := f5kReadJourneySnapshot(t, a)
 	for _, refusal := range []struct {
 		name    string
 		token   string
@@ -326,23 +369,31 @@ func TestFilingJ32GroupExtensionProposalThroughHTTP(t *testing.T) {
 			"/api/v1/filing-requests/request-missing/members",
 			http.StatusNotFound, "", ""},
 	} {
-		resp := journeyCall(t, a, refusal.name, http.MethodGet, refusal.path, refusal.token, "")
-		if refusal.pointer == "" {
-			journeyProblem(t, refusal.name, resp, refusal.status)
-		} else {
-			problem := journeyProblemResponse(t, refusal.name, resp, refusal.status)
-			if len(problem.Errors) == 0 || problem.Errors[0].Pointer != refusal.pointer ||
-				problem.Errors[0].Reason != refusal.reason {
-				t.Fatalf("%s problem = %+v, want %s %s", refusal.name,
-					problem.Errors, refusal.pointer, refusal.reason)
-			}
-		}
-		if got := snapshot(t); got != accepted {
+		f5kAssertReadRefusal(t, a, refusal.name, refusal.token, refusal.path,
+			refusal.status, refusal.pointer, refusal.reason)
+		if got := f5kReadJourneySnapshot(t, a); got != accepted {
 			t.Fatalf("%s changed snapshot: before=%+v after=%+v", refusal.name, accepted, got)
 		}
 	}
 	if accepted.Requests != 1 || accepted.History != 1 || accepted.Members != 1 {
 		t.Fatalf("stored group extension state = %+v, want one request, one history row and one member", accepted)
+	}
+}
+
+func f5kAssertReadRefusal(t *testing.T, a *app, name, token, path string,
+	status int, pointer, reason string,
+) {
+	t.Helper()
+	resp := journeyCall(t, a, name, http.MethodGet, path, token, "")
+	if pointer == "" {
+		journeyProblem(t, name, resp, status)
+		return
+	}
+	problem := journeyProblemResponse(t, name, resp, status)
+	if len(problem.Errors) == 0 || problem.Errors[0].Pointer != pointer ||
+		problem.Errors[0].Reason != reason {
+		t.Fatalf("%s problem = %+v, want %s %s", name,
+			problem.Errors, pointer, reason)
 	}
 }
 
