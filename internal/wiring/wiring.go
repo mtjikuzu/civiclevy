@@ -143,6 +143,10 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		registration.WithSuspensionFilingPort(suspensionFiling),
 		registration.WithOpenedPeriodsPort(filingProjection),
 	)
+	if config.filingStore != nil {
+		filingDaily := filing.NewDaily(config.filingStore, pack, c)
+		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
+	}
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)

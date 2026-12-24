@@ -177,7 +177,7 @@ func isFilingPackage(pkg string) bool {
 func isSharedMechanism(pkg string) bool {
 	switch strings.Split(strings.TrimPrefix(pkg, internalPath), "/")[0] {
 	case "api", "approval", "audit", "auth", "clock", "countrypack", "delivery",
-		"domain", "external", "httproute", "idempotency", "jobs", "store", "wiring":
+		"domain", "external", "httproute", "idempotency", "jobs", "protected", "store", "wiring":
 		return true
 	}
 	return false
