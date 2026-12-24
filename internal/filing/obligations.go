@@ -128,9 +128,14 @@ func ObligationReference(registrationReference, returnType, periodStart string) 
 
 // DeriveObligations computes the periods an active, scheduled, non-exempt,
 // non-dormant registration owes from its effective start through the pack's
-// horizon. It is a pure function of the view facts, the pack and the
-// statutory local day.
+// horizon. Periods whose window opened on or before the statutory local day
+// are back periods: they are returned open with the pack grace due date. It is
+// a pure function of the view facts, the pack and the statutory local day.
 func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf string) ([]Obligation, error) {
+	return deriveObligations(view, pack, asOf, asOf)
+}
+
+func deriveObligations(view RegistrationView, pack *countrypack.Pack, asOf, learnedOn string) ([]Obligation, error) {
 	if view.ViewState != "" && view.ViewState != ViewReady {
 		return nil, domain.NewConflict(domain.ReasonRegistrationViewNotReady, "/registration_reference",
 			"registration view is missing or stale; repair it from the registry snapshot before deriving obligations")
@@ -163,7 +168,7 @@ func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf strin
 	if err != nil {
 		return nil, err
 	}
-	return derivePeriods(view, pack, returnType, through)
+	return derivePeriods(view, pack, returnType, through, learnedOn)
 }
 
 func registrationActive(view RegistrationView) bool {
@@ -197,7 +202,7 @@ func horizonThrough(asOf string, months int) (string, error) {
 	return horizonEnd.Format(time.DateOnly), nil
 }
 
-func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType countrypack.ReturnType, through string) ([]Obligation, error) {
+func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType countrypack.ReturnType, through, learnedOn string) ([]Obligation, error) {
 	yearEnd := view.FiscalYearEnd
 	if yearEnd == "" {
 		yearEnd = pack.Taxes.FiscalYearEnd
@@ -221,6 +226,15 @@ func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType cou
 		if err != nil {
 			return nil, fmt.Errorf("derive obligations for %s: %w", view.RegistrationReference, err)
 		}
+		state := ObligationScheduled
+		effectiveDue := due.EffectiveDueDate
+		if due.OpensOn <= learnedOn {
+			state = ObligationOpen
+			effectiveDue, err = backPeriodDueDate(due, returnType.BackPeriodGraceDays, learnedOn)
+			if err != nil {
+				return nil, fmt.Errorf("derive obligations for %s: %w", view.RegistrationReference, err)
+			}
+		}
 		obligations = append(obligations, Obligation{
 			Reference:             ObligationReference(view.RegistrationReference, returnType.Code, period.Start),
 			RegistrationReference: view.RegistrationReference,
@@ -229,19 +243,37 @@ func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType cou
 			PeriodEnd:             period.End,
 			OpensOn:               due.OpensOn,
 			StatutoryDueDate:      due.StatutoryDueDate,
-			EffectiveDueDate:      due.EffectiveDueDate,
-			State:                 ObligationScheduled,
+			EffectiveDueDate:      effectiveDue,
+			State:                 state,
 			Revision:              1,
 		})
 	}
 	return obligations, nil
 }
 
+// backPeriodDueDate gives a period Filing learned after it opened the later
+// of its normal effective due date and the learning day plus the pack grace.
+// The statutory due date is retained separately for lateness facts.
+func backPeriodDueDate(due calendar.DueDates, graceDays int, learnedOn string) (string, error) {
+	if graceDays < 0 {
+		return "", fmt.Errorf("back period grace days %d is negative", graceDays)
+	}
+	grace, err := addCalendarDays(learnedOn, graceDays)
+	if err != nil {
+		return "", err
+	}
+	if grace > due.StatutoryDueDate && grace > due.EffectiveDueDate {
+		return grace, nil
+	}
+	return due.EffectiveDueDate, nil
+}
+
 // ReconcileInput supplies the facts and origin of one obligation derivation.
 type ReconcileInput struct {
-	View RegistrationView
-	Pack *countrypack.Pack
-	AsOf string
+	View      RegistrationView
+	Pack      *countrypack.Pack
+	AsOf      string
+	LearnedOn string
 	// PeriodsEndingAfter excludes newly derived periods that end on or before
 	// this day. Resumption uses it to derive forward without recreating
 	// periods that ended while filing was suspended.
@@ -255,7 +287,11 @@ type ReconcileInput struct {
 // missing obligation with its history and obligation_created event. Existing
 // obligations are left untouched.
 func ReconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) error {
-	derived, err := DeriveObligations(in.View, in.Pack, in.AsOf)
+	learnedOn := in.LearnedOn
+	if learnedOn == "" {
+		learnedOn = in.AsOf
+	}
+	derived, err := deriveObligations(in.View, in.Pack, in.AsOf, learnedOn)
 	if err != nil {
 		return err
 	}
@@ -315,8 +351,8 @@ func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligati
 		 ON CONFLICT (registration_reference, return_type, period_start) DO NOTHING`,
 		obligation.Reference, obligation.RegistrationReference, obligation.ReturnType,
 		obligation.PeriodStart, obligation.PeriodEnd, obligation.OpensOn,
-		obligation.StatutoryDueDate, obligation.EffectiveDueDate, obligation.State,
-		obligation.Revision)
+		obligation.StatutoryDueDate, obligation.EffectiveDueDate, ObligationScheduled,
+		1)
 	if err != nil {
 		return fmt.Errorf("insert obligation %s: %w", obligation.Reference, err)
 	}
@@ -326,7 +362,34 @@ func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligati
 	if err := appendObligationHistory(ctx, tx, obligation.Reference, in.SourceEvent, in.Actor, in.Now); err != nil {
 		return err
 	}
+	if obligation.State == ObligationOpen {
+		if err := openDerivedObligation(ctx, tx, obligation.Reference, in.SourceEvent, in.Actor, in.Now); err != nil {
+			return err
+		}
+	}
 	return publishObligationCreated(ctx, tx, in.View, obligation, in.Now)
+}
+
+func openDerivedObligation(ctx context.Context, tx pgx.Tx, reference, sourceEvent, actor string, now time.Time) error {
+	tag, err := tx.Exec(ctx,
+		`UPDATE obligation SET state = $2, revision = revision + 1
+		 WHERE reference = $1 AND state = $3 AND revision = 1`,
+		reference, ObligationOpen, ObligationScheduled)
+	if err != nil {
+		return fmt.Errorf("open derived obligation %s: %w", reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("open derived obligation %s: state changed concurrently", reference)
+	}
+	sequence, err := nextObligationHistorySequence(ctx, tx, reference)
+	if err != nil {
+		return err
+	}
+	return appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
+		reference: reference, sequence: sequence,
+		fromState: ObligationScheduled, toState: ObligationOpen,
+		cause: obligationCauseOpened, sourceEvent: sourceEvent, actor: actor, now: now,
+	})
 }
 
 func appendObligationHistory(ctx context.Context, tx pgx.Tx, reference, sourceEvent, actor string, now time.Time) error {

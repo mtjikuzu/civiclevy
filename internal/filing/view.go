@@ -171,6 +171,7 @@ func (p *ViewProjector) applyStart(ctx context.Context, tx pgx.Tx, event Event, 
 	}
 	err = ReconcileObligations(ctx, tx, ReconcileInput{
 		View: view, Pack: p.pack, AsOf: day,
+		LearnedOn:   learnedLocalDay(p.pack, event.Time, day),
 		SourceEvent: event.ID, Actor: payload.Actor, Now: now,
 	})
 	if err != nil && !isRegistrationNotEligible(err) {
