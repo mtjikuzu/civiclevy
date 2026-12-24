@@ -32,7 +32,10 @@ const (
 	ReturnChannelCounter = "counter"
 )
 
-const maxRateFractionDigits = 9
+const (
+	maxRateFractionDigits    = 9
+	settingReturnTypesPrefix = "filing.returnTypes."
+)
 
 var returnChannels = map[string]bool{
 	ReturnChannelAPI:     true,
@@ -129,7 +132,7 @@ func (p *Pack) loadDefinitions(fsys fs.FS, baseDir string) error {
 }
 
 func (p *Pack) readDefinition(fsys fs.FS, baseDir, code, name string) (ReturnDefinition, error) {
-	setting := "filing.returnTypes." + code + ".definitionFiles"
+	setting := settingReturnTypesPrefix + code + ".definitionFiles"
 	if err := checkDefinitionPath(name); err != nil {
 		return ReturnDefinition{}, invalid(setting, err.Error())
 	}
@@ -197,7 +200,7 @@ func (p *Pack) checkReturnDefinitions() error {
 }
 
 func (p *Pack) checkReturnDefinition(def ReturnDefinition) error {
-	setting := "filing.returnTypes." + def.ReturnType + ".definitions"
+	setting := settingReturnTypesPrefix + def.ReturnType + ".definitions"
 	if def.Version < 1 {
 		return invalid(setting, "version must be positive")
 	}
@@ -434,7 +437,7 @@ func checkRateRow(row RateRow) error {
 }
 
 func checkDefinitionCoverage(code string, defs []ReturnDefinition) error {
-	setting := "filing.returnTypes." + code + ".definitions"
+	setting := settingReturnTypesPrefix + code + ".definitions"
 	ordered := slices.Clone(defs)
 	slices.SortFunc(ordered, func(a, b ReturnDefinition) int {
 		return strings.Compare(a.EffectiveFrom, b.EffectiveFrom)

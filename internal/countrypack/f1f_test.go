@@ -105,11 +105,28 @@ func TestF1fReferencePackLoadsVATMonthlyDefinitionVersion1(t *testing.T) {
 	if len(defs) != 1 {
 		t.Fatalf("reference definitions = %d, want 1", len(defs))
 	}
-	def := defs[0]
+	assertReferenceDefinitionHeader(t, defs[0])
+	assertReferenceDefinitionFields(t, defs[0])
+	assertReferenceDefinitionLookups(t, pack)
+}
+
+func assertReferenceDefinitionHeader(t *testing.T, def ReturnDefinition) {
+	t.Helper()
 	if def.ReturnType != f1fVATType || def.Version != 1 || def.Edition != "Simple VAT 1" ||
 		def.EffectiveFrom != "2026-01-01" || def.EffectiveUntil != "" {
 		t.Fatalf("reference definition = %+v", def)
 	}
+	if def.TaxDueField != "box_05_net_tax_due" {
+		t.Fatalf("tax due field = %q", def.TaxDueField)
+	}
+	wantChannels := []string{ReturnChannelAPI, ReturnChannelPortal, ReturnChannelUpload, ReturnChannelBulk, ReturnChannelCounter}
+	if !slices.Equal(def.Channels, wantChannels) {
+		t.Fatalf("channels = %v, want %v", def.Channels, wantChannels)
+	}
+}
+
+func assertReferenceDefinitionFields(t *testing.T, def ReturnDefinition) {
+	t.Helper()
 	wantFields := []ReturnField{
 		{ID: "box_01_std_sales", Type: FieldTypeMoney, Required: true},
 		{ID: "box_02_output_vat", Type: FieldTypeMoney, Required: true},
@@ -122,13 +139,6 @@ func TestF1fReferencePackLoadsVATMonthlyDefinitionVersion1(t *testing.T) {
 	}) {
 		t.Fatalf("reference fields = %+v, want %+v", def.Fields, wantFields)
 	}
-	if def.TaxDueField != "box_05_net_tax_due" {
-		t.Fatalf("tax due field = %q", def.TaxDueField)
-	}
-	wantChannels := []string{ReturnChannelAPI, ReturnChannelPortal, ReturnChannelUpload, ReturnChannelBulk, ReturnChannelCounter}
-	if !slices.Equal(def.Channels, wantChannels) {
-		t.Fatalf("channels = %v, want %v", def.Channels, wantChannels)
-	}
 	for _, field := range wantFields {
 		if got := string(def.NilTemplate[field.ID]); got != `"0.00"` {
 			t.Fatalf("nil template %s = %s, want \"0.00\"", field.ID, got)
@@ -138,6 +148,10 @@ func TestF1fReferencePackLoadsVATMonthlyDefinitionVersion1(t *testing.T) {
 	if len(table.Rows) != 1 || table.Rows[0].From != "2026-01-01" || table.Rows[0].Until != "" || table.Rows[0].Rate != "10" {
 		t.Fatalf("standard rate table = %+v", table)
 	}
+}
+
+func assertReferenceDefinitionLookups(t *testing.T, pack *Pack) {
+	t.Helper()
 	for _, tc := range []struct {
 		day    string
 		wantOK bool
