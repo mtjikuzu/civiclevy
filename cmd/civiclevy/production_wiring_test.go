@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -375,9 +376,28 @@ func wiringFilingInstruction(t *testing.T, s *bootedService, j *wiringJourney) {
 	if proposed["decision_state"] != "pending" {
 		t.Fatalf("closure proposal = %v", proposed)
 	}
-	s.waitUntil(t, "Filing instruction delivered by the dispatch hook",
-		`SELECT count(*) = 1 AND bool_and(delivered_at IS NOT NULL) FROM deregistration_filing_instruction
- WHERE taxpayer = $1 AND instruction = 'truncate'`, j.taxpayer)
+	waitForFilingInstructionDelivery(t, s, j.taxpayer)
+}
+
+func waitForFilingInstructionDelivery(t *testing.T, s *bootedService, taxpayer string) {
+	t.Helper()
+	adapter := simulatedfiling.NewLocalSuspensionFilingAdapter()
+	ctx, cancel := context.WithTimeout(t.Context(), wiringWait)
+	defer cancel()
+	for {
+		count, complete, err := adapter.StoredInstructionDelivery(ctx, s.db, "truncate", "", taxpayer)
+		if err != nil {
+			t.Fatalf("read Filing instruction delivery: %v", err)
+		}
+		if count == 1 && complete {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("Filing instruction delivered by the dispatch hook: count=%d complete=%v", count, complete)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // wiringCustomsHold simulates a Customs outage, restricts the taxpayer by an

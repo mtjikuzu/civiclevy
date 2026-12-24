@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -280,16 +281,14 @@ func TestBuildEventDeliveryRoutesYearEndChangeToFilingConsumer(t *testing.T) {
 	if err != nil || !found || record.State != delivery.StateAcknowledged {
 		t.Fatalf("Filing delivery = %+v found=%v err=%v", record, found, err)
 	}
-	var count int
-	if err := st.QueryRow(t.Context(),
-		`SELECT count(*) FROM year_end_filing_instruction
-		 WHERE event_id = $1 AND previous_year_end = '02-28' AND new_year_end = '12-31'
-		   AND taxpayer_revision = 2`,
-		event.ID).Scan(&count); err != nil {
-		t.Fatalf("count Filing instructions: %v", err)
+	instructions, err := simulatedfiling.NewYearEndConsumer(st, c).Instructions(t.Context())
+	if err != nil {
+		t.Fatalf("list Filing instructions: %v", err)
 	}
-	if count != 1 {
-		t.Fatalf("Filing instructions = %d, want 1", count)
+	if len(instructions) != 1 || instructions[0].EventID != event.ID ||
+		instructions[0].PreviousYearEnd != "02-28" || instructions[0].NewYearEnd != "12-31" ||
+		instructions[0].TaxpayerRevision != 2 {
+		t.Fatalf("Filing instructions = %+v, want one for %s", instructions, event.ID)
 	}
 
 	taskEvent, err := outbox.AppendTaskEvent(t.Context(), st, outbox.TaskEvent{

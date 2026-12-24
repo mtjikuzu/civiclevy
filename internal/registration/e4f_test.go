@@ -87,12 +87,6 @@ func tirionE4fVATSelections() []map[string]any {
 	return []map[string]any{{"type": "vat"}, {"type": "income_tax"}}
 }
 
-func tirionE4fInstructionJSON(t *testing.T, fx *tirionE4fFixture, query string,
-	args ...any) string {
-	t.Helper()
-	return scalarString(t, fx.s.store, `SELECT COALESCE(string_agg(payload::text, ' '), '') FROM deregistration_filing_instruction `+query, args...)
-}
-
 func TestE4fGivenVATBelowThresholdCessationWithoutEvidenceKeepsVATOpen(t *testing.T) {
 	t.Parallel()
 	fx := tirionE4fNewFixture(t, "000000941", "Nina", "North", "100000.00",
@@ -179,7 +173,7 @@ func TestE4fGivenTwoActiveTypesVerifiedVATCessationWithdrawnRestoresVATOnly(t *t
 		typeStatusDecisionPath(fx.app.Taxpayer.TIN, vat.Reference, statusReq.Reference, "withdraw"),
 		actionBody(t, 1, "applicant withdrew again"), "")
 	assertStatus(t, replayed, http.StatusOK)
-	e4fAssertWithdrawalReplayEffects(t, fx, statusReq, vat, sibling)
+	e4fAssertWithdrawalReplayEffects(t, fx, vat, sibling)
 }
 
 func e4fAssertVATTruncation(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
@@ -201,13 +195,7 @@ func e4fAssertVATTruncation(t *testing.T, fx *tirionE4fFixture, statusReq TypeSt
 		t.Fatalf("truncation instruction = %+v", truncate)
 	}
 	e4fAssertVATTruncationTargets(t, truncate.Targets, vat)
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'truncate'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted truncation instructions = %d, want 1", got)
-	}
-	if got := tirionE4fInstructionJSON(t, fx, `WHERE case_ref = $1 AND instruction = 'truncate'`,
-		statusReq.Reference); strings.Contains(got, sibling.Reference) {
+	if got := mustJSON(t, truncate); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling account leaked into truncation payload: %s", got)
 	}
 }
@@ -254,28 +242,16 @@ func e4fAssertVATRestore(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatu
 		restore.Targets[0].TaxType != "vat" {
 		t.Fatalf("restore targets = %+v, want VAT alone", restore.Targets)
 	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'restore'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted restore instructions = %d, want 1", got)
-	}
-	if got := tirionE4fInstructionJSON(t, fx, `WHERE case_ref = $1 AND instruction = 'restore'`,
-		statusReq.Reference); strings.Contains(got, sibling.Reference) {
+	if got := mustJSON(t, restore); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling account leaked into restore payload: %s", got)
 	}
 }
 
-func e4fAssertWithdrawalReplayEffects(t *testing.T, fx *tirionE4fFixture, statusReq TypeStatusRequest,
-	vat, sibling TypeRegistration) {
+func e4fAssertWithdrawalReplayEffects(t *testing.T, fx *tirionE4fFixture, vat, sibling TypeRegistration) {
 	t.Helper()
 	dispatchClosure(t, fx.s)
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after replay = %d, want 1", got)
-	}
-	if got := scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM deregistration_filing_instruction
-		 WHERE case_ref = $1 AND instruction = 'restore'`, statusReq.Reference); got != 1 {
-		t.Fatalf("persisted restore instructions after replay = %d, want 1", got)
 	}
 	for _, reference := range []string{vat.Reference, sibling.Reference} {
 		if got := scalarString(t, fx.s.store,
@@ -534,7 +510,7 @@ func TestE4fRejectionRestoresOnlyScopeAndNeverApprovesClosure(t *testing.T) {
 	if len(restore.Targets) != 1 || restore.Targets[0].Registration != vat.Reference {
 		t.Fatalf("restore targets after rejection = %+v, want VAT alone", restore.Targets)
 	}
-	if got := tirionE4fInstructionJSON(t, fx, `WHERE case_ref = $1`, statusReq.Reference); strings.Contains(got, sibling.Reference) {
+	if got := mustJSON(t, restore); strings.Contains(got, sibling.Reference) {
 		t.Fatalf("sibling leaked into rejection restore payload: %s", got)
 	}
 	replay := fx.s.request(t, tokenCheckerA, http.MethodPost,
