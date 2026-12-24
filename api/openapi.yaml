@@ -13198,6 +13198,9 @@ components:
         effective_due_date: { type: string, format: date }
         extended: { type: boolean }
         extended_due_date: { type: string, format: date }
+        final_period: { type: boolean }
+        original_period_end: { type: string, format: date }
+        review_flag: { type: string }
         state: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
         days_remaining: { type: integer, minimum: 0 }
         days_overdue: { type: integer, minimum: 1 }

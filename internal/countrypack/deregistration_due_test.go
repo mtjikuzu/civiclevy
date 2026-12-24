@@ -22,6 +22,7 @@ func TestDeregistrationDueIntervalDefaultsAndValidation(t *testing.T) {
 			"voluntaryFrom": "100000.00", "directFrom": "500000.00",
 			"dueDay": 20, "frequency": "monthly", "finalReturnDueDays": 14,
 		})
+		set(obj(m, "filing"), "finalReturn", map[string]any{"dueIntervalDays": 14})
 	})
 	if err != nil {
 		t.Fatalf("load configured due interval: %v", err)

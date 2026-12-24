@@ -118,6 +118,10 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 		return p.applyLifecycle(ctx, tx, event, payload, true)
 	case EventTypeTypeRegistrationReactivated, EventTypeTaxpayerReactivated:
 		return p.applyLifecycle(ctx, tx, event, payload, false)
+	case EventTypeTypeStatusProposed:
+		return p.applyCessation(ctx, tx, event, payload, false)
+	case EventTypeTaxpayerStatusProposed:
+		return p.applyCessation(ctx, tx, event, payload, true)
 	case EventTypeAccountBound:
 		return p.applyAccountBound(ctx, tx, event, payload)
 	case EventTypeDetailsApproved:

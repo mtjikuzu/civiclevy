@@ -317,8 +317,15 @@ func appendMovedObligationHistory(ctx context.Context, tx pgx.Tx, move obligatio
 func publishObligationCancelled(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	reference, sourceEvent string, now time.Time,
 ) error {
+	return publishObligationCancelledCause(ctx, tx, view, reference,
+		obligationCauseSuspension, sourceEvent, now)
+}
+
+func publishObligationCancelledCause(ctx context.Context, tx pgx.Tx, view RegistrationView,
+	reference, cause, sourceEvent string, now time.Time,
+) error {
 	payload := ObligationCancelledPayload{
-		Obligation: reference, Cause: obligationCauseSuspension, SourceEvent: sourceEvent,
+		Obligation: reference, Cause: cause, SourceEvent: sourceEvent,
 	}
 	return publishObligationChange(ctx, tx, view, obligationEventChange{
 		eventID: "obligation-cancelled:" + reference + ":" + sourceEvent,

@@ -27,6 +27,13 @@ type FilingPolicy struct {
 	Definitions             []ReturnDefinition `json:"definitions,omitempty"`
 	ObligationHorizonMonths int                `json:"obligationHorizonMonths"`
 	Extensions              FilingExtensions   `json:"extensions"`
+	FinalReturn             FilingFinalReturn  `json:"finalReturn"`
+}
+
+// FilingFinalReturn holds the pack's deadline for the final return created by
+// deregistration. Its due interval must agree with the registry's value.
+type FilingFinalReturn struct {
+	DueIntervalDays int `json:"dueIntervalDays"`
 }
 
 // FilingExtensions holds the pack's single-extension rules: how many an
@@ -79,6 +86,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkExtensions(); err != nil {
 		return err
 	}
+	if err := p.checkFinalReturn(); err != nil {
+		return err
+	}
 	if err := p.checkReturnTypes(); err != nil {
 		return err
 	}
@@ -108,6 +118,18 @@ func (p *Pack) checkExtensions() error {
 	}
 	if e.MinDaysBeforeDue < 0 || e.MinDaysBeforeDue > maxExtensionNoticeDays {
 		return invalid("filing.extensions.minDaysBeforeDue", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkFinalReturn() error {
+	const setting = "filing.finalReturn.dueIntervalDays"
+	days := p.Filing.FinalReturn.DueIntervalDays
+	if days <= 0 || days > 365 {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	if days != p.DeregistrationDueInterval() {
+		return invalid(setting, "disagrees with taxes.vat.finalReturnDueDays")
 	}
 	return nil
 }

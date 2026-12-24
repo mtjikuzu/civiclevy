@@ -28,6 +28,9 @@
   },
   "name": "Republic of Example",
   "filing": {
+    "finalReturn": {
+      "dueIntervalDays": 10
+    },
     "extensions": {
       "maxPerObligation": 1,
       "days": 30,

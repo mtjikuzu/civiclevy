@@ -112,7 +112,7 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 	if err := w.writeHistoryMutation(ctx, db, r, now); err != nil {
 		return err
 	}
-	if !isLifecycleTransition(r) {
+	if !isLifecycleTransition(r) && !isFilingStatusProposal(r) {
 		return nil
 	}
 	// Use the same reference classification as the timeline for writers
@@ -165,6 +165,16 @@ func encodeHistoryMetadata(metadata map[string]any) ([]byte, error) {
 func isLifecycleTransition(r HistoryRecord) bool {
 	return r.Target != "" && r.PreviousState != "" && r.NextState != "" &&
 		r.PreviousState != r.NextState
+}
+
+// isFilingStatusProposal reports a deregistration case opening recorded as a
+// reasoned proposal. The state does not change yet, so the closure fact and
+// its effective cessation day form the Filing event.
+func isFilingStatusProposal(r HistoryRecord) bool {
+	if r.Target == "" || r.EffectiveDate == "" {
+		return false
+	}
+	return r.Action == "taxpayer_status_proposed" || r.Action == "type_status_proposed"
 }
 
 // ReadHistory returns every history row for target in append order.

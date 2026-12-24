@@ -232,6 +232,7 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 		return s.deliverInstruction(ctx, destination, event)
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
 		filing.EventTypeTypeRegistrationSuspended, filing.EventTypeTypeRegistrationReactivated,
+		filing.EventTypeTypeStatusProposed, filing.EventTypeTaxpayerStatusProposed,
 		filing.EventTypeSuspensionExecuted, filing.EventTypeTaxpayerSuspended,
 		filing.EventTypeTaxpayerReactivated, filing.EventTypeAccountBound,
 		filing.EventTypeDetailsApproved, filing.EventTypeOfficeAssigned,
