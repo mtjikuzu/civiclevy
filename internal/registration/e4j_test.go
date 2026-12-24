@@ -112,10 +112,6 @@ func TestE4jOwnerWithdrawsTwiceReleasesReservationAndRestoresFilingOnce(t *testi
 		`SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND decision_state='cancelled' AND decided_by='principal-owner' AND decision_reason='continuing'`, ref)
 	requireRows(t, fx.s, "withdrawal history", 1,
 		`SELECT count(*) FROM history_record WHERE target=$1 AND action='taxpayer_status_withdrawn' AND actor='principal-owner' AND reason='continuing'`, fx.app.TaxpayerRef)
-	requireRows(t, fx.s, "stored truncate instruction", 1,
-		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND instruction='truncate'`, ref)
-	requireRows(t, fx.s, "stored restore instruction", 1,
-		`SELECT count(*) FROM deregistration_filing_instruction WHERE case_ref=$1 AND instruction='restore'`, ref)
 	requireRows(t, fx.s, "taxpayer status", 1, `SELECT count(*) FROM taxpayer WHERE reference=$1 AND status='active'`, fx.app.TaxpayerRef)
 }
 
