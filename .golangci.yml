@@ -182,6 +182,91 @@ linters:
               desc: external ports are interfaces, not HTTP handlers
             - pkg: github.com/jackc/pgx/v5
               desc: external ports are interfaces, not database code
+        filing_calendar_isolation:
+          list-mode: strict
+          files:
+            - "**/internal/filing/calendar/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/mtjikuzu/civiclevy/internal/countrypack$
+            - github.com/mtjikuzu/civiclevy/internal/domain$
+        filing_canon_isolation:
+          list-mode: strict
+          files:
+            - "**/internal/filing/canon/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/mtjikuzu/civiclevy/internal/domain$
+        filing_formula_isolation:
+          list-mode: strict
+          files:
+            - "**/internal/filing/formula/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/mtjikuzu/civiclevy/internal/domain$
+        filing_isolation:
+          list-mode: lax
+          files:
+            - "**/internal/filing/**"
+          deny:
+            - pkg: github.com/mtjikuzu/civiclevy/internal/clearance
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/credential
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/duplicate
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/external/stub
+              desc: only cmd and tests wire stubs
+            - pkg: github.com/mtjikuzu/civiclevy/internal/filing/paper
+              desc: paper imports Filing, never the reverse
+            - pkg: github.com/mtjikuzu/civiclevy/internal/lighttrader
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/micro
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/migration
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/outbound
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/outbox
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/party
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/protected
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/quality
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/registration
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/server
+              desc: slices never import the server
+            - pkg: github.com/mtjikuzu/civiclevy/internal/statistics
+              desc: modules never import each other
+            - pkg: github.com/mtjikuzu/civiclevy/internal/taxpayer
+              desc: modules never import each other
+        registry_filing_isolation:
+          list-mode: lax
+          files:
+            - "**/internal/clearance/**"
+            - "**/internal/credential/**"
+            - "**/internal/duplicate/**"
+            - "**/internal/lighttrader/**"
+            - "**/internal/micro/**"
+            - "**/internal/migration/**"
+            - "**/internal/outbound/**"
+            - "**/internal/outbox/**"
+            - "**/internal/party/**"
+            - "**/internal/protected/**"
+            - "**/internal/quality/**"
+            - "**/internal/registration/**"
+            - "**/internal/server/**"
+            - "**/internal/statistics/**"
+            - "**/internal/taxpayer/**"
+          deny:
+            - pkg: github.com/mtjikuzu/civiclevy/internal/filing
+              desc: modules never import each other
   exclusions:
     generated: lax
     rules:
