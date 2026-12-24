@@ -22,9 +22,13 @@ const ActionObligationCreated = "obligation_created"
 // ObligationScheduled is the state a newly derived obligation starts in.
 const ObligationScheduled = "scheduled"
 
+// ObligationOpen is the state of an obligation whose filing window has opened.
+const ObligationOpen = "open"
+
 const (
 	obligationReferencePrefix = "obligation-"
 	obligationCauseDerived    = "derived"
+	obligationCauseOpened     = "opened"
 )
 
 // Obligation is one derived filing duty for a registration, return type and
@@ -267,15 +271,44 @@ func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligati
 }
 
 func appendObligationHistory(ctx context.Context, tx pgx.Tx, reference, sourceEvent, actor string, now time.Time) error {
+	return appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
+		reference: reference, sequence: 1, toState: ObligationScheduled,
+		cause: obligationCauseDerived, sourceEvent: sourceEvent, actor: actor, now: now,
+	})
+}
+
+type obligationHistoryRow struct {
+	reference   string
+	sequence    int
+	fromState   string
+	toState     string
+	cause       string
+	sourceEvent string
+	actor       string
+	now         time.Time
+}
+
+func appendObligationHistoryRow(ctx context.Context, tx pgx.Tx, row obligationHistoryRow) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO obligation_history
 		 (obligation, sequence, from_state, to_state, cause, source_event, actor, recorded_at)
-		 VALUES ($1, 1, '', $2, $3, $4, $5, $6)`,
-		reference, ObligationScheduled, obligationCauseDerived, sourceEvent, actor, now.UTC())
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		row.reference, row.sequence, row.fromState, row.toState, row.cause,
+		row.sourceEvent, row.actor, row.now.UTC())
 	if err != nil {
-		return fmt.Errorf("append obligation history for %s: %w", reference, err)
+		return fmt.Errorf("append obligation history for %s: %w", row.reference, err)
 	}
 	return nil
+}
+
+func nextObligationHistorySequence(ctx context.Context, tx pgx.Tx, reference string) (int, error) {
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM obligation_history WHERE obligation = $1`,
+		reference).Scan(&sequence); err != nil {
+		return 0, fmt.Errorf("next obligation history sequence for %s: %w", reference, err)
+	}
+	return sequence, nil
 }
 
 func publishObligationCreated(ctx context.Context, tx pgx.Tx, view RegistrationView, obligation Obligation, now time.Time) error {

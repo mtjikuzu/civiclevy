@@ -151,6 +151,16 @@ func WithGroundVerificationAdapter(adapter GroundVerificationAdapter) Option {
 	}
 }
 
+// WithDailyWorkHook runs after a daily due-work pass commits, for stages
+// another module claims on the same statutory day.
+func WithDailyWorkHook(hook func(ctx context.Context, requestID string) error) Option {
+	return func(s *Service) {
+		if hook != nil {
+			s.dailyWorkHook = hook
+		}
+	}
+}
+
 func (s *Service) evalOptions() []countrypack.EvalOption {
 	limit := s.guardCostLimit
 	if limit == 0 {
@@ -184,6 +194,7 @@ type Service struct {
 	holidays             map[string]bool
 	riskReceiver         *riskReceiverFaults
 	dailyMu              sync.Mutex
+	dailyWorkHook        func(ctx context.Context, requestID string) error
 	protectedMaterial    []byte
 	protectedKey         protected.Key
 	oneTimeCode          OneTimeCodeVerifier

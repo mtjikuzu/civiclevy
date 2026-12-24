@@ -209,8 +209,19 @@ func (s *Service) runDailyWork(ctx context.Context, actor auth.Principal, reques
 	if err != nil {
 		return DueWorkResult{}, err
 	}
+	return s.finishDailyWork(ctx, requestID, out, outcomeErr)
+}
+
+func (s *Service) finishDailyWork(ctx context.Context, requestID string,
+	out DueWorkResult, outcomeErr error,
+) (DueWorkResult, error) {
 	if outcomeErr != nil {
 		return DueWorkResult{}, outcomeErr
+	}
+	if s.dailyWorkHook != nil {
+		if err := s.dailyWorkHook(ctx, requestID); err != nil {
+			return DueWorkResult{}, err
+		}
 	}
 	return out, nil
 }
