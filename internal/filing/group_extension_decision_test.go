@@ -182,16 +182,33 @@ func TestF5lApprovesEightEligibleMembersTogetherWithDecisionNotices(t *testing.T
 	view := f5lPropose(t, f, tins...)
 
 	approved := f5lApprove(t, f, view.Reference)
+	assertF5lApprovedRequest(t, approved)
+	f5lAssertAllEligibleMembers(t, f5lReadMembers(t, f, view.Reference), tins, obligations)
+	f5lAssertAllObligationsMoved(t, f.st, obligations, f5kNewDueDate, 2)
+	assertF5lExtensionHistory(t, f.st, obligations, view.Reference)
+	assertF5lExtensionRows(t, f.st, view.Reference, obligations)
+	if got := readCount(t, f.st, `SELECT count(*) FROM request_vote`); got != 1 {
+		t.Fatalf("votes = %d, want 1", got)
+	}
+	assertF5lApprovalEvents(t, f, view.Reference, obligations, tins)
+}
+
+func assertF5lApprovedRequest(t *testing.T, approved filing.RequestView) {
+	t.Helper()
 	if approved.State != filing.RequestStateApproved || approved.Revision != 2 ||
 		len(approved.History) != 2 {
 		t.Fatalf("approved group request = %+v", approved)
 	}
 	assertF2fHistoryRow(t, approved.History[1], 2, "proposed", "approved",
 		"approved", "principal-supervisor-a")
+}
 
-	members := f5lReadMembers(t, f, view.Reference)
-	if len(members) != 8 {
-		t.Fatalf("members = %d, want 8", len(members))
+func f5lAssertAllEligibleMembers(t *testing.T, members []filing.GroupExtensionMemberView,
+	tins, obligations []string,
+) {
+	t.Helper()
+	if len(members) != len(tins) {
+		t.Fatalf("members = %d, want %d", len(members), len(tins))
 	}
 	for i, member := range members {
 		want := filing.GroupExtensionMemberView{
@@ -201,39 +218,57 @@ func TestF5lApprovesEightEligibleMembersTogetherWithDecisionNotices(t *testing.T
 		}
 		f5kAssertMemberEquals(t, i, member, want)
 	}
+}
+
+func f5lAssertAllObligationsMoved(t *testing.T, st *store.Store,
+	obligations []string, due string, revision int,
+) {
+	t.Helper()
 	for _, ref := range obligations {
-		due, extended, state, revision := f5lObligationState(t, f.st, ref)
-		if due != f5kNewDueDate || extended != f5kNewDueDate || state != "open" || revision != 2 {
+		gotDue, extended, state, gotRevision := f5lObligationState(t, st, ref)
+		if gotDue != due || extended != due || state != "open" || gotRevision != revision {
 			t.Fatalf("obligation %s = due %s extended %s state %s rev %d",
-				ref, due, extended, state, revision)
+				ref, gotDue, extended, state, gotRevision)
 		}
 	}
-	if got := readCount(t, f.st, `SELECT count(*) FROM obligation_history`); got != 8 {
-		t.Fatalf("obligation history rows = %d, want 8", got)
+}
+
+func assertF5lExtensionHistory(t *testing.T, st *store.Store,
+	obligations []string, requestRef string,
+) {
+	t.Helper()
+	if got := readCount(t, st, `SELECT count(*) FROM obligation_history`); got != len(obligations) {
+		t.Fatalf("obligation history rows = %d, want %d", got, len(obligations))
 	}
 	for _, ref := range obligations {
 		var from, to, cause, source, actor string
-		if err := f.st.QueryRow(t.Context(),
+		if err := st.QueryRow(t.Context(),
 			`SELECT from_state, to_state, cause, source_event, actor
 			 FROM obligation_history WHERE obligation = $1`, ref).
 			Scan(&from, &to, &cause, &source, &actor); err != nil {
 			t.Fatalf("read history for %s: %v", ref, err)
 		}
 		if from != "open" || to != "open" || cause != "extension" ||
-			source != view.Reference || actor != "principal-supervisor-a" {
+			source != requestRef || actor != "principal-supervisor-a" {
 			t.Fatalf("history %s = %s->%s %s %s %s", ref, from, to, cause, source, actor)
 		}
 	}
-	if got := readCount(t, f.st, `SELECT count(*) FROM obligation_extension`); got != 8 {
-		t.Fatalf("extension rows = %d, want 8", got)
+}
+
+func assertF5lExtensionRows(t *testing.T, st *store.Store,
+	requestRef string, obligations []string,
+) {
+	t.Helper()
+	if got := readCount(t, st, `SELECT count(*) FROM obligation_extension`); got != len(obligations) {
+		t.Fatalf("extension rows = %d, want %d", got, len(obligations))
 	}
 	for _, ref := range obligations {
 		var previous, next, category string
 		var override bool
-		if err := f.st.QueryRow(t.Context(),
+		if err := st.QueryRow(t.Context(),
 			`SELECT previous_due_date, new_due_date, override, reason_category
 			 FROM obligation_extension WHERE request = $1 AND obligation = $2`,
-			view.Reference, ref).Scan(&previous, &next, &override, &category); err != nil {
+			requestRef, ref).Scan(&previous, &next, &override, &category); err != nil {
 			t.Fatalf("read extension row for %s: %v", ref, err)
 		}
 		if previous != f5kDueDate || next != f5kNewDueDate || override || category != "extension" {
@@ -241,10 +276,6 @@ func TestF5lApprovesEightEligibleMembersTogetherWithDecisionNotices(t *testing.T
 				ref, previous, next, override, category)
 		}
 	}
-	if got := readCount(t, f.st, `SELECT count(*) FROM request_vote`); got != 1 {
-		t.Fatalf("votes = %d, want 1", got)
-	}
-	assertF5lApprovalEvents(t, f, view.Reference, obligations, tins)
 }
 
 func assertF5lApprovalEvents(t *testing.T, f *f5kFixture, requestRef string,
@@ -308,9 +339,24 @@ func TestF5lSkipsMemberThatFiledBetweenProposalAndApproval(t *testing.T) {
 	if approved.State != filing.RequestStateApproved || approved.Revision != 2 {
 		t.Fatalf("approved group request = %+v", approved)
 	}
-	members := f5lReadMembers(t, f, view.Reference)
-	if len(members) != 8 {
-		t.Fatalf("members = %d, want 8", len(members))
+	f5lAssertOneSkippedMember(t, f5lReadMembers(t, f, view.Reference), tins, obligations)
+	f5lAssertSevenMovedOneSkipped(t, f.st, obligations)
+	if got := readCount(t, f.st, `SELECT count(*) FROM obligation_extension`); got != 7 {
+		t.Fatalf("extension rows = %d, want 7", got)
+	}
+	if got := readCount(t, f.st,
+		`SELECT count(*) FROM obligation_history WHERE obligation = $1`, skipped); got != 0 {
+		t.Fatalf("skipped obligation history rows = %d, want 0", got)
+	}
+	f5lAssertSkippedMemberEvents(t, f, skipped)
+}
+
+func f5lAssertOneSkippedMember(t *testing.T, members []filing.GroupExtensionMemberView,
+	tins, obligations []string,
+) {
+	t.Helper()
+	if len(members) != len(tins) {
+		t.Fatalf("members = %d, want %d", len(members), len(tins))
 	}
 	for i, member := range members {
 		if i == 4 {
@@ -330,8 +376,12 @@ func TestF5lSkipsMemberThatFiledBetweenProposalAndApproval(t *testing.T) {
 		}
 		f5kAssertMemberEquals(t, i, member, want)
 	}
+}
+
+func f5lAssertSevenMovedOneSkipped(t *testing.T, st *store.Store, obligations []string) {
+	t.Helper()
 	for i, ref := range obligations {
-		due, extended, state, revision := f5lObligationState(t, f.st, ref)
+		due, extended, state, revision := f5lObligationState(t, st, ref)
 		if i == 4 {
 			if due != f5kDueDate || extended != "" || state != "filed" || revision != 2 {
 				t.Fatalf("skipped obligation %s = due %s extended %s state %s rev %d",
@@ -344,13 +394,10 @@ func TestF5lSkipsMemberThatFiledBetweenProposalAndApproval(t *testing.T) {
 				ref, due, extended, state, revision)
 		}
 	}
-	if got := readCount(t, f.st, `SELECT count(*) FROM obligation_extension`); got != 7 {
-		t.Fatalf("extension rows = %d, want 7", got)
-	}
-	if got := readCount(t, f.st,
-		`SELECT count(*) FROM obligation_history WHERE obligation = $1`, skipped); got != 0 {
-		t.Fatalf("skipped obligation history rows = %d, want 0", got)
-	}
+}
+
+func f5lAssertSkippedMemberEvents(t *testing.T, f *f5kFixture, skipped string) {
+	t.Helper()
 	if got := readCount(t, f.st, `SELECT count(*) FROM outbox`); got != 14 {
 		t.Fatalf("outbox events = %d, want 14", got)
 	}
@@ -488,57 +535,63 @@ func quoteLiteral(value string) string {
 	return "'" + value + "'"
 }
 
+type f5lEndDecisionCase struct {
+	name      string
+	decision  string
+	reason    string
+	wantState string
+}
+
 func TestF5lRejectAndSendBackPublishPerTaxpayerDecisionsWithoutMovingDates(t *testing.T) {
 	t.Parallel()
-	for _, decision := range []string{
-		filing.RequestDecisionReject, filing.RequestDecisionSendBack,
+	for _, tc := range []f5lEndDecisionCase{
+		{"reject", filing.RequestDecisionReject, "Not justified", filing.RequestStateRejected},
+		{"send_back", filing.RequestDecisionSendBack, "Please clarify", filing.RequestStateSentBack},
 	} {
-		t.Run(decision, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newF5kFixture(t)
-			tins, obligations := f5lSeedMembers(t, f, 2)
-			view := f5lPropose(t, f, tins...)
-			body := fmt.Sprintf(`{"decision":%q,"reason":"Not justified"}`, decision)
-			if decision == filing.RequestDecisionSendBack {
-				body = `{"decision":"send_back","reason":"Please clarify"}`
-			}
-			rec := f2fCall(t, f.handler, f2gSupervisorA(), http.MethodPost,
-				"/api/v1/filing-requests/"+view.Reference+"/decision", body)
-			decided := decodeF2fView(t, rec, http.StatusOK)
-			wantState := filing.RequestStateRejected
-			if decision == filing.RequestDecisionSendBack {
-				wantState = filing.RequestStateSentBack
-			}
-			if decided.State != wantState || decided.Revision != 2 || len(decided.History) != 2 {
-				t.Fatalf("decided group request = %+v", decided)
-			}
-			for _, ref := range obligations {
-				due, extended, _, _ := f5lObligationState(t, f.st, ref)
-				if due != f5kDueDate || extended != "" {
-					t.Fatalf("obligation %s moved on %s: due %s extended %s",
-						ref, decision, due, extended)
-				}
-			}
-			if got := readCount(t, f.st, `SELECT count(*) FROM obligation_extension`); got != 0 {
-				t.Fatalf("extension rows = %d, want 0", got)
-			}
-			if got := readCount(t, f.st,
-				`SELECT count(*) FROM outbox WHERE event_type = $1`,
-				filing.EventType(filing.ActionObligationDueDateChanged)); got != 0 {
-				t.Fatalf("due date events = %d, want 0", got)
-			}
-			events := f5lEventPayloads[filing.ExtensionDecisionPayload](t, f.st,
-				filing.ActionFilingExtensionDecision)
-			if len(events) != 2 {
-				t.Fatalf("decision events = %d, want 2", len(events))
-			}
-			for i, event := range events {
-				if event.Obligation != obligations[i] || event.Decision != wantState ||
-					event.Request != view.Reference {
-					t.Fatalf("decision event %d = %+v", i, event)
-				}
-			}
+			f5lAssertEndDecision(t, tc)
 		})
+	}
+}
+
+func f5lAssertEndDecision(t *testing.T, tc f5lEndDecisionCase) {
+	t.Helper()
+	f := newF5kFixture(t)
+	tins, obligations := f5lSeedMembers(t, f, 2)
+	view := f5lPropose(t, f, tins...)
+	body := fmt.Sprintf(`{"decision":%q,"reason":%q}`, tc.decision, tc.reason)
+	rec := f2fCall(t, f.handler, f2gSupervisorA(), http.MethodPost,
+		"/api/v1/filing-requests/"+view.Reference+"/decision", body)
+	decided := decodeF2fView(t, rec, http.StatusOK)
+	if decided.State != tc.wantState || decided.Revision != 2 || len(decided.History) != 2 {
+		t.Fatalf("decided group request = %+v", decided)
+	}
+	for _, ref := range obligations {
+		due, extended, _, _ := f5lObligationState(t, f.st, ref)
+		if due != f5kDueDate || extended != "" {
+			t.Fatalf("obligation %s moved on %s: due %s extended %s",
+				ref, tc.decision, due, extended)
+		}
+	}
+	if got := readCount(t, f.st, `SELECT count(*) FROM obligation_extension`); got != 0 {
+		t.Fatalf("extension rows = %d, want 0", got)
+	}
+	if got := readCount(t, f.st,
+		`SELECT count(*) FROM outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionObligationDueDateChanged)); got != 0 {
+		t.Fatalf("due date events = %d, want 0", got)
+	}
+	events := f5lEventPayloads[filing.ExtensionDecisionPayload](t, f.st,
+		filing.ActionFilingExtensionDecision)
+	if len(events) != 2 {
+		t.Fatalf("decision events = %d, want 2", len(events))
+	}
+	for i, event := range events {
+		if event.Obligation != obligations[i] || event.Decision != tc.wantState ||
+			event.Request != view.Reference {
+			t.Fatalf("decision event %d = %+v", i, event)
+		}
 	}
 }
 
