@@ -29,6 +29,8 @@ const (
 
 const maxRateFractionDigits = 9
 
+const pointerRevision = "/revision"
+
 // ReturnValidationError carries every shape issue of one refused return
 // command in field order.
 type ReturnValidationError struct {
@@ -81,7 +83,7 @@ func parseSaveDraftInput(raw map[string]json.RawMessage, packCurrency string) sa
 func parseDraftRevision(raw map[string]json.RawMessage, in *saveDraftInput) {
 	value, ok := raw["revision"]
 	if !ok || isJSONNull(value) {
-		in.revisionIssue = newFieldIssue("/revision", reasonFieldRequired, "revision is required")
+		in.revisionIssue = newFieldIssue(pointerRevision, reasonFieldRequired, "revision is required")
 		return
 	}
 	revision, issue := parseJSONRevision(value)
@@ -95,11 +97,11 @@ func parseDraftRevision(raw map[string]json.RawMessage, in *saveDraftInput) {
 func parseJSONRevision(raw json.RawMessage) (int, *api.FieldError) {
 	text := strings.TrimSpace(string(raw))
 	if !validIntegerToken(text) {
-		return 0, newFieldIssue("/revision", reasonFieldWrongType, "revision must be an integer")
+		return 0, newFieldIssue(pointerRevision, reasonFieldWrongType, "revision must be an integer")
 	}
 	revision, err := strconv.ParseInt(text, 10, 32)
 	if err != nil || revision < 1 {
-		return 0, newFieldIssue("/revision", reasonFieldOutOfRange, "revision must be a positive integer")
+		return 0, newFieldIssue(pointerRevision, reasonFieldOutOfRange, "revision must be a positive integer")
 	}
 	return int(revision), nil
 }

@@ -25,6 +25,9 @@ const (
 	ReturnStateWithdrawn = "withdrawn"
 
 	returnReferencePrefix = "return-"
+
+	pointerObligation        = "/obligation"
+	staleDraftRevisionDetail = "revision does not match the current draft revision"
 )
 
 // Return is one tax return opened for an obligation.
@@ -208,7 +211,7 @@ func checkObligationReturnable(ctx context.Context, tx pgx.Tx, o Obligation,
 		return err
 	}
 	if existing || o.State == obligationStateFiled {
-		return domain.NewConflict(domain.ReasonReturnAlreadyExists, "/obligation",
+		return domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
 			"a return already exists for this obligation")
 	}
 	return nil
@@ -217,13 +220,13 @@ func checkObligationReturnable(ctx context.Context, tx pgx.Tx, o Obligation,
 func refusedObligationState(state string) error {
 	switch state {
 	case obligationStateScheduled:
-		return domain.NewConflict(domain.ReasonObligationNotOpen, "/obligation",
+		return domain.NewConflict(domain.ReasonObligationNotOpen, pointerObligation,
 			"the filing window for this obligation has not opened")
 	case obligationStateCancelled:
-		return domain.NewConflict(domain.ReasonObligationCancelled, "/obligation",
+		return domain.NewConflict(domain.ReasonObligationCancelled, pointerObligation,
 			"the obligation has been cancelled")
 	case obligationStateWaived:
-		return domain.NewConflict(domain.ReasonObligationWaived, "/obligation",
+		return domain.NewConflict(domain.ReasonObligationWaived, pointerObligation,
 			"the obligation has been waived")
 	default:
 		return nil
@@ -288,7 +291,7 @@ func insertReturnDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 		reference, o.Reference, o.RegistrationReference, o.ReturnType)
 	if err != nil {
 		if isUniqueReturnViolation(err) {
-			return "", domain.NewConflict(domain.ReasonReturnAlreadyExists, "/obligation",
+			return "", domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
 				"a return already exists for this obligation")
 		}
 		return "", fmt.Errorf("insert tax return for %s: %w", o.Reference, err)
@@ -485,8 +488,8 @@ func (s *ReturnService) saveDraftInTx(ctx context.Context, tx pgx.Tx, actor auth
 		return ReturnView{}, &ReturnValidationError{Issues: input.preFieldIssues()}
 	}
 	if input.revision != record.draft.Revision {
-		return ReturnView{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision",
-			"revision does not match the current draft revision")
+		return ReturnView{}, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision,
+			staleDraftRevisionDetail)
 	}
 	definition, err := pinnedReturnDefinition(s.pack, record)
 	if err != nil {
@@ -589,8 +592,8 @@ func updateReturnDraft(ctx context.Context, tx pgx.Tx, ref string,
 		return fmt.Errorf("update return draft %s: %w", ref, err)
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision",
-			"revision does not match the current draft revision")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision,
+			staleDraftRevisionDetail)
 	}
 	tag, err = tx.Exec(ctx,
 		`UPDATE tax_return SET revision = $2 WHERE reference = $1 AND revision = $3`,
@@ -599,8 +602,8 @@ func updateReturnDraft(ctx context.Context, tx pgx.Tx, ref string,
 		return fmt.Errorf("update return revision %s: %w", ref, err)
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.NewConflict(domain.ReasonStaleRevision, "/revision",
-			"revision does not match the current draft revision")
+		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision,
+			staleDraftRevisionDetail)
 	}
 	return nil
 }

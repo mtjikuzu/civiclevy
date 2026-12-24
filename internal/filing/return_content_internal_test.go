@@ -57,12 +57,7 @@ func TestF1iValidateReturnFieldsAcceptsEveryFieldType(t *testing.T) {
 
 func TestF1iValidateReturnFieldsRefusesBadShapeFieldByField(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name    string
-		fields  map[string]json.RawMessage
-		pointer string
-		reason  string
-	}{
+	cases := []f1iBadShapeCase{
 		{"money excess precision", map[string]json.RawMessage{"amount": f1iRaw(`"10.005"`)}, "/fields/amount", reasonFieldExcessPrecision},
 		{"money wrong JSON type", map[string]json.RawMessage{"amount": f1iRaw(`10.00`)}, "/fields/amount", reasonFieldWrongType},
 		{"money grouping", map[string]json.RawMessage{"amount": f1iRaw(`"1,000.00"`)}, "/fields/amount", reasonFieldWrongType},
@@ -96,21 +91,33 @@ func TestF1iValidateReturnFieldsRefusesBadShapeFieldByField(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			normalized, issues := validateReturnFields(f1iTestDefinition(), f1iTestPack(), tc.fields)
-			if tc.reason == "" {
-				if len(issues) != 0 || len(normalized) != len(tc.fields) {
-					t.Fatalf("valid case normalized=%v issues=%+v", normalized, issues)
-				}
-				return
-			}
-			if len(issues) != 1 || issues[0].Pointer != tc.pointer || issues[0].Reason != tc.reason ||
-				issues[0].Detail == "" {
-				t.Fatalf("issues = %+v, want one %s %s with detail", issues, tc.pointer, tc.reason)
-			}
-			if len(normalized) != len(tc.fields)-1 {
-				t.Fatalf("normalized invalid field: %v", normalized)
-			}
+			assertF1iBadShapeCase(t, tc)
 		})
+	}
+}
+
+type f1iBadShapeCase struct {
+	name    string
+	fields  map[string]json.RawMessage
+	pointer string
+	reason  string
+}
+
+func assertF1iBadShapeCase(t *testing.T, tc f1iBadShapeCase) {
+	t.Helper()
+	normalized, issues := validateReturnFields(f1iTestDefinition(), f1iTestPack(), tc.fields)
+	if tc.reason == "" {
+		if len(issues) != 0 || len(normalized) != len(tc.fields) {
+			t.Fatalf("valid case normalized=%v issues=%+v", normalized, issues)
+		}
+		return
+	}
+	if len(issues) != 1 || issues[0].Pointer != tc.pointer || issues[0].Reason != tc.reason ||
+		issues[0].Detail == "" {
+		t.Fatalf("issues = %+v, want one %s %s with detail", issues, tc.pointer, tc.reason)
+	}
+	if len(normalized) != len(tc.fields)-1 {
+		t.Fatalf("normalized invalid field: %v", normalized)
 	}
 }
 
