@@ -110,6 +110,9 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 	if err := json.Unmarshal(event.Data, &payload); err != nil {
 		return malformed("decode view event payload: %v", err)
 	}
+	if IsAccreditationEventType(event.Type) {
+		return p.applyAccreditation(ctx, tx, event, payload)
+	}
 	switch event.Type {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated:
 		return p.applyStart(ctx, tx, event, payload)
@@ -122,6 +125,8 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 		return p.applyCessation(ctx, tx, event, payload, false)
 	case EventTypeTaxpayerStatusProposed:
 		return p.applyCessation(ctx, tx, event, payload, true)
+	case EventTypeTaxpayerDormant:
+		return p.applyDormant(ctx, tx, event, payload)
 	case EventTypeFrequencyApprove:
 		return p.applyFrequencyChange(ctx, tx, event, payload)
 	case EventTypeAccountBound:

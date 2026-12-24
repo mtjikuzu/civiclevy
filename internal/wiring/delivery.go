@@ -217,6 +217,16 @@ type filingDestinationSender struct {
 }
 
 func (s filingDestinationSender) Send(ctx context.Context, destination string, event outbox.Event) error {
+	if filing.IsAccreditationEventType(event.Type) {
+		if s.inbox == nil {
+			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
+		}
+		converted, err := filingEventFromOutbox(event)
+		if err != nil {
+			return err
+		}
+		return s.inbox.Receive(ctx, destination, converted)
+	}
 	switch event.Type {
 	case outbox.TaskEventType:
 		return s.router.Send(ctx, destination, event)
@@ -231,7 +241,8 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 		filing.EventTypeTypeRegistrationSuspended, filing.EventTypeTypeRegistrationReactivated,
 		filing.EventTypeTypeStatusProposed, filing.EventTypeTaxpayerStatusProposed,
 		filing.EventTypeSuspensionExecuted, filing.EventTypeTaxpayerSuspended,
-		filing.EventTypeTaxpayerReactivated, filing.EventTypeAccountBound,
+		filing.EventTypeTaxpayerDormant, filing.EventTypeTaxpayerReactivated,
+		filing.EventTypeAccountBound,
 		filing.EventTypeDetailsApproved, filing.EventTypeOfficeAssigned,
 		filing.EventTypeTransferAccepted, filing.EventTypeSegmentationRecorded,
 		filing.EventTypeAnnualSegmentation, filing.EventTypeTransferSegmentChanged,

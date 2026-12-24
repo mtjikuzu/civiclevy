@@ -7,6 +7,10 @@ import (
 )
 
 const (
+	// ActionAccreditationApproved records the initial approval of an
+	// accreditation exemption.
+	ActionAccreditationApproved = "accreditation_status_approved"
+
 	// ActionAccreditationSuspension records automatic suspension of an expired
 	// accreditation exemption.
 	ActionAccreditationSuspension = "accreditation_exemption_suspended"
@@ -36,6 +40,16 @@ type FilingSignal struct {
 	State     string    `json:"state"`
 	Exemption string    `json:"exemption,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// accreditationTaxType returns the first tax type the pack exempts for the
+// subtype, or the empty string when the subtype is not a pack accreditation.
+func (s *Service) accreditationTaxType(subtype string) string {
+	policy, found := s.pack.FindAccreditation(subtype)
+	if !found || len(policy.ExemptTaxTypes) == 0 {
+		return ""
+	}
+	return policy.ExemptTaxTypes[0]
 }
 
 type accreditationRecord struct {

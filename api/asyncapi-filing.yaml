@@ -177,7 +177,7 @@ components:
         schema_id: {type: string, const: ObligationCancelled}
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
-        cause: {type: string, enum: [suspension, cessation, frequency]}
+        cause: {type: string, enum: [suspension, cessation, frequency, exemption]}
         source_event: {type: string, minLength: 1}
     ObligationCreated:
       type: object
@@ -220,7 +220,7 @@ components:
         schema_id: {type: string, const: ObligationRestored}
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
-        cause: {type: string, enum: [resumption, frequency]}
+        cause: {type: string, enum: [exemption, frequency, resumption]}
         source_event: {type: string, minLength: 1}
     Payload:
       type: object

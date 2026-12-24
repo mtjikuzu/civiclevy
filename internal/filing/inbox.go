@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -27,7 +28,12 @@ const (
 	EventTypeTaxpayerStatusProposed      = "io.civiclevy.registry.taxpayer_status_proposed"
 	EventTypeSuspensionExecuted          = "io.civiclevy.registry.suspension_executed"
 	EventTypeTaxpayerSuspended           = "io.civiclevy.registry.taxpayer_suspended"
+	EventTypeTaxpayerDormant             = "io.civiclevy.registry.taxpayer_dormant"
 	EventTypeTaxpayerReactivated         = "io.civiclevy.registry.taxpayer_reactivated"
+	EventTypeAccreditationSuspended      = "io.civiclevy.registry.accreditation_exemption_suspended" //nolint:gosec // event type name, not a credential
+	EventTypeAccreditationStatusApproved = "io.civiclevy.registry.accreditation_status_approved"     //nolint:gosec // event type name, not a credential
+	EventTypeAccreditationRenewal        = "io.civiclevy.registry.accreditation_renewal_approved"    //nolint:gosec // event type name, not a credential
+	EventTypeAccreditationExtension      = "io.civiclevy.registry.accreditation_extension_approved"  //nolint:gosec // event type name, not a credential
 	EventTypeAccountBound                = "io.civiclevy.registry.account_bound"
 	EventTypeDetailsApproved             = "io.civiclevy.registry.details_approved"
 	EventTypeOfficeAssigned              = "io.civiclevy.registry.office_assigned"
@@ -39,9 +45,17 @@ const (
 )
 
 const (
-	registryEventPrefix = "io.civiclevy.registry."
-	transitionSchema    = "TransitionData"
+	registryEventPrefix      = "io.civiclevy.registry."
+	accreditationEventPrefix = registryEventPrefix + "accreditation_"
+	transitionSchema         = "TransitionData"
 )
+
+// IsAccreditationEventType reports whether eventType is one of the registry's
+// accreditation lifecycle facts.
+func IsAccreditationEventType(eventType string) bool {
+	return strings.HasPrefix(eventType, accreditationEventPrefix) &&
+		len(eventType) > len(accreditationEventPrefix)
+}
 
 // Event is the transport-neutral registry event delivered to Filing's inbox.
 type Event struct {
@@ -195,6 +209,8 @@ type inboxPayload struct {
 	SchemaID              string        `json:"schema_id"`
 	SchemaVersion         int           `json:"schema_version"`
 	Action                string        `json:"action"`
+	PreviousState         string        `json:"previous_state"`
+	NextState             string        `json:"next_state"`
 	Target                string        `json:"target"`
 	Actor                 string        `json:"actor"`
 	Revision              int           `json:"revision"`
@@ -235,6 +251,16 @@ func decodeInboxEvent(event Event) (inboxPayload, error) {
 }
 
 func validateInboxEvent(event Event, payload inboxPayload) error {
+	if err := validateInboxEnvelope(event, payload); err != nil {
+		return err
+	}
+	if IsAccreditationEventType(event.Type) {
+		return validateAccreditationEvent(payload)
+	}
+	return validateInboxPayload(event, payload)
+}
+
+func validateInboxEnvelope(event Event, payload inboxPayload) error {
 	if event.ID == "" {
 		return malformed("missing event id")
 	}
@@ -247,7 +273,7 @@ func validateInboxEvent(event Event, payload inboxPayload) error {
 	if event.Type != registryEventPrefix+payload.Action {
 		return malformed("event type %q does not match action %q", event.Type, payload.Action)
 	}
-	return validateInboxPayload(event, payload)
+	return nil
 }
 
 func validateInboxPayload(event Event, payload inboxPayload) error {
@@ -261,8 +287,8 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
 		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed:
 		return validateRegistrationLifecycleEvent(payload)
-	case EventTypeTaxpayerSuspended, EventTypeTaxpayerReactivated,
-		EventTypeTaxpayerStatusProposed:
+	case EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
+		EventTypeTaxpayerReactivated, EventTypeTaxpayerStatusProposed:
 		return validateTaxpayerLifecycleEvent(payload)
 	case EventTypeDetailsApproved:
 		return validateDetailsApproved(event, payload)
@@ -275,6 +301,16 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 	default:
 		return malformed("unsupported event type %q", event.Type)
 	}
+}
+
+func validateAccreditationEvent(payload inboxPayload) error {
+	if !validDay(payload.EffectiveDate) {
+		return malformed("accreditation event is missing a valid effective date")
+	}
+	if payload.RegistrationReference == "" && payload.TaxpayerReference == "" {
+		return malformed("accreditation event is missing a registration or taxpayer reference")
+	}
+	return nil
 }
 
 func validateFrequencyChangeEvent(payload inboxPayload) error {
@@ -375,11 +411,14 @@ func validDay(value string) bool {
 }
 
 func subscribed(eventType string) bool {
+	if IsAccreditationEventType(eventType) {
+		return true
+	}
 	switch eventType {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
 		EventTypeTypeRegistrationSuspended, EventTypeTypeRegistrationReactivated,
 		EventTypeTypeStatusProposed, EventTypeTaxpayerStatusProposed,
-		EventTypeSuspensionExecuted, EventTypeTaxpayerSuspended,
+		EventTypeSuspensionExecuted, EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
 		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
 		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,
 		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged,

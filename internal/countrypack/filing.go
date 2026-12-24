@@ -13,6 +13,12 @@ const (
 )
 
 const (
+	// FilingDormantKeep keeps filing duties while a taxpayer is dormant.
+	FilingDormantKeep = "keep"
+	// FilingDormantWaive waives nil-eligible obligations while a taxpayer is
+	// dormant.
+	FilingDormantWaive = "waive"
+
 	maxDueRuleDay          = 31
 	maxDueRuleDays         = 366
 	maxDueRuleMonths       = 24
@@ -29,12 +35,27 @@ type FilingPolicy struct {
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Extensions              FilingExtensions            `json:"extensions"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
+	// DormantPolicy is keep (the default) or waive while a taxpayer is
+	// dormant.
+	DormantPolicy string `json:"dormantPolicy,omitempty"`
 }
 
 // FilingFinalReturn holds the pack's deadline for the final return created by
 // deregistration. Its due interval must agree with the registry's value.
 type FilingFinalReturn struct {
 	DueIntervalDays int `json:"dueIntervalDays"`
+}
+
+// WaivesDormantDuties reports whether the pack waives nil-eligible filing
+// duties while a taxpayer is dormant.
+func (p *Pack) WaivesDormantDuties() bool {
+	return p != nil && p.Filing.DormantPolicy == FilingDormantWaive
+}
+
+// KeepsDormantDuties reports whether filing duties continue while a taxpayer
+// is dormant.
+func (p *Pack) KeepsDormantDuties() bool {
+	return !p.WaivesDormantDuties()
 }
 
 // FilingExtensions holds the pack's single-extension rules: how many an
@@ -88,6 +109,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkObligationHorizon(); err != nil {
 		return err
 	}
+	if err := p.checkDormantPolicy(); err != nil {
+		return err
+	}
 	if err := p.checkExtensions(); err != nil {
 		return err
 	}
@@ -104,6 +128,15 @@ func (p *Pack) checkFiling() error {
 		return err
 	}
 	return p.checkScheduledReturnTypes()
+}
+
+func (p *Pack) checkDormantPolicy() error {
+	switch p.Filing.DormantPolicy {
+	case "", FilingDormantKeep, FilingDormantWaive:
+		return nil
+	default:
+		return invalid("filing.dormantPolicy", "unknown dormant policy")
+	}
 }
 
 func (p *Pack) checkFilingApprovals() error {
