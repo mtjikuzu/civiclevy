@@ -1428,7 +1428,6 @@ is absent, `/reason` `too_long` above 500 characters, `/requested_days`
 filed period and `request_already_open` for another open request of the same
 kind.
 
-<<<<<<< HEAD
 `POST /api/v1/filing-requests/{request}/decision` records an officer vote of
 `approve`, `reject` or `send_back` against the approval chain pinned on the
 request when it was proposed. The reply carries the updated request. A rejection
@@ -1442,7 +1441,7 @@ answers `409` `request_changed`. A completing approval of an extension writes
 its extension fact, moves the effective due date while leaving the statutory
 date unchanged, returns an overdue obligation to its clock state, and publishes
 the due-date change and the decision notice event.
-=======
+
 ## Return drafts
 
 `POST /api/v1/obligations/{obligation}/returns` opens one return for an open
@@ -1462,7 +1461,6 @@ money precision beyond the pack scale are refused field by field with `422`
 and nothing is written; a stale revision answers `409` `stale_revision`.
 `DELETE /api/v1/returns/{return}/draft` discards the draft and removes a return
 that has no versions.
->>>>>>> origin/main
 
 ## Register data quality
 

@@ -35,7 +35,7 @@ var requestDecisionAccess = httproute.Access{
 		string(auth.RoleSupervisor), string(auth.RoleCommissioner), string(auth.RoleService),
 	},
 	Ownership:         accessNoneValue,
-	Office:            "staff_scope",
+	Office:            accessStaffScopeValue,
 	SeparationOfDuty:  true,
 	RequiresPrincipal: true,
 	Description:       "An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",

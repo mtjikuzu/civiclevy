@@ -30,7 +30,7 @@ var obligationReadAccess = httproute.Access{
 		string(auth.RoleCommissioner), string(auth.RoleService),
 	},
 	Ownership:         "owner_or_staff_scoped",
-	Office:            "staff_scope",
+	Office:            accessStaffScopeValue,
 	RequiresPrincipal: true,
 	Description:       "The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
 }

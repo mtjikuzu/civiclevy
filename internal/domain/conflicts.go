@@ -216,12 +216,8 @@ func AllConflictReasons() []Code {
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
-<<<<<<< HEAD
-		ReasonRequestAlreadyOpen, ReasonRequestChanged,
-=======
-		ReasonRequestAlreadyOpen, ReasonObligationCancelled, ReasonObligationNotOpen,
-		ReasonObligationWaived, ReasonReturnAlreadyExists,
->>>>>>> origin/main
+		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonObligationCancelled,
+		ReasonObligationNotOpen, ReasonObligationWaived, ReasonReturnAlreadyExists,
 	}
 }
 
