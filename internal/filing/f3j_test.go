@@ -63,6 +63,16 @@ func TestF3jExemptionCancelsInsideWindowAndRestoresFromSuspensionDay(t *testing.
 	active := f3jAccreditationEvent(t, "evt-exempt-active",
 		"accreditation_status_approved", "2027-03-01", "active")
 	receiveLifecycle(t, receiver, active)
+	assertExemptionActive(t, st, registration, active.ID)
+
+	suspended := f3jAccreditationEvent(t, "evt-exempt-suspended",
+		"accreditation_exemption_suspended", "2027-06-01", "suspended")
+	receiveLifecycle(t, receiver, suspended)
+	assertExemptionRestored(t, st, registration, suspended.ID)
+}
+
+func assertExemptionActive(t *testing.T, st *store.Store, registration, sourceEvent string) {
+	t.Helper()
 	afterActive := readLifecycleObligations(t, st, registration)
 	for _, period := range []string{"2027-03-01", "2027-04-01", "2027-05-01", "2027-06-01", "2027-08-01", "2027-09-01"} {
 		got := afterActive[period]
@@ -77,12 +87,12 @@ func TestF3jExemptionCancelsInsideWindowAndRestoresFromSuspensionDay(t *testing.
 		t.Fatalf("filed July after exemption = %+v, want filed untouched", got)
 	}
 	assertExemptionView(t, st, registration, true, 2, "2027-03-01")
-	assertCancelledCauseEvents(t, st, active.ID, "exemption", 6)
-	assertMovedHistory(t, st, registration, filing.ObligationCancelled, "exemption", active.ID, 6)
+	assertCancelledCauseEvents(t, st, sourceEvent, "exemption", 6)
+	assertMovedHistory(t, st, registration, filing.ObligationCancelled, "exemption", sourceEvent, 6)
+}
 
-	suspended := f3jAccreditationEvent(t, "evt-exempt-suspended",
-		"accreditation_exemption_suspended", "2027-06-01", "suspended")
-	receiveLifecycle(t, receiver, suspended)
+func assertExemptionRestored(t *testing.T, st *store.Store, registration, sourceEvent string) {
+	t.Helper()
 	afterRestore := readLifecycleObligations(t, st, registration)
 	for _, period := range []string{"2027-03-01", "2027-04-01", "2027-05-01"} {
 		got := afterRestore[period]
@@ -100,8 +110,8 @@ func TestF3jExemptionCancelsInsideWindowAndRestoresFromSuspensionDay(t *testing.
 		t.Fatalf("filed July after exemption ended = %+v, want filed unchanged", got)
 	}
 	assertExemptionView(t, st, registration, false, 3, "2027-06-01")
-	assertRestoredCauseEvents(t, st, suspended.ID, "exemption", 3)
-	assertMovedHistory(t, st, registration, filing.ObligationScheduled, "exemption", suspended.ID, 3)
+	assertRestoredCauseEvents(t, st, sourceEvent, "exemption", 3)
+	assertMovedHistory(t, st, registration, filing.ObligationScheduled, "exemption", sourceEvent, 3)
 }
 
 func assertExemptionView(t *testing.T, st *store.Store, registration string,
@@ -217,12 +227,38 @@ func TestF3jDormantPackWaivesNilObligationsAndReactivationDerivesForward(t *test
 	dormant := lifecycleEvent(t, "evt-taxpayer-dormant", filing.EventTypeTaxpayerDormant,
 		"taxpayer_dormant", "", "2027-08-10")
 	receiveLifecycle(t, receiver, dormant)
-	for _, registration := range []string{vat, paye} {
+	assertDormantViews(t, st, vat, paye)
+	assertDormantObligations(t, st, vat, paye, dormant.ID)
+
+	reactivated := lifecycleEvent(t, "evt-taxpayer-reactivated", filing.EventTypeTaxpayerReactivated,
+		"taxpayer_reactivated", "", "2027-12-05")
+	receiveLifecycle(t, receiver, reactivated)
+	assertReactivatedViews(t, st, vat, paye)
+	assertReactivatedObligations(t, st, vat)
+}
+
+func assertDormantViews(t *testing.T, st *store.Store, registrations ...string) {
+	t.Helper()
+	for _, registration := range registrations {
 		view := readStoredView(t, st, registration)
 		if !view.dormant || view.parentState != "dormant" || view.revision != 2 {
 			t.Fatalf("view %s after dormancy = %+v, want dormant parent revision 2", registration, view)
 		}
 	}
+}
+
+func assertReactivatedViews(t *testing.T, st *store.Store, registrations ...string) {
+	t.Helper()
+	for _, registration := range registrations {
+		view := readStoredView(t, st, registration)
+		if view.dormant || view.parentState != "active" || view.revision != 3 {
+			t.Fatalf("view %s after reactivation = %+v, want active not dormant revision 3", registration, view)
+		}
+	}
+}
+
+func assertDormantObligations(t *testing.T, st *store.Store, vat, paye, sourceEvent string) {
+	t.Helper()
 	vatAfter := readLifecycleObligations(t, st, vat)
 	if got := vatAfter["2027-07-01"]; got.state != "filed" || got.cancelReason != "" {
 		t.Fatalf("filed VAT after dormancy = %+v, want filed unchanged", got)
@@ -233,23 +269,16 @@ func TestF3jDormantPackWaivesNilObligationsAndReactivationDerivesForward(t *test
 			t.Fatalf("VAT period %s after dormancy = %+v, want waived with cause dormant", period, got)
 		}
 	}
-	assertMovedHistory(t, st, vat, "waived", "dormant", dormant.ID, 5)
-	payeAfter := readLifecycleObligations(t, st, paye)
-	for period, got := range payeAfter {
+	assertMovedHistory(t, st, vat, "waived", "dormant", sourceEvent, 5)
+	for period, got := range readLifecycleObligations(t, st, paye) {
 		if got.state != filing.ObligationScheduled || got.cancelReason != "" || got.revision != 1 {
 			t.Fatalf("non-nil-eligible PAYE %s after dormancy = %+v, want untouched", period, got)
 		}
 	}
+}
 
-	reactivated := lifecycleEvent(t, "evt-taxpayer-reactivated", filing.EventTypeTaxpayerReactivated,
-		"taxpayer_reactivated", "", "2027-12-05")
-	receiveLifecycle(t, receiver, reactivated)
-	for _, registration := range []string{vat, paye} {
-		view := readStoredView(t, st, registration)
-		if view.dormant || view.parentState != "active" || view.revision != 3 {
-			t.Fatalf("view %s after reactivation = %+v, want active not dormant revision 3", registration, view)
-		}
-	}
+func assertReactivatedObligations(t *testing.T, st *store.Store, vat string) {
+	t.Helper()
 	vatReactivated := readLifecycleObligations(t, st, vat)
 	if got := vatReactivated["2027-11-01"]; got.state != "waived" || got.cancelReason != "dormant" {
 		t.Fatalf("November VAT after reactivation = %+v, want still waived", got)

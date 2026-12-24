@@ -71,8 +71,11 @@ func (p *ViewProjector) applyDormant(ctx context.Context, tx pgx.Tx, event Event
 		if p.pack == nil || !p.pack.WaivesDormantDuties() {
 			continue
 		}
-		if err := waiveDormantObligations(ctx, tx, updated, event.ID, actor,
-			payload.EffectiveDate, p.pack, now); err != nil {
+		waiver := dormantWaiver{
+			sourceEvent: event.ID, actor: actor, day: payload.EffectiveDate,
+			pack: p.pack, now: now,
+		}
+		if err := waiveDormantObligations(ctx, tx, updated, waiver); err != nil {
 			return err
 		}
 	}
@@ -317,18 +320,27 @@ func (p *ViewProjector) restoreExemptObligations(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
+type dormantWaiver struct {
+	sourceEvent string
+	actor       string
+	day         string
+	pack        *countrypack.Pack
+	now         time.Time
+}
+
 func waiveDormantObligations(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	sourceEvent, actor, day string, pack *countrypack.Pack, now time.Time,
+	waiver dormantWaiver,
 ) error {
 	obligations, err := lockDormantObligations(ctx, tx, view.RegistrationReference)
 	if err != nil {
 		return err
 	}
 	for _, obligation := range obligations {
-		if !nilEligibleReturnType(pack, obligation.returnType, day) {
+		if !nilEligibleReturnType(waiver.pack, obligation.returnType, waiver.day) {
 			continue
 		}
-		if err := waiveDormantObligation(ctx, tx, obligation, sourceEvent, actor, now); err != nil {
+		if err := waiveDormantObligation(ctx, tx, obligation,
+			waiver.sourceEvent, waiver.actor, waiver.now); err != nil {
 			return err
 		}
 	}
