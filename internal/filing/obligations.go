@@ -33,6 +33,9 @@ const ObligationOpen = "open"
 // date with no accepted return.
 const ObligationOverdue = "overdue"
 
+// ObligationCancelled is the state of a period removed by a registry fact.
+const ObligationCancelled = "cancelled"
+
 const (
 	obligationReferencePrefix = "obligation-"
 	obligationCauseDerived    = "derived"
@@ -169,10 +172,10 @@ func deriveObligations(view RegistrationView, pack *countrypack.Pack, asOf, lear
 }
 
 func registrationActive(view RegistrationView) bool {
-	if view.State != "active" {
+	if view.State != registrationStateActive {
 		return false
 	}
-	return view.ParentState == "" || view.ParentState == "active"
+	return view.ParentState == "" || view.ParentState == registrationStateActive
 }
 
 func returnTypeFor(pack *countrypack.Pack, taxType, frequency string) (countrypack.ReturnType, bool) {
@@ -263,13 +266,17 @@ func backPeriodDueDate(due calendar.DueDates, graceDays int, learnedOn string) (
 
 // ReconcileInput supplies the facts and origin of one obligation derivation.
 type ReconcileInput struct {
-	View        RegistrationView
-	Pack        *countrypack.Pack
-	AsOf        string
-	LearnedOn   string
-	SourceEvent string
-	Actor       string
-	Now         time.Time
+	View      RegistrationView
+	Pack      *countrypack.Pack
+	AsOf      string
+	LearnedOn string
+	// PeriodsEndingAfter excludes newly derived periods that end on or before
+	// this day. Resumption uses it to derive forward without recreating
+	// periods that ended while filing was suspended.
+	PeriodsEndingAfter string
+	SourceEvent        string
+	Actor              string
+	Now                time.Time
 }
 
 // ReconcileObligations derives the registration's periods and stores every
@@ -292,6 +299,9 @@ func ReconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) err
 		return err
 	}
 	for _, obligation := range derived {
+		if in.PeriodsEndingAfter != "" && obligation.PeriodEnd <= in.PeriodsEndingAfter {
+			continue
+		}
 		if existing[obligationKey(obligation.ReturnType, obligation.PeriodStart)] {
 			continue
 		}
@@ -420,16 +430,10 @@ func nextObligationHistorySequence(ctx context.Context, tx pgx.Tx, reference str
 }
 
 func publishObligationCreated(ctx context.Context, tx pgx.Tx, view RegistrationView, obligation Obligation, now time.Time) error {
-	revision := view.Revision
-	if revision < 1 {
-		revision = 1
-	}
-	var sequence int
-	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM outbox
-		 WHERE subject = $1 AND revision = $2`,
-		view.RegistrationReference, revision).Scan(&sequence); err != nil {
-		return fmt.Errorf("next obligation_created sequence for %s: %w", view.RegistrationReference, err)
+	revision := obligationEventRevision(view)
+	sequence, err := nextObligationEventSequence(ctx, tx, view.RegistrationReference, revision)
+	if err != nil {
+		return err
 	}
 	payload := ObligationCreatedPayload{
 		Obligation:            obligation.Reference,
@@ -450,6 +454,24 @@ func publishObligationCreated(ctx context.Context, tx pgx.Tx, view RegistrationV
 		return fmt.Errorf("append obligation_created event for %s: %w", obligation.Reference, err)
 	}
 	return nil
+}
+
+func obligationEventRevision(view RegistrationView) int {
+	if view.Revision < 1 {
+		return 1
+	}
+	return view.Revision
+}
+
+func nextObligationEventSequence(ctx context.Context, tx pgx.Tx, subject string, revision int) (int, error) {
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM outbox
+		 WHERE subject = $1 AND revision = $2`,
+		subject, revision).Scan(&sequence); err != nil {
+		return 0, fmt.Errorf("next obligation event sequence for %s: %w", subject, err)
+	}
+	return sequence, nil
 }
 
 func isRegistrationNotEligible(err error) bool {

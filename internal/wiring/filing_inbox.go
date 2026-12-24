@@ -171,6 +171,11 @@ func filingInboxSubscriptions() []delivery.Subscription {
 	return []delivery.Subscription{
 		{EventType: filing.EventTypeFilingRegistrationStart},
 		{EventType: filing.EventTypeTypeRegistrationActivated},
+		{EventType: filing.EventTypeTypeRegistrationSuspended},
+		{EventType: filing.EventTypeTypeRegistrationReactivated},
+		{EventType: filing.EventTypeSuspensionExecuted},
+		{EventType: filing.EventTypeTaxpayerSuspended},
+		{EventType: filing.EventTypeTaxpayerReactivated},
 		{EventType: filing.EventTypeAccountBound},
 		{EventType: filing.EventTypeDetailsApproved},
 		{EventType: filing.EventTypeOfficeAssigned},

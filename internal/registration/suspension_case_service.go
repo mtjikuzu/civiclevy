@@ -534,7 +534,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 	if decisionReason == "" {
 		decisionReason = c.Reason
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: decisionReason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: decisionReason, purpose: taxTypeRegistrationPurpose, channel: channel, requestID: requestID, registrationReference: data.reg.Reference, taxpayerReference: data.taxpayer.Reference, effectiveDate: c.StartDate}); err != nil {
 		return SuspensionCase{}, err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionSuspended, actor: actor.ID, reason: decisionReason, now: now}); err != nil {
@@ -547,6 +547,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 		Recipient:     data.partyInfo.Owner,
 		Kind:          outbox.ActionSuspensionExecuted,
 		Reason:        decisionReason,
+		EffectiveDate: c.StartDate,
 		Actor:         string(actor.ID),
 		Office:        data.partyInfo.Office,
 		RequestID:     requestID,
@@ -565,6 +566,7 @@ func (s *Service) executeSuspensionTx(ctx context.Context, tx pgx.Tx, in suspens
 		Taxpayer:      data.taxpayer.Reference,
 		TaxType:       c.TaxType,
 		Instruction:   "pause",
+		EffectiveDate: c.StartDate,
 		CreatedAt:     now,
 	}); err != nil {
 		return SuspensionCase{}, err
