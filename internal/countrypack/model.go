@@ -369,24 +369,28 @@ type Risk struct {
 // CredentialPolicy configures W3C Verifiable Credential 2.0 issuance and the
 // public offline verification key. Key material is synthetic and local.
 type CredentialPolicy struct {
-	Validity                   map[string]CredentialValidity `json:"validity,omitempty"`
-	IdentityReminderDays       []int                         `json:"identityReminderDays,omitempty"`
-	DeregistrationTypes        []string                      `json:"deregistrationTypes"`
-	DeregistrationSerialPrefix string                        `json:"deregistrationSerialPrefix"`
-	NoticeTypes                []string                      `json:"noticeTypes"`
-	NoticeSerialPrefix         string                        `json:"noticeSerialPrefix"`
-	StatusListURL              string                        `json:"statusListURL"`
-	Issuer                     string                        `json:"issuer"`
-	Contexts                   []string                      `json:"contexts"`
-	RegistrationTypes          []string                      `json:"registrationTypes"`
-	TaxTypeTypes               []string                      `json:"taxTypeTypes"`
-	RegistrationSerialPrefix   string                        `json:"registrationSerialPrefix"`
-	TaxTypeSerialPrefix        string                        `json:"taxTypeSerialPrefix"`
-	KeyID                      string                        `json:"keyId"`
-	PublicKey                  string                        `json:"publicKey"`
-	SigningSeed                string                        `json:"signingSeed"`
-	RefundTypes                []string                      `json:"refundTypes"`
-	RefundSerialPrefix         string                        `json:"refundSerialPrefix"`
+	Validity                        map[string]CredentialValidity `json:"validity,omitempty"`
+	IdentityReminderDays            []int                         `json:"identityReminderDays,omitempty"`
+	DeregistrationTypes             []string                      `json:"deregistrationTypes"`
+	DeregistrationSerialPrefix      string                        `json:"deregistrationSerialPrefix"`
+	NoticeTypes                     []string                      `json:"noticeTypes"`
+	NoticeSerialPrefix              string                        `json:"noticeSerialPrefix"`
+	StatusListURL                   string                        `json:"statusListURL"`
+	Issuer                          string                        `json:"issuer"`
+	Contexts                        []string                      `json:"contexts"`
+	RegistrationTypes               []string                      `json:"registrationTypes"`
+	TaxTypeTypes                    []string                      `json:"taxTypeTypes"`
+	RegistrationSerialPrefix        string                        `json:"registrationSerialPrefix"`
+	TaxTypeSerialPrefix             string                        `json:"taxTypeSerialPrefix"`
+	KeyID                           string                        `json:"keyId"`
+	PublicKey                       string                        `json:"publicKey"`
+	SigningSeed                     string                        `json:"signingSeed"`
+	RefundTypes                     []string                      `json:"refundTypes"`
+	RefundSerialPrefix              string                        `json:"refundSerialPrefix"`
+	FactOfFilingReceiptTypes        []string                      `json:"factOfFilingReceiptTypes"`
+	FactOfFilingReceiptSerialPrefix string                        `json:"factOfFilingReceiptSerialPrefix"`
+	FilingReceiptTypes              []string                      `json:"filingReceiptTypes"`
+	FilingReceiptSerialPrefix       string                        `json:"filingReceiptSerialPrefix"`
 }
 
 // Delivery holds the joint delivery retry policy.
