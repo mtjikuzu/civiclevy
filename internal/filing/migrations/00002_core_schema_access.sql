@@ -5,9 +5,9 @@
 -- migration set, which runs first.
 --
 -- Filing's first migration created the runtime role and set its cluster-wide
--- search_path to filing. Older databases migrated in parallel still replay
--- that migration, so the current database carries an explicit override while
--- the global role setting also converges to the shared path.
+-- search_path to filing. Databases migrated in parallel still replay that
+-- migration and assert the cluster-wide setting, so this database sets its own
+-- override that adds core without disturbing the shared role setting.
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -15,22 +15,6 @@ DECLARE
     attempt integer;
     needs_change boolean;
 BEGIN
-    FOR attempt IN 1..100 LOOP
-        SELECT NOT EXISTS (
-            SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
-            WHERE s.setdatabase = 0 AND r.rolname = role_name
-              AND 'search_path=filing, core' = ANY (s.setconfig)
-        ) INTO needs_change;
-        EXIT WHEN NOT coalesce(needs_change, true);
-        BEGIN
-            EXECUTE format('ALTER ROLE %I SET search_path = filing, core', role_name);
-            EXIT;
-        EXCEPTION
-            WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                PERFORM pg_sleep(0.01);
-        END;
-    END LOOP;
-
     FOR attempt IN 1..100 LOOP
         SELECT NOT EXISTS (
             SELECT 1 FROM pg_db_role_setting s

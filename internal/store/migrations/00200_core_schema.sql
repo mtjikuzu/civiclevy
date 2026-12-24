@@ -73,9 +73,10 @@ ALTER DEFAULT PRIVILEGES FOR ROLE civiclevy_owner IN SCHEMA core GRANT USAGE ON 
 -- Both registry roles keep their module schema first and resolve shared core
 -- objects next, so existing unqualified queries stay unchanged.
 --
--- Role settings are cluster-wide while test databases are created in
--- parallel. Older migrations in a sibling database can still set the global
--- role setting, so the current database also carries an explicit override.
+-- Role settings are cluster-wide while databases are created in parallel.
+-- The cluster-wide setting stays as the earlier schema migrations assert, and
+-- each database that carries core sets a per-database override so sibling
+-- migrations can never drop core from this database's sessions.
 -- +goose StatementBegin
 DO $$
 DECLARE
@@ -84,22 +85,6 @@ DECLARE
     needs_change boolean;
 BEGIN
     FOREACH role_name IN ARRAY ARRAY['civiclevy_owner', 'civiclevy_runtime'] LOOP
-        FOR attempt IN 1..100 LOOP
-            SELECT NOT EXISTS (
-                SELECT 1 FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
-                WHERE s.setdatabase = 0 AND r.rolname = role_name
-                  AND 'search_path=registry, core' = ANY (s.setconfig)
-            ) INTO needs_change;
-            EXIT WHEN NOT coalesce(needs_change, true);
-            BEGIN
-                EXECUTE format('ALTER ROLE %I SET search_path = registry, core', role_name);
-                EXIT;
-            EXCEPTION
-                WHEN SQLSTATE 'XX000' OR SQLSTATE '40001' OR SQLSTATE '40P01' THEN
-                    PERFORM pg_sleep(0.01);
-            END;
-        END LOOP;
-
         FOR attempt IN 1..100 LOOP
             SELECT NOT EXISTS (
                 SELECT 1 FROM pg_db_role_setting s
