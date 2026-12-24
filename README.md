@@ -71,6 +71,8 @@ Migration `00199_registry_schema_roles.sql` creates a dedicated `registry` schem
 
 Both roles have no rights on the `public` schema, and `PUBLIC` has no rights on `registry` or its objects. The first migration must run as a database owner or superuser, such as the `postgres` bootstrap URL above, so it can create the roles and move existing objects. After that, a deployment can connect `DATABASE_URL` as `civiclevy_owner` (with a password set for non-trust authentication) because `civiclevy_owner` is a member of `civiclevy_runtime` and the service pool switches to the runtime role. A superuser `DATABASE_URL` also works for local evaluation, with the same runtime session on privileged queries.
 
+Filing has its own `filing` schema, `civiclevy_filing_runtime` login role and embedded migration set under `internal/filing/migrations`, applied at startup after the registry set. Its migration history lives in `filing.goose_db_version`. Each Filing pool connection switches to `civiclevy_filing_runtime` with `search_path = filing`; the role has no rights on `registry` or `public`, and the registry runtime role has no rights on `filing`.
+
 ### Check a TIN or VAT number
 
 Open [the public lookup](http://localhost:8080/lookup) with JavaScript enabled. No login is required. The form shares the public API’s rate limit. Individual TINs return only validity and status. Business and VAT results can include dates and a signed consultation reference.

@@ -55,12 +55,31 @@ type Services struct {
 	Party *party.Service
 	// Dispatcher delivers committed outbox events.
 	Dispatcher *delivery.Dispatcher
+	// FilingStore is the Filing module's schema store when supplied.
+	FilingStore *store.Store
+}
+
+// BuildOption configures Build.
+type BuildOption func(*buildOptions)
+
+type buildOptions struct {
+	filingStore *store.Store
+}
+
+// WithFilingStore supplies the Filing schema store to the services Build
+// constructs.
+func WithFilingStore(st *store.Store) BuildOption {
+	return func(o *buildOptions) { o.filingStore = st }
 }
 
 // Build constructs every database-backed slice service from the environment
 // and registers its routes. It starts nothing.
 func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
-	logger *slog.Logger) (*Services, error) {
+	logger *slog.Logger, buildOpts ...BuildOption) (*Services, error) {
+	config := buildOptions{}
+	for _, opt := range buildOpts {
+		opt(&config)
+	}
 	signer, err := credential.NewSigner(pack)
 	if err != nil {
 		return nil, err
@@ -124,7 +143,7 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	}
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
-	return &Services{Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher}, nil
+	return &Services{Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher, FilingStore: config.filingStore}, nil
 }
 
 // Routes is the complete handler set the service mounts: the country pack
