@@ -169,7 +169,8 @@ func (p *ViewProjector) applyStart(ctx context.Context, tx pgx.Tx, event Event, 
 	if err != nil && !isRegistrationNotEligible(err) {
 		return err
 	}
-	return nil
+	instruction := startInstructionFromViewEvent(event, payload, view, now)
+	return recordInstructionComparison(ctx, tx, p.pack, instruction, event.ID, now)
 }
 
 func snapshotCutoff(snap Snapshot, now time.Time) time.Time {

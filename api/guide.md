@@ -589,6 +589,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
+| GET | `/api/v1/filing-derivation-comparisons` | `get_api_v1_filing_derivation_comparisons` |
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
@@ -1319,6 +1320,18 @@ Idempotency-Key: walkthrough-approve
 }
 ```
 
+
+## Derivation comparisons
+
+`GET /api/v1/filing-derivation-comparisons` lists where Filing's derivation
+from registration facts and the registry's version 1 instructions agree or
+differ. Officers with an assigned active office (maker, checker, supervisor,
+commissioner or auditor) may read the list; other roles receive `403`.
+Optional `result=agree|differ` and `kind=start|pause|resume|truncate|restore|year_end|stub`
+filters narrow the list, and an invalid value answers `422` with a
+`not_a_choice` issue. Each record carries the instruction kind, its stable
+reference, both period lists, the result and the instant recorded. Comparisons
+are append-only; authority starts as `instruction` for every kind.
 
 ## Return definitions
 
