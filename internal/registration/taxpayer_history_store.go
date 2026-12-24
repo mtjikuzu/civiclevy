@@ -67,8 +67,8 @@ func membershipActions() []string {
 func snapshotScope(ctx context.Context, tx pgx.Tx, ref string) (TaxpayerSummary, string, string, error) {
 	var t TaxpayerSummary
 	var office, segment string
-	err := tx.QueryRow(ctx, `SELECT t.reference,t.party,p.office,`+store.AssignmentSegmentSQL+`
+	err := tx.QueryRow(ctx, `SELECT t.reference,t.party,t.tin,p.office,`+store.AssignmentSegmentSQL+`
  FROM type_registration r JOIN taxpayer t ON t.reference=r.taxpayer
- JOIN party p ON p.reference=t.party WHERE r.reference=$1`, ref).Scan(&t.Reference, &t.Party, &office, &segment)
+ JOIN party p ON p.reference=t.party WHERE r.reference=$1`, ref).Scan(&t.Reference, &t.Party, &t.TIN, &office, &segment)
 	return t, office, segment, err
 }
