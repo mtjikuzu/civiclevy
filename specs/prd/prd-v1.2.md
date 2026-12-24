@@ -118,20 +118,19 @@ standards-compliant digital public infrastructure.
 
 ## 1.3 Explicit Non-Goals (Release 1)
 
-Return Filing, Assessment & Tax Calculation: Handled by Release 2 (Filing & Returns PRD v1.1);
+Return Filing, Assessment & Tax Calculation: Handled by Release 2 (Filing & Returns PRD v1.2);
 
 Release 1 supplies obligation activation, FYE updates, and period truncation events via the Filing
 module outbox contract.
-Taxpayer Ledger, Payment Processing & Refund Disbursement: Handled by Release 3
-(Taxpayer Accounting); Release 1 queries net balance polarity (Credit/Debit/Zero) during
+Taxpayer Ledger, Payment Processing & Refund Disbursement: Handled by Release 3 (Taxpayer
+Ledger) and Release 4 (Payments & Refunds); Release 1 queries net balance polarity (Credit/Debit/Zero) during
 clearance gates and triggers refund or enforcement tasks.
 
 CivicLevy Release 1 — Taxpayer Registry PRD v1.2
 
-Audit Execution, Objections & Debt Enforcement Actions: Handled by Release 4/5 (Compliance
-
-& Case Management); Release 1 checks for unclosed cases prior to suspension, deregistration, or
-transfer.
+Audit Execution, Objections & Debt Enforcement Actions: Handled by Release 5 (Audit & Risk)
+and Release 6 (Enforcement & Relief); Release 1 checks for unclosed cases prior to suspension,
+deregistration, or transfer.
 Hardcoded National Tax Law: No national TIN regex, statutory turnover threshold, office
 hierarchy, or tax-type matrix may ever be hardcoded in Go; all jurisdictional rules live exclusively
 in versioned Country Packs.
@@ -1396,7 +1395,7 @@ Deregistration Obligation Truncation & Intervening Final Return Generation MUST
 
 COMMON PRACTICE Country Pack
 
-Normative Source & Goal: Filing PRD v1.1 Alignment; Final-Period Assessment Accuracy
+Normative Source & Goal: Filing PRD v1.2 Alignment; Final-Period Assessment Accuracy
 Upon opening a Deregistration Clearance Case, emit an atomic obligations.truncate command
 to the Filing module instructing it to: (1) cancel all future return periods starting after the
 deregistration effective date; (2) truncate the active period's period_to to the exact effective
@@ -2693,20 +2692,19 @@ To guarantee that CivicLevy remains genuinely country-agnostic, every statutory 
 identifier grammar, tax-type matrix, immutability rule, and clearance timer is packaged inside a Gitversioned, cryptographically signed Country Pack loaded at runtime without recompiling the Go
 binary. Complex conditional rules (such as LTO segmentation or VAT backdating limits) execute
 inside a deterministic, sandboxed Common Expression Language (CEL) engine—matching the
-exact policy-execution architecture established in CivicLevy Release 2 (Filing PRD v1.1).
+exact policy-execution architecture established in CivicLevy Release 2 (Filing PRD v1.2).
 
 CivicLevy Release 1 — Taxpayer Registry PRD v1.2
 
 ## 7.1 Declarative Country Pack Schema (YAML + CEL Excerpt)
 country_pack:
 iso_country: "XX"
-TZ)
 pack_version: "2026.1.0"
-default_currency: "XXX"
+default_currency: "example"
 official_languages: ["en"]
 ar/he/ur
 
-# ISO 3166-1 alpha-2 (e.g., NA, ZA, BW, MU,
+# ISO 3166-1 alpha-2 (e.g., XX for the fictional Republic of Example)
 
 # ISO 4217
 # BCP-47 locales; RTL auto-enabled for
@@ -3120,10 +3118,14 @@ Outbox + Sync
 Query API
 
 Taxpayer
-Accounting (Rel.
+Ledger (Rel.
 3)
-Case, Audit &
-Debt (Rel. 4)
+Payments &
+Refunds (Rel. 4)
+Audit & Risk
+(Rel. 5)
+Enforcement &
+Relief (Rel. 6)
 
 Sync Query Sync Balance API
 · <500ms + Refund TPN
@@ -3505,75 +3507,16 @@ denominators via automated dormancy and deregistration truncation in REG-038 –
 REG-020 ).
 12. Downstream Module Handoff Contracts & Roadmap
 
-Release 1 is engineered so subsequent CivicLevy modules consume authoritative taxpayer state
-solely through documented HTTP APIs and CloudEvents—never via direct cross-module database
-table reads:
-CivicLevy
-Registry Data & Events
-Alignment & Governing Guidance
-Release /
-Consumed
-Module
-Release 2:
-tax_type.activated ,
-Directly aligned with FIL-001 – FIL-025
-Filing & Returns taxpayer.fye_changed ,
-(CEL + optional wazero WASM escape
-(PRD v1.1
-obligations.truncate ,
-hatch for complex CIT schedules; 16-state
-Complete)
-SADC cohort).
-tax_type.suspended / reactiv
-ated , segment & filing frequency.
-Release 3:
-Master TIN, tax-type FIN subResponds to Registry Balance Clearance
-Payments &
-accounts, verified refund bank
-Gate ( REG-039 , 044 ) with Cr/Dr/Zero
-Accounting
-accounts ( kyc_status ,
-polarity and executes Credit Refund TPNs.
-is_shared_account ),
-diplomatic refund certificates.
-Release 4: Debt Active/dormant status, Day-30
-Supports 90-day non-filer escalation policy
-& Non-Filer
-debit balance handoffs from
-(one case per taxpayer/tax-type/period; nonEnforcement Clearance Cases,
-filer cases open at Day 91 despite penalty
-succession/predecessor links, and relief holds while collection steps remain
-Relief Hold status queries.
-held).
+Release 1 is engineered so subsequent CivicLevy modules consume authoritative taxpayer state solely through documented HTTP APIs and CloudEvents, never via direct cross-module database table reads:
 
-CivicLevy Release 1 — Taxpayer Registry PRD v1.2
-
-CivicLevy
-Release /
-Module
-Release 5:
-Audit, Risk &
-Objections
-
-Registry Data & Events
-Consumed
-
-Registration risk scores ( REG018 ), BODS v0.4 UBO/relatedparty graph, bitemporal history,
-business takeover records.
-Release 6:
-Unified TIN/EORI, WCO Data Model
-Customs &
-Party/Address/Communication
-Single Window objects, AEO tier, real-time
-suspension/deregistration holds.
-
-Alignment & Governing Guidance
-Blocks premature deregistration or transfer
-via the Unclosed Cases Clearance Gate
-( REG-044 , 047 ).
-WCO Data Model v3/v4, WCO SAFE
-Framework, and UNCTAD ASYCUDA World
-bidirectional integration ( REG-050 ).
+| Release / module | Registry data and events consumed | Alignment and governing guidance |
+| --- | --- | --- |
+| Release 2: Filing & Returns (PRD v1.2 Complete) | `tax_type.activated`, `taxpayer.fye_changed`, `obligations.truncate`, `tax_type.suspended` / `reactivated`, segment and filing frequency. | Directly aligned with FIL-001 to FIL-050 (CEL plus optional wazero WASM escape hatch for complex CIT schedules; 16-state SADC cohort). |
+| Release 3: Taxpayer Ledger | Master TIN, tax-type FIN sub-accounts, verified refund bank accounts (`kyc_status`, `is_shared_account`), diplomatic refund certificates. | Responds to Registry Balance Clearance Gate (REG-039, REG-044) with Cr/Dr/Zero polarity and posts debit, credit and reversal instructions. |
+| Release 4: Payments & Refunds | Verified refund bank accounts (`kyc_status`, `is_shared_account`), diplomatic refund certificates, and refund claimant references. | Generates payment orders after ledger commit, matches payments, and applies refund verification holds (FIL-022). |
+| Release 5: Audit & Risk | Registration risk scores (REG-018), BODS v0.4 UBO/related-party graph, bitemporal history, business takeover records. | Blocks premature deregistration or transfer via the Unclosed Cases Clearance Gate (REG-044, REG-047). |
+| Release 6: Enforcement & Relief | Active/dormant status, Day-30 debit balance handoffs from Clearance Cases, succession/predecessor links, and relief hold status queries. | Supports 90-day non-filer escalation policy (one case per taxpayer/tax-type/period; non-filer cases open at Day 91 despite penalty relief holds while collection steps remain held). |
+| Cross-cutting: Customs & Single Window | Unified TIN/EORI, WCO Data Model, Party/Address/Communication objects, AEO tier, real-time suspension/deregistration holds. | WCO Data Model v3/v4, WCO SAFE Framework, and UNCTAD ASYCUDA World bidirectional integration (REG-050). |
 
 13. Open Questions, Governance & Implementation Risks
 
