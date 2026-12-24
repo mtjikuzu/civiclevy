@@ -107,8 +107,8 @@ func j44AssertReminderNotices(t *testing.T, a *app, eventID, serial string) {
 	defer rows.Close()
 	body := "Your credential " + serial + " is valid through " + j44ReminderValidUntil + "."
 	want := map[string]j44ReminderNotice{
-		"email":  {"email", "ada@example.test", body, "pending"},
-		"sms":    {"sms", "+12345678", body, "pending"},
+		"email":  {"email", "ada@example.test", body, "sent"},
+		"sms":    {"sms", "+12345678", body, "sent"},
 		"portal": {"portal", "principal-applicant-1", body, "delivered"},
 		"letter": {"letter", "2 Moved Road, Town, NORTH, 12345, HOME", body, "pending"},
 	}
@@ -206,6 +206,13 @@ func TestJ44CertificateLapseReminderJourneyThroughHTTP(t *testing.T) {
 
 	eventID := j44ReminderEventID(t, a, replacementSerial)
 	j44WaitReminderDelivered(t, a, eventID)
+	j44WaitFor(t, "reminder notices sent by the dispatch hook", func() (bool, error) {
+		var sent int64
+		err := a.store.QueryRow(t.Context(),
+			`SELECT count(*) FROM owner_notice WHERE event_id = $1
+			 AND channel IN ('email', 'sms') AND state = 'sent' AND attempts = 1`, eventID).Scan(&sent)
+		return sent == 2, err
+	})
 	j44AssertReminderEvent(t, a, eventID, replacementSerial)
 	j44AssertReminderNotices(t, a, eventID, replacementSerial)
 

@@ -2,7 +2,8 @@
 // services. The service binary and the end-to-end journeys both build their
 // handler set here, so the journeys exercise the routes production serves.
 // Starting background work (the daily scheduler and the event dispatcher
-// with its hooks) stays with the binary, which owns the process lifetime.
+// loop) stays with the binary, which owns the process lifetime; the after-poll
+// hook list lives here so the binary and the harness run the same hooks.
 package wiring
 
 import (
@@ -30,6 +31,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
@@ -57,6 +59,12 @@ type Services struct {
 	Dispatcher *delivery.Dispatcher
 	// FilingStore is the Filing module's schema store when supplied.
 	FilingStore *store.Store
+	// FilingSimulation is the in-process Filing simulation wired into
+	// Registration. Its fixture methods serve local setup and tests.
+	FilingSimulation *simulatedfiling.LocalFilingSimulation
+	// SuspensionFiling is the in-process suspension Filing adapter wired into
+	// Registration. Its fixture methods serve local setup and tests.
+	SuspensionFiling *simulatedfiling.LocalSuspensionFilingAdapter
 }
 
 // BuildOption configures Build.
@@ -122,6 +130,12 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	if SyntheticPrincipalsEnabled(getenv) {
 		regOpts = append(regOpts, registration.WithReviewers(DemoPrincipals()))
 	}
+	filingSimulation := simulatedfiling.NewLocalFilingSimulation()
+	suspensionFiling := simulatedfiling.NewLocalSuspensionFilingAdapter()
+	regOpts = append(regOpts,
+		registration.WithFilingSimulation(filingSimulation),
+		registration.WithSuspensionFilingPort(suspensionFiling),
+	)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
@@ -143,7 +157,11 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	}
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts, server.WithRoute(delivery.Path, deliveryHandler), server.WithRoute(delivery.Path+"/", deliveryHandler))
-	return &Services{Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher, FilingStore: config.filingStore}, nil
+	return &Services{
+		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
+		FilingStore:      config.filingStore,
+		FilingSimulation: filingSimulation, SuspensionFiling: suspensionFiling,
+	}, nil
 }
 
 // Routes is the complete handler set the service mounts: the country pack

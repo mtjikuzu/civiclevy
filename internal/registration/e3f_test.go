@@ -94,7 +94,7 @@ func e3fReasonBody(t *testing.T, reason string) string {
 func e3fOpenPendingCase(t *testing.T, number, given, family string) (*e3bFixture, TypeRegistration, string) {
 	t.Helper()
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s2 := newTestServerWith(t,
 		WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s2, number, given, family, "500000.00", []any{})
@@ -139,7 +139,7 @@ func TestE3fMissingPrerequisiteAliasStatusRouteWaits(t *testing.T) {
 
 func e3fAssertMissingPrerequisiteWaiting(t *testing.T, number, given, family string, firstRoute bool) {
 	t.Helper()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	app, vat := e3aActiveVAT(t, s, number, given, family)
 	today := fixedInstant.Format("2006-01-02")
@@ -196,7 +196,7 @@ func e3fAssertMissingPrerequisiteWaiting(t *testing.T, number, given, family str
 
 func TestE3fAllPrerequisitesFiledInitiatesOnePendingCaseAndLocks(t *testing.T) {
 	t.Parallel()
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s := newTestServerWith(t, WithFilingSimulation(sim))
 	app, vat := e3aActiveVAT(t, s, "000000903", "Pia", "Pine")
 	today := fixedInstant.Format("2006-01-02")
@@ -554,7 +554,7 @@ func e3fAssertShortcutBlocked(t *testing.T, s *testServer, vatRef, requestRef st
 func TestE3fDirectServiceAndRepositorySuspensionGuards(t *testing.T) {
 	t.Parallel()
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWith(t, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveBusiness(t, s, "000000912", "Yara", "Yankee", "500000.00", []any{})
 	today := fixedInstant.Format("2006-01-02")

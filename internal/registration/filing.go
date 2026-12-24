@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 )
 
 // OutstandingReturn is one prerequisite filing period that is still due and
@@ -40,7 +39,7 @@ type FilingSimulation interface {
 	OutstandingReturns(ctx context.Context, query FilingQuery) ([]OutstandingReturn, error)
 }
 
-// WithFilingSimulation replaces the local Filing simulation.
+// WithFilingSimulation replaces the Filing simulation port.
 func WithFilingSimulation(simulation FilingSimulation) Option {
 	return func(s *Service) {
 		if simulation != nil {
@@ -49,196 +48,9 @@ func WithFilingSimulation(simulation FilingSimulation) Option {
 	}
 }
 
-// LocalFilingSimulation is the in-process Filing simulation. Fixture methods
-// support synthetic tests and local setup; registry calls prepare missing
-// returns as unfiled obligations and never file them.
-type LocalFilingSimulation struct {
-	mu       sync.RWMutex
-	returns  map[string][]simulatedReturn
-	missing  map[string][]OutstandingReturn
-	drafts   map[string][]string
-	prepared []OutstandingReturn
-}
-
-type simulatedReturn struct {
-	OutstandingReturn
-	fulfilled bool
-}
-
-// NewLocalFilingSimulation returns an empty Filing simulation.
-func NewLocalFilingSimulation() *LocalFilingSimulation {
-	return &LocalFilingSimulation{
-		returns: make(map[string][]simulatedReturn),
-		missing: make(map[string][]OutstandingReturn),
-	}
-}
-
-func filingKey(taxpayer, taxType string) string {
-	return taxpayer + "\x00" + taxType
-}
-
-// SeedReturn adds one synthetic outstanding return fixture.
-func (f *LocalFilingSimulation) SeedReturn(taxpayer, taxType string, item OutstandingReturn) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.returns == nil {
-		f.returns = make(map[string][]simulatedReturn)
-	}
-	key := filingKey(taxpayer, taxType)
-	f.returns[key] = append(f.returns[key], simulatedReturn{OutstandingReturn: item})
-}
-
-// SeedMissingReturn declares one obligation period that has no pre-populated
-// return yet. PrepareReturns creates it when the requested halt date covers its
-// due date.
-func (f *LocalFilingSimulation) SeedMissingReturn(taxpayer, taxType string, item OutstandingReturn) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.missing == nil {
-		f.missing = make(map[string][]OutstandingReturn)
-	}
-	key := filingKey(taxpayer, taxType)
-	f.missing[key] = append(f.missing[key], item)
-}
-
-func validatePrepareFilingQuery(query FilingQuery) error {
-	if !validDay(query.Through) {
-		return fmt.Errorf("filing query through date %q is invalid", query.Through)
-	}
-	if query.DueDate != "" && !validDay(query.DueDate) {
-		return fmt.Errorf("filing query due date %q is invalid", query.DueDate)
-	}
-	if query.PeriodThrough != "" && !validDay(query.PeriodThrough) {
-		return fmt.Errorf("filing query period through date %q is invalid", query.PeriodThrough)
-	}
-	return nil
-}
-
-// PrepareReturns creates one pre-populated unfiled return for each missing
-// obligation due on or before the query's inclusive through date. Existing or
-// already-prepared returns are never prepared again, and prepared returns stay
-// unfiled.
-func (f *LocalFilingSimulation) PrepareReturns(_ context.Context, query FilingQuery) ([]OutstandingReturn, error) {
-	if err := validatePrepareFilingQuery(query); err != nil {
-		return nil, err
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.returns == nil {
-		f.returns = make(map[string][]simulatedReturn)
-	}
-	key := filingKey(query.Taxpayer, query.TaxType)
-	pending := f.missing[key]
-	for _, raw := range pending {
-		item := trimOutstandingReturn(raw)
-		if !validDay(item.DueDate) {
-			return nil, fmt.Errorf("missing return %q has invalid due date %q", item.Obligation, item.DueDate)
-		}
-	}
-	prepared, remaining := f.preparePendingReturns(key, pending, query)
-	f.missing[key] = remaining
-	return prepared, nil
-}
-
-func (f *LocalFilingSimulation) preparePendingReturns(key string, pending []OutstandingReturn,
-	query FilingQuery,
-) (prepared, remaining []OutstandingReturn) {
-	prepared = make([]OutstandingReturn, 0)
-	remaining = make([]OutstandingReturn, 0, len(pending))
-	for _, raw := range pending {
-		item := trimOutstandingReturn(raw)
-		if !dueInPrepareQuery(item, query) || simulatedReturnExists(f.returns[key], item) {
-			remaining = append(remaining, item)
-			continue
-		}
-		if query.DueDate != "" {
-			item.DueDate = query.DueDate
-		}
-		f.returns[key] = append(f.returns[key], simulatedReturn{OutstandingReturn: item})
-		f.prepared = append(f.prepared, item)
-		prepared = append(prepared, item)
-	}
-	return prepared, remaining
-}
-
-func dueInPrepareQuery(item OutstandingReturn, query FilingQuery) bool {
-	if item.DueDate > query.Through {
-		return false
-	}
-	if query.PeriodThrough != "" && (item.PeriodEnd == "" || item.PeriodEnd > query.PeriodThrough) {
-		return false
-	}
-	return true
-}
-
-func simulatedReturnExists(entries []simulatedReturn, item OutstandingReturn) bool {
-	for _, entry := range entries {
-		if matchingOutstandingReturn(entry.OutstandingReturn, item) {
-			return true
-		}
-	}
-	return false
-}
-
-// PreparedReturns returns every return created by PrepareReturns in preparation
-// order so tests can assert idempotent preparation.
-func (f *LocalFilingSimulation) PreparedReturns() []OutstandingReturn {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	return append([]OutstandingReturn(nil), f.prepared...)
-}
-
-// FiledReturns returns the satisfied returns for one taxpayer and tax type.
-func (f *LocalFilingSimulation) FiledReturns(taxpayer, taxType string) []OutstandingReturn {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	entries := f.returns[filingKey(taxpayer, taxType)]
-	filed := make([]OutstandingReturn, 0)
-	for _, entry := range entries {
-		if entry.fulfilled {
-			filed = append(filed, entry.OutstandingReturn)
-		}
-	}
-	return filed
-}
-
-// MarkFiled satisfies the named fixture obligation so later reads no longer
-// report it. It is simulation setup, not a Filing write port.
-func (f *LocalFilingSimulation) MarkFiled(taxpayer, taxType, obligation string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	entries := f.returns[filingKey(taxpayer, taxType)]
-	for i := range entries {
-		if entries[i].Obligation == obligation {
-			entries[i].fulfilled = true
-		}
-	}
-	f.returns[filingKey(taxpayer, taxType)] = entries
-}
-
-// OutstandingReturns returns every unfiled return due on or before the query's
-// inclusive through date, ordered deterministically by due date and period.
-func (f *LocalFilingSimulation) OutstandingReturns(_ context.Context, query FilingQuery) ([]OutstandingReturn, error) {
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	if !validDay(query.Through) {
-		return nil, fmt.Errorf("filing query through date %q is invalid", query.Through)
-	}
-	entries := f.returns[filingKey(query.Taxpayer, query.TaxType)]
-	items := make([]OutstandingReturn, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.fulfilled {
-			items = append(items, entry.OutstandingReturn)
-		}
-	}
-	if query.IncludeMissing {
-		for _, item := range f.missing[filingKey(query.Taxpayer, query.TaxType)] {
-			if !simulatedReturnExists(entries, item) {
-				items = append(items, trimOutstandingReturn(item))
-			}
-		}
-	}
-	return outstandingThrough(items, query.Through)
+// ValidDay reports whether day is a real calendar day in YYYY-MM-DD form.
+func ValidDay(day string) bool {
+	return validDay(day)
 }
 
 func sortOutstandingReturns(items []OutstandingReturn) {
@@ -252,7 +64,9 @@ func sortOutstandingReturns(items []OutstandingReturn) {
 	})
 }
 
-func outstandingThrough(items []OutstandingReturn, through string) ([]OutstandingReturn, error) {
+// OutstandingThrough returns the items due on or before through, ordered
+// deterministically by due date, period and obligation.
+func OutstandingThrough(items []OutstandingReturn, through string) ([]OutstandingReturn, error) {
 	out := make([]OutstandingReturn, 0, len(items))
 	for _, item := range items {
 		if !validDay(item.DueDate) {
@@ -267,10 +81,12 @@ func outstandingThrough(items []OutstandingReturn, through string) ([]Outstandin
 }
 
 func filterOutstandingThrough(items []OutstandingReturn, through string) ([]OutstandingReturn, error) {
-	return outstandingThrough(trimOutstandingReturns(items), through)
+	return OutstandingThrough(trimOutstandingReturns(items), through)
 }
 
-func matchingOutstandingReturn(a, b OutstandingReturn) bool {
+// MatchingOutstandingReturn reports whether two return references identify
+// the same obligation or period.
+func MatchingOutstandingReturn(a, b OutstandingReturn) bool {
 	if a.Obligation != "" && b.Obligation != "" {
 		return a.Obligation == b.Obligation
 	}
@@ -284,7 +100,7 @@ func unfiledPrerequisites(prerequisites, current []OutstandingReturn) []Outstand
 	remaining := make([]OutstandingReturn, 0, len(prerequisites))
 	for _, prerequisite := range prerequisites {
 		for _, item := range current {
-			if matchingOutstandingReturn(prerequisite, item) {
+			if MatchingOutstandingReturn(prerequisite, item) {
 				remaining = append(remaining, prerequisite)
 				break
 			}
@@ -340,7 +156,9 @@ func (s *Service) loadOutstandingReturns(ctx context.Context, taxpayer, tin, tax
 	return filterOutstandingThrough(items, through)
 }
 
-func trimOutstandingReturn(item OutstandingReturn) OutstandingReturn {
+// TrimOutstandingReturn trims whitespace around one outstanding return's
+// fields.
+func TrimOutstandingReturn(item OutstandingReturn) OutstandingReturn {
 	item.Obligation = strings.TrimSpace(item.Obligation)
 	item.PeriodStart = strings.TrimSpace(item.PeriodStart)
 	item.PeriodEnd = strings.TrimSpace(item.PeriodEnd)
@@ -353,7 +171,7 @@ func trimOutstandingReturns(items []OutstandingReturn) []OutstandingReturn {
 		return []OutstandingReturn{}
 	}
 	for i := range items {
-		items[i] = trimOutstandingReturn(items[i])
+		items[i] = TrimOutstandingReturn(items[i])
 	}
 	return items
 }
