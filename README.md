@@ -153,6 +153,20 @@ Set `CIVICLEVY_CIVIL_DEATH_DIR` to a separate inbox writable only by the trusted
 
 A maker can POST `{"notification":"death701"}` to `/api/v1/civil-death-notifications`. Use a stable, unique external reference across deliveries. The service matches the subject against the current verified eID in the maker's office. A unique match flags the estate, opens a pending death case and records a stop with the simulated non-filer penalty consumer. Closure still requires independent approval. The response omits match details.
 
+### Professional practice register records
+
+Set `CIVICLEVY_PRACTICE_DIR` to a trusted directory of local professional register records, one subdirectory per representative kind and one JSON record per practice number. For example, `tax_practitioner/PR-000001.json` can contain
+
+```json
+{
+  "kind": "tax_practitioner",
+  "practice_number": "PR-000001",
+  "verified": true
+}
+```
+
+Registering a representative role whose pack kind carries a licence format checks this directory after validating the format. Only a matching verified record passes; a missing, unreadable or mismatched record fails the practice check. Without a configured directory every practice check fails closed.
+
 ### Company verification during capture
 
 Set `CIVICLEVY_COMPANY_DIR` to a trusted directory of local registry records keyed by normalized company number. For example, `00001234.json` can contain this synthetic record.

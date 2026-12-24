@@ -1,8 +1,11 @@
 package e2e
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -719,6 +722,122 @@ func TestJ43RepresentativesAndMandatesThroughProductionRoutes(t *testing.T) {
 			}},
 	}
 	mandatesRunSteps(t, j.snapshot, steps)
+}
+
+func writePracticeRecord(t *testing.T, dir, kind, number string, verified bool) {
+	t.Helper()
+	kindDir := filepath.Join(dir, kind)
+	if err := os.MkdirAll(kindDir, 0o700); err != nil {
+		t.Fatalf("create practice register directory for %s: %v", kind, err)
+	}
+	data, err := json.Marshal(map[string]any{
+		"kind": kind, "practice_number": number, "verified": verified,
+	})
+	if err != nil {
+		t.Fatalf("encode practice record %s %s: %v", kind, number, err)
+	}
+	if err := os.WriteFile(filepath.Join(kindDir, number+".json"), data, 0o600); err != nil {
+		t.Fatalf("write practice record %s %s: %v", kind, number, err)
+	}
+}
+
+// TestJ43LicensedTaxPractitionerRegistersAndActsUnderMandate proves the
+// successful licensed practitioner path on the production build. The local
+// practice register is the configured source CIVICLEVY_PRACTICE_DIR, matching
+// the other trusted local register adapters.
+func TestJ43LicensedTaxPractitionerRegistersAndActsUnderMandate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writePracticeRecord(t, dir, mandatesPractitionerKind, mandatesPracticeNumber, true)
+	a := startAppWithEnvironment(t, newTestDatabase(t, "j43licensed").url, nil, false,
+		map[string]string{"CIVICLEVY_PRACTICE_DIR": dir})
+	client := registerAndApproveTaxpayer(t, a, registrationSetup{
+		Kind: "organisation", Applicant: mandatesClientToken,
+	})
+	representative := registerAndApproveTaxpayer(t, a, registrationSetup{
+		Applicant: mandatesRepresentative, Profile: mandatesRepresentativeProfile(),
+	})
+	clientTaxpayer := mandatesTaxpayerByTIN(t, a, client.TIN)
+	repTaxpayer := mandatesTaxpayerByTIN(t, a, representative.TIN)
+	now := a.clock.Now().UTC()
+	today := now.Format(time.DateOnly)
+	until := now.AddDate(0, 0, 30).Format(time.DateOnly)
+	agentsPath := mandatesAgentsPath + representative.TIN + mandatesAgentsSuffix
+	mandatesPath := mandatesAgentsPath + client.TIN + mandatesMandatesSuffix
+
+	registered := journeyCall(t, a, "register licensed practitioner", http.MethodPost,
+		agentsPath, mandatesRepresentative, journeyBody(t, "register licensed practitioner",
+			map[string]any{
+				"kind": mandatesPractitionerKind, "practice_number": mandatesPracticeNumber,
+			}))
+	journeyStatus(t, "register licensed practitioner", registered, http.StatusOK)
+	var agent mandatesAgent
+	journeyDecode(t, "register licensed practitioner", registered, &agent)
+	if agent.Reference == "" || agent.Taxpayer != repTaxpayer || agent.TIN != representative.TIN ||
+		agent.Kind != mandatesPractitionerKind || agent.PracticeNumber != mandatesPracticeNumber ||
+		agent.State != "verified" || agent.ClientCount != 0 || agent.PackVersion == "" ||
+		agent.Revision != 1 || !agent.CreatedAt.Equal(testInstant) {
+		t.Fatalf("registered licensed practitioner = %+v", agent)
+	}
+	if got := mandatesText(t, a,
+		`SELECT kind || ':' || state || ':' || practice_number FROM representative_agent WHERE reference = $1`,
+		agent.Reference); got != mandatesPractitionerKind+":verified:"+mandatesPracticeNumber {
+		t.Fatalf("stored licensed practitioner = %q", got)
+	}
+
+	offered := journeyCall(t, a, "offer mandate to practitioner", http.MethodPost,
+		mandatesPath, mandatesClientToken, journeyBody(t, "offer mandate to practitioner",
+			map[string]any{
+				"representative": agent.Reference,
+				"actions":        []string{mandatesReadProfile, mandatesRequestTaxType},
+				"tax_types":      []string{mandatesVAT},
+				"valid_from":     today,
+				"valid_until":    until,
+			}))
+	journeyStatus(t, "offer mandate to practitioner", offered, http.StatusOK)
+	var mandate mandatesMandate
+	journeyDecode(t, "offer mandate to practitioner", offered, &mandate)
+	if mandate.Reference == "" || mandate.Client != clientTaxpayer ||
+		mandate.Representative != repTaxpayer ||
+		mandate.RepresentativeAgent != agent.Reference ||
+		mandate.Kind != mandatesPractitionerKind ||
+		mandate.LicenceReference != mandatesPracticeNumber ||
+		mandate.State != "offered" || mandate.EffectiveState != "offered" ||
+		mandate.RepresentativeRoleState != "verified" || mandate.Revision != 1 ||
+		strings.Join(mandate.Actions, ",") != mandatesReadProfile+","+mandatesRequestTaxType ||
+		strings.Join(mandate.TaxTypes, ",") != mandatesVAT {
+		t.Fatalf("offered practitioner mandate = %+v", mandate)
+	}
+
+	mandatePath := mandatesPath + "/" + mandate.Reference
+	accepted := journeyCall(t, a, "practitioner accepts mandate", http.MethodPost,
+		mandatePath+"/accept", mandatesRepresentative, "{}")
+	journeyStatus(t, "practitioner accepts mandate", accepted, http.StatusOK)
+	var acceptedMandate mandatesMandate
+	journeyDecode(t, "practitioner accepts mandate", accepted, &acceptedMandate)
+	if acceptedMandate.State != "accepted" || acceptedMandate.EffectiveState != "accepted" ||
+		acceptedMandate.EffectiveStart != today || acceptedMandate.AcceptedBy != mandatesPrincipalAgent ||
+		acceptedMandate.Revision != 2 ||
+		acceptedMandate.LicenceReference != mandatesPracticeNumber {
+		t.Fatalf("accepted practitioner mandate = %+v", acceptedMandate)
+	}
+
+	read := journeyCall(t, a, "practitioner reads client VAT", http.MethodGet,
+		mandatePath+"/tax-types/"+mandatesVAT, mandatesRepresentative, "")
+	journeyStatus(t, "practitioner reads client VAT", read, http.StatusOK)
+	var regs []mandatesRegistration
+	journeyDecode(t, "practitioner reads client VAT", read, &regs)
+	if len(regs) != 0 {
+		t.Fatalf("client VAT before request = %+v, want none", regs)
+	}
+	if got := mandatesCount(t, a,
+		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2
+		 AND actor = $3 AND metadata->>'client' = $4 AND metadata->>'on_behalf_party' = $5
+		 AND metadata->>'mandate' = $6`,
+		mandate.Reference, mandatesReadProfile, mandatesPrincipalAgent,
+		clientTaxpayer, client.Party, mandate.Reference); got != 1 {
+		t.Fatalf("attributed practitioner read rows = %d, want 1", got)
+	}
 }
 
 func TestJ43MandateSectionBrowserRun(t *testing.T) {
