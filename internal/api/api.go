@@ -66,9 +66,9 @@ func SafeDetail(status int) string {
 	}
 }
 
-// ConflictFields returns the structured issue for a conflict error that names
-// its rule. The pointer, stable machine reason and safe detail follow the same
-// convention as validation issues.
+// ConflictFields returns the structured issue for a conflict or forbidden
+// error that names its rule. The pointer, stable machine reason and safe detail
+// follow the same convention as validation issues.
 func ConflictFields(err error) ([]FieldError, bool) {
 	var conflict domain.ConflictError
 	if !errors.As(err, &conflict) {
@@ -89,22 +89,22 @@ func ConflictFields(err error) ([]FieldError, bool) {
 	return []FieldError{{Pointer: pointer, Reason: string(info.Reason), Detail: detail}}, true
 }
 
-// WriteErrorProblem writes the problem for err. A conflict that names its rule
-// carries one structured issue; every other error keeps the safe top-level
-// detail for its status.
+// WriteErrorProblem writes the problem for err. A conflict or forbidden error
+// that names its rule carries one structured issue; every other error keeps the
+// safe top-level detail for its status.
 func WriteErrorProblem(w http.ResponseWriter, r *http.Request, err error) {
+	status := Status(err)
 	if fields, ok := ConflictFields(err); ok {
 		WriteProblem(w, r, Problem{
 			Type:     TypeBlank,
-			Title:    http.StatusText(http.StatusConflict),
-			Status:   http.StatusConflict,
-			Detail:   SafeDetail(http.StatusConflict),
+			Title:    http.StatusText(status),
+			Status:   status,
+			Detail:   SafeDetail(status),
 			Instance: RequestID(r.Context()),
 			Errors:   fields,
 		})
 		return
 	}
-	status := Status(err)
 	WriteProblem(w, r, Problem{
 		Type:     TypeBlank,
 		Title:    http.StatusText(status),

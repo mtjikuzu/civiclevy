@@ -148,6 +148,10 @@ const (
 	ReasonRegistrationNotEligible  Code = "registration_not_eligible"
 	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
 	ReasonRuleMissing              Code = "rule_missing"
+
+	// Forbidden reasons carried by 403 problem issues.
+	ReasonOfficeScope Code = "office_scope"
+	ReasonRoleMissing Code = "role_missing"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -202,4 +206,10 @@ func AllConflictReasons() []Code {
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 	}
+}
+
+// AllForbiddenReasons lists every stable forbidden reason code documented in
+// the OpenAPI contract.
+func AllForbiddenReasons() []Code {
+	return []Code{ReasonRoleMissing, ReasonOfficeScope}
 }
