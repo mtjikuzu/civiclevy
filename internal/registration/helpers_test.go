@@ -336,10 +336,18 @@ func newSuspensionFilingAdapter() SuspensionFilingFixture {
 	return TestNewSuspensionFilingAdapter()
 }
 
+func newOpenedPeriodsPort() OpenedPeriodsPort {
+	if TestNewOpenedPeriodsPort == nil {
+		panic("Filing opened-periods port test harness is not wired")
+	}
+	return TestNewOpenedPeriodsPort()
+}
+
 func defaultFilingOptions() []Option {
 	return []Option{
 		WithFilingSimulation(newFilingSimulation()),
 		WithSuspensionFilingPort(newSuspensionFilingAdapter()),
+		WithOpenedPeriodsPort(newOpenedPeriodsPort()),
 	}
 }
 

@@ -26,6 +26,9 @@ func init() {
 	registration.TestNewFilingRegistrationConsumer = func(st *store.Store, c clock.Clock) registration.FilingRegistrationConsumerFixture {
 		return registrationConsumerBridge{RegistrationConsumer: simulatedfiling.NewRegistrationConsumer(st, c)}
 	}
+	registration.TestNewOpenedPeriodsPort = func() registration.OpenedPeriodsPort {
+		return simulatedfiling.NewLocalScheduleProjection()
+	}
 }
 
 type yearEndConsumerBridge struct {

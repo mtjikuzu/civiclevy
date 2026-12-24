@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/quality"
@@ -88,6 +89,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	deliveryHandler := delivery.NewHandler(delivery.NewDispatcher(st, c, delivery.DefaultConfig(), nil))
 	resolver := auth.NewSyntheticResolver(tokens)
+	definitions := filing.NewHandler(pack, c)
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
@@ -95,6 +97,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		resolver,
 		server.WithRoute(delivery.Path, deliveryHandler),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
+		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
+		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),

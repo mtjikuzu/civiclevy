@@ -275,7 +275,7 @@ linters:
       - path: internal/clock/
         linters:
           - forbidigo
-      - path-except: ^internal/(filing|registration)/
+      - path-except: ^internal/(credential|filing|party|registration)/
         linters:
           - forbidigo
         text: UTC\(\)\.Format

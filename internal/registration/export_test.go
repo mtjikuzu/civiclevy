@@ -175,3 +175,7 @@ func NewFilingRegistrationConsumer(st *store.Store, c clock.Clock) FilingRegistr
 	}
 	return TestNewFilingRegistrationConsumer(st, c)
 }
+
+// TestNewOpenedPeriodsPort builds the Filing opened-periods port for the test
+// harness.
+var TestNewOpenedPeriodsPort func() OpenedPeriodsPort

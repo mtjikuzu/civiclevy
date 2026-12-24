@@ -21,17 +21,19 @@ const (
 
 // FilingPolicy holds the filing settings from the pack.
 type FilingPolicy struct {
-	ReturnTypes []ReturnType `json:"returnTypes"`
+	ReturnTypes []ReturnType       `json:"returnTypes"`
+	Definitions []ReturnDefinition `json:"definitions,omitempty"`
 }
 
 // ReturnType names one return type, the tax type and cadences it serves, when
 // its filing window opens and the rule that computes its statutory due date.
 type ReturnType struct {
-	Code     string   `json:"code"`
-	TaxType  string   `json:"taxType"`
-	Cadences []string `json:"cadences"`
-	Opens    string   `json:"opens"`
-	DueRule  DueRule  `json:"dueRule"`
+	Code            string   `json:"code"`
+	TaxType         string   `json:"taxType"`
+	Cadences        []string `json:"cadences"`
+	Opens           string   `json:"opens"`
+	DueRule         DueRule  `json:"dueRule"`
+	DefinitionFiles []string `json:"definitionFiles,omitempty"`
 }
 
 // DueRule computes a statutory due date from a period end. Its kind selects
@@ -58,6 +60,9 @@ func (p *Pack) ReturnType(code string) (ReturnType, bool) {
 
 func (p *Pack) checkFiling() error {
 	if err := p.checkReturnTypes(); err != nil {
+		return err
+	}
+	if err := p.checkReturnDefinitions(); err != nil {
 		return err
 	}
 	if err := p.checkVATDueDay(); err != nil {

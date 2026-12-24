@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
@@ -73,7 +75,12 @@ func runDispatchPass(ctx context.Context, dispatcher *delivery.Dispatcher, hooks
 // environment and registers every local destination with its explicit
 // subscriptions and grant.
 func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) string,
-	logger *slog.Logger, loaders ...PackLoader) (*delivery.Dispatcher, error) {
+	logger *slog.Logger) (*delivery.Dispatcher, error) {
+	return buildEventDeliveryWithFiling(st, nil, c, getenv, logger)
+}
+
+func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
+	getenv func(string) string, logger *slog.Logger, loaders ...PackLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
@@ -117,6 +124,7 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	}
 	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
 	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
+	inbox := newFilingInbox(filingStore, c)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
@@ -126,25 +134,16 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 				EventType: outbox.RefundClearanceEventType, Destination: destination,
 			})
 		}
+		destinationGrant := grant
 		var sender delivery.Sender = router
 		if destination == outbox.TaskDestinationFiling {
-			subscriptions = append(subscriptions,
-				delivery.Subscription{
-					EventType:   outbox.EventType(outbox.ActionYearEndChange),
-					Destination: outbox.DestinationFiling,
-				},
-				delivery.Subscription{
-					EventType: outbox.EventType(outbox.ActionFilingResumption),
-				},
-			)
-			sender = filingDestinationSender{
-				router: router, yearEnd: yearEndFiling, resumption: resumptionFiling,
-			}
+			subscriptions, sender, destinationGrant = filingDestinationSetup(subscriptions, router,
+				yearEndFiling, resumptionFiling, inbox)
 		}
 		if err := registry.Register(delivery.Destination{
 			ID:            destination,
 			Subscriptions: subscriptions,
-			Grant:         grant,
+			Grant:         destinationGrant,
 			Sender:        sender,
 		}); err != nil {
 			return nil, fmt.Errorf("configure event delivery: %w", err)
@@ -162,6 +161,7 @@ type filingDestinationSender struct {
 	router     delivery.Sender
 	yearEnd    delivery.Receiver
 	resumption delivery.Receiver
+	inbox      *filing.Inbox
 }
 
 func (s filingDestinationSender) Send(ctx context.Context, destination string, event outbox.Event) error {
@@ -172,9 +172,34 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 		return s.yearEnd.Receive(ctx, destination, event)
 	case outbox.EventType(outbox.ActionFilingResumption):
 		return s.resumption.Receive(ctx, destination, event)
+	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
+		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved:
+		if s.inbox == nil {
+			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
+		}
+		converted, err := filingEventFromOutbox(event)
+		if err != nil {
+			return err
+		}
+		return s.inbox.Receive(ctx, destination, converted)
 	default:
 		return fmt.Errorf("filing destination received unsupported event type %q", event.Type)
 	}
+}
+
+func filingEventFromOutbox(event outbox.Event) (filing.Event, error) {
+	data, err := json.Marshal(event.Data)
+	if err != nil {
+		return filing.Event{}, fmt.Errorf("encode filing event %s payload: %w", event.ID, err)
+	}
+	return filing.Event{
+		ID:      event.ID,
+		Source:  event.Source,
+		Type:    event.Type,
+		Subject: event.Subject,
+		Time:    event.Time,
+		Data:    data,
+	}, nil
 }
 
 func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pack) delivery.Destination {
