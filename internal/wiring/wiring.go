@@ -60,6 +60,8 @@ type Services struct {
 	Dispatcher *delivery.Dispatcher
 	// FilingStore is the Filing module's schema store when supplied.
 	FilingStore *store.Store
+	// FilingViewRepairer rebuilds stale registration views from snapshots.
+	FilingViewRepairer *filing.ViewRepairer
 	// Clock is the injected clock shared by the wired services.
 	Clock clock.Clock
 	// FilingSimulation is the in-process Filing simulation wired into
@@ -163,9 +165,10 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
+	snapshotReader := newFilingSnapshotReader(regSvc, pack)
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{filing: config.filingStore, accounting: config.accountingStore}, c, getenv, logger,
-		newFilingSnapshotReader(regSvc, pack),
+		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
 	if err != nil {
 		return nil, err
@@ -177,9 +180,10 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	)
 	return &Services{
 		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
-		FilingStore:      config.filingStore,
-		Clock:            c,
-		FilingSimulation: filingSimulation, SuspensionFiling: suspensionFiling,
+		FilingStore:        config.filingStore,
+		FilingViewRepairer: newFilingViewRepairer(config.filingStore, snapshotReader, c),
+		Clock:              c,
+		FilingSimulation:   filingSimulation, SuspensionFiling: suspensionFiling,
 	}, nil
 }
 

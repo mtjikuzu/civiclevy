@@ -48,6 +48,12 @@ func (f *fakeSnapshotReader) RegistrationSnapshot(_ context.Context, ref string)
 
 func openFilingTestStore(t *testing.T) *store.Store {
 	t.Helper()
+	_, st := openFilingTestStores(t)
+	return st
+}
+
+func openFilingTestStores(t *testing.T) (*store.Store, *store.Store) {
+	t.Helper()
 	base := storetest.URL(t)
 	registry, err := store.New(t.Context(), base)
 	if err != nil {
@@ -71,7 +77,7 @@ func openFilingTestStore(t *testing.T) *store.Store {
 	if err := st.Init(t.Context()); err != nil {
 		t.Fatalf("apply filing migrations: %v", err)
 	}
-	return st
+	return registry, st
 }
 
 func newTestViewReceiver(t *testing.T, reader filing.SnapshotReader) (*filing.ViewReceiver, *store.Store) {
