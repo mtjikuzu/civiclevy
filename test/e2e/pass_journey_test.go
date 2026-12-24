@@ -224,7 +224,7 @@ func (j *j09Journey) refuseExpiredPassUse(revision int) func() {
 		resp := journeyStepRequest(j.t, j.a, "present expired pass", http.MethodPost,
 			"/api/v1/registrations/"+j.ref+"/pass/use", testTokenApplicant1,
 			map[string]any{"revision": revision, "reason": "presentation at the expiry boundary"})
-		journeyProblemResponse(j.t, "present expired pass", resp, http.StatusConflict)
+		journeyConflict(j.t, "present expired pass", resp, "/pass", "pass_state_refused")
 	}
 }
 
@@ -356,5 +356,5 @@ func (j *j09Journey) refuseConvertedPassAgain() {
 	resp := journeyStepRequest(t, j.a, "convert retired pass", http.MethodPost,
 		"/api/v1/registrations/"+j.ref+"/pass/convert", testTokenApplicant1,
 		j.conversionBody(&revision, validIndividualProfile()))
-	journeyProblemResponse(t, "convert retired pass", resp, http.StatusConflict)
+	journeyConflict(t, "convert retired pass", resp, "/pass", "pass_state_refused")
 }
