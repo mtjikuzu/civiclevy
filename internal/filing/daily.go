@@ -53,7 +53,10 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := d.RunHorizon(ctx); err != nil {
 		return err
 	}
-	return d.RunOpen(ctx)
+	if err := d.RunOpen(ctx); err != nil {
+		return err
+	}
+	return d.RunDueDateRecalc(ctx)
 }
 
 // RunHorizon claims and runs only the horizon stage for the clock's statutory
