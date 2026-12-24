@@ -15,8 +15,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-func f3dRestoreEvent(t *testing.T, id, eventType, action, registration string,
-	day string, at time.Time,
+func f3dRestoreEvent(t *testing.T, id, eventType, action, registration, day string,
+	at time.Time,
 ) filing.Event {
 	t.Helper()
 	return f3cStatusEvent(t, f3cEventSpec{
