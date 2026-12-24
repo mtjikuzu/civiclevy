@@ -28,17 +28,19 @@ import (
 )
 
 const (
-	testTokenApplicant1   = "applicant-1"
-	testTokenApplicant2   = "applicant-2"
-	testTokenMakerA       = "maker-a"
-	testTokenMakerB       = "maker-b"
-	testTokenCheckerA     = "checker-a"
-	testTokenCheckerA2    = "checker-a2"
-	testTokenCheckerB     = "checker-b"
-	testTokenSupervisorB  = "supervisor-b"
-	testTokenLegalOfficer = "legal-officer"
-	testTokenAuditorA     = "auditor-a"
-	testTokenService      = "service"
+	testTokenApplicant1         = "applicant-1"
+	testTokenApplicant2         = "applicant-2"
+	testTokenMakerA             = "maker-a"
+	testTokenMakerA2            = "maker-a2"
+	testTokenMakerB             = "maker-b"
+	testTokenCheckerA           = "checker-a"
+	testTokenCheckerA2          = "checker-a2"
+	testTokenCheckerB           = "checker-b"
+	testTokenSupervisorB        = "supervisor-b"
+	testTokenCheckerSupervisorA = "checker-supervisor-a"
+	testTokenLegalOfficer       = "legal-officer"
+	testTokenAuditorA           = "auditor-a"
+	testTokenService            = "service"
 )
 
 var testInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -222,13 +224,13 @@ func startAppWithPack(t *testing.T, dbURL string, adjust func(*countrypack.Pack)
 	return startAppWithOptions(t, dbURL, adjust, false)
 }
 
-// startAppWithEventDelivery starts the same application, optionally running
-// the production event dispatcher loop in the background as the binary does.
-// The dispatcher signs and stores credentials and closure documents from the
+// startAppWithEventDelivery starts the same application with the production
+// event dispatcher loop running in the background as the binary does. The
+// dispatcher signs and stores credentials and closure documents from the
 // outbox events that routes commit.
-func startAppWithEventDelivery(t *testing.T, dbURL string, events bool) *app {
+func startAppWithEventDelivery(t *testing.T, dbURL string) *app {
 	t.Helper()
-	return startAppWithOptions(t, dbURL, nil, events)
+	return startAppWithOptions(t, dbURL, nil, true)
 }
 
 func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pack), events bool) *app {
@@ -251,8 +253,8 @@ func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pa
 	}
 
 	// Build the handler set exactly as the binary does with synthetic
-	// principals enabled. Only the clock, the resolver wrapper and the
-	// evidence scanner differ (accepted limits L5 and L6).
+	// principals enabled. Only the clock, the harness-only test principals in
+	// the resolver wrapper and the evidence scanner differ (accepted limits L5, L6).
 	getenv := func(key string) string {
 		if key == wiring.SyntheticPrincipalsEnv {
 			return "enabled"
@@ -269,7 +271,7 @@ func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pa
 		t.Fatalf("build production services: %v", err)
 	}
 	services.Party.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
-	resolver := &toggleResolver{base: auth.NewSyntheticResolver(wiring.DemoPrincipals())}
+	resolver := &toggleResolver{base: auth.NewSyntheticResolver(journeyPrincipals())}
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		st.Close()
@@ -308,6 +310,29 @@ func startAppWithOptions(t *testing.T, dbURL string, adjust func(*countrypack.Pa
 	t.Cleanup(func() { a.stop(t) })
 	a.waitReady(t)
 	return a
+}
+
+// journeyPrincipals is the production synthetic principal table plus the
+// test-only principals these journeys need: a second office A maker for an
+// independent reactivation after suspension, and the dual-role
+// checker-supervisor that high-risk approval requires. The production table
+// has separate checker and supervisor principals; the package suite likewise
+// uses a dedicated dual-role principal for this decision.
+func journeyPrincipals() map[string]auth.Principal {
+	principals := wiring.DemoPrincipals()
+	principals["maker-a2"] = auth.Principal{
+		ID:      "principal-maker-a2",
+		Roles:   []auth.Role{auth.RoleMaker},
+		Office:  "A",
+		Offices: []auth.Office{"A"},
+	}
+	principals[testTokenCheckerSupervisorA] = auth.Principal{
+		ID:      "principal-checker-supervisor-a",
+		Roles:   []auth.Role{auth.RoleChecker, auth.RoleSupervisor},
+		Office:  auth.Office("A"),
+		Offices: []auth.Office{"A"},
+	}
+	return principals
 }
 
 func (a *app) waitReady(t *testing.T) {
