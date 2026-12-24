@@ -94,45 +94,37 @@ func f3iReadObligations(t *testing.T, st *store.Store) []f3iObligation {
 	return out
 }
 
-func TestF3iYearEndChangeDerivesFifteenMonthTransitionalObligation(t *testing.T) {
-	t.Parallel()
-	pack := f1dReferencePack(t)
-	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
-		f3iIncomeRegistration: {snapshot: f3iIncomeSnapshot("12-31", "2026-01-01")},
-	}}
-	st, receiver := f3iStartView(t, reader, pack)
-	initial := f3iReadObligations(t, st)
+func f3iAssertInitialYears(t *testing.T, initial []f3iObligation) {
+	t.Helper()
 	if len(initial) != 2 || initial[0].start != "2026-01-01" || initial[1].start != "2027-01-01" {
 		t.Fatalf("initial obligations = %+v, want calendar years 2026 and 2027", initial)
 	}
-	oldReference := initial[0].reference
-	event := f3iFactEvent(t, "evt-f3i-yearend", f3iIncomeRegistration, "12-31", "03-31")
-	for attempt := range 2 {
-		if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
-			t.Fatalf("receive year end attempt %d: %v", attempt, err)
-		}
-	}
-	got := f3iReadObligations(t, st)
+}
+
+func f3iAssertYearEndObligations(t *testing.T, got []f3iObligation, oldReference string) {
+	t.Helper()
 	if len(got) != 3 {
 		t.Fatalf("obligations after year end = %+v, want transitional, cancelled and normal", got)
 	}
-	transitional := got[0]
+	transitional, cancelled, normal := got[0], got[1], got[2]
 	if transitional.reference != oldReference || transitional.start != "2026-01-01" ||
 		transitional.end != "2027-04-01" || transitional.opens != "2027-04-01" ||
 		transitional.state != filing.ObligationScheduled || transitional.revision != 2 {
 		t.Fatalf("transitional obligation = %+v, want 2026-01-01 to 2027-04-01", transitional)
 	}
-	cancelled := got[1]
 	if cancelled.start != "2027-01-01" || cancelled.end != "2028-01-01" ||
 		cancelled.state != filing.ObligationCancelled || cancelled.cancelReason != "year_end" ||
 		cancelled.revision != 2 {
 		t.Fatalf("cancelled old obligation = %+v, want 2027 year cancelled for year_end", cancelled)
 	}
-	normal := got[2]
 	if normal.start != "2027-04-01" || normal.end != "2028-04-01" ||
 		normal.state != filing.ObligationScheduled || normal.revision != 1 {
 		t.Fatalf("normal year after transition = %+v, want 2027-04-01 to 2028-04-01", normal)
 	}
+}
+
+func f3iAssertYearEndFactsAndHistory(t *testing.T, st *store.Store) {
+	t.Helper()
 	view := readStoredView(t, st, f3iIncomeRegistration)
 	if view.yearEnd != "03-31" || view.revision != 2 {
 		t.Fatalf("view after year end = %+v, want 03-31 revision 2", view)
@@ -159,7 +151,11 @@ func TestF3iYearEndChangeDerivesFifteenMonthTransitionalObligation(t *testing.T)
 	if history != 2 {
 		t.Fatalf("year_end history rows = %d, want 2", history)
 	}
-	beforeReconcile := f3iReadObligations(t, st)
+}
+
+func f3iAssertReconcileDoesNotOverlap(t *testing.T, st *store.Store, pack *countrypack.Pack) {
+	t.Helper()
+	before := f3iReadObligations(t, st)
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		return filing.ReconcileObligations(ctx, tx, filing.ReconcileInput{
 			View: filing.RegistrationView{
@@ -175,9 +171,29 @@ func TestF3iYearEndChangeDerivesFifteenMonthTransitionalObligation(t *testing.T)
 	if err != nil {
 		t.Fatalf("reconcile after year end: %v", err)
 	}
-	if after := f3iReadObligations(t, st); len(after) != len(beforeReconcile) {
+	if after := f3iReadObligations(t, st); len(after) != len(before) {
 		t.Fatalf("daily reconcile after year end created overlapping periods: %+v", after)
 	}
+}
+
+func TestF3iYearEndChangeDerivesFifteenMonthTransitionalObligation(t *testing.T) {
+	t.Parallel()
+	pack := f1dReferencePack(t)
+	reader := &fakeSnapshotReader{responses: map[string]snapshotResponse{
+		f3iIncomeRegistration: {snapshot: f3iIncomeSnapshot("12-31", "2026-01-01")},
+	}}
+	st, receiver := f3iStartView(t, reader, pack)
+	initial := f3iReadObligations(t, st)
+	f3iAssertInitialYears(t, initial)
+	event := f3iFactEvent(t, "evt-f3i-yearend", f3iIncomeRegistration, "12-31", "03-31")
+	for attempt := range 2 {
+		if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
+			t.Fatalf("receive year end attempt %d: %v", attempt, err)
+		}
+	}
+	f3iAssertYearEndObligations(t, f3iReadObligations(t, st), initial[0].reference)
+	f3iAssertYearEndFactsAndHistory(t, st)
+	f3iAssertReconcileDoesNotOverlap(t, st, pack)
 }
 
 func TestF3iYearEndChangeCreatesMissingTransitionalObligation(t *testing.T) {

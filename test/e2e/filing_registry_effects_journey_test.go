@@ -126,14 +126,8 @@ func j10eProfileAmendment(t *testing.T, a *app, profile map[string]any) httpResu
 	return approved
 }
 
-// TestFilingJ10eYearEndChangeThroughHTTP walks the production build through a
-// year-end change from 31 December to 31 March. The obsolete unfiled year is
-// cancelled, one fifteen-month transitional obligation replaces the old year
-// start through the new year end, normal years follow, VAT is untouched, the
-// stub comparison agrees, and the registry refuses a period above the cap
-// without changing Filing.
-func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
-	t.Parallel()
+func j10eStartJourney(t *testing.T) (*app, map[string]any, typeRegistration, typeRegistration) {
+	t.Helper()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj10e").url)
 	a.clock.Set(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
 	profile := validOrganisationProfile()
@@ -143,14 +137,25 @@ func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
 		Kind: "organisation", Profile: profile,
 	})
 	types := j10eActivateTypes(t, a, fx, "2026-01-01")
-	income, vat := types["income_tax"], types["vat"]
 	a.dispatchPass(t)
-
 	c := newFilingClock(t, a)
 	c.toDay("2026-12-15")
 	a.dispatchPass(t)
+	return a, profile, types["income_tax"], types["vat"]
+}
 
-	beforeIncome := j10eReadIncomeObligations(t, a, income.Reference)
+func j10eAmendedProfile(base map[string]any, yearEnd string) map[string]any {
+	amended := make(map[string]any, len(base))
+	for key, value := range base {
+		amended[key] = value
+	}
+	amended["financial_year_end"] = yearEnd
+	return amended
+}
+
+func j10eAssertInitialIncome(t *testing.T, a *app, registration string) []j10eIncomeObligation {
+	t.Helper()
+	beforeIncome := j10eReadIncomeObligations(t, a, registration)
 	if len(beforeIncome) != 2 ||
 		beforeIncome[0].start != "2026-01-01" || beforeIncome[0].end != "2027-01-01" ||
 		beforeIncome[0].state != filing.ObligationScheduled ||
@@ -158,29 +163,33 @@ func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
 		beforeIncome[1].state != filing.ObligationScheduled {
 		t.Fatalf("initial income obligations = %+v, want scheduled calendar years 2026 and 2027", beforeIncome)
 	}
-	vatBefore := j10eVATObligations(t, a, vat.Reference)
+	return beforeIncome
+}
 
-	amended := make(map[string]any, len(profile))
-	for key, value := range profile {
-		amended[key] = value
-	}
-	amended["financial_year_end"] = "03-31"
-	approved := j10eProfileAmendment(t, a, amended)
+func j10eApproveYearEnd(t *testing.T, a *app, profile map[string]any) {
+	t.Helper()
+	approved := j10eProfileAmendment(t, a, profile)
 	if approved.Status != http.StatusOK {
 		t.Fatalf("approve year end amendment status = %d body=%s", approved.Status, approved.Body)
 	}
-	a.dispatchPass(t)
+}
 
-	got := j10eReadIncomeObligations(t, a, income.Reference)
+func j10eAssertTransitional(t *testing.T, got, beforeIncome []j10eIncomeObligation) {
+	t.Helper()
 	if len(got) != 3 {
 		t.Fatalf("income obligations after year end = %+v, want transitional, cancelled and normal", got)
 	}
-	transitional, cancelled, normal := got[0], got[1], got[2]
+	transitional := got[0]
 	if transitional.reference != beforeIncome[0].reference ||
 		transitional.start != "2026-01-01" || transitional.end != "2027-04-01" ||
 		transitional.opens != "2027-04-01" || transitional.state != filing.ObligationScheduled {
 		t.Fatalf("transitional obligation = %+v, want 2026-01-01 to 2027-04-01", transitional)
 	}
+}
+
+func j10eAssertCancelledAndNormal(t *testing.T, got, beforeIncome []j10eIncomeObligation) {
+	t.Helper()
+	cancelled, normal := got[1], got[2]
 	if cancelled.reference != beforeIncome[1].reference ||
 		cancelled.start != "2027-01-01" || cancelled.end != "2028-01-01" ||
 		cancelled.state != filing.ObligationCancelled || cancelled.cancelReason != "year_end" {
@@ -190,19 +199,15 @@ func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
 		normal.state != filing.ObligationScheduled {
 		t.Fatalf("normal year after transition = %+v, want 2027-04-01 to 2028-04-01", normal)
 	}
-	if after := j10eVATObligations(t, a, vat.Reference); after != vatBefore {
-		t.Fatalf("VAT obligations changed by year end:\nbefore=%s\nafter=%s", vatBefore, after)
-	}
-	if view := readJSONString(t, a.filingStore,
-		`SELECT fiscal_year_end || ':' || view_state FROM registration_view WHERE registration_reference = $1`,
-		income.Reference); view != "03-31:"+filing.ViewReady {
-		t.Fatalf("income view after year end = %q, want 03-31 ready", view)
-	}
+}
+
+func j10eAssertComparisons(t *testing.T, a *app, income, expectedEvent string) {
+	t.Helper()
 	if got := readJSONString(t, a.store,
 		`SELECT COALESCE(data->>'registration_reference', '') || ':' || COALESCE(data->>'effective_date', '')
 		 FROM domain_events_outbox WHERE event_type = 'io.civiclevy.registry.year_end_change'
-		 ORDER BY id DESC LIMIT 1`); got != income.Reference+":2026-12-15" {
-		t.Fatalf("registry year end event registration/effective = %q, want %s:2026-12-15", got, income.Reference)
+		 ORDER BY id DESC LIMIT 1`); got != expectedEvent {
+		t.Fatalf("registry year end event registration/effective = %q, want %s", got, expectedEvent)
 	}
 	if got := readJSONString(t, a.filingStore,
 		`SELECT count(*)::text FROM derivation_comparison
@@ -214,13 +219,17 @@ func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
 		 FROM derivation_comparison WHERE instruction_kind IN ('year_end', 'stub')`); got != "stub:agree,year_end:agree" {
 		t.Fatalf("year-end comparisons = %q, want stub and year_end agree", got)
 	}
-
-	beforeRefusal := j10eYearEndSnapshot(t, a, income.Reference, vat.Reference)
-	tooLong := make(map[string]any, len(amended))
-	for key, value := range amended {
-		tooLong[key] = value
+	if got := readJSONString(t, a.filingStore,
+		`SELECT fiscal_year_end || ':' || view_state FROM registration_view WHERE registration_reference = $1`,
+		income); got != "03-31:"+filing.ViewReady {
+		t.Fatalf("income view after year end = %q, want 03-31 ready", got)
 	}
-	tooLong["financial_year_end"] = "10-31"
+}
+
+func j10eAssertOverCapRefused(t *testing.T, a *app, amended map[string]any, income, vat string) {
+	t.Helper()
+	beforeRefusal := j10eYearEndSnapshot(t, a, income, vat)
+	tooLong := j10eAmendedProfile(amended, "10-31")
 	refused := j10eProfileAmendment(t, a, tooLong)
 	problem := journeyProblemResponse(t, "refuse year end over cap", refused, http.StatusUnprocessableEntity)
 	if len(problem.Errors) != 1 || problem.Errors[0].Pointer != "/profile/financial_year_end" ||
@@ -229,7 +238,31 @@ func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
 		t.Fatalf("year end over cap problem = %+v, want /profile/financial_year_end year_end_period_too_long", problem)
 	}
 	a.dispatchPass(t)
-	if after := j10eYearEndSnapshot(t, a, income.Reference, vat.Reference); after != beforeRefusal {
+	if after := j10eYearEndSnapshot(t, a, income, vat); after != beforeRefusal {
 		t.Fatalf("refused year end changed Filing:\nbefore=%s\nafter=%s", beforeRefusal, after)
 	}
+}
+
+// TestFilingJ10eYearEndChangeThroughHTTP walks the production build through a
+// year-end change from 31 December to 31 March. The obsolete unfiled year is
+// cancelled, one fifteen-month transitional obligation replaces the old year
+// start through the new year end, normal years follow, VAT is untouched, the
+// stub comparison agrees, and the registry refuses a period above the cap
+// without changing Filing.
+func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
+	t.Parallel()
+	a, profile, income, vat := j10eStartJourney(t)
+	beforeIncome := j10eAssertInitialIncome(t, a, income.Reference)
+	vatBefore := j10eVATObligations(t, a, vat.Reference)
+	amended := j10eAmendedProfile(profile, "03-31")
+	j10eApproveYearEnd(t, a, amended)
+	a.dispatchPass(t)
+	got := j10eReadIncomeObligations(t, a, income.Reference)
+	j10eAssertTransitional(t, got, beforeIncome)
+	j10eAssertCancelledAndNormal(t, got, beforeIncome)
+	if after := j10eVATObligations(t, a, vat.Reference); after != vatBefore {
+		t.Fatalf("VAT obligations changed by year end:\nbefore=%s\nafter=%s", vatBefore, after)
+	}
+	j10eAssertComparisons(t, a, income.Reference, income.Reference+":2026-12-15")
+	j10eAssertOverCapRefused(t, a, amended, income.Reference, vat.Reference)
 }

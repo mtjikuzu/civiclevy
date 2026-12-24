@@ -41,6 +41,13 @@ type yearEndPlan struct {
 	Rejection  error
 }
 
+type yearEndWrite struct {
+	event   Event
+	payload inboxPayload
+	now     time.Time
+	plan    yearEndPlan
+}
+
 func (p *ViewProjector) applyYearEnd(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload) error {
 	if p.pack == nil {
 		return fmt.Errorf("apply year end change: pack unavailable")
@@ -263,7 +270,8 @@ func applyYearEndPlan(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, ev
 	if err != nil {
 		return err
 	}
-	if err := applyDesiredYearEndObligations(ctx, tx, pack, event, payload, now, plan,
+	write := yearEndWrite{event: event, payload: payload, now: now, plan: plan}
+	if err := applyDesiredYearEndObligations(ctx, tx, pack, write,
 		obligations, desired, hasTransitional); err != nil {
 		return err
 	}
@@ -271,8 +279,8 @@ func applyYearEndPlan(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, ev
 	for _, obligation := range desired {
 		desiredKeys[obligationKey(obligation.ReturnType, obligation.PeriodStart)] = true
 	}
-	if err := cancelSupersededYearEndObligations(ctx, tx, event, payload, now,
-		plan, obligations, desiredKeys); err != nil {
+	if err := cancelSupersededYearEndObligations(ctx, tx, write,
+		obligations, desiredKeys); err != nil {
 		return err
 	}
 	return applyYearEndView(ctx, tx, plan, event, now)
@@ -346,8 +354,7 @@ func normalYearEndObligations(pack *countrypack.Pack, plan yearEndPlan,
 }
 
 func applyDesiredYearEndObligations(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
-	event Event, payload inboxPayload, now time.Time, plan yearEndPlan,
-	obligations, desired []Obligation, hasTransitional bool,
+	write yearEndWrite, obligations, desired []Obligation, hasTransitional bool,
 ) error {
 	existing := make(map[string]Obligation, len(obligations))
 	for _, obligation := range obligations {
@@ -360,7 +367,8 @@ func applyDesiredYearEndObligations(ctx context.Context, tx pgx.Tx, pack *countr
 			continue
 		}
 		if found {
-			if err := updateYearEndObligation(ctx, tx, event, payload, now, current, obligation); err != nil {
+			if err := updateYearEndObligation(ctx, tx, write.event, write.payload, write.now,
+				current, obligation); err != nil {
 				return err
 			}
 			continue
@@ -370,8 +378,8 @@ func applyDesiredYearEndObligations(ctx context.Context, tx pgx.Tx, pack *countr
 			cause = obligationCauseYearEnd
 		}
 		if err := storeObligationWithCause(ctx, tx, ReconcileInput{
-			View: plan.View, Pack: pack, AsOf: plan.Anchor,
-			SourceEvent: event.ID, Actor: payload.Actor, Now: now,
+			View: write.plan.View, Pack: pack, AsOf: write.plan.Anchor,
+			SourceEvent: write.event.ID, Actor: write.payload.Actor, Now: write.now,
 		}, obligation, cause); err != nil {
 			return err
 		}
@@ -379,9 +387,8 @@ func applyDesiredYearEndObligations(ctx context.Context, tx pgx.Tx, pack *countr
 	return nil
 }
 
-func cancelSupersededYearEndObligations(ctx context.Context, tx pgx.Tx, event Event,
-	payload inboxPayload, now time.Time, plan yearEndPlan,
-	obligations []Obligation, desiredKeys map[string]bool,
+func cancelSupersededYearEndObligations(ctx context.Context, tx pgx.Tx,
+	write yearEndWrite, obligations []Obligation, desiredKeys map[string]bool,
 ) error {
 	for _, obligation := range obligations {
 		if desiredKeys[obligationKey(obligation.ReturnType, obligation.PeriodStart)] {
@@ -389,10 +396,11 @@ func cancelSupersededYearEndObligations(ctx context.Context, tx pgx.Tx, event Ev
 		}
 		if obligation.State == obligationStateFiled || obligation.State == ObligationCancelled ||
 			obligation.State == obligationStateWaived ||
-			obligation.PeriodStart < plan.Transition.Start {
+			obligation.PeriodStart < write.plan.Transition.Start {
 			continue
 		}
-		if err := cancelYearEndObligation(ctx, tx, plan.View, event, payload, now, obligation); err != nil {
+		if err := cancelYearEndObligation(ctx, tx, write.plan.View, write.event,
+			write.payload, write.now, obligation); err != nil {
 			return err
 		}
 	}

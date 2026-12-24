@@ -67,7 +67,7 @@ func TestF3iYearEndTransitionRejectsInvalidCalendarInput(t *testing.T) {
 	}
 }
 
-func TestF3iYearEndPlanHelpersSkipIneligibleViewsAndRefuseMissingPack(t *testing.T) {
+func TestF3iYearEndPlanHelpersSkipIneligibleViews(t *testing.T) {
 	t.Parallel()
 	pack := f3iInternalPack(t)
 	base := RegistrationView{
@@ -81,25 +81,31 @@ func TestF3iYearEndPlanHelpersSkipIneligibleViewsAndRefuseMissingPack(t *testing
 	}{
 		{"stale view", func() RegistrationView { v := base; v.ViewState = ViewStale; return v }()},
 		{"non-income view", func() RegistrationView { v := base; v.TaxType = "vat"; return v }()},
-		{"unchanged year end", func() RegistrationView { v := base; return v }()},
 		{"missing return type", func() RegistrationView { v := base; v.Frequency = "quarterly"; return v }()},
 	}
 	for _, tc := range cases {
-		if tc.name == "unchanged year end" {
-			if _, relevant, err := yearEndPlanFor(pack, tc.view, inboxPayload{
-				PreviousYearEnd: "12-31", NewYearEnd: "12-31",
-			}, "2026-12-15"); err != nil || relevant {
-				t.Fatalf("unchanged year end = relevant %v err %v, want skipped", relevant, err)
-			}
-			continue
-		}
 		if _, relevant, err := yearEndPlanFor(pack, tc.view, payload, "2026-12-15"); err != nil || relevant {
 			t.Fatalf("%s = relevant %v err %v, want skipped", tc.name, relevant, err)
 		}
 	}
+	if _, relevant, err := yearEndPlanFor(pack, base, inboxPayload{
+		PreviousYearEnd: "12-31", NewYearEnd: "12-31",
+	}, "2026-12-15"); err != nil || relevant {
+		t.Fatalf("unchanged year end = relevant %v err %v, want skipped", relevant, err)
+	}
 	if isIncomeView(nil, base) || !isIncomeView(pack, base) {
 		t.Fatal("isIncomeView pack checks are wrong")
 	}
+}
+
+func TestF3iYearEndPlanFallbacksAndErrors(t *testing.T) {
+	t.Parallel()
+	pack := f3iInternalPack(t)
+	base := RegistrationView{
+		RegistrationReference: "typereg-income", TaxType: "income_tax", Frequency: "annual",
+		FiscalYearEnd: "12-31", EffectiveStart: "2026-01-01", ViewState: ViewReady,
+	}
+	payload := inboxPayload{PreviousYearEnd: "12-31", NewYearEnd: "03-31"}
 	fallback := base
 	fallback.FiscalYearEnd = "03-31"
 	if _, relevant, err := yearEndPlanFor(pack, fallback, inboxPayload{

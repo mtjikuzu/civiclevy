@@ -197,7 +197,7 @@ func startInstructionView(instr Instruction, facts instructionFacts, pack *count
 }
 
 func comparePause(instr Instruction, facts instructionFacts, pack *countrypack.Pack, asOf string) ([]ComparisonPeriod, []ComparisonPeriod, error) {
-	day := instructionDay(instr, pack, asOf)
+	day := anchorDay(instr, pack, asOf)
 	derivedDay := facts.suspendedDay
 	if derivedDay == "" {
 		derivedDay = day
@@ -212,7 +212,7 @@ func comparePause(instr Instruction, facts instructionFacts, pack *countrypack.P
 func compareResume(instr Instruction, facts instructionFacts, pack *countrypack.Pack, asOf string) ([]ComparisonPeriod, []ComparisonPeriod, error) {
 	day := instr.EffectiveDate
 	if day == "" {
-		day = instructionDay(instr, pack, asOf)
+		day = anchorDay(instr, pack, asOf)
 	}
 	periods, err := schedulePeriods(facts.view, pack, asOf, false)
 	if err != nil || !facts.hasView {
@@ -506,18 +506,6 @@ func filteredTargets(targets []instructionTarget, registration string) []instruc
 		return targets
 	}
 	return matching
-}
-
-func instructionDay(instr Instruction, pack *countrypack.Pack, fallback string) string {
-	if validDay(instr.EffectiveDate) {
-		return instr.EffectiveDate
-	}
-	if !instr.Time.IsZero() && pack != nil {
-		if day, err := pack.LocalDay(instr.Time); err == nil && validDay(day) {
-			return day
-		}
-	}
-	return fallback
 }
 
 func periodsAgree(a, b []ComparisonPeriod) bool {
