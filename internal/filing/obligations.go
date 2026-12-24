@@ -181,20 +181,28 @@ func derivePeriods(view RegistrationView, pack *countrypack.Pack, returnType cou
 	return obligations, nil
 }
 
+// ReconcileInput supplies the facts and origin of one obligation derivation.
+type ReconcileInput struct {
+	View        RegistrationView
+	Pack        *countrypack.Pack
+	AsOf        string
+	SourceEvent string
+	Actor       string
+	Now         time.Time
+}
+
 // ReconcileObligations derives the registration's periods and stores every
 // missing obligation with its history and obligation_created event. Existing
 // obligations are left untouched.
-func ReconcileObligations(ctx context.Context, tx pgx.Tx, view RegistrationView, pack *countrypack.Pack,
-	asOf, sourceEvent, actor string, now time.Time,
-) error {
-	derived, err := DeriveObligations(view, pack, asOf)
+func ReconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) error {
+	derived, err := DeriveObligations(in.View, in.Pack, in.AsOf)
 	if err != nil {
 		return err
 	}
 	if len(derived) == 0 {
 		return nil
 	}
-	existing, err := obligationKeys(ctx, tx, view.RegistrationReference)
+	existing, err := obligationKeys(ctx, tx, in.View.RegistrationReference)
 	if err != nil {
 		return err
 	}
@@ -202,7 +210,7 @@ func ReconcileObligations(ctx context.Context, tx pgx.Tx, view RegistrationView,
 		if existing[obligationKey(obligation.ReturnType, obligation.PeriodStart)] {
 			continue
 		}
-		if err := storeObligation(ctx, tx, view, obligation, sourceEvent, actor, now); err != nil {
+		if err := storeObligation(ctx, tx, in, obligation); err != nil {
 			return err
 		}
 	}
@@ -235,9 +243,7 @@ func obligationKeys(ctx context.Context, tx pgx.Tx, registrationReference string
 	return keys, nil
 }
 
-func storeObligation(ctx context.Context, tx pgx.Tx, view RegistrationView, obligation Obligation,
-	sourceEvent, actor string, now time.Time,
-) error {
+func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligation Obligation) error {
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO obligation
 		 (reference, registration_reference, return_type, period_start, period_end,
@@ -254,10 +260,10 @@ func storeObligation(ctx context.Context, tx pgx.Tx, view RegistrationView, obli
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	if err := appendObligationHistory(ctx, tx, obligation.Reference, sourceEvent, actor, now); err != nil {
+	if err := appendObligationHistory(ctx, tx, obligation.Reference, in.SourceEvent, in.Actor, in.Now); err != nil {
 		return err
 	}
-	return publishObligationCreated(ctx, tx, view, obligation, now)
+	return publishObligationCreated(ctx, tx, in.View, obligation, in.Now)
 }
 
 func appendObligationHistory(ctx context.Context, tx pgx.Tx, reference, sourceEvent, actor string, now time.Time) error {

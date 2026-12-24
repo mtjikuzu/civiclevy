@@ -161,7 +161,10 @@ func (p *ViewProjector) applyStart(ctx context.Context, tx pgx.Tx, event Event, 
 	if err != nil {
 		return fmt.Errorf("derive obligations local day for %s: %w", ref, err)
 	}
-	err = ReconcileObligations(ctx, tx, view, p.pack, day, event.ID, payload.Actor, now)
+	err = ReconcileObligations(ctx, tx, ReconcileInput{
+		View: view, Pack: p.pack, AsOf: day,
+		SourceEvent: event.ID, Actor: payload.Actor, Now: now,
+	})
 	if err != nil && !isRegistrationNotEligible(err) {
 		return err
 	}

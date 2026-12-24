@@ -3,6 +3,7 @@ package filing_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -358,41 +359,12 @@ func assertF1dEvents(t *testing.T, st *store.Store, ref string, obligations []fi
 	seen := make(map[string]bool)
 	sequence := 0
 	for rows.Next() {
-		var id, eventType, source, subject string
-		var revision, seq int
-		var raw []byte
-		if err := rows.Scan(&id, &eventType, &source, &subject, &revision, &seq, &raw); err != nil {
-			t.Fatalf("scan Filing outbox event: %v", err)
-		}
 		sequence++
-		if eventType != filing.EventType(filing.ActionObligationCreated) ||
-			source != filing.Source || subject != ref || revision != 1 || seq != sequence {
-			t.Fatalf("obligation_created envelope = %s/%s/%s rev=%d seq=%d, want sequence %d",
-				eventType, source, subject, revision, seq, sequence)
+		eventID, err := assertF1dEventRow(rows, ref, sequence, byObligation, seen)
+		if err != nil {
+			t.Fatal(err)
 		}
-		var payload filing.ObligationCreatedPayload
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			t.Fatalf("decode obligation_created payload: %v", err)
-		}
-		var marker struct {
-			SchemaID      string `json:"schema_id"`
-			SchemaVersion int    `json:"schema_version"`
-		}
-		if err := json.Unmarshal(raw, &marker); err != nil ||
-			marker.SchemaID != "ObligationCreated" || marker.SchemaVersion != 1 {
-			t.Fatalf("obligation_created schema marker = %+v, %v", marker, err)
-		}
-		obligation, found := byObligation[payload.Obligation]
-		if !found || seen[payload.Obligation] {
-			t.Fatalf("obligation_created payload names obligation %q unexpectedly", payload.Obligation)
-		}
-		if payload.RegistrationReference != ref || payload.ReturnType != obligation.ReturnType ||
-			payload.PeriodStart != obligation.PeriodStart || payload.PeriodEnd != obligation.PeriodEnd ||
-			payload.OpensOn != obligation.OpensOn || payload.StatutoryDueDate != obligation.StatutoryDueDate ||
-			payload.EffectiveDueDate != obligation.EffectiveDueDate || id == "" {
-			t.Fatalf("obligation_created payload = %+v, want fields of %+v", payload, obligation)
-		}
-		seen[payload.Obligation] = true
+		seen[eventID] = true
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate Filing outbox: %v", err)
@@ -400,6 +372,53 @@ func assertF1dEvents(t *testing.T, st *store.Store, ref string, obligations []fi
 	if len(seen) != len(obligations) {
 		t.Fatalf("obligation_created events = %d, want %d", len(seen), len(obligations))
 	}
+}
+
+func assertF1dEventRow(rows interface{ Scan(...any) error },
+	ref string, sequence int, byObligation map[string]filing.Obligation, seen map[string]bool,
+) (string, error) {
+	var id, eventType, source, subject string
+	var revision, seq int
+	var raw []byte
+	if err := rows.Scan(&id, &eventType, &source, &subject, &revision, &seq, &raw); err != nil {
+		return "", fmt.Errorf("scan Filing outbox event: %w", err)
+	}
+	if eventType != filing.EventType(filing.ActionObligationCreated) ||
+		source != filing.Source || subject != ref || revision != 1 || seq != sequence {
+		return "", fmt.Errorf("obligation_created envelope = %s/%s/%s rev=%d seq=%d, want sequence %d",
+			eventType, source, subject, revision, seq, sequence)
+	}
+	return assertF1dEventPayload(id, ref, raw, byObligation, seen)
+}
+
+func assertF1dEventPayload(id, ref string, raw []byte,
+	byObligation map[string]filing.Obligation, seen map[string]bool,
+) (string, error) {
+	var payload filing.ObligationCreatedPayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return "", fmt.Errorf("decode obligation_created payload: %w", err)
+	}
+	var marker struct {
+		SchemaID      string `json:"schema_id"`
+		SchemaVersion int    `json:"schema_version"`
+	}
+	if err := json.Unmarshal(raw, &marker); err != nil {
+		return "", fmt.Errorf("decode obligation_created schema marker: %w", err)
+	}
+	if marker.SchemaID != "ObligationCreated" || marker.SchemaVersion != 1 {
+		return "", fmt.Errorf("obligation_created schema marker = %+v", marker)
+	}
+	obligation, found := byObligation[payload.Obligation]
+	if !found || seen[payload.Obligation] {
+		return "", fmt.Errorf("obligation_created payload names obligation %q unexpectedly", payload.Obligation)
+	}
+	if payload.RegistrationReference != ref || payload.ReturnType != obligation.ReturnType ||
+		payload.PeriodStart != obligation.PeriodStart || payload.PeriodEnd != obligation.PeriodEnd ||
+		payload.OpensOn != obligation.OpensOn || payload.StatutoryDueDate != obligation.StatutoryDueDate ||
+		payload.EffectiveDueDate != obligation.EffectiveDueDate || id == "" {
+		return "", fmt.Errorf("obligation_created payload = %+v, want fields of %+v", payload, obligation)
+	}
+	return payload.Obligation, nil
 }
 
 func readObligationFootprint(t *testing.T, st *store.Store) string {
