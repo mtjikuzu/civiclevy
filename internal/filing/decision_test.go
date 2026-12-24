@@ -415,6 +415,8 @@ func TestF2gDecisionRefusalsValidationAndSendBack(t *testing.T) {
 	}
 	decodeF2fProblem(t, f.decide(f1eCheckerA(), "request-missing", `{"decision":"approve"}`),
 		http.StatusNotFound, "", "")
+	decodeF2fProblem(t, f.decide(auth.Principal{}, ref, `{"decision":"approve"}`),
+		http.StatusUnauthorized, "", "")
 	rec := f2fCall(t, f.handler, f1eCheckerA(), http.MethodGet,
 		"/api/v1/filing-requests/"+ref+"/decision", "")
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
@@ -670,6 +672,101 @@ func TestF2gMissingObligationAndUnsupportedKindFailCleanly(t *testing.T) {
 	rec := f.decide(f1eCheckerA(), ref, `{"decision":"approve"}`)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("unsupported kind status = %d body=%s, want 500", rec.Code, rec.Body.String())
+	}
+	f2gAssertUnchanged(t, f.st, before)
+}
+
+func TestF2gDecisionStorageFailuresRollBack(t *testing.T) {
+	t.Parallel()
+	t.Run("invalid pinned schedule", func(t *testing.T) {
+		t.Parallel()
+		f := newF2gFixture(t)
+		f.seedObligation(f2fOpenObligation())
+		created := f.propose()
+		if _, err := f.st.Exec(t.Context(),
+			`UPDATE request SET schedule =
+			   '{"chain":[{"role":"unknown","minimum":1}]}'::jsonb WHERE reference = $1`,
+			created.Reference); err != nil {
+			t.Fatalf("set invalid schedule: %v", err)
+		}
+		assertF2gInternalFailure(t, f, created.Reference)
+	})
+	t.Run("existing extension row", func(t *testing.T) {
+		t.Parallel()
+		f := newF2gFixture(t)
+		f.seedObligation(f2fOpenObligation())
+		created := f.propose()
+		if _, err := f.st.Exec(t.Context(),
+			`INSERT INTO obligation_extension
+			 (request, obligation, previous_due_date, new_due_date)
+			 VALUES ($1, 'ob-dec', '2027-01-20', '2027-02-19')`,
+			created.Reference); err != nil {
+			t.Fatalf("seed extension: %v", err)
+		}
+		assertF2gInternalFailure(t, f, created.Reference)
+	})
+	t.Run("outbox decision event collision", func(t *testing.T) {
+		t.Parallel()
+		f := newF2gFixture(t)
+		f.seedObligation(f2fOpenObligation())
+		created := f.propose()
+		if _, err := f.st.Exec(t.Context(),
+			`INSERT INTO outbox
+			 (event_id, specversion, event_type, source, subject, revision, sequence,
+			  event_time, data, envelope)
+			 VALUES ($1, '1.0', 'io.civiclevy.filing.seed', $2, 'typereg-a', 1, 50,
+			         now(), '{}'::jsonb, '{}'::jsonb)`,
+			"filing-extension-decision:"+created.Reference+":2", filing.Source); err != nil {
+			t.Fatalf("seed outbox collision: %v", err)
+		}
+		assertF2gInternalFailure(t, f, created.Reference)
+	})
+	t.Run("malformed stored payload", func(t *testing.T) {
+		t.Parallel()
+		f := newF2gFixture(t)
+		f.seedObligation(f2fOpenObligation())
+		created := f.propose()
+		if _, err := f.st.Exec(t.Context(),
+			`UPDATE request SET payload = '{"requested_days":"bad"}'::jsonb WHERE reference = $1`,
+			created.Reference); err != nil {
+			t.Fatalf("set malformed payload: %v", err)
+		}
+		assertF2gInternalFailure(t, f, created.Reference)
+	})
+	t.Run("invalid stored vote", func(t *testing.T) {
+		t.Parallel()
+		f := newF2gFixture(t)
+		f.seedObligation(f2fOpenObligation())
+		created := f.propose()
+		if _, err := f.st.Exec(t.Context(),
+			`INSERT INTO request_vote (request, level, voter, decision, reason)
+			 VALUES ($1, 1, 'principal-maker-a', 'reject', 'stale')`,
+			created.Reference); err != nil {
+			t.Fatalf("seed invalid vote: %v", err)
+		}
+		assertF2gInternalFailure(t, f, created.Reference)
+	})
+	t.Run("missing pack approval chain", func(t *testing.T) {
+		t.Parallel()
+		f := newF2gFixture(t)
+		f.seedObligation(f2fOpenObligation())
+		delete(f.pack.Filing.Approvals, "extension")
+		before := f2gSnapshot(t, f.st)
+		rec := f2fCall(t, f.handler, f1eOwner1(), http.MethodPost,
+			"/api/v1/obligations/ob-dec/extension-requests", `{"reason":"Additional time"}`)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("missing approval chain status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		f2gAssertUnchanged(t, f.st, before)
+	})
+}
+
+func assertF2gInternalFailure(t *testing.T, f *f2gFixture, requestRef string) {
+	t.Helper()
+	before := f2gSnapshot(t, f.st)
+	rec := f.decide(f1eCheckerA(), requestRef, `{"decision":"approve"}`)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("decision failure status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	f2gAssertUnchanged(t, f.st, before)
 }

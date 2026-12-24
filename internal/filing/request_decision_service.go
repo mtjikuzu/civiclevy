@@ -44,8 +44,12 @@ func (s *RequestService) DecideRequest(ctx context.Context, actor auth.Principal
 		return RequestView{}, fmt.Errorf("filing decision local day: %w", err)
 	}
 	var out RequestView
+	cmd := decisionRequest{
+		actor: actor, ref: ref, decision: decision, reason: reason,
+		expected: in.Revision, day: day, now: now,
+	}
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.decideRequestTx(ctx, tx, actor, ref, decision, reason, in.Revision, day, now)
+		view, err := s.decideRequestTx(ctx, tx, cmd)
 		if err != nil {
 			return err
 		}
@@ -66,10 +70,21 @@ type decisionContext struct {
 	actor  auth.Principal
 }
 
+type decisionRequest struct {
+	actor    auth.Principal
+	ref      string
+	decision string
+	reason   string
+	expected *int
+	day      string
+	now      time.Time
+}
+
 func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, ref, decision, reason string, expected *int,
-	day string, now time.Time,
+	cmd decisionRequest,
 ) (RequestView, error) {
+	actor, ref, decision, reason := cmd.actor, cmd.ref, cmd.decision, cmd.reason
+	expected, day, now := cmd.expected, cmd.day, cmd.now
 	req, found, err := loadRequest(ctx, tx, ref, true)
 	if err != nil {
 		return RequestView{}, err
@@ -355,7 +370,7 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 			return RequestView{}, err
 		}
 	}
-	if err := insertVote(ctx, tx, d.req.Reference, next.level, d.actor, RequestDecisionApprove, reason, d.now); err != nil {
+	if err := insertVote(ctx, tx, d, next.level, RequestDecisionApprove, reason); err != nil {
 		return RequestView{}, err
 	}
 	if !progress.Complete {
@@ -385,7 +400,7 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
 	d decisionContext, level int, decision, reason string,
 ) (RequestView, error) {
-	if err := insertVote(ctx, tx, d.req.Reference, level, d.actor, decision, reason, d.now); err != nil {
+	if err := insertVote(ctx, tx, d, level, decision, reason); err != nil {
 		return RequestView{}, err
 	}
 	toState, cause := RequestStateRejected, requestCauseRejected
@@ -415,15 +430,15 @@ func decodeExtensionPayload(req Request) (ExtensionPayload, error) {
 	return payload, nil
 }
 
-func insertVote(ctx context.Context, tx pgx.Tx, request string, level int,
-	actor auth.Principal, decision, reason string, now time.Time,
+func insertVote(ctx context.Context, tx pgx.Tx, d decisionContext, level int,
+	decision, reason string,
 ) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO request_vote (request, level, voter, decision, reason, recorded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		request, level, string(actor.ID), decision, reason, now.UTC())
+		d.req.Reference, level, string(d.actor.ID), decision, reason, d.now.UTC())
 	if err != nil {
-		return fmt.Errorf("insert request vote for %s: %w", request, err)
+		return fmt.Errorf("insert request vote for %s: %w", d.req.Reference, err)
 	}
 	return nil
 }

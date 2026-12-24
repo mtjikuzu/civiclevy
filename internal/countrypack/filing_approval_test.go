@@ -25,6 +25,12 @@ func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
 	if err != nil || !got.Complete {
 		t.Fatalf("checker vote = %+v, %v, want complete", got, err)
 	}
+	if roles := pack.ApprovalRoles(); len(roles) == 0 {
+		t.Fatal("approval roles are empty")
+	}
+	if _, err := pack.FilingApproval("missing"); err == nil {
+		t.Fatal("unknown filing approval kind accepted")
+	}
 }
 
 func TestF2gInvalidFilingApprovalRefusesLoad(t *testing.T) {

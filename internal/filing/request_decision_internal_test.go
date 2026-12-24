@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func f2gInternalPack(t *testing.T) *countrypack.Pack {
@@ -104,6 +105,32 @@ func conflictReason(err error) domain.Code {
 		return ""
 	}
 	return coded.Conflict().Reason
+}
+
+func TestF2gDecisionServiceGuards(t *testing.T) {
+	t.Parallel()
+	checker := auth.Principal{ID: "checker", Roles: []auth.Role{auth.RoleChecker}}
+	applicant := auth.Principal{ID: "applicant", Roles: []auth.Role{auth.RoleApplicant}}
+	in := RequestDecisionInput{Decision: RequestDecisionApprove}
+	if _, err := (&RequestService{}).DecideRequest(t.Context(), applicant, "r", in); err == nil {
+		t.Fatal("applicant decision accepted")
+	}
+	if _, err := (&RequestService{}).DecideRequest(t.Context(), checker, "r", in); err == nil {
+		t.Fatal("missing store accepted")
+	}
+	if _, err := (&RequestService{store: &store.Store{}}).DecideRequest(t.Context(), checker, "r", in); err == nil {
+		t.Fatal("missing pack accepted")
+	}
+	emptyPack := &countrypack.Pack{Timezone: "Invalid/Zone"}
+	clockAt := clock.NewFixedClock(time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC))
+	if _, err := (&RequestService{store: &store.Store{}, pack: emptyPack, clock: clockAt}).DecideRequest(
+		t.Context(), checker, "r", in); err == nil {
+		t.Fatal("invalid pack timezone accepted")
+	}
+	if got := nextLevelIndex([]approval.Level{{Role: "checker", Minimum: 1}},
+		[]storedVote{{level: 1, decision: RequestDecisionApprove}}); got != 0 {
+		t.Fatalf("complete level index = %d, want 0", got)
+	}
 }
 
 func TestF2gExtensionDecisionPayloadSchemaID(t *testing.T) {

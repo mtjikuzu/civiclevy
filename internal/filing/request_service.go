@@ -369,10 +369,6 @@ func loadObligationForRequest(ctx context.Context, tx pgx.Tx,
 }
 
 func insertRequest(ctx context.Context, tx pgx.Tx, req Request) error {
-	schedule := req.Schedule
-	if len(schedule) == 0 {
-		schedule = []byte("{}")
-	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO request
 		 (reference, kind, subject_kind, subject_reference, subject_revision, state,
@@ -380,7 +376,7 @@ func insertRequest(ctx context.Context, tx pgx.Tx, req Request) error {
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		req.Reference, req.Kind, req.SubjectKind, req.SubjectReference,
 		req.SubjectRevision, req.State, req.ProposedBy, req.Office,
-		req.Payload, schedule, req.Reason, req.Revision)
+		req.Payload, req.Schedule, req.Reason, req.Revision)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
