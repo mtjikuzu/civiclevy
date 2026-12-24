@@ -1,10 +1,12 @@
 package e2e
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 )
 
@@ -150,4 +152,115 @@ func obligationDaysBetween(t *testing.T, from, to string) int {
 		t.Fatalf("parse day %q: %v", to, err)
 	}
 	return int(end.Sub(start) / (24 * time.Hour))
+}
+
+// TestFilingJ22HolidayCalendarChangeThroughHTTP proves JR6 on the production
+// build: after a restart with a pack that adds holidays, January's future
+// effective due date moves to the next business day with one due-date-changed
+// event, December's past due date does not move, and repeating the daily work
+// changes nothing.
+func TestFilingJ22HolidayCalendarChangeThroughHTTP(t *testing.T) {
+	t.Parallel()
+	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj22").url)
+	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
+	vat := activateVAT(t, a, fx, "", "")
+	a.dispatchPass(t)
+
+	clockAt := time.Date(2027, time.January, 21, 2, 0, 0, 0, time.UTC)
+	a.clock.Set(clockAt)
+	path := "/api/v1/registrations/" + vat.Reference + "/obligations"
+	before := readJ22Obligation(t, a, path, "2027-01-01")
+	if before.EffectiveDueDate != "2027-02-22" || before.StatutoryDueDate != "2027-02-20" {
+		t.Fatalf("January obligation before restart = %+v, want effective 2027-02-22", before)
+	}
+	decemberBefore := readJ22Obligation(t, a, path, "2026-12-15")
+	if decemberBefore.EffectiveDueDate != "2027-01-20" {
+		t.Fatalf("December obligation before restart = %+v, want effective 2027-01-20", decemberBefore)
+	}
+
+	restarted := restartApp(t, a, withRestartPack(func(pack *countrypack.Pack) {
+		pack.Calendar.Holidays = append(pack.Calendar.Holidays, "2027-01-20", "2027-02-22")
+	}))
+	if restarted.pack.Checksum() == a.pack.Checksum() {
+		t.Fatal("restarted pack checksum did not change")
+	}
+	restartedPath := "/api/v1/registrations/" + vat.Reference + "/obligations"
+	c := newFilingClock(t, restarted)
+	if result := c.runDailyWork(); result.Date != "2027-01-21" {
+		t.Fatalf("daily work date = %q, want 2027-01-21", result.Date)
+	}
+	january := readJ22Obligation(t, restarted, restartedPath, "2027-01-01")
+	if january.EffectiveDueDate != "2027-02-23" || january.StatutoryDueDate != "2027-02-20" ||
+		january.State != "scheduled" {
+		t.Fatalf("January obligation after holiday edition = %+v, want effective 2027-02-23", january)
+	}
+	december := readJ22Obligation(t, restarted, restartedPath, "2026-12-15")
+	if december.EffectiveDueDate != decemberBefore.EffectiveDueDate ||
+		december.StatutoryDueDate != decemberBefore.StatutoryDueDate {
+		t.Fatalf("December past due obligation moved: before=%+v after=%+v", decemberBefore, december)
+	}
+	assertJ22DueDateChangedEvents(t, restarted, vat.Reference, january.Reference)
+
+	snapshot := filingSnapshot(t, restarted)
+	c.assertRunIsQuiet()
+	if after := filingSnapshot(t, restarted); after != snapshot {
+		t.Fatalf("repeat daily work changed snapshot: before=%+v after=%+v", snapshot, after)
+	}
+	assertJ22DueDateChangedEvents(t, restarted, vat.Reference, january.Reference)
+}
+
+func readJ22Obligation(t *testing.T, a *app, path, periodStart string) filing.ObligationView {
+	t.Helper()
+	resp := journeyCall(t, a, "read obligations for "+periodStart, http.MethodGet,
+		path, testTokenApplicant1, "")
+	journeyStatus(t, "read obligations for "+periodStart, resp, http.StatusOK)
+	var page filing.ObligationPage
+	journeyDecode(t, "read obligations for "+periodStart, resp, &page)
+	for _, item := range page.Obligations {
+		if item.PeriodStart == periodStart {
+			return item
+		}
+	}
+	t.Fatalf("obligations page has no period starting %s", periodStart)
+	return filing.ObligationView{}
+}
+
+func assertJ22DueDateChangedEvents(t *testing.T, a *app, registration, obligation string) {
+	t.Helper()
+	rows, err := a.filingStore.Query(t.Context(),
+		`SELECT subject, data FROM outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionObligationDueDateChanged))
+	if err != nil {
+		t.Fatalf("query due date changed events: %v", err)
+	}
+	defer rows.Close()
+	var events int
+	for rows.Next() {
+		var subject string
+		var raw []byte
+		if err := rows.Scan(&subject, &raw); err != nil {
+			t.Fatalf("scan due date changed event: %v", err)
+		}
+		events++
+		var payload struct {
+			filing.ObligationDueDateChangedPayload
+			SchemaID      string `json:"schema_id"`
+			SchemaVersion int    `json:"schema_version"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("decode due date changed payload: %v", err)
+		}
+		if subject != registration || payload.SchemaID != "ObligationDueDateChanged" ||
+			payload.SchemaVersion != 1 || payload.Obligation != obligation ||
+			payload.PreviousDueDate != "2027-02-22" || payload.NewDueDate != "2027-02-23" ||
+			payload.Cause != filing.ObligationDueDateCauseCalendar {
+			t.Fatalf("due date changed event = subject %s payload %+v", subject, payload)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate due date changed events: %v", err)
+	}
+	if events != 1 {
+		t.Fatalf("due date changed events = %d, want one", events)
+	}
 }
