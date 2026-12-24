@@ -198,6 +198,10 @@ info:
     - `registration_not_eligible`
     - `registration_view_not_ready`
     - `rule_missing`
+    - `extension_limit_reached`
+    - `extension_already_pending`
+    - `obligation_already_filed`
+    - `request_already_open`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -902,6 +906,247 @@ paths:
                 example: { $ref: '#/components/examples/ReturnDefinitionExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    get:
+      operationId: get_api_v1_obligations_obligation
+      tags: [Filing]
+      summary: Read one obligation
+      description: Returns one obligation with its clock state, statutory and effective due dates, extension, days remaining or overdue, the return reference when filed, state history and whether the registration view is stale. The owner sees their own taxpayer; staff see registrations in their office and segment; others receive 404. A caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Obligation with history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Obligation' }
+              examples:
+                example: { $ref: '#/components/examples/ObligationExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/extension-requests:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_extension_requests
+      tags: [Filing]
+      summary: Request a filing extension
+      description: The obligation owner proposes an extension for an obligation that is not filed. Pack rules set the number of extensions, the length and how late a request may arrive. The request never moves the obligation or pauses the clock; it can be read and withdrawn through the shared filing-request paths.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExtensionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ExtensionRequestExample' }
+      responses:
+        '201':
+          description: Proposed extension request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-requests/{request}:
+    parameters:
+      - name: request
+        in: path
+        required: true
+        description: Filing request reference.
+        schema: { type: string }
+        example: request-example-1
+    get:
+      operationId: get_api_v1_filing_requests_request
+      tags: [Filing]
+      summary: Read a filing request
+      description: Returns one filing request of any kind with its state, reason, extension due dates when applicable, revision and state history. The owner who proposed it reads it; another applicant receives 404 and a caller without the applicant role receives 403 role_missing.
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+      responses:
+        '200':
+          description: Filing request with history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-requests/{request}/withdrawal:
+    parameters:
+      - name: request
+        in: path
+        required: true
+        description: Filing request reference.
+        schema: { type: string }
+        example: request-example-1
+    post:
+      operationId: post_api_v1_filing_requests_request_withdrawal
+      tags: [Filing]
+      summary: Withdraw a filing request
+      description: The owner withdraws a proposed filing request of any kind. The request moves to withdrawn and its history records the move; another state answers 409 invalid_state.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FilingRequestWithdrawal' }
+            examples:
+              example: { $ref: '#/components/examples/FilingRequestWithdrawalExample' }
+      responses:
+        '200':
+          description: Withdrawn filing request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/FilingRequestWithdrawnExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/registrations/{registration_reference}/obligations:
+    parameters:
+      - name: registration_reference
+        in: path
+        required: true
+        description: Registration reference.
+        schema: { type: string }
+        example: typereg-example
+    get:
+      operationId: get_api_v1_registrations_registration_reference_obligations
+      tags: [Filing]
+      summary: List a registration's obligations
+      description: Returns the registration's obligations sorted by effective due date with keyset paging, live clock state, due dates, extension, day counts and view staleness. A missing or bootstrapping registration view answers 409 registration_view_not_ready; a stale view still reads with view_stale true. Filters are state, tax_type, due_before and due_after; due bounds are exclusive against the effective due date.
+      parameters:
+        - $ref: '#/components/parameters/ObligationStateQuery'
+        - $ref: '#/components/parameters/ObligationTaxTypeQuery'
+        - $ref: '#/components/parameters/ObligationDueBeforeQuery'
+        - $ref: '#/components/parameters/ObligationDueAfterQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Obligation page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObligationPage' }
+              examples:
+                example: { $ref: '#/components/examples/ObligationPageExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{tin}/obligations:
+    parameters:
+      - name: tin
+        in: path
+        required: true
+        description: Taxpayer TIN.
+        schema: { type: string }
+        example: '000000001'
+    get:
+      operationId: get_api_v1_taxpayers_tin_obligations
+      tags: [Filing]
+      summary: List a taxpayer's obligations across registrations
+      description: Returns the taxpayer's obligations across active tax types and branches sorted by effective due date with keyset paging, live clock state, due dates, extension, day counts and view staleness. The owner sees all of their registrations; staff see only registrations in their office and segment; others receive 404. Filters are state, tax_type, due_before and due_after; due bounds are exclusive against the effective due date.
+      parameters:
+        - $ref: '#/components/parameters/ObligationStateQuery'
+        - $ref: '#/components/parameters/ObligationTaxTypeQuery'
+        - $ref: '#/components/parameters/ObligationDueBeforeQuery'
+        - $ref: '#/components/parameters/ObligationDueAfterQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/CursorQuery'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Obligation page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObligationPage' }
+              examples:
+                example: { $ref: '#/components/examples/ObligationPageExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/account-binding:
@@ -9286,6 +9531,34 @@ components:
       description: Opaque keyset cursor from next_cursor of the previous page.
       schema: { type: string }
       example: example-cursor
+    ObligationDueAfterQuery:
+      name: due_after
+      in: query
+      required: false
+      description: Keep obligations whose effective due date is strictly after this day.
+      schema: { type: string, format: date }
+      example: '2027-01-01'
+    ObligationDueBeforeQuery:
+      name: due_before
+      in: query
+      required: false
+      description: Keep obligations whose effective due date is strictly before this day.
+      schema: { type: string, format: date }
+      example: '2027-02-01'
+    ObligationStateQuery:
+      name: state
+      in: query
+      required: false
+      description: Keep obligations whose live clock state is this value.
+      schema: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
+      example: open
+    ObligationTaxTypeQuery:
+      name: tax_type
+      in: query
+      required: false
+      description: Keep obligations for registrations of this configured pack tax type.
+      schema: { type: string }
+      example: vat
   responses:
     BadRequest:
       description: Malformed JSON, unknown field or multiple JSON values (application/problem+json)
@@ -9855,7 +10128,17 @@ components:
         - registration_not_eligible
         - registration_view_not_ready
         - rule_missing
+        - extension_limit_reached
+        - extension_already_pending
+        - obligation_already_filed
+        - request_already_open
 
+    ForbiddenReason:
+      type: string
+      description: Stable machine reason for a 403 Forbidden problem issue.
+      enum:
+        - office_scope
+        - role_missing
     Choice:
       type: object
       required: [code, label]
@@ -12900,6 +13183,94 @@ components:
         start: { type: string, format: date }
         end: { type: string, format: date, description: Exclusive end day. }
         due_date: { type: string, format: date, description: Due date stated by an instruction when present. }
+    Obligation:
+      type: object
+      required: [reference, registration_reference, return_type, tax_type, period_start, period_end, opens_on, statutory_due_date, effective_due_date, extended, state, revision, view_stale]
+      properties:
+        reference: { type: string }
+        registration_reference: { type: string }
+        return_type: { type: string }
+        tax_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date, description: Exclusive end day. }
+        opens_on: { type: string, format: date }
+        statutory_due_date: { type: string, format: date }
+        effective_due_date: { type: string, format: date }
+        extended: { type: boolean }
+        extended_due_date: { type: string, format: date }
+        state: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
+        days_remaining: { type: integer, minimum: 0 }
+        days_overdue: { type: integer, minimum: 1 }
+        filed_return: { type: string }
+        revision: { type: integer, minimum: 1 }
+        view_stale: { type: boolean }
+        history:
+          type: array
+          items: { $ref: '#/components/schemas/ObligationHistoryEntry' }
+    ObligationHistoryEntry:
+      type: object
+      required: [sequence, from_state, to_state, cause, source_event, actor, recorded_at]
+      properties:
+        sequence: { type: integer, minimum: 1 }
+        from_state: { type: string }
+        to_state: { type: string, enum: [scheduled, open, overdue, escalated, filed, cancelled, waived] }
+        cause: { type: string }
+        source_event: { type: string }
+        actor: { type: string }
+        recorded_at: { type: string, format: date-time }
+    ObligationPage:
+      type: object
+      required: [obligations, has_more, view_stale]
+      properties:
+        obligations:
+          type: array
+          items: { $ref: '#/components/schemas/Obligation' }
+        next_cursor: { type: string }
+        has_more: { type: boolean }
+        view_stale: { type: boolean }
+    ExtensionRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why more time is needed. }
+        requested_days: { type: integer, minimum: 1, description: Requested extension length; omitted uses the pack length. }
+    FilingRequestWithdrawal:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Optional expected revision for optimistic concurrency. }
+        reason: { type: string, maxLength: 500, description: Optional note recorded with the withdrawal. }
+    FilingRequest:
+      type: object
+      required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
+      properties:
+        reference: { type: string }
+        kind: { type: string, enum: [extension] }
+        subject_kind: { type: string, enum: [obligation] }
+        subject_reference: { type: string }
+        subject_revision: { type: integer, minimum: 1 }
+        state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
+        proposed_by: { type: string }
+        office: { type: string }
+        reason: { type: string }
+        requested_days: { type: integer, minimum: 1 }
+        current_due_date: { type: string, format: date }
+        proposed_due_date: { type: string, format: date }
+        revision: { type: integer, minimum: 1 }
+        history:
+          type: array
+          items: { $ref: '#/components/schemas/FilingRequestHistoryEntry' }
+    FilingRequestHistoryEntry:
+      type: object
+      required: [sequence, from_state, to_state, cause, actor, recorded_at]
+      properties:
+        sequence: { type: integer, minimum: 1 }
+        from_state: { type: string }
+        to_state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
+        cause: { type: string }
+        actor: { type: string }
+        recorded_at: { type: string, format: date-time }
     ReturnDefinition:
       type: object
       required: [return_type, version, edition, effective_from, fields, tax_due_field, nil_template, channels]
@@ -14728,6 +15099,87 @@ components:
             standard:
               rows:
                 - { from: '2026-01-01', rate: '10' }
+    ObligationExample:
+      value:
+        reference: obligation-example-1
+        registration_reference: typereg-example
+        return_type: vat_monthly
+        tax_type: vat
+        period_start: '2026-12-15'
+        period_end: '2027-01-01'
+        opens_on: '2027-01-01'
+        statutory_due_date: '2027-01-20'
+        effective_due_date: '2027-01-20'
+        extended: false
+        state: open
+        days_remaining: 19
+        revision: 1
+        view_stale: false
+        history:
+          - { sequence: 1, from_state: '', to_state: scheduled, cause: derived, source_event: evt-start-1, actor: registry, recorded_at: '2026-12-15T12:00:00Z' }
+          - { sequence: 2, from_state: scheduled, to_state: open, cause: opened, source_event: '', actor: filing_scheduler, recorded_at: '2027-01-01T00:00:00Z' }
+    ObligationPageExample:
+      value:
+        obligations:
+          - reference: obligation-example-1
+            registration_reference: typereg-example
+            return_type: vat_monthly
+            tax_type: vat
+            period_start: '2026-12-15'
+            period_end: '2027-01-01'
+            opens_on: '2027-01-01'
+            statutory_due_date: '2027-01-20'
+            effective_due_date: '2027-01-20'
+            extended: false
+            state: open
+            days_remaining: 19
+            revision: 1
+            view_stale: false
+        has_more: false
+        view_stale: false
+    ExtensionRequestExample:
+      value:
+        reason: Additional time to gather invoices
+        requested_days: 30
+    FilingRequestWithdrawalExample:
+      value:
+        revision: 1
+        reason: No longer needed
+    FilingRequestExample:
+      value:
+        reference: request-example-1
+        kind: extension
+        subject_kind: obligation
+        subject_reference: obligation-example-1
+        subject_revision: 1
+        state: proposed
+        proposed_by: principal-applicant-1
+        office: A
+        reason: Additional time to gather invoices
+        requested_days: 30
+        current_due_date: '2027-01-20'
+        proposed_due_date: '2027-02-19'
+        revision: 1
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-applicant-1, recorded_at: '2027-01-05T09:00:00Z' }
+    FilingRequestWithdrawnExample:
+      value:
+        reference: request-example-1
+        kind: extension
+        subject_kind: obligation
+        subject_reference: obligation-example-1
+        subject_revision: 1
+        state: withdrawn
+        proposed_by: principal-applicant-1
+        office: A
+        reason: Additional time to gather invoices
+        requested_days: 30
+        current_due_date: '2027-01-20'
+        proposed_due_date: '2027-02-19'
+        revision: 2
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-applicant-1, recorded_at: '2027-01-05T09:00:00Z' }
+          - { sequence: 2, from_state: proposed, to_state: withdrawn, cause: withdrawn, actor: principal-applicant-1, recorded_at: '2027-01-05T09:00:00Z' }
     ProblemExample:
       value:
         type: about:blank

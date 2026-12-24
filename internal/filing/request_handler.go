@@ -1,0 +1,170 @@
+package filing
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+// Shared Filing request paths served by filing.NewRequestHandler.
+const (
+	ExtensionRequestsPath        = "/api/v1/obligations/{obligation}/extension-requests"
+	FilingRequestsPath           = "/api/v1/filing-requests/{request}"
+	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
+	filingRequestAccessOwnerMode = "owner"
+)
+
+var requestAccess = httproute.Access{
+	Roles:             []string{string(auth.RoleApplicant)},
+	Ownership:         filingRequestAccessOwnerMode,
+	Office:            accessNoneValue,
+	RequiresPrincipal: true,
+	Description:       "The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.",
+}
+
+type requestHandler struct {
+	svc *RequestService
+}
+
+// NewRequestHandler serves extension requests and the shared filing-request
+// read and withdrawal paths over the Filing schema store.
+func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
+	h := requestHandler{svc: NewRequestService(st, pack, c)}
+	mux := httproute.NewMux()
+	mux.Handle(ExtensionRequestsPath, h.handleCreateExtension, httproute.POST(requestAccess))
+	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestAccess))
+	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
+	mux.HandleUnattended("/", h.handleNotFound)
+	return mux
+}
+
+func (h requestHandler) handleCreateExtension(w http.ResponseWriter, r *http.Request) {
+	if !requireRequestMethod(w, r, http.MethodPost) {
+		return
+	}
+	actor, ok := requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var in ExtensionRequestInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.svc.CreateExtensionRequest(r.Context(), actor,
+		r.PathValue("obligation"), in)
+	if err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", "/api/v1/filing-requests/"+view.Reference)
+	writeJSON(w, http.StatusCreated, view)
+}
+
+func (h requestHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+	if !requireRequestMethod(w, r, http.MethodGet) {
+		return
+	}
+	actor, ok := requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.GetRequest(r.Context(), actor, r.PathValue("request"))
+	if err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (h requestHandler) handleWithdrawal(w http.ResponseWriter, r *http.Request) {
+	if !requireRequestMethod(w, r, http.MethodPost) {
+		return
+	}
+	actor, ok := requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var in RequestWithdrawalInput
+	if r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 {
+		if err := api.DecodeJSON(r, &in); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+	}
+	view, err := h.svc.WithdrawRequest(r.Context(), actor,
+		r.PathValue("request"), in)
+	if err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view)
+}
+
+func requestPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnauthorized),
+			Status:   http.StatusUnauthorized,
+			Detail:   api.SafeDetail(http.StatusUnauthorized),
+			Instance: api.RequestID(r.Context()),
+		})
+		return auth.Principal{}, false
+	}
+	return actor, true
+}
+
+func requireRequestMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	w.Header().Set("Allow", method)
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusMethodNotAllowed),
+		Status:   http.StatusMethodNotAllowed,
+		Detail:   api.SafeDetail(http.StatusMethodNotAllowed),
+		Instance: api.RequestID(r.Context()),
+	})
+	return false
+}
+
+func writeRequestError(w http.ResponseWriter, r *http.Request, err error) {
+	var validation *RequestValidationError
+	if errors.As(err, &validation) {
+		issues := make([]api.FieldError, 0, len(validation.Issues))
+		for _, issue := range validation.Issues {
+			issues = append(issues, api.FieldError{
+				Pointer: issue.Pointer, Reason: issue.Reason, Detail: issue.Detail,
+			})
+		}
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnprocessableEntity),
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   validationFailedDetail,
+			Instance: api.RequestID(r.Context()),
+			Errors:   issues,
+		})
+		return
+	}
+	api.WriteErrorProblem(w, r, err)
+}
+
+func (h requestHandler) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusNotFound),
+		Status:   http.StatusNotFound,
+		Detail:   api.SafeDetail(http.StatusNotFound),
+		Instance: api.RequestID(r.Context()),
+	})
+}

@@ -148,6 +148,14 @@ const (
 	ReasonRegistrationNotEligible  Code = "registration_not_eligible"
 	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
 	ReasonRuleMissing              Code = "rule_missing"
+	ReasonExtensionLimitReached    Code = "extension_limit_reached"
+	ReasonExtensionAlreadyPending  Code = "extension_already_pending"
+	ReasonObligationAlreadyFiled   Code = "obligation_already_filed"
+	ReasonRequestAlreadyOpen       Code = "request_already_open"
+
+	// Forbidden reasons carried by 403 problem issues.
+	ReasonOfficeScope Code = "office_scope"
+	ReasonRoleMissing Code = "role_missing"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -201,5 +209,13 @@ func AllConflictReasons() []Code {
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
+		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
+		ReasonRequestAlreadyOpen,
 	}
+}
+
+// AllForbiddenReasons lists every stable forbidden reason code documented in
+// the OpenAPI contract.
+func AllForbiddenReasons() []Code {
+	return []Code{ReasonRoleMissing, ReasonOfficeScope}
 }
