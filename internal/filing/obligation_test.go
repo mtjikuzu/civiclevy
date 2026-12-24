@@ -144,7 +144,7 @@ func TestF1dDeriveRefusesInvalidInputsAndSkipsIneligibleKinds(t *testing.T) {
 			v.TaxType = "customs_excise"
 		}},
 		{name: "no return type for cadence", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
-			v.Frequency = "quarterly"
+			v.Frequency = "semi_annual"
 		}},
 		{name: "invalid horizon", mutate: func(_ *filing.RegistrationView, p *countrypack.Pack) {
 			p.Filing.ObligationHorizonMonths = 0

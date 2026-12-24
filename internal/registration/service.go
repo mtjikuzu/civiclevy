@@ -626,6 +626,7 @@ type historyInput struct {
 	registrationReference string
 	taxpayerReference     string
 	effectiveDate         string
+	filingCadence         string
 	segment               string
 	previousSegment       string
 }
@@ -669,6 +670,7 @@ func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in histor
 		RegistrationReference: in.registrationReference,
 		TaxpayerReference:     in.taxpayerReference,
 		EffectiveDate:         in.effectiveDate,
+		FilingCadence:         in.filingCadence,
 		Segment:               in.segment,
 		PreviousSegment:       in.previousSegment,
 	})

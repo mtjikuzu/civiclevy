@@ -30,6 +30,9 @@ func LoadRegistrationView(ctx context.Context, q ViewQueryer, ref string) (Regis
 	if err != nil {
 		return RegistrationView{}, false, fmt.Errorf("load registration view %s: %w", ref, err)
 	}
+	if err := populateFrequencyStart(ctx, q, &view); err != nil {
+		return RegistrationView{}, false, err
+	}
 	return view, true, nil
 }
 

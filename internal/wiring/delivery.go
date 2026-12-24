@@ -236,7 +236,8 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 		filing.EventTypeTaxpayerReactivated, filing.EventTypeAccountBound,
 		filing.EventTypeDetailsApproved, filing.EventTypeOfficeAssigned,
 		filing.EventTypeTransferAccepted, filing.EventTypeSegmentationRecorded,
-		filing.EventTypeAnnualSegmentation, filing.EventTypeTransferSegmentChanged:
+		filing.EventTypeAnnualSegmentation, filing.EventTypeTransferSegmentChanged,
+		filing.EventTypeFrequencyApprove:
 		if s.inbox == nil {
 			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
 		}
