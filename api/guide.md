@@ -585,6 +585,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `obligation_already_filed`
 - `request_already_open`
 - `request_changed`
+- `draft_missing`
+- `draft_not_valid`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -626,7 +628,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
+| POST | `/api/v1/returns/{return}/submission` | `post_api_v1_returns_return_submission` |
 | POST | `/api/v1/returns/{return}/validation` | `post_api_v1_returns_return_validation` |
+| GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
+| GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1530,6 +1535,26 @@ money precision beyond the pack scale are refused field by field with `422`
 and nothing is written; a stale revision answers `409` `stale_revision`.
 `DELETE /api/v1/returns/{return}/draft` discards the draft and removes a return
 that has no versions.
+
+`POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
+version 1. The `Idempotency-Key` header is required; a missing key answers `400`
+`idempotency_key_required`, and repeating the same key with the same body
+returns the stored reply. Validation runs the same rules as the check route and
+blocking issues answer `422`; every warning whose code is sent back in
+`acknowledged_warnings` is recorded, an unacknowledged warning answers `422`
+`warning_not_acknowledged` at `/acknowledged_warnings` naming the code, and an
+unknown code answers `422` `unknown_code` at `/acknowledged_warnings/{index}`.
+Acceptance stores the canonical content and digest, the channel `api`, the
+submitter, the UTC filing instant and statutory local day, moves the obligation
+to `filed`, removes the draft and publishes `return_submitted` in one
+transaction. A missing draft answers `409` `draft_missing`, an unusable draft
+`409` `draft_not_valid` and a missing or stale registration view `409`
+`registration_view_not_ready`.
+
+`GET /api/v1/returns/{return}/versions` lists the immutable versions in order
+and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
+content, digest and state history. The owner and in-scope staff may read them;
+another principal receives `404`.
 
 ## Register data quality
 
