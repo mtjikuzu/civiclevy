@@ -39,46 +39,58 @@ func readFilingCatalogue(t *testing.T, spec map[string]any) filingCatalogue {
 	c := filingCatalogue{
 		actions: map[string]bool{}, consumed: map[string]bool{}, entries: map[string]bool{},
 	}
-	channels := asMap(t, spec["channels"])
-	for channel, raw := range channels {
-		ch := asMap(t, raw)
-		if asString(t, ch["address"]) == "" {
-			t.Errorf("channel %s has no address", channel)
-		}
-		consumed := false
-		if rawSource, present := ch["x-source"]; present {
-			source := asString(t, rawSource)
-			consumed = source != filing.Source
-		}
-		rawMessages, exists := ch["messages"]
-		if !exists {
-			continue
-		}
-		for name, rawMessage := range asMap(t, rawMessages) {
-			message := asMap(t, rawMessage)
-			payload := asMap(t, message["payload"])
-			ref := asString(t, payload["$ref"])
-			if _, err := resolveLocalRefErr(spec, ref); err != nil {
-				t.Errorf("%s.%s payload: %v", channel, name, err)
-			}
-			rawActions, exists := message["x-actions"]
-			if !exists {
-				continue
-			}
-			for _, value := range asSlice(t, rawActions) {
-				action := asString(t, value)
-				if consumed {
-					c.consumed[action] = true
-				} else {
-					c.actions[action] = true
-				}
-			}
-		}
+	for channel, raw := range asMap(t, spec["channels"]) {
+		readFilingChannel(t, spec, channel, asMap(t, raw), &c)
 	}
 	for action := range asMap(t, spec["x-catalogue"]) {
 		c.entries[action] = true
 	}
 	return c
+}
+
+func readFilingChannel(t *testing.T, spec map[string]any, channel string, ch map[string]any, c *filingCatalogue) {
+	t.Helper()
+	if asString(t, ch["address"]) == "" {
+		t.Errorf("channel %s has no address", channel)
+	}
+	consumed := filingChannelConsumed(t, ch)
+	rawMessages, exists := ch["messages"]
+	if !exists {
+		return
+	}
+	for name, rawMessage := range asMap(t, rawMessages) {
+		readFilingMessage(t, spec, channel, name, asMap(t, rawMessage), consumed, c)
+	}
+}
+
+func filingChannelConsumed(t *testing.T, ch map[string]any) bool {
+	t.Helper()
+	rawSource, present := ch["x-source"]
+	if !present {
+		return false
+	}
+	return asString(t, rawSource) != filing.Source
+}
+
+func readFilingMessage(t *testing.T, spec map[string]any, channel, name string, message map[string]any, consumed bool, c *filingCatalogue) {
+	t.Helper()
+	payload := asMap(t, message["payload"])
+	ref := asString(t, payload["$ref"])
+	if _, err := resolveLocalRefErr(spec, ref); err != nil {
+		t.Errorf("%s.%s payload: %v", channel, name, err)
+	}
+	rawActions, exists := message["x-actions"]
+	if !exists {
+		return
+	}
+	for _, value := range asSlice(t, rawActions) {
+		action := asString(t, value)
+		if consumed {
+			c.consumed[action] = true
+			continue
+		}
+		c.actions[action] = true
+	}
 }
 
 func (c filingCatalogue) gaps(actions []string) []string {
