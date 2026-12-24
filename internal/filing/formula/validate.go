@@ -17,6 +17,18 @@ const guardCostLimit uint64 = 10000
 // belong to the draft shape layer. Schedules holds row content keyed by
 // schedule code. It never modifies its inputs.
 func Validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
+	return validate(def, inputs, computed, schedules, policy, false)
+}
+
+// ValidateAvailable evaluates every declared validation rule like Validate,
+// but skips equals_computed rules whose computed value is unavailable because
+// an input of the draft is missing. It never reports a false failure for an
+// incomplete draft.
+func ValidateAvailable(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
+	return validate(def, inputs, computed, schedules, policy, true)
+}
+
+func validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy, allowMissingComputed bool) ([]Issue, error) {
 	_, fields, err := prepare(def, policy)
 	if err != nil {
 		return nil, err
@@ -34,7 +46,7 @@ func Validate(def Definition, inputs, computed map[string]any, schedules map[str
 	}
 	issues := make([]Issue, 0)
 	for _, rule := range def.Validations {
-		found, err := evaluateRule(rule, fields, inputs, computed, schedules, vars, policy)
+		found, err := evaluateRule(rule, fields, inputs, computed, schedules, vars, policy, allowMissingComputed)
 		if err != nil {
 			return nil, err
 		}
@@ -165,10 +177,10 @@ func checkGuardKind(rule ValidationRule) error {
 	return nil
 }
 
-func evaluateRule(rule ValidationRule, fields map[string]Field, inputs, computed map[string]any, schedules map[string][]map[string]any, vars map[string]any, policy Policy) ([]Issue, error) {
+func evaluateRule(rule ValidationRule, fields map[string]Field, inputs, computed map[string]any, schedules map[string][]map[string]any, vars map[string]any, policy Policy, allowMissingComputed bool) ([]Issue, error) {
 	switch rule.Kind {
 	case ValidationEqualsComputed:
-		return evaluateEqualsComputed(rule, inputs, computed)
+		return evaluateEqualsComputed(rule, inputs, computed, allowMissingComputed)
 	case ValidationCompare:
 		return evaluateCompare(rule, fields, inputs, computed, policy)
 	case ValidationScheduleSumEqual:
@@ -182,13 +194,16 @@ func evaluateRule(rule ValidationRule, fields map[string]Field, inputs, computed
 	}
 }
 
-func evaluateEqualsComputed(rule ValidationRule, inputs, computed map[string]any) ([]Issue, error) {
+func evaluateEqualsComputed(rule ValidationRule, inputs, computed map[string]any, allowMissingComputed bool) ([]Issue, error) {
 	declaredRaw, ok := inputs[rule.Target]
 	if !ok {
 		return nil, nil
 	}
 	computedRaw, ok := computed[rule.Target]
 	if !ok {
+		if allowMissingComputed {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("%w: missing computed value for %s", ErrInvalidValue, rule.Target)
 	}
 	declared, ok := declaredRaw.(domain.Money)

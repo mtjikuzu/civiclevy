@@ -46,6 +46,25 @@ func ParseMoneyInput(input string, scale int) (Decimal, int64, error) {
 // MinorUnits returns the signed integer at the money's scale.
 func (m Money) MinorUnits() int64 { return m.minor }
 
+// String renders the amount as a plain decimal string at its scale.
+func (m Money) String() string {
+	value := new(big.Int).SetInt64(m.minor)
+	sign := ""
+	if value.Sign() < 0 {
+		sign = "-"
+		value.Neg(value)
+	}
+	digits := value.String()
+	if m.scale == 0 {
+		return sign + digits
+	}
+	for len(digits) <= m.scale {
+		digits = "0" + digits
+	}
+	cut := len(digits) - m.scale
+	return sign + digits[:cut] + "." + digits[cut:]
+}
+
 func (m Money) checkUnit(other Money) error {
 	if m.currency == "" || m.currency != other.currency || m.scale != other.scale {
 		return errors.New("incompatible money units")

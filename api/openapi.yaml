@@ -1294,6 +1294,41 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/validation:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_validation
+      tags: [Filing]
+      summary: Check a return draft without filing
+      description: Runs the full validation shared with submission on the saved draft and returns every blocking issue, every warning and the computed values as decimal strings at the pack scale, without changing the draft or its revision. Missing required boxes and failed form rules are reported together with their pointers and reasons; warnings carry the code the client acknowledges on submission. A bootstrapping registration view answers 409 registration_view_not_ready and a missing dated rule answers 409 rule_missing.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Validation result for the saved draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnValidation' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnValidationExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/account-binding:
     post:
       operationId: post_api_v1_parties_account_binding
@@ -13509,6 +13544,27 @@ components:
           type: object
           description: Validated return content keyed by field id.
           additionalProperties: true
+    ReturnValidationWarning:
+      type: object
+      required: [code, pointer]
+      properties:
+        code: { type: string, description: Stable warning code the client sends back in acknowledged_warnings. }
+        pointer: { type: string, description: JSON Pointer to the field the warning concerns. }
+    ReturnValidation:
+      type: object
+      required: [issues, warnings, computed]
+      properties:
+        issues:
+          type: array
+          description: Every blocking issue, in field then rule order.
+          items: { $ref: '#/components/schemas/FieldError' }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnValidationWarning' }
+        computed:
+          type: object
+          description: Computed values keyed by field id; money values are decimal strings at the pack scale.
+          additionalProperties: true
     SaveReturnDraftRequest:
       type: object
       additionalProperties: false
@@ -15309,6 +15365,19 @@ components:
         fields:
           box_01_std_sales: '250000.00'
           box_02_output_vat: '25000.00'
+    ReturnValidationExample:
+      value:
+        issues:
+          - pointer: /fields/box_02_output_vat
+            reason: required
+            detail: required field is missing
+          - pointer: /fields/box_05_net_tax_due
+            reason: total_mismatch
+            detail: validation rule total_mismatch failed
+        warnings: []
+        computed:
+          box_02_output_vat: '25000.00'
+          box_05_net_tax_due: '15000.00'
     ObligationExample:
       value:
         reference: obligation-example-1
