@@ -183,5 +183,6 @@ func filingInboxSubscriptions() []delivery.Subscription {
 		{EventType: filing.EventTypeSegmentationRecorded},
 		{EventType: filing.EventTypeAnnualSegmentation},
 		{EventType: filing.EventTypeTransferSegmentChanged},
+		{EventType: filing.EventTypeFrequencyApprove},
 	}
 }

@@ -19,6 +19,7 @@ const (
 const (
 	obligationCauseSuspension = "suspension"
 	obligationCauseResumption = "resumption"
+	obligationCauseFrequency  = "frequency"
 	lifecycleActor            = "registry"
 )
 
@@ -155,6 +156,10 @@ func registrationViewsByTaxpayerForUpdate(ctx context.Context, tx pgx.Tx,
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate registration views for taxpayer %s: %w", taxpayerReference, err)
 	}
+	rows.Close()
+	if err := populateFrequencyStarts(ctx, tx, views); err != nil {
+		return nil, err
+	}
 	return views, nil
 }
 
@@ -281,10 +286,17 @@ func lockCancellableObligations(ctx context.Context, tx pgx.Tx,
 func cancelSuspendedObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	obligation cancellableObligation, sourceEvent, actor string, now time.Time,
 ) error {
+	return cancelObligation(ctx, tx, view, obligation, obligationCauseSuspension,
+		lifecycleAction{sourceEvent: sourceEvent, actor: actor, now: now})
+}
+
+func cancelObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
+	obligation cancellableObligation, cause string, action lifecycleAction,
+) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation SET state = $2, cancel_reason = $3, revision = revision + 1
 		 WHERE reference = $1 AND revision = $4 AND state = $5`,
-		obligation.reference, ObligationCancelled, obligationCauseSuspension,
+		obligation.reference, ObligationCancelled, cause,
 		obligation.revision, obligation.state)
 	if err != nil {
 		return fmt.Errorf("cancel obligation %s: %w", obligation.reference, err)
@@ -294,12 +306,13 @@ func cancelSuspendedObligation(ctx context.Context, tx pgx.Tx, view Registration
 	}
 	if err := appendMovedObligationHistory(ctx, tx, obligationHistoryMove{
 		reference: obligation.reference, fromState: obligation.state,
-		toState: ObligationCancelled, cause: obligationCauseSuspension,
-		sourceEvent: sourceEvent, actor: actor, now: now,
+		toState: ObligationCancelled, cause: cause,
+		sourceEvent: action.sourceEvent, actor: action.actor, now: action.now,
 	}); err != nil {
 		return err
 	}
-	return publishObligationCancelled(ctx, tx, view, obligation.reference, sourceEvent, now)
+	return publishObligationCancelledCause(ctx, tx, view, obligation.reference, cause,
+		action.sourceEvent, action.now)
 }
 
 func appendMovedObligationHistory(ctx context.Context, tx pgx.Tx, move obligationHistoryMove) error {
@@ -317,8 +330,15 @@ func appendMovedObligationHistory(ctx context.Context, tx pgx.Tx, move obligatio
 func publishObligationCancelled(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	reference, sourceEvent string, now time.Time,
 ) error {
+	return publishObligationCancelledCause(ctx, tx, view, reference,
+		obligationCauseSuspension, sourceEvent, now)
+}
+
+func publishObligationCancelledCause(ctx context.Context, tx pgx.Tx, view RegistrationView,
+	reference, cause, sourceEvent string, now time.Time,
+) error {
 	payload := ObligationCancelledPayload{
-		Obligation: reference, Cause: obligationCauseSuspension, SourceEvent: sourceEvent,
+		Obligation: reference, Cause: cause, SourceEvent: sourceEvent,
 	}
 	return publishObligationChange(ctx, tx, view, obligationEventChange{
 		eventID: "obligation-cancelled:" + reference + ":" + sourceEvent,
@@ -326,11 +346,11 @@ func publishObligationCancelled(ctx context.Context, tx pgx.Tx, view Registratio
 	})
 }
 
-func publishObligationRestored(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	reference, sourceEvent string, now time.Time,
+func publishObligationRestoredCause(ctx context.Context, tx pgx.Tx, view RegistrationView,
+	reference, cause, sourceEvent string, now time.Time,
 ) error {
 	payload := ObligationRestoredPayload{
-		Obligation: reference, Cause: obligationCauseResumption, SourceEvent: sourceEvent,
+		Obligation: reference, Cause: cause, SourceEvent: sourceEvent,
 	}
 	return publishObligationChange(ctx, tx, view, obligationEventChange{
 		eventID: "obligation-restored:" + reference + ":" + sourceEvent,
@@ -411,6 +431,12 @@ func lockRestorableObligations(ctx context.Context, tx pgx.Tx,
 func restoreSuspendedObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	obligation restorableObligation, action lifecycleAction,
 ) error {
+	return restoreObligationWithCause(ctx, tx, view, obligation, action, obligationCauseResumption)
+}
+
+func restoreObligationWithCause(ctx context.Context, tx pgx.Tx, view RegistrationView,
+	obligation restorableObligation, action lifecycleAction, cause string,
+) error {
 	state := ObligationClockState(Obligation{
 		OpensOn: obligation.opensOn, EffectiveDueDate: obligation.effectiveDue,
 		State: ObligationOpen,
@@ -427,10 +453,10 @@ func restoreSuspendedObligation(ctx context.Context, tx pgx.Tx, view Registratio
 	}
 	if err := appendMovedObligationHistory(ctx, tx, obligationHistoryMove{
 		reference: obligation.reference, fromState: ObligationCancelled,
-		toState: state, cause: obligationCauseResumption,
+		toState: state, cause: cause,
 		sourceEvent: action.sourceEvent, actor: action.actor, now: action.now,
 	}); err != nil {
 		return err
 	}
-	return publishObligationRestored(ctx, tx, view, obligation.reference, action.sourceEvent, action.now)
+	return publishObligationRestoredCause(ctx, tx, view, obligation.reference, cause, action.sourceEvent, action.now)
 }

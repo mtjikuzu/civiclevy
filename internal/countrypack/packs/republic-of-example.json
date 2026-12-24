@@ -53,7 +53,11 @@
       { "code": "vat_monthly", "taxType": "vat", "cadences": ["monthly"], "opens": "period_end",
         "dueRule": { "kind": "day_of_following_month", "day": 20 },
         "backPeriodGraceDays": 30,
-        "definitionFiles": ["republic-of-example/vat_monthly-v1.json"] }
+        "definitionFiles": ["republic-of-example/vat_monthly-v1.json"] },
+      { "code": "vat_quarterly", "taxType": "vat", "cadences": ["quarterly"], "opens": "period_end",
+        "dueRule": { "kind": "day_of_following_month", "day": 20 },
+        "backPeriodGraceDays": 30,
+        "definitionFiles": ["republic-of-example/vat_quarterly-v1.json"] }
     ]
   },
   "registryAccess": {

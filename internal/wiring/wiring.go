@@ -152,6 +152,8 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	if config.filingStore != nil {
 		filingDaily := filing.NewDaily(config.filingStore, pack, c)
 		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
+		regOpts = append(regOpts,
+			registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)))
 		comparison := filing.NewInstructionReceiver(config.filingStore, c, pack)
 		regOpts = append(regOpts,
 			registration.WithSuspensionFilingPort(newFilingInstructionBridge(suspensionFiling, comparison)))
