@@ -31,6 +31,34 @@ func (t *recordingTx) Exec(_ context.Context, _ string, args ...any) (pgconn.Com
 	return pgconn.CommandTag{}, nil
 }
 
+func requireNoError(t *testing.T, err error, label string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", label, err)
+	}
+}
+
+func requireErrorContains(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want containing %q", err, want)
+	}
+}
+
+func requireErrorIs(t *testing.T, err, want error) {
+	t.Helper()
+	if !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+}
+
+func requireThat(t *testing.T, ok bool, format string, args ...any) {
+	t.Helper()
+	if !ok {
+		t.Fatalf(format, args...)
+	}
+}
+
 func TestLocalSuspensionFilingUnpostedReturns(t *testing.T) {
 	t.Parallel()
 	adapter := NewLocalSuspensionFilingAdapter()
@@ -39,24 +67,22 @@ func TestLocalSuspensionFilingUnpostedReturns(t *testing.T) {
 	adapter.MarkPosted("tax", "vat", "o1")
 	adapter.MarkPosted("tax", "vat", "unknown")
 	got, err := adapter.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{Taxpayer: "tax", TaxType: "vat"})
-	if err != nil || len(got) != 1 || got[0].Obligation != "o2" || got[0].TaxType != "vat" || got[0].Processed {
-		t.Fatalf("unposted returns = %+v, %v", got, err)
-	}
-	if _, err := adapter.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{}); err == nil {
-		t.Fatal("empty tax type accepted")
-	}
-	if got, err := adapter.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{
+	requireNoError(t, err, "unposted returns")
+	requireThat(t, len(got) == 1 && got[0].Obligation == "o2" && got[0].TaxType == "vat" && !got[0].Processed,
+		"unposted returns = %+v", got)
+	_, err = adapter.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{})
+	requireErrorContains(t, err, "requires a tax type")
+	got, err = adapter.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{
 		Taxpayer: "other", TaxType: "vat",
-	}); err != nil || len(got) != 0 {
-		t.Fatalf("other taxpayer returns = %+v, %v", got, err)
-	}
+	})
+	requireNoError(t, err, "other taxpayer returns")
+	requireThat(t, len(got) == 0, "other taxpayer returns = %+v", got)
 
 	var zero LocalSuspensionFilingAdapter
 	zero.SeedUnpostedReturn("tax", "income_tax", registration.UnpostedReturn{Obligation: "i1"})
 	got, err = zero.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{Taxpayer: "tax", TaxType: "income_tax"})
-	if err != nil || len(got) != 1 || got[0].TaxType != "income_tax" {
-		t.Fatalf("zero-value adapter returns = %+v, %v", got, err)
-	}
+	requireNoError(t, err, "zero-value adapter returns")
+	requireThat(t, len(got) == 1 && got[0].TaxType == "income_tax", "zero-value adapter returns = %+v", got)
 }
 
 func TestLocalSuspensionFilingPauseInstructions(t *testing.T) {
@@ -69,53 +95,43 @@ func TestLocalSuspensionFilingPauseInstructions(t *testing.T) {
 		Reference: "ref-1", CaseReference: "case-1", Registration: "reg-1",
 		Taxpayer: "tax", TaxType: "vat", CreatedAt: created,
 	}
-	if err := adapter.PauseTaxType(t.Context(), tx, instruction); err != nil {
-		t.Fatalf("PauseTaxType: %v", err)
-	}
-	if tx.calls != 1 || len(tx.args) != 1 || len(tx.args[0]) != 7 {
-		t.Fatalf("pause exec = %d calls, args %+v", tx.calls, tx.args)
-	}
-	if got := tx.args[0][6].(time.Time); got.Location() != time.UTC || !got.Equal(created) {
-		t.Fatalf("stored created_at = %v, want UTC instant", got)
-	}
+	requireNoError(t, adapter.PauseTaxType(t.Context(), tx, instruction), "PauseTaxType")
+	requireThat(t, tx.calls == 1 && len(tx.args) == 1 && len(tx.args[0]) == 7,
+		"pause exec = %d calls, args %+v", tx.calls, tx.args)
+	storedAt, ok := tx.args[0][6].(time.Time)
+	requireThat(t, ok && storedAt.Location() == time.UTC && storedAt.Equal(created),
+		"stored created_at = %v, want UTC instant", tx.args[0][6])
 	got := adapter.PauseInstructions()
-	if len(got) != 1 || got[0].Instruction != "pause" || got[0].PayloadSchema != domain.VersionOne(pauseSchema) {
-		t.Fatalf("pause instructions = %+v", got)
-	}
-	if err := adapter.PauseTaxType(t.Context(), tx, instruction); err != nil {
-		t.Fatalf("replayed PauseTaxType: %v", err)
-	}
-	if len(adapter.PauseInstructions()) != 1 || tx.calls != 2 {
-		t.Fatalf("replayed pause = %+v calls=%d", adapter.PauseInstructions(), tx.calls)
-	}
-	if err := adapter.PauseTaxType(t.Context(), nil, instruction); err == nil ||
-		!strings.Contains(err.Error(), "transaction unavailable") {
-		t.Fatalf("nil transaction error = %v", err)
-	}
-	if err := adapter.PauseTaxType(t.Context(), tx, registration.FilingPauseInstruction{}); err == nil ||
-		!strings.Contains(err.Error(), "missing required field") {
-		t.Fatalf("missing fields error = %v", err)
-	}
+	requireThat(t, len(got) == 1 && got[0].Instruction == "pause" &&
+		got[0].PayloadSchema == domain.VersionOne(pauseSchema), "pause instructions = %+v", got)
+	requireNoError(t, adapter.PauseTaxType(t.Context(), tx, instruction), "replayed PauseTaxType")
+	requireThat(t, len(adapter.PauseInstructions()) == 1 && tx.calls == 2,
+		"replayed pause = %+v calls=%d", adapter.PauseInstructions(), tx.calls)
+	assertPauseInstructionErrors(t, adapter, tx, instruction)
+}
+
+func assertPauseInstructionErrors(t *testing.T, adapter *LocalSuspensionFilingAdapter,
+	tx *recordingTx, instruction registration.FilingPauseInstruction,
+) {
+	t.Helper()
+	err := adapter.PauseTaxType(t.Context(), nil, instruction)
+	requireErrorContains(t, err, "transaction unavailable")
+	err = adapter.PauseTaxType(t.Context(), tx, registration.FilingPauseInstruction{})
+	requireErrorContains(t, err, "missing required field")
 	unknown := registration.FilingPauseInstruction{
 		PayloadSchema: domain.PayloadSchema{SchemaID: pauseSchema, SchemaVersion: 99},
 	}
-	if err := adapter.PauseTaxType(t.Context(), tx, unknown); !errors.Is(err, domain.ErrUnknownVersion) {
-		t.Fatalf("unknown version error = %v", err)
-	}
+	requireErrorIs(t, adapter.PauseTaxType(t.Context(), tx, unknown), domain.ErrUnknownVersion)
 	bad := registration.FilingPauseInstruction{
 		PayloadSchema: domain.PayloadSchema{SchemaID: "Other", SchemaVersion: 1},
 	}
-	if err := adapter.PauseTaxType(t.Context(), tx, bad); !errors.Is(err, domain.ErrMalformedPayload) {
-		t.Fatalf("wrong schema error = %v", err)
-	}
+	requireErrorIs(t, adapter.PauseTaxType(t.Context(), tx, bad), domain.ErrMalformedPayload)
 	failing := &recordingTx{err: errors.New("insert failed")}
-	if err := adapter.PauseTaxType(t.Context(), failing, instruction); err == nil ||
-		!strings.Contains(err.Error(), "record filing pause instruction: insert failed") {
-		t.Fatalf("exec error = %v", err)
-	}
+	err = adapter.PauseTaxType(t.Context(), failing, instruction)
+	requireErrorContains(t, err, "record filing pause instruction: insert failed")
 }
 
-func TestLocalSuspensionFilingQueueInstructions(t *testing.T) {
+func TestLocalSuspensionFilingQueueFinalPeriodInstruction(t *testing.T) {
 	t.Parallel()
 	adapter := NewLocalSuspensionFilingAdapter()
 	created := time.Date(2026, 6, 18, 12, 0, 0, 0, time.FixedZone("offset", 3600))
@@ -124,117 +140,105 @@ func TestLocalSuspensionFilingQueueInstructions(t *testing.T) {
 		EffectiveDate: "2026-06-18", CreatedAt: created,
 	}
 	tx := &recordingTx{}
-	if err := adapter.QueueFinalPeriodInstruction(t.Context(), tx, finalIn); err != nil {
-		t.Fatalf("QueueFinalPeriodInstruction: %v", err)
-	}
-	if tx.calls != 1 || len(tx.args[0]) != 6 {
-		t.Fatalf("final exec calls=%d args=%+v", tx.calls, tx.args)
-	}
-	if tx.args[0][3] != registration.FilingInstructionTruncate {
-		t.Fatalf("final instruction = %v", tx.args[0][3])
-	}
-	if got := tx.args[0][5].(time.Time); got.Location() != time.UTC || !got.Equal(created) {
-		t.Fatalf("stored created_at = %v, want UTC", got)
-	}
+	requireNoError(t, adapter.QueueFinalPeriodInstruction(t.Context(), tx, finalIn), "QueueFinalPeriodInstruction")
+	requireThat(t, tx.calls == 1 && len(tx.args[0]) == 6, "final exec calls=%d args=%+v", tx.calls, tx.args)
+	requireThat(t, tx.args[0][3] == registration.FilingInstructionTruncate,
+		"final instruction = %v", tx.args[0][3])
+	storedAt, ok := tx.args[0][5].(time.Time)
+	requireThat(t, ok && storedAt.Location() == time.UTC && storedAt.Equal(created),
+		"stored created_at = %v, want UTC", tx.args[0][5])
 	var stored registration.FilingFinalPeriodInstruction
-	if err := json.Unmarshal(tx.args[0][4].([]byte), &stored); err != nil {
-		t.Fatalf("decode final payload: %v", err)
-	}
-	if stored.PayloadSchema != domain.VersionOne(finalPeriodSchema) ||
-		stored.Instruction != registration.FilingInstructionTruncate || stored.Targets == nil || len(stored.Targets) != 0 {
-		t.Fatalf("stored final instruction = %+v", stored)
-	}
-	if err := adapter.QueueFinalPeriodInstruction(t.Context(), nil, finalIn); err == nil ||
-		!strings.Contains(err.Error(), "transaction unavailable") {
-		t.Fatalf("final nil tx error = %v", err)
-	}
-	if err := adapter.QueueFinalPeriodInstruction(t.Context(), tx, registration.FilingFinalPeriodInstruction{}); err == nil ||
-		!strings.Contains(err.Error(), "missing required field") {
-		t.Fatalf("final missing fields error = %v", err)
-	}
-	invalidFinal := finalIn
-	invalidFinal.Instruction = "pause"
-	if err := adapter.QueueFinalPeriodInstruction(t.Context(), tx, invalidFinal); err == nil ||
-		!strings.Contains(err.Error(), "invalid instruction") {
-		t.Fatalf("final invalid instruction error = %v", err)
-	}
+	requireNoError(t, json.Unmarshal(tx.args[0][4].([]byte), &stored), "decode final payload")
+	requireThat(t, stored.PayloadSchema == domain.VersionOne(finalPeriodSchema) &&
+		stored.Instruction == registration.FilingInstructionTruncate &&
+		stored.Targets != nil && len(stored.Targets) == 0, "stored final instruction = %+v", stored)
+	assertQueueFinalErrors(t, adapter, tx, finalIn)
+}
+
+func assertQueueFinalErrors(t *testing.T, adapter *LocalSuspensionFilingAdapter,
+	tx *recordingTx, finalIn registration.FilingFinalPeriodInstruction,
+) {
+	t.Helper()
+	err := adapter.QueueFinalPeriodInstruction(t.Context(), nil, finalIn)
+	requireErrorContains(t, err, "transaction unavailable")
+	err = adapter.QueueFinalPeriodInstruction(t.Context(), tx, registration.FilingFinalPeriodInstruction{})
+	requireErrorContains(t, err, "missing required field")
+	invalid := finalIn
+	invalid.Instruction = "pause"
+	err = adapter.QueueFinalPeriodInstruction(t.Context(), tx, invalid)
+	requireErrorContains(t, err, "invalid instruction")
 	unknown := finalIn
 	unknown.PayloadSchema = domain.PayloadSchema{SchemaID: finalPeriodSchema, SchemaVersion: 99}
-	if err := adapter.QueueFinalPeriodInstruction(t.Context(), tx, unknown); !errors.Is(err, domain.ErrUnknownVersion) {
-		t.Fatalf("final unknown version error = %v", err)
-	}
+	requireErrorIs(t, adapter.QueueFinalPeriodInstruction(t.Context(), tx, unknown), domain.ErrUnknownVersion)
 	failing := &recordingTx{err: errors.New("insert failed")}
-	if err := adapter.QueueFinalPeriodInstruction(t.Context(), failing, finalIn); err == nil ||
-		!strings.Contains(err.Error(), "record filing final-period instruction: insert failed") {
-		t.Fatalf("final exec error = %v", err)
-	}
+	err = adapter.QueueFinalPeriodInstruction(t.Context(), failing, finalIn)
+	requireErrorContains(t, err, "record filing final-period instruction: insert failed")
+}
 
+func TestLocalSuspensionFilingQueueRestoreInstruction(t *testing.T) {
+	t.Parallel()
+	adapter := NewLocalSuspensionFilingAdapter()
+	created := time.Date(2026, 6, 18, 12, 0, 0, 0, time.FixedZone("offset", 3600))
 	restoreIn := registration.FilingRestoreInstruction{
 		Reference: "restore-1", CaseReference: "case-1", Taxpayer: "tax", CreatedAt: created,
 	}
-	tx = &recordingTx{}
-	if err := adapter.QueueRestoreInstruction(t.Context(), tx, restoreIn); err != nil {
-		t.Fatalf("QueueRestoreInstruction: %v", err)
-	}
-	if tx.calls != 1 || len(tx.args[0]) != 6 || tx.args[0][3] != registration.FilingInstructionRestore {
-		t.Fatalf("restore exec calls=%d args=%+v", tx.calls, tx.args)
-	}
-	var storedRestore registration.FilingRestoreInstruction
-	if err := json.Unmarshal(tx.args[0][4].([]byte), &storedRestore); err != nil {
-		t.Fatalf("decode restore payload: %v", err)
-	}
-	if storedRestore.PayloadSchema != domain.VersionOne(restoreSchema) ||
-		storedRestore.Instruction != registration.FilingInstructionRestore || storedRestore.Targets == nil ||
-		len(storedRestore.Targets) != 0 {
-		t.Fatalf("stored restore instruction = %+v", storedRestore)
-	}
-	if err := adapter.QueueRestoreInstruction(t.Context(), nil, restoreIn); err == nil ||
-		!strings.Contains(err.Error(), "transaction unavailable") {
-		t.Fatalf("restore nil tx error = %v", err)
-	}
-	if err := adapter.QueueRestoreInstruction(t.Context(), tx, registration.FilingRestoreInstruction{}); err == nil ||
-		!strings.Contains(err.Error(), "missing required field") {
-		t.Fatalf("restore missing fields error = %v", err)
-	}
-	invalidRestore := restoreIn
-	invalidRestore.Instruction = "pause"
-	if err := adapter.QueueRestoreInstruction(t.Context(), tx, invalidRestore); err == nil ||
-		!strings.Contains(err.Error(), "invalid instruction") {
-		t.Fatalf("restore invalid instruction error = %v", err)
-	}
-	unknownRestore := restoreIn
-	unknownRestore.PayloadSchema = domain.PayloadSchema{SchemaID: restoreSchema, SchemaVersion: 99}
-	if err := adapter.QueueRestoreInstruction(t.Context(), tx, unknownRestore); !errors.Is(err, domain.ErrUnknownVersion) {
-		t.Fatalf("restore unknown version error = %v", err)
-	}
-	failing = &recordingTx{err: errors.New("insert failed")}
-	if err := adapter.QueueRestoreInstruction(t.Context(), failing, restoreIn); err == nil ||
-		!strings.Contains(err.Error(), "record filing restore instruction: insert failed") {
-		t.Fatalf("restore exec error = %v", err)
-	}
+	tx := &recordingTx{}
+	requireNoError(t, adapter.QueueRestoreInstruction(t.Context(), tx, restoreIn), "QueueRestoreInstruction")
+	requireThat(t, tx.calls == 1 && len(tx.args[0]) == 6 &&
+		tx.args[0][3] == registration.FilingInstructionRestore, "restore exec calls=%d args=%+v", tx.calls, tx.args)
+	var stored registration.FilingRestoreInstruction
+	requireNoError(t, json.Unmarshal(tx.args[0][4].([]byte), &stored), "decode restore payload")
+	requireThat(t, stored.PayloadSchema == domain.VersionOne(restoreSchema) &&
+		stored.Instruction == registration.FilingInstructionRestore &&
+		stored.Targets != nil && len(stored.Targets) == 0, "stored restore instruction = %+v", stored)
+	assertQueueRestoreErrors(t, adapter, tx, restoreIn)
 }
 
-func TestLocalSuspensionFilingReceivedInstructions(t *testing.T) {
+func assertQueueRestoreErrors(t *testing.T, adapter *LocalSuspensionFilingAdapter,
+	tx *recordingTx, restoreIn registration.FilingRestoreInstruction,
+) {
+	t.Helper()
+	err := adapter.QueueRestoreInstruction(t.Context(), nil, restoreIn)
+	requireErrorContains(t, err, "transaction unavailable")
+	err = adapter.QueueRestoreInstruction(t.Context(), tx, registration.FilingRestoreInstruction{})
+	requireErrorContains(t, err, "missing required field")
+	invalid := restoreIn
+	invalid.Instruction = "pause"
+	err = adapter.QueueRestoreInstruction(t.Context(), tx, invalid)
+	requireErrorContains(t, err, "invalid instruction")
+	unknown := restoreIn
+	unknown.PayloadSchema = domain.PayloadSchema{SchemaID: restoreSchema, SchemaVersion: 99}
+	requireErrorIs(t, adapter.QueueRestoreInstruction(t.Context(), tx, unknown), domain.ErrUnknownVersion)
+	failing := &recordingTx{err: errors.New("insert failed")}
+	err = adapter.QueueRestoreInstruction(t.Context(), failing, restoreIn)
+	requireErrorContains(t, err, "record filing restore instruction: insert failed")
+}
+
+func TestLocalSuspensionFilingReceivedRestoreInstructions(t *testing.T) {
 	t.Parallel()
 	adapter := NewLocalSuspensionFilingAdapter()
 	restore := registration.FilingRestoreInstruction{
 		Reference: "restore-1", Targets: []registration.FilingRestoreTarget{{Registration: "reg-1"}},
 	}
 	adapter.ReceiveRestoreInstruction("restore-1", restore)
-	if adapter.DeliveryCount() != 1 || adapter.DeliveryOrder("restore-1") != 1 || adapter.DeliveryOrder("missing") != 0 {
-		t.Fatalf("delivery order after restore = count %d, order %d", adapter.DeliveryCount(), adapter.DeliveryOrder("restore-1"))
-	}
+	requireThat(t, adapter.DeliveryCount() == 1 && adapter.DeliveryOrder("restore-1") == 1 &&
+		adapter.DeliveryOrder("missing") == 0, "delivery order after restore = count %d, order %d",
+		adapter.DeliveryCount(), adapter.DeliveryOrder("restore-1"))
 	replayed := restore
 	replayed.Reference = "ignored"
 	adapter.ReceiveRestoreInstruction("restore-1", replayed)
-	if got := adapter.RestoreInstructions(); len(got) != 1 || got[0].Reference != "restore-1" {
-		t.Fatalf("replayed restore changed state: %+v", got)
-	}
+	got := adapter.RestoreInstructions()
+	requireThat(t, len(got) == 1 && got[0].Reference == "restore-1", "replayed restore changed state: %+v", got)
 	adapter.ReceiveRestoreInstruction("restore-2", restore)
-	if adapter.DeliveryOrder("restore-2") != 2 {
-		t.Fatalf("second restore order = %d, want 2", adapter.DeliveryOrder("restore-2"))
-	}
+	requireThat(t, adapter.DeliveryOrder("restore-2") == 2, "second restore order = %d, want 2",
+		adapter.DeliveryOrder("restore-2"))
+	got[0].Reference = "changed"
+	requireThat(t, adapter.RestoreInstructions()[0].Reference == "restore-1", "restore instructions not copied")
+}
 
+func TestLocalSuspensionFilingReceivedFinalPeriodInstructions(t *testing.T) {
+	t.Parallel()
+	adapter := NewLocalSuspensionFilingAdapter()
 	finalIn := registration.FilingFinalPeriodInstruction{
 		Reference: "final-1", Targets: []registration.FilingPeriodTarget{{Registration: "reg-1"}},
 	}
@@ -245,48 +249,41 @@ func TestLocalSuspensionFilingReceivedInstructions(t *testing.T) {
 			called++
 			return sentinel
 		})
-	if !errors.Is(err, sentinel) || called != 1 || adapter.DeliveryOrder("final-1") != 0 ||
-		adapter.DeliveryCount() != 2 || len(adapter.FinalPeriodInstructions()) != 0 {
-		t.Fatalf("failed prepare = %v calls=%d count=%d finals=%d", err, called,
-			adapter.DeliveryCount(), len(adapter.FinalPeriodInstructions()))
-	}
+	requireErrorIs(t, err, sentinel)
+	requireThat(t, called == 1 && adapter.DeliveryOrder("final-1") == 0 &&
+		adapter.DeliveryCount() == 0 && len(adapter.FinalPeriodInstructions()) == 0,
+		"failed prepare = %v calls=%d count=%d finals=%d", err, called,
+		adapter.DeliveryCount(), len(adapter.FinalPeriodInstructions()))
 	err = adapter.ReceiveFinalPeriodInstruction(t.Context(), "final-1", finalIn,
 		func(_ context.Context, got registration.FilingFinalPeriodInstruction) error {
 			called++
-			if got.Reference != finalIn.Reference || len(got.Targets) != 1 {
-				t.Fatalf("prepare received %+v", got)
-			}
-			return nil
+			return checkPreparedFinal(got, finalIn)
 		})
-	if err != nil || called != 2 || adapter.DeliveryOrder("final-1") != 3 || adapter.DeliveryCount() != 3 {
-		t.Fatalf("successful prepare = %v calls=%d count=%d order=%d", err, called,
-			adapter.DeliveryCount(), adapter.DeliveryOrder("final-1"))
-	}
+	requireNoError(t, err, "successful prepare")
+	requireThat(t, called == 2 && adapter.DeliveryOrder("final-1") == 1 && adapter.DeliveryCount() == 1,
+		"successful prepare = %v calls=%d count=%d order=%d", err, called,
+		adapter.DeliveryCount(), adapter.DeliveryOrder("final-1"))
 	replayedPrepare := 0
-	if err := adapter.ReceiveFinalPeriodInstruction(t.Context(), "final-1", finalIn,
+	err = adapter.ReceiveFinalPeriodInstruction(t.Context(), "final-1", finalIn,
 		func(context.Context, registration.FilingFinalPeriodInstruction) error {
 			replayedPrepare++
 			return sentinel
-		}); err != nil || replayedPrepare != 0 {
-		t.Fatalf("replayed final prepare = %v calls=%d", err, replayedPrepare)
-	}
-	if err := adapter.ReceiveFinalPeriodInstruction(t.Context(), "final-2", finalIn, nil); err != nil {
-		t.Fatalf("final without prepare: %v", err)
-	}
-	if adapter.DeliveryCount() != 4 || adapter.DeliveryOrder("final-2") != 4 {
-		t.Fatalf("final-2 delivery = count %d order %d", adapter.DeliveryCount(), adapter.DeliveryOrder("final-2"))
-	}
-
+		})
+	requireThat(t, err == nil && replayedPrepare == 0, "replayed final prepare = %v calls=%d", err, replayedPrepare)
+	requireNoError(t, adapter.ReceiveFinalPeriodInstruction(t.Context(), "final-2", finalIn, nil),
+		"final without prepare")
+	requireThat(t, adapter.DeliveryCount() == 2 && adapter.DeliveryOrder("final-2") == 2,
+		"final-2 delivery = count %d order %d", adapter.DeliveryCount(), adapter.DeliveryOrder("final-2"))
 	finals := adapter.FinalPeriodInstructions()
 	finals[0].Targets[0].Registration = "changed"
 	freshFinals := adapter.FinalPeriodInstructions()
-	if len(freshFinals) != 2 || freshFinals[0].Targets[0].Registration != "reg-1" {
-		t.Fatalf("final instructions not copied: %+v", freshFinals)
+	requireThat(t, len(freshFinals) == 2 && freshFinals[0].Targets[0].Registration == "reg-1",
+		"final instructions not copied: %+v", freshFinals)
+}
+
+func checkPreparedFinal(got, want registration.FilingFinalPeriodInstruction) error {
+	if got.Reference != want.Reference || len(got.Targets) != 1 {
+		return errors.New("prepare received unexpected instruction")
 	}
-	restores := adapter.RestoreInstructions()
-	restores[0].Reference = "changed"
-	freshRestores := adapter.RestoreInstructions()
-	if freshRestores[0].Reference != "restore-1" {
-		t.Fatalf("restore instructions not copied: %+v", freshRestores)
-	}
+	return nil
 }

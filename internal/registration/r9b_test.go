@@ -760,6 +760,14 @@ func TestR9bDailyRunDomainBoundaryAndScheduleHelpers(t *testing.T) {
 		t.Fatal("updateDailyRunState invalid day = nil error")
 	}
 	t.Parallel()
+	if event, ok := TaxpayerStatusTransition(TaxpayerStatusActive, TaxpayerStatusDormant); !ok ||
+		event.Action != ActionTaxpayerDormant || event.NextState != TaxpayerStatusDormant {
+		t.Fatalf("active to dormant transition = %+v/%v", event, ok)
+	}
+}
+
+func TestR9bElapsedCalendarDaysAndNextDailyRunSchedule(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		latest string
 		day    string
@@ -779,10 +787,6 @@ func TestR9bDailyRunDomainBoundaryAndScheduleHelpers(t *testing.T) {
 	}
 	if _, err := elapsedCalendarDays("2026-12-15", "bad"); err == nil {
 		t.Fatal("elapsedCalendarDays bad target = nil error")
-	}
-	if event, ok := TaxpayerStatusTransition(TaxpayerStatusActive, TaxpayerStatusDormant); !ok ||
-		event.Action != ActionTaxpayerDormant || event.NextState != TaxpayerStatusDormant {
-		t.Fatalf("active to dormant transition = %+v/%v", event, ok)
 	}
 
 	now := time.Date(2026, 12, 15, 0, 30, 0, 0, time.UTC)
