@@ -46,8 +46,8 @@ func TestE14sRollback(t *testing.T) {
 	if len(fx.filing.FinalPeriodInstructions()) != 0 || len(fx.sim.PreparedReturns()) != 0 {
 		t.Fatal("rollback leaked filing instruction or preparation")
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, "", "", "", 0)
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, "", "", "", 0)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, "", "", 0)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, "", "", 0)
 }
 
 func dispatchClosure(t *testing.T, s *testServer) {
@@ -66,8 +66,7 @@ func TestE14sMonthlyVAT(t *testing.T) {
 	if got.FinalPeriodStart != "2026-06-01" || got.FinalPeriodEnd != "2026-06-18" || got.DueDate != "2026-06-28" || got.CancelledFrom != "2026-07-01" {
 		t.Fatal(got)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, statusReq.Reference, "", 1)
 	stored := requireStoredFinalPeriodInstruction(t, fx.filing, fx.s.store, statusReq.Reference)
 	if len(stored.Targets) != 1 {
 		t.Fatalf("stored targets = %+v, want one VAT target", stored.Targets)
@@ -102,7 +101,7 @@ func checkRestartedFiling(t *testing.T, fx *e4hFixture, start, end string) {
 		t.Fatalf("initial delivery count = %d, want 2", restarted.DeliveryCount())
 	}
 	for _, kind := range []string{FilingInstructionTruncate, FilingInstructionRestore} {
-		requireStoredFilingInstructionCount(t, restarted, fx.s.store, kind, "", "", "", 1)
+		requireStoredFilingInstructionCount(t, restarted, fx.s.store, kind, "", "", 1)
 		requireStoredFilingDelivery(t, restarted, fx.s.store, kind, "", true)
 	}
 	// Lose the acknowledgement and force a real redelivery of both messages
@@ -114,7 +113,7 @@ func checkRestartedFiling(t *testing.T, fx *e4hFixture, start, end string) {
 	fx.s.svc.deregistrationFiling = redelivered
 	dispatchClosure(t, fx.s)
 	for _, kind := range []string{FilingInstructionTruncate, FilingInstructionRestore} {
-		requireStoredFilingInstructionCount(t, redelivered, fx.s.store, kind, "", "", "", 1)
+		requireStoredFilingInstructionCount(t, redelivered, fx.s.store, kind, "", "", 1)
 		requireStoredFilingDelivery(t, redelivered, fx.s.store, kind, "", true)
 	}
 	truncations, restores := redelivered.FinalPeriodInstructions(), redelivered.RestoreInstructions()
@@ -155,8 +154,7 @@ func TestE14sClosureUsesApprovedJulyFrequency(t *testing.T) {
 	if target.Frequency != "monthly" || target.FinalPeriodStart != "2026-07-01" || target.CancelledFrom != "2026-08-01" {
 		t.Fatal(target)
 	}
-	requireStoredFilingInstructionCount(t, adapter, f.store, FilingInstructionTruncate,
-		statusReq.Reference, "", "", 1)
+	requireStoredFilingInstructionCount(t, adapter, f.store, FilingInstructionTruncate, statusReq.Reference, "", 1)
 	stored := requireStoredFinalPeriodInstruction(t, adapter, f.store, statusReq.Reference)
 	if len(stored.Targets) != 1 || stored.Targets[0].Frequency != target.Frequency ||
 		stored.Targets[0].FinalPeriodStart != target.FinalPeriodStart ||
@@ -184,8 +182,8 @@ func TestE14sLegacyMonthlyRestoreAndMalformedDelivery(t *testing.T) {
 	if restored.PeriodStart != "2026-06-01" || restored.PeriodEnd != "2026-06-30" {
 		t.Fatal(restored)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, req.Reference, "", "", 1)
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, req.Reference, "", "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, req.Reference, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, req.Reference, "", 1)
 	for _, kind := range []string{FilingInstructionTruncate, FilingInstructionRestore} {
 		requireStoredFilingDelivery(t, fx.filing, fx.s.store, kind, req.Reference, true)
 	}
@@ -206,7 +204,7 @@ func TestE14sLegacyMonthlyRestoreAndMalformedDelivery(t *testing.T) {
 		t.Fatal("restore overtook failed truncate")
 	}
 	for _, kind := range []string{FilingInstructionTruncate, FilingInstructionRestore} {
-		requireStoredFilingInstructionCount(t, retry, fx.s.store, kind, req.Reference, "", "", 1)
+		requireStoredFilingInstructionCount(t, retry, fx.s.store, kind, req.Reference, "", 1)
 		requireStoredFilingDelivery(t, retry, fx.s.store, kind, req.Reference, false)
 	}
 }

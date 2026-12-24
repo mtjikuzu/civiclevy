@@ -420,8 +420,7 @@ func e3bAssertDecisionOutcome(t *testing.T, fx *e3bFixture, c SuspensionCase, su
 		outbox.EventType(outbox.ActionSuspensionExecuted), fx.vat.Reference), wantCount)
 	pauses := e3bPausesForRegistration(fx.filing.PauseInstructions(), fx.vat.Reference)
 	requireEqual(t, "filing pause instructions", int64(len(pauses)), wantCount)
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", c.Reference,
-		fx.app.TaxpayerRef, fx.vat.Reference, wantCount)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", c.Reference, fx.vat.Reference, wantCount)
 	if suspended {
 		if pauses[0].CaseReference != c.Reference || pauses[0].Registration != fx.vat.Reference ||
 			pauses[0].TaxType != "vat" || pauses[0].Instruction != "pause" {
@@ -436,8 +435,7 @@ func e3bAssertDecisionOutcome(t *testing.T, fx *e3bFixture, c SuspensionCase, su
 		requireEqual(t, code+" sibling state", e3bRegistrationState(t, fx, sibling.Reference), TypeRegistrationStateActive)
 		requireEqual(t, code+" sibling filing instructions",
 			int64(len(e3bPausesForRegistration(fx.filing.PauseInstructions(), sibling.Reference))), int64(0))
-		requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", "",
-			fx.app.TaxpayerRef, sibling.Reference, 0)
+		requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", "", sibling.Reference, 0)
 	}
 }
 
@@ -825,8 +823,7 @@ func TestE3bExecutionAtomicity(t *testing.T) {
 		if got := len(e3bPausesForRegistration(fx.filing.PauseInstructions(), fx.vat.Reference)); got != 1 {
 			t.Fatalf("filing instructions after retry = %d, want 1", got)
 		}
-		requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", c.Reference,
-			fx.app.TaxpayerRef, fx.vat.Reference, 1)
+		requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", c.Reference, fx.vat.Reference, 1)
 	})
 }
 
@@ -915,8 +912,7 @@ func TestE3bConcurrentFinalApprovalsExecuteOnce(t *testing.T) {
 	if got := len(e3bPausesForRegistration(fx.filing.PauseInstructions(), fx.vat.Reference)); got != 1 {
 		t.Fatalf("filing pause instructions = %d, want 1", got)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", c.Reference,
-		fx.app.TaxpayerRef, fx.vat.Reference, 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, "pause", c.Reference, fx.vat.Reference, 1)
 	if got := e3bOutboxCount(t, fx, outbox.ActionSuspensionExecuted); got != 1 {
 		t.Fatalf("owner notices = %d, want 1", got)
 	}

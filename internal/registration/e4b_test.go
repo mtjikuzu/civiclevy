@@ -154,8 +154,7 @@ func TestE4bCase1CommitRequestsFinalPeriodAndLocksTarget(t *testing.T) {
 	}
 	dispatchClosure(t, fx.s)
 	requireEqual(t, "final-period instructions after replay", len(fx.filing.FinalPeriodInstructions()), 1)
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, statusReq.Reference, "", 1)
 	requireRows(t, fx.s, "terminal history rows after replay", 1,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
 		fx.app.TaxpayerRef, ActionTaxpayerDeregistered)
@@ -192,8 +191,7 @@ func TestE4bCase2WithdrawalRestoresTargetIdempotently(t *testing.T) {
 			fx.app.TaxpayerRef, ActionTaxpayerStatusWithdrawn)
 		e4bAssertUnlocked(t, fx)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, statusReq.Reference, "", 1)
 	restore := fx.filing.RestoreInstructions()[0]
 	if restore.CaseReference != statusReq.Reference ||
 		restore.Reference != statusReq.Reference+"-filing-restore" ||
@@ -427,8 +425,7 @@ func assertCommittedVAT(t *testing.T, fx *e4bFixture, statusReq TaxpayerStatusRe
 		instruction.DueIntervalDays != 10 {
 		t.Fatalf("final-period instruction = %+v", instruction)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, statusReq.Reference, "", 1)
 	stored := requireStoredFinalPeriodInstruction(t, fx.filing, fx.s.store, statusReq.Reference)
 	if stored.Reference != instruction.Reference || stored.CaseReference != instruction.CaseReference ||
 		stored.EffectiveDate != instruction.EffectiveDate ||

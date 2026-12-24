@@ -99,8 +99,7 @@ func TestE4jOwnerWithdrawsTwiceReleasesReservationAndRestoresFilingOnce(t *testi
 	if len(fx.filing.FinalPeriodInstructions()) != 1 {
 		t.Fatal("missing final period")
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		ref, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, ref, "", 1)
 	for range 2 {
 		rec := fx.s.request(t, tokenOwner, http.MethodPost, ownerClosurePath(fx)+"/"+ref+"/withdraw", actionBody(t, 1, "continuing"), "")
 		assertStatus(t, rec, http.StatusOK)
@@ -110,10 +109,8 @@ func TestE4jOwnerWithdrawsTwiceReleasesReservationAndRestoresFilingOnce(t *testi
 	if len(fx.filing.RestoreInstructions()) != 1 {
 		t.Fatal("expected one restoration")
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		ref, fx.app.TaxpayerRef, "", 1)
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
-		ref, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, ref, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, ref, "", 1)
 	requireRows(t, fx.s, "cancelled case", 1,
 		`SELECT count(*) FROM taxpayer_status_request WHERE reference=$1 AND decision_state='cancelled' AND decided_by='principal-owner' AND decision_reason='continuing'`, ref)
 	requireRows(t, fx.s, "withdrawal history", 1,

@@ -205,8 +205,7 @@ func e4fAssertStoredTruncateInstruction(t *testing.T, fx *tirionE4fFixture, stat
 	truncate FilingFinalPeriodInstruction, vat TypeRegistration,
 ) {
 	t.Helper()
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, statusReq.Reference, "", 1)
 	stored := requireStoredFinalPeriodInstruction(t, fx.filing, fx.s.store, statusReq.Reference)
 	if stored.CaseReference != truncate.CaseReference || stored.Reference != truncate.Reference ||
 		stored.Instruction != truncate.Instruction || stored.EffectiveDate != truncate.EffectiveDate ||
@@ -223,8 +222,7 @@ func e4fAssertStoredRestoreInstruction(t *testing.T, fx *tirionE4fFixture, statu
 	restore FilingRestoreInstruction, vat TypeRegistration,
 ) {
 	t.Helper()
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, statusReq.Reference, "", 1)
 	stored := requireStoredRestoreInstruction(t, fx.filing, fx.s.store, statusReq.Reference)
 	if stored.CaseReference != restore.CaseReference || stored.Reference != restore.Reference ||
 		stored.Instruction != restore.Instruction || stored.EffectiveDate != restore.EffectiveDate ||
@@ -293,10 +291,8 @@ func e4fAssertWithdrawalReplayEffects(t *testing.T, fx *tirionE4fFixture, status
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after replay = %d, want 1", got)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, statusReq.Reference, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, statusReq.Reference, "", 1)
 	for _, reference := range []string{vat.Reference, sibling.Reference} {
 		if got := scalarString(t, fx.s.store,
 			`SELECT state FROM type_registration WHERE reference = $1`, reference); got != TypeRegistrationStateActive {
@@ -566,8 +562,7 @@ func TestE4fRejectionRestoresOnlyScopeAndNeverApprovesClosure(t *testing.T) {
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after rejection replay = %d, want 1", got)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, statusReq.Reference, "", 1)
 	for _, reference := range []string{vat.Reference, sibling.Reference} {
 		if got := scalarString(t, fx.s.store,
 			`SELECT state FROM type_registration WHERE reference = $1`, reference); got != TypeRegistrationStateActive {
@@ -636,8 +631,7 @@ func TestE4fVerificationEndpointAndParentWithdrawalUseScopedCase(t *testing.T) {
 	if got := len(fx.filing.RestoreInstructions()); got != 1 {
 		t.Fatalf("restore instructions after parent replay = %d, want 1", got)
 	}
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore,
-		statusReq.Reference, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionRestore, statusReq.Reference, "", 1)
 	for _, reference := range []string{vat.Reference, sibling.Reference} {
 		if got := scalarString(t, fx.s.store,
 			`SELECT state FROM type_registration WHERE reference = $1`, reference); got != TypeRegistrationStateActive {

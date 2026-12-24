@@ -450,10 +450,10 @@ func scalarString(t *testing.T, s *store.Store, query string, args ...any) strin
 }
 
 func requireStoredFilingInstructionCount(t *testing.T, adapter SuspensionFilingFixture, st *store.Store,
-	instruction, caseRef, taxpayer, registration string, want int64,
+	instruction, caseRef, registration string, want int64,
 ) {
 	t.Helper()
-	got, err := adapter.StoredInstructionCount(t.Context(), st, instruction, caseRef, taxpayer, registration)
+	got, err := adapter.StoredInstructionCount(t.Context(), st, instruction, caseRef, "", registration)
 	if err != nil || got != want {
 		t.Fatalf("stored %s instructions = %d, %v; want %d", instruction, got, err, want)
 	}

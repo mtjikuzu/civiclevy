@@ -72,8 +72,7 @@ func requireStoredFinalPeriod(t *testing.T, fx *e4hFixture, caseRef, periodEnd, 
 	missing ...string,
 ) FilingFinalPeriodInstruction {
 	t.Helper()
-	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate,
-		caseRef, fx.app.TaxpayerRef, "", 1)
+	requireStoredFilingInstructionCount(t, fx.filing, fx.s.store, FilingInstructionTruncate, caseRef, "", 1)
 	instruction := requireStoredFinalPeriodInstruction(t, fx.filing, fx.s.store, caseRef)
 	requireEqual(t, "stored truncate case", instruction.CaseReference, caseRef)
 	requireEqual(t, "stored truncate instruction", instruction.Instruction, FilingInstructionTruncate)
