@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack/celguard"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -13,6 +14,22 @@ const (
 	KindSubtract     = "subtract"
 	KindMultiplyRate = "multiply_rate"
 	KindClamp        = "clamp"
+)
+
+// Validation tiers. Every failed rule is reported with its tier.
+const (
+	TierBlocking   = "blocking"
+	TierWarning    = "warning"
+	TierPostFiling = "post_filing"
+)
+
+// Validation kinds evaluated by this package.
+const (
+	ValidationEqualsComputed   = "equals_computed"
+	ValidationCompare          = "compare"
+	ValidationScheduleSumEqual = "schedule_sum_equals"
+	ValidationRowCompare       = "row_compare"
+	ValidationGuard            = "guard"
 )
 
 // Field types a return form may declare.
@@ -62,11 +79,45 @@ type RateRow struct {
 	Rate  string
 }
 
+// ValidationRule declares one validation rule. Reason is the unique reason
+// code of the rule within a form version. Tolerance is in whole minor units of
+// money and applies to money comparisons.
+type ValidationRule struct {
+	Kind       string
+	Tier       string
+	Reason     string
+	Pointer    string
+	Target     string
+	Tolerance  int64
+	Left       string
+	Operator   string
+	Right      string
+	Value      string
+	Schedule   string
+	Column     string
+	Name       string
+	Expression string
+	Guard      celguard.Guard
+}
+
+// Issue is one failed validation rule.
+type Issue struct {
+	Reason  string
+	Tier    string
+	Pointer string
+	Detail  string
+}
+
+// Code returns the rule's reason code. Warnings expose the same code to the
+// HTTP layer.
+func (i Issue) Code() string { return i.Reason }
+
 // Definition is the subset of a return form needed to evaluate its
-// computations.
+// computations and validations.
 type Definition struct {
 	Fields       []Field
 	Computations []Computation
+	Validations  []ValidationRule
 	RateTables   map[string]RateTable
 }
 

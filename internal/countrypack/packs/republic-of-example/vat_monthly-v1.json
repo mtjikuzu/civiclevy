@@ -32,6 +32,23 @@
       "inputs": ["box_02_output_vat", "box_03_input_vat", "box_04_import_vat"]
     }
   ],
+  "validations": [
+    {
+      "kind": "equals_computed",
+      "tier": "blocking",
+      "reason": "total_mismatch",
+      "pointer": "/fields/box_05_net_tax_due",
+      "target": "box_05_net_tax_due"
+    },
+    {
+      "kind": "guard",
+      "tier": "warning",
+      "reason": "input_output_ratio_high",
+      "pointer": "/fields/box_03_input_vat",
+      "name": "input_output_ratio_high",
+      "expression": "box_03_input_vat * 100 <= box_02_output_vat * 80"
+    }
+  ],
   "rateTables": {
     "standard": {
       "rows": [

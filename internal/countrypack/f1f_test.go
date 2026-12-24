@@ -272,6 +272,7 @@ func f1fAllFieldTypesDefinition(t *testing.T) map[string]any {
 	})
 	set(def, "taxDueField", "amount")
 	delete(def, "computations")
+	delete(def, "validations")
 	set(def, "nilTemplate", map[string]any{
 		"amount": "0.00", "count": 0, "tax_rate": "0", "day": "2026-01-01",
 		"note": "", "status": "a", "flag": false,
