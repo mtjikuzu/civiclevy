@@ -117,6 +117,73 @@ func TestF1dDerivesMidMonthStartClippedToEffectiveStart(t *testing.T) {
 	}
 }
 
+func TestF1dDeriveRefusesInvalidInputsAndSkipsIneligibleKinds(t *testing.T) {
+	t.Parallel()
+	pack := f1dReferencePack(t)
+	cases := []struct {
+		name   string
+		mutate func(*filing.RegistrationView, *countrypack.Pack)
+		day    string
+		want   int
+		failed bool
+	}{
+		{name: "view not ready", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
+			v.ViewState = filing.ViewStale
+		}},
+		{name: "missing registration reference", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
+			v.RegistrationReference = ""
+		}, failed: true},
+		{name: "missing pack", mutate: func(_ *filing.RegistrationView, p *countrypack.Pack) {
+			*p = countrypack.Pack{}
+		}, day: "2026-07-01", failed: true},
+		{name: "unknown tax type", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
+			v.TaxType = "unknown"
+		}},
+		{name: "unscheduled tax type", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
+			v.TaxType = "customs_excise"
+		}},
+		{name: "no return type for cadence", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
+			v.Frequency = "quarterly"
+		}},
+		{name: "invalid horizon", mutate: func(_ *filing.RegistrationView, p *countrypack.Pack) {
+			p.Filing.ObligationHorizonMonths = 0
+		}, day: "2026-07-01", failed: true},
+		{name: "invalid day", mutate: func(*filing.RegistrationView, *countrypack.Pack) {}, day: "not-a-day", failed: true},
+		{name: "invalid effective start", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
+			v.EffectiveStart = "not-a-day"
+		}, day: "2026-07-01", failed: true},
+		{name: "missing fiscal year end uses pack", mutate: func(v *filing.RegistrationView, _ *countrypack.Pack) {
+			v.FiscalYearEnd = ""
+		}, day: "2026-07-01", want: 12},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			view := f1dActiveView()
+			localPack := *pack
+			tc.mutate(&view, &localPack)
+			day := tc.day
+			if day == "" {
+				day = "2026-07-01"
+			}
+			packArg := &localPack
+			if tc.name == "missing pack" {
+				packArg = nil
+			}
+			got, err := filing.DeriveObligations(view, packArg, day)
+			if tc.failed {
+				if err == nil {
+					t.Fatalf("DeriveObligations = %d periods, nil; want error", len(got))
+				}
+				return
+			}
+			if err != nil || len(got) != tc.want {
+				t.Fatalf("DeriveObligations = %d periods, err=%v; want %d and nil", len(got), err, tc.want)
+			}
+		})
+	}
+}
+
 func TestF1dDormantExemptOrInactiveRegistrationOwesNoPeriods(t *testing.T) {
 	t.Parallel()
 	pack := f1dReferencePack(t)
@@ -164,19 +231,19 @@ func TestF1dDerivesAndReconcilesObligationsOnce(t *testing.T) {
 	}
 
 	assertF1dObligations(t, st, "typereg-1", 12, "evt-start-1")
-	before := readObligationFootprint(t, st, "typereg-1")
+	before := readObligationFootprint(t, st)
 
 	if err := receiver.Receive(t.Context(), filing.Destination, start); err != nil {
 		t.Fatalf("redeliver start event: %v", err)
 	}
-	if got := readObligationFootprint(t, st, "typereg-1"); got != before {
+	if got := readObligationFootprint(t, st); got != before {
 		t.Fatalf("redelivery changed obligation state:\nbefore=%s\nafter=%s", before, got)
 	}
 	if err := receiver.Receive(t.Context(), filing.Destination,
 		f1dActivationEvent(t, "evt-activated-1", "typereg-1")); err != nil {
 		t.Fatalf("receive activation event: %v", err)
 	}
-	if got := readObligationFootprint(t, st, "typereg-1"); got != before {
+	if got := readObligationFootprint(t, st); got != before {
 		t.Fatalf("second derivation path changed obligation state:\nbefore=%s\nafter=%s", before, got)
 	}
 
@@ -335,8 +402,9 @@ func assertF1dEvents(t *testing.T, st *store.Store, ref string, obligations []fi
 	}
 }
 
-func readObligationFootprint(t *testing.T, st *store.Store, ref string) string {
+func readObligationFootprint(t *testing.T, st *store.Store) string {
 	t.Helper()
+	const ref = "typereg-1"
 	var footprint string
 	if err := st.QueryRow(t.Context(),
 		`SELECT COALESCE(string_agg(concat_ws(':', reference, period_start, period_end,
@@ -448,12 +516,12 @@ func TestF1dReconciliationLeavesExistingObligationsAlone(t *testing.T) {
 		 WHERE reference = $1`, reference); err != nil {
 		t.Fatalf("mark obligation as already advanced: %v", err)
 	}
-	before := readObligationFootprint(t, st, "typereg-1")
+	before := readObligationFootprint(t, st)
 	if err := receiver.Receive(t.Context(), filing.Destination,
 		f1dActivationEvent(t, "evt-activated-1", "typereg-1")); err != nil {
 		t.Fatalf("receive activation event: %v", err)
 	}
-	if got := readObligationFootprint(t, st, "typereg-1"); got != before {
+	if got := readObligationFootprint(t, st); got != before {
 		t.Fatalf("reconciliation changed existing obligations:\nbefore=%s\nafter=%s", before, got)
 	}
 	var state, effective string
