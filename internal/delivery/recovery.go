@@ -69,6 +69,9 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 func (d *Dispatcher) lockUnresolvedLetter(ctx context.Context, tx pgx.Tx,
 	key recoveryKey, office string) (DeadLetter, *sourceBinding, bool, error) {
 	for i := range d.sources {
+		if d.sources[i].store != d.store {
+			continue
+		}
 		l, err := lockLetter(ctx, tx, &d.sources[i], key, office)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
