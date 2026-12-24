@@ -613,6 +613,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
+| GET | `/api/v1/filing-work` | `get_api_v1_filing_work` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
@@ -1406,12 +1407,16 @@ parameter.
 ## Filing requests
 
 `POST /api/v1/obligations/{obligation}/extension-requests` lets the taxpayer
-owner propose an extension for an obligation that is not filed. The body
-requires a non-blank `reason` and may carry `requested_days`; omitted uses the
-pack extension length. The pack sets how many extensions an obligation may use,
-the length, the minimum notice before its due date and whether a request may
+owner propose an extension for an obligation that is not filed, or lets an
+officer in the obligation's office and segment propose an `extension_override`
+with a reason when the taxpayer is refused at the pack limit. The body requires
+a non-blank `reason` and may carry `requested_days`; omitted uses the pack
+extension length. The pack sets how many extensions an obligation may use, the
+length, the minimum notice before its due date and whether a request may
 arrive after it. The obligation's due date and state never change when a
-request is proposed.
+request is proposed. An override pins its senior approval chain and, once
+approved, writes the same extension fact marked as an override and moves the
+due date; the obligation list shows its reason category, not the internal note.
 
 `GET /api/v1/filing-requests/{request}` reads any kind of filing request with
 its state, reason, extension due dates when applicable, revision and history.
@@ -1442,6 +1447,24 @@ answers `409` `request_changed`. A completing approval of an extension writes
 its extension fact, moves the effective due date while leaving the statutory
 date unchanged, returns an overdue obligation to its clock state, and publishes
 the due-date change and the decision notice event.
+
+## Officer work list
+
+`GET /api/v1/filing-work` lists proposed filing requests visible to the caller's
+office and segment, ordered oldest first by proposal instant then reference. An
+officer sees requests proposed in the office where the request was made and,
+while it stays open, requests for registrations now in the caller's office after
+a transfer. Optional `kind` narrows the list to one configured filing request
+kind; an unknown kind answers `422` `not_a_choice` at `/kind`.
+
+Each item carries its `reference`, `kind`, `subject_kind`,
+`subject_reference`, `subject_revision`, `age_days` in whole statutory local
+days, `proposed_by`, `office` and `may_decide`. A request the caller proposed or
+contributed to stays on the list with `may_decide: false` and `reason:
+separation_of_duties`. A caller whose role does not satisfy the request's next
+approval level sees `may_decide: false` with `reason: role_missing`; an
+out-of-scope office or segment is omitted from the list. A caller without an
+officer role receives `403` `role_missing`.
 
 ## Return drafts
 

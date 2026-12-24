@@ -92,28 +92,30 @@ type ObligationHistoryEntry struct {
 // ObligationView is the served shape of one obligation with its live clock
 // state, due dates, extension, day count, return reference and view freshness.
 type ObligationView struct {
-	Reference             string                   `json:"reference"`
-	RegistrationReference string                   `json:"registration_reference"`
-	ReturnType            string                   `json:"return_type"`
-	TaxType               string                   `json:"tax_type"`
-	PeriodStart           string                   `json:"period_start"`
-	PeriodEnd             string                   `json:"period_end"`
-	OpensOn               string                   `json:"opens_on"`
-	StatutoryDueDate      string                   `json:"statutory_due_date"`
-	EffectiveDueDate      string                   `json:"effective_due_date"`
-	Extended              bool                     `json:"extended"`
-	ExtendedDueDate       string                   `json:"extended_due_date,omitempty"`
-	FinalPeriod           bool                     `json:"final_period"`
-	OriginalPeriodEnd     string                   `json:"original_period_end,omitempty"`
-	ReviewFlag            string                   `json:"review_flag,omitempty"`
-	ExtensionsUsed        int                      `json:"extensions_used"`
-	State                 string                   `json:"state"`
-	DaysRemaining         *int                     `json:"days_remaining,omitempty"`
-	DaysOverdue           *int                     `json:"days_overdue,omitempty"`
-	FiledReturn           string                   `json:"filed_return,omitempty"`
-	Revision              int                      `json:"revision"`
-	ViewStale             bool                     `json:"view_stale"`
-	History               []ObligationHistoryEntry `json:"history,omitempty"`
+	Reference               string                   `json:"reference"`
+	RegistrationReference   string                   `json:"registration_reference"`
+	ReturnType              string                   `json:"return_type"`
+	TaxType                 string                   `json:"tax_type"`
+	PeriodStart             string                   `json:"period_start"`
+	PeriodEnd               string                   `json:"period_end"`
+	OpensOn                 string                   `json:"opens_on"`
+	StatutoryDueDate        string                   `json:"statutory_due_date"`
+	EffectiveDueDate        string                   `json:"effective_due_date"`
+	Extended                bool                     `json:"extended"`
+	ExtendedDueDate         string                   `json:"extended_due_date,omitempty"`
+	FinalPeriod             bool                     `json:"final_period"`
+	OriginalPeriodEnd       string                   `json:"original_period_end,omitempty"`
+	ReviewFlag              string                   `json:"review_flag,omitempty"`
+	ExtensionsUsed          int                      `json:"extensions_used"`
+	ExtensionOverride       bool                     `json:"extension_override,omitempty"`
+	ExtensionReasonCategory string                   `json:"extension_reason_category,omitempty"`
+	State                   string                   `json:"state"`
+	DaysRemaining           *int                     `json:"days_remaining,omitempty"`
+	DaysOverdue             *int                     `json:"days_overdue,omitempty"`
+	FiledReturn             string                   `json:"filed_return,omitempty"`
+	Revision                int                      `json:"revision"`
+	ViewStale               bool                     `json:"view_stale"`
+	History                 []ObligationHistoryEntry `json:"history,omitempty"`
 }
 
 // ObligationPage is one keyset-paginated page of obligations. ViewStale is true
@@ -150,12 +152,14 @@ func NewObligationReader(st ObligationQueryer, pack *countrypack.Pack, c clock.C
 
 type obligationRecord struct {
 	Obligation
-	TaxType        string
-	ViewState      string
-	OwnerPrincipal string
-	Office         string
-	Segment        string
-	ExtensionsUsed int
+	TaxType                 string
+	ViewState               string
+	OwnerPrincipal          string
+	Office                  string
+	Segment                 string
+	ExtensionsUsed          int
+	ExtensionOverride       bool
+	ExtensionReasonCategory string
 }
 
 const obligationReadColumns = `o.reference, o.registration_reference, o.return_type,
@@ -163,7 +167,13 @@ const obligationReadColumns = `o.reference, o.registration_reference, o.return_t
 	o.extended_due_date, o.state, o.cancel_reason, o.final_period, o.original_period_end,
 	o.filed_return, o.first_filed_on, o.escalated_on, o.review_flag, o.revision,
 	rv.tax_type, rv.view_state, rv.owner_principal, rv.office, rv.segment,
-	(SELECT count(*) FROM obligation_extension oe WHERE oe.obligation = o.reference)`
+	(SELECT count(*) FROM obligation_extension oe WHERE oe.obligation = o.reference),
+	COALESCE((SELECT oe.override FROM obligation_extension oe
+	          WHERE oe.obligation = o.reference
+	          ORDER BY oe.new_due_date DESC, oe.recorded_at DESC, oe.request DESC LIMIT 1), false),
+	COALESCE((SELECT oe.reason_category FROM obligation_extension oe
+	          WHERE oe.obligation = o.reference
+	          ORDER BY oe.new_due_date DESC, oe.recorded_at DESC, oe.request DESC LIMIT 1), '')`
 
 // ListByTaxpayer returns every obligation visible to actor for one taxpayer TIN,
 // sorted by effective due date. The owner sees all of their registrations; staff
@@ -398,7 +408,8 @@ func scanObligationRecord(row pgx.Row) (obligationRecord, error) {
 		&record.OriginalPeriodEnd, &record.FiledReturn, &record.FirstFiledOn,
 		&record.EscalatedOn, &record.ReviewFlag, &record.Revision,
 		&record.TaxType, &record.ViewState, &record.OwnerPrincipal,
-		&record.Office, &record.Segment, &record.ExtensionsUsed)
+		&record.Office, &record.Segment, &record.ExtensionsUsed,
+		&record.ExtensionOverride, &record.ExtensionReasonCategory)
 	return record, err
 }
 
@@ -547,27 +558,29 @@ func (s *ObligationReader) buildObligationView(record obligationRecord) (Obligat
 		return ObligationView{}, err
 	}
 	return ObligationView{
-		Reference:             record.Reference,
-		RegistrationReference: record.RegistrationReference,
-		ReturnType:            record.ReturnType,
-		TaxType:               record.TaxType,
-		PeriodStart:           record.PeriodStart,
-		PeriodEnd:             record.PeriodEnd,
-		OpensOn:               record.OpensOn,
-		StatutoryDueDate:      record.StatutoryDueDate,
-		EffectiveDueDate:      record.EffectiveDueDate,
-		Extended:              record.ExtendedDueDate != "",
-		ExtendedDueDate:       record.ExtendedDueDate,
-		FinalPeriod:           record.FinalPeriod,
-		OriginalPeriodEnd:     record.OriginalPeriodEnd,
-		ReviewFlag:            record.ReviewFlag,
-		ExtensionsUsed:        record.ExtensionsUsed,
-		State:                 clock.State,
-		DaysRemaining:         clock.DaysRemaining,
-		DaysOverdue:           clock.DaysOverdue,
-		FiledReturn:           record.FiledReturn,
-		Revision:              record.Revision,
-		ViewStale:             record.ViewState == ViewStale,
+		Reference:               record.Reference,
+		RegistrationReference:   record.RegistrationReference,
+		ReturnType:              record.ReturnType,
+		TaxType:                 record.TaxType,
+		PeriodStart:             record.PeriodStart,
+		PeriodEnd:               record.PeriodEnd,
+		OpensOn:                 record.OpensOn,
+		StatutoryDueDate:        record.StatutoryDueDate,
+		EffectiveDueDate:        record.EffectiveDueDate,
+		Extended:                record.ExtendedDueDate != "",
+		ExtendedDueDate:         record.ExtendedDueDate,
+		FinalPeriod:             record.FinalPeriod,
+		OriginalPeriodEnd:       record.OriginalPeriodEnd,
+		ReviewFlag:              record.ReviewFlag,
+		ExtensionsUsed:          record.ExtensionsUsed,
+		ExtensionOverride:       record.ExtensionOverride,
+		ExtensionReasonCategory: record.ExtensionReasonCategory,
+		State:                   clock.State,
+		DaysRemaining:           clock.DaysRemaining,
+		DaysOverdue:             clock.DaysOverdue,
+		FiledReturn:             record.FiledReturn,
+		Revision:                record.Revision,
+		ViewStale:               record.ViewState == ViewStale,
 	}, nil
 }
 
