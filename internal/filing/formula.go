@@ -1,0 +1,36 @@
+package filing
+
+import (
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/filing/formula"
+)
+
+// FormulaDefinition converts a pack return definition into the pure formula
+// evaluator's definition. It copies slices and maps so evaluation cannot
+// mutate validated pack data.
+func FormulaDefinition(def countrypack.ReturnDefinition) formula.Definition {
+	fields := make([]formula.Field, 0, len(def.Fields))
+	for _, field := range def.Fields {
+		fields = append(fields, formula.Field{ID: field.ID, Type: field.Type})
+	}
+	computations := make([]formula.Computation, 0, len(def.Computations))
+	for _, comp := range def.Computations {
+		computations = append(computations, formula.Computation{
+			Target:    comp.Target,
+			Kind:      comp.Kind,
+			Inputs:    append([]string(nil), comp.Inputs...),
+			RateTable: comp.RateTable,
+			Min:       comp.Min,
+			Max:       comp.Max,
+		})
+	}
+	rateTables := make(map[string]formula.RateTable, len(def.RateTables))
+	for name, table := range def.RateTables {
+		rows := make([]formula.RateRow, 0, len(table.Rows))
+		for _, row := range table.Rows {
+			rows = append(rows, formula.RateRow{From: row.From, Until: row.Until, Rate: row.Rate})
+		}
+		rateTables[name] = formula.RateTable{Rows: rows}
+	}
+	return formula.Definition{Fields: fields, Computations: computations, RateTables: rateTables}
+}
