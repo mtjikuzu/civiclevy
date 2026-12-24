@@ -14,11 +14,27 @@ func (d *Dispatcher) deliveryViews(ctx context.Context, tx pgx.Tx, office, subje
 	if subject == "" {
 		names = []string{destination}
 	}
-	rows, err := tx.Query(ctx, `
+	if d.sourceErr != nil {
+		return nil, d.sourceErr
+	}
+	result := make([]View, 0)
+	for i := range d.sources {
+		rows, err := d.deliveryViewsForSource(ctx, tx, &d.sources[i], office, subject, destination, names)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, rows...)
+	}
+	return result, nil
+}
+
+func (d *Dispatcher) deliveryViewsForSource(ctx context.Context, tx pgx.Tx,
+	source *sourceBinding, office, subject, destination string, names []string) ([]View, error) {
+	rows, err := tx.Query(ctx, fmt.Sprintf(`
  SELECT o.subject, o.event_id, o.revision, o.sequence, o.event_type,
         COALESCE(o.data->>'action', ''), COALESCE(o.data->>'target_kind', ''),
         COALESCE(o.data->>'destination', ''), COALESCE(deliveries.details, '{}')
- FROM domain_events_outbox o
+ FROM %s o
  LEFT JOIN LATERAL (
      SELECT jsonb_object_agg(d.destination, jsonb_build_object(
          'state', d.state, 'next_attempt_at', d.next_attempt_at,
@@ -27,19 +43,21 @@ func (d *Dispatcher) deliveryViews(ctx context.Context, tx pgx.Tx, office, subje
              jsonb_build_object('id', l.id, 'dead_lettered_at', l.dead_lettered_at) END,
          'attempts', COALESCE(attempts.details, '[]')
      )) AS details
-     FROM event_delivery d
-     LEFT JOIN event_dead_letter l ON l.delivery_id = d.id AND l.recovered_at IS NULL
+     FROM %s d
+     LEFT JOIN %s l ON l.delivery_id = d.id AND l.recovered_at IS NULL
      LEFT JOIN LATERAL (
          SELECT jsonb_agg(jsonb_build_object(
              'attempt', a.attempt_number, 'outcome', a.outcome,
              'attempted_at', a.attempted_at, 'next_attempt_at', a.next_attempt_at
          ) ORDER BY a.attempt_number) AS details
-         FROM event_delivery_attempt a WHERE a.delivery_id = d.id
+         FROM %s a WHERE a.delivery_id = d.id
      ) attempts ON true
      WHERE d.destination = ANY($3) AND d.event_id = o.event_id
  ) deliveries ON true
  WHERE o.data->>'office' = $1 AND ($2 = '' OR o.subject = $2)
- ORDER BY o.subject, o.revision, o.sequence, o.id`, office, subject, names)
+ ORDER BY o.subject, o.revision, o.sequence, o.id`,
+		source.tables.Outbox, source.tables.Deliveries,
+		source.tables.DeadLetters, source.tables.Attempts), office, subject, names)
 	if err != nil {
 		return nil, fmt.Errorf("read delivery status: %w", err)
 	}
@@ -53,6 +71,7 @@ func (d *Dispatcher) deliveryViews(ctx context.Context, tx pgx.Tx, office, subje
 			&meta.Action, &meta.TargetKind, &meta.Destination, &stored); err != nil {
 			return nil, fmt.Errorf("scan delivery status: %w", err)
 		}
+		meta.Source = source.name()
 		for _, name := range d.registry.subscribersFor(meta) {
 			if subject == "" && name != destination {
 				continue

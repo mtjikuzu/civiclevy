@@ -20,18 +20,18 @@ func (d *Dispatcher) RequeueDeadLetter(ctx context.Context, destination, eventID
 	if d.store == nil {
 		return false, fmt.Errorf("delivery store unavailable")
 	}
+	if d.sourceErr != nil {
+		return false, d.sourceErr
+	}
 	event := audit.Event{Actor: "dispatcher", Office: "system", Channel: audit.ChannelService, Purpose: recoveryAction, Correlation: eventID}
 	found := false
 	err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		l, err := lockLetter(ctx, tx, recoveryKey{destination: destination, eventID: eventID}, "")
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
+		l, source, ok, err := d.lockUnresolvedLetter(ctx, tx, recoveryKey{destination: destination, eventID: eventID}, "")
+		if err != nil || !ok {
 			return err
 		}
 		found = true
-		return d.requeue(ctx, tx, l, event)
+		return d.requeue(ctx, tx, source, l, event)
 	})
 	return found && err == nil, err
 }
@@ -51,14 +51,14 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 		if id <= 0 {
 			return deny("invalid_letter", domain.ErrInvalid)
 		}
-		l, err := lockLetter(ctx, tx, recoveryKey{id: id}, event.Office)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return deny("unresolved_letter_not_found", domain.ErrNotFound)
-		}
+		l, source, found, err := d.lockUnresolvedLetter(ctx, tx, recoveryKey{id: id}, event.Office)
 		if err != nil {
 			return err
 		}
-		return d.requeue(ctx, tx, l, event)
+		if !found {
+			return deny("unresolved_letter_not_found", domain.ErrNotFound)
+		}
+		return d.requeue(ctx, tx, source, l, event)
 	})
 	if err != nil {
 		return err
@@ -66,8 +66,23 @@ func (d *Dispatcher) recoverLetter(ctx context.Context, p auth.Principal, reques
 	return refused
 }
 
-func (d *Dispatcher) requeue(ctx context.Context, tx pgx.Tx, l DeadLetter, event audit.Event) error {
-	if err := resolveLetter(ctx, tx, l, d.clock.Now().UTC()); err != nil {
+func (d *Dispatcher) lockUnresolvedLetter(ctx context.Context, tx pgx.Tx,
+	key recoveryKey, office string) (DeadLetter, *sourceBinding, bool, error) {
+	for i := range d.sources {
+		l, err := lockLetter(ctx, tx, &d.sources[i], key, office)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return DeadLetter{}, nil, false, err
+		}
+		return l, &d.sources[i], true, nil
+	}
+	return DeadLetter{}, nil, false, nil
+}
+
+func (d *Dispatcher) requeue(ctx context.Context, tx pgx.Tx, source *sourceBinding, l DeadLetter, event audit.Event) error {
+	if err := resolveLetter(ctx, tx, source, l, d.clock.Now().UTC()); err != nil {
 		return err
 	}
 	// This is a delivery operation, not another application lifecycle event.

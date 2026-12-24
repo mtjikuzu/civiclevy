@@ -9,10 +9,30 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
-// filterEvent projects the event payload to the fields grant permits. The
-// CloudEvents envelope identity is retained so the destination can acknowledge
-// the event; only Event.Data is filtered. A grant with no field scopes permits
-// nothing and yields an empty payload projection.
+// filterDeliveryEvent projects the transport-neutral event payload to the
+// fields grant permits, retaining envelope identity and routing metadata.
+func filterDeliveryEvent(grant auth.Principal, event Event) (Event, error) {
+	if grantPermitsAll(grant) {
+		return event, nil
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(event.Data, &payload); err != nil {
+		return Event{}, err
+	}
+	filtered, ok := filterJSON(grant, "", payload).(map[string]any)
+	out := event
+	out.Data = json.RawMessage(`{}`)
+	if !ok || len(filtered) == 0 {
+		return out, nil
+	}
+	encoded, err := json.Marshal(filtered)
+	if err != nil {
+		return Event{}, err
+	}
+	out.Data = encoded
+	return out, nil
+}
+
 func filterEvent(grant auth.Principal, event outbox.Event) (outbox.Event, error) {
 	if grantPermitsAll(grant) {
 		return event, nil

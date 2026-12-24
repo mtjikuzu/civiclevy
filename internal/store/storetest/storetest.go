@@ -230,6 +230,21 @@ func CreateDatabase(ctx context.Context, base, name, template string, limit time
 	return err
 }
 
+// CreateMigratedDatabase creates the database name on the server behind base
+// as a clone of the shared migrated template, building and sealing the
+// template first when no test binary has yet. Like CreateDatabase it waits,
+// under ctx, for a server-wide creation slot and bounds the CREATE DATABASE
+// statement itself by limit when limit is positive. Cloning copies the
+// per-database schema and grants, while the roles themselves are cluster-wide
+// and already created by the template migration.
+func CreateMigratedDatabase(ctx context.Context, base, name string, limit time.Duration) error {
+	template, err := migratedTemplate(ctx, base)
+	if err != nil {
+		return fmt.Errorf("prepare migrated template: %w", err)
+	}
+	return CreateDatabase(ctx, base, name, template, limit)
+}
+
 // acquireCreateSlot takes a free creation slot for the session, or when all
 // are busy waits for one picked at random. The slot is a session advisory
 // lock, so it is released when the session ends, even if the process dies.

@@ -17,6 +17,7 @@ import (
 // or a path.Match pattern such as "io.civiclevy.registry.*". An empty
 // Subscription is invalid so no destination ever receives events implicitly.
 type Subscription struct {
+	Source      string
 	EventType   string
 	Action      string
 	TargetKind  string
@@ -24,10 +25,11 @@ type Subscription struct {
 }
 
 func (s Subscription) validate() error {
-	if s.EventType == "" && s.Action == "" && s.TargetKind == "" && s.Destination == "" {
+	if s.Source == "" && s.EventType == "" && s.Action == "" && s.TargetKind == "" && s.Destination == "" {
 		return fmt.Errorf("subscription must select at least one event criterion")
 	}
 	for name, pattern := range map[string]string{
+		"source":      s.Source,
 		"event type":  s.EventType,
 		"action":      s.Action,
 		"target kind": s.TargetKind,
@@ -47,7 +49,8 @@ func (s Subscription) validate() error {
 }
 
 func (s Subscription) matches(meta eventMeta) bool {
-	return matchesPattern(s.EventType, meta.EventType) &&
+	return matchesPattern(s.Source, meta.Source) &&
+		matchesPattern(s.EventType, meta.EventType) &&
 		matchesPattern(s.Action, meta.Action) &&
 		matchesPattern(s.TargetKind, meta.TargetKind) &&
 		matchesPattern(s.Destination, meta.Destination)
@@ -62,6 +65,7 @@ func matchesPattern(pattern, value string) bool {
 }
 
 type eventMeta struct {
+	Source      string
 	EventType   string
 	Action      string
 	TargetKind  string
@@ -77,6 +81,16 @@ func metaFromEvent(event outbox.Event) eventMeta {
 	}
 }
 
+func metaFromDeliveryEvent(source string, event Event) eventMeta {
+	return eventMeta{
+		Source:      source,
+		EventType:   event.Type,
+		Action:      event.Action,
+		TargetKind:  event.TargetKind,
+		Destination: event.Destination,
+	}
+}
+
 // Destination is one local delivery recipient. It is registered with a stable
 // identifier, the explicit set of events it subscribes to, the grant that
 // controls its payload projection and the sender that receives deliveries.
@@ -85,6 +99,7 @@ type Destination struct {
 	Subscriptions []Subscription
 	Grant         auth.Principal
 	Sender        Sender
+	EventSender   EventSender
 }
 
 func (d Destination) subscribed(meta eventMeta) bool {

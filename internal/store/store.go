@@ -4,11 +4,13 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -72,10 +74,13 @@ const (
 
 // Store wraps a PostgreSQL connection pool and its migrated schema.
 type Store struct {
-	key      protected.Key
-	pool     *pgxpool.Pool
-	provider *goose.Provider
-	expected int64
+	key                   protected.Key
+	pool                  *pgxpool.Pool
+	db                    *sql.DB
+	provider              *goose.Provider
+	expected              int64
+	filingSchemaBootstrap bool
+	versionTable          string
 }
 
 // DBTX is the subset of a database handle or transaction that queries and
@@ -96,16 +101,46 @@ func ReportingPool() Option {
 }
 
 type storeConfig struct {
-	reporting   bool
-	key         protected.Key
-	migrations  fs.FS
-	runtimeRole string
+	reporting             bool
+	key                   protected.Key
+	migrations            fs.FS
+	schema                string
+	versionTable          string
+	runtimeRole           string
+	filingSchemaBootstrap bool
 }
 
 // WithMigrations overrides the embedded migration set with fsys. The
 // filesystem must hold versioned goose SQL files at its root.
 func WithMigrations(fsys fs.FS) Option {
 	return func(c *storeConfig) { c.migrations = fsys }
+}
+
+// WithSchema sets the schema that migrated queries resolve against. The
+// default is registry.
+func WithSchema(schema string) Option {
+	return func(c *storeConfig) { c.schema = schema }
+}
+
+// WithRuntimeRole sets the least-privileged role each service connection
+// switches to. An empty role leaves the pool on the connection URL's role.
+func WithRuntimeRole(role string) Option {
+	return func(c *storeConfig) { c.runtimeRole = role }
+}
+
+// WithVersionTable sets the goose version table name, optionally schema
+// qualified. The default resolves goose_db_version through the search_path so
+// the registry's first migration can move it from public.
+func WithVersionTable(table string) Option {
+	return func(c *storeConfig) { c.versionTable = table }
+}
+
+// WithFilingSchemaBootstrap makes Init ensure the Filing schema exists under
+// the owner role before goose creates the version table. Filing's first
+// migration creates the schema, so the version table needs the schema to exist
+// first to sit inside it.
+func WithFilingSchemaBootstrap() Option {
+	return func(c *storeConfig) { c.filingSchemaBootstrap = true }
 }
 
 // WithoutRuntimeRole leaves the pool on its connection URL's session role.
@@ -117,11 +152,11 @@ func WithoutRuntimeRole() Option {
 
 // configurePool sets the shared search_path and makes service connections run
 // as the least-privileged runtime role.
-func configurePool(poolCfg *pgxpool.Config, runtimeRole string) {
-	// Before the registry schema exists, fresh migrations resolve unqualified
-	// names in public. Once migration 199 creates registry, it is the first
-	// schema for every migrated query; the runtime role has no public rights.
-	poolCfg.ConnConfig.RuntimeParams["search_path"] = "registry, public"
+func configurePool(poolCfg *pgxpool.Config, schema, runtimeRole string) {
+	// Before a module schema exists, fresh migrations resolve unqualified names
+	// in public. Once it exists, it is the first schema for every migrated
+	// query; the runtime role has no public rights.
+	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ", public"
 	if runtimeRole == "" {
 		return
 	}
@@ -129,7 +164,7 @@ func configurePool(poolCfg *pgxpool.Config, runtimeRole string) {
 		if err := assumeRole(ctx, conn, runtimeRole); err != nil {
 			return err
 		}
-		if _, err := conn.Exec(ctx, "SET search_path = registry"); err != nil {
+		if _, err := conn.Exec(ctx, "SET search_path = "+schema); err != nil {
 			return fmt.Errorf("set runtime search_path: %w", err)
 		}
 		return nil
@@ -149,7 +184,12 @@ func assumeRole(ctx context.Context, conn *pgx.Conn, role string) error {
 // New parses url and prepares a connection pool. It does not require the
 // database to be reachable yet; connectivity is checked by Ready and Init.
 func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
-	cfg := storeConfig{key: protected.ProfileKey(nil), migrations: defaultMigrations, runtimeRole: RuntimeRole}
+	cfg := storeConfig{
+		key:         protected.ProfileKey(nil),
+		migrations:  defaultMigrations,
+		schema:      "registry",
+		runtimeRole: RuntimeRole,
+	}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -163,21 +203,32 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		poolCfg.MinConns = 0
 		poolCfg.MinIdleConns = 0
 	}
-	configurePool(poolCfg, cfg.runtimeRole)
+	configurePool(poolCfg, cfg.schema, cfg.runtimeRole)
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create connection pool: %w", err)
 	}
 
 	db := stdlib.OpenDB(*poolCfg.ConnConfig)
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, cfg.migrations)
+	providerOpts := []goose.ProviderOption{}
+	if cfg.versionTable != "" {
+		providerOpts = append(providerOpts, goose.WithTableName(cfg.versionTable))
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, cfg.migrations, providerOpts...)
 	if err != nil {
 		pool.Close()
 		_ = db.Close()
 		return nil, fmt.Errorf("create migration provider: %w", err)
 	}
 
-	s := &Store{key: cfg.key, pool: pool, provider: provider}
+	s := &Store{
+		key:                   cfg.key,
+		pool:                  pool,
+		db:                    db,
+		provider:              provider,
+		filingSchemaBootstrap: cfg.filingSchemaBootstrap,
+		versionTable:          cfg.versionTable,
+	}
 	expected, err := s.expectedVersion()
 	if err != nil {
 		s.Close()
@@ -191,10 +242,58 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 // Init applies the configured migrations in order. It is safe to run more than
 // once: already-applied migrations are skipped.
 func (s *Store) Init(ctx context.Context) error {
+	if s.filingSchemaBootstrap {
+		if err := s.ensureSchema(ctx); err != nil {
+			return fmt.Errorf("ensure Filing schema: %w", err)
+		}
+	}
 	if _, err := s.provider.Up(ctx); err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
+}
+
+// ensureSchema creates the Filing schema before goose creates its version
+// table inside it. Parallel startups can race on schema creation, so a
+// duplicate-schema error is retried like a concurrent role update.
+func (s *Store) ensureSchema(ctx context.Context) error {
+	return retryCatalog(ctx, 100, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, "CREATE SCHEMA IF NOT EXISTS filing AUTHORIZATION civiclevy_owner")
+		return err
+	})
+}
+
+func retryCatalog(ctx context.Context, attempts int, exec func(context.Context) error) error {
+	var lastErr error
+	for range attempts {
+		err := exec(ctx)
+		if err == nil {
+			return nil
+		}
+		if !isCatalogRace(err) {
+			return err
+		}
+		lastErr = err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	return fmt.Errorf("create Filing schema after retries: %w", lastErr)
+}
+
+func isCatalogRace(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return false
+	}
+	switch pgErr.Code {
+	case "23505", "42P06", "40001", "40P01", "XX000":
+		return true
+	default:
+		return false
+	}
 }
 
 // Ready reports nil only when the database is reachable and the schema is at
@@ -217,8 +316,12 @@ func (s *Store) Ready(ctx context.Context) error {
 // no migrations have been applied yet.
 func (s *Store) SchemaVersion(ctx context.Context) (int64, error) {
 	var version int64
+	table := "goose_db_version"
+	if s.versionTable != "" {
+		table = s.versionTable
+	}
 	err := s.pool.QueryRow(ctx,
-		"SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied",
+		"SELECT COALESCE(MAX(version_id), 0) FROM "+table+" WHERE is_applied",
 	).Scan(&version)
 	if err != nil {
 		if isUndefinedTable(err) {
