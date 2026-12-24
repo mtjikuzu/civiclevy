@@ -19,6 +19,19 @@
     "box_05_net_tax_due": "0.00"
   },
   "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "computations": [
+    {
+      "target": "box_02_output_vat",
+      "kind": "multiply_rate",
+      "inputs": ["box_01_std_sales"],
+      "rateTable": "standard"
+    },
+    {
+      "target": "box_05_net_tax_due",
+      "kind": "subtract",
+      "inputs": ["box_02_output_vat", "box_03_input_vat", "box_04_import_vat"]
+    }
+  ],
   "rateTables": {
     "standard": {
       "rows": [

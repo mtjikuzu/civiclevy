@@ -1,0 +1,112 @@
+package formula
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// Formula kinds evaluated by this package.
+const (
+	KindSum          = "sum"
+	KindSubtract     = "subtract"
+	KindMultiplyRate = "multiply_rate"
+	KindClamp        = "clamp"
+)
+
+// Field types a return form may declare.
+const (
+	FieldTypeMoney       = "money"
+	FieldTypeWholeNumber = "whole_number"
+	FieldTypeRate        = "rate"
+	FieldTypeDate        = "date"
+	FieldTypeText        = "text"
+	FieldTypeChoice      = "choice"
+	FieldTypeBoolean     = "boolean"
+)
+
+const (
+	maxRateFractionDigits = 9
+	dayLayout             = "2006-01-02"
+)
+
+// Field declares one named value of a return form.
+type Field struct {
+	ID   string
+	Type string
+}
+
+// Computation declares one computed target field. Inputs name declared fields
+// or targets of other computations. Min and Max are clamp bounds encoded as
+// decimal strings; RateTable names a dated table used by multiply_rate.
+type Computation struct {
+	Target    string
+	Kind      string
+	Inputs    []string
+	RateTable string
+	Min       string
+	Max       string
+}
+
+// RateTable holds dated rate rows. From is inclusive and Until is exclusive;
+// an empty Until runs to the end of the form's life.
+type RateTable struct {
+	Rows []RateRow
+}
+
+// RateRow is one dated rate.
+type RateRow struct {
+	From  string
+	Until string
+	Rate  string
+}
+
+// Definition is the subset of a return form needed to evaluate its
+// computations.
+type Definition struct {
+	Fields       []Field
+	Computations []Computation
+	RateTables   map[string]RateTable
+}
+
+// Policy supplies the pack's unit of account, money scale and rounding rule.
+type Policy struct {
+	Currency string
+	Scale    int
+	Rounding string
+}
+
+// ErrRuleMissing marks a typed refusal when a rate table has no row in force
+// on the evaluation day.
+var ErrRuleMissing = errors.New("formula: rule_missing")
+
+// ErrInvalidDefinition rejects a formula definition that cannot be evaluated.
+var ErrInvalidDefinition = errors.New("formula: invalid definition")
+
+// ErrInvalidValue rejects an input value missing, mistyped or outside the
+// pack's money unit.
+var ErrInvalidValue = errors.New("formula: invalid value")
+
+// RuleMissingError is the typed refusal for a missing dated rate row.
+type RuleMissingError struct {
+	Target string
+	Table  string
+	Day    string
+}
+
+func (e *RuleMissingError) Error() string {
+	return fmt.Sprintf("%s: no %s rate row in force on %s", ErrRuleMissing.Error(), e.Table, e.Day)
+}
+
+// Unwrap matches errors.Is(err, ErrRuleMissing).
+func (e *RuleMissingError) Unwrap() error { return ErrRuleMissing }
+
+// Conflict reports the stable 409 reason for the missing rule.
+func (e *RuleMissingError) Conflict() domain.ConflictInfo {
+	return domain.ConflictInfo{
+		Pointer: "/fields/" + e.Target,
+		Reason:  domain.ReasonRuleMissing,
+		Detail:  "no rate row is in force for that day",
+	}
+}
