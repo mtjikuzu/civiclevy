@@ -12863,6 +12863,31 @@ components:
         rate_tables:
           type: object
           additionalProperties: { $ref: '#/components/schemas/ReturnRateTable' }
+        bracket_tables:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/ReturnBracketTable' }
+    ReturnBracketBand:
+      type: object
+      required: [rate]
+      properties:
+        up_to: { type: string, description: Inclusive upper bound in the pack money scale; omitted on the final band covers every amount above. }
+        rate: { type: string }
+    ReturnBracketRow:
+      type: object
+      required: [from, bands]
+      properties:
+        from: { type: string, format: date }
+        until: { type: string, format: date }
+        bands:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnBracketBand' }
+    ReturnBracketTable:
+      type: object
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnBracketRow' }
     ReturnDefinitionField:
       type: object
       required: [id, type, required]

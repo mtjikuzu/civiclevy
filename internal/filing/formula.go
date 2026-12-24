@@ -16,12 +16,13 @@ func FormulaDefinition(def countrypack.ReturnDefinition) formula.Definition {
 	computations := make([]formula.Computation, 0, len(def.Computations))
 	for _, comp := range def.Computations {
 		computations = append(computations, formula.Computation{
-			Target:    comp.Target,
-			Kind:      comp.Kind,
-			Inputs:    append([]string(nil), comp.Inputs...),
-			RateTable: comp.RateTable,
-			Min:       comp.Min,
-			Max:       comp.Max,
+			Target:       comp.Target,
+			Kind:         comp.Kind,
+			Inputs:       append([]string(nil), comp.Inputs...),
+			RateTable:    comp.RateTable,
+			BracketTable: comp.BracketTable,
+			Min:          comp.Min,
+			Max:          comp.Max,
 		})
 	}
 	validations := make([]formula.ValidationRule, 0, len(def.Validations))
@@ -52,5 +53,23 @@ func FormulaDefinition(def countrypack.ReturnDefinition) formula.Definition {
 		}
 		rateTables[name] = formula.RateTable{Rows: rows}
 	}
-	return formula.Definition{Fields: fields, Computations: computations, Validations: validations, RateTables: rateTables}
+	bracketTables := make(map[string]formula.BracketTable, len(def.BracketTables))
+	for name, table := range def.BracketTables {
+		rows := make([]formula.BracketRow, 0, len(table.Rows))
+		for _, row := range table.Rows {
+			bands := make([]formula.BracketBand, 0, len(row.Bands))
+			for _, band := range row.Bands {
+				bands = append(bands, formula.BracketBand{UpTo: band.UpTo, Rate: band.Rate})
+			}
+			rows = append(rows, formula.BracketRow{From: row.From, Until: row.Until, Bands: bands})
+		}
+		bracketTables[name] = formula.BracketTable{Rows: rows}
+	}
+	return formula.Definition{
+		Fields:        fields,
+		Computations:  computations,
+		Validations:   validations,
+		RateTables:    rateTables,
+		BracketTables: bracketTables,
+	}
 }

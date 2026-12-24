@@ -14,6 +14,7 @@ const (
 	KindSubtract     = "subtract"
 	KindMultiplyRate = "multiply_rate"
 	KindClamp        = "clamp"
+	KindBracket      = "bracket"
 )
 
 // Validation tiers. Every failed rule is reported with its tier.
@@ -56,14 +57,16 @@ type Field struct {
 
 // Computation declares one computed target field. Inputs name declared fields
 // or targets of other computations. Min and Max are clamp bounds encoded as
-// decimal strings; RateTable names a dated table used by multiply_rate.
+// decimal strings; RateTable names a dated table used by multiply_rate and
+// BracketTable names a dated progressive band table used by bracket.
 type Computation struct {
-	Target    string
-	Kind      string
-	Inputs    []string
-	RateTable string
-	Min       string
-	Max       string
+	Target       string
+	Kind         string
+	Inputs       []string
+	RateTable    string
+	BracketTable string
+	Min          string
+	Max          string
 }
 
 // RateTable holds dated rate rows. From is inclusive and Until is exclusive;
@@ -77,6 +80,27 @@ type RateRow struct {
 	From  string
 	Until string
 	Rate  string
+}
+
+// BracketTable holds dated progressive band schedules. From is inclusive and
+// Until is exclusive; an empty Until runs to the end of the form's life.
+type BracketTable struct {
+	Rows []BracketRow
+}
+
+// BracketRow is one dated progressive band schedule.
+type BracketRow struct {
+	From  string
+	Until string
+	Bands []BracketBand
+}
+
+// BracketBand is one progressive slice. UpTo is the inclusive upper bound in
+// the pack money scale; an empty UpTo on the final band covers every amount
+// above the previous band. Rate is a percentage.
+type BracketBand struct {
+	UpTo string
+	Rate string
 }
 
 // ValidationRule declares one validation rule. Reason is the unique reason
@@ -115,10 +139,11 @@ func (i Issue) Code() string { return i.Reason }
 // Definition is the subset of a return form needed to evaluate its
 // computations and validations.
 type Definition struct {
-	Fields       []Field
-	Computations []Computation
-	Validations  []ValidationRule
-	RateTables   map[string]RateTable
+	Fields        []Field
+	Computations  []Computation
+	Validations   []ValidationRule
+	RateTables    map[string]RateTable
+	BracketTables map[string]BracketTable
 }
 
 // Policy supplies the pack's unit of account, money scale and rounding rule.
