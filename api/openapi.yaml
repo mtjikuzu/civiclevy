@@ -195,6 +195,7 @@ info:
     - `field_packet_conflict`
     - `bank_account_in_use`
     - `duplicate_hold`
+    - `registration_not_eligible`
     - `rule_missing`
 
     ## Public issuer resource
@@ -9812,6 +9813,7 @@ components:
         - field_packet_conflict
         - bank_account_in_use
         - duplicate_hold
+        - registration_not_eligible
         - rule_missing
 
     Choice:

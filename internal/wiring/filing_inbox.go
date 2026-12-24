@@ -125,11 +125,11 @@ func (r filingSnapshotReader) RegistrationSnapshot(ctx context.Context, ref stri
 	return out, nil
 }
 
-func newFilingInbox(filingStore *store.Store, c clock.Clock, reader filing.SnapshotReader) *filing.ViewReceiver {
+func newFilingInbox(filingStore *store.Store, c clock.Clock, pack *countrypack.Pack, reader filing.SnapshotReader) *filing.ViewReceiver {
 	if filingStore == nil {
 		return nil
 	}
-	projector := filing.NewViewProjector(reader, c)
+	projector := filing.NewViewProjector(reader, c, pack)
 	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(projector.Apply))
 	return filing.NewViewReceiver(inbox)
 }
