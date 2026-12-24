@@ -318,7 +318,6 @@ type restorableObligation struct {
 	reference    string
 	opensOn      string
 	effectiveDue string
-	extendedDue  string
 	revision     int
 }
 
@@ -341,7 +340,7 @@ func lockRestorableObligations(ctx context.Context, tx pgx.Tx,
 	registration, day string,
 ) ([]restorableObligation, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT reference, opens_on, effective_due_date, extended_due_date, revision
+		`SELECT reference, opens_on, effective_due_date, revision
 		 FROM obligation
 		 WHERE registration_reference = $1 AND state = $2 AND cancel_reason = $3
 		   AND period_end > $4
@@ -355,7 +354,7 @@ func lockRestorableObligations(ctx context.Context, tx pgx.Tx,
 	for rows.Next() {
 		var obligation restorableObligation
 		if err := rows.Scan(&obligation.reference, &obligation.opensOn,
-			&obligation.effectiveDue, &obligation.extendedDue, &obligation.revision); err != nil {
+			&obligation.effectiveDue, &obligation.revision); err != nil {
 			return nil, fmt.Errorf("scan obligation to restore for %s: %w", registration, err)
 		}
 		obligations = append(obligations, obligation)
@@ -369,8 +368,10 @@ func lockRestorableObligations(ctx context.Context, tx pgx.Tx,
 func restoreSuspendedObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	obligation restorableObligation, sourceEvent, actor, day string, now time.Time,
 ) error {
-	state := obligationClockState(obligation.opensOn, obligation.effectiveDue,
-		obligation.extendedDue, day)
+	state := ObligationClockState(Obligation{
+		OpensOn: obligation.opensOn, EffectiveDueDate: obligation.effectiveDue,
+		State: ObligationOpen,
+	}, day)
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation SET state = $2, cancel_reason = '', revision = revision + 1
 		 WHERE reference = $1 AND revision = $3 AND state = $4`,
@@ -386,18 +387,4 @@ func restoreSuspendedObligation(ctx context.Context, tx pgx.Tx, view Registratio
 		return err
 	}
 	return publishObligationRestored(ctx, tx, view, obligation.reference, sourceEvent, now)
-}
-
-func obligationClockState(opensOn, effectiveDue, extendedDue, day string) string {
-	if day < opensOn {
-		return ObligationScheduled
-	}
-	due := effectiveDue
-	if extendedDue != "" {
-		due = extendedDue
-	}
-	if day <= due {
-		return ObligationOpen
-	}
-	return ObligationOverdue
 }
