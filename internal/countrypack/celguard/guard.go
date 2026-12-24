@@ -6,8 +6,12 @@ package celguard
 import (
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/google/cel-go/cel"
+	celast "github.com/google/cel-go/common/ast"
+	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/interpreter"
 )
 
@@ -69,6 +73,22 @@ func (g Guard) Program() cel.Program {
 	return g.program
 }
 
+// Identifiers returns the sorted identifier names referenced by the guard's
+// checked expression. It returns nil for an uncompiled guard.
+func (g Guard) Identifiers() []string {
+	if g.ast == nil || g.ast.NativeRep() == nil {
+		return nil
+	}
+	names := make(map[string]bool)
+	collectIdentifiers(g.ast.NativeRep().Expr(), names, nil)
+	out := make([]string, 0, len(names))
+	for name := range names {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Compile builds a CEL environment from inputs, parses and type-checks each
 // guard, requires a boolean result, and returns the compiled guards. Any error
 // caused by a guard names that guard.
@@ -104,7 +124,17 @@ func Compile(inputs []Input, guards []Guard) ([]Guard, error) {
 
 // compileGuard parses, type-checks and compiles one guard into env.
 func compileGuard(env *cel.Env, g Guard) (Guard, error) {
-	ast, issues := env.Compile(g.Expression)
+	parsed, issues := env.Parse(g.Expression)
+	if issues != nil && issues.Err() != nil {
+		return Guard{}, fmt.Errorf("guard %q: %w", g.Name, issues.Err())
+	}
+	if parsed == nil {
+		return Guard{}, fmt.Errorf("guard %q: expression did not parse", g.Name)
+	}
+	if containsDecimalLiteral(parsed.NativeRep().Expr()) {
+		return Guard{}, fmt.Errorf("guard %q: decimal literal not allowed; money is whole minor units", g.Name)
+	}
+	ast, issues := env.Check(parsed)
 	if issues != nil && issues.Err() != nil {
 		return Guard{}, fmt.Errorf("guard %q: %w", g.Name, issues.Err())
 	}
@@ -227,4 +257,109 @@ func typeFor(name string) (*cel.Type, error) {
 	default:
 		return nil, fmt.Errorf("unsupported type %q", name)
 	}
+}
+
+func containsDecimalLiteral(e celast.Expr) bool {
+	if e == nil {
+		return false
+	}
+	if e.Kind() == celast.LiteralKind {
+		_, ok := e.AsLiteral().(types.Double)
+		return ok
+	}
+	for _, child := range childExpressions(e) {
+		if containsDecimalLiteral(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func childExpressions(e celast.Expr) []celast.Expr {
+	switch e.Kind() {
+	case celast.CallKind:
+		return callChildren(e.AsCall())
+	case celast.ListKind:
+		return e.AsList().Elements()
+	case celast.MapKind:
+		return mapChildren(e.AsMap())
+	case celast.SelectKind:
+		return []celast.Expr{e.AsSelect().Operand()}
+	case celast.StructKind:
+		return structChildren(e.AsStruct())
+	case celast.ComprehensionKind:
+		comp := e.AsComprehension()
+		return []celast.Expr{
+			comp.IterRange(), comp.AccuInit(), comp.LoopCondition(), comp.LoopStep(), comp.Result(),
+		}
+	default:
+		return nil
+	}
+}
+
+func callChildren(call celast.CallExpr) []celast.Expr {
+	children := make([]celast.Expr, 0, len(call.Args())+1)
+	if call.IsMemberFunction() {
+		children = append(children, call.Target())
+	}
+	return append(children, call.Args()...)
+}
+
+func mapChildren(m celast.MapExpr) []celast.Expr {
+	children := make([]celast.Expr, 0, len(m.Entries())*2)
+	for _, entry := range m.Entries() {
+		pair := entry.AsMapEntry()
+		children = append(children, pair.Key(), pair.Value())
+	}
+	return children
+}
+
+func structChildren(s celast.StructExpr) []celast.Expr {
+	children := make([]celast.Expr, 0, len(s.Fields()))
+	for _, entry := range s.Fields() {
+		children = append(children, entry.AsStructField().Value())
+	}
+	return children
+}
+
+func collectIdentifiers(e celast.Expr, names, locals map[string]bool) {
+	if e == nil {
+		return
+	}
+	if e.Kind() == celast.IdentKind {
+		name := e.AsIdent()
+		if !locals[name] && !strings.HasPrefix(name, "@") {
+			names[name] = true
+		}
+		return
+	}
+	if e.Kind() == celast.ComprehensionKind {
+		collectComprehensionIdentifiers(e.AsComprehension(), names, locals)
+		return
+	}
+	for _, child := range childExpressions(e) {
+		collectIdentifiers(child, names, locals)
+	}
+}
+
+func collectComprehensionIdentifiers(comp celast.ComprehensionExpr, names, locals map[string]bool) {
+	collectIdentifiers(comp.IterRange(), names, locals)
+	inner := copyLocals(locals)
+	inner[comp.IterVar()] = true
+	inner[comp.AccuVar()] = true
+	if comp.HasIterVar2() {
+		inner[comp.IterVar2()] = true
+	}
+	collectIdentifiers(comp.AccuInit(), names, inner)
+	collectIdentifiers(comp.LoopCondition(), names, inner)
+	collectIdentifiers(comp.LoopStep(), names, inner)
+	collectIdentifiers(comp.Result(), names, inner)
+}
+
+func copyLocals(locals map[string]bool) map[string]bool {
+	inner := make(map[string]bool, len(locals)+3)
+	for name := range locals {
+		inner[name] = true
+	}
+	return inner
 }
