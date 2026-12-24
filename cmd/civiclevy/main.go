@@ -91,7 +91,7 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		return fmt.Errorf("load country pack: %w", err)
 	}
 
-	st, ready, closeStore, err := buildReadiness(ctx, getenv, logger)
+	stores, ready, closeStore, err := buildReadiness(ctx, getenv, logger)
 	if err != nil {
 		return err
 	}
@@ -103,8 +103,8 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	}
 
 	opts := wiring.Routes(pack, nil)
-	if st != nil {
-		storeOpts, err := wireStoreServices(ctx, st, pack, c, getenv, logger)
+	if stores != nil {
+		storeOpts, err := wireStoreServices(ctx, stores, pack, c, getenv, logger)
 		if err != nil {
 			return err
 		}
@@ -128,15 +128,15 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 // wireStoreServices builds the database-backed slice services, returns their
 // routes and starts the background work that depends on them: the daily
 // scheduler and the event dispatcher with its after-poll hooks.
-func wireStoreServices(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.Clock,
+func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *countrypack.Pack, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
-	services, err := wiring.Build(st, pack, c, getenv, logger)
+	services, err := wiring.Build(stores.Registry, pack, c, getenv, logger, wiring.WithFilingStore(stores.Filing))
 	if err != nil {
 		return nil, err
 	}
 	regSvc := services.Registration
 	// Two item workers plus an independent lease heartbeat.
-	workers, err := st.WorkerPool(ctx, clearance.EscalationWorkers+1)
+	workers, err := stores.Registry.WorkerPool(ctx, clearance.EscalationWorkers+1)
 	if err != nil {
 		return nil, err
 	}
@@ -196,10 +196,11 @@ func ensureListener(ctx context.Context, getenv func(string) string, l net.Liste
 	return bound, nil
 }
 
-// buildReadiness wires the store and readiness checker from DATABASE_URL.
-// When the database is absent readiness stays unavailable; when present it
-// reports store readiness. The returned cleanup closes the store.
-func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (*store.Store, server.ReadinessChecker, func(), error) {
+// buildReadiness opens the registry and Filing stores from DATABASE_URL,
+// applies the registry migration set and then Filing's, and reports readiness
+// only when both schemas match their expected versions. When the database is
+// absent readiness stays unavailable; the returned cleanup closes both stores.
+func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (*wiring.Stores, server.ReadinessChecker, func(), error) {
 	noop := func() {
 		// No store was opened, so there is nothing to clean up.
 	}
@@ -212,17 +213,34 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 		return nil, ready, noop, nil
 	}
 
-	st, err := store.New(ctx, dbURL, store.WithProfileKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")))))
+	registry, err := store.New(ctx, dbURL, store.WithProfileKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")))))
 	if err != nil {
 		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
 	}
-	if err := st.Init(ctx); err != nil {
-		logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
-	} else if err := party.BackfillContacts(ctx, st); err != nil {
-		st.Close()
-		return nil, nil, noop, fmt.Errorf("protect existing contacts: %w", err)
+	filingStore, err := wiring.OpenFilingStore(ctx, dbURL)
+	if err != nil {
+		registry.Close()
+		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
 	}
-	return st, st, st.Close, nil
+	stores := &wiring.Stores{Registry: registry, Filing: filingStore}
+	initialised := true
+	if err := registry.Init(ctx); err != nil {
+		logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
+		initialised = false
+	}
+	if initialised {
+		if err := filingStore.Init(ctx); err != nil {
+			logger.ErrorContext(ctx, "database initialisation failed; readiness will stay unavailable", slog.Any("error", err))
+			initialised = false
+		}
+	}
+	if initialised {
+		if err := party.BackfillContacts(ctx, registry); err != nil {
+			stores.Close()
+			return nil, nil, noop, fmt.Errorf("protect existing contacts: %w", err)
+		}
+	}
+	return stores, stores, stores.Close, nil
 }
 
 func resolverFor(ctx context.Context, getenv func(string) string, logger *slog.Logger) auth.Resolver {

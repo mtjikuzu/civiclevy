@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -24,7 +25,7 @@ func profileCutoffArg(cutoff time.Time) any {
 // to the append-only history. Repeating the same approved revision is a no-op.
 func (s *Service) recordProfileEffectiveRevision(ctx context.Context, db store.DBTX,
 	in profileIntervalRecordInput) error {
-	normalized, recordedAt, err := normalizeProfileIntervalInput(in)
+	normalized, recordedAt, err := normalizeProfileIntervalInput(in, s.pack)
 	if err != nil {
 		return err
 	}
@@ -61,7 +62,7 @@ func (s *Service) recordProfileEffectiveRevision(ctx context.Context, db store.D
 	return insertProfileIntervalHistory(ctx, db, normalized, recordedAt, paths, mutationContext.Channel)
 }
 
-func normalizeProfileIntervalInput(in profileIntervalRecordInput) (profileIntervalRecordInput, time.Time, error) {
+func normalizeProfileIntervalInput(in profileIntervalRecordInput, packs ...*countrypack.Pack) (profileIntervalRecordInput, time.Time, error) {
 	in.Party = strings.TrimSpace(in.Party)
 	if in.Party == "" || in.Revision < 1 {
 		return in, time.Time{}, fmt.Errorf("record profile effective revision: party and positive revision are required")
@@ -70,7 +71,11 @@ func normalizeProfileIntervalInput(in profileIntervalRecordInput) (profileInterv
 		return in, time.Time{}, fmt.Errorf("record profile effective revision: recorded time is required")
 	}
 	if strings.TrimSpace(in.EffectiveDate) == "" {
-		in.EffectiveDate = in.RecordedAt.UTC().Format(time.DateOnly)
+		var pack *countrypack.Pack
+		if len(packs) > 0 {
+			pack = packs[0]
+		}
+		in.EffectiveDate = localDay(pack, in.RecordedAt)
 	}
 	in.EffectiveDate = strings.TrimSpace(in.EffectiveDate)
 	if err := validateProfileEffectiveDate(in.EffectiveDate); err != nil {

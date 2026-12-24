@@ -188,8 +188,8 @@ func e3aAssertDay7DailyRunsEmitOneReminder(t *testing.T, s *testServer, clk *mut
 	}
 	if got := scalarString(t, s.store,
 		`SELECT COALESCE(to_char(reminder_sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '') FROM type_registration_status_request WHERE reference = $1`,
-		requestRef); got != at.UTC().Format(time.RFC3339) {
-		t.Fatalf("reminder sent at = %q, want %s", got, at.UTC().Format(time.RFC3339))
+		requestRef); got != at.In(time.UTC).Format(time.RFC3339) {
+		t.Fatalf("reminder sent at = %q, want %s", got, at.In(time.UTC).Format(time.RFC3339))
 	}
 }
 

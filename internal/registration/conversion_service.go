@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 )
@@ -49,7 +50,7 @@ func (s *Service) ConvertPass(ctx context.Context, actor auth.Principal, request
 		if len(issues) > 0 {
 			return party.Draft{}, validationError(issues)
 		}
-		p, err := lockConvertiblePass(ctx, tx, app, now)
+		p, err := lockConvertiblePass(ctx, tx, app, now, s.pack)
 		if err != nil {
 			return party.Draft{}, err
 		}
@@ -60,12 +61,13 @@ func (s *Service) ConvertPass(ctx context.Context, actor auth.Principal, request
 	})
 }
 
-func lockConvertiblePass(ctx context.Context, tx pgx.Tx, app Application, now time.Time) (TradingPass, error) {
+func lockConvertiblePass(ctx context.Context, tx pgx.Tx, app Application, now time.Time,
+	pack *countrypack.Pack) (TradingPass, error) {
 	p, err := lockPass(ctx, tx, app.Party)
 	if err != nil {
 		return TradingPass{}, err
 	}
-	switch p.stateAt(now) {
+	switch p.stateAt(now, pack) {
 	case passLive, passExpired:
 		return p, nil
 	default:
@@ -76,7 +78,7 @@ func lockConvertiblePass(ctx context.Context, tx pgx.Tx, app Application, now ti
 // Recheck the binding before excluding this party from duplicate screening.
 func (s *Service) validateConversion(ctx context.Context, tx pgx.Tx, app Application, now time.Time) error {
 	// Always lock the pass before its party, including on resubmission.
-	if _, err := lockConvertiblePass(ctx, tx, app, now); err != nil {
+	if _, err := lockConvertiblePass(ctx, tx, app, now, s.pack); err != nil {
 		return err
 	}
 	target, found, err := loadPartyByReference(ctx, tx, app.Party, true)
@@ -113,7 +115,7 @@ func advancePartyProfile(ctx context.Context, tx pgx.Tx, app Application, now ti
 func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, in identityCreateInput) (TINRecord, error) {
 	app, actor, reason, effectiveDate, now, requestID :=
 		*in.app, in.actor, in.reason, in.effectiveDate, in.now, in.requestID
-	p, err := lockConvertiblePass(ctx, tx, app, now)
+	p, err := lockConvertiblePass(ctx, tx, app, now, s.pack)
 	if err != nil {
 		return TINRecord{}, err
 	}
@@ -135,6 +137,6 @@ func (s *Service) convertIdentity(ctx context.Context, tx pgx.Tx, in identityCre
 	if err := transitionPass(ctx, tx, p, passConverted); err != nil {
 		return TINRecord{}, err
 	}
-	err = s.writeHistory(ctx, tx, historyInput{target: p.Identifier, revision: p.Revision + 1, action: actionPassConverted, actor: actor, office: app.Office, previous: p.stateAt(now), next: passConverted, changed: []string{fieldState, "successor"}, reason: app.Reference, purpose: purposePass, channel: channelService, requestID: requestID})
+	err = s.writeHistory(ctx, tx, historyInput{target: p.Identifier, revision: p.Revision + 1, action: actionPassConverted, actor: actor, office: app.Office, previous: p.stateAt(now, s.pack), next: passConverted, changed: []string{fieldState, "successor"}, reason: app.Reference, purpose: purposePass, channel: channelService, requestID: requestID})
 	return taxpayer, err
 }

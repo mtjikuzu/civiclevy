@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"strings"
 	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 // Mandate states and history actions.
@@ -149,11 +151,15 @@ func MandateEffectiveState(state, validUntil, day string) string {
 
 // MandateEffectiveStart returns the day authority begins for an accepted
 // mandate: the later of valid_from and the acceptance day.
-func MandateEffectiveStart(validFrom string, acceptedAt *time.Time) string {
+func MandateEffectiveStart(validFrom string, acceptedAt *time.Time, packs ...*countrypack.Pack) string {
 	if acceptedAt == nil {
 		return ""
 	}
-	acceptedDay := acceptedAt.UTC().Format("2006-01-02")
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	acceptedDay := localDay(pack, *acceptedAt)
 	if acceptedDay > validFrom {
 		return acceptedDay
 	}

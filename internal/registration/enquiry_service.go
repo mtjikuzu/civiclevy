@@ -117,7 +117,7 @@ func (s *Service) enquiryOutcome(ctx context.Context, tx pgx.Tx, recipient strin
 	if reason := enquiryGrantValidity(grant, now); reason != "" {
 		return restrictedTraderEnquiry(recipient, target.traderID, reason, grant.Fields)
 	}
-	return s.enquiryAnswer(ctx, tx, recipient, target, grant, now.Format(time.DateOnly), now)
+	return s.enquiryAnswer(ctx, tx, recipient, target, grant, localDay(s.pack, now), now)
 }
 
 func (s *Service) denyTraderEnquiry(ctx context.Context, actor auth.Principal, requestID, reason string, cause error) error {
@@ -356,10 +356,10 @@ func (s *Service) enquiryCustomsActive(ctx context.Context, tx pgx.Tx, target en
 			registrations[i].State != TypeRegistrationStateActive {
 			continue
 		}
-		if err := hydrateTypeRegistration(ctx, tx, &registrations[i]); err != nil {
+		if err := hydrateTypeRegistration(ctx, tx, &registrations[i], s.pack); err != nil {
 			return false, err
 		}
-		if membershipStateAsOf(registrations[i], today) == TypeRegistrationStateActive {
+		if membershipStateAsOf(registrations[i], today, s.pack) == TypeRegistrationStateActive {
 			return true, nil
 		}
 	}
@@ -368,11 +368,11 @@ func (s *Service) enquiryCustomsActive(ctx context.Context, tx pgx.Tx, target en
 
 func (s *Service) enquiryRestriction(ctx context.Context, tx pgx.Tx, recipient string, target enquiryTarget,
 	today string, now time.Time, customsActive bool) (string, error) {
-	if reason := enquiryPassRestriction(target.pass, target.viaPass, now); reason != "" {
+	if reason := enquiryPassRestriction(target.pass, target.viaPass, now, s.pack); reason != "" {
 		return reason, nil
 	}
 	if target.taxpayer != nil {
-		reason, err := enquiryParentRestriction(ctx, tx, *target.taxpayer, today)
+		reason, err := enquiryParentRestriction(ctx, tx, *target.taxpayer, today, s.pack)
 		if err != nil || reason != "" {
 			return reason, err
 		}
@@ -383,14 +383,18 @@ func (s *Service) enquiryRestriction(ctx context.Context, tx pgx.Tx, recipient s
 	return "", nil
 }
 
-func enquiryPassRestriction(pass *TradingPass, viaPass bool, now time.Time) string {
+func enquiryPassRestriction(pass *TradingPass, viaPass bool, now time.Time, packs ...*countrypack.Pack) string {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	if pass == nil {
 		return ""
 	}
 	if !viaPass && pass.State == passConverted {
 		return ""
 	}
-	switch pass.stateAt(now) {
+	switch pass.stateAt(now, pack) {
 	case passLive:
 		return ""
 	case passExpired:
@@ -406,14 +410,18 @@ func enquiryPassRestriction(pass *TradingPass, viaPass bool, now time.Time) stri
 	}
 }
 
-func enquiryParentRestriction(ctx context.Context, tx pgx.Tx, taxpayer TaxpayerSummary, today string) (string, error) {
+func enquiryParentRestriction(ctx context.Context, tx pgx.Tx, taxpayer TaxpayerSummary, today string, packs ...*countrypack.Pack) (string, error) {
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
 	state := taxpayer.Status
 	if state == TaxpayerStatusActive {
 		history, err := audit.ReadHistory(ctx, tx, taxpayer.Reference)
 		if err != nil {
 			return "", err
 		}
-		state = parentStateAsOf(history, today, taxpayer.Status)
+		state = parentStateAsOf(history, today, taxpayer.Status, pack)
 	}
 	switch state {
 	case TaxpayerStatusActive:
@@ -466,7 +474,7 @@ func (s *Service) buildTraderEnquiry(recipient string, target enquiryTarget, gra
 		enquiryFieldReviewIndication: review,
 		enquiryFieldCustomsTraderID:  target.customsCode,
 	}
-	if target.pass != nil && target.pass.stateAt(now) == passLive {
+	if target.pass != nil && target.pass.stateAt(now, s.pack) == passLive {
 		values[enquiryFieldPassEnd] = target.pass.Ends
 	}
 	if target.taxpayer != nil && customsActive {

@@ -63,7 +63,7 @@ func e4bProposeDeregistration(t *testing.T, fx *e4bFixture, supporting string) T
 
 func e4bAssertLocked(t *testing.T, fx *e4bFixture, caseRef string) {
 	t.Helper()
-	today := fx.s.svc.clock.Now().UTC().Format(isoDateLayout)
+	today := localDay(fx.s.pack, fx.s.svc.clock.Now())
 	revision := int(scalarInt(t, fx.s.store,
 		`SELECT revision FROM type_registration WHERE reference = $1`, fx.vat.Reference))
 	_, err := fx.s.svc.ProposeTypeStatus(t.Context(), e4bMaker, "req-e4b-lock-maintenance",

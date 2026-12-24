@@ -44,7 +44,7 @@ func (s *Service) processSuccession(ctx context.Context, c successionCommand) (s
 
 func (s *Service) successionTx(ctx context.Context, tx pgx.Tx, c successionCommand) (succession, error) {
 	now := s.clock.Now().UTC()
-	today := now.Format(time.DateOnly)
+	today := localDay(s.pack, now)
 	old, err := s.loadParentActionContext(ctx, tx, c.tin)
 	if err != nil {
 		return succession{}, err
@@ -221,7 +221,7 @@ func (s *Service) closeMergedBusiness(ctx context.Context, tx pgx.Tx, c successi
 	if err := s.closeTypesForTerminal(ctx, tx, terminalTypesInput{
 		taxpayerRef: old.taxpayer.Reference,
 		actor:       c.actor.ID, office: p.Office,
-		closeReason: c.reference, cancelReason: c.reference, now: now, today: now.Format(time.DateOnly), requestID: c.requestID, cancelPending: true,
+		closeReason: c.reference, cancelReason: c.reference, now: now, today: localDay(s.pack, now), requestID: c.requestID, cancelPending: true,
 	}); err != nil {
 		return err
 	}

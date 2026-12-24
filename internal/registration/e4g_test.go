@@ -184,7 +184,7 @@ func e4gAssertThreePassedGates(t *testing.T, fx *tirionE4fFixture, caseRef strin
 			t.Fatalf("clearance gate before approval = %+v, want passed", gate)
 		}
 	}
-	if clearance.ClearedAt == nil || clearance.ClearedAt.UTC().Format("2006-01-02") != e4gVATClosureDate {
+	if clearance.ClearedAt == nil || localDay(nil, *clearance.ClearedAt) != e4gVATClosureDate {
 		t.Fatalf("clearance passed date = %+v, want %s", clearance.ClearedAt, e4gVATClosureDate)
 	}
 }

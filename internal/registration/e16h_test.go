@@ -15,7 +15,7 @@ import (
 // A snapshot counts only when its cutoff falls on the evaluation day and is
 // not after the evaluation instant.
 
-func e16hCutoff(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
+func e16hCutoff(at time.Time) string { return at.In(time.UTC).Format(time.RFC3339Nano) }
 
 func e16hSnapshotCount(t *testing.T, s *testServer, registration string) int64 {
 	t.Helper()

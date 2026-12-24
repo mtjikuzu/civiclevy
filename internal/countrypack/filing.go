@@ -1,0 +1,207 @@
+package countrypack
+
+import "slices"
+
+// Filing window opening points and due-date rule kinds from the pack's filing
+// section.
+const (
+	ReturnOpenPeriodEnd         = "period_end"
+	ReturnOpenPeriodStart       = "period_start"
+	DueRuleDayOfFollowingMonth  = "day_of_following_month"
+	DueRuleDaysAfterPeriodEnd   = "days_after_period_end"
+	DueRuleMonthsAfterPeriodEnd = "months_after_period_end"
+)
+
+const (
+	maxDueRuleDay    = 31
+	maxDueRuleDays   = 366
+	maxDueRuleMonths = 24
+	suffixCadences   = ".cadences"
+)
+
+// FilingPolicy holds the filing settings from the pack.
+type FilingPolicy struct {
+	ReturnTypes []ReturnType `json:"returnTypes"`
+}
+
+// ReturnType names one return type, the tax type and cadences it serves, when
+// its filing window opens and the rule that computes its statutory due date.
+type ReturnType struct {
+	Code     string   `json:"code"`
+	TaxType  string   `json:"taxType"`
+	Cadences []string `json:"cadences"`
+	Opens    string   `json:"opens"`
+	DueRule  DueRule  `json:"dueRule"`
+}
+
+// DueRule computes a statutory due date from a period end. Its kind selects
+// which of Day, Days or Months applies.
+type DueRule struct {
+	Kind   string `json:"kind"`
+	Day    int    `json:"day,omitempty"`
+	Days   int    `json:"days,omitempty"`
+	Months int    `json:"months,omitempty"`
+}
+
+// ReturnType returns the configured return type for code.
+func (p *Pack) ReturnType(code string) (ReturnType, bool) {
+	if p == nil {
+		return ReturnType{}, false
+	}
+	for _, rt := range p.Filing.ReturnTypes {
+		if rt.Code == code {
+			return rt, true
+		}
+	}
+	return ReturnType{}, false
+}
+
+func (p *Pack) checkFiling() error {
+	if err := p.checkReturnTypes(); err != nil {
+		return err
+	}
+	if err := p.checkVATDueDay(); err != nil {
+		return err
+	}
+	return p.checkScheduledReturnTypes()
+}
+
+func (p *Pack) checkReturnTypes() error {
+	const setting = "filing.returnTypes"
+	if err := unique(setting, p.Filing.ReturnTypes, func(rt ReturnType) string { return rt.Code }); err != nil {
+		return err
+	}
+	for _, rt := range p.Filing.ReturnTypes {
+		if err := p.checkReturnType(rt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkReturnType(rt ReturnType) error {
+	setting := "filing.returnTypes." + rt.Code
+	tax, ok := p.TaxDefinition(rt.TaxType)
+	if !ok {
+		return invalid(setting, "unknown tax type")
+	}
+	if !tax.Scheduled {
+		return invalid(setting, "tax type is not scheduled")
+	}
+	if err := p.checkReturnTypeCadences(setting, tax, rt.Cadences); err != nil {
+		return err
+	}
+	if rt.Opens != ReturnOpenPeriodEnd && rt.Opens != ReturnOpenPeriodStart {
+		return invalid(setting+".opens", "unknown filing window opening")
+	}
+	return rt.DueRule.validate(setting + ".dueRule")
+}
+
+func (p *Pack) checkReturnTypeCadences(setting string, tax TaxType, cadences []string) error {
+	if len(cadences) == 0 {
+		return invalid(setting+suffixCadences, "missing cadences")
+	}
+	for i, cadence := range cadences {
+		months, ok := CadenceMonths(cadence)
+		if !ok || months == 0 {
+			return invalid(setting+suffixCadences, "unsupported cadence")
+		}
+		if slices.Contains(cadences[:i], cadence) {
+			return invalid(setting+suffixCadences, reasonDuplicateCode)
+		}
+		if !p.supportsCadence(tax, cadence) {
+			return invalid(setting+suffixCadences, "cadence not served by tax type")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) supportsCadence(tax TaxType, cadence string) bool {
+	if p.cadence(tax) == cadence {
+		return true
+	}
+	guard := tax.FrequencyGuard
+	if tax.Code == TaxTypeVAT {
+		guard = p.Taxes.VAT.FrequencyGuard
+	}
+	if guard == nil {
+		return false
+	}
+	_, ok := guard.TurnoverBands[cadence]
+	return ok
+}
+
+func (d DueRule) validate(setting string) error {
+	switch d.Kind {
+	case DueRuleDayOfFollowingMonth:
+		return validateFollowingMonthRule(d, setting)
+	case DueRuleDaysAfterPeriodEnd:
+		return validateDaysAfterPeriodEndRule(d, setting)
+	case DueRuleMonthsAfterPeriodEnd:
+		return validateMonthsAfterPeriodEndRule(d, setting)
+	default:
+		return invalid(setting, "unknown due-date rule")
+	}
+}
+
+func validateFollowingMonthRule(d DueRule, setting string) error {
+	if d.Day < 1 || d.Day > maxDueRuleDay || d.Days != 0 || d.Months != 0 {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
+}
+
+func validateDaysAfterPeriodEndRule(d DueRule, setting string) error {
+	if d.Days < 1 || d.Days > maxDueRuleDays || d.Day != 0 || d.Months != 0 {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
+}
+
+func validateMonthsAfterPeriodEndRule(d DueRule, setting string) error {
+	if d.Months < 1 || d.Months > maxDueRuleMonths ||
+		d.Day < 1 || d.Day > maxDueRuleDay || d.Days != 0 {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkVATDueDay() error {
+	for _, rt := range p.Filing.ReturnTypes {
+		if rt.TaxType != TaxTypeVAT || !slices.Contains(rt.Cadences, FrequencyMonthly) {
+			continue
+		}
+		if rt.DueRule.Kind != DueRuleDayOfFollowingMonth || rt.DueRule.Day != p.Taxes.VAT.DueDay {
+			return invalid("taxes.vat.dueDay", "disagrees with "+rt.Code)
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkScheduledReturnTypes() error {
+	for _, tax := range p.Taxes.Types {
+		if !tax.Scheduled {
+			continue
+		}
+		frequency, ok := p.ActivationCadence(tax.Code)
+		if !ok || frequency == "" {
+			continue
+		}
+		if months, _ := CadenceMonths(frequency); months == 0 {
+			continue
+		}
+		if !p.returnTypeServes(tax.Code, frequency) {
+			return invalid("filing.returnTypes."+tax.Code, "missing return type for scheduled tax type")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) returnTypeServes(taxType, cadence string) bool {
+	for _, rt := range p.Filing.ReturnTypes {
+		if rt.TaxType == taxType && slices.Contains(rt.Cadences, cadence) {
+			return true
+		}
+	}
+	return false
+}

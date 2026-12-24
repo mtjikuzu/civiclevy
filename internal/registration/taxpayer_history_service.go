@@ -36,7 +36,7 @@ func (s *Service) registryQuery(tin, day, recorded string) (registryTime, error)
 
 func (s *Service) resolveRegistryTime(day, recorded string, issues issueList) (registryTime, error) {
 	now := s.clock.Now().UTC()
-	h := registryTime{Date: resolveEffectiveDate(day, now), Cutoff: now}
+	h := registryTime{Date: resolveEffectiveDate(day, now, s.pack), Cutoff: now}
 	if !validDay(h.Date) {
 		issues.add(datePointer, reasonInvalidDate, detailInvalidDate)
 	}

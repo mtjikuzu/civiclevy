@@ -99,7 +99,7 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 	if err := registry.Register(ownerNoticeDestination(st, c, pack)); err != nil {
 		return nil, fmt.Errorf("configure owner notices: %w", err)
 	}
-	credentialConsumer := registration.NewCredentialConsumer(st, c, signer)
+	credentialConsumer := registration.NewCredentialConsumer(st, c, signer, pack)
 	if err := registry.Register(delivery.Destination{
 		ID: outbox.DestinationCredentials,
 		Subscriptions: []delivery.Subscription{

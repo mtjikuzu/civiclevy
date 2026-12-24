@@ -45,7 +45,7 @@ func postBalance(t *testing.T, s *testServer, registration string, b BalanceSnap
 		b.Currency = s.pack.Currency
 	}
 	if b.Cutoff == "" {
-		b.Cutoff = s.svc.clock.Now().UTC().Format(time.RFC3339Nano)
+		b.Cutoff = s.svc.clock.Now().In(time.UTC).Format(time.RFC3339Nano)
 	}
 	if b.SourceRevision == "" {
 		b.SourceRevision = "acct-" + strconv.FormatInt(balancePosts.Add(1), 10)

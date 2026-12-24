@@ -92,7 +92,7 @@ func e2kHistoryRequest(t *testing.T, s *testServer, tin, day string, cutoff time
 	t.Helper()
 	path := "/api/v1/taxpayers/" + tin + "/history?date=" + day
 	if !cutoff.IsZero() {
-		path += "&recorded_at=" + cutoff.UTC().Format(time.RFC3339Nano)
+		path += "&recorded_at=" + cutoff.In(time.UTC).Format(time.RFC3339Nano)
 	}
 	return s.request(t, tokenAuditorA, http.MethodGet, path, "", "")
 }

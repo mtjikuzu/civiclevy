@@ -27,6 +27,16 @@
     ]}]
   },
   "name": "Republic of Example",
+  "filing": {
+    "returnTypes": [
+      { "code": "income_annual", "taxType": "income_tax", "cadences": ["annual"], "opens": "period_end",
+        "dueRule": { "kind": "months_after_period_end", "months": 6, "day": 30 } },
+      { "code": "paye_monthly", "taxType": "paye", "cadences": ["monthly"], "opens": "period_end",
+        "dueRule": { "kind": "day_of_following_month", "day": 15 } },
+      { "code": "vat_monthly", "taxType": "vat", "cadences": ["monthly"], "opens": "period_end",
+        "dueRule": { "kind": "day_of_following_month", "day": 20 } }
+    ]
+  },
   "registryAccess": {
     "emergencyMinutes": 60,
     "securityRecipient": "security@example.test",

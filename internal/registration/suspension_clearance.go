@@ -208,7 +208,7 @@ func (s *Service) suspensionClearanceView(ctx context.Context, db store.DBTX, c 
 
 func (s *Service) suspensionPermittedFor(ctx context.Context, db store.DBTX, actor auth.Principal,
 	c SuspensionCase, data typeActionContext, gatesPassed bool) bool {
-	if !gatesPassed || c.State != SuspensionCaseStateCleared || c.FinalChecker != "" || c.StartDate < suspensionToday(s.clock.Now()) {
+	if !gatesPassed || c.State != SuspensionCaseStateCleared || c.FinalChecker != "" || c.StartDate < suspensionToday(s.clock.Now(), s.pack) {
 		return false
 	}
 	if string(actor.ID) == c.Supervisor || !actor.HasRole(auth.RoleChecker) {

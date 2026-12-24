@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -150,7 +149,7 @@ func (s *Service) extractAnswer(ctx context.Context, tx pgx.Tx, partyInfo partyR
 		return CRSExtract{}, fmt.Errorf("party profile missing for %s", partyInfo.Reference)
 	}
 	granted := fieldSet(grant.Fields)
-	answer.Residencies = activeResidencyPairs(profile.TaxResidencies, now.Format(time.DateOnly), granted)
+	answer.Residencies = activeResidencyPairs(profile.TaxResidencies, localDay(s.pack, now), granted)
 	answer.Fields = extractScalarFields(profile, granted, partyInfo.Kind)
 	return answer, nil
 }

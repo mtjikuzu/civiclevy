@@ -227,6 +227,7 @@ type app struct {
 	store         *store.Store
 	services      *wiring.Services
 	delivery      deliveryMode
+	filingStore   *store.Store
 	server        *http.Server
 	listener      net.Listener
 	client        *http.Client
@@ -307,6 +308,16 @@ func startAppWithDelivery(t *testing.T, dbURL string, adjust func(*countrypack.P
 		st.Close()
 		t.Fatalf("apply migrations: %v", err)
 	}
+	filingStore, err := wiring.OpenFilingStore(t.Context(), dbURL)
+	if err != nil {
+		st.Close()
+		t.Fatalf("configure Filing store: %v", err)
+	}
+	if err := filingStore.Init(t.Context()); err != nil {
+		st.Close()
+		filingStore.Close()
+		t.Fatalf("apply Filing migrations: %v", err)
+	}
 
 	// Build the handler set exactly as the binary does with synthetic
 	// principals enabled. Only the clock, the harness-only test principals in
@@ -324,9 +335,10 @@ func startAppWithDelivery(t *testing.T, dbURL string, adjust func(*countrypack.P
 		return ""
 	}
 	logger := slog.New(slog.DiscardHandler)
-	services, err := wiring.Build(st, pack, c, getenv, logger)
+	services, err := wiring.Build(st, pack, c, getenv, logger, wiring.WithFilingStore(filingStore))
 	if err != nil {
 		st.Close()
+		filingStore.Close()
 		t.Fatalf("build production services: %v", err)
 	}
 	services.Party.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
@@ -334,22 +346,24 @@ func startAppWithDelivery(t *testing.T, dbURL string, adjust func(*countrypack.P
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		st.Close()
+		filingStore.Close()
 		t.Fatalf("listen on loopback: %v", err)
 	}
-	srv := wiring.NewHTTPServer(c, st, logger, resolver, wiring.Routes(pack, services))
+	srv := wiring.NewHTTPServer(c, &wiring.Stores{Registry: st, Filing: filingStore}, logger, resolver, wiring.Routes(pack, services))
 	a := &app{
-		t:        t,
-		dbURL:    dbURL,
-		store:    st,
-		services: services,
-		delivery: mode,
-		server:   srv,
-		listener: listener,
-		client:   &http.Client{Timeout: 5 * time.Second},
-		baseURL:  "http://" + listener.Addr().String(),
-		resolver: resolver,
-		clock:    c,
-		errc:     make(chan error, 1),
+		t:           t,
+		dbURL:       dbURL,
+		store:       st,
+		services:    services,
+		delivery:    mode,
+		filingStore: filingStore,
+		server:      srv,
+		listener:    listener,
+		client:      &http.Client{Timeout: 5 * time.Second},
+		baseURL:     "http://" + listener.Addr().String(),
+		resolver:    resolver,
+		clock:       c,
+		errc:        make(chan error, 1),
 	}
 	if mode == deliveryBackground {
 		runtimeCtx, cancel := context.WithCancel(t.Context())
@@ -451,6 +465,9 @@ func (a *app) stop(t *testing.T) {
 			<-a.runtimeDone
 		}
 		a.store.Close()
+		if a.filingStore != nil {
+			a.filingStore.Close()
+		}
 	})
 }
 

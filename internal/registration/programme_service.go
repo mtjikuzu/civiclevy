@@ -125,7 +125,7 @@ func (s *Service) validateProgramme(ctx context.Context, tx pgx.Tx, d Applicatio
 	if err = a.checkProofs(policy, verified); err != nil {
 		return err
 	}
-	day := now.Format(time.DateOnly)
+	day := localDay(s.pack, now)
 	if err = checkProgrammeConflict(ctx, tx, a.party, a.Programme, "", day, policy.Conflicts); err != nil {
 		return err
 	}
@@ -133,7 +133,11 @@ func (s *Service) validateProgramme(ctx context.Context, tx pgx.Tx, d Applicatio
 		return nil
 	}
 	// E10j stores the exclusive boundary. The programme decision displays the last covered day.
-	end := now.AddDate(policy.ValidityYears, 0, 0)
+	dayTime, err := parseDay(day)
+	if err != nil {
+		return err
+	}
+	end := dayTime.AddDate(policy.ValidityYears, 0, 0)
 	a.Accreditation = accreditationReference()
 	a.ApprovedOn = day
 	a.ValidThrough = end.AddDate(0, 0, -1).Format(time.DateOnly)

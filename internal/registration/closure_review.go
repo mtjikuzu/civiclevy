@@ -98,7 +98,7 @@ func (s *Service) lockReviewCase(ctx context.Context, tx pgx.Tx, data parentActi
 	if _, err := lockTaxpayer(ctx, tx, data.taxpayer.Reference); err != nil {
 		return TaxpayerStatusRequest{}, err
 	}
-	scoped, found, err := loadTypeStatusRequest(ctx, tx, cmd.reference, true)
+	scoped, found, err := loadTypeStatusRequest(ctx, tx, cmd.reference, true, s.pack)
 	if err != nil {
 		return TaxpayerStatusRequest{}, err
 	}

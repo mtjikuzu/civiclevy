@@ -129,7 +129,7 @@ func (s *Service) cancelTypeStatusRequestTx(ctx context.Context, tx pgx.Tx, in t
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: office, action: DecisionStatusCancelled, actor: actor, reason: reason, now: now}); err != nil {
 		return err
 	}
-	statusReq, found, err := loadTypeStatusRequest(ctx, tx, ref, false)
+	statusReq, found, err := loadTypeStatusRequest(ctx, tx, ref, false, s.pack)
 	if err != nil {
 		return err
 	}
