@@ -42,7 +42,7 @@ type accreditationStatus struct {
 
 type accreditationSnapshot struct {
 	AccreditationView
-	party, office, segment, lastDate, lastState string
+	party, taxpayer, office, segment, lastDate, lastState string
 }
 
 // Expiry is a validity boundary even when due work has not yet run.

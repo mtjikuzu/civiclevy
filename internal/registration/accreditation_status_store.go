@@ -13,11 +13,11 @@ import (
 
 func lockAccreditation(ctx context.Context, db store.DBTX, ref string) (accreditationSnapshot, error) {
 	var a accreditationSnapshot
-	err := db.QueryRow(ctx, `SELECT a.reference, a.party, p.office, `+store.AssignmentSegmentSQL+`, a.subtype, a.exemption_scope, a.state, a.revision,
+	err := db.QueryRow(ctx, `SELECT a.reference, a.party, a.taxpayer, p.office, `+store.AssignmentSegmentSQL+`, a.subtype, a.exemption_scope, a.state, a.revision,
 		to_char(a.valid_start,'YYYY-MM-DD'),to_char(a.valid_end,'YYYY-MM-DD')
 		FROM accreditation_exemption a JOIN party p ON p.reference=a.party
 		WHERE a.reference=$1 FOR UPDATE OF a,p`, ref).Scan(
-		&a.Reference, &a.party, &a.office, &a.segment, &a.Subtype, &a.ExemptionScope,
+		&a.Reference, &a.party, &a.taxpayer, &a.office, &a.segment, &a.Subtype, &a.ExemptionScope,
 		&a.State, &a.Revision, &a.ValidStart, &a.ValidEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, domain.ErrNotFound
