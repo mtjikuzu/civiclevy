@@ -12,7 +12,7 @@ func TestE16dFilingSchemaFixtures(t *testing.T) {
 	const restore = `"reference":"restore-1","case_reference":"case","taxpayer":"payer","effective_date":"2026-01-01","instruction":"restore","created_at":"2026-01-01T00:00:00Z","targets":[]}`
 	const truncate = `"reference":"final-1","case_reference":"case","taxpayer":"payer","effective_date":"2026-01-01","instruction":"truncate","due_interval_days":7,"created_at":"2026-01-01T00:00:00Z","targets":[]}`
 	service := new(Service)
-	adapter := new(LocalSuspensionFilingAdapter)
+	adapter := newSuspensionFilingAdapter()
 	for _, tc := range []struct {
 		name, ref, kind, raw string
 		want                 error

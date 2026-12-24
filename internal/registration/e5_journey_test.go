@@ -48,7 +48,7 @@ func TestE5TransferJourneyThroughHTTP(t *testing.T) {
 	}
 	pack.PhysicalArchive.Enabled = true
 	open := NewLocalOpenCasesAdapter()
-	filing := NewLocalSuspensionFilingAdapter()
+	filing := newSuspensionFilingAdapter()
 	s := newTestServerWithPack(t, pack, WithOpenCasesPort(open), WithSuspensionFilingPort(filing))
 	app := approveIndividual(t, s)
 	deliverCredential(t, s, ActionCompleted, app.Reference)

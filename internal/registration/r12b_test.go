@@ -87,7 +87,8 @@ func readReceiverReasons(t *testing.T, s *testServer, eventReference string) []s
 }
 
 func restartRiskService(s *testServer) *Service {
-	return NewService(s.store, s.pack, s.dupSvc, testAllocator{svc: s.tinSvc}, s.writer, s.svc.clock)
+	return NewService(s.store, s.pack, s.dupSvc, testAllocator{svc: s.tinSvc}, s.writer, s.svc.clock,
+		defaultFilingOptions()...)
 }
 
 // runRiskRetryPass runs the retry pass the event-delivery loop runs on every

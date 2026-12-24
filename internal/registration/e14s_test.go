@@ -23,10 +23,10 @@ func TestE14sQuarterlyRejection(t *testing.T) {
 	checkRestartedFiling(t, fx, "2026-04-15", "2026-06-30")
 }
 
-type failingClosureQueue struct{ *LocalSuspensionFilingAdapter }
+type failingClosureQueue struct{ SuspensionFilingFixture }
 
 func (q failingClosureQueue) QueueFinalPeriodInstruction(ctx context.Context, tx pgx.Tx, in FilingFinalPeriodInstruction) error {
-	if err := q.LocalSuspensionFilingAdapter.QueueFinalPeriodInstruction(ctx, tx, in); err != nil {
+	if err := q.SuspensionFilingFixture.QueueFinalPeriodInstruction(ctx, tx, in); err != nil {
 		return err
 	}
 	return errors.New("force rollback after enqueue")
@@ -82,7 +82,7 @@ func TestE14sOccasionalWithdrawal(t *testing.T) {
 
 func checkRestartedFiling(t *testing.T, fx *e4hFixture, start, end string) {
 	t.Helper()
-	restarted := NewLocalSuspensionFilingAdapter()
+	restarted := newSuspensionFilingAdapter()
 	fx.s.svc.deregistrationFiling = restarted
 	dispatchClosure(t, fx.s)
 	// Lose the acknowledgement and force a real redelivery of both messages.
@@ -97,8 +97,8 @@ func checkRestartedFiling(t *testing.T, fx *e4hFixture, start, end string) {
 	if len(truncations) != 1 || len(restores) != 1 || len(truncations[0].Targets) != 1 || len(restores[0].Targets) != 1 {
 		t.Fatal(truncations, restores)
 	}
-	if restarted.received[truncations[0].Reference] != 1 || restarted.received[restores[0].Reference] != 2 {
-		t.Fatal(restarted.received)
+	if restarted.DeliveryOrder(truncations[0].Reference) != 1 || restarted.DeliveryOrder(restores[0].Reference) != 2 {
+		t.Fatal(restarted.DeliveryOrder(truncations[0].Reference), restarted.DeliveryOrder(restores[0].Reference))
 	}
 	original, restored := truncations[0].Targets[0], restores[0].Targets[0]
 	if original.FinalPeriodStart != start || original.FinalPeriodEnd != "2026-06-18" || restored.PeriodStart != start || restored.PeriodEnd != end || restored.Registration != fx.vat.Reference {
@@ -126,7 +126,7 @@ func TestE14sClosureUsesApprovedJulyFrequency(t *testing.T) {
 	fx := &e4hFixture{s: f.testServer, app: Application{Taxpayer: &TaxpayerSummary{TIN: f.tin}}, vat: f.reg}
 	e4hProposeClose(t, fx, "CESS-JULY", "2026-07-18")
 	dispatchClosure(t, f.testServer)
-	target := f.svc.deregistrationFiling.(*LocalSuspensionFilingAdapter).FinalPeriodInstructions()[0].Targets[0]
+	target := f.svc.deregistrationFiling.(SuspensionFilingFixture).FinalPeriodInstructions()[0].Targets[0]
 	if target.Frequency != "monthly" || target.FinalPeriodStart != "2026-07-01" || target.CancelledFrom != "2026-08-01" {
 		t.Fatal(target)
 	}
@@ -158,7 +158,7 @@ func TestE14sLegacyMonthlyRestoreAndMalformedDelivery(t *testing.T) {
 	if _, err := fx.s.store.Exec(ctx, `UPDATE deregistration_filing_instruction SET delivered_at=NULL,payload='{"targets":false}' WHERE case_ref=$1`, req.Reference); err != nil {
 		t.Fatal(err)
 	}
-	fx.s.svc.deregistrationFiling = NewLocalSuspensionFilingAdapter()
+	fx.s.svc.deregistrationFiling = newSuspensionFilingAdapter()
 	if err := fx.s.svc.DispatchDeregistrationFiling(ctx); err == nil {
 		t.Fatal("accepted invalid truncate")
 	}
@@ -170,8 +170,8 @@ func TestE14sLegacyMonthlyRestoreAndMalformedDelivery(t *testing.T) {
 func TestE14sFilingFailureLeavesInstructionRetryable(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	receiver := NewLocalSuspensionFilingAdapter()
-	svc := &Service{filing: NewLocalFilingSimulation()}
+	receiver := newSuspensionFilingAdapter()
+	svc := &Service{filing: newFilingSimulation()}
 	for _, kind := range []string{FilingInstructionRestore, FilingInstructionTruncate} {
 		if err := svc.receiveFiling(ctx, receiver, "case", kind, []byte("{")); err == nil {
 			t.Fatal("accepted malformed instruction", kind)
@@ -180,7 +180,7 @@ func TestE14sFilingFailureLeavesInstructionRetryable(t *testing.T) {
 	if err := svc.receiveFiling(ctx, receiver, "case", FilingInstructionTruncate, []byte(`{"targets":[{"due_date":"bad","missing_returns":[{}]}]}`)); err == nil {
 		t.Fatal("accepted invalid deadline")
 	}
-	if len(receiver.received) != 0 {
+	if receiver.DeliveryCount() != 0 {
 		t.Fatal("failed instructions acknowledged")
 	}
 	if err := svc.DispatchDeregistrationFiling(ctx); err != nil {
@@ -197,7 +197,7 @@ func TestE14sOccasionalObligationsOnlyWhenSpanningCessation(t *testing.T) {
 	if got, err := svc.occasionalPeriods(ctx, reg, "", day, day, 10); err != nil || len(got) != 0 {
 		t.Fatal(got, err)
 	}
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	svc.filing = sim
 	sim.SeedMissingReturn("party", "vat", OutstandingReturn{"one", "2026-06-01", "2026-06-30", "2026-08-01"})
 	sim.SeedReturn("party", "vat", OutstandingReturn{"two", "2026-06-19", "2026-06-30", "2026-08-01"})

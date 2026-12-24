@@ -80,7 +80,7 @@ func TestE2oApprovalRechecksEffectiveDate(t *testing.T) {
 func TestE2oAtLimitWarnsAndRechecksOpenIncomePeriods(t *testing.T) {
 	t.Parallel()
 	s, approved, ref := e2oCompany(t, "08-31")
-	sim := NewLocalFilingSimulation()
+	sim := newFilingSimulation()
 	s.svc.filing = sim
 	activateTypes(t, s, approved.Taxpayer.TIN, fixedInstant.Format(time.DateOnly), "income_tax")
 	sim.SeedReturn(approved.TaxpayerRef, "income_tax", e3aReturn("open", "2026-03-01", "2027-02-28", "2027-04-01"))
