@@ -86,21 +86,14 @@ func NewInbox(st InboxStore, c clock.Clock, opts ...InboxOption) *Inbox {
 // source and event id. A redelivery of an already recorded event succeeds
 // without invoking the apply callback again.
 func (i *Inbox) Receive(ctx context.Context, destination string, event Event) error {
-	if destination != "" && destination != Destination {
-		return fmt.Errorf("filing inbox received delivery for destination %q", destination)
-	}
-	payload, err := decodeInboxEvent(event)
-	if err != nil {
-		return err
-	}
-	if err := validateInboxEvent(event, payload); err != nil {
+	if err := validateDelivery(destination, event); err != nil {
 		return err
 	}
 	if i == nil || i.store == nil {
 		return fmt.Errorf("filing inbox store unavailable")
 	}
 	now := i.clock.Now().UTC()
-	err = i.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := i.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
 			`INSERT INTO inbox_event (source, event_id, type, subject, applied_at)
 			 VALUES ($1, $2, $3, $4, $5)
@@ -124,15 +117,28 @@ func (i *Inbox) Receive(ctx context.Context, destination string, event Event) er
 	return nil
 }
 
+func validateDelivery(destination string, event Event) error {
+	if destination != "" && destination != Destination {
+		return fmt.Errorf("filing inbox received delivery for destination %q", destination)
+	}
+	payload, err := decodeInboxEvent(event)
+	if err != nil {
+		return err
+	}
+	return validateInboxEvent(event, payload)
+}
+
 type inboxPayload struct {
 	SchemaID              string        `json:"schema_id"`
 	SchemaVersion         int           `json:"schema_version"`
 	Action                string        `json:"action"`
 	Target                string        `json:"target"`
+	Actor                 string        `json:"actor"`
 	Revision              int           `json:"revision"`
 	ChangedFields         []string      `json:"changed_fields"`
 	RegistrationReference string        `json:"registration_reference"`
 	TaxpayerReference     string        `json:"taxpayer_reference"`
+	OwnerPrincipal        string        `json:"owner_principal"`
 	TaxType               string        `json:"tax_type"`
 	EffectiveDate         string        `json:"effective_date"`
 	FiscalYearStart       string        `json:"fiscal_year_start"`

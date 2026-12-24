@@ -80,6 +80,11 @@ func buildEventDelivery(st *store.Store, c clock.Clock, getenv func(string) stri
 
 func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger, loaders ...PackLoader) (*delivery.Dispatcher, error) {
+	return buildEventDeliveryWithFilingReader(st, filingStore, c, getenv, logger, nil, loaders...)
+}
+
+func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
+	getenv func(string) string, logger *slog.Logger, reader filing.SnapshotReader, loaders ...PackLoader) (*delivery.Dispatcher, error) {
 	cfg, err := delivery.ConfigFromEnv(getenv)
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
@@ -123,7 +128,7 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 	}
 	yearEndFiling := registration.NewYearEndFilingConsumer(st, c)
 	resumptionFiling := registration.NewFilingResumptionConsumer(st, c)
-	inbox := newFilingInbox(filingStore, c)
+	inbox := newFilingInbox(filingStore, c, reader)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
@@ -160,7 +165,7 @@ type filingDestinationSender struct {
 	router     delivery.Sender
 	yearEnd    delivery.Receiver
 	resumption delivery.Receiver
-	inbox      *filing.Inbox
+	inbox      *filing.ViewReceiver
 }
 
 func (s filingDestinationSender) Send(ctx context.Context, destination string, event outbox.Event) error {

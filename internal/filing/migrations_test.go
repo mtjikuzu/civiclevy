@@ -19,16 +19,18 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read Filing migrations: %v", err)
 	}
-	var schema, inbox bool
+	var schema, inbox, view bool
 	for _, entry := range entries {
 		switch {
 		case entry.Name() == "00001_filing_schema_roles.sql":
 			schema = true
 		case strings.HasSuffix(entry.Name(), "_filing_inbox_event.sql"):
 			inbox = true
+		case strings.HasSuffix(entry.Name(), "_registration_view.sql"):
+			view = true
 		}
 	}
-	if len(entries) < 2 || !schema || !inbox {
-		t.Fatalf("Filing migrations = %v, want schema and inbox event migrations", entries)
+	if len(entries) < 3 || !schema || !inbox || !view {
+		t.Fatalf("Filing migrations = %v, want schema, inbox event and registration view migrations", entries)
 	}
 }
