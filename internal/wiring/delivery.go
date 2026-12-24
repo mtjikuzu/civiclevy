@@ -143,6 +143,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
 	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
 	inbox := newFilingInbox(moduleStores.filing, c, pack, reader)
+	instructions := newFilingInstructionReceiver(moduleStores.filing, c, pack)
 	for _, destination := range outbox.TaskDestinationNames() {
 		subscriptions := []delivery.Subscription{{
 			EventType: outbox.TaskEventType, Destination: destination,
@@ -158,7 +159,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 		var sender delivery.Sender = router
 		if destination == outbox.TaskDestinationFiling {
 			subscriptions, sender, destinationGrant = filingDestinationSetup(subscriptions, router,
-				yearEndFiling, resumptionFiling, inbox)
+				yearEndFiling, resumptionFiling, inbox, instructions)
 		}
 		if err := registry.Register(delivery.Destination{
 			ID:            destination,
@@ -208,10 +209,11 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 // the local Filing consumers while keeping clearance task events on the task
 // router.
 type filingDestinationSender struct {
-	router     delivery.Sender
-	yearEnd    delivery.Receiver
-	resumption delivery.Receiver
-	inbox      *filing.ViewReceiver
+	router       delivery.Sender
+	yearEnd      delivery.Receiver
+	resumption   delivery.Receiver
+	inbox        *filing.ViewReceiver
+	instructions *filing.InstructionReceiver
 }
 
 func (s filingDestinationSender) Send(ctx context.Context, destination string, event outbox.Event) error {
@@ -219,9 +221,15 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	case outbox.TaskEventType:
 		return s.router.Send(ctx, destination, event)
 	case outbox.EventType(outbox.ActionYearEndChange):
-		return s.yearEnd.Receive(ctx, destination, event)
+		if err := s.yearEnd.Receive(ctx, destination, event); err != nil {
+			return err
+		}
+		return s.deliverInstruction(ctx, destination, event)
 	case outbox.EventType(outbox.ActionFilingResumption):
-		return s.resumption.Receive(ctx, destination, event)
+		if err := s.resumption.Receive(ctx, destination, event); err != nil {
+			return err
+		}
+		return s.deliverInstruction(ctx, destination, event)
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
 		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved,
 		filing.EventTypeOfficeAssigned, filing.EventTypeTransferAccepted,
@@ -238,6 +246,19 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	default:
 		return fmt.Errorf("filing destination received unsupported event type %q", event.Type)
 	}
+}
+
+func (s filingDestinationSender) deliverInstruction(ctx context.Context, destination string,
+	event outbox.Event,
+) error {
+	if s.instructions == nil {
+		return nil
+	}
+	converted, err := filingEventFromOutbox(event)
+	if err != nil {
+		return err
+	}
+	return s.instructions.Receive(ctx, destination, converted)
 }
 
 func filingEventFromOutbox(event outbox.Event) (filing.Event, error) {

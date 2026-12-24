@@ -136,8 +136,19 @@ func newFilingInbox(filingStore *store.Store, c clock.Clock, pack *countrypack.P
 	return filing.NewViewReceiver(inbox)
 }
 
+func newFilingInstructionReceiver(filingStore *store.Store, c clock.Clock,
+	pack *countrypack.Pack,
+) *filing.InstructionReceiver {
+	if filingStore == nil {
+		return nil
+	}
+	return filing.NewInstructionReceiver(filingStore, c, pack)
+}
+
 func filingDestinationSetup(subscriptions []delivery.Subscription, router delivery.Sender,
-	yearEnd, resumption delivery.Receiver, inbox *filing.ViewReceiver) ([]delivery.Subscription, delivery.Sender, auth.Principal) {
+	yearEnd, resumption delivery.Receiver, inbox *filing.ViewReceiver,
+	instructions *filing.InstructionReceiver,
+) ([]delivery.Subscription, delivery.Sender, auth.Principal) {
 	subscriptions = append(subscriptions,
 		delivery.Subscription{
 			EventType:   outbox.EventType(outbox.ActionYearEndChange),
@@ -152,6 +163,7 @@ func filingDestinationSetup(subscriptions []delivery.Subscription, router delive
 	}
 	return subscriptions, filingDestinationSender{
 		router: router, yearEnd: yearEnd, resumption: resumption, inbox: inbox,
+		instructions: instructions,
 	}, filingDestinationGrant
 }
 
