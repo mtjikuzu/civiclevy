@@ -258,6 +258,8 @@ components:
         taxpayer_reference: {type: string}
         tin: {type: string}
         taxpayer_revision: {type: integer}
+        segment: {type: string}
+        previous_segment: {type: string}
         transitional_period: {$ref: '#/components/schemas/YearEndPeriod'}
         taxpayer: {type: string}
         registration: {type: string}

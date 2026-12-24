@@ -184,7 +184,10 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	case outbox.EventType(outbox.ActionFilingResumption):
 		return s.resumption.Receive(ctx, destination, event)
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
-		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved:
+		filing.EventTypeAccountBound, filing.EventTypeDetailsApproved,
+		filing.EventTypeOfficeAssigned, filing.EventTypeTransferAccepted,
+		filing.EventTypeSegmentationRecorded, filing.EventTypeAnnualSegmentation,
+		filing.EventTypeTransferSegmentChanged:
 		if s.inbox == nil {
 			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
 		}
