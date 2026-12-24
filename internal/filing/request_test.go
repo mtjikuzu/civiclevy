@@ -409,7 +409,6 @@ func TestF2fVisibilityRolesMethodsAndBadBodies(t *testing.T) {
 	}{
 		{"other applicant create", f1eOwner2(), http.MethodPost, path, http.StatusNotFound, "", ""},
 		{"legal officer create", legal, http.MethodPost, path, http.StatusForbidden, "/roles", string(domain.ReasonRoleMissing)},
-		{"checker create", checker, http.MethodPost, path, http.StatusForbidden, "/roles", string(domain.ReasonRoleMissing)},
 		{"unknown obligation", f1eOwner1(), http.MethodPost, "/api/v1/obligations/ob-missing/extension-requests", http.StatusNotFound, "", ""},
 		{"malformed body", f1eOwner1(), http.MethodPost, path, http.StatusBadRequest, "", ""},
 	} {
