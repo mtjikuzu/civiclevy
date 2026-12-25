@@ -119,7 +119,12 @@ type returnObligationRecord struct {
 	owner             string
 	viewState         string
 	taxpayerReference string
+	taxType           string
 	viewRevision      int
+}
+
+func (s *ReturnService) access(q mandateQueryer) accessChecker {
+	return accessChecker{q: q, pack: s.pack, clock: s.clock}
 }
 
 // Open creates a return and its empty draft pinned to the form version in
@@ -156,7 +161,11 @@ func (s *ReturnService) openInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return ReturnView{}, err
 	}
-	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: record.viewState, owner: record.owner,
+		taxpayerReference: record.taxpayerReference, taxType: record.taxType,
+		actor: actor,
+	}); err != nil {
 		return ReturnView{}, err
 	}
 	if err := checkObligationReturnable(ctx, tx, record.obligation, s.clock, s.pack); err != nil {
@@ -200,7 +209,7 @@ func lockObligationForReturn(ctx context.Context, tx pgx.Tx,
 		        o.original_period_end, o.filed_return, o.first_filed_on, o.escalated_on,
 		        o.review_flag, o.revision, COALESCE(rv.owner_principal, ''),
 		        COALESCE(rv.view_state, ''), COALESCE(rv.taxpayer_reference, ''),
-		        COALESCE(rv.revision, 1)
+		        COALESCE(rv.tax_type, ''), COALESCE(rv.revision, 1)
 		 FROM obligation o LEFT JOIN registration_view rv
 		   ON rv.registration_reference = o.registration_reference
 		 WHERE o.reference = $1
@@ -210,7 +219,7 @@ func lockObligationForReturn(ctx context.Context, tx pgx.Tx,
 			&o.ExtendedDueDate, &o.State, &o.CancelReason, &o.FinalPeriod,
 			&o.OriginalPeriodEnd, &o.FiledReturn, &o.FirstFiledOn, &o.EscalatedOn,
 			&o.ReviewFlag, &o.Revision, &record.owner, &record.viewState,
-			&record.taxpayerReference, &record.viewRevision)
+			&record.taxpayerReference, &record.taxType, &record.viewRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return returnObligationRecord{}, domain.ErrNotFound
 	}
@@ -296,16 +305,6 @@ func ownsRegistration(actor auth.Principal, owner string) bool {
 		owner != "" && string(actor.ID) == owner
 }
 
-func authorizeReturnCommand(viewState, owner string, actor auth.Principal) error {
-	if err := requireReadyReturnView(viewState); err != nil {
-		return err
-	}
-	if !ownsRegistration(actor, owner) {
-		return domain.ErrNotFound
-	}
-	return nil
-}
-
 func returnReferenceForObligation(ctx context.Context, tx pgx.Tx, obligationRef string) (string, error) {
 	var reference string
 	err := tx.QueryRow(ctx,
@@ -372,12 +371,14 @@ func emptyReturnView(reference string, o Obligation, definitionVersion int,
 }
 
 type returnRecord struct {
-	taxReturn Return
-	draft     ReturnDraft
-	owner     string
-	office    string
-	segment   string
-	viewState string
+	taxReturn         Return
+	draft             ReturnDraft
+	owner             string
+	office            string
+	segment           string
+	viewState         string
+	taxpayerReference string
+	taxType           string
 }
 
 // Get returns one return with its draft when actor may read it.
@@ -391,7 +392,7 @@ func (s *ReturnService) Get(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return ReturnView{}, err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return ReturnView{}, err
 	}
 	if record.viewState == ViewBootstrapping {
@@ -417,7 +418,8 @@ func loadReturnRead(ctx context.Context, q ViewQueryer, ref string) (returnRecor
 		        tr.standing_version, tr.latest_version_no, tr.review_flag, tr.linked_return,
 		        tr.revision, rd.based_on_version, rd.definition_version, rd.content,
 		        rd.reason, rd.revision, rd.updated_by, COALESCE(rv.owner_principal, ''),
-		        COALESCE(rv.office, ''), COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
+		        COALESCE(rv.office, ''), COALESCE(rv.segment, ''), COALESCE(rv.view_state, ''),
+		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, '')
 		 FROM tax_return tr
 		 JOIN return_draft rd ON rd."return" = tr.reference
 		 LEFT JOIN registration_view rv
@@ -430,7 +432,8 @@ func loadReturnRead(ctx context.Context, q ViewQueryer, ref string) (returnRecor
 			&record.taxReturn.Revision, &record.draft.BasedOnVersion,
 			&record.draft.DefinitionVersion, &record.draft.Content,
 			&record.draft.Reason, &record.draft.Revision, &record.draft.UpdatedBy,
-			&record.owner, &record.office, &record.segment, &record.viewState)
+			&record.owner, &record.office, &record.segment, &record.viewState,
+			&record.taxpayerReference, &record.taxType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return returnRecord{}, domain.ErrNotFound
 	}
@@ -438,29 +441,6 @@ func loadReturnRead(ctx context.Context, q ViewQueryer, ref string) (returnRecor
 		return returnRecord{}, fmt.Errorf("load return %s: %w", ref, err)
 	}
 	return record, nil
-}
-
-func authorizeReturnRead(actor auth.Principal, record returnRecord,
-	pack *countrypack.Pack,
-) error {
-	applicant := actor.HasRole(auth.RoleApplicant)
-	staff := actor.HasAnyRole(obligationStaffRoles...)
-	if actor.ID == "" || (!applicant && !staff) {
-		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles",
-			"caller lacks a role that may read returns")
-	}
-	if staff && !applicant && (actor.Office == "" || !actor.OfficeScoped(actor.Office)) {
-		return domain.NewForbidden(domain.ReasonOfficeScope, "/office",
-			"principal has no assigned active office")
-	}
-	if ownsRegistration(actor, record.owner) {
-		return nil
-	}
-	assignment := Assignment{Office: record.office, Segment: record.segment}
-	if staff && StaffScopeAllows(actor, assignment, pack) {
-		return nil
-	}
-	return domain.ErrNotFound
 }
 
 func decodeReturnDraftContent(raw json.RawMessage) (ReturnDraftContent, error) {
@@ -522,7 +502,11 @@ func (s *ReturnService) saveDraftInTx(ctx context.Context, tx pgx.Tx, actor auth
 	if err != nil {
 		return ReturnView{}, err
 	}
-	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: record.viewState, owner: record.owner,
+		taxpayerReference: record.taxpayerReference, taxType: record.taxType,
+		actor: actor,
+	}); err != nil {
 		return ReturnView{}, err
 	}
 	record.draft.Return = record.taxReturn.Reference
@@ -588,7 +572,8 @@ func lockReturnForUpdate(ctx context.Context, tx pgx.Tx, ref string) (returnReco
 		        tr.standing_version, tr.latest_version_no, tr.review_flag, tr.linked_return,
 		        tr.revision, rd.based_on_version, rd.definition_version, rd.content,
 		        rd.reason, rd.revision, rd.updated_by, COALESCE(rv.owner_principal, ''),
-		        COALESCE(rv.office, ''), COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
+		        COALESCE(rv.office, ''), COALESCE(rv.segment, ''), COALESCE(rv.view_state, ''),
+		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, '')
 		 FROM tax_return tr
 		 JOIN return_draft rd ON rd."return" = tr.reference
 		 LEFT JOIN registration_view rv
@@ -602,7 +587,8 @@ func lockReturnForUpdate(ctx context.Context, tx pgx.Tx, ref string) (returnReco
 			&record.taxReturn.Revision, &record.draft.BasedOnVersion,
 			&record.draft.DefinitionVersion, &record.draft.Content,
 			&record.draft.Reason, &record.draft.Revision, &record.draft.UpdatedBy,
-			&record.owner, &record.office, &record.segment, &record.viewState)
+			&record.owner, &record.office, &record.segment, &record.viewState,
+			&record.taxpayerReference, &record.taxType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return returnRecord{}, domain.ErrNotFound
 	}
@@ -684,7 +670,11 @@ func (s *ReturnService) deleteDraftInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return ReturnView{}, err
 	}
-	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: record.viewState, owner: record.owner,
+		taxpayerReference: record.taxpayerReference, taxType: record.taxType,
+		actor: actor,
+	}); err != nil {
 		return ReturnView{}, err
 	}
 	view := viewForRecord(record, ReturnStateWithdrawn,
