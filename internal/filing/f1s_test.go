@@ -208,12 +208,12 @@ func f1sAssertReturnCounters(t *testing.T, st *store.Store, returnRef string) {
 
 func f1sAssertHandoffOutbox(t *testing.T, st *store.Store) {
 	t.Helper()
-	if got := f1sCount(t, st, `SELECT count(*) FROM outbox`); got != 3 {
-		t.Fatalf("outbox rows = %d, want 3", got)
+	if got := f1sCount(t, st, `SELECT count(*) FROM outbox`); got != 4 {
+		t.Fatalf("outbox rows = %d, want 4", got)
 	}
 	for _, action := range []string{
-		filing.ActionReturnSubmitted, filing.ActionReturnAssessed,
-		filing.ActionLiabilityHandoffRequested,
+		filing.ActionReturnSubmitted, filing.ActionFilingReceipt,
+		filing.ActionReturnAssessed, filing.ActionLiabilityHandoffRequested,
 	} {
 		if got := f1sCount(t, st, `SELECT count(*) FROM outbox WHERE event_type = $1`,
 			filing.EventType(action)); got != 1 {
@@ -239,7 +239,7 @@ func f1sAssertHandoffEvent(t *testing.T, st *store.Store,
 	if eventID != "liability-handoff-requested:"+handoffRef ||
 		eventType != filing.EventType(filing.ActionLiabilityHandoffRequested) ||
 		source != filing.Source || subject != f1sRegistration || revision != 1 ||
-		sequence != 3 || !eventTime.Equal(f1iInstant.UTC()) {
+		sequence != 4 || !eventTime.Equal(f1iInstant.UTC()) {
 		t.Fatalf("handoff event envelope = id=%s type=%s source=%s subject=%s rev=%d seq=%d at=%s",
 			eventID, eventType, source, subject, revision, sequence, eventTime.Format(time.RFC3339))
 	}
