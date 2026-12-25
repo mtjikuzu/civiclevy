@@ -1,0 +1,92 @@
+package paper
+
+import (
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+)
+
+// Counter receipt paths served by paper.NewHandler.
+const (
+	PaperReceiptsPath  = "/api/v1/paper-receipts"
+	PaperDocumentsPath = "/api/v1/paper-documents/{document}"
+)
+
+// DocumentStateReceived is the state a counter document starts in.
+const DocumentStateReceived = "received"
+
+const (
+	pointerTin         = "/tin"
+	pointerReturnType  = "/return_type"
+	pointerPeriodStart = "/period_start"
+	pointerStampDate   = "/stamp_date"
+	pointerOffice      = "/office"
+	pointerObligation  = "/obligation"
+	pointerRoles       = "/roles"
+	pointerChannel     = "/channel"
+
+	reasonRequired         = "required"
+	reasonInvalidTIN       = "invalid_tin"
+	reasonUnknownCode      = "unknown_code"
+	reasonInvalidFormat    = "invalid_format"
+	reasonStampFuture      = "stamp_date_in_future"
+	reasonStampTooOld      = "stamp_date_too_old"
+	reasonDefinitionAbsent = "definition_not_found"
+
+	documentReferencePrefix = "paper-"
+)
+
+// ReceiptInput is the body of POST /api/v1/paper-receipts. PeriodStart names
+// the obligation's period and StampDate is the statutory local day stamped at
+// the counter.
+type ReceiptInput struct {
+	TIN         string `json:"tin"`
+	ReturnType  string `json:"return_type"`
+	PeriodStart string `json:"period_start"`
+	StampDate   string `json:"stamp_date"`
+	Office      string `json:"office"`
+}
+
+// ReceiptView is the signed fact-of-filing receipt served with its document.
+type ReceiptView struct {
+	Reference           string     `json:"reference"`
+	Kind                string     `json:"kind"`
+	Serial              string     `json:"serial"`
+	Digest              string     `json:"digest"`
+	FiledAt             time.Time  `json:"filed_at"`
+	FiledOn             string     `json:"filed_on"`
+	IssuedAt            time.Time  `json:"issued_at"`
+	CredentialReference string     `json:"credential_reference"`
+	Credential          string     `json:"credential"`
+	PrintCount          int        `json:"print_count"`
+	RevokedAt           *time.Time `json:"revoked_at,omitempty"`
+}
+
+// DocumentView is the served shape of one counter paper document.
+type DocumentView struct {
+	Reference             string      `json:"reference"`
+	Receipt               ReceiptView `json:"receipt"`
+	RegistrationReference string      `json:"registration_reference"`
+	ReturnType            string      `json:"return_type"`
+	Obligation            string      `json:"obligation"`
+	StampDate             string      `json:"stamp_date"`
+	Office                string      `json:"office"`
+	CaptureMode           string      `json:"capture_mode"`
+	State                 string      `json:"state"`
+	Batch                 string      `json:"batch"`
+	BarcodeToken          string      `json:"barcode_token"`
+	ReceivedBy            string      `json:"received_by"`
+	ResultingReturn       string      `json:"resulting_return"`
+	ResultingVersion      int         `json:"resulting_version"`
+	Revision              int         `json:"revision"`
+}
+
+// ValidationError carries every field issue of one refused counter receipt.
+type ValidationError struct {
+	Issues []api.FieldError
+}
+
+// Error implements error.
+func (e *ValidationError) Error() string {
+	return "paper receipt validation failed"
+}
