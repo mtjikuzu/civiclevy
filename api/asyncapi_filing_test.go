@@ -541,3 +541,26 @@ func TestFilingReceiptCatalogueMatchesDTOAndFixture(t *testing.T) {
 		t.Errorf("filing_receipt.json does not match FilingReceipt: %s", failure)
 	}
 }
+
+type filingChronicNilDetectedDTO struct {
+	SchemaID      string `json:"schema_id"`
+	SchemaVersion int    `json:"schema_version"`
+	filing.ChronicNilDetectedPayload
+}
+
+func TestFilingChronicNilDetectedCatalogueMatchesPayload(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	assertSchema(t, spec, "ChronicNilDetected",
+		reflect.TypeOf(filingChronicNilDetectedDTO{}), nil, true)
+	assertSchema(t, spec, "ChronicNilDetectedPeriod",
+		reflect.TypeOf(filing.ChronicNilDetectedPeriod{}), nil, true)
+	source, schema := filingMessageSourceAndSchema(t, spec, "chronic_nil_detected")
+	if source != filing.Source || schema != "ChronicNilDetected" {
+		t.Fatalf("chronic_nil_detected = %s %s, want %s ChronicNilDetected",
+			source, schema, filing.Source)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["chronic_nil_detected"]; !linked {
+		t.Fatal("x-catalogue does not list chronic_nil_detected")
+	}
+}
