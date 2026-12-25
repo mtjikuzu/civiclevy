@@ -42,7 +42,15 @@ const (
 	postFilingActor       = "filing_post_filing"
 	postFilingAcceptedSQL = "('submitted', 'assessed', 'handed_over', 'posted', 'replaced')"
 	defaultHistoryPeriods = 3
+
+	reasonTINUnknown = "tin_unknown"
 )
+
+// KnownTINsPort answers only whether each TIN is known to the registry. It
+// never returns names, parties or other registry facts.
+type KnownTINsPort interface {
+	KnownTINs(ctx context.Context, tins []string) (map[string]bool, error)
+}
 
 // ReturnFindingRecordedPayload is the typed payload of a
 // return_finding_recorded event.
@@ -70,17 +78,34 @@ type PostFilingFindingView struct {
 // PostFilingService runs the claimed post-filing check job over accepted
 // versions and serves findings filtered by the reader's visibility.
 type PostFilingService struct {
-	store *store.Store
-	pack  *countrypack.Pack
-	clock clock.Clock
+	store     *store.Store
+	pack      *countrypack.Pack
+	clock     clock.Clock
+	knownTINs KnownTINsPort
+}
+
+// PostFilingOption configures a PostFilingService.
+type PostFilingOption func(*PostFilingService)
+
+// WithKnownTINs supplies the registry port that checks employee TINs after
+// filing. Without it a form with a TIN format rule fails its check and
+// retries later instead of recording a finding.
+func WithKnownTINs(port KnownTINsPort) PostFilingOption {
+	return func(p *PostFilingService) { p.knownTINs = port }
 }
 
 // NewPostFilingService builds a post-filing service over a Filing store.
-func NewPostFilingService(st *store.Store, pack *countrypack.Pack, c clock.Clock) *PostFilingService {
+func NewPostFilingService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...PostFilingOption,
+) *PostFilingService {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	return &PostFilingService{store: st, pack: pack, clock: c}
+	p := &PostFilingService{store: st, pack: pack, clock: c}
+	for _, opt := range opts {
+		opt(p)
+	}
+	return p
 }
 
 // Sweep claims the continuous post-filing check job and runs tier 3 rules on
@@ -279,13 +304,33 @@ func (p *PostFilingService) checkVersionTx(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("evaluate post-filing checks for %s/v%d: %w",
 			record.returnRef, record.versionNo, err)
 	}
-	history, err := p.loadHistory(ctx, tx, record, definition, cutoff)
+	ruleIssues, err := p.validatePostFiling(ctx, tx, record, definition,
+		inputs, computed, cutoff)
 	if err != nil {
 		return err
 	}
+	tinFindings, err := p.unknownTINFindings(ctx, definition, content)
+	if err != nil {
+		return fmt.Errorf("check employee TINs for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	if err := p.recordFindings(ctx, tx, record, ruleIssues); err != nil {
+		return err
+	}
+	return p.recordUnknownTINFindings(ctx, tx, record, tinFindings)
+}
+
+func (p *PostFilingService) validatePostFiling(ctx context.Context, tx pgx.Tx,
+	record postFilingVersionRecord, definition countrypack.ReturnDefinition,
+	inputs, computed map[string]any, cutoff time.Time,
+) ([]formula.Issue, error) {
+	history, err := p.loadHistory(ctx, tx, record, definition, cutoff)
+	if err != nil {
+		return nil, err
+	}
 	standing, err := p.loadStandingMonths(ctx, tx, record, definition, cutoff)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	periods := make([]formula.StandingPeriods, 0, len(standing))
 	sourceTypes := make([]string, 0, len(standing))
@@ -296,16 +341,13 @@ func (p *PostFilingService) checkVersionTx(ctx context.Context, tx pgx.Tx,
 	for _, returnType := range sourceTypes {
 		periods = append(periods, standing[returnType])
 	}
-	ruleIssues, err := formula.ValidatePostFiling(formulaDef, inputs, computed, history,
-		formulaPolicy(p.pack), periods...)
+	issues, err := formula.ValidatePostFiling(FormulaDefinition(definition),
+		inputs, computed, history, formulaPolicy(p.pack), periods...)
 	if err != nil {
-		return fmt.Errorf("validate post-filing rules for %s/v%d: %w",
+		return nil, fmt.Errorf("validate post-filing rules for %s/v%d: %w",
 			record.returnRef, record.versionNo, err)
 	}
-	if err := p.recordFindings(ctx, tx, record, ruleIssues); err != nil {
-		return err
-	}
-	return nil
+	return issues, nil
 }
 
 func lockPostFilingVersion(ctx context.Context, tx pgx.Tx,
@@ -625,14 +667,29 @@ func (p *PostFilingService) recordFindings(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
+type postFilingFindingInput struct {
+	rule       string
+	reason     string
+	visibility string
+	detail     string
+}
+
 func (p *PostFilingService) recordFinding(ctx context.Context, tx pgx.Tx,
 	record postFilingVersionRecord, issue formula.Issue, now time.Time,
 ) error {
-	visibility := issue.Visibility
-	if visibility != PostFilingFindingVisibilityTaxpayer &&
-		visibility != PostFilingFindingVisibilityOfficer {
+	return p.recordFindingValues(ctx, tx, record, postFilingFindingInput{
+		rule: issue.Reason, reason: issue.Reason,
+		visibility: issue.Visibility, detail: findingDetail(issue),
+	}, now)
+}
+
+func (p *PostFilingService) recordFindingValues(ctx context.Context, tx pgx.Tx,
+	record postFilingVersionRecord, finding postFilingFindingInput, now time.Time,
+) error {
+	if finding.visibility != PostFilingFindingVisibilityTaxpayer &&
+		finding.visibility != PostFilingFindingVisibilityOfficer {
 		return fmt.Errorf("post-filing finding %s for %s/v%d has invalid visibility %q",
-			issue.Reason, record.returnRef, record.versionNo, visibility)
+			finding.reason, record.returnRef, record.versionNo, finding.visibility)
 	}
 	var inserted bool
 	err := tx.QueryRow(ctx,
@@ -645,19 +702,135 @@ func (p *PostFilingService) recordFinding(ctx context.Context, tx pgx.Tx,
 		   AND post_filing_finding.visibility = EXCLUDED.visibility
 		   AND post_filing_finding.detail IS DISTINCT FROM EXCLUDED.detail
 		 RETURNING (xmax = 0)`,
-		record.returnRef, record.versionNo, issue.Reason, issue.Reason,
-		visibility, findingDetail(issue)).Scan(&inserted)
+		record.returnRef, record.versionNo, finding.rule, finding.reason,
+		finding.visibility, finding.detail).Scan(&inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("record post-filing finding %s for %s/v%d: %w",
-			issue.Reason, record.returnRef, record.versionNo, err)
+			finding.rule, record.returnRef, record.versionNo, err)
 	}
 	if !inserted {
 		return nil
 	}
-	return p.publishFinding(ctx, tx, record, issue, visibility, now)
+	return p.publishFinding(ctx, tx, record, finding.rule, finding.visibility, now)
+}
+
+type scheduleTINEntry struct {
+	schedule string
+	row      int
+	column   string
+	tin      string
+}
+
+type tinFinding struct {
+	rule   string
+	detail string
+}
+
+func (p *PostFilingService) unknownTINFindings(ctx context.Context,
+	definition countrypack.ReturnDefinition, content ReturnVersionContent,
+) ([]tinFinding, error) {
+	entries, err := scheduleTINEntries(definition, content)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	if p.knownTINs == nil {
+		return nil, errors.New("known TINs registry port is unavailable")
+	}
+	tins := make([]string, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if seen[entry.tin] {
+			continue
+		}
+		seen[entry.tin] = true
+		tins = append(tins, entry.tin)
+	}
+	known, err := p.knownTINs.KnownTINs(ctx, tins)
+	if err != nil {
+		return nil, fmt.Errorf("ask registry about known TINs: %w", err)
+	}
+	findings := make([]tinFinding, 0)
+	for _, entry := range entries {
+		if known[entry.tin] {
+			continue
+		}
+		pointer := scheduleRowPointer(entry.schedule, entry.row, entry.column)
+		findings = append(findings, tinFinding{
+			rule: fmt.Sprintf("%s:%s:%d:%s", reasonTINUnknown, entry.schedule,
+				entry.row, entry.column),
+			detail: fmt.Sprintf("employee TIN at row %d (%s) is not known to the registry",
+				entry.row, pointer),
+		})
+	}
+	return findings, nil
+}
+
+func scheduleTINEntries(definition countrypack.ReturnDefinition,
+	content ReturnVersionContent,
+) ([]scheduleTINEntry, error) {
+	entries := make([]scheduleTINEntry, 0)
+	seenPointers := make(map[string]bool)
+	for _, rule := range definition.Validations {
+		if rule.Kind != countrypack.ValidationKindTINFormat {
+			continue
+		}
+		if err := appendScheduleTINEntries(&entries, seenPointers, rule,
+			content.Schedules[rule.Schedule]); err != nil {
+			return nil, err
+		}
+	}
+	return entries, nil
+}
+
+func appendScheduleTINEntries(entries *[]scheduleTINEntry, seenPointers map[string]bool,
+	rule countrypack.ValidationRule, rows []map[string]json.RawMessage,
+) error {
+	for i, row := range rows {
+		pointer := scheduleRowPointer(rule.Schedule, i+1, rule.Column)
+		if seenPointers[pointer] {
+			continue
+		}
+		raw, ok := row[rule.Column]
+		if !ok || isJSONNull(raw) {
+			return fmt.Errorf("schedule %s row %d is missing TIN column %s",
+				rule.Schedule, i+1, rule.Column)
+		}
+		var tin string
+		if err := json.Unmarshal(raw, &tin); err != nil || tin == "" {
+			return fmt.Errorf("schedule %s row %d TIN column %s is not text",
+				rule.Schedule, i+1, rule.Column)
+		}
+		seenPointers[pointer] = true
+		*entries = append(*entries, scheduleTINEntry{
+			schedule: rule.Schedule, row: i + 1, column: rule.Column, tin: tin,
+		})
+	}
+	return nil
+}
+
+func (p *PostFilingService) recordUnknownTINFindings(ctx context.Context, tx pgx.Tx,
+	record postFilingVersionRecord, findings []tinFinding,
+) error {
+	if len(findings) == 0 {
+		return nil
+	}
+	now := p.clock.Now().UTC()
+	for _, finding := range findings {
+		err := p.recordFindingValues(ctx, tx, record, postFilingFindingInput{
+			rule: finding.rule, reason: reasonTINUnknown,
+			visibility: PostFilingFindingVisibilityTaxpayer, detail: finding.detail,
+		}, now)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func findingDetail(issue formula.Issue) string {
@@ -672,7 +845,7 @@ func findingDetail(issue formula.Issue) string {
 }
 
 func (p *PostFilingService) publishFinding(ctx context.Context, tx pgx.Tx,
-	record postFilingVersionRecord, issue formula.Issue, visibility string, now time.Time,
+	record postFilingVersionRecord, rule, visibility string, now time.Time,
 ) error {
 	sequence, err := nextObligationEventSequence(ctx, tx,
 		record.registrationReference, record.subjectRevision)
@@ -681,11 +854,11 @@ func (p *PostFilingService) publishFinding(ctx context.Context, tx pgx.Tx,
 	}
 	event, err := NewEvent(
 		fmt.Sprintf("return-finding:%s:v%d:%s", record.returnRef,
-			record.versionNo, issue.Reason),
+			record.versionNo, rule),
 		ActionReturnFindingRecorded, record.registrationReference,
 		record.subjectRevision, sequence, now, ReturnFindingRecordedPayload{
 			Return: record.returnRef, Version: record.versionNo,
-			Rule: issue.Reason, Visibility: visibility,
+			Rule: rule, Visibility: visibility,
 		})
 	if err != nil {
 		return fmt.Errorf("build return_finding_recorded event for %s/v%d: %w",

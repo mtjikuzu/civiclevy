@@ -24,7 +24,8 @@ func TestF4mAnnualPayrollReconciliation(t *testing.T) {
 	st := openFilingTestStore(t)
 	clock := &f1lMutableClock{at: f1iInstant.Add(time.Hour)}
 	handler := filing.NewReturnHandler(st, pack, clock, f1oTestOptions()...)
-	post := filing.NewPostFilingService(st, pack, clock)
+	knownTINs := &f4lKnownTINs{known: map[string]bool{"000000012": true}}
+	post := filing.NewPostFilingService(st, pack, clock, filing.WithKnownTINs(knownTINs))
 	s := f4mScenarioDifference(t, handler, st, post, clock)
 	f4mScenarioMissingMonth(t, handler, st, post, clock)
 	f4mScenarioStandingAmendment(t, st, post, clock, s)
@@ -119,7 +120,7 @@ func f4mFileYear(t *testing.T, handler http.Handler, st *store.Store,
 		f4mSubmitReturn(t, handler, opened.Reference, map[string]string{
 			"total_remuneration": "120000.00", "total_paye_declared": "12000.00",
 		}, []map[string]any{{
-			"employee_tin": "TIN-0001", "gross_remuneration": "120000.00",
+			"employee_tin": "000000012", "gross_remuneration": "120000.00",
 			"pension_deduction": "0.00", "paye_withheld": "12000.00",
 		}}, "f4m-"+reg+"-"+key)
 		refs[key] = opened.Reference

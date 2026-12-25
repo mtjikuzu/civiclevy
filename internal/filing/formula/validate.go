@@ -147,7 +147,8 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool) error {
 	}
 	switch rule.Kind {
 	case ValidationEqualsComputed, ValidationCompare, ValidationScheduleSumEqual, ValidationRowCompare,
-		ValidationGuard, ValidationHistoryAverage, ValidationMonthlyReconciliation:
+		ValidationTINFormat, ValidationGuard, ValidationHistoryAverage,
+		ValidationMonthlyReconciliation:
 		return nil
 	default:
 		return fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
@@ -186,6 +187,8 @@ func checkValidationKind(rule ValidationRule, fields map[string]Field, computed 
 		return checkScheduleSumKind(rule, fields)
 	case ValidationRowCompare:
 		return checkRowCompareKind(rule)
+	case ValidationTINFormat:
+		return checkTINFormatKind(rule)
 	case ValidationGuard:
 		return checkGuardKind(rule)
 	case ValidationHistoryAverage:
@@ -304,6 +307,23 @@ func checkRowCompareKind(rule ValidationRule) error {
 	return nil
 }
 
+func checkTINFormatKind(rule ValidationRule) error {
+	if rule.Tier != TierBlocking {
+		return fmt.Errorf("%w: validation %q tin_format requires blocking tier",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	if rule.Target != "" || rule.Tolerance != 0 || rule.Left != "" || rule.Operator != "" ||
+		rule.Right != "" || rule.Value != "" || rule.Name != "" || rule.Expression != "" {
+		return fmt.Errorf("%w: validation %q has fields for another kind",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	if strings.TrimSpace(rule.Schedule) == "" || strings.TrimSpace(rule.Column) == "" {
+		return fmt.Errorf("%w: validation %q needs schedule and column",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
 func checkGuardKind(rule ValidationRule) error {
 	if rule.Name == "" || rule.Expression == "" || rule.Guard.Checked() == nil {
 		return fmt.Errorf("%w: validation %q guard is not compiled", ErrInvalidDefinition, rule.Reason)
@@ -321,6 +341,8 @@ func evaluateRule(rule ValidationRule, ctx ruleContext) ([]Issue, error) {
 		return evaluateScheduleSumEquals(rule, ctx.fields, ctx.inputs, ctx.computed, ctx.schedules, ctx.policy)
 	case ValidationRowCompare:
 		return evaluateRowCompare(rule, ctx.schedules, ctx.policy)
+	case ValidationTINFormat:
+		return evaluateTINFormat(rule, ctx.schedules, ctx.policy)
 	case ValidationGuard:
 		return evaluateGuard(rule, ctx.fields, ctx.vars)
 	case ValidationHistoryAverage:
@@ -540,6 +562,36 @@ func evaluateRowCompare(rule ValidationRule, schedules map[string][]map[string]a
 			pointer := strings.ReplaceAll(rule.Pointer, "{row}", strconv.Itoa(i+1))
 			issues = append(issues, newIssue(rule, pointer))
 		}
+	}
+	return issues, nil
+}
+
+func evaluateTINFormat(rule ValidationRule, schedules map[string][]map[string]any,
+	policy Policy,
+) ([]Issue, error) {
+	rows, present := schedules[rule.Schedule]
+	if !present {
+		return nil, nil
+	}
+	if policy.TINValid == nil {
+		return nil, fmt.Errorf("%w: validation %q needs a TIN validator",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	issues := make([]Issue, 0)
+	for i, row := range rows {
+		value, ok := row[rule.Column]
+		if !ok {
+			return nil, fmt.Errorf("%w: row %d missing %s", ErrInvalidValue, i+1, rule.Column)
+		}
+		text, ok := value.(string)
+		if !ok {
+			return nil, fmt.Errorf("%w: row %d %s is not text", ErrInvalidValue, i+1, rule.Column)
+		}
+		if policy.TINValid(text) {
+			continue
+		}
+		pointer := strings.ReplaceAll(rule.Pointer, "{row}", strconv.Itoa(i+1))
+		issues = append(issues, newIssue(rule, pointer))
 	}
 	return issues, nil
 }
