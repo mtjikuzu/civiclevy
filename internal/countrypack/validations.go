@@ -23,6 +23,7 @@ const (
 	ValidationKindCompare          = "compare"
 	ValidationKindScheduleSumEqual = "schedule_sum_equals"
 	ValidationKindRowCompare       = "row_compare"
+	ValidationKindTINFormat        = "tin_format"
 	ValidationKindGuard            = "guard"
 	ValidationKindHistoryAverage   = "history_average"
 )
@@ -108,7 +109,8 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool, setting
 	}
 	switch rule.Kind {
 	case ValidationKindEqualsComputed, ValidationKindCompare, ValidationKindScheduleSumEqual,
-		ValidationKindRowCompare, ValidationKindGuard, ValidationKindHistoryAverage:
+		ValidationKindRowCompare, ValidationKindTINFormat, ValidationKindGuard,
+		ValidationKindHistoryAverage:
 		return nil
 	default:
 		return invalid(setting, fmt.Sprintf("validation rule %q has unknown kind", rule.Reason))
@@ -147,6 +149,8 @@ func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]Retur
 		return p.checkScheduleSumEquals(rule, fields, schedules, setting)
 	case ValidationKindRowCompare:
 		return p.checkRowCompare(rule, schedules, setting)
+	case ValidationKindTINFormat:
+		return p.checkTINFormat(rule, schedules, setting)
 	case ValidationKindHistoryAverage:
 		return p.checkHistoryAverage(rule, fields, setting)
 	default:
@@ -325,6 +329,34 @@ func (p *Pack) checkRowCompare(rule *ValidationRule, schedules map[string]Return
 		return invalid(setting, label+" has unsupported operator")
 	}
 	return p.checkRowCompareRight(rule, left, schedule, label, setting)
+}
+
+func (p *Pack) checkTINFormat(rule *ValidationRule, schedules map[string]ReturnSchedule,
+	setting string,
+) error {
+	label := validationLabel(rule)
+	if rule.Tier != ValidationTierBlocking {
+		return invalid(setting, label+" tin_format requires blocking tier")
+	}
+	if rule.Target != "" || rule.Tolerance != 0 || rule.Left != "" || rule.Operator != "" ||
+		rule.Right != "" || rule.Value != "" || rule.Name != "" || rule.Expression != "" {
+		return invalid(setting, label+reasonFieldsForAnotherKind)
+	}
+	if strings.TrimSpace(rule.Schedule) == "" || strings.TrimSpace(rule.Column) == "" {
+		return invalid(setting, label+" needs schedule and column")
+	}
+	schedule, ok := schedules[rule.Schedule]
+	if !ok {
+		return invalid(setting, label+" names unknown schedule")
+	}
+	column, ok := scheduleColumn(schedule, rule.Column)
+	if !ok {
+		return invalid(setting, label+" names unknown column")
+	}
+	if column.Type != FieldTypeText {
+		return invalid(setting, label+" column must be text")
+	}
+	return nil
 }
 
 func (p *Pack) checkRowCompareRight(rule *ValidationRule, left ReturnColumn,

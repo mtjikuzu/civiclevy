@@ -10989,7 +10989,7 @@ components:
       required: [pointer, reason, detail]
       properties:
         pointer: { type: string, description: "JSON Pointer into the request or conflict resource, for example /profile/birth_date or /revision." }
-        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch and duplicate_row_key; 409 reasons are listed in ConflictReason." }
+        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch, duplicate_row_key and tin_format; 409 reasons are listed in ConflictReason." }
         detail: { type: string, description: Safe human-readable detail. }
     ConflictReason:
       type: string
