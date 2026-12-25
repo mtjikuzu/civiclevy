@@ -830,6 +830,47 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-receipts/{reference}/verification:
+    parameters:
+      - name: reference
+        in: path
+        required: true
+        description: Filing receipt reference from a submission reply or receipt read.
+        schema: { type: string }
+        example: receipt-000001
+    get:
+      operationId: get_api_v1_filing_receipts_reference_verification
+      tags: [Filing]
+      summary: Check a filing receipt in public
+      description: Anonymous, rate-limited check that returns only the receipt reference, status (valid or revoked) and signed filing facts. No taxpayer name or amounts are returned. A receipt is revoked when its version is cancelled or rejected. Unknown and malformed references answer the same 404, and the public lookup's per-client and overall rolling limits apply.
+      security: []
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: false
+        description: Anonymous public receipt verification under the pack's public lookup rate limits; returns only signed filing facts and status.
+      responses:
+        '200':
+          description: Receipt signed facts and status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptVerification' }
+              examples:
+                example: { $ref: '#/components/examples/ReceiptVerificationExample' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Client or overall limit reached.
+          headers:
+            Retry-After:
+              description: Seconds until another verification may be attempted.
+              schema: { type: integer }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/filing-derivation-comparisons:
     get:
       operationId: get_api_v1_filing_derivation_comparisons
@@ -15116,6 +15157,20 @@ components:
         credential: { type: string }
         print_count: { type: integer, minimum: 0 }
         revoked_at: { type: string, format: date-time }
+    ReceiptVerification:
+      type: object
+      required: [reference, status, taxpayer_reference, return_type, period_start, period_end, version, digest, filed_at, filed_on]
+      properties:
+        reference: { type: string }
+        status: { type: string, enum: [valid, revoked] }
+        taxpayer_reference: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        version: { type: integer, minimum: 1 }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        filed_at: { type: string, format: date-time }
+        filed_on: { type: string, format: date }
     ReturnVersionHistoryEntry:
       type: object
       required: [sequence, from_state, to_state, cause, actor, recorded_at]
@@ -17170,6 +17225,18 @@ components:
         credential_reference: cred-CLRECEIPT-example-serial
         credential: signed-receipt-example-credential
         print_count: 0
+    ReceiptVerificationExample:
+      value:
+        reference: receipt-000001
+        status: valid
+        taxpayer_reference: taxpayer-000000001
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        period_end: '2027-01-01'
+        version: 1
+        digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+        filed_at: '2027-01-05T09:00:00Z'
+        filed_on: '2027-01-05'
     ReturnVersionListExample:
       value:
         - return: return-example-1
