@@ -112,14 +112,14 @@ func f1sSnapshot(t *testing.T, st *store.Store) string {
 }
 
 func f1sAssertFirstHandoffRow(t *testing.T, st *store.Store, returnRef string,
-	assessedMinor int64, currency string,
+	assessedMinor int64,
 ) (string, filing.LiabilityHandoffRequested) {
 	t.Helper()
 	if got := f1sCount(t, st, `SELECT count(*) FROM liability_handoff`); got != 1 {
 		t.Fatalf("liability_handoff rows = %d, want 1", got)
 	}
 	reference := f1sAssertHandoffRow(t, st, returnRef)
-	f1sAssertHandoffEntryRow(t, st, returnRef, reference, assessedMinor, currency)
+	f1sAssertHandoffEntryRow(t, st, returnRef, reference, assessedMinor)
 	f1sAssertStandingRow(t, st, returnRef, reference)
 	f1sAssertReturnCounters(t, st, returnRef)
 	f1sAssertHandoffOutbox(t, st)
@@ -148,7 +148,7 @@ func f1sAssertHandoffRow(t *testing.T, st *store.Store, returnRef string) string
 }
 
 func f1sAssertHandoffEntryRow(t *testing.T, st *store.Store, returnRef, handoffRef string,
-	assessedMinor int64, currency string,
+	assessedMinor int64,
 ) {
 	t.Helper()
 	if got := f1sCount(t, st, `SELECT count(*) FROM liability_handoff_entry`); got != 1 {
@@ -166,7 +166,7 @@ func f1sAssertHandoffEntryRow(t *testing.T, st *store.Store, returnRef, handoffR
 	wantBusinessRef := returnRef + "/v1/post/1"
 	if handoff != handoffRef || sequence != 1 || kind != filing.HandoffEntryPost ||
 		businessRef != wantBusinessRef || versionNo != 1 || amount != assessedMinor ||
-		entryCurrency != currency || reverses != "" {
+		entryCurrency != f1sCurrency || reverses != "" {
 		t.Fatalf("liability_handoff_entry = handoff=%s seq=%d kind=%s business=%s v=%d amount=%d currency=%s reverses=%q",
 			handoff, sequence, kind, businessRef, versionNo, amount, entryCurrency, reverses)
 	}
@@ -293,7 +293,7 @@ func TestF1sHandsAssessedLiabilityToAccountingInAssessmentTransaction(t *testing
 	}
 
 	handoffRef, payload := f1sAssertFirstHandoffRow(t, st, opened.Reference,
-		4250000, f1sCurrency)
+		4250000)
 	want := filing.LiabilityHandoffRequested{
 		SchemaID:              filing.SchemaLiabilityHandoffRequested,
 		SchemaVersion:         1,
@@ -366,7 +366,7 @@ func TestF1sSendsAssessedZeroAndCreditAmounts(t *testing.T) {
 				t.Fatalf("version after %s handoff = %+v, want handed_over", tc.name, detail)
 			}
 			handoffRef, payload := f1sAssertFirstHandoffRow(t, st, opened.Reference,
-				tc.wantMinor, f1sCurrency)
+				tc.wantMinor)
 			if len(payload.Entries) != 1 || payload.Entries[0].Amount != tc.wantAmount ||
 				payload.HandoffReference != handoffRef || payload.Cause != filing.HandoffCauseFirstPosting {
 				t.Fatalf("%s handoff payload = %+v, want amount %s", tc.name, payload, tc.wantAmount)
@@ -514,7 +514,7 @@ func TestF1sHandoffTablesRefuseDuplicateBusinessReferenceAndMutation(t *testing.
 	opened := f1sSeedAndOpen(t, handler, st, f1sCleanDraft42500)
 	f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(), opened.Reference,
 		`{}`, "f1s-append-only"), http.StatusCreated)
-	handoffRef, _ := f1sAssertFirstHandoffRow(t, st, opened.Reference, 4250000, f1sCurrency)
+	handoffRef, _ := f1sAssertFirstHandoffRow(t, st, opened.Reference, 4250000)
 	before := f1sSnapshot(t, st)
 
 	businessRef := opened.Reference + "/v1/post/1"
