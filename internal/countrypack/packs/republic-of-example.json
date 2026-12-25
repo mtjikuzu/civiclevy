@@ -29,6 +29,11 @@
   "name": "Republic of Example",
   "filing": {
     "approvals": {
+      "cancellation": {
+        "chain": [
+          { "role": "checker", "minimum": 1 }
+        ]
+      },
       "extension": {
         "chain": [
           { "role": "checker", "minimum": 1 }

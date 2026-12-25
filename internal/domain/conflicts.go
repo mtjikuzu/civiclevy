@@ -145,22 +145,24 @@ const (
 	ReasonFieldPacketConflict            Code = "field_packet_conflict"
 
 	// Filing.
-	ReasonChannelNotAllowed        Code = "channel_not_allowed"
-	ReasonDraftMissing             Code = "draft_missing"
-	ReasonDraftNotValid            Code = "draft_not_valid"
-	ReasonElectronicFilingRequired Code = "electronic_filing_required"
-	ReasonObligationCancelled      Code = "obligation_cancelled"
-	ReasonObligationNotOpen        Code = "obligation_not_open"
-	ReasonObligationWaived         Code = "obligation_waived"
-	ReasonRegistrationNotEligible  Code = "registration_not_eligible"
-	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
-	ReasonReturnAlreadyExists      Code = "return_already_exists"
-	ReasonRuleMissing              Code = "rule_missing"
-	ReasonExtensionLimitReached    Code = "extension_limit_reached"
-	ReasonExtensionAlreadyPending  Code = "extension_already_pending"
-	ReasonObligationAlreadyFiled   Code = "obligation_already_filed"
-	ReasonRequestAlreadyOpen       Code = "request_already_open"
-	ReasonRequestChanged           Code = "request_changed"
+	ReasonChannelNotAllowed                Code = "channel_not_allowed"
+	ReasonDraftMissing                     Code = "draft_missing"
+	ReasonDraftNotValid                    Code = "draft_not_valid"
+	ReasonElectronicFilingRequired         Code = "electronic_filing_required"
+	ReasonObligationCancelled              Code = "obligation_cancelled"
+	ReasonObligationNotOpen                Code = "obligation_not_open"
+	ReasonObligationWaived                 Code = "obligation_waived"
+	ReasonRegistrationNotEligible          Code = "registration_not_eligible"
+	ReasonRegistrationViewNotReady         Code = "registration_view_not_ready"
+	ReasonReturnAlreadyExists              Code = "return_already_exists"
+	ReasonRuleMissing                      Code = "rule_missing"
+	ReasonExtensionLimitReached            Code = "extension_limit_reached"
+	ReasonExtensionAlreadyPending          Code = "extension_already_pending"
+	ReasonObligationAlreadyFiled           Code = "obligation_already_filed"
+	ReasonRequestAlreadyOpen               Code = "request_already_open"
+	ReasonRequestChanged                   Code = "request_changed"
+	ReasonAuthorityInitiatedNotCancellable Code = "authority_initiated_not_cancellable"
+	ReasonVersionInFlight                  Code = "version_in_flight"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonOfficeScope        Code = "office_scope"
@@ -224,6 +226,7 @@ func AllConflictReasons() []Code {
 		ReasonDraftMissing, ReasonDraftNotValid, ReasonElectronicFilingRequired,
 		ReasonObligationCancelled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
+		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight,
 	}
 }
 
