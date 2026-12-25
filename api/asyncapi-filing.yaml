@@ -315,6 +315,8 @@ components:
         serial: {type: string, minLength: 1}
         digest: {type: string, pattern: '^[0-9a-f]{64}$'}
         issued_at: {type: string, format: date-time}
+        incomplete: {type: boolean}
+        missing_attachments: {type: array, items: {type: string}}
     FilingReceipt:
       type: object
       required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, receipt_reference, return, version, kind, digest, filed_at, filed_on]
