@@ -49,6 +49,16 @@ func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
 		waiver.Schedule.Chain[0].Minimum != 1 {
 		t.Fatalf("waiver chain = %+v, want one checker", waiver.Schedule.Chain)
 	}
+	correction, err := pack.FilingApproval("intake_correction")
+	if err != nil {
+		t.Fatalf("intake correction approval: %v", err)
+	}
+	if len(correction.Schedule.Chain) != 1 ||
+		correction.Schedule.Chain[0].Role != "supervisor" ||
+		correction.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("intake correction chain = %+v, want one supervisor",
+			correction.Schedule.Chain)
+	}
 }
 
 func TestF5kReferencePackDeclaresGroupExtensionApprovalChain(t *testing.T) {

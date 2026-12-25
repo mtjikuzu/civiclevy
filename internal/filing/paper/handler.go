@@ -57,6 +57,7 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	receipts := idempotency.New(st).Handler(http.HandlerFunc(h.handleCreate))
 	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
+	mux.Handle(IntakeCorrectionsPath, h.handleIntakeCorrection, httproute.POST(intakeCorrectionAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }

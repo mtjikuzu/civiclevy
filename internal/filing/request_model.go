@@ -76,6 +76,9 @@ type RequestView struct {
 	NewDueDate       string                `json:"new_due_date,omitempty"`
 	Revision         int                   `json:"revision"`
 	History          []RequestHistoryEntry `json:"history,omitempty"`
+
+	BranchReference   string `json:"branch_reference,omitempty"`
+	ResultingDocument string `json:"resulting_document,omitempty"`
 }
 
 // ExtensionRequestInput is the body of POST .../extension-requests.

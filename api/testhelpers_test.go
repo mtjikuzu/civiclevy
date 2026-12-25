@@ -95,9 +95,12 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	obligations := filing.NewObligationHandler(st, pack, c)
 	returns := filing.NewReturnHandler(st, pack, c,
 		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
-	requests := filing.NewRequestHandler(st, pack, c)
+	filingSigner := wiring.FilingReceiptSigner(signer)
+	requests := filing.NewRequestHandler(st, pack, c,
+		filing.WithIntakeCorrectionApplier(
+			paper.NewIntakeCorrectionApplier(pack, filingSigner)))
 	paperReceipts := paper.NewHandler(st, pack, c,
-		paper.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
+		paper.WithReceiptSigner(filingSigner))
 	deemed := filing.NewDeemedAssessmentHandler(st, pack, c)
 	srv := server.New(
 		c,
@@ -124,6 +127,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.FilingWorkPath, requests),
 		server.WithRoute(filing.GroupExtensionRequestsPath, requests),
 		server.WithRoute(filing.ObligationReturnsPath, returns),
+		server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
 		server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 		server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 		server.WithRoute(filing.ReturnAssessmentPath, returns),
