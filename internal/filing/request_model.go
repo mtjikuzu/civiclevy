@@ -2,6 +2,7 @@ package filing
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -79,6 +80,11 @@ type RequestView struct {
 
 	BranchReference   string `json:"branch_reference,omitempty"`
 	ResultingDocument string `json:"resulting_document,omitempty"`
+
+	Version         int                                     `json:"version,omitempty"`
+	VersionRevision int                                     `json:"version_revision,omitempty"`
+	Fields          map[string]json.RawMessage              `json:"fields,omitempty"`
+	Schedules       map[string][]map[string]json.RawMessage `json:"schedules,omitempty"`
 }
 
 // ExtensionRequestInput is the body of POST .../extension-requests.
