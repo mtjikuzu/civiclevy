@@ -53,6 +53,8 @@ type FilingPolicy struct {
 	Extensions              FilingExtensions            `json:"extensions"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
+	// Refunds holds the pack's refund verification settings.
+	Refunds FilingRefunds `json:"refunds"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
 	// Uploads holds the file upload limits.
@@ -178,6 +180,9 @@ func (p *Pack) checkFiling() error {
 		return err
 	}
 	if err := p.checkPaper(); err != nil {
+		return err
+	}
+	if err := p.checkRefunds(); err != nil {
 		return err
 	}
 	if err := p.checkReliefHoldFreshness(); err != nil {

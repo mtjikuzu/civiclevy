@@ -133,6 +133,7 @@ type assessmentInput struct {
 	payload        ReturnAssessedPayload
 	declaredMinor  int64
 	assessedMinor  int64
+	refundHold     bool
 	storedComputed map[string]any
 	now            time.Time
 }
@@ -415,6 +416,11 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		return assessmentInput{}, fmt.Errorf("canonicalise assessment %s/v%d computed values: %w",
 			record.returnRef, record.versionNo, err)
 	}
+	refundHold, err := pack.FlagsRefundClaim(assessed.MinorUnits())
+	if err != nil {
+		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d refund hold: %w",
+			record.returnRef, record.versionNo, err)
+	}
 	digest, err := assessmentInputsDigest(definition, inputs, record.nil, record.periodStart)
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("digest assessment %s/v%d inputs: %w",
@@ -450,6 +456,7 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		},
 		declaredMinor:  declared.MinorUnits(),
 		assessedMinor:  assessed.MinorUnits(),
+		refundHold:     refundHold,
 		storedComputed: storedComputed,
 		now:            now,
 	}, nil
@@ -632,14 +639,15 @@ func insertAssessment(ctx context.Context, tx pgx.Tx, input assessmentInput) err
 		`INSERT INTO assessment
 		 ("return", version_no, outcome, definition_code, definition_version,
 		  pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
-		  computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+		  computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on,
+		  refund_flag)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
 		input.view.Return, input.view.Version, input.view.Outcome,
 		input.view.DefinitionCode, input.view.DefinitionVersion,
 		input.view.PackEdition, input.view.PackChecksum, input.view.EngineVersion,
 		ruleRows, input.view.InputsDigest, computed, input.declaredMinor,
 		input.assessedMinor, input.view.Currency, input.view.DueDate,
-		input.view.FiledOn); err != nil {
+		input.view.FiledOn, input.refundHold); err != nil {
 		return fmt.Errorf("insert assessment %s/v%d: %w",
 			input.view.Return, input.view.Version, err)
 	}
