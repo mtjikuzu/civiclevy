@@ -191,6 +191,10 @@ func DeriveObligations(view RegistrationView, pack *countrypack.Pack, asOf strin
 }
 
 func deriveObligations(view RegistrationView, pack *countrypack.Pack, asOf, learnedOn string) ([]Obligation, error) {
+	return deriveObligationsThrough(view, pack, asOf, "", learnedOn)
+}
+
+func deriveObligationsThrough(view RegistrationView, pack *countrypack.Pack, asOf, through, learnedOn string) ([]Obligation, error) {
 	if learnedOn == "" {
 		learnedOn = viewLearnedOn(pack, view, asOf)
 	}
@@ -219,11 +223,16 @@ func deriveObligations(view RegistrationView, pack *countrypack.Pack, asOf, lear
 	if pack.Filing.ObligationHorizonMonths <= 0 {
 		return nil, fmt.Errorf("derive obligations: pack obligation horizon is invalid")
 	}
-	through, err := horizonThrough(asOf, pack.Filing.ObligationHorizonMonths)
-	if err != nil {
-		return nil, err
+	limit := through
+	if limit == "" {
+		limit, err = horizonThrough(asOf, pack.Filing.ObligationHorizonMonths)
+		if err != nil {
+			return nil, err
+		}
+	} else if !validDay(limit) {
+		return nil, fmt.Errorf("derive obligations: invalid through day %q", limit)
 	}
-	return derivePeriods(view, pack, returnType, through, learnedOn)
+	return derivePeriods(view, pack, returnType, limit, learnedOn)
 }
 
 func registrationActive(view RegistrationView) bool {
@@ -361,9 +370,13 @@ func backPeriodDueDate(due calendar.DueDates, graceDays int, learnedOn string) (
 
 // ReconcileInput supplies the facts and origin of one obligation derivation.
 type ReconcileInput struct {
-	View      RegistrationView
-	Pack      *countrypack.Pack
-	AsOf      string
+	View RegistrationView
+	Pack *countrypack.Pack
+	AsOf string
+	// Through, when set, derives periods starting on or before this day instead
+	// of the pack horizon for AsOf. The registry's PrepareReturns port uses it
+	// to extend obligations to a requested day.
+	Through   string
 	LearnedOn string
 	// PeriodsEndingAfter excludes newly derived periods that end on or before
 	// this day. Resumption uses it to derive forward without recreating
@@ -378,17 +391,23 @@ type ReconcileInput struct {
 // missing obligation with its history and obligation_created event. Existing
 // obligations are left untouched.
 func ReconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) error {
-	derived, err := deriveObligations(in.View, in.Pack, in.AsOf, in.LearnedOn)
+	_, err := reconcileObligations(ctx, tx, in)
+	return err
+}
+
+func reconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) ([]Obligation, error) {
+	derived, err := deriveObligationsThrough(in.View, in.Pack, in.AsOf, in.Through, in.LearnedOn)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(derived) == 0 {
-		return nil
+		return nil, nil
 	}
 	existing, err := obligationSpans(ctx, tx, in.View.RegistrationReference)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	created := make([]Obligation, 0, len(derived))
 	for _, obligation := range derived {
 		if in.PeriodsEndingAfter != "" && obligation.PeriodEnd <= in.PeriodsEndingAfter {
 			continue
@@ -396,11 +415,15 @@ func ReconcileObligations(ctx context.Context, tx pgx.Tx, in ReconcileInput) err
 		if existing.blocks(obligation) {
 			continue
 		}
-		if err := storeObligation(ctx, tx, in, obligation); err != nil {
-			return err
+		inserted, err := storeObligation(ctx, tx, in, obligation)
+		if err != nil {
+			return nil, err
+		}
+		if inserted {
+			created = append(created, obligation)
 		}
 	}
-	return nil
+	return created, nil
 }
 
 func obligationKey(returnType, periodStart string) string {
@@ -454,13 +477,13 @@ func obligationSpans(ctx context.Context, tx pgx.Tx, registrationReference strin
 	return out, nil
 }
 
-func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligation Obligation) error {
+func storeObligation(ctx context.Context, tx pgx.Tx, in ReconcileInput, obligation Obligation) (bool, error) {
 	return storeObligationWithCause(ctx, tx, in, obligation, obligationCauseDerived)
 }
 
 func storeObligationWithCause(ctx context.Context, tx pgx.Tx, in ReconcileInput,
 	obligation Obligation, cause string,
-) error {
+) (bool, error) {
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO obligation
 		 (reference, registration_reference, return_type, period_start, period_end,
@@ -472,21 +495,24 @@ func storeObligationWithCause(ctx context.Context, tx pgx.Tx, in ReconcileInput,
 		obligation.StatutoryDueDate, obligation.EffectiveDueDate, ObligationScheduled,
 		1)
 	if err != nil {
-		return fmt.Errorf("insert obligation %s: %w", obligation.Reference, err)
+		return false, fmt.Errorf("insert obligation %s: %w", obligation.Reference, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return nil
+		return false, nil
 	}
 	if err := appendObligationHistoryWithCause(ctx, tx, obligation.Reference, cause,
 		in.SourceEvent, in.Actor, in.Now); err != nil {
-		return err
+		return false, err
 	}
 	if obligation.State == ObligationOpen {
 		if err := openDerivedObligation(ctx, tx, obligation.Reference, in.SourceEvent, in.Actor, in.Now); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return publishObligationCreated(ctx, tx, in.View, obligation, in.Now)
+	if err := publishObligationCreated(ctx, tx, in.View, obligation, in.Now); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func appendObligationHistoryWithCause(ctx context.Context, tx pgx.Tx, reference, cause,
