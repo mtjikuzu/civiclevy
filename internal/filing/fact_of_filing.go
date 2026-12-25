@@ -26,6 +26,8 @@ type FactOfFilingReceiptPayload struct {
 	Serial                string    `json:"serial"`
 	Digest                string    `json:"digest"`
 	IssuedAt              time.Time `json:"issued_at"`
+	Incomplete            bool      `json:"incomplete"`
+	MissingAttachments    []string  `json:"missing_attachments"`
 }
 
 // Schema names the version 1 fact-of-filing receipt payload.
