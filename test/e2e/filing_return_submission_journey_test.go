@@ -349,6 +349,18 @@ func filingAssertJ02Receipt(t *testing.T, a *app, ref string,
 		t.Fatal("other applicant read the receipt")
 	}
 	journeyProblem(t, "other applicant reads receipt", other, http.StatusNotFound)
+
+	public := journeyDecodeResponse[filing.ReceiptVerificationView](t,
+		"anonymous verifies receipt", journeyCall(t, a, "anonymous verifies receipt",
+			http.MethodGet, "/api/v1/filing-receipts/"+receipt.Reference+"/verification",
+			"", ""), http.StatusOK)
+	if public.Reference != receipt.Reference || public.Status != filing.ReceiptStatusValid ||
+		public.TaxpayerReference != subject.Taxpayer || public.ReturnType != subject.ReturnType ||
+		public.PeriodStart != subject.PeriodStart || public.PeriodEnd != subject.PeriodEnd ||
+		public.Version != subject.Version || public.Digest != subject.Digest ||
+		public.FiledOn != subject.FiledOn || !public.FiledAt.Equal(version.FiledAt) {
+		t.Fatalf("public receipt verification = %+v, signed subject = %+v", public, subject)
+	}
 }
 
 func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.ReturnVersionView) {
