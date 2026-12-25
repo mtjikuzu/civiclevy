@@ -186,6 +186,7 @@ type Service struct {
 	simulations          map[string]simulation
 	filing               FilingSimulation
 	filingReads          FilingReadsPort
+	prepareReturns       PrepareReturnsPort
 	openedPeriods        OpenedPeriodsPort
 	openCases            OpenCasesPort
 	balances             BalancePort
