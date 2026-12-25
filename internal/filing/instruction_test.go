@@ -64,7 +64,7 @@ func comparisonCount(t *testing.T, st *store.Store) int {
 	return count
 }
 
-func assertAuthoritiesStartOnInstruction(t *testing.T, st *store.Store) {
+func assertAuthoritiesAreFact(t *testing.T, st *store.Store) {
 	t.Helper()
 	rows, err := st.Query(t.Context(),
 		`SELECT instruction_kind, authority FROM derivation_authority ORDER BY instruction_kind`)
@@ -78,8 +78,8 @@ func assertAuthoritiesStartOnInstruction(t *testing.T, st *store.Store) {
 		if err := rows.Scan(&kind, &authority); err != nil {
 			t.Fatalf("scan derivation authority: %v", err)
 		}
-		if authority != filing.AuthorityInstruction {
-			t.Fatalf("authority for %s = %q, want instruction", kind, authority)
+		if authority != filing.AuthorityFact {
+			t.Fatalf("authority for %s = %q, want fact", kind, authority)
 		}
 		kinds = append(kinds, kind)
 	}
@@ -120,7 +120,7 @@ func TestF3aStartInstructionAndFactsRecordAgreement(t *testing.T) {
 	if first.Start != "2026-12-15" || first.End != "2027-01-01" {
 		t.Fatalf("first derived period = %+v, want 2026-12-15 to 2027-01-01", first)
 	}
-	assertAuthoritiesStartOnInstruction(t, st)
+	assertAuthoritiesAreFact(t, st)
 	if err := receiver.Receive(t.Context(), filing.Destination, start); err != nil {
 		t.Fatalf("redeliver start instruction: %v", err)
 	}
@@ -194,7 +194,7 @@ func TestF3aUnknownInstructionKindRefusedAsUnknownVersionWithoutRecord(t *testin
 		if count := comparisonCount(t, st); count != 0 {
 			t.Fatalf("%s: comparisons recorded = %d, want 0", tc.name, count)
 		}
-		assertAuthoritiesStartOnInstruction(t, st)
+		assertAuthoritiesAreFact(t, st)
 	}
 }
 

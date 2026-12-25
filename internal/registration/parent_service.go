@@ -872,7 +872,7 @@ func (s *Service) applyTerminalClosureEffects(ctx context.Context, tx pgx.Tx, ac
 		return err
 	}
 	if err := s.endRepresentativeRolesForTerminal(ctx, tx, terminalRepresentativeInput{taxpayerRef: d.taxpayer.Reference,
-		actor: actor.ID, office: d.partyInfo.Office, requestID: requestID, now: now}); err != nil {
+		representativePrincipal: d.partyInfo.Owner, actor: actor.ID, office: d.partyInfo.Office, requestID: requestID, now: now}); err != nil {
 		if isRefusal(err) {
 			return refuse(d.partyInfo.Reference, d.partyInfo.Office, err)
 		}
