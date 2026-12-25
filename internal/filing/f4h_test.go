@@ -19,7 +19,10 @@ func f4hPayeFormula(t *testing.T) (*countrypack.Pack, formula.Definition, formul
 	if !ok {
 		t.Fatal("reference pack has no paye_monthly definition")
 	}
-	policy := formula.Policy{Currency: pack.Currency, Scale: pack.FractionalDigits, Rounding: pack.Rounding}
+	policy := formula.Policy{
+		Currency: pack.Currency, Scale: pack.FractionalDigits, Rounding: pack.Rounding,
+		TINValid: pack.TINRule().ValidTIN,
+	}
 	return pack, filing.FormulaDefinition(def), policy
 }
 
@@ -188,7 +191,7 @@ func f4hAssertSubmittedPayeReturn(t *testing.T, handler http.Handler, ref string
 		f1iDraftPath(ref), `{"revision":1,"fields":{`+
 			`"total_remuneration":"120000.00","total_paye_declared":"12000.00"},`+
 			`"schedules":{"paye_emp_list":[{`+
-			`"employee_tin":"TIN-0001","gross_remuneration":"120000.00",`+
+			`"employee_tin":"000000012","gross_remuneration":"120000.00",`+
 			`"pension_deduction":"0.00","paye_withheld":"12000.00"}]}}`),
 		http.StatusOK)
 	clean := f1jDecodeValidation(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPost,
