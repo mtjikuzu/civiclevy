@@ -46,7 +46,7 @@ func seedDailyRegistrations(t *testing.T, horizonMonths int, refs ...string) (*s
 		responses[ref] = snapshotResponse{snapshot: monthlySnapshot(ref)}
 	}
 	reader := &fakeSnapshotReader{responses: responses}
-	base := storetest.URL(t)
+	base := storetest.MigratedURL(t)
 	registry, err := store.New(t.Context(), base)
 	if err != nil {
 		t.Fatalf("open registry store: %v", err)

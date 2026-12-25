@@ -31,7 +31,7 @@ const (
 
 func openEnforcementTestStore(t *testing.T) *store.Store {
 	t.Helper()
-	base := storetest.URL(t)
+	base := storetest.MigratedURL(t)
 	ctx := t.Context()
 	registry, err := store.New(ctx, base)
 	if err != nil {
