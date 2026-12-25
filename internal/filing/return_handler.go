@@ -29,6 +29,7 @@ const (
 	ReturnVersionPath           = "/api/v1/returns/{return}/versions/{n}"
 	ReturnAssessmentPath        = "/api/v1/returns/{return}/versions/{n}/assessment"
 	ReturnComparisonPath        = "/api/v1/returns/{return}/versions/{n}/comparison"
+	ReturnCorrectionsPath       = "/api/v1/returns/{return}/versions/{n}/corrections"
 	ReturnReceiptPath           = "/api/v1/returns/{return}/versions/{n}/receipt"
 	ReturnVersionWithdrawalPath = "/api/v1/returns/{return}/versions/{n}/withdrawal"
 )
@@ -101,6 +102,7 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(ReturnVersionPath, h.handleVersion, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnAssessmentPath, h.handleAssessment, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnComparisonPath, h.handleComparison, httproute.GET(returnReadAccess))
+	mux.Handle(ReturnCorrectionsPath, h.handleCorrections, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnReceiptPath, h.handleReceipt, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnVersionWithdrawalPath, h.handleWithdrawal,
 		httproute.POST(returnWithdrawalAccess))
@@ -274,6 +276,23 @@ func (h returnHandler) handleAssessment(w http.ResponseWriter, r *http.Request) 
 	}
 	view, err := h.service.GetAssessment(r.Context(), actor, r.PathValue("return"), version)
 	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h returnHandler) handleCorrections(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	version, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || version < 1 {
+		h.handleNotFound(w, r)
+		return
+	}
+	items, err := h.service.GetCorrections(r.Context(), actor, r.PathValue("return"), version)
+	writeReturnResult(w, r, http.StatusOK, items, err)
 }
 
 func (h returnHandler) handleReceipt(w http.ResponseWriter, r *http.Request) {

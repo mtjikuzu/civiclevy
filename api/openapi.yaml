@@ -2518,6 +2518,49 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions/{n}/corrections:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+      - name: n
+        in: path
+        required: true
+        description: Version number starting at 1.
+        schema: { type: integer, minimum: 1 }
+        example: 2
+    get:
+      operationId: get_api_v1_returns_return_versions_n_corrections
+      tags: [Filing]
+      summary: Read the arithmetic correction items of one version
+      description: Returns each corrected line of an auto-corrected return version in pointer order with its JSON Pointer, the submitted value, the corrected value and the signed difference (original minus corrected). A version with no corrections returns an empty list. The applicant owner, an agent whose mandate covers file_return for the registration's tax type today, and staff in the registration's office and segment may read it; another applicant without a mandate or an unknown version receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Correction items of the return version in pointer order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReturnCorrection' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnCorrectionListExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/versions/{n}/receipt:
     parameters:
       - name: return
@@ -15297,6 +15340,15 @@ components:
         tax_due_change:
           type: string
           description: Signed change in the tax due box (revised minus original).
+    ReturnCorrection:
+      type: object
+      required: [pointer, original, corrected, difference]
+      properties:
+        pointer: { type: string, description: 'JSON Pointer to the corrected box or schedule cell.' }
+        schedule_ref: { type: string, description: 'Schedule code when the corrected line is a schedule cell.' }
+        original: { type: string, description: 'Submitted value as a decimal string at the pack scale.' }
+        corrected: { type: string, description: 'Corrected value as a decimal string at the pack scale.' }
+        difference: { type: string, description: 'Submitted value minus corrected value as a decimal string.' }
     ReturnSubmission:
       type: object
       additionalProperties: false
@@ -17447,6 +17499,12 @@ components:
             revised: '12000.00'
             difference: '-3000.00'
         tax_due_change: '-3000.00'
+    ReturnCorrectionListExample:
+      value:
+        - pointer: /fields/box_05_net_tax_due
+          original: '5000.00'
+          corrected: '6000.00'
+          difference: '-1000.00'
     ReturnSubmissionExample:
       value:
         acknowledged_warnings: []

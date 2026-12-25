@@ -16,6 +16,8 @@ x-catalogue:
     - '#/channels/risk/messages/chronic_nil_detected'
   filing_assessment_notice:
     - '#/channels/notices/messages/filing_assessment_notice'
+  filing_correction_appendix:
+    - '#/channels/notices/messages/filing_correction_appendix'
   filing_extension_decision:
     - '#/channels/requests/messages/extension_decision'
   filing_fact_of_filing_receipt:
@@ -119,6 +121,9 @@ channels:
       filing_assessment_notice:
         x-actions: [filing_assessment_notice]
         payload: {$ref: '#/components/schemas/FilingAssessmentNotice'}
+      filing_correction_appendix:
+        x-actions: [filing_correction_appendix]
+        payload: {$ref: '#/components/schemas/FilingCorrectionAppendix'}
       filing_receipt:
         x-actions: [filing_receipt]
         payload: {$ref: '#/components/schemas/FilingReceipt'}
@@ -242,6 +247,23 @@ components:
         assessed_tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
         currency: {type: string, minLength: 1}
         due_date: {type: string, format: date}
+    FilingCorrectionAppendix:
+      type: object
+      required: [schema_id, schema_version, notice_number, assessment_notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, return, version, corrections]
+      properties:
+        schema_id: {type: string, const: FilingCorrectionAppendix}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        assessment_notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        corrections: {type: string, minLength: 1, description: 'One corrected line per newline: pointer, original value, corrected value and difference.'}
     FilingExtensionDecision:
       type: object
       required: [schema_id, schema_version, request, obligation, registration_reference, taxpayer_reference, return_type, period_start, period_end, decision]

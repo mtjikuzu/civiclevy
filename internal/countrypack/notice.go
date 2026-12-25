@@ -27,7 +27,7 @@ type NoticeTemplate struct {
 const noticeSetting = "notices"
 
 var noticeAction = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|receipt_reference|return|version|declared_tax_due|assessed_tax_due|currency|due_date|kind|digest|filed_at|filed_on)\}`)
+var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|receipt_reference|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|due_date|kind|digest|filed_at|filed_on)\}`)
 
 func noticeIdentifier(name string) bool {
 	return name == "tin" || name == "phone" || name == "email"
