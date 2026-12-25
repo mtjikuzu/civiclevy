@@ -75,6 +75,9 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := assessment.Sweep(ctx); err != nil {
 		return err
 	}
+	if err := NewPostFilingService(d.store, d.pack, d.clock).Sweep(ctx); err != nil {
+		return err
+	}
 	return d.RunPerformanceSnapshot(ctx)
 }
 

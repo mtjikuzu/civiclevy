@@ -39,6 +39,7 @@ func f1jInternalDef() countrypack.ReturnDefinition {
 			{
 				Kind: "compare", Tier: "post_filing", Reason: "sales_floor",
 				Pointer: "/fields/sales", Left: "sales", Operator: "gte", Value: "0.00",
+				Visibility: "officer",
 			},
 		},
 		RateTables: map[string]countrypack.RateTable{

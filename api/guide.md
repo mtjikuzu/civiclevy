@@ -1578,8 +1578,9 @@ so the client can offer an amendment; a missing draft answers `409`
 
 `GET /api/v1/returns/{return}/versions` lists the immutable versions in order
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
-content, digest and state history. The owner and in-scope staff may read them;
-another principal receives `404`.
+content, digest, state history and any post-filing findings the reader may
+see. The owner sees taxpayer-visible findings only and never an officer-only
+finding; in-scope staff see every finding. Another principal receives `404`.
 
 ## Register data quality
 

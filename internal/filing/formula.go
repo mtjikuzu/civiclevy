@@ -42,6 +42,8 @@ func FormulaDefinition(def countrypack.ReturnDefinition) formula.Definition {
 			Column:     rule.Column,
 			Name:       rule.Name,
 			Expression: rule.Expression,
+			Visibility: rule.Visibility,
+			Periods:    rule.Periods,
 			Guard:      rule.Compiled,
 		})
 	}
