@@ -32,7 +32,10 @@ func f1pInternalPack(t *testing.T) (*countrypack.Pack, countrypack.ReturnDefinit
 	pack := &countrypack.Pack{
 		Edition: "TEST-1", Timezone: "UTC", Currency: "example",
 		FractionalDigits: 2, Rounding: domain.HalfUp,
-		Filing: countrypack.FilingPolicy{Definitions: []countrypack.ReturnDefinition{def}},
+		Filing: countrypack.FilingPolicy{
+			Definitions: []countrypack.ReturnDefinition{def},
+			Refunds:     countrypack.FilingRefunds{VerifyAbove: "50000.00"},
+		},
 	}
 	return pack, def
 }
