@@ -43,6 +43,8 @@ const (
 	assessmentSweepPageSize    = 100
 	assessmentActor            = "filing_assessment"
 	returnVersionCauseAssessed = "assessed"
+	assessmentFieldsKey        = "fields"
+	assessmentNilKey           = "nil"
 )
 
 // ReturnAssessedPayload is the typed payload of a return_assessed event.
@@ -166,53 +168,83 @@ type assessmentSweepItem struct {
 	versionNo int
 }
 
+type assessmentSweepState struct {
+	failed   int
+	firstErr error
+}
+
 func (a *AssessmentService) sweepSubmitted(ctx context.Context, lease *jobs.Lease) error {
 	afterReturn := emptyCursorBase
 	afterVersion := 0
-	failed := 0
-	var firstErr error
+	state := assessmentSweepState{}
 	for {
-		items, err := a.submittedPage(ctx, afterReturn, afterVersion)
+		items, err := a.submittedPage(ctx, afterReturn, afterVersion, lease.Cutoff())
 		if err != nil {
 			return err
 		}
 		if len(items) == 0 {
-			break
+			return assessmentSweepFailure(state.failed, state.firstErr)
 		}
 		for _, item := range items {
-			err := a.assessIfSubmitted(ctx, item.returnRef, item.versionNo, lease)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				failed++
-				if firstErr == nil {
-					firstErr = err
-				}
-				if recordErr := lease.RecordFailure(ctx,
-					assessmentItemID(item.returnRef, item.versionNo)); recordErr != nil {
-					return errors.Join(err, fmt.Errorf("record assessment failure: %w", recordErr))
-				}
+			if err := state.visit(ctx, a, lease, item); err != nil {
+				return err
 			}
 			afterReturn = item.returnRef
 			afterVersion = item.versionNo
 		}
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d submitted return version(s) failed assessment: %w", failed, firstErr)
+}
+
+func (s *assessmentSweepState) visit(ctx context.Context, a *AssessmentService,
+	lease *jobs.Lease, item assessmentSweepItem,
+) error {
+	err := a.sweepItem(ctx, lease, item)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	s.failed++
+	if s.firstErr == nil {
+		s.firstErr = err
 	}
 	return nil
 }
 
+func (a *AssessmentService) sweepItem(ctx context.Context, lease *jobs.Lease,
+	item assessmentSweepItem,
+) error {
+	err := a.assessIfSubmitted(ctx, item.returnRef, item.versionNo, lease)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if recordErr := lease.RecordFailure(ctx,
+		assessmentItemID(item.returnRef, item.versionNo)); recordErr != nil {
+		return errors.Join(err, fmt.Errorf("record assessment failure: %w", recordErr))
+	}
+	return err
+}
+
+func assessmentSweepFailure(failed int, firstErr error) error {
+	if failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d submitted return version(s) failed assessment: %w", failed, firstErr)
+}
+
 func (a *AssessmentService) submittedPage(ctx context.Context, afterReturn string,
-	afterVersion int,
+	afterVersion int, cutoff time.Time,
 ) ([]assessmentSweepItem, error) {
 	rows, err := a.store.Query(ctx,
 		`SELECT "return", version_no FROM return_version
-		 WHERE state = $1
+		 WHERE state = $1 AND filed_at <= $5
 		   AND ("return" > $2 OR ("return" = $2 AND version_no > $3))
 		 ORDER BY "return", version_no LIMIT $4`,
-		ReturnStateSubmitted, afterReturn, afterVersion, assessmentSweepPageSize)
+		ReturnStateSubmitted, afterReturn, afterVersion, assessmentSweepPageSize, cutoff)
 	if err != nil {
 		return nil, fmt.Errorf("page submitted return versions for assessment: %w", err)
 	}
@@ -236,7 +268,7 @@ func assessmentItemID(returnRef string, versionNo int) int64 {
 	_, _ = hash.Write([]byte(returnRef))
 	_, _ = hash.Write([]byte{0})
 	_, _ = hash.Write([]byte(strconv.Itoa(versionNo)))
-	return int64(hash.Sum64())
+	return int64(hash.Sum64() & 0x7fffffffffffffff)
 }
 
 func (a *AssessmentService) assessIfSubmitted(ctx context.Context, returnRef string,
@@ -455,7 +487,7 @@ func wireComputedValues(definition countrypack.ReturnDefinition,
 	return out
 }
 
-func wireComputedValue(id, fieldType string, value any) any {
+func wireComputedValue(_, fieldType string, value any) any {
 	switch fieldType {
 	case countrypack.FieldTypeMoney:
 		if money, ok := value.(domain.Money); ok {
@@ -494,9 +526,9 @@ func assessmentInputsDigest(definition countrypack.ReturnDefinition, inputs map[
 		canonicalInputs[id] = canonical
 	}
 	return canon.Digest(map[string]any{
-		"evaluation_day": periodStart,
-		"fields":         canonicalInputs,
-		"nil":            nilReturn,
+		"evaluation_day":    periodStart,
+		assessmentFieldsKey: canonicalInputs,
+		assessmentNilKey:    nilReturn,
 	})
 }
 

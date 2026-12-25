@@ -447,7 +447,7 @@ func evalBracket(comp Computation, target Field, state map[string]any, def Defin
 	}
 	bandsPin := make([]RuleBand, 0, len(row.Bands))
 	for _, band := range row.Bands {
-		bandsPin = append(bandsPin, RuleBand{UpTo: band.UpTo, Rate: band.Rate})
+		bandsPin = append(bandsPin, RuleBand(band))
 	}
 	*rules = append(*rules, RuleRow{
 		Table: comp.BracketTable, Kind: RuleRowKindBracket, Target: comp.Target,

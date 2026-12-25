@@ -381,10 +381,11 @@ func TestF1pLoadAssessmentViewRefusesMalformedStoredPins(t *testing.T) {
 		t.Fatalf("loaded assessment = %+v", got)
 	}
 	got, err = loadAssessmentView(t.Context(),
-		f1pFakeQueryer{row: f1pAssessmentRow(t, valid, "null", computed, 12345, 12345)},
+		f1pFakeQueryer{row: f1pAssessmentRow(t, valid, "null", computed, 0, 999)},
 		pack, "return-1", 1)
-	if err != nil || got.RuleRows == nil || len(got.RuleRows) != 0 {
-		t.Fatalf("null rule rows = %+v, %v; want empty slice", got.RuleRows, err)
+	if err != nil || got.RuleRows == nil || len(got.RuleRows) != 0 ||
+		got.DeclaredTaxDue != "0.00" || got.AssessedTaxDue != "9.99" {
+		t.Fatalf("null rule rows = %+v, %v; want empty slice and decoded money", got, err)
 	}
 
 	noRows := f1pFakeRow{scan: func(...any) error { return pgx.ErrNoRows }}

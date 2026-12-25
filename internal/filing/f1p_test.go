@@ -522,10 +522,14 @@ func TestF1pAssessmentRefusesUnusableAccessAndService(t *testing.T) {
 		"typereg-stale", filing.ViewBootstrapping); err != nil {
 		t.Fatalf("mark view bootstrapping: %v", err)
 	}
+	before := f1pSnapshot(t, st)
 	rec := f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1pAssessmentPath(staleRef, 1), "", "")
 	f1iAssertProblem(t, rec, http.StatusConflict, "/registration_reference", "registration_view_not_ready")
 	if !strings.Contains(rec.Body.String(), "registration_view_not_ready") {
 		t.Fatalf("bootstrapping refusal = %s, want registration_view_not_ready", rec.Body.String())
+	}
+	if got := f1pSnapshot(t, st); got != before {
+		t.Fatal("bootstrapping refusal changed stored state")
 	}
 }
