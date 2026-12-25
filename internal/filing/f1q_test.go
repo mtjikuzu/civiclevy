@@ -24,27 +24,49 @@ func f1qChangedRatePack(t *testing.T, base *countrypack.Pack, edition, rate stri
 	t.Helper()
 	next := *base
 	next.Edition = edition
-	next.Filing.Definitions = make([]countrypack.ReturnDefinition, len(base.Filing.Definitions))
-	for i, def := range base.Filing.Definitions {
-		if def.ReturnType == "vat_monthly" {
-			tables := make(map[string]countrypack.RateTable, len(def.RateTables))
-			for name, table := range def.RateTables {
-				rows := append([]countrypack.RateRow(nil), table.Rows...)
-				if name == "standard" {
-					for j := range rows {
-						rows[j].Rate = rate
-					}
-				}
-				tables[name] = countrypack.RateTable{Rows: rows}
-			}
-			def.RateTables = tables
-		}
-		next.Filing.Definitions[i] = def
-	}
+	next.Filing.Definitions = f1qChangedDefinitions(base.Filing.Definitions, rate)
 	if next.Checksum() == base.Checksum() && edition == base.Edition {
 		t.Fatal("changed rate pack has the same checksum as the original")
 	}
 	return &next
+}
+
+func f1qChangedDefinitions(defs []countrypack.ReturnDefinition,
+	rate string,
+) []countrypack.ReturnDefinition {
+	out := make([]countrypack.ReturnDefinition, len(defs))
+	for i, def := range defs {
+		out[i] = f1qChangedVATDefinition(def, rate)
+	}
+	return out
+}
+
+func f1qChangedVATDefinition(def countrypack.ReturnDefinition, rate string) countrypack.ReturnDefinition {
+	if def.ReturnType != "vat_monthly" {
+		return def
+	}
+	def.RateTables = f1qChangedRateTables(def.RateTables, rate)
+	return def
+}
+
+func f1qChangedRateTables(tables map[string]countrypack.RateTable,
+	rate string,
+) map[string]countrypack.RateTable {
+	out := make(map[string]countrypack.RateTable, len(tables))
+	for name, table := range tables {
+		rows := append([]countrypack.RateRow(nil), table.Rows...)
+		if name == "standard" {
+			f1qSetRate(rows, rate)
+		}
+		out[name] = countrypack.RateTable{Rows: rows}
+	}
+	return out
+}
+
+func f1qSetRate(rows []countrypack.RateRow, rate string) {
+	for j := range rows {
+		rows[j].Rate = rate
+	}
 }
 
 func f1qPrepareAssessed(t *testing.T) (*store.Store, *countrypack.Pack, http.Handler, string) {
