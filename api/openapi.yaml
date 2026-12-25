@@ -218,6 +218,7 @@ info:
     - `actual_return_exists`
     - `replay_unavailable`
     - `report_not_ready`
+    - `capture_started`
     - `upload_in_progress`
 
     ## Public issuer resource
@@ -1617,6 +1618,49 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-documents/{document}/intake-corrections:
+    parameters:
+      - name: document
+        in: path
+        required: true
+        description: Paper document reference returned by the counter receipt route.
+        schema: { type: string }
+        example: paper-example-1
+    post:
+      operationId: post_api_v1_paper_documents_document_intake_corrections
+      tags: [Filing]
+      summary: Propose correcting paper intake details before capture
+      description: An intake officer proposes correcting the period, branch or attachments of a paper document that is still received. The request is kind intake_correction with subject paper_document and pins the pack supervisor approval chain. Once capture has started the reply is 409 capture_started and points to re-attribution. A corrected period already filed answers 409 return_already_filed. A request with no changed detail answers 422 no_change at /fields. On supervisor approval the original document becomes corrected, a new document is created received, and on a period or branch change the original obligation returns to its clock state, the corrected obligation becomes filed on the same stamp date, the old receipt is revoked and a revised receipt is issued. An attachment-only correction issues no new receipt.
+      x-access-policy:
+        roles: [intake_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An intake officer whose active office and segment cover the paper document may propose correcting its period, branch or attachments. A caller without the intake_officer role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntakeCorrectionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/IntakeCorrectionRequestExample' }
+      responses:
+        '201':
+          description: Intake correction request proposed for supervisor decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/IntakeCorrectionFilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{registration_reference}/obligations:
     parameters:
@@ -11234,6 +11278,7 @@ components:
         - actual_return_exists
         - replay_unavailable
         - report_not_ready
+        - capture_started
         - upload_in_progress
 
     ForbiddenReason:
@@ -14419,8 +14464,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
-        subject_kind: { type: string, enum: [group_extension, obligation, return] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, waiver] }
+        subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
@@ -14434,6 +14479,8 @@ components:
         return_type: { type: string }
         period_start: { type: string, format: date }
         new_due_date: { type: string, format: date }
+        branch_reference: { type: string }
+        resulting_document: { type: string, description: Replacement paper document reference after an approved intake correction. }
         revision: { type: integer, minimum: 1 }
         history:
           type: array
@@ -14461,8 +14508,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
-        subject_kind: { type: string, enum: [group_extension, obligation, return] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, waiver] }
+        subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
@@ -14494,6 +14541,26 @@ components:
         copy_number: { type: integer, minimum: 0, description: Copy number of this reprint; 0 for the original print. }
         printed_by: { type: string }
         printed_at: { type: string, format: date-time }
+    IntakeCorrectionAttachment:
+      type: object
+      additionalProperties: false
+      required: [code, evidence_reference, digest]
+      properties:
+        code: { type: string, description: Checklist code of the corrected attachment. }
+        evidence_reference: { type: string, description: Reference from the evidence mechanism; files are not stored here. }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$', description: Lowercase SHA-256 digest of the attachment. }
+    IntakeCorrectionRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the received document needs correcting. }
+        period_start: { type: string, format: date, description: Corrected first day of the obligation period. }
+        branch_reference: { type: string, description: Corrected branch reference of the registration. }
+        attachments:
+          type: array
+          description: Corrected attachment checklist details for the document.
+          items: { $ref: '#/components/schemas/IntakeCorrectionAttachment' }
     PaperReceiptRequest:
       type: object
       additionalProperties: false
@@ -16778,6 +16845,26 @@ components:
         copy_number: 2
         printed_by: principal-intake-reprint
         printed_at: '2027-01-19T10:00:00Z'
+    IntakeCorrectionRequestExample:
+      value:
+        reason: The paper return was logged to the wrong quarter
+        period_start: '2027-01-01'
+    IntakeCorrectionFilingRequestExample:
+      value:
+        reference: request-example-1
+        kind: intake_correction
+        subject_kind: paper_document
+        subject_reference: paper-example-1
+        subject_revision: 1
+        state: proposed
+        proposed_by: principal-intake-a
+        office: A
+        reason: The paper return was logged to the wrong quarter
+        return_type: vat_monthly
+        period_start: '2027-01-01'
+        revision: 1
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-intake-a, recorded_at: '2027-01-19T09:00:00Z' }
     PaperReceiptRequestExample:
       value:
         tin: '000000012'
