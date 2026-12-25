@@ -94,7 +94,7 @@ func (s *Service) applyTypeClosureApproval(ctx context.Context, tx pgx.Tx, actio
 	if !decisionUpdated {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeStatusRequestDecided))
 	}
-	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: changed, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID, metadata: metadata}); err != nil {
+	if err := s.writeHistoryMetadata(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: event.Action, actor: actor.ID, office: data.partyInfo.Office, previous: event.PreviousState, next: event.NextState, changed: changed, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID, metadata: metadata, registrationReference: data.reg.Reference, taxpayerReference: data.reg.Taxpayer, effectiveDate: effectiveDate}); err != nil {
 		return TypeRegistration{}, err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionClosed, actor: actor.ID, reason: reason, now: now}); err != nil {

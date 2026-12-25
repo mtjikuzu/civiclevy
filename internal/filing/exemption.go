@@ -35,6 +35,9 @@ func (p *ViewProjector) applyAccreditation(ctx context.Context, tx pgx.Tx, event
 	actor := lifecycleActorFor(payload)
 	active := accreditationActive(payload)
 	for _, view := range views {
+		if view.State == registrationStateClosed {
+			continue
+		}
 		updated, err := updateExemptionView(ctx, tx, view, event.ID, payload.EffectiveDate, active, now)
 		if err != nil {
 			return err
@@ -64,6 +67,9 @@ func (p *ViewProjector) applyDormant(ctx context.Context, tx pgx.Tx, event Event
 	now := p.clock.Now().UTC()
 	actor := lifecycleActorFor(payload)
 	for _, view := range views {
+		if view.State == registrationStateClosed {
+			continue
+		}
 		updated, err := updateDormantView(ctx, tx, view, event.ID, payload.EffectiveDate, now)
 		if err != nil {
 			return err

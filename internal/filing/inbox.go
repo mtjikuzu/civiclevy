@@ -26,6 +26,9 @@ const (
 	EventTypeTypeRegistrationReactivated = "io.civiclevy.registry.type_registration_reactivated"
 	EventTypeTypeStatusProposed          = "io.civiclevy.registry.type_status_proposed"
 	EventTypeTaxpayerStatusProposed      = "io.civiclevy.registry.taxpayer_status_proposed"
+	EventTypeTypeRegistrationClosed      = "io.civiclevy.registry.type_registration_closed"
+	EventTypeTaxpayerDeregistered        = "io.civiclevy.registry.taxpayer_deregistered"
+	EventTypeTaxpayerDeceased            = "io.civiclevy.registry.taxpayer_deceased"
 	EventTypeSuspensionExecuted          = "io.civiclevy.registry.suspension_executed"
 	EventTypeTaxpayerSuspended           = "io.civiclevy.registry.taxpayer_suspended"
 	EventTypeTaxpayerDormant             = "io.civiclevy.registry.taxpayer_dormant"
@@ -285,10 +288,12 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 	case EventTypeFrequencyApprove:
 		return validateFrequencyChangeEvent(payload)
 	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
-		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed:
+		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed,
+		EventTypeTypeRegistrationClosed:
 		return validateRegistrationLifecycleEvent(payload)
 	case EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
-		EventTypeTaxpayerReactivated, EventTypeTaxpayerStatusProposed:
+		EventTypeTaxpayerReactivated, EventTypeTaxpayerStatusProposed,
+		EventTypeTaxpayerDeregistered, EventTypeTaxpayerDeceased:
 		return validateTaxpayerLifecycleEvent(payload)
 	case EventTypeDetailsApproved:
 		return validateDetailsApproved(event, payload)
@@ -418,7 +423,9 @@ func subscribed(eventType string) bool {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
 		EventTypeTypeRegistrationSuspended, EventTypeTypeRegistrationReactivated,
 		EventTypeTypeStatusProposed, EventTypeTaxpayerStatusProposed,
-		EventTypeSuspensionExecuted, EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
+		EventTypeTypeRegistrationClosed, EventTypeTaxpayerDeregistered,
+		EventTypeTaxpayerDeceased, EventTypeSuspensionExecuted,
+		EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
 		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
 		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,
 		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged,

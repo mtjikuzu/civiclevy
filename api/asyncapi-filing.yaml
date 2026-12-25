@@ -191,7 +191,7 @@ components:
         schema_id: {type: string, const: ObligationCancelled}
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
-        cause: {type: string, enum: [suspension, cessation, frequency, exemption]}
+        cause: {type: string, enum: [suspension, cessation, frequency, exemption, closure]}
         source_event: {type: string, minLength: 1}
     ObligationCreated:
       type: object
