@@ -296,6 +296,15 @@ Used by extensions, group extensions, extension overrides, amendment reviews, re
 | `created` | `issued` | The first print | |
 | `created`, `issued` | `filed` | The obligation becomes filed by any channel | |
 
+### 3.10 Schedule upload
+
+| From | To | Cause | Guard |
+| --- | --- | --- | --- |
+| (none) | `queued` | A schedule file is accepted for a draft | Format, size and row limit pass |
+| `queued` | `running` | The claimed job stages its first page | |
+| `queued`, `running` | `complete` | The last page is staged with no row issues | Rows are attached to the draft in the same transaction |
+| `queued`, `running` | `failed` | The last page is staged with row issues | The draft is unchanged |
+
 ## 4. Event contract
 
 ### 4.1 Consumed from the registry

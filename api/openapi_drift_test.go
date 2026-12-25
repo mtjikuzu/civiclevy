@@ -325,6 +325,9 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/deemed-assessments") {
 		return "201"
 	}
+	if item.Method == "POST" && item.Path == "/api/v1/returns/{return}/schedule-uploads" {
+		return "202"
+	}
 	return "200"
 }
 
@@ -563,6 +566,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReturnComparison":                  reflect.TypeOf(filing.ReturnComparison{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),
+		"ScheduleUpload":                    reflect.TypeOf(filing.ScheduleUploadView{}),
 		"ReturnFinding":                     reflect.TypeOf(filing.PostFilingFindingView{}),
 		"ReturnVersion":                     reflect.TypeOf(filing.ReturnVersionView{}),
 		"ReturnVersionContent":              reflect.TypeOf(filing.ReturnVersionContent{}),
