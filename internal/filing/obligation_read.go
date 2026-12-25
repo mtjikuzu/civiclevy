@@ -553,7 +553,11 @@ func (s *ObligationReader) buildObligationView(record obligationRecord) (Obligat
 	if err != nil {
 		return ObligationView{}, fmt.Errorf("filing obligations local day: %w", err)
 	}
-	clock, err := ClockObligation(record.Obligation, day)
+	escalationDays := 0
+	if s.pack != nil {
+		escalationDays = s.pack.EscalationDays(record.TaxType, record.Segment)
+	}
+	clock, err := ClockObligation(record.Obligation, day, escalationDays)
 	if err != nil {
 		return ObligationView{}, err
 	}

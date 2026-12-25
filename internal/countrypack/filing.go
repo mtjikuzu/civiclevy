@@ -36,6 +36,7 @@ type FilingPolicy struct {
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Extensions              FilingExtensions            `json:"extensions"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
+	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
 	// DormantPolicy is keep (the default) or waive while a taxpayer is
@@ -132,6 +133,9 @@ func (p *Pack) checkFiling() error {
 		return err
 	}
 	if err := p.checkFinalReturn(); err != nil {
+		return err
+	}
+	if err := p.checkNonFilers(); err != nil {
 		return err
 	}
 	if err := p.checkPaper(); err != nil {
