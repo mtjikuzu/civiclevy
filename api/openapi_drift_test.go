@@ -254,7 +254,7 @@ func assertPathParams(t *testing.T, item specOperation) {
 }
 
 var allowedStatusCodes = map[string]bool{
-	"200": true, "201": true, "400": true, "401": true, "403": true,
+	"200": true, "201": true, "202": true, "400": true, "401": true, "403": true,
 	"404": true, "409": true, "413": true, "422": true, "429": true, "500": true, "503": true,
 }
 
@@ -305,6 +305,9 @@ func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[st
 }
 
 func expectedSuccessStatus(item specOperation) string {
+	if item.Method == "POST" && item.Path == "/api/v1/return-submission-batches" {
+		return "202"
+	}
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
@@ -564,6 +567,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"DeemedAssessment":                  reflect.TypeOf(filing.DeemedAssessmentView{}),
 		"DeemedBaseline":                    reflect.TypeOf(filing.DeemedBaselineView{}),
 		"ReturnReceipt":                     reflect.TypeOf(filing.ReturnReceiptView{}),
+		"SubmissionBatch":                   reflect.TypeOf(filing.SubmissionBatchView{}),
 		"ReceiptVerification":               reflect.TypeOf(filing.ReceiptVerificationView{}),
 		"FilingReceiptPrint":                reflect.TypeOf(paper.PrintView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
@@ -633,6 +637,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
+		"SubmissionBatchRequest":                {reflect.TypeOf(filing.SubmissionBatchInput{}), []string{"items"}},
 		"ReturnAmendmentRequest":                {reflect.TypeOf(filing.ReturnAmendmentInput{}), []string{"reason"}},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"IntakeCorrectionRequest":               {reflect.TypeOf(paper.IntakeCorrectionInput{}), []string{"reason"}},
