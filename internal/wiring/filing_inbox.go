@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -22,6 +23,10 @@ import (
 // destination. It names the TransitionData fields Filing consumes and the
 // legacy Filing destination still delivers.
 var filingDestinationGrant = auth.Principal{Fields: []string{
+	"/acknowledged_at",
+	"/business_references",
+	"/handoff_reference",
+	"/journal_reference",
 	"/detail_change",
 	"/taxpayer",
 	"/registration",
@@ -205,10 +210,14 @@ func newFilingInbox(filingStore *store.Store, c clock.Clock, pack *countrypack.P
 		projector.SetMandateSnapshotSource(source)
 	}
 	reliefHolds := filing.NewReliefHoldProjector()
+	acknowledgements := filing.NewHandoffAcknowledgements(pack)
 	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(
 		func(ctx context.Context, tx pgx.Tx, event filing.Event) error {
 			if filing.IsReliefHoldEventType(event.Type) {
 				return reliefHolds.Apply(ctx, tx, event)
+			}
+			if filing.IsAccountingEventType(event.Type) {
+				return acknowledgements.Apply(ctx, tx, event)
 			}
 			return projector.Apply(ctx, tx, event)
 		}))
@@ -247,6 +256,10 @@ func filingDestinationSetup(subscriptions []delivery.Subscription, router delive
 			delivery.Subscription{
 				Source:    enforcement.SourceName,
 				EventType: filing.EventTypeReliefHoldLifted,
+			},
+			delivery.Subscription{
+				Source:    accounting.SourceName,
+				EventType: accounting.EventType(accounting.ActionLiabilityHandoffAcknowledged),
 			},
 		)
 	}

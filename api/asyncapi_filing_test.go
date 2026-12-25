@@ -318,6 +318,7 @@ func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
 		"LiabilityHandoffLateness":     filing.LiabilityHandoffLateness{},
 		"LiabilityHandoffRefused":      filing.LiabilityHandoffRefused{},
 		"LiabilityHandoffRequested":    filing.LiabilityHandoffRequested{},
+		"LiabilityPosted":              filing.LiabilityPostedPayload{},
 	} {
 		assertSchema(t, spec, name, reflect.TypeOf(dto), nil, true)
 	}
@@ -327,6 +328,7 @@ func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
 		schemaName string
 	}{
 		{"liability_handoff_requested", "urn:civiclevy:filing", "LiabilityHandoffRequested"},
+		{"liability_posted", "urn:civiclevy:filing", "LiabilityPosted"},
 		{"liability_handoff_acknowledged", "urn:civiclevy:accounting", "LiabilityHandoffAcknowledged"},
 		{"liability_handoff_refused", "urn:civiclevy:accounting", "LiabilityHandoffRefused"},
 	}
@@ -345,6 +347,7 @@ func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
 		"liability_handoff_requested_first_posting.json":             "LiabilityHandoffRequested",
 		"liability_handoff_requested_reverse_without_reference.json": "LiabilityHandoffRequested",
 		"liability_handoff_requested_supersede.json":                 "LiabilityHandoffRequested",
+		"liability_posted.json":                                      "LiabilityPosted",
 	}
 	for file, schemaName := range validFixtures {
 		fixture := readFilingFixture(t, file)
