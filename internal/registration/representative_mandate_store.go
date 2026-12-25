@@ -17,7 +17,8 @@ const mandateSelect = `SELECT m.reference, m.client, m.representative, m.represe
        to_char(m.valid_from, 'YYYY-MM-DD'), to_char(m.valid_until, 'YYYY-MM-DD'),
        m.state, m.granted_by, m.granted_at, m.accepted_by, m.accepted_at,
        m.ended_by, m.ended_at, m.end_reason, m.pack_version, m.revision, m.created_at,
-       ct.reference, ct.tin, rt.reference, rt.tin, ra.state
+       ct.reference, ct.tin, rt.reference, rt.tin, ra.state,
+       (SELECT principal_party.owner FROM party principal_party WHERE principal_party.reference = rt.party)
 FROM representative_mandate m
 JOIN taxpayer ct ON ct.reference = m.client
 JOIN taxpayer rt ON rt.reference = m.representative
@@ -32,6 +33,7 @@ func scanMandate(scanner rowScanner) (RepresentativeMandate, error) {
 		&m.State, &m.GrantedBy, &m.GrantedAt, &m.AcceptedBy, &m.AcceptedAt,
 		&m.EndedBy, &m.EndedAt, &m.EndReason, &m.PackVersion, &m.Revision, &m.CreatedAt,
 		&m.Client, &m.ClientTIN, &m.Representative, &m.RepresentativeTIN, &m.RepresentativeRoleState,
+		&m.representativePrincipal,
 	)
 	return m, err
 }
@@ -151,10 +153,11 @@ func updateMandateState(ctx context.Context, db store.DBTX, m RepresentativeMand
 func loadAgentByReference(ctx context.Context, db store.DBTX, reference string) (RepresentativeAgent, bool, error) {
 	var a RepresentativeAgent
 	err := db.QueryRow(ctx,
-		`SELECT reference, taxpayer, kind, practice_number, state, pack_version, revision, created_at,
-		 (SELECT tin FROM taxpayer WHERE reference = representative_agent.taxpayer)
-		 FROM representative_agent WHERE reference = $1 FOR SHARE`, reference,
-	).Scan(&a.Reference, &a.Taxpayer, &a.Kind, &a.PracticeNumber, &a.State, &a.PackVersion, &a.Revision, &a.CreatedAt, &a.TIN)
+		`SELECT a.reference, a.taxpayer, a.kind, a.practice_number, a.state, a.pack_version, a.revision, a.created_at,
+		 (SELECT tin FROM taxpayer WHERE reference = a.taxpayer),
+		 (SELECT p.owner FROM taxpayer t JOIN party p ON p.reference = t.party WHERE t.reference = a.taxpayer)
+		 FROM representative_agent a WHERE a.reference = $1 FOR SHARE`, reference,
+	).Scan(&a.Reference, &a.Taxpayer, &a.Kind, &a.PracticeNumber, &a.State, &a.PackVersion, &a.Revision, &a.CreatedAt, &a.TIN, &a.principal)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RepresentativeAgent{}, false, nil
 	}
