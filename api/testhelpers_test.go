@@ -96,6 +96,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	returns := filing.NewReturnHandler(st, pack, c,
 		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)),
 		filing.WithReceiptDocumentRenderer(wiring.FilingReceiptDocumentRenderer(signer)))
+	batches := filing.NewSubmissionBatchHandler(st, pack, c,
+		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
 	filingSigner := wiring.FilingReceiptSigner(signer)
 	requests := filing.NewRequestHandler(st, pack, c,
 		filing.WithIntakeCorrectionApplier(
@@ -139,6 +141,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.ReturnAmendmentsPath, returns),
 		server.WithRoute(filing.ReturnDraftPath, returns),
 		server.WithRoute(filing.ReturnPath, returns),
+		server.WithRoute(filing.ReturnSubmissionBatchPath, batches),
+		server.WithRoute(filing.ReturnSubmissionBatchesPath, batches),
 		server.WithRoute(filing.ReturnSubmissionPath, returns),
 		server.WithRoute(filing.ReturnValidationPath, returns),
 		server.WithRoute(filing.ReturnVersionPath, returns),

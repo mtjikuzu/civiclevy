@@ -640,6 +640,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/reports/filing-performance` | `get_api_v1_reports_filing_performance` |
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
+| POST | `/api/v1/return-submission-batches` | `post_api_v1_return_submission_batches` |
+| GET | `/api/v1/return-submission-batches/{batch}` | `get_api_v1_return_submission_batches_batch` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | GET | `/api/v1/obligations/{obligation}/deemed-baseline` | `get_api_v1_obligations_obligation_deemed_baseline` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
@@ -1437,6 +1439,27 @@ required.
 version in force on that statutory local day. Omit `date` to use the service
 clock's pack local day. An invalid date or a day with no form in force answers
 `422` with a `definition_not_found` issue at `/date`.
+
+## Bulk return submission
+
+`POST /api/v1/return-submission-batches` lets an applicant agent submit a batch
+of client return payloads (`tin`, `return_type`, `period_start`, `fields` and
+optional `acknowledged_warnings`). The `Idempotency-Key` header is required; a
+missing key answers `400` `idempotency_key_required`, and repeating the same
+key and body returns the original batch reference and status link. An empty
+`items` list answers `422` `batch_empty` at `/items`; more items than the
+pack's `filing.bulk.maxItems` answers `422` `batch_too_large` at `/items` and
+stores nothing. Acceptance answers `202` with the batch `reference`, `state`,
+counts and `status_link` (also the `Location` header).
+
+The claimed `filing_submission_batch` job processes each item in position order
+through the same submission path as a single return, with channel `bulk` and
+its own derived idempotency key. One item's refusal never fails another; the
+mandate action, tax type and day are checked when the item is processed, and an
+existing mandate missing the action or tax type refuses that item with
+`mandate_scope_missing`. `GET /api/v1/return-submission-batches/{batch}` returns
+the same batch view to its submitter; another applicant or an unknown batch
+answers `404`.
 
 ## Obligations
 
