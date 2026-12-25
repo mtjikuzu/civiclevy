@@ -71,8 +71,8 @@ func f4kFileReturn(t *testing.T, handler http.Handler,
 		`{}`, key), http.StatusCreated)
 	view := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(opened.Reference, 1), "", ""), http.StatusOK)
-	if view.State != filing.ReturnStateAssessed {
-		t.Fatalf("submitted version state = %q, want assessed", view.State)
+	if view.State != filing.ReturnStateHandedOver {
+		t.Fatalf("submitted version state = %q, want handed over", view.State)
 	}
 	return opened.Reference
 }

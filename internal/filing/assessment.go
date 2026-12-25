@@ -114,9 +114,17 @@ type assessmentVersionRecord struct {
 	content               json.RawMessage
 	nil                   bool
 	filedOn               string
+	filedAt               time.Time
+	standingVersion       int
+	returnType            string
 	registrationReference string
 	periodStart           string
+	periodEnd             string
 	effectiveDueDate      string
+	statutoryDueDate      string
+	firstFiledOn          string
+	taxpayerReference     string
+	taxType               string
 	subjectRevision       int
 }
 
@@ -320,6 +328,9 @@ func (a *AssessmentService) assessVersionTx(ctx context.Context, tx pgx.Tx,
 	if err := publishReturnAssessed(ctx, tx, record, input); err != nil {
 		return false, err
 	}
+	if err := a.handoffAssessedVersion(ctx, tx, record, input); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
@@ -329,8 +340,11 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 	var record assessmentVersionRecord
 	err := tx.QueryRow(ctx,
 		`SELECT v."return", v.version_no, v.state, v.definition_code,
-		        v.definition_version, v.content, v.nil, v.filed_on,
-		        o.registration_reference, o.period_start, o.effective_due_date,
+		        v.definition_version, v.content, v.nil, v.filed_on, v.filed_at,
+		        tr.return_type, tr.standing_version, tr.registration_reference,
+		        o.period_start, o.period_end, o.effective_due_date,
+		        o.statutory_due_date, o.first_filed_on,
+		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, ''),
 		        COALESCE(rv.revision, 1)
 		 FROM return_version v
 		 JOIN tax_return tr ON tr.reference = v."return"
@@ -338,11 +352,14 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 		 LEFT JOIN registration_view rv
 		   ON rv.registration_reference = tr.registration_reference
 		 WHERE v."return" = $1 AND v.version_no = $2
-		 FOR UPDATE OF v`, returnRef, versionNo).
+		 FOR UPDATE OF v, tr`, returnRef, versionNo).
 		Scan(&record.returnRef, &record.versionNo, &record.state,
 			&record.definitionCode, &record.definitionVersion, &record.content,
-			&record.nil, &record.filedOn, &record.registrationReference,
-			&record.periodStart, &record.effectiveDueDate, &record.subjectRevision)
+			&record.nil, &record.filedOn, &record.filedAt,
+			&record.returnType, &record.standingVersion, &record.registrationReference,
+			&record.periodStart, &record.periodEnd, &record.effectiveDueDate,
+			&record.statutoryDueDate, &record.firstFiledOn,
+			&record.taxpayerReference, &record.taxType, &record.subjectRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return assessmentVersionRecord{}, false, nil
 	}
