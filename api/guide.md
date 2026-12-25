@@ -650,6 +650,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
 | GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
+| POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
+| GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1657,6 +1659,32 @@ returns the same receipt without issuing another. The shared signer seals the
 digest and legal filing time in a compact `credential` with its `serial` and
 `credential_reference`. Another principal or an unknown version receives `404`;
 a bootstrapping registration view answers `409` `registration_view_not_ready`.
+
+## Paper counter receipts
+
+`POST /api/v1/paper-receipts` lets an intake officer record a paper return
+received at the counter. The body names the taxpayer `tin`, `return_type`,
+`period_start`, `stamp_date` and `office`. The `Idempotency-Key` header is
+required; a missing key answers `400` `idempotency_key_required`, and repeating
+the same key with the same body returns the stored reply. The stamp date may be
+earlier than today by at most the pack's `filing.paper.stampBackdateDays` and
+never later: a later day answers `422` `stamp_date_in_future` at `/stamp_date`
+and an older day answers `422` `stamp_date_too_old` at `/stamp_date`. Malformed
+TINs answer `422` `invalid_tin` at `/tin`.
+
+In one transaction the route creates the paper document in state `received`,
+moves the obligation to `filed` with the stamp date as `first_filed_on`, issues
+one signed fact-of-filing receipt numbered from the receipt sequence, and
+publishes `filing_fact_of_filing_receipt`. A second receipt for a filed period
+answers `409` `return_already_filed`; a segment named in
+`filing.paper.mandatoryElectronicSegments` answers `409`
+`electronic_filing_required`; a window that has not opened answers `409`
+`obligation_not_open`. Only an intake officer in the registration's office and
+segment scope may record it.
+
+`GET /api/v1/paper-documents/{document}` returns the document and its receipt.
+An intake officer or in-scope staff in the document's office and segment may
+read it; another caller receives `403` `role_missing` or `403` `office_scope`.
 
 ## Filing performance report
 
