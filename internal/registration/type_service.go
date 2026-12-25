@@ -1243,6 +1243,10 @@ type typeStatusDecisionRun struct {
 func (s *Service) rejectTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeStatusDecisionRun) (TypeRegistration, error) {
 	actor, requestID, data, statusReq, reason, now :=
 		in.actor, in.requestID, in.data, in.statusReq, in.reason, in.now
+	today := in.today
+	if today == "" {
+		today = localDay(s.pack, now)
+	}
 	updated, err := updateTypeStatusRequestDecision(ctx, tx, statusReq.Reference,
 		TypeStatusRequestRejected, string(actor.ID), reason, now)
 	if err != nil {
@@ -1251,7 +1255,7 @@ func (s *Service) rejectTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 	if !updated {
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeStatusRequestDecided))
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeStatusRejected, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.reg.Reference, revision: data.reg.Revision, action: ActionTypeStatusRejected, actor: actor.ID, office: data.partyInfo.Office, previous: data.reg.State, next: data.reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelStaff, requestID: requestID, registrationReference: data.reg.Reference, taxpayerReference: data.reg.Taxpayer, effectiveDate: today}); err != nil {
 		return TypeRegistration{}, err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: data.reg, office: data.partyInfo.Office, action: DecisionStatusRejected, actor: actor.ID, reason: reason, now: now}); err != nil {
@@ -1496,7 +1500,7 @@ func (s *Service) decideTypeStatusCore(ctx context.Context, tx pgx.Tx, in typeSt
 		return TypeRegistration{}, refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.ErrForbidden)
 	}
 	if !approve {
-		return s.rejectTypeStatusCore(ctx, tx, typeStatusDecisionRun{actor: actor, requestID: requestID, data: data, statusReq: statusReq, reason: reason, now: now})
+		return s.rejectTypeStatusCore(ctx, tx, typeStatusDecisionRun{actor: actor, requestID: requestID, data: data, statusReq: statusReq, reason: reason, now: now, today: today})
 	}
 	return s.approvePendingTypeStatus(ctx, tx, typeStatusDecisionRun{actor: actor, requestID: requestID, data: data, statusReq: statusReq, reason: reason, now: now, today: today})
 }
