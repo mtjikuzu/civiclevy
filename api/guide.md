@@ -669,6 +669,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
 | GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
+| GET | `/api/v1/returns/{return}/versions/{n}/comparison` | `get_api_v1_returns_return_versions_n_comparison` |
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
@@ -1729,6 +1730,15 @@ substituted. A missing archived edition, a checksum that differs from the pin
 or a recomputed result that differs from the stored one answers `409`
 `replay_unavailable` with no figure.
 
+`GET /api/v1/returns/{return}/versions/{n}/comparison?with=` returns only the
+boxes and schedule cells that differ between the path version and the `with`
+version. Each entry names its JSON Pointer, the `original` value from `with`,
+the `revised` value from the path version and, for money values, the signed
+`difference` (`revised` minus `original`). `tax_due_change` is the signed change
+in the tax due box. Unchanged content is omitted. A missing or non-positive
+`with` answers `422` at `/with` (`required` or `invalid_format`); an unknown
+return or version answers `404`.
+
 Acceptance also issues one signed receipt for the version from a sequence in
 the submission transaction. It appears as `receipt` in the submission reply and
 at `GET /api/v1/returns/{return}/versions/{n}/receipt`. The receipt carries its
@@ -1736,8 +1746,13 @@ sequence `reference`, the version `digest`, the filing instant, `filed_at` and
 the statutory local day `filed_on`, matching the version; reading it again
 returns the same receipt without issuing another. The shared signer seals the
 digest and legal filing time in a compact `credential` with its `serial` and
-`credential_reference`. Another principal or an unknown version receives `404`;
-a bootstrapping registration view answers `409` `registration_view_not_ready`.
+`credential_reference`. Requesting the path with `Accept: application/pdf`
+returns a PDF document built only from the stored receipt, with a QR code
+encoding the public verification address on the pack's issuer origin, for
+example `https://registry.example/api/v1/filing-receipts/receipt-000001/verification`.
+Requesting the same receipt twice returns byte-identical documents. Another
+principal or an unknown version receives `404`; a bootstrapping registration
+view answers `409` `registration_view_not_ready`.
 
 ## Paper counter receipts
 
