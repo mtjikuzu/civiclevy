@@ -14853,7 +14853,7 @@ components:
               rate: { type: string }
     ReturnAssessment:
       type: object
-      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on]
+      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on, days_late, lateness]
       properties:
         return: { type: string }
         version: { type: integer, minimum: 1 }
@@ -14876,6 +14876,15 @@ components:
         currency: { type: string }
         due_date: { type: string, format: date }
         filed_on: { type: string, format: date }
+        days_late: { type: integer, minimum: 0 }
+        lateness:
+          type: object
+          required: [days_late, nil, deemed, late_filings_in_lookback]
+          properties:
+            days_late: { type: integer, minimum: 0 }
+            nil: { type: boolean }
+            deemed: { type: boolean }
+            late_filings_in_lookback: { type: integer, minimum: 0 }
     ReturnSubmission:
       type: object
       additionalProperties: false
@@ -16945,6 +16954,12 @@ components:
         currency: example
         due_date: '2027-01-20'
         filed_on: '2027-01-05'
+        days_late: 0
+        lateness:
+          days_late: 0
+          nil: false
+          deemed: false
+          late_filings_in_lookback: 0
     ReturnSubmissionExample:
       value:
         acknowledged_warnings: []
