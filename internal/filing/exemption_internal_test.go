@@ -138,7 +138,10 @@ func TestF3jExemptionStaleRevisionAndNilEligibilityEdges(t *testing.T) {
 	if !nilEligibleReturnType(pack, "vat_monthly", "2036-01-01") {
 		t.Fatal("fallback definition scan missed nil-eligible vat_monthly")
 	}
-	if nilEligibleReturnType(pack, "paye_monthly", "2027-01-01") {
-		t.Fatal("PAYE without a form definition reported nil-eligible")
+	if !nilEligibleReturnType(pack, "paye_monthly", "2027-01-01") {
+		t.Fatal("PAYE with a form definition did not report nil-eligible")
+	}
+	if nilEligibleReturnType(pack, "unknown_return", "2027-01-01") {
+		t.Fatal("unknown return type reported nil-eligible")
 	}
 }
