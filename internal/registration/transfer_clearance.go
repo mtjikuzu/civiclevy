@@ -22,7 +22,7 @@ func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX
 	if s.unpostedReturns == nil {
 		return nil, fmt.Errorf("unposted returns adapter unavailable")
 	}
-	if s.filing == nil {
+	if s.outstandingReturnsPort() == nil {
 		return nil, fmt.Errorf("filing adapter unavailable")
 	}
 	regs, err := loadTypeRegistrationsByTaxpayer(ctx, db, taxpayer.Reference)
@@ -75,7 +75,7 @@ func (s *Service) transferWarnings(ctx context.Context, db store.DBTX, taxpayer 
 }
 
 func (s *Service) collectOverduePeriods(ctx context.Context, q FilingQuery, periods map[string]struct{}) error {
-	items, err := s.filing.OutstandingReturns(ctx, q)
+	items, err := s.outstandingReturnsPort().OutstandingReturns(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -98,8 +98,8 @@ func (s *Service) collectOverduePeriods(ctx context.Context, q FilingQuery, peri
 
 func (s *Service) draftWarnings(ctx context.Context, q FilingQuery) []TransferWarning {
 	w := TransferWarning{Source: "draft_returns", TaxType: q.TaxType, Unavailable: true}
-	port, ok := s.filing.(DraftReturnsPort)
-	if !ok {
+	port := s.draftReturnsPort()
+	if port == nil {
 		return []TransferWarning{w}
 	}
 	refs, err := port.DraftReturns(ctx, q)
