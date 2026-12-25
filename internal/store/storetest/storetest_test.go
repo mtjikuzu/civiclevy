@@ -189,6 +189,26 @@ func TestURLBuildsFreshDatabase(t *testing.T) {
 	}
 }
 
+func TestMigratedURLStartsWithRegistryReady(t *testing.T) {
+	t.Parallel()
+	s, err := store.New(t.Context(), MigratedURL(t))
+	if err != nil {
+		t.Fatalf("open registry: %v", err)
+	}
+	t.Cleanup(s.Close)
+	if err := s.Ready(t.Context()); err != nil {
+		t.Fatalf("registry before Init: %v", err)
+	}
+}
+
+func TestProvisionMigratedUnreachableBase(t *testing.T) {
+	t.Parallel()
+	u, err := provisionMigrated(t, "postgres://nobody@127.0.0.1:1/nope?sslmode=disable")
+	if err == nil || u != "" {
+		t.Fatalf("unreachable template server returned URL %q, error %v", u, err)
+	}
+}
+
 func TestProvisionMalformedBase(t *testing.T) {
 	t.Parallel()
 	if _, err := provision(t, "://not-a-url", ""); err == nil {
