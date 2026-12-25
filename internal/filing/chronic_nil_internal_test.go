@@ -191,100 +191,88 @@ func TestLoadChronicNilStandingPeriodsPropagatesErrors(t *testing.T) {
 	}
 }
 
+func f4oRowExistsTrue(_ string, dest ...any) error {
+	*(dest[0].(*bool)) = true
+	return nil
+}
+
+func f4oRowExistsError(string, ...any) error {
+	return errors.New("exists failed")
+}
+
+func f4oRowSequenceError(sql string, dest ...any) error {
+	if strings.Contains(sql, "EXISTS") {
+		*(dest[0].(*bool)) = false
+		return nil
+	}
+	return errors.New("sequence failed")
+}
+
+func f4oRowAppendable(sql string, dest ...any) error {
+	if strings.Contains(sql, "EXISTS") {
+		*(dest[0].(*bool)) = false
+		return nil
+	}
+	*(dest[0].(*int)) = 2
+	return nil
+}
+
+func f4oClearRegistration(record *assessmentVersionRecord) {
+	record.registrationReference = ""
+}
+
+func f4oExecAppendError(string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("insert failed")
+}
+
+type f4oAppendCase struct {
+	name string
+	edit func(*assessmentVersionRecord)
+	row  func(string, ...any) error
+	exe  func(string, ...any) (pgconn.CommandTag, error)
+	want string
+}
+
+func f4oAppendCases() []f4oAppendCase {
+	return []f4oAppendCase{
+		{name: "existing run is silent", row: f4oRowExistsTrue},
+		{name: "exists query error", row: f4oRowExistsError,
+			want: "check Filing outbox event"},
+		{name: "sequence query error", row: f4oRowSequenceError,
+			want: "next obligation event sequence"},
+		{name: "event build error", edit: f4oClearRegistration, row: f4oRowAppendable,
+			want: "build chronic_nil_detected event"},
+		{name: "append error", row: f4oRowAppendable, exe: f4oExecAppendError,
+			want: "append chronic_nil_detected event"},
+		{name: "appends once", row: f4oRowAppendable},
+	}
+}
+
+func f4oRunAppendCase(t *testing.T, tc f4oAppendCase) {
+	t.Helper()
+	record := f4oTestRecord()
+	if tc.edit != nil {
+		tc.edit(&record)
+	}
+	tx := &f4oFakeTx{rowFn: tc.row, execFn: tc.exe}
+	err := appendChronicNilEvent(t.Context(), tx, record, f4oTestRun(), f4oTestNow)
+	if tc.want == "" {
+		if err != nil {
+			t.Fatalf("appendChronicNilEvent error = %v, want nil", err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), tc.want) {
+		t.Fatalf("appendChronicNilEvent error = %v, want %q", err, tc.want)
+	}
+}
+
 func TestAppendChronicNilEventDedupeAndErrorPaths(t *testing.T) {
 	t.Parallel()
-	record := f4oTestRecord()
-	run := f4oTestRun()
-	cases := []struct {
-		name string
-		edit func(*assessmentVersionRecord)
-		row  func(sql string, dest ...any) error
-		exe  func(sql string, args ...any) (pgconn.CommandTag, error)
-		want string
-	}{
-		{
-			name: "existing run is silent",
-			row: func(_ string, dest ...any) error {
-				*(dest[0].(*bool)) = true
-				return nil
-			},
-		},
-		{
-			name: "exists query error",
-			row: func(string, ...any) error {
-				return errors.New("exists failed")
-			},
-			want: "check Filing outbox event",
-		},
-		{
-			name: "sequence query error",
-			row: func(sql string, dest ...any) error {
-				if strings.Contains(sql, "EXISTS") {
-					*(dest[0].(*bool)) = false
-					return nil
-				}
-				return errors.New("sequence failed")
-			},
-			want: "next obligation event sequence",
-		},
-		{
-			name: "event build error",
-			edit: func(r *assessmentVersionRecord) { r.registrationReference = "" },
-			row: func(sql string, dest ...any) error {
-				if strings.Contains(sql, "EXISTS") {
-					*(dest[0].(*bool)) = false
-					return nil
-				}
-				*(dest[0].(*int)) = 2
-				return nil
-			},
-			want: "build chronic_nil_detected event",
-		},
-		{
-			name: "append error",
-			row: func(sql string, dest ...any) error {
-				if strings.Contains(sql, "EXISTS") {
-					*(dest[0].(*bool)) = false
-					return nil
-				}
-				*(dest[0].(*int)) = 2
-				return nil
-			},
-			exe: func(string, ...any) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, errors.New("insert failed")
-			},
-			want: "append chronic_nil_detected event",
-		},
-		{
-			name: "appends once",
-			row: func(sql string, dest ...any) error {
-				if strings.Contains(sql, "EXISTS") {
-					*(dest[0].(*bool)) = false
-					return nil
-				}
-				*(dest[0].(*int)) = 2
-				return nil
-			},
-		},
-	}
-	for _, tc := range cases {
+	for _, tc := range f4oAppendCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rec := record
-			if tc.edit != nil {
-				tc.edit(&rec)
-			}
-			tx := &f4oFakeTx{rowFn: tc.row, execFn: tc.exe}
-			err := appendChronicNilEvent(t.Context(), tx, rec, run, f4oTestNow)
-			if tc.want == "" {
-				if err != nil {
-					t.Fatalf("appendChronicNilEvent error = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("appendChronicNilEvent error = %v, want %q", err, tc.want)
-			}
+			f4oRunAppendCase(t, tc)
 		})
 	}
 }

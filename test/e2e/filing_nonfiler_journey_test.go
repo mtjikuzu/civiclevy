@@ -154,6 +154,50 @@ func filingJ34AssertReceiptValid(t *testing.T, a *app, version filing.ReturnVers
 	}
 }
 
+func filingJ34AssertEventCount(t *testing.T, a *app, want int, step string) []filingJ34Event {
+	t.Helper()
+	events := filingJ34Events(t, a)
+	if len(events) != want {
+		t.Fatalf("chronic_nil_detected events %s = %d, want %d", step, len(events), want)
+	}
+	return events
+}
+
+func filingJ34FirstRun(t *testing.T, a *app, clk *filingClock, registration string,
+) []filing.ChronicNilDetectedPeriod {
+	t.Helper()
+	run := make([]filing.ChronicNilDetectedPeriod, 0, 6)
+	for index := 0; index < 5; index++ {
+		_, period := filingJ34FileNil(t, a, clk, registration, index)
+		run = append(run, period)
+		filingJ34AssertEventCount(t, a, 0, "after period "+filingJ34Day(index))
+	}
+	version, period := filingJ34FileNil(t, a, clk, registration, 5)
+	run = append(run, period)
+	events := filingJ34AssertEventCount(t, a, 1, "after sixth nil")
+	filingJ34Dispatch(t, a)
+	filingJ34AssertEvent(t, events[0], registration, run)
+	filingJ34AssertReceiptValid(t, a, version)
+	return run
+}
+
+func filingJ34SecondRun(t *testing.T, a *app, clk *filingClock, registration string,
+	firstRun []filing.ChronicNilDetectedPeriod,
+) {
+	t.Helper()
+	run := make([]filing.ChronicNilDetectedPeriod, 0, 6)
+	for index := 8; index < 13; index++ {
+		_, period := filingJ34FileNil(t, a, clk, registration, index)
+		run = append(run, period)
+		filingJ34AssertEventCount(t, a, 1, "during second-run nil returns")
+	}
+	_, period := filingJ34FileNil(t, a, clk, registration, 13)
+	run = append(run, period)
+	events := filingJ34AssertEventCount(t, a, 2, "after second run")
+	filingJ34AssertEvent(t, events[0], registration, firstRun)
+	filingJ34AssertEvent(t, events[1], registration, run)
+}
+
 // TestFilingJ34ChronicNilSignalThroughHTTP proves F4o on the production build:
 // six consecutive monthly nil returns publish one chronic_nil_detected fact
 // naming the registration and six periods while the sixth return keeps a valid
@@ -168,48 +212,11 @@ func TestFilingJ34ChronicNilSignalThroughHTTP(t *testing.T) {
 	a.dispatchPass(t)
 	clk := newFilingClock(t, a)
 
-	firstRun := make([]filing.ChronicNilDetectedPeriod, 0, 6)
-	for index := 0; index < 6; index++ {
-		version, period := filingJ34FileNil(t, a, clk, vat.Reference, index)
-		firstRun = append(firstRun, period)
-		events := filingJ34Events(t, a)
-		if index < 5 && len(events) != 0 {
-			t.Fatalf("chronic_nil_detected events after period %d = %d, want 0", index, len(events))
-		}
-		if index == 5 {
-			if len(events) != 1 {
-				t.Fatalf("chronic_nil_detected events after sixth nil = %d, want 1", len(events))
-			}
-			filingJ34Dispatch(t, a)
-			filingJ34AssertEvent(t, events[0], vat.Reference, firstRun)
-			filingJ34AssertReceiptValid(t, a, version)
-		}
-	}
+	firstRun := filingJ34FirstRun(t, a, clk, vat.Reference)
 	filingJ34FileNil(t, a, clk, vat.Reference, 6)
-	if got := len(filingJ34Events(t, a)); got != 1 {
-		t.Fatalf("chronic_nil_detected events after seventh nil = %d, want 1", got)
-	}
+	filingJ34AssertEventCount(t, a, 1, "after seventh nil")
 
 	filingJ34FileNonNil(t, a, clk, vat.Reference, 7)
-	if got := len(filingJ34Events(t, a)); got != 1 {
-		t.Fatalf("chronic_nil_detected events after non-nil reset = %d, want 1", got)
-	}
-
-	secondRun := make([]filing.ChronicNilDetectedPeriod, 0, 6)
-	for index := 8; index < 14; index++ {
-		_, period := filingJ34FileNil(t, a, clk, vat.Reference, index)
-		secondRun = append(secondRun, period)
-		events := filingJ34Events(t, a)
-		if index < 13 && len(events) != 1 {
-			t.Fatalf("chronic_nil_detected events after %d second-run nil returns = %d, want 1",
-				index-7, len(events))
-		}
-		if index == 13 {
-			if len(events) != 2 {
-				t.Fatalf("chronic_nil_detected events after second run = %d, want 2", len(events))
-			}
-			filingJ34AssertEvent(t, events[0], vat.Reference, firstRun)
-			filingJ34AssertEvent(t, events[1], vat.Reference, secondRun)
-		}
-	}
+	filingJ34AssertEventCount(t, a, 1, "after non-nil reset")
+	filingJ34SecondRun(t, a, clk, vat.Reference, firstRun)
 }
