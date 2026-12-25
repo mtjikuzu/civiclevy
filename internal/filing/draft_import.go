@@ -376,9 +376,11 @@ func readDraftImportRequest(w http.ResponseWriter, r *http.Request,
 	limit int64,
 ) (draftImportInput, error) {
 	input := draftImportInput{}
+	envelope := int64(api.MaxRequestBytes)
 	if limit > 0 {
-		r.Body = http.MaxBytesReader(w, r.Body, limit+maxImportMultipartOverhead)
+		envelope = limit
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, envelope+maxImportMultipartOverhead)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return input, &ReturnValidationError{Issues: []api.FieldError{fileFormatIssue(
