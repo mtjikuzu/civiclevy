@@ -98,6 +98,16 @@ the issuer and serial to the signed payload. Current status comes directly from
 the registry. An unknown or unsigned serial returns 404. A 503 means the check
 is unavailable. Responses use `Cache-Control: no-store`.
 
+A filing receipt is checked anonymously at
+`GET /api/v1/filing-receipts/{reference}/verification`. The reply carries only
+its `reference`, `status` (`valid` or `revoked`) and signed filing facts:
+`taxpayer_reference`, `return_type`, `period_start`, `period_end`, `version`,
+`filed_at`, `filed_on` and `digest`. It never returns a taxpayer name or any
+amounts. A receipt is revoked when its version is cancelled or rejected. An
+unknown and a malformed reference answer the same `404`. The public lookup's
+per-client and overall rolling limits apply; on `429` wait `Retry-After`
+seconds. Responses use `Cache-Control: no-store`.
+
 For local evaluation, synthetic authentication can be enabled:
 
 ```sh
@@ -622,6 +632,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
+| GET | `/api/v1/filing-receipts/{reference}/verification` | `get_api_v1_filing_receipts_reference_verification` |
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
 | GET | `/api/v1/filing-derivation-comparisons` | `get_api_v1_filing_derivation_comparisons` |

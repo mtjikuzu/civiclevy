@@ -218,6 +218,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
+	opts = append(opts, withFilingReceiptVerification(config.filingStore, pack, c)...)
 	snapshotReader := newFilingSnapshotReader(regSvc, pack)
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{
@@ -242,6 +243,14 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		Signer:             signer,
 		FilingSimulation:   filingSimulation, SuspensionFiling: suspensionFiling,
 	}, nil
+}
+
+func withFilingReceiptVerification(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
+	if st == nil {
+		return nil
+	}
+	return []server.Option{server.WithPublicRoute(filing.ReceiptVerificationPath,
+		filing.NewReceiptVerificationHandler(st, pack, c))}
 }
 
 // Routes is the complete handler set the service mounts: the country pack
