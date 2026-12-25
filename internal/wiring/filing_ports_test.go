@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -371,40 +373,52 @@ func TestF2oFilingReadPortsPropagateStoreAndQueryErrors(t *testing.T) {
 	f2oAssertReadErrors(t, "store", "closed store error", closed)
 }
 
+type f2oFilingModeCase struct {
+	name string
+	opts []BuildOption
+	env  map[string]string
+	want string
+}
+
+func f2oAssertFilingModeBuild(t *testing.T, registry *store.Store, pack *countrypack.Pack,
+	c clock.Clock, base map[string]string, tc f2oFilingModeCase,
+) {
+	t.Helper()
+	getenv := func(key string) string {
+		if value, ok := tc.env[key]; ok {
+			return value
+		}
+		return base[key]
+	}
+	services, err := Build(registry, pack, c, getenv, slog.New(slog.DiscardHandler), tc.opts...)
+	if tc.want != "" {
+		if err == nil || services != nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("Build %s = %v, %v; want error containing %q", tc.name, services, err, tc.want)
+		}
+		return
+	}
+	if err != nil || services == nil {
+		t.Fatalf("Build %s = %v, %v; want services", tc.name, services, err)
+	}
+}
+
 func TestF2oFilingModeSelectsRealOrSimulatedAndRefusesUnknown(t *testing.T) {
 	t.Parallel()
 	_, registry, filingStore := openModuleStores(t)
 	c, pack := wiringPack(t)
 	env := fullEnvironment(t)
-	for _, tc := range []struct {
-		name string
-		opts []BuildOption
-		env  map[string]string
-		want string
-	}{
-		{"default simulated", nil, env, ""},
-		{"explicit simulated", []BuildOption{WithFilingMode(FilingModeSimulated)}, env, ""},
-		{"option real", []BuildOption{WithFilingStore(filingStore), WithFilingMode(FilingModeReal)}, env, ""},
-		{"env real", []BuildOption{WithFilingStore(filingStore)}, map[string]string{FilingModeEnv: "real"}, ""},
-		{"unknown option", []BuildOption{WithFilingMode("other")}, env, "unsupported"},
-		{"unknown env", nil, map[string]string{FilingModeEnv: "other"}, "unsupported"},
+	for _, tc := range []f2oFilingModeCase{
+		{name: "default simulated", env: env},
+		{name: "explicit simulated", opts: []BuildOption{WithFilingMode(FilingModeSimulated)}, env: env},
+		{name: "option real", opts: []BuildOption{
+			WithFilingStore(filingStore), WithFilingMode(FilingModeReal)}, env: env},
+		{name: "env real", opts: []BuildOption{WithFilingStore(filingStore)},
+			env: map[string]string{FilingModeEnv: "real"}},
+		{name: "unknown option", opts: []BuildOption{WithFilingMode("other")},
+			env: env, want: "unsupported"},
+		{name: "unknown env", env: map[string]string{FilingModeEnv: "other"}, want: "unsupported"},
 	} {
-		gotEnv := func(key string) string {
-			if value, ok := tc.env[key]; ok {
-				return value
-			}
-			return env[key]
-		}
-		services, err := Build(registry, pack, c, gotEnv, slog.New(slog.DiscardHandler), tc.opts...)
-		if tc.want != "" {
-			if err == nil || services != nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("Build %s = %v, %v; want error containing %q", tc.name, services, err, tc.want)
-			}
-			continue
-		}
-		if err != nil || services == nil {
-			t.Fatalf("Build %s = %v, %v; want services", tc.name, services, err)
-		}
+		f2oAssertFilingModeBuild(t, registry, pack, c, env, tc)
 	}
 	for input, want := range map[FilingMode]FilingMode{
 		"": FilingModeSimulated, FilingModeSimulated: FilingModeSimulated,
