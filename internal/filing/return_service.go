@@ -684,6 +684,9 @@ func (s *ReturnService) deleteDraftInTx(ctx context.Context, tx pgx.Tx,
 	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
 		return ReturnView{}, err
 	}
+	if err := rejectActiveUpload(ctx, tx, ref); err != nil {
+		return ReturnView{}, err
+	}
 	view := viewForRecord(record, ReturnStateWithdrawn,
 		map[string]json.RawMessage{}, nil, record.draft.Revision, actor.ID.String())
 	view.Currency = s.pack.Currency

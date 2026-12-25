@@ -6,9 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
-	"io"
 	"mime"
-	"mime/multipart"
 	"net/http"
 	"path"
 	"strconv"
@@ -38,12 +36,7 @@ const (
 
 	pointerImportFile = "/file"
 
-	// maxImportMultipartOverhead bounds multipart headers and the revision
-	// part around the file body.
-	maxImportMultipartOverhead = 64 << 10
-
-	maxRevisionPartBytes = 128
-	csvDataRow           = 2
+	csvDataRow = 2
 )
 
 type draftImportInput struct {
@@ -375,93 +368,13 @@ func parseImportRevision(text string) (int, *api.FieldError) {
 func readDraftImportRequest(w http.ResponseWriter, r *http.Request,
 	limit int64,
 ) (draftImportInput, error) {
-	input := draftImportInput{}
-	envelope := int64(api.MaxRequestBytes)
-	if limit > 0 {
-		envelope = limit
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, envelope+maxImportMultipartOverhead)
-	reader, err := r.MultipartReader()
+	upload, err := readMultipartUpload(w, r, limit, "revision")
 	if err != nil {
-		return input, &ReturnValidationError{Issues: []api.FieldError{fileFormatIssue(
-			"request must be multipart/form-data with revision and file parts")}}
+		return draftImportInput{}, err
 	}
-	seenRevision, seenFile := false, false
-	for {
-		part, nextErr := reader.NextPart()
-		if errors.Is(nextErr, io.EOF) {
-			break
-		}
-		if nextErr != nil {
-			return importPartError(input, nextErr)
-		}
-		readImportPart(part, &input, &seenRevision, &seenFile, limit)
-		_ = part.Close()
-	}
-	input.missingFile = !seenFile && !input.tooLarge
-	return input, nil
-}
-
-func importPartError(input draftImportInput, err error) (draftImportInput, error) {
-	if isMaxBytesError(err) {
-		input.tooLarge = true
-		return input, nil
-	}
-	return input, &ReturnValidationError{Issues: []api.FieldError{fileFormatIssue(
-		"multipart request could not be read")}}
-}
-
-func readImportPart(part *multipart.Part, input *draftImportInput,
-	seenRevision, seenFile *bool, limit int64,
-) {
-	switch part.FormName() {
-	case "revision":
-		readImportRevisionPart(part, input, seenRevision)
-	case "file":
-		readImportFilePart(part, input, seenFile, limit)
-	default:
-		_, _ = io.Copy(io.Discard, part)
-	}
-}
-
-func readImportRevisionPart(part io.Reader, input *draftImportInput, seen *bool) {
-	data, err := io.ReadAll(io.LimitReader(part, maxRevisionPartBytes))
-	if err != nil {
-		return
-	}
-	if !*seen {
-		input.revisionRaw = string(data)
-		*seen = true
-	}
-}
-
-func readImportFilePart(part *multipart.Part, input *draftImportInput,
-	seen *bool, limit int64,
-) {
-	readLimit := int64(api.MaxRequestBytes) + 1
-	if limit > 0 {
-		readLimit = limit + 1
-	}
-	data, err := io.ReadAll(io.LimitReader(part, readLimit))
-	if err != nil {
-		if isMaxBytesError(err) {
-			input.tooLarge = true
-		}
-		return
-	}
-	if limit > 0 && int64(len(data)) > limit {
-		input.tooLarge = true
-		return
-	}
-	if !*seen {
-		input.fileName = part.FileName()
-		input.contentType = part.Header.Get("Content-Type")
-		input.content = data
-		*seen = true
-	}
-}
-
-func isMaxBytesError(err error) bool {
-	var maxErr *http.MaxBytesError
-	return errors.As(err, &maxErr)
+	return draftImportInput{
+		revisionRaw: upload.fields["revision"], fileName: upload.fileName,
+		contentType: upload.contentType, content: upload.content, tooLarge: upload.tooLarge,
+		missingFile: upload.missingFile,
+	}, nil
 }

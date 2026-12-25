@@ -168,6 +168,7 @@ const (
 	ReasonActualReturnExists               Code = "actual_return_exists"
 	ReasonReplayUnavailable                Code = "replay_unavailable"
 	ReasonReportNotReady                   Code = "report_not_ready"
+	ReasonUploadInProgress                 Code = "upload_in_progress"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonOfficeScope        Code = "office_scope"
@@ -233,7 +234,7 @@ func AllConflictReasons() []Code {
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
-		ReasonReportNotReady, ReasonReplayUnavailable,
+		ReasonReportNotReady, ReasonReplayUnavailable, ReasonUploadInProgress,
 	}
 }
 

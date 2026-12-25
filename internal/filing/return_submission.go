@@ -216,7 +216,7 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := checkSubmittableDraft(record); err != nil {
+	if err := checkSubmittableDraft(ctx, tx, record); err != nil {
 		return ReturnVersionView{}, err
 	}
 	definition, err := s.submissionDefinitionOnChannel(ctx, tx, record,
@@ -289,7 +289,7 @@ func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.
 	return view, nil
 }
 
-func checkSubmittableDraft(record returnSubmissionRecord) error {
+func checkSubmittableDraft(ctx context.Context, tx pgx.Tx, record returnSubmissionRecord) error {
 	if record.taxReturn.LatestVersionNo > 0 {
 		return returnAlreadyFiled(record.taxReturn.Reference)
 	}
@@ -297,7 +297,7 @@ func checkSubmittableDraft(record returnSubmissionRecord) error {
 		return domain.NewConflict(domain.ReasonDraftMissing,
 			returnVersionPointerDraft, "the return has no draft to submit")
 	}
-	return nil
+	return rejectActiveUpload(ctx, tx, record.taxReturn.Reference)
 }
 
 func (s *ReturnService) submissionDefinitionOnChannel(ctx context.Context, tx pgx.Tx,

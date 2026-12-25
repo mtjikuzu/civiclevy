@@ -254,7 +254,7 @@ func assertPathParams(t *testing.T, item specOperation) {
 }
 
 var allowedStatusCodes = map[string]bool{
-	"200": true, "201": true, "400": true, "401": true, "403": true,
+	"200": true, "201": true, "202": true, "400": true, "401": true, "403": true,
 	"404": true, "409": true, "413": true, "422": true, "429": true, "500": true, "503": true,
 }
 
@@ -310,6 +310,9 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/returns/{return}/submission" ||
 		item.Path == "/api/v1/deemed-assessments") {
 		return "201"
+	}
+	if item.Method == "POST" && item.Path == "/api/v1/returns/{return}/schedule-uploads" {
+		return "202"
 	}
 	return "200"
 }
@@ -546,6 +549,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReturnAssessment":                  reflect.TypeOf(filing.AssessmentView{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),
+		"ScheduleUpload":                    reflect.TypeOf(filing.ScheduleUploadView{}),
 		"ReturnFinding":                     reflect.TypeOf(filing.PostFilingFindingView{}),
 		"ReturnVersion":                     reflect.TypeOf(filing.ReturnVersionView{}),
 		"ReturnVersionContent":              reflect.TypeOf(filing.ReturnVersionContent{}),
