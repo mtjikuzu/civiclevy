@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -94,20 +93,68 @@ func f7dSnapshot(t *testing.T, st *store.Store) string {
 	return immutable + "|" + prints
 }
 
+type f7dPrintWant struct {
+	count      int
+	copyFlag   bool
+	copyNumber int
+	printedBy  string
+	at         time.Time
+}
+
 func f7dAssertPrint(t *testing.T, view PrintView, original DocumentView,
-	count int, copyFlag bool, copyNumber int, printedBy string, at time.Time,
+	want f7dPrintWant,
 ) {
 	t.Helper()
-	want := original
-	want.Receipt.PrintCount = count
-	if !reflect.DeepEqual(view.DocumentView, want) {
-		t.Fatalf("printed document = %+v, want %+v", view.DocumentView, want)
+	expected := original
+	expected.Receipt.PrintCount = want.count
+	if !reflect.DeepEqual(view.DocumentView, expected) {
+		t.Fatalf("printed document = %+v, want %+v", view.DocumentView, expected)
 	}
-	if view.PrintNumber != count || view.Copy != copyFlag ||
-		view.CopyNumber != copyNumber || view.PrintedBy != printedBy ||
-		!view.PrintedAt.Equal(at) {
+	if view.PrintNumber != want.count || view.Copy != want.copyFlag ||
+		view.CopyNumber != want.copyNumber || view.PrintedBy != want.printedBy ||
+		!view.PrintedAt.Equal(want.at) {
 		t.Fatalf("print metadata = number %d copy %v copy_number %d by %q at %s",
 			view.PrintNumber, view.Copy, view.CopyNumber, view.PrintedBy, view.PrintedAt)
+	}
+}
+
+type f7dPrintRow struct {
+	subject   string
+	printNo   int
+	printedBy string
+	printedAt time.Time
+}
+
+func f7dAssertPrintRows(t *testing.T, st *store.Store, want []f7dPrintRow) {
+	t.Helper()
+	rows, err := st.Query(t.Context(),
+		`SELECT subject, print_no, printed_by, printed_at
+		 FROM print_event ORDER BY print_no`)
+	if err != nil {
+		t.Fatalf("read print rows: %v", err)
+	}
+	defer rows.Close()
+	var got []f7dPrintRow
+	for rows.Next() {
+		var row f7dPrintRow
+		if err := rows.Scan(&row.subject, &row.printNo, &row.printedBy, &row.printedAt); err != nil {
+			t.Fatalf("scan print row: %v", err)
+		}
+		got = append(got, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate print rows: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("print rows = %+v, want %d", got, len(want))
+	}
+	for i := range want {
+		if got[i].subject != want[i].subject ||
+			got[i].printNo != want[i].printNo ||
+			got[i].printedBy != want[i].printedBy ||
+			!got[i].printedAt.Equal(want[i].printedAt) {
+			t.Fatalf("print row %d = %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }
 
@@ -127,22 +174,26 @@ func TestF7dPrintsAuditReprintAndKeepReceiptUnchanged(t *testing.T) {
 	env.clock.at = t1
 	first := f7dDecodePrint(t, f7dPostPrint(t, env.handler, f7bIntake(),
 		created.Receipt.Reference))
-	f7dAssertPrint(t, first, created, 1, false, 0, "principal-intake-a", t1)
-	immutableAfterFirst, printsAfterFirst := f7dState(t, env.st)
+	f7dAssertPrint(t, first, created, f7dPrintWant{
+		count: 1, printedBy: "principal-intake-a", at: t1,
+	})
+	immutableAfterFirst, _ := f7dState(t, env.st)
 	if immutableAfterFirst != immutableBefore {
 		t.Fatalf("first print changed receipt, document or obligation: before=%s after=%s",
 			immutableBefore, immutableAfterFirst)
 	}
-	if !strings.Contains(printsAfterFirst, `"print_no": 1`) ||
-		!strings.Contains(printsAfterFirst, `"printed_by": "principal-intake-a"`) {
-		t.Fatalf("first print rows = %s", printsAfterFirst)
-	}
+	f7dAssertPrintRows(t, env.st, []f7dPrintRow{
+		{created.Receipt.Reference, 1, "principal-intake-a", t1},
+	})
 
 	t2 := f7bInstant.Add(time.Hour)
 	env.clock.at = t2
 	reprint := f7dDecodePrint(t, f7dPostPrint(t, env.handler, f7dReprintOfficer(),
 		created.Receipt.Reference))
-	f7dAssertPrint(t, reprint, created, 2, true, 2, "principal-intake-reprint", t2)
+	f7dAssertPrint(t, reprint, created, f7dPrintWant{
+		count: 2, copyFlag: true, copyNumber: 2,
+		printedBy: "principal-intake-reprint", at: t2,
+	})
 	if reprint.Receipt.Digest != created.Receipt.Digest {
 		t.Fatalf("reprint digest = %q, want unchanged %q",
 			reprint.Receipt.Digest, created.Receipt.Digest)
@@ -153,45 +204,10 @@ func TestF7dPrintsAuditReprintAndKeepReceiptUnchanged(t *testing.T) {
 			immutableBefore, immutableAfterReprint)
 	}
 
-	type printRow struct {
-		subject   string
-		printNo   int
-		printedBy string
-		printedAt time.Time
-	}
-	rows, err := env.st.Query(t.Context(),
-		`SELECT subject, print_no, printed_by, printed_at
-		 FROM print_event ORDER BY print_no`)
-	if err != nil {
-		t.Fatalf("read print rows: %v", err)
-	}
-	defer rows.Close()
-	var got []printRow
-	for rows.Next() {
-		var row printRow
-		if err := rows.Scan(&row.subject, &row.printNo, &row.printedBy, &row.printedAt); err != nil {
-			t.Fatalf("scan print row: %v", err)
-		}
-		got = append(got, row)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate print rows: %v", err)
-	}
-	wantRows := []printRow{
+	f7dAssertPrintRows(t, env.st, []f7dPrintRow{
 		{created.Receipt.Reference, 1, "principal-intake-a", t1},
 		{created.Receipt.Reference, 2, "principal-intake-reprint", t2},
-	}
-	if len(got) != len(wantRows) {
-		t.Fatalf("print rows = %+v, want %d", got, len(wantRows))
-	}
-	for i := range wantRows {
-		if got[i].subject != wantRows[i].subject ||
-			got[i].printNo != wantRows[i].printNo ||
-			got[i].printedBy != wantRows[i].printedBy ||
-			!got[i].printedAt.Equal(wantRows[i].printedAt) {
-			t.Fatalf("print row %d = %+v, want %+v", i, got[i], wantRows[i])
-		}
-	}
+	})
 
 	read := f7bDecodeDocument(t, f7bGet(t, env.handler, f7bIntake(),
 		http.MethodGet, created.Reference), http.StatusOK)
