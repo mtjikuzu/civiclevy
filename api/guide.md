@@ -663,6 +663,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/returns/{return}/draft-imports` | `post_api_v1_returns_return_draft_imports` |
+| POST | `/api/v1/returns/{return}/revision-requests` | `post_api_v1_returns_return_revision_requests` |
 | POST | `/api/v1/returns/{return}/submission` | `post_api_v1_returns_return_submission` |
 | POST | `/api/v1/returns/{return}/validation` | `post_api_v1_returns_return_validation` |
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
@@ -1488,6 +1489,19 @@ non-blank `reason`. Deemed versions and officer revisions answer `409`
 `409` `version_in_flight` and another open cancellation request for the return
 answers `409` `request_already_open`. Proposing the request changes nothing on
 the return, its standing version or its obligation.
+
+`POST /api/v1/returns/{return}/revision-requests` lets a maker in the return's
+office and segment scope propose changed content for a filed return as a
+request of kind `officer_revision` with a non-blank `reason`. The body carries
+the proposed `fields` and optional `schedules`, merged over the standing
+version's content so only changed boxes need to be named; the request stores
+that content with the standing version's number and revision. A missing or
+blank reason answers `422` `reason_required` at `/reason` and a reason above 500
+characters answers `422` `too_long`; proposed content equal to the standing
+version answers `409` `nothing_changed` at `/fields`, a version still being
+processed answers `409` `version_in_flight` and another open officer revision
+request answers `409` `request_already_open`. Proposing the request changes
+nothing on the return until a second person decides it.
 
 `GET /api/v1/filing-requests/{request}` reads any kind of filing request with
 its state, reason, extension due dates when applicable, revision and history.
