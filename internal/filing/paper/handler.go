@@ -43,18 +43,38 @@ var paperDocumentReadAccess = httproute.Access{
 	Description:       "An intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
 }
 
+var paperStaffRoles = []string{
+	string(auth.RoleAuditor), RoleCaptureOfficer, RoleCaptureSupervisor,
+	string(auth.RoleChecker), string(auth.RoleCommissioner), RoleDispatchOfficer,
+	RoleIntakeOfficer, string(auth.RoleMaker), string(auth.RoleService),
+	string(auth.RoleSupervisor),
+}
+
 var filingReceiptPrintAccess = httproute.Access{
-	Roles: []string{
-		string(auth.RoleAuditor), RoleCaptureOfficer, RoleCaptureSupervisor,
-		string(auth.RoleChecker), string(auth.RoleCommissioner), RoleDispatchOfficer,
-		RoleIntakeOfficer, string(auth.RoleMaker), string(auth.RoleService),
-		string(auth.RoleSupervisor),
-	},
+	Roles:             paperStaffRoles,
 	Ownership:         accessNone,
 	Office:            accessStaffScope,
 	SeparationOfDuty:  false,
 	RequiresPrincipal: true,
 	Description:       "An officer or in-scope staff in the document's office and segment may print or reprint a fact-of-filing receipt. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+}
+
+var prepopulatedCreateAccess = httproute.Access{
+	Roles:             paperStaffRoles,
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An officer or in-scope staff in the obligation's office and segment may create a pre-populated return. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+}
+
+var prepopulatedPrintAccess = httproute.Access{
+	Roles:             paperStaffRoles,
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An officer or in-scope staff in the pre-populated return's office and segment may print or reprint it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
 }
 
 type handler struct {
@@ -68,10 +88,17 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 ) http.Handler {
 	h := handler{service: NewService(st, pack, c, opts...)}
 	mux := httproute.NewMux()
-	receipts := idempotency.New(st).Handler(http.HandlerFunc(h.handleCreate))
+	idempotent := idempotency.New(st)
+	receipts := idempotent.Handler(http.HandlerFunc(h.handleCreate))
+	createPrepopulated := idempotent.Handler(http.HandlerFunc(h.handleCreatePrepopulated))
+	printPrepopulated := idempotent.Handler(http.HandlerFunc(h.handlePrintPrepopulated))
 	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
 	mux.Handle(FilingReceiptPrintsPath, h.handlePrint, httproute.POST(filingReceiptPrintAccess))
+	mux.Handle(PrepopulatedReturnsForObligationPath, createPrepopulated.ServeHTTP,
+		httproute.POST(prepopulatedCreateAccess))
+	mux.Handle(PrepopulatedReturnPrintsPath, printPrepopulated.ServeHTTP,
+		httproute.POST(prepopulatedPrintAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -119,6 +146,45 @@ func (h handler) handlePrint(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := h.service.PrintReceipt(r.Context(), actor, r.PathValue("reference"))
 	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func (h handler) handleCreatePrepopulated(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if !allowEmptyObjectBody(w, r) {
+		return
+	}
+	view, err := h.service.CreatePrepopulated(r.Context(), actor, r.PathValue("obligation"))
+	writePaperResult(w, r, http.StatusCreated, view, err)
+}
+
+func (h handler) handlePrintPrepopulated(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.PrintPrepopulated(r.Context(), actor, r.PathValue("id"))
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func allowEmptyObjectBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return true
+	}
+	var raw map[string]json.RawMessage
+	if err := api.DecodeJSON(r, &raw); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return false
+	}
+	return true
 }
 
 func paperPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
