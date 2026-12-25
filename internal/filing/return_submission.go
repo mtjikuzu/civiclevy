@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -20,13 +21,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing/canon"
 )
 
-// Return submission states, kinds and channels fixed by F1l.
+// Return submission states, kinds and channels fixed by F1l and F4f.
 const (
 	ReturnStateSubmitted = "submitted"
 
 	ReturnKindOriginal = "original"
 
-	ReturnChannelAPI = "api"
+	ReturnChannelAPI     = countrypack.ReturnChannelAPI
+	ReturnChannelPortal  = countrypack.ReturnChannelPortal
+	ReturnChannelUpload  = countrypack.ReturnChannelUpload
+	ReturnChannelBulk    = countrypack.ReturnChannelBulk
+	ReturnChannelCounter = countrypack.ReturnChannelCounter
 
 	ActionReturnSubmitted = "return_submitted"
 
@@ -35,6 +40,7 @@ const (
 	returnVersionCauseSubmitted = "submitted"
 	returnVersionPointerDraft   = "/draft"
 	returnVersionPointerObl     = "/obligation"
+	submissionChannelPointer    = "/channel"
 )
 
 const (
@@ -128,6 +134,14 @@ type returnVersionRecord struct {
 	Revision             int
 }
 
+type returnSubmissionCommand struct {
+	ref     string
+	channel string
+	input   ReturnSubmissionInput
+	now     time.Time
+	day     string
+}
+
 type returnSubmissionRecord struct {
 	taxReturn         Return
 	draft             ReturnDraft
@@ -148,11 +162,21 @@ const returnVersionColumns = `"return", version_no, kind, prior_version, state, 
 	definition_code, definition_version, content, content_digest, nil, reason,
 	acknowledged_warnings, submitted_by, on_behalf_of, filed_at, filed_on, revision`
 
-// Submit accepts the saved draft as the return's next immutable version,
-// acknowledges its warnings, moves the obligation to filed and publishes
-// return_submitted in the same transaction.
+// Submit accepts the saved draft as the return's next immutable version on
+// the API channel, acknowledges its warnings, moves the obligation to filed
+// and publishes return_submitted in the same transaction.
 func (s *ReturnService) Submit(ctx context.Context, actor auth.Principal, ref string,
 	in ReturnSubmissionInput,
+) (ReturnVersionView, error) {
+	return s.SubmitOnChannel(ctx, actor, ref, ReturnChannelAPI, in)
+}
+
+// SubmitOnChannel accepts the saved draft on the named filing channel. The
+// form version pinned by the draft must allow the channel, and a counter
+// filing is refused when the pack makes electronic filing mandatory for the
+// taxpayer's segment.
+func (s *ReturnService) SubmitOnChannel(ctx context.Context, actor auth.Principal,
+	ref, channel string, in ReturnSubmissionInput,
 ) (ReturnVersionView, error) {
 	if err := s.requireAvailable(); err != nil {
 		return ReturnVersionView{}, err
@@ -163,9 +187,12 @@ func (s *ReturnService) Submit(ctx context.Context, actor auth.Principal, ref st
 		return ReturnVersionView{}, fmt.Errorf("submission local day: %w", err)
 	}
 	var view ReturnVersionView
+	command := returnSubmissionCommand{
+		ref: ref, channel: channel, input: in, now: now, day: day,
+	}
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		view, err = s.submitInTx(ctx, tx, actor, ref, in, now, day)
+		view, err = s.submitInTx(ctx, tx, actor, command)
 		return err
 	})
 	if err != nil {
@@ -175,9 +202,9 @@ func (s *ReturnService) Submit(ctx context.Context, actor auth.Principal, ref st
 }
 
 func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	ref string, in ReturnSubmissionInput, now time.Time, day string,
+	command returnSubmissionCommand,
 ) (ReturnVersionView, error) {
-	record, err := lockReturnForSubmission(ctx, tx, ref)
+	record, err := lockReturnForSubmission(ctx, tx, command.ref)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
@@ -187,7 +214,8 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := checkSubmittableDraft(record); err != nil {
 		return ReturnVersionView{}, err
 	}
-	definition, err := submissionDefinition(s.pack, record)
+	definition, err := s.submissionDefinitionOnChannel(ctx, tx, record,
+		command.channel, command.day)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
@@ -205,7 +233,7 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		return ReturnVersionView{}, &ReturnValidationError{Issues: validation.Issues}
 	}
 	acknowledged, err := acknowledgeReturnWarnings(validation.Warnings,
-		in.AcknowledgedWarnings)
+		command.input.AcknowledgedWarnings)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
@@ -219,33 +247,33 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	}
 	versionNo := record.taxReturn.LatestVersionNo + 1
 	if err := insertReturnVersion(ctx, tx, returnVersionInsert{
-		record: record, definition: definition, versionNo: versionNo,
+		record: record, definition: definition, versionNo: versionNo, channel: command.channel,
 		content: content, digest: digest, acknowledged: acknowledged,
-		actor: actor, now: now, day: day,
+		actor: actor, now: command.now, day: command.day,
 	}); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := moveObligationToFiled(ctx, tx, record, actor, now, day); err != nil {
+	if err := moveObligationToFiled(ctx, tx, record, actor, command.now, command.day); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := removeSubmittedDraft(ctx, tx, ref); err != nil {
+	if err := removeSubmittedDraft(ctx, tx, command.ref); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, now, day); err != nil {
+	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, command); err != nil {
 		return ReturnVersionView{}, err
 	}
-	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, now, day)
+	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, command)
 }
 
 func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.Tx,
 	record returnSubmissionRecord, versionNo int, digest string,
-	now time.Time, day string,
+	command returnSubmissionCommand,
 ) (ReturnVersionView, error) {
-	view, err := loadReturnVersion(ctx, tx, s.pack, record.taxReturn.Reference, versionNo, true)
+	view, err := loadReturnVersion(ctx, tx, s.pack, command.ref, versionNo, true)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
-	receipt, err := s.issueReceipt(ctx, tx, record, versionNo, digest, now, day)
+	receipt, err := s.issueReceipt(ctx, tx, record, versionNo, digest, command.now, command.day)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
@@ -264,6 +292,51 @@ func checkSubmittableDraft(record returnSubmissionRecord) error {
 	return nil
 }
 
+func (s *ReturnService) submissionDefinitionOnChannel(ctx context.Context, tx pgx.Tx,
+	record returnSubmissionRecord, channel, day string,
+) (countrypack.ReturnDefinition, error) {
+	definition, err := submissionDefinition(s.pack, record)
+	if err != nil {
+		return countrypack.ReturnDefinition{}, err
+	}
+	if err := s.checkSubmissionChannel(ctx, tx, record, definition, channel, day); err != nil {
+		return countrypack.ReturnDefinition{}, err
+	}
+	return definition, nil
+}
+
+func (s *ReturnService) checkSubmissionChannel(ctx context.Context, tx pgx.Tx,
+	record returnSubmissionRecord, definition countrypack.ReturnDefinition,
+	channel, day string,
+) error {
+	if !validReturnChannel(channel) || !slices.Contains(definition.Channels, channel) {
+		return domain.NewConflict(domain.ReasonChannelNotAllowed, submissionChannelPointer,
+			"the return form does not accept this filing channel")
+	}
+	if channel != ReturnChannelCounter {
+		return nil
+	}
+	segment, err := RegistrationSegmentOn(ctx, tx,
+		record.taxReturn.RegistrationReference, day)
+	if err != nil {
+		return fmt.Errorf("resolve segment for counter filing: %w", err)
+	}
+	if s.pack.RequiresElectronicFiling(segment) {
+		return domain.NewConflict(domain.ReasonElectronicFilingRequired,
+			submissionChannelPointer, "this taxpayer segment must file electronically")
+	}
+	return nil
+}
+
+func validReturnChannel(channel string) bool {
+	switch channel {
+	case ReturnChannelAPI, ReturnChannelPortal, ReturnChannelUpload,
+		ReturnChannelBulk, ReturnChannelCounter:
+		return true
+	default:
+		return false
+	}
+}
 func submissionDefinition(pack *countrypack.Pack,
 	record returnSubmissionRecord,
 ) (countrypack.ReturnDefinition, error) {
@@ -388,6 +461,7 @@ type returnVersionInsert struct {
 	record       returnSubmissionRecord
 	definition   countrypack.ReturnDefinition
 	versionNo    int
+	channel      string
 	content      []byte
 	digest       string
 	acknowledged []string
@@ -408,7 +482,7 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 		  submitted_by, on_behalf_of, filed_at, filed_on, revision)
 		 VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, false, '', $10, $11, '', $12, $13, 1)`,
 		in.record.taxReturn.Reference, in.versionNo, ReturnKindOriginal, ReturnStateSubmitted,
-		ReturnChannelAPI, in.definition.ReturnType, in.definition.Version,
+		in.channel, in.definition.ReturnType, in.definition.Version,
 		in.content, in.digest, acknowledged, in.actor.ID.String(), in.now.UTC(), in.day)
 	if err != nil {
 		return fmt.Errorf("insert return version %s/v%d: %w",
@@ -480,7 +554,7 @@ func removeSubmittedDraft(ctx context.Context, tx pgx.Tx, ref string) error {
 }
 
 func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmissionRecord,
-	versionNo int, digest string, now time.Time, day string,
+	versionNo int, digest string, command returnSubmissionCommand,
 ) error {
 	revision := record.viewRevision
 	if revision < 1 {
@@ -495,9 +569,9 @@ func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmiss
 		Return:                record.taxReturn.Reference,
 		Version:               versionNo,
 		Kind:                  ReturnKindOriginal,
-		Channel:               ReturnChannelAPI,
-		FiledAt:               now.UTC(),
-		FiledOn:               day,
+		Channel:               command.channel,
+		FiledAt:               command.now.UTC(),
+		FiledOn:               command.day,
 		Digest:                digest,
 		Nil:                   false,
 		TaxpayerReference:     record.taxpayerReference,
@@ -506,7 +580,7 @@ func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmiss
 	event, err := NewEvent(
 		fmt.Sprintf("return-submitted:%s:v%d", record.taxReturn.Reference, versionNo),
 		ActionReturnSubmitted, record.taxReturn.RegistrationReference,
-		revision, sequence, now, payload)
+		revision, sequence, command.now, payload)
 	if err != nil {
 		return fmt.Errorf("build return_submitted event for %s: %w",
 			record.taxReturn.Reference, err)
