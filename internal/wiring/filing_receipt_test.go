@@ -63,3 +63,45 @@ func TestFilingReceiptSignerAdaptsCredentialSigner(t *testing.T) {
 		t.Fatal("nil signer accepted receipt")
 	}
 }
+
+func TestFilingReceiptDocumentRendererAdaptsCredentialSigner(t *testing.T) {
+	t.Parallel()
+	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	signer, err := credential.NewSigner(pack)
+	if err != nil {
+		t.Fatalf("new signer: %v", err)
+	}
+	renderer := FilingReceiptDocumentRenderer(signer)
+	for _, kind := range []string{filing.ReceiptKindElectronic, filing.ReceiptKindFactOfFiling} {
+		signed, err := FilingReceiptSigner(signer).SignReceipt(filing.ReceiptSigningInput{
+			FiledAt:     time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC),
+			IssuanceKey: "filing_receipt:return-1:1:" + kind,
+			Kind:        kind,
+			Taxpayer:    "taxpayer-1",
+			ReturnType:  "vat_monthly",
+			PeriodStart: "2026-12-01",
+			PeriodEnd:   "2027-01-01",
+			Version:     1,
+			Digest:      strings.Repeat("ab", 32),
+			FiledOn:     "2027-01-05",
+		})
+		if err != nil {
+			t.Fatalf("sign %s receipt: %v", kind, err)
+		}
+		link := "https://registry.example/api/v1/filing-receipts/receipt-000001/verification"
+		pdf, err := renderer.ReceiptPDF(filing.ReceiptDocumentInput{
+			Reference: "receipt-000001", Kind: kind, Serial: signed.Serial,
+			Credential: signed.Credential, VerificationURL: link,
+		})
+		if err != nil || !strings.HasPrefix(string(pdf), "%PDF-1.7") ||
+			!strings.Contains(string(pdf), link) {
+			t.Fatalf("%s receipt document = %q/%v", kind, string(pdf), err)
+		}
+	}
+	if pdf, err := FilingReceiptDocumentRenderer(nil).ReceiptPDF(filing.ReceiptDocumentInput{}); err == nil || pdf != nil {
+		t.Fatal("nil signer rendered a receipt document")
+	}
+}
