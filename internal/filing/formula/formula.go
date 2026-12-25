@@ -146,6 +146,33 @@ type Definition struct {
 	BracketTables map[string]BracketTable
 }
 
+// EngineVersion identifies the formula evaluator semantics pinned by every
+// assessment. Bump it when a computation or validation kind changes meaning.
+const EngineVersion = 1
+
+// Rule rows report which dated rule row each table-backed computation used.
+const (
+	RuleRowKindRate    = "rate"
+	RuleRowKindBracket = "bracket"
+)
+
+// RuleBand is one pinned progressive band.
+type RuleBand struct {
+	UpTo string `json:"up_to,omitempty"`
+	Rate string `json:"rate"`
+}
+
+// RuleRow pins one dated rate or bracket row used while evaluating a form.
+type RuleRow struct {
+	Table  string     `json:"table"`
+	Kind   string     `json:"kind"`
+	Target string     `json:"target"`
+	From   string     `json:"from"`
+	Until  string     `json:"until,omitempty"`
+	Rate   string     `json:"rate,omitempty"`
+	Bands  []RuleBand `json:"bands,omitempty"`
+}
+
 // Policy supplies the pack's unit of account, money scale and rounding rule.
 type Policy struct {
 	Currency string

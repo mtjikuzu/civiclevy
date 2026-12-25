@@ -214,6 +214,7 @@ info:
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
     - `return_already_filed`
+    - `report_not_ready`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -858,6 +859,49 @@ paths:
                 example: { $ref: '#/components/examples/DerivationComparisonListExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/reports/filing-performance:
+    get:
+      operationId: get_api_v1_reports_filing_performance
+      tags: [Filing]
+      summary: Read the filing performance report
+      description: Serves the latest complete filing performance snapshot for a reporting period, optionally filtered by tax type and segment, with its frozen cutoff, build time and provisional marker. Reads never build or recompute a snapshot. Only auditors and supervisors may read it; other callers receive 403 role_missing. When no complete snapshot exists for the period the reply is 409 report_not_ready; an invalid period answers 422 invalid_format at /period.
+      parameters:
+        - name: period
+          in: query
+          required: false
+          description: Reporting period in YYYY-Qn form; omitted uses the clock's current quarter.
+          schema: { type: string }
+        - name: tax_type
+          in: query
+          required: false
+          description: Filter rows to one tax type.
+          schema: { type: string }
+        - name: segment
+          in: query
+          required: false
+          description: Filter rows to one taxpayer segment.
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Auditors and supervisors may read the filing performance report; other callers receive 403 role_missing.
+      responses:
+        '200':
+          description: Latest complete filing performance snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingPerformanceReport' }
+              examples:
+                example: { $ref: '#/components/examples/FilingPerformanceReportExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/return-definitions:
@@ -1695,6 +1739,47 @@ paths:
               schema: { $ref: '#/components/schemas/ReturnVersion' }
               examples:
                 example: { $ref: '#/components/examples/ReturnVersionExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions/{n}/assessment:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+      - name: n
+        in: path
+        required: true
+        description: Version number starting at 1.
+        schema: { type: integer, minimum: 1 }
+        example: 1
+    get:
+      operationId: get_api_v1_returns_return_versions_n_assessment
+      tags: [Filing]
+      summary: Read one version's immutable assessment
+      description: Returns the stored assessment of one return version with its outcome, pinned form and pack inputs, engine version, rate rows used, input digest, computed values, declared and assessed tax due, due date and filing day. The applicant owner or staff in the registration's office and segment may read it; another principal or a version without an assessment receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: One return version assessment with its pins
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnAssessment' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnAssessmentExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -10695,6 +10780,7 @@ components:
         - authority_initiated_not_cancellable
         - version_in_flight
         - return_already_filed
+        - report_not_ready
 
     ForbiddenReason:
       type: string
@@ -13846,6 +13932,28 @@ components:
         reason: { type: string, description: "Why an ineligible or skipped member was not extended; empty for an eligible member." }
         previous_due_date: { type: string, description: "Effective due date when the member was proposed; empty for no obligation or outside scope." }
         new_due_date: { type: string, description: "Proposed new due date for an eligible member; empty otherwise." }
+    FilingPerformanceReport:
+      type: object
+      required: [period, cutoff, built_at, provisional, rows]
+      properties:
+        period: { type: string, description: Reporting period in YYYY-Qn form. }
+        cutoff: { type: string, format: date-time, description: Frozen input cutoff of the latest complete snapshot. }
+        built_at: { type: string, format: date-time, description: When the snapshot was built. }
+        provisional: { type: boolean, description: True when the snapshot cutoff falls before the reporting period ended. }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/FilingPerformanceReportRow' }
+    FilingPerformanceReportRow:
+      type: object
+      required: [period, tax_type, segment, measure, numerator, denominator, cutoff]
+      properties:
+        period: { type: string }
+        tax_type: { type: string }
+        segment: { type: string }
+        measure: { type: string, enum: [obligations_due, filed_on_time, filed_late, unfiled, filed_electronically, nil, chronic_nil_registrations, auto_corrected, deemed, deemed_replaced] }
+        numerator: { type: integer, minimum: 0 }
+        denominator: { type: integer, minimum: 0 }
+        cutoff: { type: string, format: date-time, description: Frozen input cutoff shown on every row. }
     FilingRequestWithdrawal:
       type: object
       additionalProperties: false
@@ -14018,6 +14126,49 @@ components:
           type: object
           description: Computed values keyed by field id; money values are decimal strings at the pack scale.
           additionalProperties: true
+    ReturnAssessmentRuleRow:
+      type: object
+      required: [table, kind, target, from]
+      properties:
+        table: { type: string }
+        kind: { type: string, enum: [rate, bracket] }
+        target: { type: string }
+        from: { type: string, format: date }
+        until: { type: string, format: date }
+        rate: { type: string }
+        bands:
+          type: array
+          items:
+            type: object
+            required: [rate]
+            properties:
+              up_to: { type: string }
+              rate: { type: string }
+    ReturnAssessment:
+      type: object
+      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on]
+      properties:
+        return: { type: string }
+        version: { type: integer, minimum: 1 }
+        outcome: { type: string, enum: [passed, corrected, failed] }
+        definition_code: { type: string }
+        definition_version: { type: integer, minimum: 1 }
+        pack_edition: { type: string }
+        pack_checksum: { type: string, pattern: '^[0-9a-f]{64}$' }
+        engine_version: { type: integer, minimum: 1 }
+        rule_rows:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnAssessmentRuleRow' }
+        inputs_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        computed:
+          type: object
+          description: Computed values keyed by field id; money values are decimal strings at the pack scale.
+          additionalProperties: true
+        declared_tax_due: { type: string }
+        assessed_tax_due: { type: string }
+        currency: { type: string }
+        due_date: { type: string, format: date }
+        filed_on: { type: string, format: date }
     ReturnSubmission:
       type: object
       additionalProperties: false
@@ -15791,6 +15942,20 @@ components:
             - { start: '2026-07-01', end: '2026-08-01' }
           result: agree
           recorded_at: '2026-07-02T00:00:00Z'
+    FilingPerformanceReportExample:
+      value:
+        period: '2027-Q1'
+        cutoff: '2027-04-01T02:00:00Z'
+        built_at: '2027-04-01T02:00:00Z'
+        provisional: false
+        rows:
+          - period: '2027-Q1'
+            tax_type: vat
+            segment: large
+            measure: filed_on_time
+            numerator: 80
+            denominator: 100
+            cutoff: '2027-04-01T02:00:00Z'
     ReturnDefinitionExample:
       value:
         return_type: vat_monthly
@@ -15885,6 +16050,31 @@ components:
         computed:
           box_02_output_vat: '25000.00'
           box_05_net_tax_due: '15000.00'
+    ReturnAssessmentExample:
+      value:
+        return: return-example-1
+        version: 1
+        outcome: passed
+        definition_code: vat_monthly
+        definition_version: 1
+        pack_edition: EXAMPLE-1
+        pack_checksum: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+        engine_version: 1
+        rule_rows:
+          - table: standard
+            kind: rate
+            target: box_02_output_vat
+            from: '2026-01-01'
+            rate: '10'
+        inputs_digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+        computed:
+          box_02_output_vat: '25000.00'
+          box_05_net_tax_due: '15000.00'
+        declared_tax_due: '15000.00'
+        assessed_tax_due: '15000.00'
+        currency: example
+        due_date: '2027-01-20'
+        filed_on: '2027-01-05'
     ReturnSubmissionExample:
       value:
         acknowledged_warnings: []

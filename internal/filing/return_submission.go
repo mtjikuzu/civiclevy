@@ -197,6 +197,9 @@ func (s *ReturnService) SubmitOnChannel(ctx context.Context, actor auth.Principa
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
+	if s.assessment != nil {
+		s.assessment.AfterSubmission(ctx, view.Return, view.Version)
+	}
 	return view, nil
 }
 

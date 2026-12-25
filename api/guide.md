@@ -592,6 +592,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
 - `return_already_filed`
+- `report_not_ready`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -616,6 +617,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
 | GET | `/api/v1/filing-derivation-comparisons` | `get_api_v1_filing_derivation_comparisons` |
+| GET | `/api/v1/reports/filing-performance` | `get_api_v1_reports_filing_performance` |
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
@@ -638,6 +640,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/returns/{return}/validation` | `post_api_v1_returns_return_validation` |
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
+| GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1579,6 +1582,20 @@ so the client can offer an amendment; a missing draft answers `409`
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
 content, digest and state history. The owner and in-scope staff may read them;
 another principal receives `404`.
+
+## Filing performance report
+
+`GET /api/v1/reports/filing-performance` serves the latest complete filing
+performance snapshot for a reporting period in `YYYY-Qn` form. Auditors and
+supervisors may read it; other callers receive `403` `role_missing`. Optional
+`tax_type` and `segment` filters narrow the rows. Each row carries exact
+numerator and denominator counts for its measure, period, tax type and segment,
+along with the snapshot `cutoff`; the response also carries `built_at` and a
+`provisional` marker that is true when the snapshot cutoff falls before the
+reporting period ended. Reads never build or recompute a snapshot. A missing
+period uses the current quarter; an invalid period answers `422`
+`invalid_format` at `/period`. When no complete snapshot exists for the period
+the reply is `409` `report_not_ready` at `/period`.
 
 ## Register data quality
 
