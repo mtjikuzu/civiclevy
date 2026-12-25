@@ -11061,7 +11061,7 @@ components:
       required: [pointer, reason, detail]
       properties:
         pointer: { type: string, description: "JSON Pointer into the request or conflict resource, for example /profile/birth_date or /revision." }
-        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date and invalid_money; 409 reasons are listed in ConflictReason." }
+        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch and duplicate_row_key; 409 reasons are listed in ConflictReason." }
         detail: { type: string, description: Safe human-readable detail. }
     ConflictReason:
       type: string
@@ -14635,6 +14635,10 @@ components:
         fields:
           type: array
           items: { $ref: '#/components/schemas/ReturnDefinitionField' }
+        schedules:
+          type: array
+          description: Schedule tables declared by the form, in declaration order.
+          items: { $ref: '#/components/schemas/ReturnSchedule' }
         tax_due_field: { type: string, description: Field id holding the tax due amount. }
         nil_template:
           type: object
@@ -14695,6 +14699,27 @@ components:
         rows:
           type: array
           items: { $ref: '#/components/schemas/ReturnRateRow' }
+    ReturnSchedule:
+      type: object
+      required: [code, row_key, max_rows, columns]
+      properties:
+        code: { type: string }
+        row_key: { type: string, description: Column id whose value uniquely keys each row. }
+        max_rows: { type: integer, minimum: 1 }
+        required: { type: boolean }
+        columns:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnScheduleColumn' }
+    ReturnScheduleColumn:
+      type: object
+      required: [id, type, required]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [money, whole_number, rate, date, text, choice, boolean] }
+        required: { type: boolean }
+        choices:
+          type: array
+          items: { type: string }
     Return:
       type: object
       required: [reference, obligation, registration_reference, return_type, definition_version, state, currency, revision, updated_by, fields]
@@ -14712,6 +14737,14 @@ components:
           type: object
           description: Validated return content keyed by field id.
           additionalProperties: true
+        schedules:
+          type: object
+          description: Validated schedule rows keyed by schedule code, each an array of row objects in sent row order.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
     ReturnValidationWarning:
       type: object
       required: [code, pointer]
@@ -14792,6 +14825,14 @@ components:
           type: object
           description: Submitted return content keyed by field id in wire form.
           additionalProperties: true
+        schedules:
+          type: object
+          description: Submitted schedule rows keyed by schedule code, each an array of row objects in stored row order.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
         nil: { type: boolean }
     ReturnFinding:
       type: object
@@ -14871,6 +14912,14 @@ components:
           type: object
           description: Return content keyed by field id, with shape checked against the pinned definition.
           additionalProperties: true
+        schedules:
+          type: object
+          description: Schedule rows keyed by schedule code, each an array of row objects in sent row order, with shape checked against the pinned definition.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
   examples:
     OwnerClosureProposalExample:
       value: { ground: closure, event_date: '2026-06-18' }

@@ -113,11 +113,11 @@ func (s *ReturnService) importDraftInTx(ctx context.Context, tx pgx.Tx,
 		return ReturnView{}, &ReturnValidationError{Issues: issues}
 	}
 	nextRevision := record.draft.Revision + 1
-	if err := updateReturnDraft(ctx, tx, ref, actor, normalized,
+	if err := updateReturnDraft(ctx, tx, ref, actor, ReturnDraftContent{Fields: normalized},
 		record.draft.Revision, nextRevision); err != nil {
 		return ReturnView{}, err
 	}
-	view := viewForRecord(record, ReturnStateDraft, normalized, nextRevision, actor.ID.String())
+	view := viewForRecord(record, ReturnStateDraft, normalized, nil, nextRevision, actor.ID.String())
 	view.Currency = s.pack.Currency
 	return view, nil
 }
