@@ -83,6 +83,11 @@ type paperObligation struct {
 	viewRevision          int
 }
 
+type paperChannel struct {
+	captureMode string
+	definition  countrypack.ReturnDefinition
+}
+
 // CreateReceipt records a paper return at the counter in one transaction: the
 // document is received, the obligation becomes filed on the stamp date and a
 // fact-of-filing receipt is issued once.
@@ -156,7 +161,7 @@ func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
 	if err := checkPaperObligation(record.obligation); err != nil {
 		return DocumentView{}, err
 	}
-	captureMode, err := s.checkPaperChannel(record.obligation.ReturnType,
+	channel, err := s.checkPaperChannel(record.obligation.ReturnType,
 		record.obligation.PeriodStart)
 	if err != nil {
 		return DocumentView{}, err
@@ -165,7 +170,7 @@ func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
 		return DocumentView{}, domain.NewConflict(domain.ReasonElectronicFilingRequired,
 			pointerChannel, "this taxpayer segment must file electronically")
 	}
-	return s.recordPaperReceipt(ctx, tx, actor, record, in, captureMode, now)
+	return s.recordPaperReceipt(ctx, tx, actor, record, in, channel, now)
 }
 
 func (s *Service) authorizeIntakeScope(ctx context.Context, tx pgx.Tx,
@@ -216,36 +221,51 @@ func obligationNotOpen() error {
 		"the filing window for this obligation has not opened")
 }
 
-func (s *Service) checkPaperChannel(returnType, periodStart string) (string, error) {
+func (s *Service) checkPaperChannel(returnType, periodStart string,
+) (paperChannel, error) {
 	rt, ok := s.pack.ReturnType(returnType)
 	if !ok || rt.CaptureMode == "" {
-		return "", fmt.Errorf("return type %s has no counter capture mode", returnType)
+		return paperChannel{},
+			fmt.Errorf("return type %s has no counter capture mode", returnType)
 	}
-	definition, _ := s.pack.ReturnDefinition(returnType, periodStart)
+	definition, ok := s.pack.ReturnDefinition(returnType, periodStart)
+	if !ok {
+		return paperChannel{},
+			fmt.Errorf("return type %s has no definition for %s", returnType, periodStart)
+	}
 	if !slices.Contains(definition.Channels, countrypack.ReturnChannelCounter) {
-		return "", domain.NewConflict(domain.ReasonChannelNotAllowed, pointerChannel,
-			"the return form does not accept the counter channel")
+		return paperChannel{},
+			domain.NewConflict(domain.ReasonChannelNotAllowed, pointerChannel,
+				"the return form does not accept the counter channel")
 	}
-	return rt.CaptureMode, nil
+	return paperChannel{captureMode: rt.CaptureMode, definition: definition}, nil
 }
 
 func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, record paperObligation, in ReceiptInput,
-	captureMode string, now time.Time,
+	channel paperChannel, now time.Time,
 ) (DocumentView, error) {
 	documentRef := documentReferencePrefix + strings.ToLower(rand.Text())
 	digest, err := paperDocumentDigest(documentRef, record, in, actor)
 	if err != nil {
 		return DocumentView{}, err
 	}
+	missing := missingChecklistCodes(channel.definition, in.Attachments)
+	incomplete := len(missing) > 0
 	receipt, err := s.issueFactReceipt(ctx, tx, documentRef, record, in, digest, now)
 	if err != nil {
 		return DocumentView{}, err
 	}
+	receipt.Incomplete = incomplete
+	receipt.MissingAttachments = append([]string{}, missing...)
 	if err := insertPaperDocument(ctx, tx, paperDocumentInsert{
 		reference: documentRef, receipt: receipt.Reference, record: record,
-		input: in, captureMode: captureMode, actor: actor,
+		input: in, captureMode: channel.captureMode, actor: actor,
+		incomplete: incomplete, missingAttachments: missing,
 	}); err != nil {
+		return DocumentView{}, err
+	}
+	if err := insertReturnAttachments(ctx, tx, documentRef, in.Attachments, actor, now); err != nil {
 		return DocumentView{}, err
 	}
 	if err := filePaperObligation(ctx, tx, record, documentRef, actor, now, in.StampDate); err != nil {
@@ -254,7 +274,23 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	if err := publishFactReceipt(ctx, tx, record, documentRef, receipt, in, now); err != nil {
 		return DocumentView{}, err
 	}
-	return buildDocumentView(documentRef, receipt, record, in, captureMode, actor), nil
+	return buildDocumentView(documentRef, receipt, record, in, channel.captureMode, actor), nil
+}
+
+func missingChecklistCodes(definition countrypack.ReturnDefinition,
+	attachments AttachmentList,
+) []string {
+	present := make(map[string]bool, len(attachments))
+	for _, item := range attachments {
+		present[item.Code] = true
+	}
+	missing := make([]string, 0)
+	for _, code := range definition.Attachments {
+		if !present[code] {
+			missing = append(missing, code)
+		}
+	}
+	return missing
 }
 
 func paperDocumentDigest(documentRef string, record paperObligation,
@@ -333,27 +369,52 @@ func (s *Service) issueFactReceipt(ctx context.Context, tx pgx.Tx, documentRef s
 }
 
 type paperDocumentInsert struct {
-	reference   string
-	receipt     string
-	record      paperObligation
-	input       ReceiptInput
-	captureMode string
-	actor       auth.Principal
+	reference          string
+	receipt            string
+	record             paperObligation
+	input              ReceiptInput
+	captureMode        string
+	actor              auth.Principal
+	incomplete         bool
+	missingAttachments []string
 }
 
 func insertPaperDocument(ctx context.Context, tx pgx.Tx, insert paperDocumentInsert) error {
+	missing := insert.missingAttachments
+	if missing == nil {
+		missing = []string{}
+	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO paper_document
 		 (reference, receipt, registration_reference, return_type, obligation,
 		  stamp_date, office, capture_mode, state, batch, barcode_token,
-		  received_by, resulting_return, resulting_version, revision)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', '', $10, '', 0, 1)`,
+		  received_by, resulting_return, resulting_version, revision,
+		  incomplete, missing_attachments)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', '', $10, '', 0, 1, $11, $12)`,
 		insert.reference, insert.receipt, insert.record.registrationReference,
 		insert.input.ReturnType, insert.record.obligation.Reference,
 		insert.input.StampDate, insert.input.Office, insert.captureMode,
-		DocumentStateReceived, insert.actor.ID.String())
+		DocumentStateReceived, insert.actor.ID.String(), insert.incomplete, missing)
 	if err != nil {
 		return fmt.Errorf("insert paper document %s: %w", insert.reference, err)
+	}
+	return nil
+}
+
+func insertReturnAttachments(ctx context.Context, tx pgx.Tx, documentRef string,
+	attachments AttachmentList, actor auth.Principal, now time.Time,
+) error {
+	for _, item := range attachments {
+		_, err := tx.Exec(ctx,
+			`INSERT INTO return_attachment
+			 (paper_document, checklist_code, evidence_reference, digest,
+			  recorded_by, recorded_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)`,
+			documentRef, item.Code, item.EvidenceReference, item.Digest,
+			actor.ID.String(), now.UTC())
+		if err != nil {
+			return fmt.Errorf("insert attachment %s for %s: %w", item.Code, documentRef, err)
+		}
 	}
 	return nil
 }
@@ -430,6 +491,8 @@ func publishFactReceipt(ctx context.Context, tx pgx.Tx, record paperObligation,
 		Serial:                receipt.Serial,
 		Digest:                receipt.Digest,
 		IssuedAt:              receipt.IssuedAt.UTC(),
+		Incomplete:            receipt.Incomplete,
+		MissingAttachments:    append([]string{}, receipt.MissingAttachments...),
 	}
 	event, err := filing.NewEvent(
 		"filing-fact-of-filing-receipt:"+documentRef,
@@ -447,6 +510,13 @@ func publishFactReceipt(ctx context.Context, tx pgx.Tx, record paperObligation,
 func buildDocumentView(documentRef string, receipt ReceiptView, record paperObligation,
 	in ReceiptInput, captureMode string, actor auth.Principal,
 ) DocumentView {
+	attachments := make([]AttachmentView, 0, len(in.Attachments))
+	for _, item := range in.Attachments {
+		attachments = append(attachments, AttachmentView{
+			Code: item.Code, EvidenceReference: item.EvidenceReference,
+			Digest: item.Digest, RecordedBy: actor.ID.String(),
+		})
+	}
 	return DocumentView{
 		Reference:             documentRef,
 		Receipt:               receipt,
@@ -459,6 +529,9 @@ func buildDocumentView(documentRef string, receipt ReceiptView, record paperObli
 		State:                 DocumentStateReceived,
 		ReceivedBy:            actor.ID.String(),
 		Revision:              1,
+		Incomplete:            receipt.Incomplete,
+		MissingAttachments:    append([]string{}, receipt.MissingAttachments...),
+		Attachments:           attachments,
 	}
 }
 
@@ -674,23 +747,29 @@ type paperDocumentRecord struct {
 	viewState   string
 }
 
-func loadPaperDocument(ctx context.Context, q interface {
+type paperDocumentQueryer interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
-}, ref string) (paperDocumentRecord, error) {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func loadPaperDocument(ctx context.Context, q paperDocumentQueryer, ref string,
+) (paperDocumentRecord, error) {
 	return loadPaperDocumentBy(ctx, q, ref, false)
 }
 
-func loadPaperDocumentBy(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, ref string, byReceipt bool) (paperDocumentRecord, error) {
+func loadPaperDocumentBy(ctx context.Context, q paperDocumentQueryer, ref string,
+	byReceipt bool,
+) (paperDocumentRecord, error) {
 	var record paperDocumentRecord
 	v := &record.view
 	r := &v.Receipt
 	var revoked *time.Time
+	var missing []string
 	err := q.QueryRow(ctx,
 		`SELECT d.reference, d.registration_reference, d.return_type, d.obligation,
 		        d.stamp_date, d.office, d.capture_mode, d.state, d.batch, d.barcode_token,
 		        d.received_by, d.resulting_return, d.resulting_version, d.revision,
+		        d.incomplete, d.missing_attachments,
 		        r.reference, r.kind, r.serial, r.digest, r.issued_at,
 		        r.credential_reference, r.credential,
 		        (SELECT count(*)::integer FROM print_event pe
@@ -705,7 +784,8 @@ func loadPaperDocumentBy(ctx context.Context, q interface {
 		Scan(&v.Reference, &v.RegistrationReference, &v.ReturnType, &v.Obligation,
 			&v.StampDate, &v.Office, &v.CaptureMode, &v.State, &v.Batch,
 			&v.BarcodeToken, &v.ReceivedBy, &v.ResultingReturn, &v.ResultingVersion,
-			&v.Revision, &r.Reference, &r.Kind, &r.Serial, &r.Digest, &r.IssuedAt,
+			&v.Revision, &v.Incomplete, &missing,
+			&r.Reference, &r.Kind, &r.Serial, &r.Digest, &r.IssuedAt,
 			&r.CredentialReference, &r.Credential, &r.PrintCount, &revoked,
 			&record.viewSegment, &record.viewState)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -714,14 +794,50 @@ func loadPaperDocumentBy(ctx context.Context, q interface {
 	if err != nil {
 		return paperDocumentRecord{}, fmt.Errorf("load paper document %s: %w", ref, err)
 	}
+	if missing == nil {
+		missing = []string{}
+	}
+	v.MissingAttachments = append([]string{}, missing...)
 	r.FiledAt = r.IssuedAt.UTC()
 	r.FiledOn = v.StampDate
 	r.IssuedAt = r.IssuedAt.UTC()
+	r.Incomplete = v.Incomplete
+	r.MissingAttachments = append([]string{}, missing...)
 	if revoked != nil {
 		utc := revoked.UTC()
 		r.RevokedAt = &utc
 	}
+	attachments, err := loadPaperAttachments(ctx, q, v.Reference)
+	if err != nil {
+		return paperDocumentRecord{}, err
+	}
+	v.Attachments = attachments
 	return record, nil
+}
+
+func loadPaperAttachments(ctx context.Context, q paperDocumentQueryer, ref string,
+) ([]AttachmentView, error) {
+	rows, err := q.Query(ctx,
+		`SELECT checklist_code, evidence_reference, digest, recorded_by
+		 FROM return_attachment WHERE paper_document = $1
+		 ORDER BY checklist_code`, ref)
+	if err != nil {
+		return nil, fmt.Errorf("load paper attachments %s: %w", ref, err)
+	}
+	defer rows.Close()
+	attachments := make([]AttachmentView, 0)
+	for rows.Next() {
+		var item AttachmentView
+		if err := rows.Scan(&item.Code, &item.EvidenceReference, &item.Digest,
+			&item.RecordedBy); err != nil {
+			return nil, fmt.Errorf("scan paper attachment %s: %w", ref, err)
+		}
+		attachments = append(attachments, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read paper attachments %s: %w", ref, err)
+	}
+	return attachments, nil
 }
 
 func registrationViewNotReady() error {
