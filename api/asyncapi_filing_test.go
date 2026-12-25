@@ -444,3 +444,20 @@ func readFilingFixture(t *testing.T, name string) any {
 	}
 	return value
 }
+
+func TestFilingReceiptCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	source, schema := filingMessageSourceAndSchema(t, spec, "filing_receipt")
+	if source != "urn:civiclevy:filing" || schema != "FilingReceipt" {
+		t.Fatalf("filing_receipt = %s %s, want urn:civiclevy:filing FilingReceipt", source, schema)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["filing_receipt"]; !linked {
+		t.Fatal("x-catalogue does not list filing_receipt")
+	}
+	fixture := readFilingFixture(t, "filing_receipt.json")
+	schemaMap := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["FilingReceipt"])
+	for _, failure := range validateValueAgainstSchema(spec, schemaMap, fixture, "$", 0) {
+		t.Errorf("filing_receipt.json does not match FilingReceipt: %s", failure)
+	}
+}
