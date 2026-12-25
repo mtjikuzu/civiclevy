@@ -94,7 +94,9 @@ func TestF7aReturnTypeCaptureModes(t *testing.T) {
 	t.Run("not required when the return type has no form", func(t *testing.T) {
 		t.Parallel()
 		if _, err := loadMutated(t, func(m map[string]any) {
-			delete(filingReturnType(m, "paye_monthly"), "captureMode")
+			rt := filingReturnType(m, "paye_monthly")
+			delete(rt, "captureMode")
+			delete(rt, "definitionFiles")
 		}); err != nil {
 			t.Fatalf("load return type without form or capture mode: %v", err)
 		}
