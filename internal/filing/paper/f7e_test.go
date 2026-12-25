@@ -72,7 +72,7 @@ func TestF7eRoutesFrontCaptureToInCaptureAndLeavesDoubleForBatch(t *testing.T) {
 	f7eAssertDocumentState(t, env, vat, DocumentStateReceived)
 
 	front := f7bDecodeDocument(t, f7bPost(t, env.handler, f7bIntake(),
-		f7bBody(t, tin, "income_annual", "2026-01-01", f7bStampDate, "A"),
+		f7cBody(t, tin, []any{f7cAttachment(f7cAuditedStatements, "EVID-F7E", f7cDigest)}),
 		"f7e-income-front"), http.StatusCreated)
 	if front.CaptureMode != countrypack.CaptureModeFront {
 		t.Fatalf("income capture mode = %q, want front", front.CaptureMode)
