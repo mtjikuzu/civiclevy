@@ -91,10 +91,9 @@ func f1sQueryFailingAt(failAt int, failure error) func(int) pgx.Row {
 	}
 }
 
-func TestF1sHandoffAssessedVersionRefusesInvalidAndUnavailableInputs(t *testing.T) {
+func TestF1sHandoffAssessedVersionSkipsWhenEarlierVersionStands(t *testing.T) {
 	t.Parallel()
 	service := &AssessmentService{}
-
 	standing := f1sInternalRecord()
 	standing.standingVersion = 1
 	tx := &f1sStubTx{}
@@ -104,27 +103,35 @@ func TestF1sHandoffAssessedVersionRefusesInvalidAndUnavailableInputs(t *testing.
 	if tx.execs != 0 || tx.rows != 0 {
 		t.Fatalf("supersede handoff touched database: execs=%d rows=%d", tx.execs, tx.rows)
 	}
+}
 
+func TestF1sHandoffAssessedVersionRefusesInvalidBusinessReference(t *testing.T) {
+	t.Parallel()
+	service := &AssessmentService{}
 	badVersion := f1sInternalRecord()
 	badVersion.versionNo = 0
-	tx = &f1sStubTx{}
+	tx := &f1sStubTx{}
 	if err := service.handoffAssessedVersion(t.Context(), tx, badVersion,
 		f1sInternalInput()); err == nil {
 		t.Fatal("handoff with invalid business reference succeeded")
 	}
+}
 
+type f1sFailureCase struct {
+	name         string
+	mutateRecord func(*assessmentVersionRecord)
+	mutateInput  func(*assessmentInput)
+	exec         func(int) (pgconn.CommandTag, error)
+	queryRow     func(int) pgx.Row
+	wantErr      bool
+	wantFallback bool
+}
+
+func f1sFailureCases() []f1sFailureCase {
 	failExec := errors.New("injected exec failure")
 	failRow := errors.New("injected row failure")
 	zeroTag := pgconn.NewCommandTag("UPDATE 0")
-	cases := []struct {
-		name         string
-		mutateRecord func(*assessmentVersionRecord)
-		mutateInput  func(*assessmentInput)
-		exec         func(int) (pgconn.CommandTag, error)
-		queryRow     func(int) pgx.Row
-		wantErr      bool
-		wantFallback bool
-	}{
+	return []f1sFailureCase{
 		{"insert handoff fails", nil, nil, f1sExecFailingAt(1, failExec), nil, true, false},
 		{"insert entry fails", nil, nil, f1sExecFailingAt(2, failExec), nil, true, false},
 		{"standing sequence query fails", nil, nil, nil, f1sQueryFailingAt(1, failRow), true, false},
@@ -148,28 +155,38 @@ func TestF1sHandoffAssessedVersionRefusesInvalidAndUnavailableInputs(t *testing.
 			r.firstFiledOn = ""
 		}, nil, nil, nil, false, true},
 	}
-	for _, tc := range cases {
+}
+
+func TestF1sHandoffAssessedVersionPropagatesInvalidAndUnavailableInputs(t *testing.T) {
+	t.Parallel()
+	service := &AssessmentService{}
+	for _, tc := range f1sFailureCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			record := f1sInternalRecord()
-			input := f1sInternalInput()
-			if tc.mutateRecord != nil {
-				tc.mutateRecord(&record)
-			}
-			if tc.mutateInput != nil {
-				tc.mutateInput(&input)
-			}
-			stub := &f1sStubTx{exec: tc.exec, queryRow: tc.queryRow}
-			err := service.handoffAssessedVersion(t.Context(), stub, record, input)
-			if tc.wantErr && err == nil {
-				t.Fatal("handoffAssessedVersion succeeded, want error")
-			}
-			if !tc.wantErr && err != nil {
-				t.Fatalf("handoffAssessedVersion = %v, want nil", err)
-			}
-			if tc.wantFallback && stub.execs != 7 {
-				t.Fatalf("fallback handoff execs = %d, want 7", stub.execs)
-			}
+			f1sRunFailureCase(t, service, tc)
 		})
+	}
+}
+
+func f1sRunFailureCase(t *testing.T, service *AssessmentService, tc f1sFailureCase) {
+	t.Helper()
+	record := f1sInternalRecord()
+	input := f1sInternalInput()
+	if tc.mutateRecord != nil {
+		tc.mutateRecord(&record)
+	}
+	if tc.mutateInput != nil {
+		tc.mutateInput(&input)
+	}
+	stub := &f1sStubTx{exec: tc.exec, queryRow: tc.queryRow}
+	err := service.handoffAssessedVersion(t.Context(), stub, record, input)
+	if tc.wantErr && err == nil {
+		t.Fatal("handoffAssessedVersion succeeded, want error")
+	}
+	if !tc.wantErr && err != nil {
+		t.Fatalf("handoffAssessedVersion = %v, want nil", err)
+	}
+	if tc.wantFallback && stub.execs != 7 {
+		t.Fatalf("fallback handoff execs = %d, want 7", stub.execs)
 	}
 }

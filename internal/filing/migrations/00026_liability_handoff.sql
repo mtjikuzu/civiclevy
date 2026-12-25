@@ -37,7 +37,7 @@ CREATE TABLE filing.liability_handoff_entry (
     reverses           text        NOT NULL DEFAULT '',
     PRIMARY KEY (handoff, sequence),
     CONSTRAINT liability_handoff_entry_reverses_check CHECK (
-        (kind = 'post' AND reverses = '')
+        (kind = 'post' AND length(reverses) = 0)
         OR (kind = 'reverse' AND length(reverses) > 0)
     )
 );

@@ -392,7 +392,30 @@ func TestF1sRolledBackAssessmentTransactionPublishesNoHandoffEvent(t *testing.T)
 	pack := f1iPack(t)
 	handler := filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...)
 	opened := f1sSeedAndOpen(t, handler, st, f1jCleanDraft)
+	f1sInstallHandoffFailure(t, base)
 
+	submitted := f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(),
+		opened.Reference, `{}`, "f1s-rollback"), http.StatusCreated)
+	if submitted.State != filing.ReturnStateSubmitted {
+		t.Fatalf("submission response = %+v, want submitted", submitted)
+	}
+	f1sAssertRolledBackOutcome(t, handler, st, opened.Reference)
+
+	dispatcher, received := f1sDispatcher(t, st)
+	result, err := dispatcher.DispatchDue(t.Context())
+	f1sAssertDispatch(t, "after rollback", result, err, 0, 0, *received)
+
+	f1sRemoveHandoffFailure(t, base)
+	if err := filing.NewAssessmentService(st, pack, f1iClock()).Sweep(t.Context()); err != nil {
+		t.Fatalf("assessment sweep after rollback healed: %v", err)
+	}
+	f1sAssertHandedOverAfterRetry(t, handler, st, opened.Reference)
+	result, err = dispatcher.DispatchDue(t.Context())
+	f1sAssertDispatch(t, "after retry", result, err, 1, 1, *received)
+}
+
+func f1sInstallHandoffFailure(t *testing.T, base string) {
+	t.Helper()
 	execAdmin(t, base, `CREATE FUNCTION filing.filing_test_fail_handoff_event() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -405,14 +428,18 @@ $$`)
 	execAdmin(t, base, `CREATE TRIGGER filing_test_fail_handoff_event_trigger
 BEFORE INSERT ON filing.outbox FOR EACH ROW
 EXECUTE FUNCTION filing.filing_test_fail_handoff_event()`)
+}
 
-	submitted := f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(),
-		opened.Reference, `{}`, "f1s-rollback"), http.StatusCreated)
-	if submitted.State != filing.ReturnStateSubmitted {
-		t.Fatalf("submission response = %+v, want submitted", submitted)
-	}
+func f1sRemoveHandoffFailure(t *testing.T, base string) {
+	t.Helper()
+	execAdmin(t, base, `DROP TRIGGER filing_test_fail_handoff_event_trigger ON filing.outbox`)
+	execAdmin(t, base, `DROP FUNCTION filing.filing_test_fail_handoff_event()`)
+}
+
+func f1sAssertRolledBackOutcome(t *testing.T, handler http.Handler, st *store.Store, returnRef string) {
+	t.Helper()
 	detail := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f1lVersionPath(opened.Reference, 1), "", ""), http.StatusOK)
+		f1lVersionPath(returnRef, 1), "", ""), http.StatusOK)
 	if detail.State != filing.ReturnStateSubmitted || detail.Revision != 1 ||
 		len(detail.History) != 1 {
 		t.Fatalf("version after rolled back assessment = %+v, want submitted revision 1", detail)
@@ -427,46 +454,37 @@ EXECUTE FUNCTION filing.filing_test_fail_handoff_event()`)
 			t.Fatalf("%s after rolled back assessment = %d, want 0", query, got)
 		}
 	}
-	if got := f1sCount(t, st, `SELECT count(*) FROM outbox WHERE event_type = $1`,
-		filing.EventType(filing.ActionReturnAssessed)); got != 0 {
-		t.Fatalf("return_assessed events after rollback = %d, want 0", got)
-	}
-	if got := f1sCount(t, st, `SELECT count(*) FROM outbox WHERE event_type = $1`,
-		filing.EventType(filing.ActionLiabilityHandoffRequested)); got != 0 {
-		t.Fatalf("liability_handoff_requested events after rollback = %d, want 0", got)
-	}
-	if got := f1sCount(t, st, `SELECT count(*) FROM outbox WHERE event_type = $1`,
-		filing.EventType(filing.ActionReturnSubmitted)); got != 1 {
-		t.Fatalf("return_submitted events after rollback = %d, want 1", got)
+	for _, tc := range []struct {
+		action string
+		want   int64
+	}{
+		{filing.ActionReturnAssessed, 0},
+		{filing.ActionLiabilityHandoffRequested, 0},
+		{filing.ActionReturnSubmitted, 1},
+	} {
+		got := f1sCount(t, st, `SELECT count(*) FROM outbox WHERE event_type = $1`,
+			filing.EventType(tc.action))
+		if got != tc.want {
+			t.Fatalf("%s events after rollback = %d, want %d", tc.action, got, tc.want)
+		}
 	}
 	var standingVersion int
 	if err := st.QueryRow(t.Context(),
 		`SELECT standing_version FROM tax_return WHERE reference = $1`,
-		opened.Reference).Scan(&standingVersion); err != nil {
+		returnRef).Scan(&standingVersion); err != nil {
 		t.Fatalf("read standing pointer after rollback: %v", err)
 	}
 	if standingVersion != 0 {
 		t.Fatalf("standing version after rollback = %d, want 0", standingVersion)
 	}
+}
 
-	dispatcher, received := f1sDispatcher(t, st)
-	result, err := dispatcher.DispatchDue(t.Context())
-	if err != nil {
-		t.Fatalf("dispatcher poll after rollback: %v", err)
-	}
-	if result.Acknowledged != 0 || result.Failed != 0 || result.DeadLettered != 0 ||
-		*received != 0 {
-		t.Fatalf("dispatcher poll after rollback = %+v received %d, want no deliveries",
-			result, *received)
-	}
-
-	execAdmin(t, base, `DROP TRIGGER filing_test_fail_handoff_event_trigger ON filing.outbox`)
-	execAdmin(t, base, `DROP FUNCTION filing.filing_test_fail_handoff_event()`)
-	if err := filing.NewAssessmentService(st, pack, f1iClock()).Sweep(t.Context()); err != nil {
-		t.Fatalf("assessment sweep after rollback healed: %v", err)
-	}
-	detail = f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f1lVersionPath(opened.Reference, 1), "", ""), http.StatusOK)
+func f1sAssertHandedOverAfterRetry(t *testing.T, handler http.Handler, st *store.Store,
+	returnRef string,
+) {
+	t.Helper()
+	detail := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
+		f1lVersionPath(returnRef, 1), "", ""), http.StatusOK)
 	if detail.State != filing.ReturnStateHandedOver || detail.Revision != 3 {
 		t.Fatalf("version after retried assessment = %+v, want handed_over revision 3", detail)
 	}
@@ -474,14 +492,19 @@ EXECUTE FUNCTION filing.filing_test_fail_handoff_event()`)
 		filing.EventType(filing.ActionLiabilityHandoffRequested)); got != 1 {
 		t.Fatalf("liability_handoff_requested events after retry = %d, want 1", got)
 	}
-	result, err = dispatcher.DispatchDue(t.Context())
+}
+
+func f1sAssertDispatch(t *testing.T, label string, result delivery.Result, err error,
+	wantAcknowledged, wantReceived, received int,
+) {
+	t.Helper()
 	if err != nil {
-		t.Fatalf("dispatcher poll after retry: %v", err)
+		t.Fatalf("dispatcher poll %s: %v", label, err)
 	}
-	if result.Acknowledged != 1 || result.Failed != 0 || result.DeadLettered != 0 ||
-		*received != 1 {
-		t.Fatalf("dispatcher poll after retry = %+v received %d, want one handoff delivery",
-			result, *received)
+	if result.Acknowledged != wantAcknowledged || result.Failed != 0 ||
+		result.DeadLettered != 0 || received != wantReceived {
+		t.Fatalf("dispatcher poll %s = %+v received %d, want %d acknowledged and %d received",
+			label, result, received, wantAcknowledged, wantReceived)
 	}
 }
 
