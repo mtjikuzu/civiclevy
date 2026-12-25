@@ -123,7 +123,7 @@ func (s *Service) cancelTypeStatusRequestTx(ctx context.Context, tx pgx.Tx, in t
 	if !updated {
 		return nil
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusCancelled, actor: actor, office: office, previous: reg.State, next: reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusCancelled, actor: actor, office: office, previous: reg.State, next: reg.State, changed: []string{}, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID, registrationReference: reg.Reference, taxpayerReference: reg.Taxpayer, effectiveDate: in.today}); err != nil {
 		return err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: office, action: DecisionStatusCancelled, actor: actor, reason: reason, now: now}); err != nil {
@@ -204,7 +204,7 @@ func (s *Service) closeTypesForTerminal(ctx context.Context, tx pgx.Tx, in termi
 func (s *Service) applyTerminalEffectToType(ctx context.Context, tx pgx.Tx, reg TypeRegistration,
 	in terminalTypesInput) error {
 	if err := s.cancelPendingTypeStatusRequestsForType(ctx, tx, terminalTypeInput{reg: reg, actor: in.actor, office: in.office,
-		reason: in.cancelReason, now: in.now, requestID: in.requestID}); err != nil {
+		reason: in.cancelReason, now: in.now, today: in.today, requestID: in.requestID}); err != nil {
 		return err
 	}
 	if reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended {
