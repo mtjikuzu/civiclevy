@@ -78,6 +78,7 @@
       "stampBackdateDays": 30,
       "incompleteAttachments": "refuse"
     },
+    "reliefHoldFreshnessMinutes": 60,
     "dormantPolicy": "waive",
     "nonFilers": {
       "escalationDays": {
