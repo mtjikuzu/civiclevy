@@ -134,7 +134,7 @@ func TestF2nFlagsRefundClaimAbovePackLimitOnHandoff(t *testing.T) {
 					state, hold, tc.wantHold)
 			}
 			f1sAssertHandoffEntryRow(t, st, opened.Reference, handoffRef,
-				tc.wantMinor, f1sCurrency)
+				tc.wantMinor)
 
 			payload := f1sAssertHandoffEvent(t, st, handoffRef)
 			if payload.RefundVerifyHold != tc.wantHold ||
