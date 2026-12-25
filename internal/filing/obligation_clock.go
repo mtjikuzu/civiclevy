@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// DefaultEscalationDays is the escalation day used when no pack policy is
+// supplied to the pure clock function.
+const DefaultEscalationDays = 90
+
 const (
 	obligationStateScheduled = "scheduled"
 	obligationStateOpen      = "open"
@@ -28,13 +32,14 @@ type ObligationClock struct {
 // ClockObligation computes an obligation's live state and day counts on today
 // without writing anything. The stored state supplies terminal states and the
 // escalation mark; time moves scheduled, open, overdue and escalated through
-// the effective due date. Reads apply this function in memory and never write.
-func ClockObligation(o Obligation, today string) (ObligationClock, error) {
+// the effective due date and the optional pack escalation day (default 90).
+// Reads apply this function in memory and never write.
+func ClockObligation(o Obligation, today string, escalationDays ...int) (ObligationClock, error) {
 	day, err := parseStatutoryDay(today)
 	if err != nil {
 		return ObligationClock{}, fmt.Errorf("clock obligation %s: %w", o.Reference, err)
 	}
-	state, due, err := liveObligationState(o, day)
+	state, due, err := liveObligationState(o, day, escalationThreshold(escalationDays))
 	if err != nil {
 		return ObligationClock{}, err
 	}
@@ -53,7 +58,14 @@ func ClockObligation(o Obligation, today string) (ObligationClock, error) {
 	return out, nil
 }
 
-func liveObligationState(o Obligation, day time.Time) (string, time.Time, error) {
+func escalationThreshold(days []int) int {
+	if len(days) == 0 {
+		return DefaultEscalationDays
+	}
+	return days[0]
+}
+
+func liveObligationState(o Obligation, day time.Time, escalationDays int) (string, time.Time, error) {
 	due, err := parseStatutoryDay(o.EffectiveDueDate)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("clock obligation %s: %w", o.Reference, err)
@@ -71,6 +83,8 @@ func liveObligationState(o Obligation, day time.Time) (string, time.Time, error)
 	case !day.After(due):
 		return obligationStateOpen, due, nil
 	case o.State == obligationStateEscalated:
+		return obligationStateEscalated, due, nil
+	case escalationDays > 0 && int(day.Sub(due)/(24*time.Hour)) > escalationDays:
 		return obligationStateEscalated, due, nil
 	default:
 		return obligationStateOverdue, due, nil
