@@ -153,6 +153,7 @@ const (
 	ReasonRegistrationNotEligible  Code = "registration_not_eligible"
 	ReasonRegistrationViewNotReady Code = "registration_view_not_ready"
 	ReasonReturnAlreadyExists      Code = "return_already_exists"
+	ReasonReturnAlreadyFiled       Code = "return_already_filed"
 	ReasonRuleMissing              Code = "rule_missing"
 	ReasonExtensionLimitReached    Code = "extension_limit_reached"
 	ReasonExtensionAlreadyPending  Code = "extension_already_pending"
@@ -220,7 +221,7 @@ func AllConflictReasons() []Code {
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonDraftMissing,
 		ReasonDraftNotValid, ReasonObligationCancelled, ReasonObligationNotOpen,
-		ReasonObligationWaived, ReasonReturnAlreadyExists,
+		ReasonObligationWaived, ReasonReturnAlreadyExists, ReasonReturnAlreadyFiled,
 	}
 }
 

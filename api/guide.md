@@ -587,6 +587,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `request_changed`
 - `draft_missing`
 - `draft_not_valid`
+- `return_already_filed`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -1524,8 +1525,9 @@ force for the obligation's period start. Only the applicant owner of the
 registration may open it, save its draft or discard the draft; another
 principal receives `404`. A window that has not opened answers `409`
 `obligation_not_open`; cancelled and waived obligations answer
-`obligation_cancelled` and `obligation_waived`; an existing return answers
-`return_already_exists`.
+`obligation_cancelled` and `obligation_waived`; an existing draft return
+answers `return_already_exists`; a filed obligation answers `return_already_filed`
+at `/return` naming the existing return so the client can offer an amendment.
 
 `GET /api/v1/returns/{return}` returns the return revision, pinned definition
 version, currency and validated draft fields. `PUT /api/v1/returns/{return}/draft`
@@ -1547,9 +1549,11 @@ unknown code answers `422` `unknown_code` at `/acknowledged_warnings/{index}`.
 Acceptance stores the canonical content and digest, the channel `api`, the
 submitter, the UTC filing instant and statutory local day, moves the obligation
 to `filed`, removes the draft and publishes `return_submitted` in one
-transaction. A missing draft answers `409` `draft_missing`, an unusable draft
-`409` `draft_not_valid` and a missing or stale registration view `409`
-`registration_view_not_ready`.
+transaction. A return that already has a version answers `409`
+`return_already_filed` at `/return` naming the return so the client can offer an
+amendment; a missing draft answers `409` `draft_missing` only when no version
+exists, an unusable draft `409` `draft_not_valid` and a missing or stale
+registration view `409` `registration_view_not_ready`.
 
 `GET /api/v1/returns/{return}/versions` lists the immutable versions in order
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
