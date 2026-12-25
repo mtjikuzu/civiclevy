@@ -1605,8 +1605,9 @@ unknown choices, money precision beyond the pack scale and rows above the
 schedule limit are refused with `422` and nothing is written. The schedule row
 limit answers `schedule_row_limit`; validation names a repeated row key on the
 later row with `duplicate_row_key` and a box that differs from its schedule
-column total with `schedule_sum_mismatch`. A stale revision answers `409`
-`stale_revision`. `DELETE /api/v1/returns/{return}/draft` discards the draft and
+column total with `schedule_sum_mismatch`. A schedule row whose TIN column
+fails the pack's TIN format answers `422` `tin_format` at that row's TIN column.
+A stale revision answers `409` `stale_revision`. `DELETE /api/v1/returns/{return}/draft` discards the draft and
 removes a return that has no versions.
 
 `POST /api/v1/returns/{return}/draft-imports` fills the draft from a multipart
@@ -1647,7 +1648,10 @@ so the client can offer an amendment; a missing draft answers `409`
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
 content, digest, state history and any post-filing findings the reader may
 see. The owner sees taxpayer-visible findings only and never an officer-only
-finding; in-scope staff see every finding. Another principal receives `404`.
+finding; in-scope staff see every finding. After acceptance, the post-filing
+check reports each employee TIN that is well-formed but unknown to the registry
+as a taxpayer-visible `tin_unknown` finding naming its schedule row. Another
+principal receives `404`.
 
 `GET /api/v1/returns/{return}/versions/{n}/assessment` replays the stored
 assessment from its pinned form, archived pack edition, checksum, engine

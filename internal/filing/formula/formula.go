@@ -30,6 +30,7 @@ const (
 	ValidationCompare          = "compare"
 	ValidationScheduleSumEqual = "schedule_sum_equals"
 	ValidationRowCompare       = "row_compare"
+	ValidationTINFormat        = "tin_format"
 	ValidationGuard            = "guard"
 	ValidationHistoryAverage   = "history_average"
 )
@@ -191,6 +192,9 @@ type Policy struct {
 	Currency string
 	Scale    int
 	Rounding string
+	// TINValid reports whether a value satisfies the pack's TIN format and
+	// check digit. A definition that declares tin_format requires it.
+	TINValid func(string) bool
 }
 
 // ErrRuleMissing marks a typed refusal when a rate table has no row in force
