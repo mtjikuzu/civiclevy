@@ -16,8 +16,9 @@ import (
 )
 
 var decisionStaffRoles = []auth.Role{
-	auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor,
-	auth.RoleSupervisor, auth.RoleCommissioner, auth.RoleService,
+	auth.RoleAuditor, auth.RoleChecker, auth.RoleCommissioner,
+	auth.RoleEnforcementManager, auth.RoleEnforcementOfficer,
+	auth.RoleMaker, auth.RoleService, auth.RoleSupervisor,
 }
 
 // DecideRequest records one vote on a proposed filing request and applies the
@@ -106,7 +107,7 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, err
 	}
-	stored, err := loadStoredVotes(ctx, tx, req.Reference)
+	stored, err := loadStoredVotes(ctx, tx, req.Reference, req.VoteRound)
 	if err != nil {
 		return RequestView{}, err
 	}
@@ -181,7 +182,8 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		return loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
 	}
 	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
-		req.Kind != RequestKindWaiver) || req.SubjectKind != RequestSubjectObligation {
+		req.Kind != RequestKindWaiver && req.Kind != RequestKindDeemedAssessment) ||
+		req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
 	record, found, err := loadObligationForRequest(ctx, tx, req.SubjectReference)
@@ -265,11 +267,11 @@ type storedVote struct {
 }
 
 func loadStoredVotes(ctx context.Context, tx pgx.Tx,
-	ref string,
+	ref string, round int,
 ) ([]storedVote, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT level, voter, decision, reason FROM request_vote
-		 WHERE request = $1 ORDER BY id`, ref)
+		 WHERE request = $1 AND vote_round = $2 ORDER BY id`, ref, round)
 	if err != nil {
 		return nil, fmt.Errorf("list votes for %s: %w", ref, err)
 	}
@@ -379,7 +381,7 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 	var payload ExtensionPayload
 	var groupPayload GroupExtensionPayload
 	if progress.Complete {
-		payload, groupPayload, err = checkCompletingSubject(ctx, tx, d)
+		payload, groupPayload, err = s.checkCompletingSubject(ctx, tx, d)
 		if err != nil {
 			return RequestView{}, err
 		}
@@ -400,7 +402,7 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 	return s.requestViewAfter(ctx, tx, d.req)
 }
 
-func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
+func (s *RequestService) checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 	d decisionContext,
 ) (ExtensionPayload, GroupExtensionPayload, error) {
 	switch d.req.Kind {
@@ -426,6 +428,11 @@ func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 		return ExtensionPayload{}, GroupExtensionPayload{}, nil
 	case RequestKindIntakeCorrection:
 		if err := checkIntakeCorrectionSubject(ctx, tx, d.req); err != nil {
+			return ExtensionPayload{}, GroupExtensionPayload{}, err
+		}
+		return ExtensionPayload{}, GroupExtensionPayload{}, nil
+	case RequestKindDeemedAssessment:
+		if err := s.checkDeemedAssessmentSubject(ctx, tx, d); err != nil {
 			return ExtensionPayload{}, GroupExtensionPayload{}, err
 		}
 		return ExtensionPayload{}, GroupExtensionPayload{}, nil
@@ -475,6 +482,12 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 			return err
 		}
 		return s.applyIntakeCorrectionApproval(ctx, tx, d, payload)
+	case RequestKindDeemedAssessment:
+		if err := s.applyDeemedAssessmentApproval(ctx, tx, d); err != nil {
+			return err
+		}
+		return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now)
 	default:
 		return fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}
@@ -522,10 +535,15 @@ func decodeExtensionPayload(req Request) (ExtensionPayload, error) {
 func insertVote(ctx context.Context, tx pgx.Tx, d decisionContext, level int,
 	decision, reason string,
 ) error {
+	round := d.req.VoteRound
+	if round < 1 {
+		round = 1
+	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO request_vote (request, level, voter, decision, reason, recorded_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		d.req.Reference, level, string(d.actor.ID), decision, reason, d.now.UTC())
+		`INSERT INTO request_vote
+		 (request, level, voter, decision, reason, recorded_at, vote_round)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		d.req.Reference, level, string(d.actor.ID), decision, reason, d.now.UTC(), round)
 	if err != nil {
 		return fmt.Errorf("insert request vote for %s: %w", d.req.Reference, err)
 	}

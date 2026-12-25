@@ -181,6 +181,14 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		payload.AcknowledgedAt); err != nil {
 		return err
 	}
+	kind, err := returnVersionKind(ctx, tx, handoff.returnRef, posting.versionNo)
+	if err != nil {
+		return err
+	}
+	if kind == ReturnKindDeemed {
+		return publishFilingDeemedAssessmentNotice(ctx, tx, h.pack, handoff,
+			posting.versionNo, payload.AcknowledgedAt)
+	}
 	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
 		posting.versionNo, payload.AcknowledgedAt)
 }

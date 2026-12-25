@@ -48,8 +48,10 @@ var extensionRequestAccess = httproute.Access{
 
 var requestDecisionAccess = httproute.Access{
 	Roles: []string{
-		string(auth.RoleMaker), string(auth.RoleChecker), string(auth.RoleAuditor),
-		string(auth.RoleSupervisor), string(auth.RoleCommissioner), string(auth.RoleService),
+		string(auth.RoleAuditor), string(auth.RoleChecker),
+		string(auth.RoleCommissioner), string(auth.RoleEnforcementManager),
+		string(auth.RoleEnforcementOfficer), string(auth.RoleMaker),
+		string(auth.RoleService), string(auth.RoleSupervisor),
 	},
 	Ownership:         accessNoneValue,
 	Office:            accessStaffScopeValue,

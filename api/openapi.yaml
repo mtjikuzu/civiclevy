@@ -1171,7 +1171,7 @@ paths:
       operationId: put_api_v1_deemed_assessments_id
       tags: [Filing]
       summary: Update a deemed assessment draft
-      description: Updates the estimated amount, basis, reason or fields of a draft deemed assessment under its expected revision. The engine revalues the estimate with the return definition's formulas. A non-draft request answers 409 invalid_state and a stale revision answers 409 stale_revision. Sending the draft uses the submission route.
+      description: Updates the estimated amount, basis, reason or fields of a draft or sent back deemed assessment under its expected revision. The engine revalues the estimate with the return definition's formulas. A request that is not draft or sent_back answers 409 invalid_state and a stale revision answers 409 stale_revision. Sending or resending the draft uses the submission route.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1216,7 +1216,7 @@ paths:
       operationId: post_api_v1_deemed_assessments_id_submission
       tags: [Filing]
       summary: Submit a deemed assessment draft
-      description: Sends a draft deemed assessment to proposed, pinning the pack approval chain and the obligation revision. A prior_period basis without a prior standing return or a manual_estimate basis without a reason answers 422 estimate_basis_required at /basis. An actual return appeared or the obligation is no longer eligible before sending. A request that is not draft answers 409 invalid_state.
+      description: Sends a draft or sent back deemed assessment to proposed, pinning the pack approval chain and the obligation revision. Resending after a send back starts a fresh vote round so earlier votes no longer count. A prior_period basis without a prior standing return or a manual_estimate basis without a reason answers 422 estimate_basis_required at /basis. An actual return appeared or the obligation is no longer eligible before sending. A request that is not draft or sent_back answers 409 invalid_state.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1481,11 +1481,11 @@ paths:
       operationId: post_api_v1_filing_requests_request_decision
       tags: [Filing]
       summary: Decide a filing request
-      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
+      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. For a deemed assessment, an enforcement manager's completing approval creates, assesses and hands over a version of kind deemed on the obligation's return while the obligation stays overdue or escalated, and publishes deemed_assessment_approved. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [maker, checker, auditor, supervisor, commissioner, service]
+        roles: [auditor, checker, commissioner, enforcement_manager, enforcement_officer, maker, service, supervisor]
         ownership: none
         office: staff_scope
         separation_of_duties: true

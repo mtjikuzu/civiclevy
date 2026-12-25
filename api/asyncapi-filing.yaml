@@ -14,8 +14,12 @@ defaultContentType: application/json
 x-catalogue:
   chronic_nil_detected:
     - '#/channels/risk/messages/chronic_nil_detected'
+  deemed_assessment_approved:
+    - '#/channels/requests/messages/deemed_assessment_approved'
   filing_assessment_notice:
     - '#/channels/notices/messages/filing_assessment_notice'
+  filing_deemed_assessment_notice:
+    - '#/channels/notices/messages/filing_deemed_assessment_notice'
   filing_extension_decision:
     - '#/channels/requests/messages/extension_decision'
   filing_fact_of_filing_receipt:
@@ -119,6 +123,9 @@ channels:
       filing_assessment_notice:
         x-actions: [filing_assessment_notice]
         payload: {$ref: '#/components/schemas/FilingAssessmentNotice'}
+      filing_deemed_assessment_notice:
+        x-actions: [filing_deemed_assessment_notice]
+        payload: {$ref: '#/components/schemas/FilingDeemedAssessmentNotice'}
       filing_receipt:
         x-actions: [filing_receipt]
         payload: {$ref: '#/components/schemas/FilingReceipt'}
@@ -161,6 +168,9 @@ channels:
     address: filing.requests
     description: Filing request decisions, ordered by registration reference.
     messages:
+      deemed_assessment_approved:
+        x-actions: [deemed_assessment_approved]
+        payload: {$ref: '#/components/schemas/DeemedAssessmentApproved'}
       extension_decision:
         x-actions: [filing_extension_decision]
         payload: {$ref: '#/components/schemas/FilingExtensionDecision'}
@@ -210,6 +220,15 @@ components:
       properties:
         period_start: {type: string, format: date}
         period_end: {type: string, format: date}
+    DeemedAssessmentApproved:
+      type: object
+      required: [schema_id, schema_version, obligation, deemed_version]
+      properties:
+        schema_id: {type: string, const: DeemedAssessmentApproved}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        deemed_version: {type: integer, minimum: 1}
+        actual_version: {type: integer, minimum: 1}
     Event:
       type: object
       required: [specversion, id, source, type, subject, time, sequence, data]
@@ -239,6 +258,24 @@ components:
         return: {type: string, minLength: 1}
         version: {type: integer, minimum: 1}
         declared_tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+        assessed_tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+        currency: {type: string, minLength: 1}
+        due_date: {type: string, format: date}
+    FilingDeemedAssessmentNotice:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, return, version, assessed_tax_due, currency, due_date]
+      properties:
+        schema_id: {type: string, const: FilingDeemedAssessmentNotice}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
         assessed_tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
         currency: {type: string, minLength: 1}
         due_date: {type: string, format: date}

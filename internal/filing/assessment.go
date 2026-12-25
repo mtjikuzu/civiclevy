@@ -51,7 +51,8 @@ const (
 	replayPointerAssessment = "/assessment"
 	replayPointerEdition    = "/pack_edition"
 	replayPointerChecksum   = "/pack_checksum"
-	returnKindDeemed        = "deemed"
+	// ReturnKindDeemed is the version kind of an approved deemed assessment.
+	ReturnKindDeemed = "deemed"
 )
 
 // ReturnAssessedPayload is the typed payload of a return_assessed event.
@@ -555,7 +556,7 @@ func latenessFacts(record assessmentVersionRecord,
 	return LiabilityHandoffLateness{
 		DaysLate:              daysLate,
 		Nil:                   record.nil,
-		Deemed:                record.kind == returnKindDeemed,
+		Deemed:                record.kind == ReturnKindDeemed,
 		LateFilingsInLookback: earlierLateFilings,
 	}, nil
 }
