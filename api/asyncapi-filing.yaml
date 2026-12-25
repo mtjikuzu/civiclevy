@@ -40,6 +40,8 @@ x-catalogue:
     - '#/channels/enforcement/messages/relief_hold_lifted'
   relief_hold_placed:
     - '#/channels/enforcement/messages/relief_hold_placed'
+  return_assessed:
+    - '#/channels/returns/messages/assessed'
   return_submitted:
     - '#/channels/returns/messages/submitted'
 channels:
@@ -123,6 +125,9 @@ channels:
     address: filing.returns
     description: Filing's accepted return version events, ordered by registration reference.
     messages:
+      assessed:
+        x-actions: [return_assessed]
+        payload: {$ref: '#/components/schemas/ReturnAssessed'}
       submitted:
         x-actions: [return_submitted]
         payload: {$ref: '#/components/schemas/ReturnSubmitted'}
@@ -331,6 +336,17 @@ components:
         taxpayer_reference: {type: string, minLength: 1}
         tax_type: {type: string, minLength: 1}
         effective_at: {type: string, format: date-time}
+    ReturnAssessed:
+      type: object
+      required: [schema_id, schema_version, return, version, outcome, tax_due, pack_edition]
+      properties:
+        schema_id: {type: string, const: ReturnAssessed}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        outcome: {type: string, enum: [passed, corrected, failed]}
+        tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+        pack_edition: {type: string, minLength: 1}
     ReturnSubmitted:
       type: object
       required: [schema_id, schema_version, return, version, kind, channel, filed_at, filed_on, digest, nil, taxpayer_reference, registration_reference]

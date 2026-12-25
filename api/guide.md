@@ -639,6 +639,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/returns/{return}/validation` | `post_api_v1_returns_return_validation` |
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
+| GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
