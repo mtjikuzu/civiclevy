@@ -115,23 +115,27 @@ func isMandateLifecycleEvent(eventType string) bool {
 
 func validateMandateInboxEvent(event Event, payload inboxPayload) error {
 	if isMandateLifecycleEvent(event.Type) {
-		if payload.MandateReference == "" || payload.ClientReference == "" ||
-			payload.RepresentativeReference == "" || payload.RepresentativePrincipal == "" ||
-			payload.State == "" || len(payload.Actions) == 0 {
-			return malformed("mandate event is missing required mandate scope fields")
-		}
-		if !validDay(payload.ValidFrom) || !validDay(payload.ValidUntil) ||
-			payload.ValidUntil <= payload.ValidFrom {
-			return malformed("mandate event has invalid valid_from or valid_until")
-		}
-		if payload.Target != "" && payload.Target != payload.MandateReference {
-			return malformed("mandate event target does not match its mandate reference")
-		}
-		return nil
+		return validateMandateLifecyclePayload(payload)
 	}
 	if payload.RepresentativeReference == "" || payload.RepresentativePrincipal == "" ||
 		payload.State == "" {
 		return malformed("representative role event is missing its representative fields")
+	}
+	return nil
+}
+
+func validateMandateLifecyclePayload(payload inboxPayload) error {
+	if payload.MandateReference == "" || payload.ClientReference == "" ||
+		payload.RepresentativeReference == "" || payload.RepresentativePrincipal == "" ||
+		payload.State == "" || len(payload.Actions) == 0 {
+		return malformed("mandate event is missing required mandate scope fields")
+	}
+	if !validDay(payload.ValidFrom) || !validDay(payload.ValidUntil) ||
+		payload.ValidUntil <= payload.ValidFrom {
+		return malformed("mandate event has invalid valid_from or valid_until")
+	}
+	if payload.Target != "" && payload.Target != payload.MandateReference {
+		return malformed("mandate event target does not match its mandate reference")
 	}
 	return nil
 }
@@ -169,51 +173,56 @@ func (p *ViewProjector) applyMandateEvent(ctx context.Context, tx pgx.Tx, event 
 
 func (p *ViewProjector) applyMandateRoleEvent(ctx context.Context, tx pgx.Tx, event Event, payload inboxPayload) error {
 	at := mandateEventTime(event, p.clock.Now().UTC())
-	rep := payload.RepresentativeReference
 	if p.mandates != nil {
-		snapshots, err := p.mandates.MandateSnapshots(ctx)
-		if err != nil {
-			return fmt.Errorf("read mandate snapshots for representative %s: %w", rep, err)
-		}
-		for _, snap := range snapshots {
-			view := mandateViewFromSnapshot(snap)
-			existing, found, err := loadMandateViewForUpdate(ctx, tx, view.MandateReference)
-			if err != nil {
-				return err
-			}
-			if found && view.Revision < existing.Revision {
-				continue
-			}
-			if err := saveMandateView(ctx, tx, view, at); err != nil {
-				return err
-			}
+		if err := p.bootstrapMandateSnapshots(ctx, tx, at); err != nil {
+			return err
 		}
 	}
-	switch event.Type {
+	return updateMandateRoleState(ctx, tx, event.Type, payload.RepresentativeReference, at)
+}
+
+func (p *ViewProjector) bootstrapMandateSnapshots(ctx context.Context, tx pgx.Tx, at time.Time) error {
+	snapshots, err := p.mandates.MandateSnapshots(ctx)
+	if err != nil {
+		return fmt.Errorf("read mandate snapshots: %w", err)
+	}
+	for _, snap := range snapshots {
+		view := mandateViewFromSnapshot(snap)
+		existing, found, err := loadMandateViewForUpdate(ctx, tx, view.MandateReference)
+		if err != nil {
+			return err
+		}
+		if found && view.Revision < existing.Revision {
+			continue
+		}
+		if err := saveMandateView(ctx, tx, view, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func updateMandateRoleState(ctx context.Context, tx pgx.Tx, eventType, rep string, at time.Time) error {
+	var query string
+	var args []any
+	switch eventType {
 	case EventTypeRepresentativeRoleSuspended:
-		_, err := tx.Exec(ctx,
-			`UPDATE mandate_view SET state = $2, ended_at = NULL, updated_at = $3
-			 WHERE representative_reference = $1 AND state = $4 AND updated_at <= $3`,
-			rep, MandateStateSuspended, at, MandateStateAccepted)
-		if err != nil {
-			return fmt.Errorf("suspend mandates for representative %s: %w", rep, err)
-		}
+		query = `UPDATE mandate_view SET state = $2, ended_at = NULL, updated_at = $3
+		 WHERE representative_reference = $1 AND state = $4 AND updated_at <= $3`
+		args = []any{rep, MandateStateSuspended, at, MandateStateAccepted}
 	case EventTypeRepresentativeRoleReinstated:
-		_, err := tx.Exec(ctx,
-			`UPDATE mandate_view SET state = $2, updated_at = $3
-			 WHERE representative_reference = $1 AND state = $4 AND updated_at <= $3`,
-			rep, MandateStateAccepted, at, MandateStateSuspended)
-		if err != nil {
-			return fmt.Errorf("reinstate mandates for representative %s: %w", rep, err)
-		}
+		query = `UPDATE mandate_view SET state = $2, updated_at = $3
+		 WHERE representative_reference = $1 AND state = $4 AND updated_at <= $3`
+		args = []any{rep, MandateStateAccepted, at, MandateStateSuspended}
 	case EventTypeRepresentativeRoleClosed:
-		_, err := tx.Exec(ctx,
-			`UPDATE mandate_view SET state = $2, ended_at = $3, updated_at = $3
-			 WHERE representative_reference = $1 AND state IN ($4, $5) AND updated_at <= $3`,
-			rep, MandateStateEnded, at, MandateStateAccepted, MandateStateSuspended)
-		if err != nil {
-			return fmt.Errorf("end mandates for representative %s: %w", rep, err)
-		}
+		query = `UPDATE mandate_view SET state = $2, ended_at = $3, updated_at = $3
+		 WHERE representative_reference = $1 AND state IN ($4, $5) AND updated_at <= $3`
+		args = []any{rep, MandateStateEnded, at, MandateStateAccepted, MandateStateSuspended}
+	default:
+		return nil
+	}
+	if _, err := tx.Exec(ctx, query, args...); err != nil {
+		return fmt.Errorf("update mandates for representative %s: %w", rep, err)
 	}
 	return nil
 }
@@ -387,10 +396,7 @@ func saveMandateView(ctx context.Context, tx pgx.Tx, view MandateView, at time.T
 	if view.UpdatedAt.IsZero() {
 		view.UpdatedAt = at.UTC()
 	}
-	if found && view.Revision < existing.Revision {
-		return nil
-	}
-	if found && sameMandateView(existing, view) {
+	if found && (view.Revision < existing.Revision || sameMandateView(existing, view)) {
 		return nil
 	}
 	var endedAt *time.Time
@@ -398,8 +404,15 @@ func saveMandateView(ctx context.Context, tx pgx.Tx, view MandateView, at time.T
 		ended := view.EndedAt.UTC()
 		endedAt = &ended
 	}
+	if err := writeMandateViewRow(ctx, tx, view, endedAt, found); err != nil {
+		return err
+	}
+	return replaceMandateScope(ctx, tx, view)
+}
+
+func writeMandateViewRow(ctx context.Context, tx pgx.Tx, view MandateView, endedAt *time.Time, found bool) error {
 	if !found {
-		_, err = tx.Exec(ctx,
+		_, err := tx.Exec(ctx,
 			`INSERT INTO mandate_view
 			 (mandate_reference, client_reference, representative_reference,
 			  representative_principal, valid_from, valid_until, state, ended_at,
@@ -411,19 +424,23 @@ func saveMandateView(ctx context.Context, tx pgx.Tx, view MandateView, at time.T
 		if err != nil {
 			return fmt.Errorf("insert mandate view %s: %w", view.MandateReference, err)
 		}
-	} else {
-		_, err = tx.Exec(ctx,
-			`UPDATE mandate_view SET client_reference=$2, representative_reference=$3,
-			 representative_principal=$4, valid_from=$5, valid_until=$6, state=$7,
-			 ended_at=$8, revision=$9, updated_at=$10
-			 WHERE mandate_reference=$1`,
-			view.MandateReference, view.ClientReference, view.RepresentativeReference,
-			view.RepresentativePrincipal, view.ValidFrom, view.ValidUntil, view.State,
-			endedAt, view.Revision, view.UpdatedAt)
-		if err != nil {
-			return fmt.Errorf("update mandate view %s: %w", view.MandateReference, err)
-		}
+		return nil
 	}
+	_, err := tx.Exec(ctx,
+		`UPDATE mandate_view SET client_reference=$2, representative_reference=$3,
+		 representative_principal=$4, valid_from=$5, valid_until=$6, state=$7,
+		 ended_at=$8, revision=$9, updated_at=$10
+		 WHERE mandate_reference=$1`,
+		view.MandateReference, view.ClientReference, view.RepresentativeReference,
+		view.RepresentativePrincipal, view.ValidFrom, view.ValidUntil, view.State,
+		endedAt, view.Revision, view.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("update mandate view %s: %w", view.MandateReference, err)
+	}
+	return nil
+}
+
+func replaceMandateScope(ctx context.Context, tx pgx.Tx, view MandateView) error {
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM mandate_view_scope WHERE mandate_reference = $1`,
 		view.MandateReference); err != nil {

@@ -67,27 +67,33 @@ func f4bMandateEvent(t *testing.T, id, eventType, action, subject string, revisi
 	}
 }
 
-func f4bRoleEvent(t *testing.T, id, eventType, action, subject string, revision int,
-	at time.Time, rep, principal, state string,
+const (
+	f4bRoleSubject = "agent-rep"
+	f4bRep         = "taxpayer-rep"
+	f4bPrincipal   = "principal-rep"
+)
+
+func f4bRoleEvent(t *testing.T, id, eventType, action string, revision int,
+	at time.Time, state string,
 ) filing.Event {
 	t.Helper()
 	payload := map[string]any{
 		"schema_id":                "TransitionData",
 		"schema_version":           1,
 		"action":                   action,
-		"target":                   subject,
+		"target":                   f4bRoleSubject,
 		"target_kind":              "representative-agent",
 		"revision":                 revision,
 		"changed_fields":           []string{"state"},
 		"previous_state":           "verified",
 		"next_state":               state,
-		"representative_reference": rep,
-		"representative_principal": principal,
+		"representative_reference": f4bRep,
+		"representative_principal": f4bPrincipal,
 		"state":                    state,
 	}
 	return filing.Event{
 		ID: id, Source: "urn:civiclevy:registry", Type: eventType,
-		Subject: subject, Time: at, Data: inboxPayload(t, payload),
+		Subject: f4bRoleSubject, Time: at, Data: inboxPayload(t, payload),
 	}
 }
 
@@ -270,7 +276,7 @@ func TestF4bMandateViewBootstrapsExistingMandatesFromSnapshot(t *testing.T) {
 
 	roleAt := inboxInstant.Add(time.Minute)
 	suspended := f4bRoleEvent(t, "evt-role-suspended", filing.EventTypeRepresentativeRoleSuspended,
-		"representative_role_suspended", "agent-rep", 3, roleAt, "taxpayer-rep", "principal-rep", "suspended")
+		"representative_role_suspended", 3, roleAt, "suspended")
 	if err := receiver.Receive(t.Context(), filing.Destination, suspended); err != nil {
 		t.Fatalf("receive role suspended: %v", err)
 	}
@@ -281,8 +287,7 @@ func TestF4bMandateViewBootstrapsExistingMandatesFromSnapshot(t *testing.T) {
 		t.Fatalf("other representative mandate after suspension = %q, want accepted", state)
 	}
 	reinstated := f4bRoleEvent(t, "evt-role-reinstated", filing.EventTypeRepresentativeRoleReinstated,
-		"representative_role_reinstated", "agent-rep", 4, roleAt.Add(time.Minute),
-		"taxpayer-rep", "principal-rep", "verified")
+		"representative_role_reinstated", 4, roleAt.Add(time.Minute), "verified")
 	if err := receiver.Receive(t.Context(), filing.Destination, reinstated); err != nil {
 		t.Fatalf("receive role reinstated: %v", err)
 	}
@@ -291,8 +296,7 @@ func TestF4bMandateViewBootstrapsExistingMandatesFromSnapshot(t *testing.T) {
 	}
 	closedAt := roleAt.Add(2 * time.Minute)
 	closed := f4bRoleEvent(t, "evt-role-closed", filing.EventTypeRepresentativeRoleClosed,
-		"representative_role_closed", "agent-rep", 5, closedAt,
-		"taxpayer-rep", "principal-rep", "withdrawn")
+		"representative_role_closed", 5, closedAt, "withdrawn")
 	if err := receiver.Receive(t.Context(), filing.Destination, closed); err != nil {
 		t.Fatalf("receive role closed: %v", err)
 	}
@@ -312,6 +316,7 @@ func TestMandateViewDeliveredRepeatedlyInEitherOrder(t *testing.T) {
 		{
 			name: "accepted twice",
 			run: func(t *testing.T, _ *store.Store, receiver *filing.ViewReceiver) {
+				t.Helper()
 				event := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
 					"mandate_accepted", "mandate-accepted", 2, inboxInstant,
 					f4bAcceptedFields("mandate-accepted"))
@@ -327,6 +332,7 @@ func TestMandateViewDeliveredRepeatedlyInEitherOrder(t *testing.T) {
 		{
 			name: "revoked before accepted settles revoked",
 			run: func(t *testing.T, _ *store.Store, receiver *filing.ViewReceiver) {
+				t.Helper()
 				fields := f4bAcceptedFields("mandate-revoked-first")
 				fields["state"] = "revoked"
 				revoked := f4bMandateEvent(t, "evt-revoked", filing.EventTypeMandateRevoked,
@@ -348,6 +354,7 @@ func TestMandateViewDeliveredRepeatedlyInEitherOrder(t *testing.T) {
 		{
 			name: "accepted twice with revocation between",
 			run: func(t *testing.T, _ *store.Store, receiver *filing.ViewReceiver) {
+				t.Helper()
 				ref := "mandate-between"
 				accepted := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
 					"mandate_accepted", ref, 2, inboxInstant, f4bAcceptedFields(ref))
@@ -491,8 +498,7 @@ func TestF4bMandateRefusalsLeaveViewUnchanged(t *testing.T) {
 			name: "role missing representative",
 			event: func() filing.Event {
 				event := f4bRoleEvent(t, "evt-bad-4", filing.EventTypeRepresentativeRoleSuspended,
-					"representative_role_suspended", "agent-rep", 2, inboxInstant,
-					"taxpayer-rep", "principal-rep", "suspended")
+					"representative_role_suspended", 2, inboxInstant, "suspended")
 				var payload map[string]any
 				if err := json.Unmarshal(event.Data, &payload); err != nil {
 					t.Fatalf("decode role payload: %v", err)
@@ -504,20 +510,18 @@ func TestF4bMandateRefusalsLeaveViewUnchanged(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := receiver.Receive(t.Context(), filing.Destination, tc.event()); err == nil {
-				t.Fatal("malformed mandate event was accepted")
-			}
-			if got := fieldCount(t, st, `SELECT count(*) FROM mandate_view`); got != 1 {
-				t.Fatalf("mandate rows after refusal = %d, want 1", got)
-			}
-			if state := f4bMandateState(t, st, good); state != "accepted" {
-				t.Fatalf("existing mandate state after refusal = %q, want accepted", state)
-			}
-			if got := f4bScopeRows(t, st, "mandate-bad"); len(got) != 0 {
-				t.Fatalf("refused mandate left scope rows %v", got)
-			}
-		})
+		if err := receiver.Receive(t.Context(), filing.Destination, tc.event()); err == nil {
+			t.Fatalf("%s: malformed mandate event was accepted", tc.name)
+		}
+		if got := fieldCount(t, st, `SELECT count(*) FROM mandate_view`); got != 1 {
+			t.Fatalf("%s: mandate rows after refusal = %d, want 1", tc.name, got)
+		}
+		if state := f4bMandateState(t, st, good); state != "accepted" {
+			t.Fatalf("%s: existing mandate state after refusal = %q, want accepted", tc.name, state)
+		}
+		if got := f4bScopeRows(t, st, "mandate-bad"); len(got) != 0 {
+			t.Fatalf("%s: refused mandate left scope rows %v", tc.name, got)
+		}
 	}
 	if filing.IsMandateEventType("io.civiclevy.registry.mandate_offered") {
 		t.Fatal("unsubscribed mandate event reported subscribed")
@@ -545,8 +549,7 @@ func TestF4bMandateSnapshotErrorsRollBackDelivery(t *testing.T) {
 	}
 	if err := receiver.Receive(t.Context(), filing.Destination,
 		f4bRoleEvent(t, "evt-fail-2", filing.EventTypeRepresentativeRoleSuspended,
-			"representative_role_suspended", "agent-rep", 2, inboxInstant,
-			"taxpayer-rep", "principal-rep", "suspended")); err == nil {
+			"representative_role_suspended", 2, inboxInstant, "suspended")); err == nil {
 		t.Fatal("mandate snapshots error was swallowed")
 	}
 	if got := fieldCount(t, st, `SELECT count(*) FROM inbox_event`); got != 0 {
