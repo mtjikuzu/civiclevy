@@ -132,8 +132,7 @@ func lockReturnVersionForWithdrawal(ctx context.Context, tx pgx.Tx, returnRef st
 		return "", "", domain.ErrNotFound
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("lock return version %s/v%d for withdrawal: %w",
-			returnRef, versionNo, err)
+		return "", "", fmt.Errorf("lock return version %s/v%d for withdrawal: %w", returnRef, versionNo, err)
 	}
 	return state, reason, nil
 }
@@ -159,12 +158,10 @@ func moveVersionToWithdrawn(ctx context.Context, tx pgx.Tx,
 		 WHERE "return" = $1 AND version_no = $2 AND state = $4`,
 		command.ref, command.version, ReturnStateWithdrawn, fromState)
 	if err != nil {
-		return fmt.Errorf("withdraw return version %s/v%d: %w",
-			command.ref, command.version, err)
+		return fmt.Errorf("withdraw return version %s/v%d: %w", command.ref, command.version, err)
 	}
 	if tag.RowsAffected() != 1 {
-		return fmt.Errorf("withdraw return version %s/v%d: state changed concurrently",
-			command.ref, command.version)
+		return fmt.Errorf("withdraw return version %s/v%d: state changed concurrently", command.ref, command.version)
 	}
 	return appendReturnVersionHistoryRow(ctx, tx, command.ref, command.version,
 		fromState, ReturnStateWithdrawn, returnVersionCauseWithdrawn,
@@ -175,9 +172,6 @@ func publishReturnVersionWithdrawn(ctx context.Context, tx pgx.Tx,
 	record returnSubmissionRecord, command returnWithdrawalCommand, reason string,
 ) error {
 	revision := record.viewRevision
-	if revision < 1 {
-		revision = 1
-	}
 	sequence, err := nextObligationEventSequence(ctx, tx,
 		record.taxReturn.RegistrationReference, revision)
 	if err != nil {
@@ -195,12 +189,10 @@ func publishReturnVersionWithdrawn(ctx context.Context, tx pgx.Tx,
 		ActionReturnVersionWithdrawn, record.taxReturn.RegistrationReference,
 		revision, sequence, command.now, payload)
 	if err != nil {
-		return fmt.Errorf("build return_version_withdrawn event for %s: %w",
-			command.ref, err)
+		return fmt.Errorf("build return_version_withdrawn event for %s: %w", command.ref, err)
 	}
 	if _, err := Append(ctx, tx, event); err != nil {
-		return fmt.Errorf("append return_version_withdrawn event for %s: %w",
-			command.ref, err)
+		return fmt.Errorf("append return_version_withdrawn event for %s: %w", command.ref, err)
 	}
 	return nil
 }

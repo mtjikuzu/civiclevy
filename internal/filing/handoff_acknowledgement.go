@@ -139,9 +139,6 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return err
 	}
-	if err := lockAcknowledgementReturn(ctx, tx, handoff.returnRef); err != nil {
-		return err
-	}
 	entries, err := loadHandoffAcknowledgementEntries(ctx, tx, payload.HandoffReference)
 	if err != nil {
 		return err
@@ -180,12 +177,12 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 	if err := publishLiabilityPosted(ctx, tx, h.pack, handoff, *posting, payload); err != nil {
 		return err
 	}
-	if err := publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
-		posting.versionNo, payload.AcknowledgedAt); err != nil {
+	if err := assessReleasedVersion(ctx, tx, h.pack, handoff.returnRef, released,
+		payload.AcknowledgedAt); err != nil {
 		return err
 	}
-	return assessReleasedVersion(ctx, tx, h.pack, handoff.returnRef, released,
-		payload.AcknowledgedAt)
+	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+		posting.versionNo, payload.AcknowledgedAt)
 }
 
 func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
@@ -205,24 +202,13 @@ func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
 		return handoffAcknowledgementRecord{}, fmt.Errorf(
 			"lock handoff %s for acknowledgement: %w", reference, err)
 	}
-	return record, nil
-}
-
-// lockAcknowledgementReturn holds the return row so an acknowledgement and a
-// version submission for the same return cannot interleave their in-flight
-// decisions.
-func lockAcknowledgementReturn(ctx context.Context, tx pgx.Tx, returnRef string) error {
-	var ref string
-	err := tx.QueryRow(ctx,
+	var returnRow string
+	if err := tx.QueryRow(ctx,
 		`SELECT reference FROM tax_return WHERE reference = $1 FOR UPDATE`,
-		returnRef).Scan(&ref)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("acknowledged return %s disappeared", returnRef)
+		record.returnRef).Scan(&returnRow); err != nil {
+		return handoffAcknowledgementRecord{}, fmt.Errorf("lock return %s for acknowledgement: %w", record.returnRef, err)
 	}
-	if err != nil {
-		return fmt.Errorf("lock return %s for acknowledgement: %w", returnRef, err)
-	}
-	return nil
+	return record, nil
 }
 
 func loadHandoffAcknowledgementEntries(ctx context.Context, tx pgx.Tx,

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
@@ -39,9 +40,9 @@ func f2kAmendDraft(t *testing.T, handler http.Handler, ref, fields, reason strin
 		f1iDraftPath(ref), `{"revision":1,"fields":`+fields+`}`), http.StatusOK)
 }
 
-func f2kSubmitAmendment(t *testing.T, handler http.Handler, ref, fields, reason, key string) filing.ReturnVersionView {
+func f2kSubmitAmendment(t *testing.T, handler http.Handler, ref, fields, key string) filing.ReturnVersionView {
 	t.Helper()
-	f2kAmendDraft(t, handler, ref, fields, reason)
+	f2kAmendDraft(t, handler, ref, fields, f2kReason)
 	return f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(), ref,
 		f2jV2Body, key), http.StatusCreated)
 }
@@ -93,7 +94,7 @@ func TestF2kWaitingVersionAssessesAndReversesNewStanding(t *testing.T) {
 	handoffTwo, _, rawTwo := f2jOutboxHandoff(t, filingStore)
 
 	waiting := f2kSubmitAmendment(t, handler, opened.Reference, f2kFieldsV3,
-		f2kReason, "f2k-v3")
+		"f2k-v3")
 	f2kAssertWaitingVersion(t, waiting, opened.Reference)
 	f2kAssertNoHandoffFor(t, filingStore, opened.Reference, 3)
 	f2kAssertThirdSubmissionRefused(t, handler, filingStore, opened.Reference)
@@ -223,7 +224,7 @@ func TestF2kWithdrawWaitingVersionLeavesStandingUnchanged(t *testing.T) {
 	f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(), opened.Reference,
 		`{}`, "f2k-withdraw-v1"), http.StatusCreated)
 	f2kSubmitAmendment(t, handler, opened.Reference, f2jFields38000,
-		f2kReason, "f2k-withdraw-v2")
+		"f2k-withdraw-v2")
 	versionOne := f2iVersionRow(t, st, opened.Reference, 1)
 	obligation := f2iObligationRow(t, st)
 
@@ -310,6 +311,8 @@ func f2kAssertWithdrawalRefusals(t *testing.T, handler http.Handler,
 			http.StatusConflict, "/version", "version_not_withdrawable"},
 		{"unknown version", f1eOwner1(), f2kWithdrawalPath(ref, 9), http.MethodPost,
 			http.StatusNotFound, "", ""},
+		{"malformed version", f1eOwner1(), f1lVersionsPath(ref) + "/abc" + f2kWithdrawalSuffix,
+			http.MethodPost, http.StatusNotFound, "", ""},
 		{"other applicant", f1eOwner2(), f2kWithdrawalPath(ref, 2), http.MethodPost,
 			http.StatusNotFound, "", ""},
 		{"wrong method", f1eOwner1(), f2kWithdrawalPath(ref, 2), http.MethodGet,
@@ -398,7 +401,7 @@ func TestF2kWithdrawingInFlightVersionReleasesWaitingVersion(t *testing.T) {
 	f1sRemoveHandoffFailure(t, base)
 
 	waiting := f2kSubmitAmendment(t, handler, opened.Reference, f2kFieldsV3,
-		f2kReason, "f2k-release-v3")
+		"f2k-release-v3")
 	if waiting.Version != 3 || waiting.State != filing.ReturnStateAwaitingPrior {
 		t.Fatalf("waiting version 3 = %+v", waiting)
 	}
@@ -427,6 +430,72 @@ const f2kDirectVersionSQL = `INSERT INTO return_version
  VALUES ($1, $2, $3, $4, $5, 'api', 'vat_monthly', 1,
          '{"fields":{}}'::jsonb, repeat('b', 64), 'principal-owner',
          '2027-01-05T09:00:00Z', '2027-01-05')`
+
+func TestF2kWithdrawalRollsBackWhenEventCannotBePublished(t *testing.T) {
+	t.Parallel()
+	base, _, filingStore, handler := f2jStores(t)
+	opened := f1sSeedAndOpen(t, handler, filingStore, f2jFields42500)
+	f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(), opened.Reference,
+		`{}`, "f2k-rollback-v1"), http.StatusCreated)
+	f2kSubmitAmendment(t, handler, opened.Reference, f2jFields38000,
+		"f2k-rollback-v2")
+	execAdmin(t, base, `CREATE FUNCTION filing.filing_test_fail_withdrawn_event() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF NEW.event_type = 'io.civiclevy.filing.return_version_withdrawn' THEN
+        RAISE EXCEPTION 'simulated withdrawn event failure';
+    END IF;
+    RETURN NEW;
+END;
+$$`)
+	execAdmin(t, base, `CREATE TRIGGER filing_test_fail_withdrawn_event_trigger
+BEFORE INSERT ON filing.outbox FOR EACH ROW
+EXECUTE FUNCTION filing.filing_test_fail_withdrawn_event()`)
+	before := f2iSnapshot(t, filingStore)
+	rec := f1iRequest(t, handler, f1eOwner1(), http.MethodPost,
+		f2kWithdrawalPath(opened.Reference, 2), "")
+	f1iAssertProblem(t, rec, http.StatusInternalServerError, "", "")
+	if got := f2iSnapshot(t, filingStore); got != before {
+		t.Fatalf("failed withdrawal changed state:\nbefore=%s\nafter=%s", before, got)
+	}
+}
+
+func TestF2kAcknowledgementFailsWhenReleasedVersionCannotBeAssessed(t *testing.T) {
+	t.Parallel()
+	handler, st := f1iHandler(t)
+	opened := f1sSeedAndOpen(t, handler, st, f2jFields42500)
+	f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(), opened.Reference,
+		`{}`, "f2k-assess-fail-v1"), http.StatusCreated)
+	if _, err := st.Exec(t.Context(), `INSERT INTO return_version
+		("return", version_no, kind, prior_version, state, channel, definition_code,
+		 definition_version, content, content_digest, submitted_by, filed_at, filed_on)
+		VALUES ($1, 2, 'taxpayer_amendment', 1, 'awaiting_prior', 'api', 'vat_monthly', 99,
+		        '{"fields":{}}'::jsonb, repeat('c', 64), 'principal-owner',
+		        '2027-01-05T09:00:00Z', '2027-01-05')`, opened.Reference); err != nil {
+		t.Fatalf("insert unassessable waiting version: %v", err)
+	}
+	var handoffRef, businessRef string
+	if err := st.QueryRow(t.Context(),
+		`SELECT h.reference, e.business_reference FROM liability_handoff h
+		 JOIN liability_handoff_entry e ON e.handoff = h.reference
+		 WHERE h."return" = $1`, opened.Reference).Scan(&handoffRef, &businessRef); err != nil {
+		t.Fatalf("read first handoff: %v", err)
+	}
+	at := f1iInstant.Add(5 * time.Second)
+	event := f2kAcknowledgementEvent(t, accounting.Reply{
+		HandoffReference: handoffRef, BusinessReferences: []string{businessRef},
+		JournalReference: f1uJournalReference, AcknowledgedAt: &at,
+	})
+	before := f2iSnapshot(t, st)
+	inbox := filing.NewInbox(st, f1iClock(),
+		filing.WithInboxApply(filing.NewHandoffAcknowledgements(f1iPack(t)).Apply))
+	if err := inbox.Receive(t.Context(), filing.Destination, event); err == nil {
+		t.Fatal("acknowledgement with unassessable released version succeeded")
+	}
+	if got := f2iSnapshot(t, st); got != before {
+		t.Fatalf("failed acknowledgement changed state:\nbefore=%s\nafter=%s", before, got)
+	}
+}
 
 // TestF2kConcurrentVersionRowsLeaveOneInFlightAndOneWaiting proves the partial
 // unique index lets one in-flight version and one waiting version commit

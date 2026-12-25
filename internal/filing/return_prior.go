@@ -80,8 +80,7 @@ func releaseWaitingVersion(ctx context.Context, tx pgx.Tx, returnRef, actor stri
 		return 0, fmt.Errorf("release waiting version %s/v%d: %w", returnRef, versionNo, err)
 	}
 	if tag.RowsAffected() != 1 {
-		return 0, fmt.Errorf("release waiting version %s/v%d: state changed concurrently",
-			returnRef, versionNo)
+		return 0, fmt.Errorf("release waiting version %s/v%d: state changed concurrently", returnRef, versionNo)
 	}
 	if err := appendReturnVersionHistoryRow(ctx, tx, returnRef, versionNo,
 		ReturnStateAwaitingPrior, ReturnStateSubmitted, returnVersionCauseReleased,
@@ -99,8 +98,7 @@ func appendReturnVersionHistoryRow(ctx context.Context, tx pgx.Tx, returnRef str
 		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM return_version_history
 		 WHERE "return" = $1 AND version_no = $2`,
 		returnRef, versionNo).Scan(&sequence); err != nil {
-		return fmt.Errorf("next version history sequence for %s/v%d: %w",
-			returnRef, versionNo, err)
+		return fmt.Errorf("next version history sequence for %s/v%d: %w", returnRef, versionNo, err)
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO return_version_history
@@ -122,13 +120,8 @@ func assessReleasedVersion(ctx context.Context, tx pgx.Tx, pack *countrypack.Pac
 		return nil
 	}
 	assessment := &AssessmentService{pack: pack, clock: clock.NewFixedClock(at)}
-	assessed, err := assessment.assessVersionTx(ctx, tx, returnRef, versionNo)
-	if err != nil {
+	if _, err := assessment.assessVersionTx(ctx, tx, returnRef, versionNo); err != nil {
 		return fmt.Errorf("assess released version %s/v%d: %w", returnRef, versionNo, err)
-	}
-	if !assessed {
-		return fmt.Errorf("released version %s/v%d was not submitted for assessment",
-			returnRef, versionNo)
 	}
 	return nil
 }
