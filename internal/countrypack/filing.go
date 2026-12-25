@@ -387,7 +387,7 @@ func (p *Pack) checkReturnType(rt ReturnType) error {
 	if !tax.Scheduled {
 		return invalid(setting, "tax type is not scheduled")
 	}
-	if err := p.checkReturnTypeCadences(setting, tax, rt.Cadences); err != nil {
+	if err := p.checkReturnTypeCadences(setting, tax, rt.Code, rt.Cadences); err != nil {
 		return err
 	}
 	if rt.Opens != ReturnOpenPeriodEnd && rt.Opens != ReturnOpenPeriodStart {
@@ -433,7 +433,9 @@ func (p *Pack) returnTypeAllowsCounter(code string) bool {
 	return false
 }
 
-func (p *Pack) checkReturnTypeCadences(setting string, tax TaxType, cadences []string) error {
+func (p *Pack) checkReturnTypeCadences(setting string, tax TaxType, returnType string,
+	cadences []string,
+) error {
 	if len(cadences) == 0 {
 		return invalid(setting+suffixCadences, "missing cadences")
 	}
@@ -445,14 +447,14 @@ func (p *Pack) checkReturnTypeCadences(setting string, tax TaxType, cadences []s
 		if slices.Contains(cadences[:i], cadence) {
 			return invalid(setting+suffixCadences, reasonDuplicateCode)
 		}
-		if !p.supportsCadence(tax, cadence) {
+		if !p.supportsCadence(tax, cadence, returnType) {
 			return invalid(setting+suffixCadences, "cadence not served by tax type")
 		}
 	}
 	return nil
 }
 
-func (p *Pack) supportsCadence(tax TaxType, cadence string) bool {
+func (p *Pack) supportsCadence(tax TaxType, cadence, returnType string) bool {
 	if p.cadence(tax) == cadence {
 		return true
 	}
@@ -460,11 +462,23 @@ func (p *Pack) supportsCadence(tax TaxType, cadence string) bool {
 	if tax.Code == TaxTypeVAT {
 		guard = p.Taxes.VAT.FrequencyGuard
 	}
-	if guard == nil {
+	if guard != nil {
+		if _, ok := guard.TurnoverBands[cadence]; ok {
+			return true
+		}
+	}
+	if cadence != "annual" {
 		return false
 	}
-	_, ok := guard.TurnoverBands[cadence]
-	return ok
+	// An annual reconciliation return may run alongside a tax type whose
+	// recurring return type already serves the registration cadence.
+	for _, rt := range p.Filing.ReturnTypes {
+		if rt.Code != returnType && rt.TaxType == tax.Code &&
+			slices.Contains(rt.Cadences, p.cadence(tax)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (d DueRule) validate(setting string) error {
