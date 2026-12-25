@@ -139,10 +139,11 @@ func (f *f6fFixture) submitDeemed(ref string) filing.DeemedAssessmentView {
 	return decodeF6eView(f.t, rec, http.StatusOK)
 }
 
-func (f *f6fFixture) proposeDeemed(obligation, amount, basis string) filing.DeemedAssessmentView {
+func (f *f6fFixture) proposeDeemed() filing.DeemedAssessmentView {
 	f.t.Helper()
 	draft := f.createDeemed(map[string]any{
-		"obligation": obligation, "amount": amount, "basis": basis,
+		"obligation": "ob-jan", "amount": f6fAmount50000,
+		"basis": filing.DeemedBasisPriorPeriod,
 	})
 	return f.submitDeemed(draft.Reference)
 }
@@ -562,7 +563,7 @@ func TestF6fSendBackAndResendClearsEarlierVotes(t *testing.T) {
 	t.Parallel()
 	f := newF6fFixture(t)
 	f.seedEscalatedWithPostedPrior()
-	proposed := f.proposeDeemed("ob-jan", f6fAmount50000, filing.DeemedBasisPriorPeriod)
+	proposed := f.proposeDeemed()
 	sentBack := decodeF2fView(t, f.decide(f6eManagerA(), proposed.Reference,
 		`{"decision":"send_back","reason":"Raise the estimate","revision":2}`),
 		http.StatusOK)
@@ -654,8 +655,7 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 		t.Parallel()
 		f := newF6fFixture(t)
 		f.seedEscalatedWithPostedPrior()
-		proposed := f.proposeDeemed("ob-jan", f6fAmount50000,
-			filing.DeemedBasisPriorPeriod)
+		proposed := f.proposeDeemed()
 		rejected := decodeF2fView(t, f.decide(f6eManagerA(), proposed.Reference,
 			`{"decision":"reject","reason":"Insufficient evidence"}`), http.StatusOK)
 		if rejected.State != filing.RequestStateRejected || rejected.Revision != 3 ||
@@ -686,8 +686,7 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 		t.Parallel()
 		f := newF6fFixture(t)
 		f.seedEscalatedWithPostedPrior()
-		proposed := f.proposeDeemed("ob-jan", f6fAmount50000,
-			filing.DeemedBasisPriorPeriod)
+		proposed := f.proposeDeemed()
 		if _, err := f.st.Exec(t.Context(),
 			`UPDATE obligation SET state = 'filed', filed_return = 'return-actual',
 			 revision = revision + 1 WHERE reference = 'ob-jan'`); err != nil {
@@ -703,8 +702,7 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 		t.Parallel()
 		f := newF6fFixture(t)
 		f.seedEscalatedWithPostedPrior()
-		proposed := f.proposeDeemed("ob-jan", f6fAmount50000,
-			filing.DeemedBasisPriorPeriod)
+		proposed := f.proposeDeemed()
 		for i := range f.pack.Filing.ReturnTypes {
 			if f.pack.Filing.ReturnTypes[i].Code == "vat_monthly" {
 				f.pack.Filing.ReturnTypes[i].DeemedEligible = false
@@ -714,6 +712,72 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 		decodeF2fProblem(t, f.decide(f6eManagerA(), proposed.Reference,
 			`{"decision":"approve"}`), http.StatusConflict, "/obligation",
 			string(domain.ReasonDeemedNotEligible))
+		assertF6fUnchanged(t, f.st, before)
+	})
+	t.Run("approval refuses an estimate already turned into a version", func(t *testing.T) {
+		t.Parallel()
+		f := newF6fFixture(t)
+		f.seedEscalatedWithPostedPrior()
+		proposed := f.proposeDeemed()
+		if _, err := f.st.Exec(t.Context(),
+			`UPDATE deemed_assessment SET resulting_version = 1 WHERE request = $1`,
+			proposed.Reference); err != nil {
+			t.Fatalf("mark deemed result: %v", err)
+		}
+		before := f6fSnapshot(t, f.st)
+		decodeF2fProblem(t, f.decide(f6eManagerA(), proposed.Reference,
+			`{"decision":"approve"}`), http.StatusConflict, "/request",
+			string(domain.ReasonInvalidState))
+		assertF6fUnchanged(t, f.st, before)
+	})
+	t.Run("approval refuses a stale registration view", func(t *testing.T) {
+		t.Parallel()
+		f := newF6fFixture(t)
+		f.seedEscalatedWithPostedPrior()
+		proposed := f.proposeDeemed()
+		if _, err := f.st.Exec(t.Context(),
+			`UPDATE registration_view SET view_state = 'stale' WHERE registration_reference = 'typereg-a'`); err != nil {
+			t.Fatalf("mark view stale: %v", err)
+		}
+		before := f6fSnapshot(t, f.st)
+		decodeF2fProblem(t, f.decide(f6eManagerA(), proposed.Reference,
+			`{"decision":"approve"}`), http.StatusConflict, "/registration_reference",
+			string(domain.ReasonRegistrationViewNotReady))
+		assertF6fUnchanged(t, f.st, before)
+	})
+	t.Run("approval refuses a non-clock revision change", func(t *testing.T) {
+		t.Parallel()
+		f := newF6fFixture(t)
+		f.seedEscalatedWithPostedPrior()
+		proposed := f.proposeDeemed()
+		if _, err := f.st.Exec(t.Context(),
+			`UPDATE obligation SET revision = revision + 1 WHERE reference = 'ob-jan'`); err != nil {
+			t.Fatalf("bump obligation revision: %v", err)
+		}
+		before := f6fSnapshot(t, f.st)
+		decodeF2fProblem(t, f.decide(f6eManagerA(), proposed.Reference,
+			`{"decision":"approve"}`), http.StatusConflict, "/obligation",
+			string(domain.ReasonRequestChanged))
+		assertF6fUnchanged(t, f.st, before)
+	})
+	t.Run("approval fails cleanly without a return definition", func(t *testing.T) {
+		t.Parallel()
+		f := newF6fFixture(t)
+		f.seedEscalatedWithPostedPrior()
+		proposed := f.proposeDeemed()
+		filtered := f.pack.Filing.Definitions[:0]
+		for _, definition := range f.pack.Filing.Definitions {
+			if definition.ReturnType != "vat_monthly" {
+				filtered = append(filtered, definition)
+			}
+		}
+		f.pack.Filing.Definitions = filtered
+		before := f6fSnapshot(t, f.st)
+		rec := f.decide(f6eManagerA(), proposed.Reference, `{"decision":"approve"}`)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("approval without definition = %d body=%s, want 500",
+				rec.Code, rec.Body.String())
+		}
 		assertF6fUnchanged(t, f.st, before)
 	})
 }

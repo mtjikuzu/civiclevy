@@ -181,16 +181,22 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		payload.AcknowledgedAt); err != nil {
 		return err
 	}
-	kind, err := returnVersionKind(ctx, tx, handoff.returnRef, posting.versionNo)
+	return publishPostedVersionNotice(ctx, tx, h.pack, handoff,
+		posting.versionNo, payload.AcknowledgedAt)
+}
+
+func publishPostedVersionNotice(ctx context.Context, tx pgx.Tx,
+	pack *countrypack.Pack, handoff handoffAcknowledgementRecord, versionNo int,
+	at time.Time,
+) error {
+	kind, err := returnVersionKind(ctx, tx, handoff.returnRef, versionNo)
 	if err != nil {
 		return err
 	}
 	if kind == ReturnKindDeemed {
-		return publishFilingDeemedAssessmentNotice(ctx, tx, h.pack, handoff,
-			posting.versionNo, payload.AcknowledgedAt)
+		return publishFilingDeemedAssessmentNotice(ctx, tx, pack, handoff, versionNo, at)
 	}
-	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
-		posting.versionNo, payload.AcknowledgedAt)
+	return publishFilingAssessmentNotice(ctx, tx, pack, handoff, versionNo, at)
 }
 
 func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
