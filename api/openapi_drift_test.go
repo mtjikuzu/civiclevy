@@ -303,6 +303,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
+		item.Path == "/api/v1/returns/{return}/amendments" ||
 		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
 		item.Path == "/api/v1/group-extension-requests" ||
@@ -619,6 +620,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
+		"ReturnAmendmentRequest":                {reflect.TypeOf(filing.ReturnAmendmentInput{}), []string{"reason"}},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},
 		"UpdateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentUpdateInput{}), []string{"revision", "amount", "basis"}},

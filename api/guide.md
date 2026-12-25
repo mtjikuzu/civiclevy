@@ -592,6 +592,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
 - `return_already_filed`
+- `nothing_changed`
 - `deemed_not_eligible`
 - `actual_return_exists`
 - `replay_unavailable`
@@ -641,6 +642,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
+| POST | `/api/v1/returns/{return}/amendments` | `post_api_v1_returns_return_amendments` |
 | POST | `/api/v1/returns/{return}/cancellation-requests` | `post_api_v1_returns_return_cancellation_requests` |
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
@@ -1613,6 +1615,20 @@ the row and column. Only JSON and CSV are accepted; another format answers `422`
 `file_format`, and a file above `filing.uploads.maxBytes` answers `422`
 `file_too_large` at `/file`. Every refusal leaves the draft unchanged and a stale
 revision answers `409` `stale_revision`.
+
+`POST /api/v1/returns/{return}/amendments` starts an amendment draft from the
+standing version with a required non-blank `reason`, copying the standing
+content and pinning its version as the base. A missing or blank reason answers
+`422` `reason_required` at `/reason`; a reason above 500 characters answers
+`422` `too_long`; a draft already open on the return answers `409`
+`return_already_exists`. Save the edited boxes with `PUT .../draft`. Submitting
+the amendment draft requires `confirm_supersede: true` in the submission body;
+without it the reply is `422` `confirmation_required` at `/confirm_supersede`.
+Content identical to the standing version answers `409` `nothing_changed` at
+`/fields`. Acceptance creates version N+1 of kind `taxpayer_amendment` linked to
+the standing version, issues its receipt, assesses it and publishes
+`return_submitted` with that kind, without changing the earlier version or the
+obligation's filed state or first filing day.
 
 `POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
 version 1. The `Idempotency-Key` header is required; a missing key answers `400`
