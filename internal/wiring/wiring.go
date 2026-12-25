@@ -315,6 +315,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
 				server.WithRoute(paper.PrepopulatedReturnsForObligationPath, paperReceipts),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
+				server.WithRoute(filing.ReturnAmendmentsPath, returns),
 				server.WithRoute(filing.ReturnAssessmentPath, returns),
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
@@ -323,6 +324,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnValidationPath, returns),
 				server.WithRoute(filing.ReturnVersionPath, returns),
 				server.WithRoute(filing.ReturnVersionsPath, returns),
+				server.WithRoute(filing.ReturnVersionWithdrawalPath, returns),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 				server.WithRoute(filing.WaiverRequestsPath, requests),
 			)

@@ -601,6 +601,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `electronic_filing_required`
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
+- `version_not_withdrawable`
 - `return_already_filed`
 - `nothing_changed`
 - `deemed_not_eligible`
@@ -669,6 +670,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
 | GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
+| POST | `/api/v1/returns/{return}/versions/{n}/withdrawal` | `post_api_v1_returns_return_versions_n_withdrawal` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
@@ -1724,6 +1726,16 @@ returns the same receipt without issuing another. The shared signer seals the
 digest and legal filing time in a compact `credential` with its `serial` and
 `credential_reference`. Another principal or an unknown version receives `404`;
 a bootstrapping registration view answers `409` `registration_view_not_ready`.
+
+`POST /api/v1/returns/{return}/versions/{n}/withdrawal` withdraws a version that
+is not yet assessed, moving it to `withdrawn`, appending its history row and
+publishing `return_version_withdrawn`. The owner, or an agent whose mandate
+covers `file_return` for the registration's tax type today, may withdraw it;
+another applicant or an unknown version receives `404`. A version already
+assessed or ended answers `409` `version_not_withdrawable` at `/version`. A
+version submitted while an earlier one is in flight waits in `awaiting_prior`
+and is released to `submitted` in the transaction that finishes the earlier
+one.
 
 ## Paper counter receipts
 

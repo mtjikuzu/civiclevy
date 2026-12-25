@@ -139,6 +139,9 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return err
 	}
+	if err := lockAcknowledgementReturn(ctx, tx, handoff.returnRef); err != nil {
+		return err
+	}
 	entries, err := loadHandoffAcknowledgementEntries(ctx, tx, payload.HandoffReference)
 	if err != nil {
 		return err
@@ -166,14 +169,23 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		payload.AcknowledgedAt); err != nil {
 		return err
 	}
+	released, err := releaseWaitingVersion(ctx, tx, handoff.returnRef,
+		accountingAcknowledgementActor, payload.AcknowledgedAt)
+	if err != nil {
+		return err
+	}
 	if err := markHandoffAcknowledged(ctx, tx, payload); err != nil {
 		return err
 	}
 	if err := publishLiabilityPosted(ctx, tx, h.pack, handoff, *posting, payload); err != nil {
 		return err
 	}
-	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
-		posting.versionNo, payload.AcknowledgedAt)
+	if err := publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+		posting.versionNo, payload.AcknowledgedAt); err != nil {
+		return err
+	}
+	return assessReleasedVersion(ctx, tx, h.pack, handoff.returnRef, released,
+		payload.AcknowledgedAt)
 }
 
 func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
@@ -194,6 +206,23 @@ func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
 			"lock handoff %s for acknowledgement: %w", reference, err)
 	}
 	return record, nil
+}
+
+// lockAcknowledgementReturn holds the return row so an acknowledgement and a
+// version submission for the same return cannot interleave their in-flight
+// decisions.
+func lockAcknowledgementReturn(ctx context.Context, tx pgx.Tx, returnRef string) error {
+	var ref string
+	err := tx.QueryRow(ctx,
+		`SELECT reference FROM tax_return WHERE reference = $1 FOR UPDATE`,
+		returnRef).Scan(&ref)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("acknowledged return %s disappeared", returnRef)
+	}
+	if err != nil {
+		return fmt.Errorf("lock return %s for acknowledgement: %w", returnRef, err)
+	}
+	return nil
 }
 
 func loadHandoffAcknowledgementEntries(ctx context.Context, tx pgx.Tx,
