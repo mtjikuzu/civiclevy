@@ -542,6 +542,23 @@ func TestFilingReceiptCatalogueMatchesDTOAndFixture(t *testing.T) {
 	}
 }
 
+func TestFilingReminderCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	source, schema := filingMessageSourceAndSchema(t, spec, "filing_reminder")
+	if source != "urn:civiclevy:filing" || schema != "FilingReminder" {
+		t.Fatalf("filing_reminder = %s %s, want urn:civiclevy:filing FilingReminder", source, schema)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["filing_reminder"]; !linked {
+		t.Fatal("x-catalogue does not list filing_reminder")
+	}
+	fixture := readFilingFixture(t, "filing_reminder.json")
+	schemaMap := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["FilingReminder"])
+	for _, failure := range validateValueAgainstSchema(spec, schemaMap, fixture, "$", 0) {
+		t.Errorf("filing_reminder.json does not match FilingReminder: %s", failure)
+	}
+}
+
 type filingChronicNilDetectedDTO struct {
 	SchemaID      string `json:"schema_id"`
 	SchemaVersion int    `json:"schema_version"`

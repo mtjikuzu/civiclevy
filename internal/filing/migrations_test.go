@@ -58,6 +58,7 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 		"00037_submission_batch.sql",
 		"00038_correction_item.sql",
 		"00039_liability_handoff_refund_hold.sql",
+		"00044_filing_reminder.sql",
 		"00045_return_attachment.sql",
 	}
 	if len(entries) != len(want) {
