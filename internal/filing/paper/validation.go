@@ -2,6 +2,8 @@ package paper
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,6 +38,7 @@ func validateReceiptInput(in ReceiptInput, pack *countrypack.Pack,
 	v.checkPeriodStart(in.PeriodStart)
 	v.checkStampDate(in.StampDate)
 	v.checkOffice(in.Office)
+	v.checkAttachments(&in)
 	return in, v.issues
 }
 
@@ -117,6 +120,86 @@ func (v *receiptValidator) checkStampDate(stampDate string) {
 func (v *receiptValidator) checkOffice(office string) {
 	if office == "" {
 		v.add(pointerOffice, reasonRequired, "an office is required")
+	}
+}
+
+var attachmentDigestPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (v *receiptValidator) checkAttachments(in *ReceiptInput) {
+	normalized, seen := v.normalizeAttachments(in.Attachments)
+	in.Attachments = normalized
+	if v.pack == nil {
+		return
+	}
+	definition, ok := v.pack.ReturnDefinition(in.ReturnType, in.PeriodStart)
+	if !ok {
+		return
+	}
+	v.checkAttachmentChecklist(definition, normalized, seen)
+}
+
+func (v *receiptValidator) normalizeAttachments(input AttachmentList,
+) (AttachmentList, map[string]bool) {
+	seen := make(map[string]bool, len(input))
+	normalized := make(AttachmentList, 0, len(input))
+	for _, item := range input {
+		item.Code = strings.TrimSpace(item.Code)
+		item.EvidenceReference = strings.TrimSpace(item.EvidenceReference)
+		item.Digest = strings.TrimSpace(item.Digest)
+		if item.Code == "" {
+			v.add(pointerAttachments, reasonRequired, "an attachment code is required")
+			continue
+		}
+		pointer := pointerAttachments + "/" + item.Code
+		if seen[item.Code] {
+			v.add(pointer, reasonMismatch, "attachment code appears more than once")
+		} else {
+			seen[item.Code] = true
+			normalized = append(normalized, item)
+		}
+		v.checkAttachmentEvidence(pointer, item)
+	}
+	slices.SortFunc(normalized, func(a, b AttachmentInput) int {
+		return strings.Compare(a.Code, b.Code)
+	})
+	return normalized, seen
+}
+
+func (v *receiptValidator) checkAttachmentChecklist(definition countrypack.ReturnDefinition,
+	attachments AttachmentList, seen map[string]bool,
+) {
+	allowed := make(map[string]bool, len(definition.Attachments))
+	for _, code := range definition.Attachments {
+		allowed[code] = true
+	}
+	for _, item := range attachments {
+		if !allowed[item.Code] {
+			v.add(pointerAttachments+"/"+item.Code, reasonNotAllowed,
+				"attachment is not on the return form checklist")
+		}
+	}
+	if v.pack.Filing.Paper.IncompleteAttachments != countrypack.IncompleteAttachmentsRefuse {
+		return
+	}
+	for _, code := range definition.Attachments {
+		if !seen[code] {
+			v.add(pointerAttachments+"/"+code, reasonAttachmentMissing,
+				fmt.Sprintf("required attachment %s is missing from the return", code))
+		}
+	}
+}
+
+func (v *receiptValidator) checkAttachmentEvidence(pointer string, item AttachmentInput) {
+	if item.EvidenceReference == "" {
+		v.add(pointer+"/evidence_reference", reasonRequired,
+			"an attachment evidence reference is required")
+	}
+	switch {
+	case item.Digest == "":
+		v.add(pointer+"/digest", reasonRequired, "an attachment digest is required")
+	case !attachmentDigestPattern.MatchString(item.Digest):
+		v.add(pointer+"/digest", reasonInvalidFormat,
+			"attachment digest must be a lowercase SHA-256 digest")
 	}
 }
 

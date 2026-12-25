@@ -1782,7 +1782,7 @@ paths:
       operationId: post_api_v1_paper_receipts
       tags: [Filing]
       summary: Record a paper return at the counter
-      description: An intake officer records a paper return received at the counter with taxpayer TIN, return type, period, stamp date and office. The stamp date cannot be later than today or older than the pack backdate limit, and becomes the obligation's legal filing day. In one transaction the document is created received, the obligation moves to filed, a fact-of-filing receipt is signed and numbered once, and filing_fact_of_filing_receipt is published. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A second return for a filed period answers 409 return_already_filed; a segment required to file electronically answers 409 electronic_filing_required; a window that has not opened answers 409 obligation_not_open.
+      description: An intake officer records a paper return received at the counter with taxpayer TIN, return type, period, stamp date, office and any checklist attachments with their evidence references and SHA-256 digests. The stamp date cannot be later than today or older than the pack backdate limit, and becomes the obligation's legal filing day. In one transaction the document is created received, the obligation moves to filed, a fact-of-filing receipt is signed and numbered once, and filing_fact_of_filing_receipt is published. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing mandatory attachment answers 422 attachment_missing at /attachments/<code> when the pack refuses incomplete returns, or records the document incomplete with the missing codes on the receipt and document when the pack records them. A second return for a filed period answers 409 return_already_filed; a segment required to file electronically answers 409 electronic_filing_required; a window that has not opened answers 409 obligation_not_open.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -14960,7 +14960,7 @@ components:
         stalled: { type: boolean, description: True when the handoff is requested and its age exceeds the pack threshold. }
     FilingReceiptPrint:
       type: object
-      required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision, print_number, copy, copy_number, printed_by, printed_at]
+      required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision, incomplete, missing_attachments, attachments, print_number, copy, copy_number, printed_by, printed_at]
       properties:
         reference: { type: string }
         receipt: { $ref: '#/components/schemas/PaperReceipt' }
@@ -14977,6 +14977,15 @@ components:
         resulting_return: { type: string }
         resulting_version: { type: integer, minimum: 0 }
         revision: { type: integer, minimum: 1 }
+        incomplete: { type: boolean, description: Whether the document was recorded with missing mandatory attachments. }
+        missing_attachments:
+          type: array
+          description: Mandatory checklist codes still missing from the document.
+          items: { type: string }
+        attachments:
+          type: array
+          description: Attachments recorded at the counter for this document.
+          items: { $ref: '#/components/schemas/PaperAttachment' }
         print_number: { type: integer, minimum: 1 }
         copy: { type: boolean, description: True when this print is a reprint after the original. }
         copy_number: { type: integer, minimum: 0, description: Copy number of this reprint; 0 for the original print. }
@@ -15047,9 +15056,29 @@ components:
         period_start: { type: string, format: date, description: First day of the obligation period. }
         stamp_date: { type: string, format: date, description: Statutory local day stamped at the counter; not later than today and no older than the pack backdate limit. }
         office: { type: string, description: Office recording the counter receipt. }
+        attachments:
+          type: array
+          description: Attachments presented for the return form's mandatory checklist. An object keyed by checklist code is also accepted.
+          items: { $ref: '#/components/schemas/PaperReceiptAttachment' }
+    PaperReceiptAttachment:
+      type: object
+      additionalProperties: false
+      required: [code, evidence_reference, digest]
+      properties:
+        code: { type: string, description: Checklist code declared by the return definition. }
+        evidence_reference: { type: string, description: Reference from the evidence mechanism; files are not stored here. }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$', description: Lowercase SHA-256 digest of the attachment. }
+    PaperAttachment:
+      type: object
+      required: [code, evidence_reference, digest, recorded_by]
+      properties:
+        code: { type: string }
+        evidence_reference: { type: string }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        recorded_by: { type: string }
     PaperReceipt:
       type: object
-      required: [reference, kind, serial, digest, filed_at, filed_on, issued_at, credential_reference, credential, print_count]
+      required: [reference, kind, serial, digest, filed_at, filed_on, issued_at, credential_reference, credential, print_count, incomplete, missing_attachments]
       properties:
         reference: { type: string }
         kind: { type: string, enum: [fact_of_filing] }
@@ -15062,9 +15091,14 @@ components:
         credential: { type: string }
         print_count: { type: integer, minimum: 0 }
         revoked_at: { type: string, format: date-time }
+        incomplete: { type: boolean, description: Whether the document was recorded with missing mandatory attachments. }
+        missing_attachments:
+          type: array
+          description: Mandatory checklist codes still missing from the document.
+          items: { type: string }
     PaperDocument:
       type: object
-      required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision]
+      required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision, incomplete, missing_attachments, attachments]
       properties:
         reference: { type: string }
         receipt: { $ref: '#/components/schemas/PaperReceipt' }
@@ -15081,6 +15115,15 @@ components:
         resulting_return: { type: string }
         resulting_version: { type: integer, minimum: 0 }
         revision: { type: integer, minimum: 1 }
+        incomplete: { type: boolean, description: Whether the document was recorded with missing mandatory attachments. }
+        missing_attachments:
+          type: array
+          description: Mandatory checklist codes still missing from the document.
+          items: { type: string }
+        attachments:
+          type: array
+          description: Attachments recorded at the counter for this document.
+          items: { $ref: '#/components/schemas/PaperAttachment' }
     DeemedAssessment:
       type: object
       required: [reference, obligation, return_type, basis, amount, state, proposed_by, office, reason, revision, content]
@@ -15173,6 +15216,10 @@ components:
           additionalProperties: true
         channels:
           type: array
+          items: { type: string }
+        attachments:
+          type: array
+          description: Mandatory attachment checklist codes of this form version.
           items: { type: string }
         rate_tables:
           type: object
@@ -17382,6 +17429,8 @@ components:
           credential_reference: cred-CLFACTOF-example-serial
           credential: signed-fact-of-filing-example-credential
           print_count: 2
+          incomplete: false
+          missing_attachments: []
         registration_reference: typereg-example
         return_type: vat_monthly
         obligation: obligation-example-1
@@ -17395,6 +17444,9 @@ components:
         resulting_return: ''
         resulting_version: 0
         revision: 1
+        incomplete: false
+        missing_attachments: []
+        attachments: []
         print_number: 2
         copy: true
         copy_number: 2
@@ -17441,6 +17493,8 @@ components:
           credential_reference: cred-CLFACTOF-example-serial
           credential: signed-fact-of-filing-example-credential
           print_count: 0
+          incomplete: false
+          missing_attachments: []
         registration_reference: typereg-example
         return_type: vat_monthly
         obligation: obligation-example-1
@@ -17454,6 +17508,9 @@ components:
         resulting_return: ''
         resulting_version: 0
         revision: 1
+        incomplete: false
+        missing_attachments: []
+        attachments: []
     PrepopulatedReturnExample:
       value:
         reference: prepop-example-1

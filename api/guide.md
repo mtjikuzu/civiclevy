@@ -1431,8 +1431,9 @@ start while any kind remains on `instruction`.
 `GET /api/v1/return-definitions` lists every return form version loaded from
 the active country pack. Each definition carries its version, edition,
 effective dates, typed fields with required flags, any declared schedules, the
-tax due field, the nil template, allowed channels, dated rate tables and dated
-progressive bracket tables. A form version covers an
+tax due field, the nil template, allowed channels, mandatory attachment
+checklist codes, dated rate tables and dated progressive bracket tables. A form
+version covers an
 inclusive `effective_from` and an exclusive `effective_until`; versions of one
 form meet without gaps or overlaps. A schedule declares its code, typed columns,
 the required column that keys its rows, its row limit and whether it is
@@ -1815,20 +1816,30 @@ one.
 
 `POST /api/v1/paper-receipts` lets an intake officer record a paper return
 received at the counter. The body names the taxpayer `tin`, `return_type`,
-`period_start`, `stamp_date` and `office`. The `Idempotency-Key` header is
-required; a missing key answers `400` `idempotency_key_required`, and repeating
-the same key with the same body returns the stored reply. The stamp date may be
-earlier than today by at most the pack's `filing.paper.stampBackdateDays` and
-never later: a later day answers `422` `stamp_date_in_future` at `/stamp_date`
-and an older day answers `422` `stamp_date_too_old` at `/stamp_date`. Malformed
-TINs answer `422` `invalid_tin` at `/tin`.
+`period_start`, `stamp_date` and `office`, and may carry `attachments`: each
+entry names a return-definition checklist `code`, its `evidence_reference` from
+the evidence mechanism and the lowercase SHA-256 `digest` of the document. The
+`Idempotency-Key` header is required; a missing key answers `400`
+`idempotency_key_required`, and repeating the same key with the same body
+returns the stored reply. The stamp date may be earlier than today by at most
+the pack's `filing.paper.stampBackdateDays` and never later: a later day answers
+`422` `stamp_date_in_future` at `/stamp_date` and an older day answers `422`
+`stamp_date_too_old` at `/stamp_date`. Malformed TINs answer `422` `invalid_tin`
+at `/tin`. Each recorded attachment must be on the form's checklist; another
+code answers `422` `not_allowed` at `/attachments/<code>`, and a blank
+reference or malformed digest answers `422` at the attachment's sub-pointer.
+When a mandatory attachment is absent and `filing.paper.incompleteAttachments`
+is `refuse`, the reply is `422` `attachment_missing` at
+`/attachments/<code>` and nothing is stored. When the pack says `record`, the
+document is stored with `incomplete: true` and the missing codes in
+`missing_attachments`, repeated on the receipt and the event.
 
 In one transaction the route creates the paper document in state `received`,
-moves the obligation to `filed` with the stamp date as `first_filed_on`, issues
-one signed fact-of-filing receipt numbered from the receipt sequence, and
-publishes `filing_fact_of_filing_receipt`. A second receipt for a filed period
-answers `409` `return_already_filed`; a segment named in
-`filing.paper.mandatoryElectronicSegments` answers `409`
+stores each recorded attachment, moves the obligation to `filed` with the stamp
+date as `first_filed_on`, issues one signed fact-of-filing receipt numbered
+from the receipt sequence, and publishes `filing_fact_of_filing_receipt`. A
+second receipt for a filed period answers `409` `return_already_filed`; a
+segment named in `filing.paper.mandatoryElectronicSegments` answers `409`
 `electronic_filing_required`; a window that has not opened answers `409`
 `obligation_not_open`. Only an intake officer in the registration's office and
 segment scope may record it.
