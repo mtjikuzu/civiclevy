@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -72,40 +71,6 @@ func (r lookupRow) vatStatus(day string) string {
 	}
 }
 
-type lookupWindow struct {
-	mu       sync.Mutex
-	accepted []lookupHit
-}
-type lookupHit struct {
-	client string
-	at     time.Time
-}
-
-// Store only admitted requests for the rolling minute, bounded by the
-// overall limit even if every request comes from a different address.
-func (w *lookupWindow) admit(client string, now time.Time, limits countrypack.PublicLookup) time.Duration {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	cutoff := now.Add(-time.Minute)
-	for len(w.accepted) > 0 && !w.accepted[0].at.After(cutoff) {
-		w.accepted = w.accepted[1:]
-	}
-	count := 0
-
-	for i := len(w.accepted) - 1; i >= 0; i-- {
-		h := w.accepted[i]
-		if h.client == client {
-			count++
-		}
-		if count >= limits.PerClientPerMinute || len(w.accepted)-i >= limits.OverallPerMinute {
-			return h.at.Add(time.Minute).Sub(now)
-		}
-	}
-
-	w.accepted = append(w.accepted, lookupHit{client, now})
-	return 0
-}
-
 func (s *Service) permitted(day string) bool {
 	g, ok := s.pack.ValidityGrant()
 	return ok && s.pack.PublicLookup.Enabled && g.Enabled && g.ValidFrom <= day && day < g.ValidUntil
@@ -136,7 +101,7 @@ func (s *Service) lookup(ctx context.Context, client, input, id string, signer C
 		Actor: "anonymous", Office: "public", Channel: audit.ChannelNone, Correlation: id,
 		Target: "public_validity", TargetKind: "public_validity", Purpose: "validity",
 	}
-	if retry := s.window.admit(client, now, s.pack.PublicLookup); retry > 0 {
+	if retry := s.window.Admit(client, now, s.pack.PublicLookup); retry > 0 {
 		event.Reason = "limited"
 		return validity{}, retry, s.audit.RecordReadDenied(ctx, s.store, event)
 	}
