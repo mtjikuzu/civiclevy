@@ -83,6 +83,11 @@ type paperObligation struct {
 	viewRevision          int
 }
 
+type paperChannel struct {
+	captureMode string
+	definition  countrypack.ReturnDefinition
+}
+
 // CreateReceipt records a paper return at the counter in one transaction: the
 // document is received, the obligation becomes filed on the stamp date and a
 // fact-of-filing receipt is issued once.
@@ -156,7 +161,7 @@ func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
 	if err := checkPaperObligation(record.obligation); err != nil {
 		return DocumentView{}, err
 	}
-	captureMode, definition, err := s.checkPaperChannel(record.obligation.ReturnType,
+	channel, err := s.checkPaperChannel(record.obligation.ReturnType,
 		record.obligation.PeriodStart)
 	if err != nil {
 		return DocumentView{}, err
@@ -165,7 +170,7 @@ func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
 		return DocumentView{}, domain.NewConflict(domain.ReasonElectronicFilingRequired,
 			pointerChannel, "this taxpayer segment must file electronically")
 	}
-	return s.recordPaperReceipt(ctx, tx, actor, record, in, captureMode, definition, now)
+	return s.recordPaperReceipt(ctx, tx, actor, record, in, channel, now)
 }
 
 func (s *Service) authorizeIntakeScope(ctx context.Context, tx pgx.Tx,
@@ -217,35 +222,35 @@ func obligationNotOpen() error {
 }
 
 func (s *Service) checkPaperChannel(returnType, periodStart string,
-) (string, countrypack.ReturnDefinition, error) {
+) (paperChannel, error) {
 	rt, ok := s.pack.ReturnType(returnType)
 	if !ok || rt.CaptureMode == "" {
-		return "", countrypack.ReturnDefinition{},
+		return paperChannel{},
 			fmt.Errorf("return type %s has no counter capture mode", returnType)
 	}
 	definition, ok := s.pack.ReturnDefinition(returnType, periodStart)
 	if !ok {
-		return "", countrypack.ReturnDefinition{},
+		return paperChannel{},
 			fmt.Errorf("return type %s has no definition for %s", returnType, periodStart)
 	}
 	if !slices.Contains(definition.Channels, countrypack.ReturnChannelCounter) {
-		return "", countrypack.ReturnDefinition{},
+		return paperChannel{},
 			domain.NewConflict(domain.ReasonChannelNotAllowed, pointerChannel,
 				"the return form does not accept the counter channel")
 	}
-	return rt.CaptureMode, definition, nil
+	return paperChannel{captureMode: rt.CaptureMode, definition: definition}, nil
 }
 
 func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, record paperObligation, in ReceiptInput,
-	captureMode string, definition countrypack.ReturnDefinition, now time.Time,
+	channel paperChannel, now time.Time,
 ) (DocumentView, error) {
 	documentRef := documentReferencePrefix + strings.ToLower(rand.Text())
 	digest, err := paperDocumentDigest(documentRef, record, in, actor)
 	if err != nil {
 		return DocumentView{}, err
 	}
-	missing := missingChecklistCodes(definition, in.Attachments)
+	missing := missingChecklistCodes(channel.definition, in.Attachments)
 	incomplete := len(missing) > 0
 	receipt, err := s.issueFactReceipt(ctx, tx, documentRef, record, in, digest, now)
 	if err != nil {
@@ -255,7 +260,7 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	receipt.MissingAttachments = append([]string{}, missing...)
 	if err := insertPaperDocument(ctx, tx, paperDocumentInsert{
 		reference: documentRef, receipt: receipt.Reference, record: record,
-		input: in, captureMode: captureMode, actor: actor,
+		input: in, captureMode: channel.captureMode, actor: actor,
 		incomplete: incomplete, missingAttachments: missing,
 	}); err != nil {
 		return DocumentView{}, err
@@ -269,7 +274,7 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	if err := publishFactReceipt(ctx, tx, record, documentRef, receipt, in, now); err != nil {
 		return DocumentView{}, err
 	}
-	return buildDocumentView(documentRef, receipt, record, in, captureMode, actor), nil
+	return buildDocumentView(documentRef, receipt, record, in, channel.captureMode, actor), nil
 }
 
 func missingChecklistCodes(definition countrypack.ReturnDefinition,

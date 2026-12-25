@@ -3,6 +3,7 @@ package paper
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -111,35 +112,53 @@ func TestF7cRefusePackRejectsMissingAttachmentAndStoresNothing(t *testing.T) {
 	before := f7cSnapshot(t, env.st)
 
 	for index, attachments := range []any{nil, []any{}} {
-		rec := f7bPost(t, env.handler, f7bIntake(), f7cBody(t, tin, attachments),
-			"f7c-refuse-"+string(rune('a'+index)))
-		if rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("missing attachments status = %d; body=%s", rec.Code, rec.Body.String())
-		}
-		var problem struct {
-			Errors []struct {
-				Pointer string `json:"pointer"`
-				Reason  string `json:"reason"`
-			} `json:"errors"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil {
-			t.Fatalf("decode problem: %v; body=%s", err, rec.Body.String())
-		}
-		wantCodes := []string{f7cAuditedStatements, f7cTaxCalculation}
-		if len(problem.Errors) != len(wantCodes) {
-			t.Fatalf("errors = %+v, want %d", problem.Errors, len(wantCodes))
-		}
-		for index, code := range wantCodes {
-			issue := problem.Errors[index]
-			if issue.Pointer != "/attachments/"+code || issue.Reason != "attachment_missing" {
-				t.Fatalf("issue %d = %+v, want /attachments/%s attachment_missing",
-					index, issue, code)
-			}
-		}
-		if got := f7cSnapshot(t, env.st); got != before {
-			t.Fatalf("refused receipt %d changed state: before=%s after=%s", index, before, got)
+		f7cAssertMissingAttachmentRefusal(t, env, tin, before, index, attachments)
+	}
+	f7cAssertNoStoredReceiptRows(t, env)
+	f7cAssertObligationState(t, env, filing.ObligationOpen)
+}
+
+func f7cAssertMissingAttachmentRefusal(t *testing.T, env *f7bEnv, tin, before string,
+	index int, attachments any,
+) {
+	t.Helper()
+	rec := f7bPost(t, env.handler, f7bIntake(), f7cBody(t, tin, attachments),
+		"f7c-refuse-"+string(rune('a'+index)))
+	f7cAssertMissingAttachmentProblem(t, rec)
+	if got := f7cSnapshot(t, env.st); got != before {
+		t.Fatalf("refused receipt %d changed state: before=%s after=%s", index, before, got)
+	}
+}
+
+func f7cAssertMissingAttachmentProblem(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("missing attachments status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	var problem struct {
+		Errors []struct {
+			Pointer string `json:"pointer"`
+			Reason  string `json:"reason"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &problem); err != nil {
+		t.Fatalf("decode problem: %v; body=%s", err, rec.Body.String())
+	}
+	wantCodes := []string{f7cAuditedStatements, f7cTaxCalculation}
+	if len(problem.Errors) != len(wantCodes) {
+		t.Fatalf("errors = %+v, want %d", problem.Errors, len(wantCodes))
+	}
+	for index, code := range wantCodes {
+		issue := problem.Errors[index]
+		if issue.Pointer != "/attachments/"+code || issue.Reason != "attachment_missing" {
+			t.Fatalf("issue %d = %+v, want /attachments/%s attachment_missing",
+				index, issue, code)
 		}
 	}
+}
+
+func f7cAssertNoStoredReceiptRows(t *testing.T, env *f7bEnv) {
+	t.Helper()
 	var docs, attachments, receipts, events int
 	if err := env.st.QueryRow(t.Context(), `SELECT
 		(SELECT count(*) FROM paper_document),
@@ -152,13 +171,17 @@ func TestF7cRefusePackRejectsMissingAttachmentAndStoresNothing(t *testing.T) {
 		t.Fatalf("refused receipt stored docs=%d attachments=%d receipts=%d events=%d",
 			docs, attachments, receipts, events)
 	}
+}
+
+func f7cAssertObligationState(t *testing.T, env *f7bEnv, want string) {
+	t.Helper()
 	var state string
 	if err := env.st.QueryRow(t.Context(),
 		`SELECT state FROM obligation WHERE reference = 'ob-income'`).Scan(&state); err != nil {
 		t.Fatalf("read obligation state: %v", err)
 	}
-	if state != filing.ObligationOpen {
-		t.Fatalf("obligation state after refusal = %q, want open", state)
+	if state != want {
+		t.Fatalf("obligation state = %q, want %q", state, want)
 	}
 }
 
@@ -188,14 +211,7 @@ func TestF7cRecordPackMarksDocumentIncompleteAndReceiptNamesMissing(t *testing.T
 		t.Fatalf("read incomplete document = %+v", read)
 	}
 	f7cAssertReceiptEvent(t, env, view.Reference, true, []string{f7cAuditedStatements})
-	var state string
-	if err := env.st.QueryRow(t.Context(),
-		`SELECT state FROM obligation WHERE reference = 'ob-income'`).Scan(&state); err != nil {
-		t.Fatalf("read filed obligation: %v", err)
-	}
-	if state != "filed" {
-		t.Fatalf("obligation state = %q, want filed", state)
-	}
+	f7cAssertObligationState(t, env, "filed")
 }
 
 func TestF7cRecordPackStoresProvidedAttachmentsAndListsMissing(t *testing.T) {
