@@ -173,8 +173,9 @@ func f4jInternalRowCount(t *testing.T, svc *ReturnService, uploadRef string) int
 	return count
 }
 
-func TestF4jInternalParsersAndHelpers(t *testing.T) {
-	t.Parallel()
+func f4jInternalSchedule(t *testing.T) (*countrypack.Pack, countrypack.ReturnDefinition,
+	countrypack.ReturnSchedule) {
+	t.Helper()
 	pack := f4gInternalPack(t)
 	definition, found := pack.ReturnDefinition("paye_monthly", "2026-12-01")
 	if !found {
@@ -184,12 +185,26 @@ func TestF4jInternalParsersAndHelpers(t *testing.T) {
 	if !found {
 		t.Fatal("reference pack has no paye_emp_list schedule")
 	}
+	return pack, definition, schedule
+}
+
+func TestF4jInternalParsersAndHelpers(t *testing.T) {
+	t.Parallel()
+	pack, _, schedule := f4jInternalSchedule(t)
 	tin := f4jInternalTINs(t, pack, 1)[0]
 	if rows, err := parseScheduleUploadRows(schedule, draftImportFormatJSON,
 		[]byte("\xef\xbb\xbf"+`[{"employee_tin":"`+tin+`","gross_remuneration":"100.00",`+
 			`"paye_withheld":"10.00"}]`)); err != nil || len(rows) != 1 {
 		t.Fatalf("JSON parser = %d rows, %v", len(rows), err)
 	}
+	if !strings.HasPrefix(scheduleUploadReference(), "upload-") || len(uploadDigest([]byte("x"))) != 64 {
+		t.Fatal("upload reference or digest shape is wrong")
+	}
+}
+
+func TestF4jInternalParseRefusesBadFiles(t *testing.T) {
+	t.Parallel()
+	_, _, schedule := f4jInternalSchedule(t)
 	for _, tc := range []struct {
 		name   string
 		format string
@@ -209,7 +224,10 @@ func TestF4jInternalParsersAndHelpers(t *testing.T) {
 			t.Fatalf("%s parsing returned nil error", tc.name)
 		}
 	}
+}
 
+func TestF4jInternalRemapPointer(t *testing.T) {
+	t.Parallel()
 	if pointer, rowNo, ok := remapUploadRowPointer("/schedules/s/rows/", "/schedules/s/rows/2/x",
 		[]int{4, 9}); !ok || rowNo != 9 || pointer != "/schedules/s/rows/9/x" {
 		t.Fatalf("remapUploadRowPointer = %q %d %v", pointer, rowNo, ok)
@@ -219,9 +237,12 @@ func TestF4jInternalParsersAndHelpers(t *testing.T) {
 			t.Fatalf("remapUploadRowPointer accepted %q", pointer)
 		}
 	}
-	if !strings.HasPrefix(scheduleUploadReference(), "upload-") || len(uploadDigest([]byte("x"))) != 64 {
-		t.Fatal("upload reference or digest shape is wrong")
-	}
+}
+
+func TestF4jInternalStagesRowsAcrossPages(t *testing.T) {
+	t.Parallel()
+	pack, definition, schedule := f4jInternalSchedule(t)
+	tin := f4jInternalTINs(t, pack, 1)[0]
 	seen := make(map[string]int)
 	first := json.RawMessage(`{"employee_tin":"` + tin + `","gross_remuneration":"100.00","paye_withheld":"10.00"}`)
 	staged, issueCount, err := stageUploadRows(definition, schedule, pack,

@@ -219,6 +219,25 @@ func TestF4jUploadsFiveThousandRowsAndDraftHoldsThem(t *testing.T) {
 		scheduleCode: f4jCode("paye_emp_list"), fileName: "employees.csv", content: []byte(content),
 	})
 	accepted := f4jDecodeUpload(t, rec, http.StatusAccepted)
+	f4jAssertAcceptedUpload(t, rec, accepted, ref)
+	if got := f1iSnapshot(t, st); got != before {
+		t.Fatalf("accepting an upload changed the draft: before=%s after=%s", before, got)
+	}
+	done := f4jWaitUpload(t, handler, f1eOwner1(), accepted.Reference)
+	if done.State != filing.ScheduleUploadStateComplete ||
+		done.TotalRows != 5000 || done.ProcessedRows != 5000 ||
+		done.IssueCount != 0 || len(done.Issues) != 0 {
+		t.Fatalf("completed upload = %+v", done)
+	}
+	f4jAssertDraftHoldsRows(t, handler, ref, tins)
+	f4jAssertStoredUploadRows(t, st, accepted.Reference, 5000)
+	f4jAssertDuplicateUploadStoredOnce(t, handler, st, ref, accepted.Reference, content)
+}
+
+func f4jAssertAcceptedUpload(t *testing.T, rec *httptest.ResponseRecorder,
+	accepted filing.ScheduleUploadView, ref string,
+) {
+	t.Helper()
 	if !strings.HasPrefix(accepted.Reference, "upload-") ||
 		accepted.Return != ref || accepted.ScheduleCode != "paye_emp_list" ||
 		accepted.State != filing.ScheduleUploadStateQueued ||
@@ -230,53 +249,59 @@ func TestF4jUploadsFiveThousandRowsAndDraftHoldsThem(t *testing.T) {
 	if rec.Header().Get("Location") != accepted.StatusURL {
 		t.Fatalf("Location = %q, want %q", rec.Header().Get("Location"), accepted.StatusURL)
 	}
-	if got := f1iSnapshot(t, st); got != before {
-		t.Fatalf("accepting an upload changed the draft: before=%s after=%s", before, got)
-	}
+}
 
-	done := f4jWaitUpload(t, handler, f1eOwner1(), accepted.Reference)
-	if done.State != filing.ScheduleUploadStateComplete ||
-		done.TotalRows != 5000 || done.ProcessedRows != 5000 ||
-		done.IssueCount != 0 || len(done.Issues) != 0 {
-		t.Fatalf("completed upload = %+v", done)
-	}
+func f4jAssertDraftHoldsRows(t *testing.T, handler http.Handler,
+	ref string, tins []string,
+) {
+	t.Helper()
 	draft := f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodGet,
 		"/api/v1/returns/"+ref, ""), http.StatusOK)
 	rows := draft.Schedules["paye_emp_list"]
-	if draft.Revision != 2 || len(rows) != 5000 {
-		t.Fatalf("draft revision=%d rows=%d, want revision 2 with 5000 rows",
-			draft.Revision, len(rows))
+	if draft.Revision != 2 || len(rows) != len(tins) {
+		t.Fatalf("draft revision=%d rows=%d, want revision 2 with %d rows",
+			draft.Revision, len(rows), len(tins))
 	}
 	if string(rows[0]["employee_tin"]) != `"`+tins[0]+`"` ||
-		string(rows[4999]["employee_tin"]) != `"`+tins[4999]+`"` ||
-		string(rows[4999]["paye_withheld"]) != `"10.00"` {
-		t.Fatalf("draft schedule edges = %+v / %+v", rows[0], rows[4999])
+		string(rows[len(tins)-1]["employee_tin"]) != `"`+tins[len(tins)-1]+`"` ||
+		string(rows[len(tins)-1]["paye_withheld"]) != `"10.00"` {
+		t.Fatalf("draft schedule edges = %+v / %+v", rows[0], rows[len(tins)-1])
 	}
+}
+
+func f4jAssertStoredUploadRows(t *testing.T, st *store.Store, uploadRef string, want int) {
+	t.Helper()
 	uploads, staged := f4jUploadCounts(t, st)
-	if uploads != 1 || staged != 5000 {
-		t.Fatalf("stored uploads=%d rows=%d, want 1/5000", uploads, staged)
+	if uploads != 1 || staged != want {
+		t.Fatalf("stored uploads=%d rows=%d, want 1/%d", uploads, staged, want)
 	}
 	var distinct int
 	if err := st.QueryRow(t.Context(),
 		`SELECT count(DISTINCT row_no) FROM schedule_upload_row WHERE upload = $1`,
-		accepted.Reference).Scan(&distinct); err != nil {
+		uploadRef).Scan(&distinct); err != nil {
 		t.Fatalf("count distinct staged rows: %v", err)
 	}
-	if distinct != 5000 {
-		t.Fatalf("distinct staged row numbers = %d, want 5000", distinct)
+	if distinct != want {
+		t.Fatalf("distinct staged row numbers = %d, want %d", distinct, want)
 	}
+}
 
+func f4jAssertDuplicateUploadStoredOnce(t *testing.T, handler http.Handler, st *store.Store,
+	ref, acceptedRef, content string,
+) {
+	t.Helper()
 	snapshot := f1iSnapshot(t, st)
 	again := f4jDecodeUpload(t, f4jPost(t, handler, f1eOwner1(), ref, f4jUploadSpec{
-		scheduleCode: f4jCode("paye_emp_list"), fileName: "employees.csv", content: []byte(content),
+		scheduleCode: f4jCode("paye_emp_list"), fileName: "employees.csv",
+		content: []byte(content),
 	}), http.StatusAccepted)
-	if again.Reference != accepted.Reference || again.State != filing.ScheduleUploadStateComplete {
+	if again.Reference != acceptedRef || again.State != filing.ScheduleUploadStateComplete {
 		t.Fatalf("second upload of same file = %+v, want same completed reference", again)
 	}
 	if got := f1iSnapshot(t, st); got != snapshot {
 		t.Fatalf("re-upload changed the draft: before=%s after=%s", snapshot, got)
 	}
-	uploads, staged = f4jUploadCounts(t, st)
+	uploads, staged := f4jUploadCounts(t, st)
 	if uploads != 1 || staged != 5000 {
 		t.Fatalf("same file stored twice: uploads=%d rows=%d", uploads, staged)
 	}

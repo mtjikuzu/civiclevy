@@ -559,8 +559,9 @@ func (s *ReturnService) processScheduleUpload(ctx context.Context, lease *jobs.L
 	if err != nil {
 		return err
 	}
-	issueCount, err = s.stageUploadPages(ctx, lease, upload, work,
-		lastRow, issueCount, seenKeys, onPage)
+	issueCount, err = s.stageUploadPages(ctx, lease, upload, work, uploadPageState{
+		start: lastRow, issueCount: issueCount, seenKeys: seenKeys,
+	}, onPage)
 	if err != nil {
 		return err
 	}
@@ -596,33 +597,39 @@ func (s *ReturnService) loadUploadWork(ctx context.Context,
 	return scheduleUploadWork{definition: definition, schedule: schedule, rows: rows}, nil
 }
 
+type uploadPageState struct {
+	start      int
+	issueCount int
+	seenKeys   map[string]int
+}
+
 func (s *ReturnService) stageUploadPages(ctx context.Context, lease *jobs.Lease,
-	upload scheduleUploadRecord, work scheduleUploadWork, start, issueCount int,
-	seenKeys map[string]int, onPage func(int) error,
+	upload scheduleUploadRecord, work scheduleUploadWork, state uploadPageState,
+	onPage func(int) error,
 ) (int, error) {
-	for start < len(work.rows) {
-		end := start + scheduleUploadPageSize
+	for state.start < len(work.rows) {
+		end := state.start + scheduleUploadPageSize
 		if end > len(work.rows) {
 			end = len(work.rows)
 		}
 		staged, pageIssues, err := stageUploadRows(work.definition, work.schedule, s.pack,
-			work.rows[start:end], start+1, seenKeys)
+			work.rows[state.start:end], state.start+1, state.seenKeys)
 		if err != nil {
-			return issueCount, err
+			return state.issueCount, err
 		}
 		if err := s.commitUploadPage(ctx, lease, upload.reference, staged,
-			end, issueCount+pageIssues); err != nil {
-			return issueCount, err
+			end, state.issueCount+pageIssues); err != nil {
+			return state.issueCount, err
 		}
-		issueCount += pageIssues
+		state.issueCount += pageIssues
 		if onPage != nil {
 			if err := onPage(end); err != nil {
-				return issueCount, err
+				return state.issueCount, err
 			}
 		}
-		start = end
+		state.start = end
 	}
-	return issueCount, nil
+	return state.issueCount, nil
 }
 
 func loadUploadProgress(ctx context.Context, q scheduleUploadQueryer,
