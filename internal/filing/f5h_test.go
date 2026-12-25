@@ -141,6 +141,7 @@ func TestF5hGetCorrectionsServesItemsAndEmptyListUnderReturnReadAccess(t *testin
 			f5hCorrectionsPath(ref, 2), http.StatusMethodNotAllowed, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rec := f1lRequest(t, handler, tc.actor, tc.method, tc.target, "", "")
 			f1iAssertProblem(t, rec, tc.status, tc.pointer, tc.reason)
 			if f5gSnapshot(t, st) != before {
@@ -167,6 +168,14 @@ func TestF5hGetCorrectionsServesItemsAndEmptyListUnderReturnReadAccess(t *testin
 		"registration_view_not_ready")
 	if f5gSnapshot(t, st) != staleSnapshot {
 		t.Fatal("bootstrapping refusal changed stored state")
+	}
+	if _, err := st.Exec(t.Context(),
+		`UPDATE registration_view SET view_state = $2 WHERE registration_reference = $1`,
+		f1sRegistration, filing.ViewReady); err != nil {
+		t.Fatalf("restore view ready: %v", err)
+	}
+	if f5gSnapshot(t, st) != before {
+		t.Fatal("restoring view ready changed snapshot")
 	}
 }
 

@@ -39,7 +39,7 @@ func filingJ30Fields(net string) map[string]any {
 	}
 }
 
-func filingJ30SaveDraft(t *testing.T, a *app, ref, net string) filing.ReturnView {
+func filingJ30SaveDraft(t *testing.T, a *app, ref, net string) {
 	t.Helper()
 	saved := journeyDecodeResponse[filing.ReturnView](t, "owner saves F6 return draft",
 		a.filingSubmitCall(t, "owner saves F6 return draft", http.MethodPut,
@@ -50,7 +50,6 @@ func filingJ30SaveDraft(t *testing.T, a *app, ref, net string) filing.ReturnView
 	if saved.Revision != 2 {
 		t.Fatalf("saved F6 draft revision = %d, want 2", saved.Revision)
 	}
-	return saved
 }
 
 func filingJ30VersionState(t *testing.T, a *app, ref string, version int) string {
