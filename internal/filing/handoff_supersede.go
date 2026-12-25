@@ -31,6 +31,7 @@ func (ReturnVersionSupersededPayload) Schema() domain.PayloadSchema {
 
 type standingHandoffPosting struct {
 	businessReference string
+	sequence          int
 	amount            int64
 	currency          string
 }
@@ -96,23 +97,12 @@ func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 func (a *AssessmentService) planHandoffSupersede(ctx context.Context, tx pgx.Tx,
 	record assessmentVersionRecord, input assessmentInput,
 ) (supersedePlan, error) {
-	prior, err := loadStandingPosting(ctx, tx, record)
+	prior, err := loadOpenPosting(ctx, tx, record.returnRef, record.standingVersion)
 	if err != nil {
 		return supersedePlan{}, err
 	}
-	priorParts, err := ParseBusinessReference(prior.businessReference)
-	if err != nil {
-		return supersedePlan{}, fmt.Errorf("parse standing posting %q for %s: %w",
-			prior.businessReference, record.returnRef, err)
-	}
-	if priorParts.ReturnReference != record.returnRef ||
-		priorParts.VersionNo != record.standingVersion ||
-		priorParts.Kind != HandoffEntryPost {
-		return supersedePlan{}, fmt.Errorf("standing posting %q for %s does not match version %d",
-			prior.businessReference, record.returnRef, record.standingVersion)
-	}
 	reverseRef, err := BusinessReference(record.returnRef, record.standingVersion,
-		HandoffEntryReverse, priorParts.Sequence)
+		HandoffEntryReverse, prior.sequence)
 	if err != nil {
 		return supersedePlan{}, fmt.Errorf("build reverse business reference for %s/v%d: %w",
 			record.returnRef, record.standingVersion, err)
@@ -139,7 +129,7 @@ func (a *AssessmentService) planHandoffSupersede(ctx context.Context, tx pgx.Tx,
 			{
 				Kind:      HandoffEntryReverse,
 				VersionNo: record.standingVersion,
-				Sequence:  priorParts.Sequence,
+				Sequence:  prior.sequence,
 				Amount:    priorMoney.String(),
 				Currency:  prior.currency,
 				Reverses:  prior.businessReference,
@@ -155,8 +145,8 @@ func (a *AssessmentService) planHandoffSupersede(ctx context.Context, tx pgx.Tx,
 	}, nil
 }
 
-func loadStandingPosting(ctx context.Context, tx pgx.Tx,
-	record assessmentVersionRecord,
+func loadOpenPosting(ctx context.Context, tx pgx.Tx,
+	returnRef string, versionNo int,
 ) (standingHandoffPosting, error) {
 	var posting standingHandoffPosting
 	err := tx.QueryRow(ctx,
@@ -167,21 +157,31 @@ func loadStandingPosting(ctx context.Context, tx pgx.Tx,
 		   AND NOT EXISTS (
 		       SELECT 1 FROM liability_handoff_entry r
 		       WHERE r.kind = $4 AND r.reverses = e.business_reference)
-		 ORDER BY e.business_reference DESC
+		 ORDER BY split_part(e.business_reference, '/', 4)::bigint DESC
 		 LIMIT 1`,
-		record.returnRef, HandoffEntryPost, record.standingVersion,
-		HandoffEntryReverse).
+		returnRef, HandoffEntryPost, versionNo, HandoffEntryReverse).
 		Scan(&posting.businessReference, &posting.amount, &posting.currency)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return standingHandoffPosting{}, fmt.Errorf(
-			"standing version %s/v%d has no posting entry",
-			record.returnRef, record.standingVersion)
+			"standing version %s/v%d has no posting entry", returnRef, versionNo)
 	}
 	if err != nil {
 		return standingHandoffPosting{}, fmt.Errorf(
-			"load standing posting for %s/v%d: %w",
-			record.returnRef, record.standingVersion, err)
+			"load standing posting for %s/v%d: %w", returnRef, versionNo, err)
 	}
+	parts, err := ParseBusinessReference(posting.businessReference)
+	if err != nil {
+		return standingHandoffPosting{}, fmt.Errorf(
+			"parse standing posting %q for %s: %w",
+			posting.businessReference, returnRef, err)
+	}
+	if parts.ReturnReference != returnRef || parts.VersionNo != versionNo ||
+		parts.Kind != HandoffEntryPost {
+		return standingHandoffPosting{}, fmt.Errorf(
+			"standing posting %q for %s does not match version %d",
+			posting.businessReference, returnRef, versionNo)
+	}
+	posting.sequence = parts.Sequence
 	return posting, nil
 }
 

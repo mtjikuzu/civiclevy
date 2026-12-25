@@ -63,11 +63,12 @@ func (s *RequestService) DecideRequest(ctx context.Context, actor auth.Principal
 }
 
 type decisionContext struct {
-	req    Request
-	record obligationRecord
-	now    time.Time
-	day    string
-	actor  auth.Principal
+	req          Request
+	record       obligationRecord
+	cancellation *cancellationDecisionRecord
+	now          time.Time
+	day          string
+	actor        auth.Principal
 }
 
 type decisionRequest struct {
@@ -95,7 +96,7 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	if err := checkDeciderSeparation(ctx, tx, actor, req); err != nil {
 		return RequestView{}, err
 	}
-	record, err := s.loadDecisionRecord(ctx, tx, actor, req)
+	record, cancellation, err := s.loadDecisionRecord(ctx, tx, actor, req)
 	if err != nil {
 		return RequestView{}, err
 	}
@@ -114,7 +115,8 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, err
 	}
-	d := decisionContext{req: req, record: record, now: now, day: day, actor: actor}
+	d := decisionContext{req: req, record: record, cancellation: cancellation,
+		now: now, day: day, actor: actor}
 	switch decision {
 	case RequestDecisionApprove:
 		return s.approveRequest(ctx, tx, d, review, stored, next, reason)
@@ -127,18 +129,18 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 
 func (s *RequestService) loadDecisionRecord(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, req Request,
-) (obligationRecord, error) {
+) (obligationRecord, *cancellationDecisionRecord, error) {
 	if req.Kind == RequestKindGroupExtension {
-		return obligationRecord{}, checkGroupDecisionScope(actor, req)
+		return obligationRecord{}, nil, checkGroupDecisionScope(actor, req)
 	}
-	record, err := loadDecisionSubject(ctx, tx, req)
+	record, cancellation, err := loadDecisionSubject(ctx, tx, req)
 	if err != nil {
-		return obligationRecord{}, err
+		return obligationRecord{}, nil, err
 	}
 	if err := checkDecisionScope(actor, req, record, s.pack); err != nil {
-		return obligationRecord{}, err
+		return obligationRecord{}, nil, err
 	}
-	return record, nil
+	return record, cancellation, nil
 }
 
 func requireDecisionActor(actor auth.Principal) error {
@@ -175,23 +177,28 @@ func separationForbidden() error {
 
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
-) (obligationRecord, error) {
+) (obligationRecord, *cancellationDecisionRecord, error) {
+	if req.Kind == RequestKindCancellation && req.SubjectKind == RequestSubjectReturn {
+		return loadCancellationDecisionRecord(ctx, tx, req)
+	}
 	if req.Kind == RequestKindIntakeCorrection &&
 		req.SubjectKind == RequestSubjectPaperDocument {
-		return loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
+		record, err := loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
+		return record, nil, err
 	}
 	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
 		req.Kind != RequestKindWaiver) || req.SubjectKind != RequestSubjectObligation {
-		return obligationRecord{}, fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
+		return obligationRecord{}, nil,
+			fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
 	record, found, err := loadObligationForRequest(ctx, tx, req.SubjectReference)
 	if err != nil {
-		return obligationRecord{}, err
+		return obligationRecord{}, nil, err
 	}
 	if !found {
-		return obligationRecord{}, domain.ErrNotFound
+		return obligationRecord{}, nil, domain.ErrNotFound
 	}
-	return record, nil
+	return record, nil, nil
 }
 
 func checkDecisionScope(actor auth.Principal, req Request,
@@ -429,6 +436,11 @@ func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 			return ExtensionPayload{}, GroupExtensionPayload{}, err
 		}
 		return ExtensionPayload{}, GroupExtensionPayload{}, nil
+	case RequestKindCancellation:
+		if err := checkCancellationSubjectChanged(ctx, tx, d.req, d.cancellation); err != nil {
+			return ExtensionPayload{}, GroupExtensionPayload{}, err
+		}
+		return ExtensionPayload{}, GroupExtensionPayload{}, nil
 	default:
 		return ExtensionPayload{}, GroupExtensionPayload{},
 			fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
@@ -475,9 +487,25 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 			return err
 		}
 		return s.applyIntakeCorrectionApproval(ctx, tx, d, payload)
+	case RequestKindCancellation:
+		return s.applyCancellationDecision(ctx, tx, d)
 	default:
 		return fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}
+}
+
+func (s *RequestService) applyCancellationDecision(ctx context.Context, tx pgx.Tx,
+	d *decisionContext,
+) error {
+	cancellation, err := decodeCancellationPayload(d.req)
+	if err != nil {
+		return err
+	}
+	if err := s.applyCancellationApproval(ctx, tx, *d, cancellation); err != nil {
+		return err
+	}
+	return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+		requestCauseApproved, d.actor, d.now)
 }
 
 func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,

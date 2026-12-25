@@ -13,6 +13,7 @@ import (
 const (
 	filingNoticeSource     = "urn:civiclevy:filing"
 	filingNoticeTypePrefix = "io.civiclevy.filing."
+	filingNoticeVersionKey = "version"
 )
 
 // SendEvent applies one Filing outbox event. The event carries the family's
@@ -140,6 +141,7 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 }
 
 var filingNoticeRequiredFields = map[string][]string{
-	"filing_receipt":           {"receipt_reference"},
-	"filing_assessment_notice": {"declared_tax_due", "assessed_tax_due", "due_date", "version"},
+	"filing_receipt":             {"receipt_reference"},
+	"filing_assessment_notice":   {"declared_tax_due", "assessed_tax_due", "due_date", filingNoticeVersionKey},
+	"filing_cancellation_notice": {filingNoticeVersionKey},
 }

@@ -97,6 +97,7 @@ type handoffAcknowledgementRecord struct {
 	reference             string
 	returnRef             string
 	registrationReference string
+	cause                 string
 	state                 string
 	journalReference      string
 }
@@ -158,6 +159,9 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("handoff %s is %s and cannot be acknowledged",
 			handoff.reference, handoff.state)
 	}
+	if handoff.cause == HandoffCauseCancel {
+		return markHandoffAcknowledged(ctx, tx, payload)
+	}
 	posting := firstPostingEntry(entries)
 	if posting == nil {
 		return fmt.Errorf("handoff %s has no posting entry to acknowledge", handoff.reference)
@@ -190,10 +194,10 @@ func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
 ) (handoffAcknowledgementRecord, error) {
 	record := handoffAcknowledgementRecord{reference: reference}
 	err := tx.QueryRow(ctx,
-		`SELECT "return", registration_reference, state, journal_reference
+		`SELECT "return", registration_reference, cause, state, journal_reference
 		 FROM liability_handoff WHERE reference = $1 FOR UPDATE`, reference).
-		Scan(&record.returnRef, &record.registrationReference, &record.state,
-			&record.journalReference)
+		Scan(&record.returnRef, &record.registrationReference, &record.cause,
+			&record.state, &record.journalReference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return handoffAcknowledgementRecord{}, fmt.Errorf(
 			"handoff acknowledgement %q names no handoff", reference)
