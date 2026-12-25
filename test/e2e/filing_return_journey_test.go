@@ -104,8 +104,8 @@ func TestFilingJ07SamePeriodTwiceThroughHTTP(t *testing.T) {
 	}
 	before := filingJ07ReadSnapshot(t, a, opened.Reference, obligation.Reference)
 	if before.Returns != 1 || before.Drafts != 0 || before.Versions != 1 ||
-		before.VersionHistory != 2 || before.SubmittedEvents != 1 {
-		t.Fatalf("filed snapshot = %+v, want one return/version, submitted and assessed history, and one submitted event with no draft", before)
+		before.VersionHistory != 3 || before.SubmittedEvents != 1 {
+		t.Fatalf("filed snapshot = %+v, want one return/version, submitted, assessed and handed over history, and one submitted event with no draft", before)
 	}
 
 	reopen := journeyCall(t, a, "owner opens another return for filed period",
