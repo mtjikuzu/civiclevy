@@ -224,7 +224,7 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	}); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := checkSubmittableDraft(record); err != nil {
+	if err := checkSubmittableDraft(ctx, tx, record); err != nil {
 		return ReturnVersionView{}, err
 	}
 	if err := checkSubmissionConfirmation(record, command.input); err != nil {
@@ -362,7 +362,7 @@ func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.
 	return view, nil
 }
 
-func checkSubmittableDraft(record returnSubmissionRecord) error {
+func checkSubmittableDraft(ctx context.Context, tx pgx.Tx, record returnSubmissionRecord) error {
 	if record.taxReturn.LatestVersionNo > 0 {
 		if isAmendmentDraft(record) {
 			return nil
@@ -373,7 +373,7 @@ func checkSubmittableDraft(record returnSubmissionRecord) error {
 		return domain.NewConflict(domain.ReasonDraftMissing,
 			returnVersionPointerDraft, "the return has no draft to submit")
 	}
-	return nil
+	return rejectActiveUpload(ctx, tx, record.taxReturn.Reference)
 }
 
 func isAmendmentDraft(record returnSubmissionRecord) bool {
