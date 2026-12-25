@@ -24,6 +24,8 @@ x-catalogue:
     - '#/channels/accounting/messages/liability_handoff_refused'
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
+  liability_posted:
+    - '#/channels/handoff/messages/liability_posted'
   non_filer_case_requested:
     - '#/channels/non_filers/messages/non_filer_case_requested'
   obligation_cancelled:
@@ -87,6 +89,9 @@ channels:
       liability_handoff_requested:
         x-actions: [liability_handoff_requested]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
+      liability_posted:
+        x-actions: [liability_posted]
+        payload: {$ref: '#/components/schemas/LiabilityPosted'}
   non_filers:
     address: filing.non_filer_cases
     x-source: urn:civiclevy:filing
@@ -289,6 +294,17 @@ components:
         first_filed_on: {type: string, format: date}
         lateness: {$ref: '#/components/schemas/LiabilityHandoffLateness'}
         refund_verify_hold: {type: boolean, description: 'True when Filing flags the credit for refund verification.'}
+    LiabilityPosted:
+      type: object
+      required: [schema_id, schema_version, return, version, amount, currency, journal_reference]
+      properties:
+        schema_id: {type: string, const: LiabilityPosted}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        amount: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+        currency: {type: string, minLength: 1}
+        journal_reference: {type: string, minLength: 1}
     NonFilerCaseObligation:
       type: object
       required: [reference, period_start, period_end, due_date, days_overdue]
