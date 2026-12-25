@@ -181,7 +181,7 @@ func TestF6jRefusesWithoutCompleteSnapshotAndLeavesStateUnchanged(t *testing.T) 
 			filing.FilingPerformanceReportPath+query, f6jAuditor())
 		f6jAssertProblem(t, rec, http.StatusConflict, "/period",
 			string(domain.ReasonReportNotReady), true)
-		if after := f6jSnapshotState(t, st); after != before {
+		if f6jSnapshotState(t, st) != before {
 			t.Fatalf("refused report %s changed snapshot state", query)
 		}
 	}
@@ -208,7 +208,7 @@ func TestF6jOnlyAuditorsAndSupervisorsReadReport(t *testing.T) {
 		rec := f6jRequest(t, handler, http.MethodGet, target, actor)
 		f6jAssertProblem(t, rec, http.StatusForbidden, "/roles",
 			string(domain.ReasonRoleMissing), true)
-		if after := f6jSnapshotState(t, st); after != before {
+		if f6jSnapshotState(t, st) != before {
 			t.Fatalf("refused role %v changed snapshot state", actor.Roles)
 		}
 	}
@@ -263,7 +263,7 @@ func TestF6jValidationErrorsAndMethodRefusals(t *testing.T) {
 		rec := f6jRequest(t, handler, http.MethodGet,
 			filing.FilingPerformanceReportPath+"?period="+period, f6jAuditor())
 		f6jAssertProblem(t, rec, http.StatusUnprocessableEntity, "/period", "invalid_format", true)
-		if after := f6jSnapshotState(t, st); after != before {
+		if f6jSnapshotState(t, st) != before {
 			t.Fatalf("invalid period %s changed snapshot state", period)
 		}
 	}

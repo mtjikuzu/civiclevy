@@ -108,15 +108,8 @@ func j37AssertRefusal(t *testing.T, resp httpResult, wantStatus int,
 	}
 }
 
-// TestFilingJ37PerformanceReportThroughHTTP proves F6j on the production
-// build: an auditor reads the latest complete snapshot for a closed quarter
-// with exact numerators and denominators by tax type and segment, an open
-// quarter is marked provisional, a missing snapshot answers 409
-// report_not_ready, and applicant or other-role tokens are refused with 403
-// role_missing without changing the stored snapshots.
-func TestFilingJ37PerformanceReportThroughHTTP(t *testing.T) {
-	t.Parallel()
-	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj37").url)
+func j37SeedClosedQuarter(t *testing.T, a *app) time.Time {
+	t.Helper()
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{
 		Kind: "organisation", Profile: j37OrganisationProfile(),
 	})
@@ -139,8 +132,11 @@ func TestFilingJ37PerformanceReportThroughHTTP(t *testing.T) {
 	j37FileVAT(t, a, january, "j37-january")
 
 	clk.toDay("2027-04-05")
-	cutoff := time.Date(2027, time.April, 5, 2, 0, 0, 0, time.UTC)
+	return time.Date(2027, time.April, 5, 2, 0, 0, 0, time.UTC)
+}
 
+func j37AssertClosedQuarter(t *testing.T, a *app, cutoff time.Time) httpResult {
+	t.Helper()
 	reportResp := j37ReadReport(t, a, testTokenAuditorA, "?period=2027-Q1")
 	report := journeyDecodeResponse[filing.PerformanceReport](t,
 		"read closed quarter report", reportResp, http.StatusOK)
@@ -180,43 +176,69 @@ func TestFilingJ37PerformanceReportThroughHTTP(t *testing.T) {
 		filing.PerformanceMeasureDeemed:                  {0, 3},
 		filing.PerformanceMeasureDeemedReplaced:          {0, 3},
 	})
+	j37AssertFilteredReport(t, a, vatSegment, cutoff)
+	return reportResp
+}
 
+func j37AssertFilteredReport(t *testing.T, a *app, segment string, cutoff time.Time) {
+	t.Helper()
 	filtered := journeyDecodeResponse[filing.PerformanceReport](t,
 		"filter report by tax type and segment",
 		j37ReadReport(t, a, testTokenAuditorA,
-			"?period=2027-Q1&tax_type=vat&segment="+vatSegment), http.StatusOK)
+			"?period=2027-Q1&tax_type=vat&segment="+segment), http.StatusOK)
 	if len(filtered.Rows) != 10 {
 		t.Fatalf("filtered report rows = %d, want 10", len(filtered.Rows))
 	}
 	for _, row := range filtered.Rows {
-		if row.TaxType != "vat" || row.Segment != vatSegment || !row.Cutoff.Equal(cutoff) {
-			t.Fatalf("filtered row = %+v, want vat/%s cutoff %s", row, vatSegment, cutoff)
+		if row.TaxType != "vat" || row.Segment != segment || !row.Cutoff.Equal(cutoff) {
+			t.Fatalf("filtered row = %+v, want vat/%s cutoff %s", row, segment, cutoff)
 		}
 	}
+}
 
+func j37AssertOpenQuarter(t *testing.T, a *app, cutoff time.Time) {
+	t.Helper()
 	open := journeyDecodeResponse[filing.PerformanceReport](t,
 		"read open quarter report",
 		j37ReadReport(t, a, testTokenAuditorA, "?period=2027-Q2"), http.StatusOK)
 	if open.Period != "2027-Q2" || !open.Provisional || !open.Cutoff.Equal(cutoff) {
 		t.Fatalf("open quarter report = %+v, want provisional cutoff %s", open, cutoff)
 	}
+}
 
+func j37AssertRefusals(t *testing.T, a *app, reportResp httpResult) {
+	t.Helper()
 	before := j37ReportState(t, a)
 	beforeBody := string(reportResp.Body)
 	missing := j37ReadReport(t, a, testTokenAuditorA, "?period=2026-Q4")
 	j37AssertRefusal(t, missing, http.StatusConflict, "/period", "report_not_ready")
-	if after := j37ReportState(t, a); after != before {
-		t.Fatalf("409 report_not_ready changed snapshots: before=%s after=%s", before, after)
+	if j37ReportState(t, a) != before {
+		t.Fatalf("409 report_not_ready changed snapshots")
 	}
 	applicant := j37ReadReport(t, a, testTokenApplicant1, "?period=2027-Q1")
 	j37AssertRefusal(t, applicant, http.StatusForbidden, "/roles", "role_missing")
-	if after := j37ReportState(t, a); after != before {
-		t.Fatalf("403 role_missing changed snapshots: before=%s after=%s", before, after)
+	if j37ReportState(t, a) != before {
+		t.Fatalf("403 role_missing changed snapshots")
 	}
 	after := j37ReadReport(t, a, testTokenAuditorA, "?period=2027-Q1")
 	if after.Status != http.StatusOK || string(after.Body) != beforeBody {
 		t.Fatalf("refusals changed the closed quarter report: status=%d", after.Status)
 	}
+}
+
+// TestFilingJ37PerformanceReportThroughHTTP proves F6j on the production
+// build: an auditor reads the latest complete snapshot for a closed quarter
+// with exact numerators and denominators by tax type and segment, an open
+// quarter is marked provisional, a missing snapshot answers 409
+// report_not_ready, and applicant or other-role tokens are refused with 403
+// role_missing without changing the stored snapshots.
+func TestFilingJ37PerformanceReportThroughHTTP(t *testing.T) {
+	t.Parallel()
+	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj37").url)
+	cutoff := j37SeedClosedQuarter(t, a)
+	reportResp := j37AssertClosedQuarter(t, a, cutoff)
+	j37AssertOpenQuarter(t, a, cutoff)
+	j37AssertRefusals(t, a, reportResp)
 	supervisor := j37ReadReport(t, a, testTokenSupervisorB, "?period=2027-Q1")
 	journeyDecodeResponse[filing.PerformanceReport](t,
 		"supervisor reads report", supervisor, http.StatusOK)
