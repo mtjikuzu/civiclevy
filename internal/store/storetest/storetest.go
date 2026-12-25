@@ -82,12 +82,7 @@ func SetupAdmin(t *testing.T) (*store.Store, error) {
 
 func setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
 	t.Helper()
-	base := baseURL(t)
-	tmpl, err := migratedTemplate(t.Context(), base)
-	if err != nil {
-		return nil, err
-	}
-	u, err := provision(t, base, tmpl)
+	u, err := provisionMigrated(t, baseURL(t))
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +92,27 @@ func setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
 	}
 	t.Cleanup(s.Close)
 	return s, nil
+}
+
+// MigratedURL returns a fresh clone of the registry template for tests that
+// need to open multiple stores on one database. Each module still applies
+// its own migrations. Use URL for tests that need a blank database.
+func MigratedURL(t *testing.T) string {
+	t.Helper()
+	u, err := provisionMigrated(t, baseURL(t))
+	if err != nil {
+		t.Fatalf(fatalFormat, err)
+	}
+	return u
+}
+
+func provisionMigrated(t *testing.T, base string) (string, error) {
+	t.Helper()
+	tmpl, err := migratedTemplate(t.Context(), base)
+	if err != nil {
+		return "", err
+	}
+	return provision(t, base, tmpl)
 }
 
 // URL returns a connection URL for a fresh, uniquely named database that is
