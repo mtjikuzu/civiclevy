@@ -180,25 +180,42 @@ func TestF6cReliefHoldFreshnessUsesPackTolerance(t *testing.T) {
 	if tolerance != time.Hour {
 		t.Fatalf("freshness tolerance = %s, want 1h", tolerance)
 	}
-	fresh, err := holds.Fresh(t.Context(), filing.EnforcementSource, reliefPlacedEventTime)
-	if err != nil || fresh {
-		t.Fatalf("fresh with no checkpoint = %v, %v; want not fresh", fresh, err)
-	}
-	if all, err := holds.Holds(t.Context()); err != nil || len(all) != 0 {
-		t.Fatalf("empty relief holds = %+v, %v; want none", all, err)
-	}
-	if _, found, err := holds.Hold(t.Context(), "HOLD-missing"); err != nil || found {
-		t.Fatalf("missing relief hold found=%v err=%v, want none", found, err)
-	}
-
+	assertNoReliefCheckpoint(t, holds)
 	inbox := newReliefHoldInbox(st)
 	if err := inbox.Receive(t.Context(), filing.Destination, placedReliefHoldEvent(t, "evt-fresh-1")); err != nil {
 		t.Fatalf("receive placed hold: %v", err)
 	}
+	assertPlacedHoldRecorded(t, holds)
+	assertFreshnessWindow(t, holds, tolerance)
+	assertHeartbeatFreshness(t, holds, tolerance)
+}
+
+func assertNoReliefCheckpoint(t *testing.T, holds *filing.ReliefHolds) {
+	t.Helper()
+	fresh, err := holds.Fresh(t.Context(), filing.EnforcementSource, reliefPlacedEventTime)
+	if err != nil || fresh {
+		t.Fatalf("fresh with no checkpoint = %v, %v; want not fresh", fresh, err)
+	}
+	all, err := holds.Holds(t.Context())
+	if err != nil || len(all) != 0 {
+		t.Fatalf("empty relief holds = %+v, %v; want none", all, err)
+	}
+	_, found, err := holds.Hold(t.Context(), "HOLD-missing")
+	if err != nil || found {
+		t.Fatalf("missing relief hold found=%v err=%v, want none", found, err)
+	}
+}
+
+func assertPlacedHoldRecorded(t *testing.T, holds *filing.ReliefHolds) {
+	t.Helper()
 	placedHold, found, err := holds.Hold(t.Context(), reliefHoldReference)
 	if err != nil || !found || placedHold.PlacedAt.IsZero() || !placedHold.LiftedAt.IsZero() {
 		t.Fatalf("placed hold = %+v found=%v err=%v", placedHold, found, err)
 	}
+}
+
+func assertFreshnessWindow(t *testing.T, holds *filing.ReliefHolds, tolerance time.Duration) {
+	t.Helper()
 	for _, tc := range []struct {
 		name    string
 		cutoff  time.Time
@@ -214,19 +231,16 @@ func TestF6cReliefHoldFreshnessUsesPackTolerance(t *testing.T) {
 			t.Fatalf("%s: Fresh = %v, %v; want %v", tc.name, fresh, err, tc.healthy)
 		}
 	}
+}
 
+func assertHeartbeatFreshness(t *testing.T, holds *filing.ReliefHolds, tolerance time.Duration) {
+	t.Helper()
 	heartbeat := reliefPlacedEventTime.Add(2 * time.Hour)
 	if err := holds.Heartbeat(t.Context(), filing.EnforcementSource, heartbeat); err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
-	fresh, err = holds.Fresh(t.Context(), filing.EnforcementSource, heartbeat.Add(tolerance-time.Second))
-	if err != nil || !fresh {
-		t.Fatalf("fresh after heartbeat within tolerance = %v, %v; want fresh", fresh, err)
-	}
-	fresh, err = holds.Fresh(t.Context(), filing.EnforcementSource, heartbeat.Add(tolerance+time.Second))
-	if err != nil || fresh {
-		t.Fatalf("fresh after heartbeat past tolerance = %v, %v; want not fresh", fresh, err)
-	}
+	assertFreshness(t, holds, heartbeat.Add(tolerance-time.Second), true)
+	assertFreshness(t, holds, heartbeat.Add(tolerance+time.Second), false)
 	if err := holds.Heartbeat(t.Context(), filing.EnforcementSource, reliefPlacedEventTime); err != nil {
 		t.Fatalf("older heartbeat: %v", err)
 	}
@@ -234,6 +248,14 @@ func TestF6cReliefHoldFreshnessUsesPackTolerance(t *testing.T) {
 	if err != nil || !found || !checkpoint.Equal(heartbeat) {
 		t.Fatalf("checkpoint after older heartbeat = %s found=%v err=%v, want %s",
 			checkpoint, found, err, heartbeat)
+	}
+}
+
+func assertFreshness(t *testing.T, holds *filing.ReliefHolds, cutoff time.Time, want bool) {
+	t.Helper()
+	fresh, err := holds.Fresh(t.Context(), filing.EnforcementSource, cutoff)
+	if err != nil || fresh != want {
+		t.Fatalf("Fresh at %s = %v, %v; want %v", cutoff, fresh, err, want)
 	}
 }
 

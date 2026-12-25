@@ -15,10 +15,9 @@ import (
 
 // CloudEvents types of the relief hold events Filing consumes from Enforcement.
 const (
-	EventTypeReliefHoldPlaced = "io.civiclevy.enforcement." + EventReliefHoldPlaced
-	EventTypeReliefHoldLifted = "io.civiclevy.enforcement." + EventReliefHoldLifted
-
-	enforcementEventPrefix = "io.civiclevy.enforcement."
+	enforcementEventPrefix    = "io.civiclevy.enforcement."
+	EventTypeReliefHoldPlaced = enforcementEventPrefix + EventReliefHoldPlaced
+	EventTypeReliefHoldLifted = enforcementEventPrefix + EventReliefHoldLifted
 )
 
 // IsReliefHoldEventType reports whether eventType is one of the relief hold
@@ -89,8 +88,11 @@ func (p *ReliefHoldProjector) Apply(ctx context.Context, tx pgx.Tx, event Event)
 			return err
 		}
 		at := payload.EffectiveAt.UTC().Truncate(time.Microsecond)
-		if err := upsertReliefHold(ctx, tx, payload.HoldReference,
-			payload.RegistrationReference, payload.TaxpayerReference, payload.TaxType, &at, nil); err != nil {
+		write := reliefHoldWrite{
+			holdReference: payload.HoldReference, registrationReference: payload.RegistrationReference,
+			taxpayerReference: payload.TaxpayerReference, taxType: payload.TaxType, placedAt: &at,
+		}
+		if err := upsertReliefHold(ctx, tx, write); err != nil {
 			return err
 		}
 	case EventTypeReliefHoldLifted:
@@ -99,8 +101,11 @@ func (p *ReliefHoldProjector) Apply(ctx context.Context, tx pgx.Tx, event Event)
 			return err
 		}
 		at := payload.EffectiveAt.UTC().Truncate(time.Microsecond)
-		if err := upsertReliefHold(ctx, tx, payload.HoldReference,
-			payload.RegistrationReference, payload.TaxpayerReference, payload.TaxType, nil, &at); err != nil {
+		write := reliefHoldWrite{
+			holdReference: payload.HoldReference, registrationReference: payload.RegistrationReference,
+			taxpayerReference: payload.TaxpayerReference, taxType: payload.TaxType, liftedAt: &at,
+		}
+		if err := upsertReliefHold(ctx, tx, write); err != nil {
 			return err
 		}
 	default:
@@ -109,10 +114,12 @@ func (p *ReliefHoldProjector) Apply(ctx context.Context, tx pgx.Tx, event Event)
 	return writeSourceCheckpoint(ctx, tx, event.Source, event.Time)
 }
 
-func upsertReliefHold(ctx context.Context, tx pgx.Tx, holdReference,
-	registrationReference, taxpayerReference, taxType string,
-	placedAt, liftedAt *time.Time,
-) error {
+type reliefHoldWrite struct {
+	holdReference, registrationReference, taxpayerReference, taxType string
+	placedAt, liftedAt                                               *time.Time
+}
+
+func upsertReliefHold(ctx context.Context, tx pgx.Tx, write reliefHoldWrite) error {
 	_, err := tx.Exec(ctx, `INSERT INTO relief_hold_view
 		(hold_reference, registration_reference, taxpayer_reference, tax_type, placed_at, lifted_at)
 		VALUES ($1, $2, $3, $4, $5, $6)
@@ -124,9 +131,10 @@ func upsertReliefHold(ctx context.Context, tx pgx.Tx, holdReference,
 			tax_type = COALESCE(NULLIF(EXCLUDED.tax_type, ''), relief_hold_view.tax_type),
 			placed_at = COALESCE(relief_hold_view.placed_at, EXCLUDED.placed_at),
 			lifted_at = COALESCE(relief_hold_view.lifted_at, EXCLUDED.lifted_at)`,
-		holdReference, registrationReference, taxpayerReference, taxType, placedAt, liftedAt)
+		write.holdReference, write.registrationReference, write.taxpayerReference,
+		write.taxType, write.placedAt, write.liftedAt)
 	if err != nil {
-		return fmt.Errorf("apply relief hold %s: %w", holdReference, err)
+		return fmt.Errorf("apply relief hold %s: %w", write.holdReference, err)
 	}
 	return nil
 }
