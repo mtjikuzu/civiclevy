@@ -1474,6 +1474,41 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/filing-receipts/{reference}/prints:
+    parameters:
+      - name: reference
+        in: path
+        required: true
+        description: Fact-of-filing receipt reference returned with a counter paper document.
+        schema: { type: string }
+        example: receipt-000001
+    post:
+      operationId: post_api_v1_filing_receipts_reference_prints
+      tags: [Filing]
+      summary: Print or reprint a fact-of-filing receipt
+      description: Records one print of a fact-of-filing receipt with the caller and print instant and returns the paper document of that print. The first print has print_count 1 and copy false; every later print is a reprint with copy true and its copy_number equal to print_count. A print never changes the receipt, paper document or obligation, and the receipt digest stays the same. A missing receipt answers 404; a caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope; a bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, dispatch_officer, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer or in-scope staff in the document's office and segment may print or reprint a fact-of-filing receipt. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      responses:
+        '200':
+          description: Paper document of this print, marked as a copy on a reprint
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingReceiptPrint' }
+              examples:
+                example: { $ref: '#/components/examples/FilingReceiptPrintExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/returns:
     parameters:
       - name: obligation
@@ -14389,6 +14424,30 @@ components:
         office: { type: string }
         may_decide: { type: boolean, description: Whether this caller may decide the request now. }
         reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
+    FilingReceiptPrint:
+      type: object
+      required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision, print_number, copy, copy_number, printed_by, printed_at]
+      properties:
+        reference: { type: string }
+        receipt: { $ref: '#/components/schemas/PaperReceipt' }
+        registration_reference: { type: string }
+        return_type: { type: string }
+        obligation: { type: string }
+        stamp_date: { type: string, format: date }
+        office: { type: string }
+        capture_mode: { type: string, enum: [front, single, double, barcode] }
+        state: { type: string, enum: [received, in_capture, batched, missing, discarded, captured, corrected] }
+        batch: { type: string }
+        barcode_token: { type: string }
+        received_by: { type: string }
+        resulting_return: { type: string }
+        resulting_version: { type: integer, minimum: 0 }
+        revision: { type: integer, minimum: 1 }
+        print_number: { type: integer, minimum: 1 }
+        copy: { type: boolean, description: True when this print is a reprint after the original. }
+        copy_number: { type: integer, minimum: 0, description: Copy number of this reprint; 0 for the original print. }
+        printed_by: { type: string }
+        printed_at: { type: string, format: date-time }
     IntakeCorrectionAttachment:
       type: object
       additionalProperties: false
@@ -16586,6 +16645,38 @@ components:
         computed:
           box_02_output_vat: '25000.00'
           box_05_net_tax_due: '15000.00'
+    FilingReceiptPrintExample:
+      value:
+        reference: paper-example-1
+        receipt:
+          reference: receipt-000001
+          kind: fact_of_filing
+          serial: CLFACTOF-example-serial
+          digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+          filed_at: '2027-01-19T09:00:00Z'
+          filed_on: '2027-01-19'
+          issued_at: '2027-01-19T09:00:00Z'
+          credential_reference: cred-CLFACTOF-example-serial
+          credential: signed-fact-of-filing-example-credential
+          print_count: 2
+        registration_reference: typereg-example
+        return_type: vat_monthly
+        obligation: obligation-example-1
+        stamp_date: '2027-01-19'
+        office: A
+        capture_mode: double
+        state: received
+        batch: ''
+        barcode_token: ''
+        received_by: principal-intake-a
+        resulting_return: ''
+        resulting_version: 0
+        revision: 1
+        print_number: 2
+        copy: true
+        copy_number: 2
+        printed_by: principal-intake-reprint
+        printed_at: '2027-01-19T10:00:00Z'
     IntakeCorrectionRequestExample:
       value:
         reason: The paper return was logged to the wrong quarter

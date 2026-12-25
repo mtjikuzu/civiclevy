@@ -43,6 +43,20 @@ var paperDocumentReadAccess = httproute.Access{
 	Description:       "An intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
 }
 
+var filingReceiptPrintAccess = httproute.Access{
+	Roles: []string{
+		string(auth.RoleAuditor), RoleCaptureOfficer, RoleCaptureSupervisor,
+		string(auth.RoleChecker), string(auth.RoleCommissioner), RoleDispatchOfficer,
+		RoleIntakeOfficer, string(auth.RoleMaker), string(auth.RoleService),
+		string(auth.RoleSupervisor),
+	},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An officer or in-scope staff in the document's office and segment may print or reprint a fact-of-filing receipt. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+}
+
 type handler struct {
 	service *Service
 }
@@ -57,6 +71,7 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	receipts := idempotency.New(st).Handler(http.HandlerFunc(h.handleCreate))
 	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
+	mux.Handle(FilingReceiptPrintsPath, h.handlePrint, httproute.POST(filingReceiptPrintAccess))
 	mux.Handle(IntakeCorrectionsPath, h.handleIntakeCorrection, httproute.POST(intakeCorrectionAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
@@ -92,6 +107,18 @@ func (h handler) handleRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.GetDocument(r.Context(), actor, r.PathValue("document"))
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func (h handler) handlePrint(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.PrintReceipt(r.Context(), actor, r.PathValue("reference"))
 	writePaperResult(w, r, http.StatusOK, view, err)
 }
 
