@@ -44,6 +44,8 @@ x-catalogue:
     - '#/channels/enforcement/messages/relief_hold_placed'
   return_assessed:
     - '#/channels/returns/messages/assessed'
+  return_finding_recorded:
+    - '#/channels/returns/messages/finding_recorded'
   return_submitted:
     - '#/channels/returns/messages/submitted'
 channels:
@@ -137,6 +139,9 @@ channels:
       assessed:
         x-actions: [return_assessed]
         payload: {$ref: '#/components/schemas/ReturnAssessed'}
+      finding_recorded:
+        x-actions: [return_finding_recorded]
+        payload: {$ref: '#/components/schemas/ReturnFindingRecorded'}
       submitted:
         x-actions: [return_submitted]
         payload: {$ref: '#/components/schemas/ReturnSubmitted'}
@@ -375,6 +380,16 @@ components:
         outcome: {type: string, enum: [passed, corrected, failed]}
         tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
         pack_edition: {type: string, minLength: 1}
+    ReturnFindingRecorded:
+      type: object
+      required: [schema_id, schema_version, return, version, rule, visibility]
+      properties:
+        schema_id: {type: string, const: ReturnFindingRecorded}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        rule: {type: string, minLength: 1}
+        visibility: {type: string, enum: [taxpayer, officer]}
     ReturnSubmitted:
       type: object
       required: [schema_id, schema_version, return, version, kind, channel, filed_at, filed_on, digest, nil, taxpayer_reference, registration_reference]

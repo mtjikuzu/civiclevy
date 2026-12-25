@@ -24,11 +24,22 @@ const (
 	ValidationKindScheduleSumEqual = "schedule_sum_equals"
 	ValidationKindRowCompare       = "row_compare"
 	ValidationKindGuard            = "guard"
+	ValidationKindHistoryAverage   = "history_average"
+)
+
+// Visibility of a post-filing finding. A taxpayer sees taxpayer findings and
+// never sees officer-only findings.
+const (
+	ValidationVisibilityTaxpayer = "taxpayer"
+	ValidationVisibilityOfficer  = "officer"
 )
 
 // ValidationRule declares one rule of a return form version. Every rule names
 // its tier, reason code and pointer; guard rules also carry a named CEL
-// expression whose money inputs are whole minor units.
+// expression whose money inputs are whole minor units. Post-filing rules
+// declare whether their finding is visible to the taxpayer or only officers;
+// history_average compares the field against the average of PriorPeriods
+// accepted versions (default three).
 type ValidationRule struct {
 	Kind       string         `json:"kind"`
 	Tier       string         `json:"tier"`
@@ -44,6 +55,8 @@ type ValidationRule struct {
 	Column     string         `json:"column,omitempty"`
 	Name       string         `json:"name,omitempty"`
 	Expression string         `json:"expression,omitempty"`
+	Visibility string         `json:"visibility,omitempty"`
+	Periods    int            `json:"periods,omitempty"`
 	Compiled   celguard.Guard `json:"-"`
 }
 
@@ -86,16 +99,38 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool, setting
 	if strings.TrimSpace(rule.Pointer) == "" || !strings.HasPrefix(rule.Pointer, "/") {
 		return invalid(setting, fmt.Sprintf("validation rule %q missing pointer", rule.Reason))
 	}
+	if err := checkValidationVisibility(rule, setting); err != nil {
+		return err
+	}
 	switch rule.Kind {
 	case ValidationKindEqualsComputed, ValidationKindCompare, ValidationKindScheduleSumEqual,
-		ValidationKindRowCompare, ValidationKindGuard:
+		ValidationKindRowCompare, ValidationKindGuard, ValidationKindHistoryAverage:
 		return nil
 	default:
 		return invalid(setting, fmt.Sprintf("validation rule %q has unknown kind", rule.Reason))
 	}
 }
 
+func checkValidationVisibility(rule ValidationRule, setting string) error {
+	if rule.Tier == ValidationTierPostFiling {
+		if rule.Visibility != ValidationVisibilityTaxpayer &&
+			rule.Visibility != ValidationVisibilityOfficer {
+			return invalid(setting, fmt.Sprintf("validation rule %q needs visibility taxpayer or officer",
+				rule.Reason))
+		}
+		return nil
+	}
+	if rule.Visibility != "" {
+		return invalid(setting, fmt.Sprintf("validation rule %q visibility applies only to post-filing rules",
+			rule.Reason))
+	}
+	return nil
+}
+
 func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]ReturnField, computed map[string]bool, guardInputs []celguard.Input, setting string) error {
+	if rule.Kind != ValidationKindHistoryAverage && rule.Periods != 0 {
+		return invalid(setting, validationLabel(rule)+reasonFieldsForAnotherKind)
+	}
 	switch rule.Kind {
 	case ValidationKindEqualsComputed:
 		return p.checkEqualsComputed(rule, fields, computed, setting)
@@ -105,9 +140,40 @@ func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]Retur
 		return p.checkScheduleSumEquals(rule, fields, setting)
 	case ValidationKindRowCompare:
 		return p.checkRowCompare(rule, setting)
+	case ValidationKindHistoryAverage:
+		return p.checkHistoryAverage(rule, fields, setting)
 	default:
 		return p.checkGuard(rule, guardInputs, setting)
 	}
+}
+
+func (p *Pack) checkHistoryAverage(rule *ValidationRule, fields map[string]ReturnField, setting string) error {
+	label := validationLabel(rule)
+	if rule.Tier != ValidationTierPostFiling {
+		return invalid(setting, label+" history_average requires post-filing tier")
+	}
+	if historyAverageHasForeignFields(rule) {
+		return invalid(setting, label+reasonFieldsForAnotherKind)
+	}
+	left, ok := fields[rule.Left]
+	if rule.Left == "" || !ok {
+		return invalid(setting, label+" names unknown left field")
+	}
+	if left.Type != FieldTypeMoney && left.Type != FieldTypeWholeNumber {
+		return invalid(setting, label+" left field must be numeric")
+	}
+	if !validValidationOperator(rule.Operator, left.Type) {
+		return invalid(setting, label+reasonUnsupportedOperator)
+	}
+	if rule.Periods < 0 {
+		return invalid(setting, label+" has negative periods")
+	}
+	return nil
+}
+
+func historyAverageHasForeignFields(rule *ValidationRule) bool {
+	return rule.Target != "" || rule.Tolerance != 0 || rule.Right != "" || rule.Value != "" ||
+		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != ""
 }
 
 func (p *Pack) checkEqualsComputed(rule *ValidationRule, fields map[string]ReturnField, computed map[string]bool, setting string) error {
@@ -167,7 +233,7 @@ func checkCompareOperand(rule *ValidationRule, left ReturnField, fields map[stri
 		return invalid(setting, label+" compares different field types")
 	}
 	if !validValidationOperator(rule.Operator, left.Type) {
-		return invalid(setting, label+" has unsupported operator")
+		return invalid(setting, label+reasonUnsupportedOperator)
 	}
 	return nil
 }
@@ -216,7 +282,7 @@ func (p *Pack) checkRowCompare(rule *ValidationRule, setting string) error {
 		return invalid(setting, label+" needs exactly one right column or value")
 	}
 	if !validValidationOperator(rule.Operator, "") {
-		return invalid(setting, label+" has unsupported operator")
+		return invalid(setting, label+reasonUnsupportedOperator)
 	}
 	return nil
 }
@@ -256,6 +322,7 @@ func validationGuardInputs(fields []ReturnField) []celguard.Input {
 const (
 	celGuardStringType         = "string"
 	reasonFieldsForAnotherKind = " has fields for another kind"
+	reasonUnsupportedOperator  = " has unsupported operator"
 )
 
 func validationGuardType(fieldType string) string {

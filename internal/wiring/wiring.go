@@ -270,6 +270,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				paper.WithReceiptSigner(FilingReceiptSigner(receiptSigner)))
 			opts = append(opts,
 				server.WithRoute(filing.CancellationRequestsPath, requests),
+				server.WithRoute(filing.DraftImportPath, returns),
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
 				server.WithRoute(filing.FilingPerformanceReportPath,
 					filing.NewPerformanceReportHandler(services.FilingStore, pack, c)),

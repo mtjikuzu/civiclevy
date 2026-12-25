@@ -71,6 +71,7 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(ReturnPath, h.handleRead, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnDraftPath, h.handleDraft,
 		httproute.PUT(returnWriteAccess), httproute.DELETE(returnWriteAccess))
+	mux.Handle(DraftImportPath, h.handleDraftImport, httproute.POST(returnWriteAccess))
 	mux.Handle(ReturnValidationPath, h.handleValidation, httproute.POST(returnReadAccess))
 	mux.Handle(ReturnSubmissionPath, submission.ServeHTTP, httproute.POST(returnSubmissionAccess))
 	mux.Handle(ReturnVersionsPath, h.handleVersions, httproute.GET(returnReadAccess))
