@@ -606,6 +606,18 @@ func (s *Service) authorizeCompulsoryTypeChecker(ctx context.Context, tx pgx.Tx,
 	return s.authorizeCompulsoryReviewer(actor, Application{Maker: reg.Requester, Office: partyInfo.Office}, contributors)
 }
 
+type mandateEventFacts struct {
+	actions                 []string
+	clientReference         string
+	mandateReference        string
+	representativePrincipal string
+	representativeReference string
+	state                   string
+	taxTypes                []string
+	validFrom               string
+	validUntil              string
+}
+
 type historyInput struct {
 	detailChange          *outbox.DetailChange
 	targetKind            string
@@ -630,6 +642,7 @@ type historyInput struct {
 	filingCadence         string
 	segment               string
 	previousSegment       string
+	mandateEventFacts
 }
 
 func (s *Service) writeHistory(ctx context.Context, tx pgx.Tx, in historyInput) error {
@@ -675,6 +688,16 @@ func (s *Service) writeHistoryMetadata(ctx context.Context, tx pgx.Tx, in histor
 		FilingCadence:         in.filingCadence,
 		Segment:               in.segment,
 		PreviousSegment:       in.previousSegment,
+
+		Actions:                 in.actions,
+		ClientReference:         in.clientReference,
+		MandateReference:        in.mandateReference,
+		RepresentativePrincipal: in.representativePrincipal,
+		RepresentativeReference: in.representativeReference,
+		State:                   in.state,
+		TaxTypes:                in.taxTypes,
+		ValidFrom:               in.validFrom,
+		ValidUntil:              in.validUntil,
 	})
 }
 

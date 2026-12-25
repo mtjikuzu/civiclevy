@@ -270,6 +270,15 @@ components:
         registration: {type: string}
         case_ref: {type: string}
         amendment: {type: string}
+        actions: {type: array, items: {type: string}}
+        client_reference: {type: string}
+        mandate_reference: {type: string}
+        representative_principal: {type: string}
+        representative_reference: {type: string}
+        state: {type: string}
+        tax_types: {type: array, items: {type: string}}
+        valid_from: {type: string, format: date}
+        valid_until: {type: string, format: date}
     NoticeFields:
       type: object
       additionalProperties: false

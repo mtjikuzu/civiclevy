@@ -40,15 +40,20 @@ func (s *Service) endMandateTx(ctx context.Context, tx pgx.Tx, in endMandateInpu
 	if !updated {
 		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "mandate state changed concurrently")
 	}
-	return s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: in.actor, office: in.office, previous: previous, next: MandateStateEnded, changed: event.ChangedFields, reason: in.reason, purpose: mandatePurpose, channel: in.channel, requestID: in.requestID})
+	facts, err := mandateFactsFor(ctx, tx, m, MandateStateEnded)
+	if err != nil {
+		return err
+	}
+	return s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: in.actor, office: in.office, previous: previous, next: MandateStateEnded, changed: event.ChangedFields, reason: in.reason, purpose: mandatePurpose, channel: in.channel, requestID: in.requestID, mandateEventFacts: facts})
 }
 
 type terminalRepresentativeInput struct {
-	taxpayerRef string
-	actor       domain.PrincipalID
-	office      string
-	requestID   string
-	now         time.Time
+	taxpayerRef             string
+	representativePrincipal string
+	actor                   domain.PrincipalID
+	office                  string
+	requestID               string
+	now                     time.Time
 }
 
 // endRepresentativeRolesForTerminal runs in the closure transaction when a
@@ -69,7 +74,7 @@ func (s *Service) endRepresentativeRolesForTerminal(ctx context.Context, tx pgx.
 		if !updated {
 			return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "representative role state changed concurrently")
 		}
-		if err := s.writeHistory(ctx, tx, historyInput{target: role.Reference, previousRevision: role.Revision, revision: role.Revision + 1, action: ActionRoleClosed, actor: in.actor, office: in.office, previous: role.State, next: RepresentativeStateWithdrawn, changed: []string{fieldState}, reason: roleClosedReasonTerminal, purpose: roleRequestPurpose, channel: channelService, requestID: in.requestID}); err != nil {
+		if err := s.writeHistory(ctx, tx, historyInput{target: role.Reference, previousRevision: role.Revision, revision: role.Revision + 1, action: ActionRoleClosed, actor: in.actor, office: in.office, previous: role.State, next: RepresentativeStateWithdrawn, changed: []string{fieldState}, reason: roleClosedReasonTerminal, purpose: roleRequestPurpose, channel: channelService, requestID: in.requestID, mandateEventFacts: mandateEventFacts{representativeReference: role.Taxpayer, representativePrincipal: in.representativePrincipal, state: RepresentativeStateWithdrawn}}); err != nil {
 			return err
 		}
 	}
