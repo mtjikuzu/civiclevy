@@ -2,13 +2,13 @@ package e2e
 
 import (
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/browsertest"
 )
 
 func TestRegistrationKeyboardResumeIncompleteBusinessInErrorOrder(t *testing.T) {
@@ -54,44 +54,7 @@ func runBrowserJourney(t *testing.T, db *testDatabase, script string) {
 		t.Log("Install chrome-devtools-axi to run the browser journeys locally")
 		return
 	}
-	// A named session's default bridge port is a hash into a shared 1000-port
-	// range, so parallel tests in this package and other packages can collide.
-	// Give each journey a port the kernel has just confirmed free instead.
-	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("find free browser driver port: %v", err)
-	}
-	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	if err := listener.Close(); err != nil {
-		t.Fatalf("release browser driver port: %v", err)
-	}
-	env := []string{
-		"CHROME_DEVTOOLS_AXI_SESSION=" + db.name,
-		"CHROME_DEVTOOLS_AXI_PORT=" + port,
-		"CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=60000",
-	}
-	browser := func(t *testing.T, script string, args ...string) string {
-		t.Helper()
-		cmd := exec.CommandContext(t.Context(), "chrome-devtools-axi", args...)
-		cmd.Env = append(os.Environ(), env...)
-		cmd.Stdin = strings.NewReader(script)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("browser %v: %v %s", args, err, out)
-		}
-		return string(out)
-	}
-	// Register cleanup before starting the bridge so a failed startup cannot
-	// leave a driver process behind, then wait for deep readiness within the
-	// driver's own timeout before using the page commands.
-	defer browser(t, "", "stop")
-	browser(t, "", "start")
-	browser(t, "", "pages")
-	browser(t, "", "selectpage", "1")
-	browser(t, "", "resize", "320", "720")
-	if out := browser(t, script, "run"); !strings.Contains(out, "journey passed") {
-		t.Fatal(out)
-	}
+	browsertest.Run(t, db.name, script)
 }
 
 const enterReference = `
