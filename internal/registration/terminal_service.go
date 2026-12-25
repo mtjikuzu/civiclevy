@@ -159,7 +159,7 @@ func (s *Service) closeActiveTypeForTerminal(ctx context.Context, tx pgx.Tx, in 
 	if !updated {
 		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, detailTypeRegistrationStateChanged)
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: event.Action, actor: actor, office: office, previous: event.PreviousState, next: event.NextState, changed: event.ChangedFields, reason: reason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID, registrationReference: reg.Reference, taxpayerReference: reg.Taxpayer, effectiveDate: today}); err != nil {
 		return err
 	}
 	return s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: office, action: DecisionClosed, actor: actor, reason: reason, now: now})

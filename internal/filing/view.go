@@ -147,10 +147,10 @@ func (p *ViewProjector) applyLifecycleStatus(ctx context.Context, tx pgx.Tx, eve
 		return true, p.applyLifecycle(ctx, tx, event, payload, true)
 	case EventTypeTypeRegistrationReactivated, EventTypeTaxpayerReactivated:
 		return true, p.applyLifecycle(ctx, tx, event, payload, false)
-	case EventTypeTypeStatusProposed:
-		return true, p.applyCessation(ctx, tx, event, payload, false)
-	case EventTypeTaxpayerStatusProposed:
-		return true, p.applyCessation(ctx, tx, event, payload, true)
+	case EventTypeTypeStatusProposed, EventTypeTaxpayerStatusProposed,
+		EventTypeTypeRegistrationClosed, EventTypeTaxpayerDeregistered,
+		EventTypeTaxpayerDeceased:
+		return true, p.applyStatusLifecycle(ctx, tx, event, payload)
 	case EventTypeTypeStatusRejected, EventTypeTypeStatusCancelled:
 		return true, p.applyRestoration(ctx, tx, event, payload, false)
 	case EventTypeTaxpayerStatusRejected, EventTypeTaxpayerStatusWithdrawn:
