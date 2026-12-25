@@ -549,6 +549,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReturnVersionHistoryEntry":         reflect.TypeOf(filing.ReturnVersionHistoryEntry{}),
 		"DeemedAssessment":                  reflect.TypeOf(filing.DeemedAssessmentView{}),
 		"DeemedBaseline":                    reflect.TypeOf(filing.DeemedBaselineView{}),
+		"ReturnReceipt":                     reflect.TypeOf(filing.ReturnReceiptView{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)
