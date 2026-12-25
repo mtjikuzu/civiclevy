@@ -8,12 +8,15 @@ import (
 	"strings"
 )
 
+func credentialPDF(doc Document, serial, link, title string, symbol image.Image) []byte {
+	return documentPDF(certificateLines(doc, serial, link, title), link, title, symbol)
+}
+
 // A single tagged page with a fixed object layout. Content order, MCIDs and
 // structure children follow the same sequence, including the link annotation.
-func credentialPDF(doc Document, serial, link, title string, symbol image.Image) []byte {
+func documentPDF(lines []certificateLine, link, title string, symbol image.Image) []byte {
 	var content strings.Builder
 	content.WriteString("/Artifact BMC 0.02 0.36 0.34 rg 54 784 487 5 re f 54 423 487 1 re f EMC\n")
-	lines := certificateLines(doc, serial, link, title)
 	var children strings.Builder
 	var elements []string
 	add := func(tag, extra, attributes string) {
@@ -25,7 +28,7 @@ func credentialPDF(doc Document, serial, link, title string, symbol image.Image)
 	}
 	for i, line := range lines {
 		extra, color := "", "0.08 0.15 0.22"
-		if line.tag == "Link" {
+		if line.tag == pdfLinkTag {
 			extra = "<< /Type /OBJR /Obj 8 0 R >>"
 			color = "0.02 0.32 0.55"
 		}
@@ -55,6 +58,8 @@ type certificateLine struct {
 	tag, text string
 	size, y   int
 }
+
+const pdfLinkTag = "Link"
 
 func certificateLines(doc Document, serial, link, title string) []certificateLine {
 	subject := doc.CredentialSubject
@@ -102,7 +107,7 @@ func certificateLines(doc Document, serial, link, title string) []certificateLin
 	return append(lines,
 		certificateLine{"H2", "Verify this document", 19, 381},
 		certificateLine{"P", "Scan the QR code or open the link to check the signature and current status.", 12, 352},
-		certificateLine{"Link", link, 12, 316})
+		certificateLine{pdfLinkTag, link, 12, 316})
 }
 
 func pdfEscape(text string) string {

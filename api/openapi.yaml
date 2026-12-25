@@ -2417,7 +2417,7 @@ paths:
       operationId: get_api_v1_returns_return_versions_n_receipt
       tags: [Filing]
       summary: Read the signed receipt for one submitted return version
-      description: Returns the receipt issued in the submission transaction with its sequence reference, credential serial, digest, filing instant, statutory local day, credential reference and signed compact credential. Reading it again returns the same receipt and issues nothing new. The applicant owner, an agent whose mandate covers file_return for the registration's tax type today, or staff in the registration's office and segment may read it; another applicant without a mandate or an unknown version receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping registration view answers 409 registration_view_not_ready.
+      description: Returns the receipt issued in the submission transaction with its sequence reference, credential serial, digest, filing instant, statutory local day, credential reference and signed compact credential. With Accept: application/pdf, returns the receipt as a PDF document built only from the stored receipt, with a QR code encoding the public verification address for that reference; requesting the same receipt twice returns byte-identical documents. Reading it again returns the same receipt and issues nothing new. The applicant owner, an agent whose mandate covers file_return for the registration's tax type today, or staff in the registration's office and segment may read it; another applicant without a mandate or an unknown version receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping registration view answers 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2435,6 +2435,9 @@ paths:
               schema: { $ref: '#/components/schemas/ReturnReceipt' }
               examples:
                 example: { $ref: '#/components/examples/ReturnReceiptExample' }
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
