@@ -26,13 +26,14 @@ const (
 
 // Validation kinds evaluated by this package.
 const (
-	ValidationEqualsComputed   = "equals_computed"
-	ValidationCompare          = "compare"
-	ValidationScheduleSumEqual = "schedule_sum_equals"
-	ValidationRowCompare       = "row_compare"
-	ValidationTINFormat        = "tin_format"
-	ValidationGuard            = "guard"
-	ValidationHistoryAverage   = "history_average"
+	ValidationEqualsComputed        = "equals_computed"
+	ValidationCompare               = "compare"
+	ValidationScheduleSumEqual      = "schedule_sum_equals"
+	ValidationRowCompare            = "row_compare"
+	ValidationTINFormat             = "tin_format"
+	ValidationGuard                 = "guard"
+	ValidationHistoryAverage        = "history_average"
+	ValidationMonthlyReconciliation = "monthly_reconciliation"
 )
 
 // ValidationModeAutoCorrect lets an equals_computed rule correct a declared
@@ -121,25 +122,38 @@ type BracketBand struct {
 // money and applies to money comparisons. Post-filing rules declare their
 // finding's Visibility to the taxpayer or officers only. Periods bounds a
 // history_average comparison (zero means the last three accepted versions).
+// monthly_reconciliation compares Target with the sum of SourceField across
+// the standing versions of the SourceReturnType return for the same months.
 type ValidationRule struct {
-	Kind       string
-	Mode       string
-	Tier       string
-	Reason     string
-	Pointer    string
-	Target     string
-	Tolerance  int64
-	Left       string
-	Operator   string
-	Right      string
-	Value      string
-	Schedule   string
-	Column     string
-	Name       string
-	Expression string
-	Visibility string
-	Periods    int
-	Guard      celguard.Guard
+	Kind             string
+	Mode             string
+	Tier             string
+	Reason           string
+	Pointer          string
+	Target           string
+	Tolerance        int64
+	Left             string
+	Operator         string
+	Right            string
+	Value            string
+	Schedule         string
+	Column           string
+	Name             string
+	Expression       string
+	Visibility       string
+	Periods          int
+	SourceReturnType string
+	SourceField      string
+	Guard            celguard.Guard
+}
+
+// StandingPeriods supplies the summed standing versions of another return
+// type for the months of the return being checked, and names months that have
+// no standing version.
+type StandingPeriods struct {
+	ReturnType    string
+	Sums          map[string]any
+	MissingMonths []string
 }
 
 // Issue is one failed validation rule.
