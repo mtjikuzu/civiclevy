@@ -208,6 +208,9 @@ func validateDelivery(destination string, event Event) error {
 	if isEnforcementDelivery(event) {
 		return validateEnforcementDelivery(event)
 	}
+	if isAccountingDelivery(event) {
+		return validateAccountingDelivery(event)
+	}
 	payload, err := decodeInboxEvent(event)
 	if err != nil {
 		return err
