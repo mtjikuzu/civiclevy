@@ -216,8 +216,9 @@ func (p *ViewProjector) applyDerivedFrequencyObligation(ctx context.Context, tx 
 	if book.overlaps(obligation.PeriodStart, obligation.PeriodEnd) {
 		return nil
 	}
-	return storeObligation(ctx, tx, ReconcileInput{
+	_, err := storeObligation(ctx, tx, ReconcileInput{
 		View: view, Pack: p.pack, AsOf: action.day,
 		SourceEvent: action.sourceEvent, Actor: action.actor, Now: action.now,
 	}, obligation)
+	return err
 }

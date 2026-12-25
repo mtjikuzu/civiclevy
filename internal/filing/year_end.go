@@ -377,7 +377,7 @@ func applyDesiredYearEndObligations(ctx context.Context, tx pgx.Tx, pack *countr
 		if index == 0 && hasTransitional {
 			cause = obligationCauseYearEnd
 		}
-		if err := storeObligationWithCause(ctx, tx, ReconcileInput{
+		if _, err := storeObligationWithCause(ctx, tx, ReconcileInput{
 			View: write.plan.View, Pack: pack, AsOf: write.plan.Anchor,
 			SourceEvent: write.event.ID, Actor: write.payload.Actor, Now: write.now,
 		}, obligation, cause); err != nil {

@@ -204,6 +204,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		regOpts = append(regOpts, registration.WithSuspensionFilingPort(suspensionFiling))
 	}
 	regOpts = withFilingReadPorts(regOpts, filingMode, config.filingStore)
+	regOpts = withFilingPreparePort(regOpts, filingMode, config.filingStore, pack, c)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
