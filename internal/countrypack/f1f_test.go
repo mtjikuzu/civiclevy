@@ -13,6 +13,7 @@ const (
 	f1fVATFileTwo       = "republic-of-example/vat_monthly-v2.json"
 	f1fQuarterlyFileOne = "republic-of-example/vat_quarterly-v1.json"
 	f1fIncomeFileOne    = "republic-of-example/income_annual-v1.json"
+	f1fPayeAnnualFile   = "republic-of-example/paye_annual-v1.json"
 	f1fPayeFileOne      = "republic-of-example/paye_monthly-v1.json"
 	f1fVATType          = "vat_monthly"
 )
@@ -38,8 +39,9 @@ func f1fCloneObject(t *testing.T, value map[string]any) map[string]any {
 func f1fEdition(t *testing.T) (map[string]any, map[string]map[string]any) {
 	t.Helper()
 	pack := f1fDecodeObject(t, validPackBytes(t))
-	definitions := make(map[string]map[string]any, 4)
-	for _, name := range []string{f1fVATFileOne, f1fQuarterlyFileOne, f1fIncomeFileOne, f1fPayeFileOne} {
+	definitions := make(map[string]map[string]any, 5)
+	for _, name := range []string{f1fVATFileOne, f1fQuarterlyFileOne, f1fIncomeFileOne,
+		f1fPayeAnnualFile, f1fPayeFileOne} {
 		data, err := packsFS.ReadFile("packs/" + name)
 		if err != nil {
 			t.Fatalf("read reference definition %s: %v", name, err)
@@ -109,8 +111,8 @@ func TestF1fReferencePackLoadsVATMonthlyDefinitionVersion1(t *testing.T) {
 		t.Fatalf("load reference pack: %v", err)
 	}
 	defs := pack.ReturnDefinitions()
-	if len(defs) != 4 {
-		t.Fatalf("reference definitions = %d, want 4", len(defs))
+	if len(defs) != 5 {
+		t.Fatalf("reference definitions = %d, want 5", len(defs))
 	}
 	var vat ReturnDefinition
 	for _, def := range defs {
@@ -500,6 +502,11 @@ func TestF1fMalformedDefinitionFileFailsStartup(t *testing.T) {
 			t.Fatalf("read paye definition: %v", readErr)
 		}
 		files["packs/"+f1fPayeFileOne] = &fstest.MapFile{Data: payeData}
+		annualData, readErr := packsFS.ReadFile("packs/" + f1fPayeAnnualFile)
+		if readErr != nil {
+			t.Fatalf("read annual paye definition: %v", readErr)
+		}
+		files["packs/"+f1fPayeAnnualFile] = &fstest.MapFile{Data: annualData}
 		files["packs/"+f1fVATFileOne] = &fstest.MapFile{Data: []byte(raw)}
 		_, err = LoadWithFS(files, "packs/republic-of-example.json", testClock())
 		assertNamedFailure(t, err, "filing.returnTypes.vat_monthly", "")

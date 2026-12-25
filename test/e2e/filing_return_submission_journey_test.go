@@ -361,6 +361,7 @@ func filingAssertJ02Receipt(t *testing.T, a *app, ref string,
 		public.FiledOn != subject.FiledOn || !public.FiledAt.Equal(version.FiledAt) {
 		t.Fatalf("public receipt verification = %+v, signed subject = %+v", public, subject)
 	}
+	filingAssertJ02ReceiptDocument(t, a, path, receipt, version)
 }
 
 func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.ReturnVersionView) {
