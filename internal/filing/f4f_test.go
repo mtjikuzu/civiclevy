@@ -239,7 +239,7 @@ func TestF4fCounterGateUsesSegmentOnFilingDay(t *testing.T) {
 	pack := f4fPackMandatoryLarge(t)
 	st := openFilingTestStore(t)
 	clock := &f1lMutableClock{at: time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)}
-	handler := filing.NewReturnHandler(st, pack, clock)
+	handler := filing.NewReturnHandler(st, pack, clock, f1oTestOptions()...)
 	service := filing.NewReturnService(st, pack, clock, f1oTestOptions()...)
 	f1iSeedRegistration(t, st, "typereg-1")
 	if _, err := st.Exec(t.Context(),

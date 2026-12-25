@@ -303,9 +303,24 @@ func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.Retur
 		a.filingSubmitCall(t, "read version 1", http.MethodGet,
 			"/api/v1/returns/"+ref+"/versions/1", testTokenApplicant1, "", ""),
 		http.StatusOK)
-	if detail.Digest != version.Digest || len(detail.History) != 1 ||
-		detail.History[0].ToState != filing.ReturnStateSubmitted {
+	if detail.Digest != version.Digest || detail.State != filing.ReturnStateAssessed ||
+		len(detail.History) != 2 ||
+		detail.History[0].ToState != filing.ReturnStateSubmitted ||
+		detail.History[1].ToState != filing.ReturnStateAssessed {
 		t.Fatalf("version 1 = %+v", detail)
+	}
+	assessment := journeyDecodeResponse[filing.AssessmentView](t, "read assessment",
+		a.filingSubmitCall(t, "read assessment", http.MethodGet,
+			"/api/v1/returns/"+ref+"/versions/1/assessment", testTokenApplicant1, "", ""),
+		http.StatusOK)
+	if assessment.Return != ref || assessment.Version != 1 ||
+		assessment.Outcome != filing.AssessmentOutcomePassed ||
+		assessment.DeclaredTaxDue != "15000.00" || assessment.AssessedTaxDue != "15000.00" ||
+		assessment.PackEdition != "EXAMPLE-1" || assessment.PackChecksum != a.pack.Checksum() ||
+		len(assessment.RuleRows) != 1 || assessment.RuleRows[0].Rate != "10" ||
+		assessment.RuleRows[0].From != "2026-01-01" ||
+		assessment.Computed["box_05_net_tax_due"] != "15000.00" {
+		t.Fatalf("assessment = %+v", assessment)
 	}
 	other := a.filingSubmitCall(t, "other applicant reads version", http.MethodGet,
 		"/api/v1/returns/"+ref+"/versions/1", testTokenApplicant2, "", "")
@@ -315,14 +330,18 @@ func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.Retur
 func filingAssertJ02Rows(t *testing.T, a *app, ref string, version filing.ReturnVersionView) {
 	t.Helper()
 	if got := readJSONCount(t, a.filingStore,
-		`SELECT count(*) FROM filing.return_version WHERE "return" = $1 AND state = 'submitted'`,
+		`SELECT count(*) FROM filing.return_version WHERE "return" = $1 AND state = 'assessed'`,
 		ref); got != 1 {
-		t.Fatalf("stored submitted versions = %d, want 1", got)
+		t.Fatalf("stored assessed versions = %d, want 1", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.return_version_history WHERE "return" = $1`,
-		ref); got != 1 {
-		t.Fatalf("stored version history rows = %d, want 1", got)
+		ref); got != 2 {
+		t.Fatalf("stored version history rows = %d, want 2", got)
+	}
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM filing.assessment WHERE "return" = $1`, ref); got != 1 {
+		t.Fatalf("stored assessment rows = %d, want 1", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.return_draft WHERE "return" = $1`, ref); got != 0 {
@@ -332,6 +351,16 @@ func filingAssertJ02Rows(t *testing.T, a *app, ref string, version filing.Return
 		`SELECT count(*) FROM filing.outbox WHERE event_type = $1`,
 		filing.EventType(filing.ActionReturnSubmitted)); got != 1 {
 		t.Fatalf("return_submitted events = %d, want 1", got)
+	}
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM filing.outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionReturnAssessed)); got != 1 {
+		t.Fatalf("return_assessed events = %d, want 1", got)
+	}
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM core.pack_archive WHERE checksum = $1`,
+		a.pack.Checksum()); got != 1 {
+		t.Fatalf("archived pack editions = %d, want 1", got)
 	}
 	filingAssertJ02ReceiptRow(t, a, ref, version)
 }
@@ -502,7 +531,16 @@ func TestFilingJ03DeadlineSecondByLocalDateThroughHTTP(t *testing.T) {
 		t.Fatalf("return_submitted events = %d, want 2", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
-		`SELECT count(*) FROM filing.return_version WHERE state = 'submitted'`); got != 2 {
-		t.Fatalf("submitted versions = %d, want 2", got)
+		`SELECT count(*) FROM filing.return_version WHERE state = 'assessed'`); got != 2 {
+		t.Fatalf("assessed versions = %d, want 2", got)
+	}
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM filing.assessment`); got != 2 {
+		t.Fatalf("assessments = %d, want 2", got)
+	}
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM filing.outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionReturnAssessed)); got != 2 {
+		t.Fatalf("return_assessed events = %d, want 2", got)
 	}
 }

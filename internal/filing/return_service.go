@@ -82,6 +82,7 @@ type ReturnService struct {
 	pack          *countrypack.Pack
 	clock         clock.Clock
 	receiptSigner ReceiptSigner
+	assessment    *AssessmentService
 }
 
 // ReturnServiceOption configures a ReturnService.
@@ -100,7 +101,10 @@ func NewReturnService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	s := &ReturnService{store: st, pack: pack, clock: c}
+	s := &ReturnService{
+		store: st, pack: pack, clock: c,
+		assessment: NewAssessmentService(st, pack, c),
+	}
 	for _, opt := range opts {
 		opt(s)
 	}

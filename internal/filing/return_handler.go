@@ -23,6 +23,7 @@ const (
 	ReturnSubmissionPath  = "/api/v1/returns/{return}/submission"
 	ReturnVersionsPath    = "/api/v1/returns/{return}/versions"
 	ReturnVersionPath     = "/api/v1/returns/{return}/versions/{n}"
+	ReturnAssessmentPath  = "/api/v1/returns/{return}/versions/{n}/assessment"
 	ReturnReceiptPath     = "/api/v1/returns/{return}/versions/{n}/receipt"
 )
 
@@ -74,6 +75,7 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(ReturnSubmissionPath, submission.ServeHTTP, httproute.POST(returnSubmissionAccess))
 	mux.Handle(ReturnVersionsPath, h.handleVersions, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnVersionPath, h.handleVersion, httproute.GET(returnReadAccess))
+	mux.Handle(ReturnAssessmentPath, h.handleAssessment, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnReceiptPath, h.handleReceipt, httproute.GET(returnReadAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
@@ -189,6 +191,23 @@ func (h returnHandler) handleVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.GetVersion(r.Context(), actor, r.PathValue("return"), version)
+	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h returnHandler) handleAssessment(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	version, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || version < 1 {
+		h.handleNotFound(w, r)
+		return
+	}
+	view, err := h.service.GetAssessment(r.Context(), actor, r.PathValue("return"), version)
 	writeReturnResult(w, r, http.StatusOK, view, err)
 }
 
