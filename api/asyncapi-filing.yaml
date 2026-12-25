@@ -56,6 +56,8 @@ x-catalogue:
     - '#/channels/returns/messages/finding_recorded'
   return_submitted:
     - '#/channels/returns/messages/submitted'
+  return_version_superseded:
+    - '#/channels/returns/messages/version_superseded'
 channels:
   accounting:
     address: accounting.liability_handoffs
@@ -166,6 +168,9 @@ channels:
       submitted:
         x-actions: [return_submitted]
         payload: {$ref: '#/components/schemas/ReturnSubmitted'}
+      version_superseded:
+        x-actions: [return_version_superseded]
+        payload: {$ref: '#/components/schemas/ReturnVersionSuperseded'}
   risk:
     address: filing.risk_facts
     description: Filing's risk facts, ordered by registration reference.
@@ -499,6 +504,15 @@ components:
         nil: {type: boolean}
         taxpayer_reference: {type: string, minLength: 1}
         registration_reference: {type: string, minLength: 1}
+    ReturnVersionSuperseded:
+      type: object
+      required: [schema_id, schema_version, return, old_version, new_version]
+      properties:
+        schema_id: {type: string, const: ReturnVersionSuperseded}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        old_version: {type: integer, minimum: 1}
+        new_version: {type: integer, minimum: 1}
     Payload:
       type: object
       required: [schema_id, schema_version]

@@ -830,7 +830,8 @@ func (a *AssessmentService) Get(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return AssessmentView{}, err
 	}
-	if err := authorizeReturnRead(actor, record, a.pack); err != nil {
+	checker := accessChecker{q: a.store, pack: a.pack, clock: a.clock}
+	if err := checker.authorizeReturnRead(ctx, actor, record); err != nil {
 		return AssessmentView{}, err
 	}
 	if record.viewState == ViewBootstrapping {
