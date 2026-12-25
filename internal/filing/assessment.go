@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
+	"reflect"
 	"strconv"
 	"time"
 
@@ -45,6 +47,10 @@ const (
 	returnVersionCauseAssessed = "assessed"
 	assessmentFieldsKey        = "fields"
 	assessmentNilKey           = "nil"
+
+	replayPointerAssessment = "/assessment"
+	replayPointerEdition    = "/pack_edition"
+	replayPointerChecksum   = "/pack_checksum"
 )
 
 // ReturnAssessedPayload is the typed payload of a return_assessed event.
@@ -370,12 +376,18 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 func (a *AssessmentService) computeAssessment(definition countrypack.ReturnDefinition,
 	record assessmentVersionRecord, now time.Time,
 ) (assessmentInput, error) {
-	content, err := decodeSubmittedContent(record.content, definition, a.pack)
+	return computeAssessmentWithPack(a.pack, definition, record, now)
+}
+
+func computeAssessmentWithPack(pack *countrypack.Pack,
+	definition countrypack.ReturnDefinition, record assessmentVersionRecord, now time.Time,
+) (assessmentInput, error) {
+	content, err := decodeSubmittedContent(record.content, definition, pack)
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("decode return version %s/v%d content for assessment: %w",
 			record.returnRef, record.versionNo, err)
 	}
-	inputs, issues, err := draftInputs(definition, a.pack, content.Fields)
+	inputs, issues, err := draftInputs(definition, pack, content.Fields)
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("decode return version %s/v%d inputs for assessment: %w",
 			record.returnRef, record.versionNo, err)
@@ -385,7 +397,7 @@ func (a *AssessmentService) computeAssessment(definition countrypack.ReturnDefin
 			record.returnRef, record.versionNo, len(issues))
 	}
 	computed, rules, err := formula.EvaluatePinned(FormulaDefinition(definition), inputs,
-		record.periodStart, formulaPolicy(a.pack))
+		record.periodStart, formulaPolicy(pack))
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d: %w",
 			record.returnRef, record.versionNo, err)
@@ -417,15 +429,15 @@ func (a *AssessmentService) computeAssessment(definition countrypack.ReturnDefin
 		Outcome:           AssessmentOutcomePassed,
 		DefinitionCode:    record.definitionCode,
 		DefinitionVersion: record.definitionVersion,
-		PackEdition:       a.pack.Edition,
-		PackChecksum:      a.pack.Checksum(),
+		PackEdition:       pack.Edition,
+		PackChecksum:      pack.Checksum(),
 		EngineVersion:     formula.EngineVersion,
 		RuleRows:          rules,
 		InputsDigest:      digest,
 		Computed:          wireComputedValues(definition, computed),
 		DeclaredTaxDue:    declared.String(),
 		AssessedTaxDue:    assessed.String(),
-		Currency:          a.pack.Currency,
+		Currency:          pack.Currency,
 		DueDate:           record.effectiveDueDate,
 		FiledOn:           record.filedOn,
 	}
@@ -434,7 +446,7 @@ func (a *AssessmentService) computeAssessment(definition countrypack.ReturnDefin
 		payload: ReturnAssessedPayload{
 			Return: record.returnRef, Version: record.versionNo,
 			Outcome: view.Outcome, TaxDue: assessed.String(),
-			PackEdition: a.pack.Edition,
+			PackEdition: pack.Edition,
 		},
 		declaredMinor:  declared.MinorUnits(),
 		assessedMinor:  assessed.MinorUnits(),
@@ -707,7 +719,9 @@ func (s *ReturnService) GetAssessment(ctx context.Context, actor auth.Principal,
 }
 
 // Get returns the stored assessment of one version after the same access
-// rules as reading the return version.
+// rules as reading the return version. Before serving the pins it replays the
+// assessment from the archived edition named by those pins and checks that the
+// recomputed result equals the stored one.
 func (a *AssessmentService) Get(ctx context.Context, actor auth.Principal,
 	returnRef string, versionNo int,
 ) (AssessmentView, error) {
@@ -724,15 +738,71 @@ func (a *AssessmentService) Get(ctx context.Context, actor auth.Principal,
 	if record.viewState == ViewBootstrapping {
 		return AssessmentView{}, registrationViewNotReady()
 	}
-	return loadAssessmentView(ctx, a.store, a.pack, returnRef, versionNo)
+	return a.replayAssessment(ctx, returnRef, versionNo)
 }
 
-func loadAssessmentView(ctx context.Context, q ViewQueryer, pack *countrypack.Pack,
-	returnRef string, versionNo int,
+type storedAssessmentRow struct {
+	view          AssessmentView
+	ruleRows      []byte
+	computed      []byte
+	declaredMinor int64
+	assessedMinor int64
+}
+
+func (a *AssessmentService) replayAssessment(ctx context.Context, returnRef string,
+	versionNo int,
 ) (AssessmentView, error) {
-	var view AssessmentView
-	var ruleRows, computed []byte
-	var declaredMinor, assessedMinor int64
+	row, err := loadStoredAssessmentRow(ctx, a.store, returnRef, versionNo)
+	if err != nil {
+		return AssessmentView{}, err
+	}
+	pack, err := loadArchivedPack(ctx, a.store, row.view.PackChecksum, row.view.PackEdition)
+	if err != nil {
+		return AssessmentView{}, err
+	}
+	stored, err := loadAssessmentView(ctx, a.store, pack, returnRef, versionNo)
+	if err != nil {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
+			"the stored assessment could not be decoded from its pinned edition")
+	}
+	record, found, err := loadReplayVersionRecord(ctx, a.store, returnRef, versionNo)
+	if err != nil {
+		return AssessmentView{}, err
+	}
+	if !found {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
+			"the assessed return version could not be loaded for replay")
+	}
+	if record.definitionCode != stored.DefinitionCode ||
+		record.definitionVersion != stored.DefinitionVersion {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
+			"the stored assessment definition does not match its return version")
+	}
+	record.definitionCode = stored.DefinitionCode
+	record.definitionVersion = stored.DefinitionVersion
+	record.effectiveDueDate = stored.DueDate
+	definition, ok := returnDefinitionVersion(pack, stored.DefinitionCode, stored.DefinitionVersion)
+	if !ok {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
+			"the pinned return definition is missing from the archived pack edition")
+	}
+	input, err := computeAssessmentWithPack(pack, definition, record, time.Time{})
+	if err != nil {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
+			"the assessment could not be recomputed from its pinned inputs")
+	}
+	if !reflect.DeepEqual(stored, input.view) {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
+			"the recomputed assessment does not match the stored result")
+	}
+	return stored, nil
+}
+
+func loadStoredAssessmentRow(ctx context.Context, q ViewQueryer, returnRef string,
+	versionNo int,
+) (storedAssessmentRow, error) {
+	var row storedAssessmentRow
+	view := &row.view
 	err := q.QueryRow(ctx,
 		`SELECT "return", version_no, outcome, definition_code, definition_version,
 		        pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
@@ -741,19 +811,24 @@ func loadAssessmentView(ctx context.Context, q ViewQueryer, pack *countrypack.Pa
 		returnRef, versionNo).
 		Scan(&view.Return, &view.Version, &view.Outcome, &view.DefinitionCode,
 			&view.DefinitionVersion, &view.PackEdition, &view.PackChecksum,
-			&view.EngineVersion, &ruleRows, &view.InputsDigest, &computed,
-			&declaredMinor, &assessedMinor, &view.Currency, &view.DueDate,
+			&view.EngineVersion, &row.ruleRows, &view.InputsDigest, &row.computed,
+			&row.declaredMinor, &row.assessedMinor, &view.Currency, &view.DueDate,
 			&view.FiledOn)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return AssessmentView{}, domain.ErrNotFound
+		return storedAssessmentRow{}, domain.ErrNotFound
 	}
 	if err != nil {
-		return AssessmentView{}, fmt.Errorf("load assessment %s/v%d: %w",
+		return storedAssessmentRow{}, fmt.Errorf("load assessment %s/v%d: %w",
 			returnRef, versionNo, err)
 	}
-	if err := json.Unmarshal(ruleRows, &view.RuleRows); err != nil {
+	return row, nil
+}
+
+func decodeStoredAssessment(row storedAssessmentRow, pack *countrypack.Pack) (AssessmentView, error) {
+	view := row.view
+	if err := json.Unmarshal(row.ruleRows, &view.RuleRows); err != nil {
 		return AssessmentView{}, fmt.Errorf("decode assessment %s/v%d rule rows: %w",
-			returnRef, versionNo, err)
+			view.Return, view.Version, err)
 	}
 	if view.RuleRows == nil {
 		view.RuleRows = []formula.RuleRow{}
@@ -761,26 +836,108 @@ func loadAssessmentView(ctx context.Context, q ViewQueryer, pack *countrypack.Pa
 	definition, ok := returnDefinitionVersion(pack, view.DefinitionCode, view.DefinitionVersion)
 	if !ok {
 		return AssessmentView{}, fmt.Errorf("assessment %s/v%d pins missing definition %s version %d",
-			returnRef, versionNo, view.DefinitionCode, view.DefinitionVersion)
+			view.Return, view.Version, view.DefinitionCode, view.DefinitionVersion)
 	}
-	view.Computed, err = storedAssessmentComputed(definition, pack, computed)
+	computed, err := storedAssessmentComputed(definition, pack, row.computed)
 	if err != nil {
 		return AssessmentView{}, fmt.Errorf("decode assessment %s/v%d computed values: %w",
-			returnRef, versionNo, err)
+			view.Return, view.Version, err)
 	}
-	declared, err := assessmentMoney(declaredMinor, view.Currency, pack)
+	view.Computed = computed
+	declared, err := assessmentMoney(row.declaredMinor, view.Currency, pack)
 	if err != nil {
 		return AssessmentView{}, fmt.Errorf("decode assessment %s/v%d declared tax due: %w",
-			returnRef, versionNo, err)
+			view.Return, view.Version, err)
 	}
-	assessed, err := assessmentMoney(assessedMinor, view.Currency, pack)
+	assessed, err := assessmentMoney(row.assessedMinor, view.Currency, pack)
 	if err != nil {
 		return AssessmentView{}, fmt.Errorf("decode assessment %s/v%d assessed tax due: %w",
-			returnRef, versionNo, err)
+			view.Return, view.Version, err)
 	}
 	view.DeclaredTaxDue = declared
 	view.AssessedTaxDue = assessed
 	return view, nil
+}
+
+func loadAssessmentView(ctx context.Context, q ViewQueryer, pack *countrypack.Pack,
+	returnRef string, versionNo int,
+) (AssessmentView, error) {
+	row, err := loadStoredAssessmentRow(ctx, q, returnRef, versionNo)
+	if err != nil {
+		return AssessmentView{}, err
+	}
+	return decodeStoredAssessment(row, pack)
+}
+
+func loadArchivedPack(ctx context.Context, q ViewQueryer, checksum, edition string) (
+	*countrypack.Pack, error,
+) {
+	if q == nil {
+		return nil, errors.New("filing assessment query unavailable")
+	}
+	var data []byte
+	err := q.QueryRow(ctx,
+		`SELECT edition FROM core.pack_archive WHERE checksum = $1`, checksum).Scan(&data)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, replayUnavailable(replayPointerEdition,
+			"the archived pack edition for this assessment is missing")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load archived pack edition %s: %w", checksum, err)
+	}
+	var pack countrypack.Pack
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&pack); err != nil {
+		return nil, replayUnavailable(replayPointerChecksum,
+			"the archived pack edition cannot be decoded")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, replayUnavailable(replayPointerChecksum,
+			"the archived pack edition has trailing content")
+	}
+	if pack.Edition != edition {
+		return nil, replayUnavailable(replayPointerEdition,
+			"the archived pack edition does not match the assessment pin")
+	}
+	if pack.Checksum() != checksum {
+		return nil, replayUnavailable(replayPointerChecksum,
+			"the archived pack edition checksum does not match the assessment pin")
+	}
+	return &pack, nil
+}
+
+func loadReplayVersionRecord(ctx context.Context, q ViewQueryer, returnRef string,
+	versionNo int,
+) (assessmentVersionRecord, bool, error) {
+	if q == nil {
+		return assessmentVersionRecord{}, false, errors.New("filing assessment query unavailable")
+	}
+	var record assessmentVersionRecord
+	err := q.QueryRow(ctx,
+		`SELECT v."return", v.version_no, v.definition_code, v.definition_version,
+		        v.content, v.nil, v.filed_on, o.period_start
+		 FROM return_version v
+		 JOIN tax_return tr ON tr.reference = v."return"
+		 JOIN obligation o ON o.reference = tr.obligation
+		 WHERE v."return" = $1 AND v.version_no = $2`,
+		returnRef, versionNo).
+		Scan(&record.returnRef, &record.versionNo, &record.definitionCode,
+			&record.definitionVersion, &record.content, &record.nil,
+			&record.filedOn, &record.periodStart)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return assessmentVersionRecord{}, false, nil
+	}
+	if err != nil {
+		return assessmentVersionRecord{}, false,
+			fmt.Errorf("load return version %s/v%d for replay: %w", returnRef, versionNo, err)
+	}
+	return record, true, nil
+}
+
+func replayUnavailable(pointer, detail string) error {
+	return domain.NewConflict(domain.ReasonReplayUnavailable, pointer, detail)
 }
 
 func storedAssessmentComputed(definition countrypack.ReturnDefinition,
