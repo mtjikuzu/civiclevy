@@ -330,6 +330,7 @@ func (s *Service) newMandate(ctx context.Context, tx pgx.Tx, in mandateOfferInpu
 		Actions: in.actions, TaxTypes: in.taxTypes, ValidFrom: in.dates[0], ValidUntil: in.dates[1],
 		State: MandateStateOffered, GrantedBy: string(actor.ID), GrantedAt: in.now,
 		PackVersion: s.pack.Edition, Revision: 1, CreatedAt: in.now,
+		representativePrincipal: agent.principal,
 	}
 	var bankSignature string
 	if slices.Contains(m.Actions, party.WalkInBankAction) {
@@ -696,7 +697,8 @@ func (s *Service) applyMandateTransition(ctx context.Context, tx pgx.Tx, in mand
 	if target == MandateStateAccepted {
 		reasonText = "mandate accepted"
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: clientParty.Office, previous: previous, next: target, changed: event.ChangedFields, reason: reasonText, purpose: mandatePurpose, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	facts := mandateFactsFor(updated, target)
+	if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: clientParty.Office, previous: previous, next: target, changed: event.ChangedFields, reason: reasonText, purpose: mandatePurpose, channel: channelForActor(actor), requestID: requestID, mandateEventFacts: facts}); err != nil {
 		return RepresentativeMandate{}, err
 	}
 	return updated, nil
@@ -716,7 +718,24 @@ func mandateEndReason(target string, reason *string) string {
 }
 
 func (s *Service) writeMandateHistory(ctx context.Context, tx pgx.Tx, in mandateHistoryInput) error {
-	return s.writeHistory(ctx, tx, historyInput{target: in.m.Reference, revision: 1, action: in.action, actor: in.actor.ID, office: in.office, previous: in.previous, next: in.m.State, changed: in.changed, reason: "", purpose: in.purpose, channel: channelForActor(in.actor), requestID: in.requestID})
+	facts := mandateFactsFor(in.m, in.m.State)
+	return s.writeHistory(ctx, tx, historyInput{target: in.m.Reference, revision: 1, action: in.action, actor: in.actor.ID, office: in.office, previous: in.previous, next: in.m.State, changed: in.changed, reason: "", purpose: in.purpose, channel: channelForActor(in.actor), requestID: in.requestID, mandateEventFacts: facts})
+}
+
+// mandateFactsFor builds the mandate scope a consumer needs to keep its own
+// copy of the mandate view.
+func mandateFactsFor(m RepresentativeMandate, state string) mandateEventFacts {
+	return mandateEventFacts{
+		actions:                 slices.Clone(m.Actions),
+		clientReference:         m.Client,
+		mandateReference:        m.Reference,
+		representativePrincipal: m.representativePrincipal,
+		representativeReference: m.Representative,
+		state:                   state,
+		taxTypes:                slices.Clone(m.TaxTypes),
+		validFrom:               m.ValidFrom,
+		validUntil:              m.ValidUntil,
+	}
 }
 
 func (s *Service) handleMandateWriteRefusal(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -765,7 +784,8 @@ func (s *Service) expireMandatesTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		if !updated {
 			continue
 		}
-		if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: fallbackOffice, previous: previous, next: MandateStateExpired, changed: event.ChangedFields, reason: mandateExpiredReason, purpose: mandatePurpose, channel: channelService, requestID: requestID}); err != nil {
+		facts := mandateFactsFor(m, MandateStateExpired)
+		if err := s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: actor.ID, office: fallbackOffice, previous: previous, next: MandateStateExpired, changed: event.ChangedFields, reason: mandateExpiredReason, purpose: mandatePurpose, channel: channelService, requestID: requestID, mandateEventFacts: facts}); err != nil {
 			return err
 		}
 		result.Order = append(result.Order, DailyWorkStep{

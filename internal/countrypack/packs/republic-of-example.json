@@ -71,6 +71,12 @@
       "mandatoryElectronicSegments": ["large"]
     },
     "dormantPolicy": "waive",
+    "nonFilers": {
+      "escalationDays": {
+        "default": 90,
+        "bySegment": { "large": 30 }
+      }
+    },
     "returnTypes": [
       { "code": "income_annual", "taxType": "income_tax", "cadences": ["annual"], "opens": "period_end",
         "dueRule": { "kind": "months_after_period_end", "months": 6, "day": 30 },
