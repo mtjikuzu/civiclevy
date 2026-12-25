@@ -180,7 +180,8 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 		"performance_snapshot", "performance_snapshot_row", "post_filing_finding",
 		"registration_view", "registration_view_fact", "relief_check_skip",
 		"relief_hold_view", "request", "request_contributor", "request_history",
-		"request_vote", "return_draft", "return_version", "return_version_history",
+		"request_vote", "return_attachment", "return_draft", "return_version",
+		"return_version_history",
 		"source_checkpoint", "tax_return",
 	}
 	var tables []string
