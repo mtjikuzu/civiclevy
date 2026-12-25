@@ -1,10 +1,14 @@
 package filing_test
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -88,10 +92,18 @@ func f6iSeedReturn(t *testing.T, st *store.Store,
 	}
 }
 
-func f6iSeedVersion(t *testing.T, st *store.Store,
-	returnRef string, version int, kind, state, channel string, nilReturn bool,
-	filedAt time.Time, filedOn string,
-) {
+type f6iVersionSpec struct {
+	returnRef string
+	version   int
+	kind      string
+	state     string
+	channel   string
+	nilReturn bool
+	filedAt   time.Time
+	filedOn   string
+}
+
+func f6iSeedVersion(t *testing.T, st *store.Store, v f6iVersionSpec) {
 	t.Helper()
 	if _, err := st.Exec(t.Context(),
 		`INSERT INTO return_version
@@ -100,19 +112,32 @@ func f6iSeedVersion(t *testing.T, st *store.Store,
 		  submitted_by, on_behalf_of, filed_at, filed_on, revision)
 		 VALUES ($1, $2, $3, $4, $5, $6, 'vat_monthly', 1, '{}'::jsonb,
 		         repeat('a', 64), $7, '', '[]'::jsonb, 'principal-owner', '', $8, $9, 1)`,
-		returnRef, version, kind, version-1, state, channel, nilReturn,
-		filedAt.UTC(), filedOn); err != nil {
-		t.Fatalf("insert return version %s/v%d: %v", returnRef, version, err)
+		v.returnRef, v.version, v.kind, v.version-1, v.state, v.channel, v.nilReturn,
+		v.filedAt.UTC(), v.filedOn); err != nil {
+		t.Fatalf("insert return version %s/v%d: %v", v.returnRef, v.version, err)
 	}
 }
 
-func f6iSeedFiledReturn(t *testing.T, st *store.Store,
-	returnRef, registration, obligation, kind, state, channel string, nilReturn bool,
-	filedAt time.Time, filedOn string,
-) {
+type f6iFiledReturnSpec struct {
+	returnRef    string
+	registration string
+	obligation   string
+	kind         string
+	state        string
+	channel      string
+	nilReturn    bool
+	filedAt      time.Time
+	filedOn      string
+}
+
+func f6iSeedFiledReturn(t *testing.T, st *store.Store, spec f6iFiledReturnSpec) {
 	t.Helper()
-	f6iSeedReturn(t, st, returnRef, registration, obligation)
-	f6iSeedVersion(t, st, returnRef, 1, kind, state, channel, nilReturn, filedAt, filedOn)
+	f6iSeedReturn(t, st, spec.returnRef, spec.registration, spec.obligation)
+	f6iSeedVersion(t, st, f6iVersionSpec{
+		returnRef: spec.returnRef, version: 1, kind: spec.kind, state: spec.state,
+		channel: spec.channel, nilReturn: spec.nilReturn, filedAt: spec.filedAt,
+		filedOn: spec.filedOn,
+	})
 }
 
 const f6iPeriod = "2027-Q1"
@@ -150,20 +175,24 @@ func f6iAssertMeasures(t *testing.T, rows map[string]filing.PerformanceRow,
 	}
 }
 
-func f6iAllMeasures(due, onTime, late, unfiled, electronic, nilReturns,
-	chronic, autoCorrected, deemed, replaced int64,
-) map[string][2]int64 {
+type f6iCounts struct {
+	due, onTime, late, unfiled, electronic int64
+	nilReturns, chronic                    int64
+	autoCorrected, deemed, replaced        int64
+}
+
+func f6iAllMeasures(c f6iCounts) map[string][2]int64 {
 	return map[string][2]int64{
-		filing.PerformanceMeasureObligationsDue:          {due, due},
-		filing.PerformanceMeasureFiledOnTime:             {onTime, due},
-		filing.PerformanceMeasureFiledLate:               {late, due},
-		filing.PerformanceMeasureUnfiled:                 {unfiled, due},
-		filing.PerformanceMeasureFiledElectronically:     {electronic, due},
-		filing.PerformanceMeasureNil:                     {nilReturns, due},
-		filing.PerformanceMeasureChronicNilRegistrations: {chronic, due},
-		filing.PerformanceMeasureAutoCorrected:           {autoCorrected, due},
-		filing.PerformanceMeasureDeemed:                  {deemed, due},
-		filing.PerformanceMeasureDeemedReplaced:          {replaced, due},
+		filing.PerformanceMeasureObligationsDue:          {c.due, c.due},
+		filing.PerformanceMeasureFiledOnTime:             {c.onTime, c.due},
+		filing.PerformanceMeasureFiledLate:               {c.late, c.due},
+		filing.PerformanceMeasureUnfiled:                 {c.unfiled, c.due},
+		filing.PerformanceMeasureFiledElectronically:     {c.electronic, c.due},
+		filing.PerformanceMeasureNil:                     {c.nilReturns, c.due},
+		filing.PerformanceMeasureChronicNilRegistrations: {c.chronic, c.due},
+		filing.PerformanceMeasureAutoCorrected:           {c.autoCorrected, c.due},
+		filing.PerformanceMeasureDeemed:                  {c.deemed, c.due},
+		filing.PerformanceMeasureDeemedReplaced:          {c.replaced, c.due},
 	}
 }
 
@@ -186,7 +215,7 @@ func TestF6iBuildsQuarterSnapshotWithExactOnTimeRate(t *testing.T) {
 	if len(snapshot.Rows) != 10 {
 		t.Fatalf("snapshot rows = %d, want ten measures", len(snapshot.Rows))
 	}
-	want := f6iAllMeasures(100, 80, 0, 20, 80, 0, 0, 0, 0, 0)
+	want := f6iAllMeasures(f6iCounts{due: 100, onTime: 80, unfiled: 20, electronic: 80})
 	f6iAssertMeasures(t, rows, "vat", "large", want)
 	f6iAssertSnapshotCounts(t, st, 1)
 	f6iAssertJob(t, st, at, 1)
@@ -219,11 +248,17 @@ func TestF6iBuildsOneCompleteSnapshotPerReportingPeriod(t *testing.T) {
 	pack := f1dReferencePack(t)
 	f6iSeedView(t, st, "reg-two-periods", "vat", "large")
 	f6iSeedObligation(t, st, "ob-q4", "reg-two-periods", "2026-11-01", "2026-12-20", "filed")
-	f6iSeedFiledReturn(t, st, "ret-q4", "reg-two-periods", "ob-q4", "original",
-		"submitted", "api", false, time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC), "2026-12-15")
+	f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+		returnRef: "ret-q4", registration: "reg-two-periods", obligation: "ob-q4",
+		kind: "original", state: "submitted", channel: "api",
+		filedAt: time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC), filedOn: "2026-12-15",
+	})
 	f6iSeedObligation(t, st, "ob-q1", "reg-two-periods", "2026-12-01", "2027-01-20", "filed")
-	f6iSeedFiledReturn(t, st, "ret-q1", "reg-two-periods", "ob-q1", "original",
-		"submitted", "api", false, time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC), "2027-01-15")
+	f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+		returnRef: "ret-q1", registration: "reg-two-periods", obligation: "ob-q1",
+		kind: "original", state: "submitted", channel: "api",
+		filedAt: time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC), filedOn: "2027-01-15",
+	})
 	at := time.Date(2027, time.April, 1, 2, 0, 0, 0, time.UTC)
 	if err := filing.NewDaily(st, pack, newDailyTestClock(at)).RunPerformanceSnapshot(t.Context()); err != nil {
 		t.Fatalf("RunPerformanceSnapshot: %v", err)
@@ -350,7 +385,7 @@ func TestF6iReportsEveryMeasureByTaxTypeAndSegment(t *testing.T) {
 		t.Fatalf("snapshot rows = %d, want 30 for three groups and ten measures", len(snapshot.Rows))
 	}
 	f6iAssertMeasures(t, rows, "vat", "large",
-		f6iAllMeasures(8, 3, 2, 3, 4, 1, 0, 1, 2, 1))
+		f6iAllMeasures(f6iCounts{due: 8, onTime: 3, late: 2, unfiled: 3, electronic: 4, nilReturns: 1, autoCorrected: 1, deemed: 2, replaced: 1}))
 	f6iAssertMeasures(t, rows, "vat", "small", map[string][2]int64{
 		filing.PerformanceMeasureObligationsDue:          {1, 1},
 		filing.PerformanceMeasureFiledOnTime:             {0, 1},
@@ -393,8 +428,12 @@ func f6iSeedMeasureMix(t *testing.T, st *store.Store) {
 	for i, item := range vatLarge {
 		f6iSeedView(t, st, item.ref, "vat", "large")
 		f6iSeedObligation(t, st, item.ob, item.ref, "2027-01-01", item.due, item.state)
-		f6iSeedFiledReturn(t, st, "ret-l"+string(rune('1'+i)), item.ref, item.ob,
-			"original", "submitted", item.channel, item.nilFlag, item.filedAt, item.filedOn)
+		f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+			returnRef: "ret-l" + string(rune('1'+i)), registration: item.ref,
+			obligation: item.ob, kind: "original", state: "submitted",
+			channel: item.channel, nilReturn: item.nilFlag,
+			filedAt: item.filedAt, filedOn: item.filedOn,
+		})
 	}
 	f6iSeedAutoCorrected(t, st)
 	f6iSeedDeemedCases(t, st)
@@ -408,8 +447,10 @@ func f6iSeedAutoCorrected(t *testing.T, st *store.Store) {
 	f6iSeedObligation(t, st, "ob-l4", "reg-l4", "2027-01-01", "2027-03-20", "filed")
 	f6iSeedReturn(t, st, "ret-l4", "reg-l4", "ob-l4")
 	at := time.Date(2027, 3, 25, 9, 0, 0, 0, time.UTC)
-	f6iSeedVersion(t, st, "ret-l4", 1, "original", "replaced", "api", false, at, "2027-03-25")
-	f6iSeedVersion(t, st, "ret-l4", 2, "auto_correction", "submitted", "api", false, at, "2027-03-25")
+	f6iSeedVersion(t, st, f6iVersionSpec{returnRef: "ret-l4", version: 1,
+		kind: "original", state: "replaced", channel: "api", filedAt: at, filedOn: "2027-03-25"})
+	f6iSeedVersion(t, st, f6iVersionSpec{returnRef: "ret-l4", version: 2,
+		kind: "auto_correction", state: "submitted", channel: "api", filedAt: at, filedOn: "2027-03-25"})
 }
 
 func f6iSeedDeemedCases(t *testing.T, st *store.Store) {
@@ -417,16 +458,21 @@ func f6iSeedDeemedCases(t *testing.T, st *store.Store) {
 	// Unfiled obligation with a posted deemed version.
 	f6iSeedView(t, st, "reg-l5", "vat", "large")
 	f6iSeedObligation(t, st, "ob-l5", "reg-l5", "2027-01-01", "2027-02-20", "escalated")
-	f6iSeedFiledReturn(t, st, "ret-l5", "reg-l5", "ob-l5", "deemed", "posted",
-		"api", false, time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC), "2027-03-01")
+	f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+		returnRef: "ret-l5", registration: "reg-l5", obligation: "ob-l5",
+		kind: "deemed", state: "posted", channel: "api",
+		filedAt: time.Date(2027, 3, 1, 9, 0, 0, 0, time.UTC), filedOn: "2027-03-01",
+	})
 	// Actual on-time return replacing a deemed version.
 	f6iSeedView(t, st, "reg-l6", "vat", "large")
 	f6iSeedObligation(t, st, "ob-l6", "reg-l6", "2027-01-01", "2027-02-20", "filed")
 	f6iSeedReturn(t, st, "ret-l6", "reg-l6", "ob-l6")
-	f6iSeedVersion(t, st, "ret-l6", 1, "deemed", "replaced", "api", false,
-		time.Date(2027, 2, 5, 9, 0, 0, 0, time.UTC), "2027-02-05")
-	f6iSeedVersion(t, st, "ret-l6", 2, "original", "submitted", "api", false,
-		time.Date(2027, 2, 10, 9, 0, 0, 0, time.UTC), "2027-02-10")
+	f6iSeedVersion(t, st, f6iVersionSpec{returnRef: "ret-l6", version: 1,
+		kind: "deemed", state: "replaced", channel: "api",
+		filedAt: time.Date(2027, 2, 5, 9, 0, 0, 0, time.UTC), filedOn: "2027-02-05"})
+	f6iSeedVersion(t, st, f6iVersionSpec{returnRef: "ret-l6", version: 2,
+		kind: "original", state: "submitted", channel: "api",
+		filedAt: time.Date(2027, 2, 10, 9, 0, 0, 0, time.UTC), filedOn: "2027-02-10"})
 	// Plain unfiled obligation.
 	f6iSeedView(t, st, "reg-l7", "vat", "large")
 	f6iSeedObligation(t, st, "ob-l7", "reg-l7", "2027-01-01", "2027-02-20", "overdue")
@@ -436,8 +482,11 @@ func f6iSeedAfterCutoff(t *testing.T, st *store.Store) {
 	t.Helper()
 	f6iSeedView(t, st, "reg-l8", "vat", "large")
 	f6iSeedObligation(t, st, "ob-l8", "reg-l8", "2027-01-01", "2027-03-20", "filed")
-	f6iSeedFiledReturn(t, st, "ret-l8", "reg-l8", "ob-l8", "original", "submitted",
-		"api", false, time.Date(2027, 4, 20, 9, 0, 0, 0, time.UTC), "2027-04-20")
+	f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+		returnRef: "ret-l8", registration: "reg-l8", obligation: "ob-l8",
+		kind: "original", state: "submitted", channel: "api",
+		filedAt: time.Date(2027, 4, 20, 9, 0, 0, 0, time.UTC), filedOn: "2027-04-20",
+	})
 }
 
 func f6iSeedExcludedAndOtherGroups(t *testing.T, st *store.Store) {
@@ -450,8 +499,11 @@ func f6iSeedExcludedAndOtherGroups(t *testing.T, st *store.Store) {
 	f6iSeedObligation(t, st, "ob-s1", "reg-s1", "2027-01-01", "2027-01-20", "open")
 	f6iSeedView(t, st, "reg-p1", "paye", "large")
 	f6iSeedObligation(t, st, "ob-p1", "reg-p1", "2027-01-01", "2027-01-15", "filed")
-	f6iSeedFiledReturn(t, st, "ret-p1", "reg-p1", "ob-p1", "original", "submitted",
-		"api", false, time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC), "2027-01-10")
+	f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+		returnRef: "ret-p1", registration: "reg-p1", obligation: "ob-p1",
+		kind: "original", state: "submitted", channel: "api",
+		filedAt: time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC), filedOn: "2027-01-10",
+	})
 }
 
 func TestF6iCountsRegistrationsWithChronicNilRun(t *testing.T) {
@@ -488,8 +540,11 @@ func f6iSeedNilRegistration(t *testing.T, st *store.Store, ref string, nilFlags 
 		f6iSeedObligation(t, st, obligation, ref, periodStart.Format(time.DateOnly),
 			due.Format(time.DateOnly), "filed")
 		filedOn := due.AddDate(0, 0, -10)
-		f6iSeedFiledReturn(t, st, returnRef, ref, obligation, "original", "submitted",
-			"api", nilReturn, filedOn.Add(9*time.Hour), filedOn.Format(time.DateOnly))
+		f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+			returnRef: returnRef, registration: ref, obligation: obligation,
+			kind: "original", state: "submitted", channel: "api", nilReturn: nilReturn,
+			filedAt: filedOn.Add(9 * time.Hour), filedOn: filedOn.Format(time.DateOnly),
+		})
 	}
 }
 
@@ -511,19 +566,17 @@ func TestF6iFailedBuildKeepsPreviousCompleteSnapshotAndResumes(t *testing.T) {
 	f6iSeedSecondSimpleObligation(t, st)
 	at2 := time.Date(2027, time.April, 2, 2, 0, 0, 0, time.UTC)
 	c.Set(at2)
+	f6iInstallRowFailure(t, base)
+	if err := daily.RunPerformanceSnapshot(t.Context()); err == nil {
+		t.Fatal("RunPerformanceSnapshot succeeded despite injected row failure")
+	}
+	f6iAssertPreviousSnapshot(t, st, at1)
+	f6iRemoveRowFailure(t, base)
 	f6iInstallSnapshotFailure(t, base)
 	if err := daily.RunPerformanceSnapshot(t.Context()); err == nil {
-		t.Fatal("RunPerformanceSnapshot succeeded despite injected failure")
+		t.Fatal("RunPerformanceSnapshot succeeded despite injected complete failure")
 	}
-	previous, rows := f6iLoadRows(t, st)
-	if !previous.Cutoff.Equal(at1) {
-		t.Fatalf("cutoff after failed build = %s, want previous complete cutoff %s", previous.Cutoff, at1)
-	}
-	f6iAssertMeasures(t, rows, "vat", "large", map[string][2]int64{
-		filing.PerformanceMeasureObligationsDue: {1, 1},
-		filing.PerformanceMeasureFiledOnTime:    {1, 1},
-	})
-	f6iAssertSnapshotCounts(t, st, 1)
+	f6iAssertPreviousSnapshot(t, st, at1)
 	f6iRemoveSnapshotFailure(t, base)
 	if err := daily.RunPerformanceSnapshot(t.Context()); err != nil {
 		t.Fatalf("resume RunPerformanceSnapshot: %v", err)
@@ -544,20 +597,59 @@ func TestF6iFailedBuildKeepsPreviousCompleteSnapshotAndResumes(t *testing.T) {
 	f6iAssertSnapshotCounts(t, st, 2)
 }
 
+func f6iAssertPreviousSnapshot(t *testing.T, st *store.Store, at time.Time) {
+	t.Helper()
+	previous, rows := f6iLoadRows(t, st)
+	if !previous.Cutoff.Equal(at) {
+		t.Fatalf("cutoff after failed build = %s, want previous complete cutoff %s", previous.Cutoff, at)
+	}
+	f6iAssertMeasures(t, rows, "vat", "large", map[string][2]int64{
+		filing.PerformanceMeasureObligationsDue: {1, 1},
+		filing.PerformanceMeasureFiledOnTime:    {1, 1},
+	})
+	f6iAssertSnapshotCounts(t, st, 1)
+}
+
+func f6iInstallRowFailure(t *testing.T, base string) {
+	t.Helper()
+	execAdmin(t, base, `CREATE FUNCTION filing.filing_test_fail_performance_row()
+		RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected performance row failure';
+		END;
+		$$`)
+	execAdmin(t, base, `CREATE TRIGGER filing_test_fail_performance_row_trigger
+		BEFORE INSERT ON filing.performance_snapshot_row
+		FOR EACH ROW EXECUTE FUNCTION filing.filing_test_fail_performance_row()`)
+}
+
+func f6iRemoveRowFailure(t *testing.T, base string) {
+	t.Helper()
+	execAdmin(t, base,
+		`DROP TRIGGER filing_test_fail_performance_row_trigger ON filing.performance_snapshot_row`)
+	execAdmin(t, base, `DROP FUNCTION filing.filing_test_fail_performance_row()`)
+}
+
 func f6iSeedFirstSimplePeriod(t *testing.T, st *store.Store) {
 	t.Helper()
 	f6iSeedView(t, st, "reg-one", "vat", "large")
 	f6iSeedObligation(t, st, "ob-one", "reg-one", "2026-12-01", "2027-01-20", "filed")
-	f6iSeedFiledReturn(t, st, "ret-one", "reg-one", "ob-one", "original", "submitted",
-		"api", false, time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC), "2027-01-15")
+	f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+		returnRef: "ret-one", registration: "reg-one", obligation: "ob-one",
+		kind: "original", state: "submitted", channel: "api",
+		filedAt: time.Date(2027, 1, 15, 9, 0, 0, 0, time.UTC), filedOn: "2027-01-15",
+	})
 }
 
 func f6iSeedSecondSimpleObligation(t *testing.T, st *store.Store) {
 	t.Helper()
 	f6iSeedView(t, st, "reg-two", "vat", "large")
 	f6iSeedObligation(t, st, "ob-two", "reg-two", "2027-01-01", "2027-02-20", "filed")
-	f6iSeedFiledReturn(t, st, "ret-two", "reg-two", "ob-two", "original", "submitted",
-		"api", false, time.Date(2027, 2, 15, 9, 0, 0, 0, time.UTC), "2027-02-15")
+	f6iSeedFiledReturn(t, st, f6iFiledReturnSpec{
+		returnRef: "ret-two", registration: "reg-two", obligation: "ob-two",
+		kind: "original", state: "submitted", channel: "api",
+		filedAt: time.Date(2027, 2, 15, 9, 0, 0, 0, time.UTC), filedOn: "2027-02-15",
+	})
 }
 
 func f6iInstallSnapshotFailure(t *testing.T, base string) {
@@ -585,7 +677,7 @@ func f6iRemoveSnapshotFailure(t *testing.T, base string) {
 
 func TestF6iReaderIgnoresIncompleteSnapshotAndTablesAreImmutable(t *testing.T) {
 	t.Parallel()
-	st, _ := f6iOpenStore(t)
+	st, base := f6iOpenStore(t)
 	pack := f1dReferencePack(t)
 	at := time.Date(2027, time.April, 1, 2, 0, 0, 0, time.UTC)
 	f6iSeedFirstSimplePeriod(t, st)
@@ -604,6 +696,15 @@ func TestF6iReaderIgnoresIncompleteSnapshotAndTablesAreImmutable(t *testing.T) {
 	_, found, err := filing.LoadLatestCompletePerformanceSnapshot(t.Context(), st, "2027-Q4")
 	if err != nil || found {
 		t.Fatalf("missing period load found=%v err=%v, want not found without error", found, err)
+	}
+	execAdmin(t, base, `REVOKE SELECT ON filing.performance_snapshot_row FROM civiclevy_filing_runtime`)
+	if _, _, err := filing.LoadLatestCompletePerformanceSnapshot(t.Context(), st, f6iPeriod); err == nil {
+		t.Fatal("reader succeeded without performance_snapshot_row SELECT")
+	}
+	execAdmin(t, base, `GRANT SELECT ON filing.performance_snapshot_row TO civiclevy_filing_runtime`)
+	failing := f6iRowQueryFailer{Store: st}
+	if _, _, err := filing.LoadLatestCompletePerformanceSnapshot(t.Context(), failing, f6iPeriod); err == nil {
+		t.Fatal("reader succeeded when the row query failed")
 	}
 	f6iAssertImmutable(t, st, completeID)
 }
@@ -629,6 +730,17 @@ func f6iInsertIncompleteSnapshot(t *testing.T, st *store.Store, at time.Time) in
 		t.Fatalf("insert incomplete snapshot row: %v", err)
 	}
 	return completeID
+}
+
+type f6iRowQueryFailer struct {
+	*store.Store
+}
+
+func (q f6iRowQueryFailer) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(sql, "performance_snapshot_row") {
+		return nil, errors.New("injected snapshot row query failure")
+	}
+	return q.Store.Query(ctx, sql, args...)
 }
 
 func f6iAssertImmutable(t *testing.T, st *store.Store, completeID int64) {
@@ -723,6 +835,18 @@ func f6iAssertReaderErrors(t *testing.T) {
 		t.Fatal("reader succeeded without performance_snapshot SELECT")
 	}
 	execAdmin(t, base, `GRANT SELECT ON filing.performance_snapshot TO civiclevy_filing_runtime`)
+	if _, err := st.Exec(t.Context(),
+		`INSERT INTO obligation
+		 (reference, registration_reference, return_type, period_start, period_end,
+		  opens_on, statutory_due_date, effective_due_date, extended_due_date,
+		  state, filed_return, revision)
+		 VALUES ('ob-bad-date', 'reg-bad-date', 'vat_monthly', '2027-01-01',
+		         '2027-02-01', '2027-01-01', '2027-01-20', '2027-01-bad', '', 'open', '', 1)`); err != nil {
+		t.Fatalf("seed obligation with invalid due date: %v", err)
+	}
+	if err := filing.NewDaily(st, pack, c).RunPerformanceSnapshot(t.Context()); err == nil {
+		t.Fatal("RunPerformanceSnapshot accepted an invalid due date")
+	}
 	execAdmin(t, base, `REVOKE SELECT ON filing.obligation FROM civiclevy_filing_runtime`)
 	if err := filing.NewDaily(st, pack, c).RunPerformanceSnapshot(t.Context()); err == nil {
 		t.Fatal("RunPerformanceSnapshot succeeded without obligation SELECT")
