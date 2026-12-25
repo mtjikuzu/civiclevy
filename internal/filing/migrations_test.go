@@ -43,7 +43,8 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 		"00022_filing_receipt.sql",
 		"00023_mandate_view.sql",
 		"00024_relief_hold_view.sql",
-		"00025_return_schedule_row.sql",
+		"00025_post_filing_finding.sql",
+		"00026_return_schedule_row.sql",
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("Filing migrations = %v, want %v", entries, want)

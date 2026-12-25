@@ -41,6 +41,7 @@ const (
 	maxExtensionNoticeDays = 366
 	maxGroupMembers        = 1000
 	maxScheduleRows        = 100000
+	maxUploadBytes         = 16 << 20
 	suffixCadences         = ".cadences"
 )
 
@@ -57,6 +58,8 @@ type FilingPolicy struct {
 	Paper FilingPaper `json:"paper"`
 	// Schedules holds the pack-wide schedule limits.
 	Schedules FilingSchedules `json:"schedules"`
+	// Uploads holds the file upload limits.
+	Uploads FilingUploads `json:"uploads"`
 	// DormantPolicy is keep (the default) or waive while a taxpayer is
 	// dormant.
 	DormantPolicy string `json:"dormantPolicy,omitempty"`
@@ -68,6 +71,12 @@ type FilingPolicy struct {
 // FilingSchedules holds the pack-wide schedule limits.
 type FilingSchedules struct {
 	MaxRows int `json:"maxRows"`
+}
+
+// FilingUploads holds the pack's file upload limits.
+type FilingUploads struct {
+	// MaxBytes is the largest accepted import or upload file in bytes.
+	MaxBytes int64 `json:"maxBytes"`
 }
 
 // FilingPaper holds the pack's paper channel settings. Mandatory electronic
@@ -177,6 +186,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkSchedules(); err != nil {
 		return err
 	}
+	if err := p.checkUploads(); err != nil {
+		return err
+	}
 	if err := p.checkReturnTypes(); err != nil {
 		return err
 	}
@@ -239,6 +251,14 @@ func (p *Pack) checkFinalReturn() error {
 	}
 	if days != p.DeregistrationDueInterval() {
 		return invalid(setting, "disagrees with taxes.vat.finalReturnDueDays")
+	}
+	return nil
+}
+
+func (p *Pack) checkUploads() error {
+	const setting = "filing.uploads.maxBytes"
+	if p.Filing.Uploads.MaxBytes <= 0 || p.Filing.Uploads.MaxBytes > maxUploadBytes {
+		return invalid(setting, reasonImpossibleRange)
 	}
 	return nil
 }

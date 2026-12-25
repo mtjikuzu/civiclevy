@@ -105,7 +105,10 @@
         "dueRule": { "kind": "day_of_following_month", "day": 20 },
         "backPeriodGraceDays": 30,
         "definitionFiles": ["republic-of-example/vat_quarterly-v1.json"] }
-    ]
+    ],
+    "uploads": {
+      "maxBytes": 1048576
+    }
   },
   "registryAccess": {
     "emergencyMinutes": 60,

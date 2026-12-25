@@ -119,6 +119,7 @@ func TestF1hReturnsEveryFailedRuleAcrossThreeTiers(t *testing.T) {
 			Kind: formula.ValidationCompare, Tier: formula.TierPostFiling,
 			Reason: "sales_ceiling", Pointer: "/fields/box_01_std_sales",
 			Left: "box_01_std_sales", Operator: "gte", Value: "20000000.00",
+			Visibility: formula.VisibilityOfficer,
 		},
 	)
 	inputs := vatInputs(t, 15000000, 1500000, -100, 0, 500000)
