@@ -29,6 +29,7 @@ func FormulaDefinition(def countrypack.ReturnDefinition) formula.Definition {
 	for _, rule := range def.Validations {
 		validations = append(validations, formula.ValidationRule{
 			Kind:             rule.Kind,
+			Mode:             rule.Mode,
 			Tier:             rule.Tier,
 			Reason:           rule.Reason,
 			Pointer:          rule.Pointer,
