@@ -130,7 +130,7 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 // scheduler and the event dispatcher with its after-poll hooks.
 func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *countrypack.Pack, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
-	services, err := wiring.Build(stores.Registry, pack, c, getenv, logger,
+	services, err := wiring.BuildContext(ctx, stores.Registry, pack, c, getenv, logger,
 		wiring.WithFilingStore(stores.Filing), wiring.WithAccountingStore(stores.Accounting))
 	if err != nil {
 		return nil, err
