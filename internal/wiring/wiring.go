@@ -317,6 +317,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
 				server.WithRoute(filing.ReturnAmendmentsPath, returns),
 				server.WithRoute(filing.ReturnAssessmentPath, returns),
+				server.WithRoute(filing.ReturnComparisonPath, returns),
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.ReturnReceiptPath, returns),
