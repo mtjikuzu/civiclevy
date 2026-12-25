@@ -368,6 +368,9 @@ func (a *AssessmentService) assessLockedVersionTx(ctx context.Context, tx pgx.Tx
 	if err := a.handoffAssessedVersion(ctx, tx, record, input); err != nil {
 		return 0, err
 	}
+	if err := a.publishChronicNilDetected(ctx, tx, record, now); err != nil {
+		return 0, err
+	}
 	return 0, nil
 }
 
