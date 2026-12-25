@@ -41,6 +41,7 @@ const (
 	maxExtensionNoticeDays = 366
 	maxReminderOffsetDays  = 366
 	maxGroupMembers        = 1000
+	maxBulkItems           = 1000
 	maxScheduleRows        = 100000
 	maxUploadBytes         = 16 << 20
 	suffixCadences         = ".cadences"
@@ -59,6 +60,8 @@ type FilingPolicy struct {
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
+	// Bulk holds the bulk return submission limits.
+	Bulk FilingBulk `json:"bulk"`
 	// Schedules holds the pack-wide schedule limits.
 	Schedules FilingSchedules `json:"schedules"`
 	// Uploads holds the file upload limits.
@@ -69,6 +72,12 @@ type FilingPolicy struct {
 	// ReliefHoldFreshnessMinutes is how old Filing's relief hold checkpoint
 	// may be relative to a run's cutoff and still count as fresh.
 	ReliefHoldFreshnessMinutes int `json:"reliefHoldFreshnessMinutes"`
+}
+
+// FilingBulk holds the pack's bulk return submission limits.
+type FilingBulk struct {
+	// MaxItems is the largest number of return payloads one batch may carry.
+	MaxItems int `json:"maxItems"`
 }
 
 // FilingSchedules holds the pack-wide schedule limits.
@@ -200,8 +209,7 @@ func (p *Pack) checkFiling() error {
 		p.checkFilingApprovals, p.checkObligationHorizon, p.checkDormantPolicy,
 		p.checkReminders, p.checkExtensions, p.checkLateness, p.checkFinalReturn,
 		p.checkNonFilers, p.checkPaper, p.checkReliefHoldFreshness,
-		p.checkSchedules, p.checkUploads, p.checkReturnTypes,
-		p.checkReturnDefinitions, p.checkVATDueDay,
+		p.checkLimits, p.checkReturnTypes, p.checkReturnDefinitions, p.checkVATDueDay,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -334,6 +342,24 @@ func knownSizeSegment(segment string) bool {
 func (p *Pack) checkSchedules() error {
 	const setting = "filing.schedules.maxRows"
 	if p.Filing.Schedules.MaxRows <= 0 || p.Filing.Schedules.MaxRows > maxScheduleRows {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkLimits() error {
+	if err := p.checkBulk(); err != nil {
+		return err
+	}
+	if err := p.checkSchedules(); err != nil {
+		return err
+	}
+	return p.checkUploads()
+}
+
+func (p *Pack) checkBulk() error {
+	const setting = "filing.bulk.maxItems"
+	if p.Filing.Bulk.MaxItems <= 0 || p.Filing.Bulk.MaxItems > maxBulkItems {
 		return invalid(setting, reasonImpossibleRange)
 	}
 	return nil

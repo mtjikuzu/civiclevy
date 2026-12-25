@@ -1,0 +1,7 @@
+{
+  "schema_id": "ReturnVersionWithdrawn",
+  "schema_version": 1,
+  "return": "return-example-1",
+  "version": 2,
+  "reason": "Correct input VAT"
+}

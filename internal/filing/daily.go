@@ -40,10 +40,11 @@ const (
 
 // Daily runs Filing's claimed daily stages in pack order.
 type Daily struct {
-	store     *store.Store
-	pack      *countrypack.Pack
-	clock     clock.Clock
-	knownTINs KnownTINsPort
+	store         *store.Store
+	pack          *countrypack.Pack
+	clock         clock.Clock
+	knownTINs     KnownTINsPort
+	receiptSigner ReceiptSigner
 }
 
 // DailyOption configures a Daily runner.
@@ -53,6 +54,12 @@ type DailyOption func(*Daily)
 // check uses to see which employee TINs exist.
 func WithDailyKnownTINs(port KnownTINsPort) DailyOption {
 	return func(d *Daily) { d.knownTINs = port }
+}
+
+// WithDailyReceiptSigner supplies the signer the bulk submission stage uses
+// when an accepted item issues its receipt.
+func WithDailyReceiptSigner(signer ReceiptSigner) DailyOption {
+	return func(d *Daily) { d.receiptSigner = signer }
 }
 
 // NewDaily builds the Filing daily stages over a Filing store, the country
@@ -71,9 +78,10 @@ func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 }
 
 // RunScheduledDaily runs the horizon, open, overdue, reminder, escalation,
-// non-filer case, due date recalculation, assessment sweep and performance
-// snapshot stages in pack order for the clock's statutory local day. A day
-// already claimed or completed by another run does nothing.
+// non-filer case, due date recalculation, submission batch, assessment sweep,
+// post-filing check and performance snapshot stages in pack order for the
+// clock's statutory local day. A day already claimed or completed by another
+// run does nothing.
 func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := d.RunHorizon(ctx); err != nil {
 		return err
@@ -94,6 +102,9 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 		return err
 	}
 	if err := d.RunDueDateRecalc(ctx); err != nil {
+		return err
+	}
+	if err := d.RunSubmissionBatches(ctx); err != nil {
 		return err
 	}
 	assessment := NewAssessmentService(d.store, d.pack, d.clock)
@@ -153,6 +164,19 @@ func (d *Daily) RunNonFilerCases(ctx context.Context) error {
 		return err
 	}
 	return d.runStage(ctx, JobNonFilerCases, d.runNonFilerCases)
+}
+
+// RunSubmissionBatches claims and processes every pending bulk submission
+// batch. Each batch claims its own per-batch job window.
+func (d *Daily) RunSubmissionBatches(ctx context.Context) error {
+	if err := d.validate(); err != nil {
+		return err
+	}
+	var opts []ReturnServiceOption
+	if d.receiptSigner != nil {
+		opts = append(opts, WithReceiptSigner(d.receiptSigner))
+	}
+	return NewSubmissionBatchService(d.store, d.pack, d.clock, opts...).RunPending(ctx)
 }
 
 func (d *Daily) validate() error {

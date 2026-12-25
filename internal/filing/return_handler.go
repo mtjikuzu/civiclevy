@@ -19,17 +19,18 @@ import (
 
 // Return draft and submitted version paths served by filing.NewReturnHandler.
 const (
-	NilReturnPath         = "/api/v1/obligations/{obligation}/nil-return"
-	ObligationReturnsPath = "/api/v1/obligations/{obligation}/returns"
-	ReturnPath            = "/api/v1/returns/{return}"
-	ReturnDraftPath       = "/api/v1/returns/{return}/draft"
-	ReturnSubmissionPath  = "/api/v1/returns/{return}/submission"
-	ReturnAmendmentsPath  = "/api/v1/returns/{return}/amendments"
-	ReturnVersionsPath    = "/api/v1/returns/{return}/versions"
-	ReturnVersionPath     = "/api/v1/returns/{return}/versions/{n}"
-	ReturnAssessmentPath  = "/api/v1/returns/{return}/versions/{n}/assessment"
-	ReturnComparisonPath  = "/api/v1/returns/{return}/versions/{n}/comparison"
-	ReturnReceiptPath     = "/api/v1/returns/{return}/versions/{n}/receipt"
+	NilReturnPath               = "/api/v1/obligations/{obligation}/nil-return"
+	ObligationReturnsPath       = "/api/v1/obligations/{obligation}/returns"
+	ReturnPath                  = "/api/v1/returns/{return}"
+	ReturnDraftPath             = "/api/v1/returns/{return}/draft"
+	ReturnSubmissionPath        = "/api/v1/returns/{return}/submission"
+	ReturnAmendmentsPath        = "/api/v1/returns/{return}/amendments"
+	ReturnVersionsPath          = "/api/v1/returns/{return}/versions"
+	ReturnVersionPath           = "/api/v1/returns/{return}/versions/{n}"
+	ReturnAssessmentPath        = "/api/v1/returns/{return}/versions/{n}/assessment"
+	ReturnComparisonPath        = "/api/v1/returns/{return}/versions/{n}/comparison"
+	ReturnReceiptPath           = "/api/v1/returns/{return}/versions/{n}/receipt"
+	ReturnVersionWithdrawalPath = "/api/v1/returns/{return}/versions/{n}/withdrawal"
 )
 
 var (
@@ -65,6 +66,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may file a nil return; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.",
 	}
+	returnWithdrawalAccess = httproute.Access{
+		Roles:             []string{string(auth.RoleApplicant)},
+		Ownership:         filingRequestAccessOwnerMode,
+		Office:            accessNoneValue,
+		RequiresPrincipal: true,
+		Description:       "The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may withdraw a version that is not yet assessed; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.",
+	}
 )
 
 type returnHandler struct {
@@ -94,6 +102,8 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(ReturnAssessmentPath, h.handleAssessment, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnComparisonPath, h.handleComparison, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnReceiptPath, h.handleReceipt, httproute.GET(returnReadAccess))
+	mux.Handle(ReturnVersionWithdrawalPath, h.handleWithdrawal,
+		httproute.POST(returnWithdrawalAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -355,6 +365,23 @@ func parseComparisonWith(r *http.Request) (int, *api.FieldError) {
 			"with must be a positive version number")
 	}
 	return version, nil
+}
+
+func (h returnHandler) handleWithdrawal(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	version, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || version < 1 {
+		h.handleNotFound(w, r)
+		return
+	}
+	view, err := h.service.WithdrawVersion(r.Context(), actor, r.PathValue("return"), version)
+	writeReturnResult(w, r, http.StatusOK, view, err)
 }
 
 func writeIdempotencyKeyRequired(w http.ResponseWriter, r *http.Request) {

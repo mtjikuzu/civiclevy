@@ -71,6 +71,9 @@
         ]
       }
     },
+    "bulk": {
+      "maxItems": 50
+    },
     "finalReturn": {
       "dueIntervalDays": 10
     },
