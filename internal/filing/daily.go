@@ -118,6 +118,9 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := NewPostFilingService(d.store, d.pack, d.clock, postOpts...).Sweep(ctx); err != nil {
 		return err
 	}
+	if err := NewReturnService(d.store, d.pack, d.clock).ProcessPendingScheduleUploads(ctx); err != nil {
+		return err
+	}
 	return d.RunPerformanceSnapshot(ctx)
 }
 
