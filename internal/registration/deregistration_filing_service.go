@@ -132,7 +132,8 @@ func (s *Service) closurePeriods(ctx context.Context, tx pgx.Tx, reg TypeRegistr
 // Occasional registrations have no recurring schedule. Only actual Filing
 // obligations spanning cessation can be truncated, even if due much later.
 func (s *Service) occasionalPeriods(ctx context.Context, reg TypeRegistration, tin, day, opening string, days int) ([]FilingPeriodTarget, error) {
-	if s.filing == nil {
+	port := s.outstandingReturnsPort()
+	if port == nil {
 		return nil, nil
 	}
 	due, err := addCalendarDays(opening, days)
@@ -140,7 +141,7 @@ func (s *Service) occasionalPeriods(ctx context.Context, reg TypeRegistration, t
 		return nil, err
 	}
 	query := FilingQuery{Taxpayer: reg.Taxpayer, TIN: tin, TaxType: reg.Type, Through: "9999-12-31", IncludeMissing: true}
-	items, err := s.filing.OutstandingReturns(ctx, query)
+	items, err := port.OutstandingReturns(ctx, query)
 	if err != nil {
 		return nil, err
 	}
