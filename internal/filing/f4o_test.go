@@ -51,13 +51,14 @@ func f4oSeedObligations(t *testing.T, st *store.Store, starts []string) []string
 	return refs
 }
 
-func f4oNilReturn(t *testing.T, handler http.Handler, obligation, key string) {
+func f4oNilReturn(t *testing.T, handler http.Handler, obligation, key string) filing.ReturnVersionView {
 	t.Helper()
 	rec := f1yRequest(t, handler, f1eOwner1(), obligation, "", key)
 	view := f1lDecodeVersion(t, rec, http.StatusCreated)
 	if !view.Nil || view.Receipt == nil || view.State != filing.ReturnStateSubmitted {
 		t.Fatalf("nil return for %s = %+v, want submitted nil version with receipt", obligation, view)
 	}
+	return view
 }
 
 func f4oNonNilReturn(t *testing.T, handler http.Handler, obligation, key string) {
@@ -203,6 +204,78 @@ func TestF4oNonNilReturnResetsChronicNilRun(t *testing.T) {
 		t.Fatalf("chronic_nil_detected events for second run = %d, want 2", len(events))
 	}
 	f4oAssertChronicEvent(t, events[1], f4oStarts[7:13])
+}
+
+func TestF4oAmendmentToNonNilResetsChronicNilRun(t *testing.T) {
+	t.Parallel()
+	handler, st := f4oScenario(t)
+	obligations := f4oSeedObligations(t, st, f4oStarts[:12])
+
+	var sixth filing.ReturnVersionView
+	for i := 0; i < 6; i++ {
+		sixth = f4oNilReturn(t, handler, obligations[i], fmt.Sprintf("f4o-amend-%d", i))
+	}
+	if got := len(f4oChronicEvents(t, st)); got != 1 {
+		t.Fatalf("chronic_nil_detected events before amendment = %d, want 1", got)
+	}
+	f4oPostReturn(t, st, sixth.Return)
+	f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPost,
+		f2iAmendPath(sixth.Return), `{"reason":"Replace nil with actual sales"}`),
+		http.StatusCreated)
+	f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPut,
+		f1iDraftPath(sixth.Return), `{"revision":1,"fields":`+f2iAmendedFields+`}`),
+		http.StatusOK)
+	f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(), sixth.Return,
+		`{"acknowledged_warnings":[],"confirm_supersede":true}`, "f4o-amend-submit"),
+		http.StatusCreated)
+	if got := f4oStandingVersion(t, st, sixth.Return); got != 2 {
+		t.Fatalf("standing version after non-nil amendment = %d, want 2", got)
+	}
+	if got := len(f4oChronicEvents(t, st)); got != 1 {
+		t.Fatalf("chronic_nil_detected events after amendment = %d, want 1", got)
+	}
+
+	for i := 6; i < 12; i++ {
+		f4oNilReturn(t, handler, obligations[i], fmt.Sprintf("f4o-amend-%d", i))
+	}
+	events := f4oChronicEvents(t, st)
+	if len(events) != 2 {
+		t.Fatalf("chronic_nil_detected events after reset run = %d, want 2", len(events))
+	}
+	f4oAssertChronicEvent(t, events[1], f4oStarts[6:12])
+}
+
+func f4oPostReturn(t *testing.T, st *store.Store, returnRef string) {
+	t.Helper()
+	var handoffRef, businessRef string
+	if err := st.QueryRow(t.Context(),
+		`SELECT h.reference, e.business_reference
+		 FROM liability_handoff h
+		 JOIN liability_handoff_entry e ON e.handoff = h.reference
+		 WHERE h."return" = $1 AND e.kind = $2
+		 ORDER BY e.sequence LIMIT 1`,
+		returnRef, filing.HandoffEntryPost).Scan(&handoffRef, &businessRef); err != nil {
+		t.Fatalf("read handoff for %s: %v", returnRef, err)
+	}
+	ackAt := f1iInstant.Add(5 * time.Second)
+	ack := f1uAcknowledgement(t, handoffRef, []string{businessRef}, f1uJournalReference, ackAt)
+	event := f1uAcknowledgementEvent(t, "f4o-ack:"+returnRef, ack, ackAt)
+	inbox := filing.NewInbox(st, f1iClock(),
+		filing.WithInboxApply(filing.NewHandoffAcknowledgements(f1iPack(t)).Apply))
+	if err := inbox.Receive(t.Context(), filing.Destination, event); err != nil {
+		t.Fatalf("acknowledge handoff for %s: %v", returnRef, err)
+	}
+}
+
+func f4oStandingVersion(t *testing.T, st *store.Store, returnRef string) int {
+	t.Helper()
+	var standing int
+	if err := st.QueryRow(t.Context(),
+		`SELECT standing_version FROM tax_return WHERE reference = $1`,
+		returnRef).Scan(&standing); err != nil {
+		t.Fatalf("read standing version for %s: %v", returnRef, err)
+	}
+	return standing
 }
 
 func f4oPackWithThreshold(t *testing.T, threshold int) *countrypack.Pack {
