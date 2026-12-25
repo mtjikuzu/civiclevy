@@ -63,7 +63,7 @@ func e8bAgentRow(state string) e12eRow {
 	return func(dest ...any) error {
 		return e12eAssign(dest,
 			"rep-agent-1", "tax-rep-1", "tax_practitioner", "PR-000001", state,
-			"EXAMPLE-1", 1, fixedInstant, "000000009")
+			"EXAMPLE-1", 1, fixedInstant, "000000009", "principal-other")
 	}
 }
 

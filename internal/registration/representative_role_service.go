@@ -293,7 +293,7 @@ func (s *Service) approveRoleChange(ctx context.Context, tx pgx.Tx, in roleDecis
 	if reason != "" {
 		historyReason = change.Reason + ": " + reason
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: agent.Reference, previousRevision: agent.Revision, revision: agent.Revision + 1, action: action, actor: in.actor.ID, office: partyInfo.Office, previous: agent.State, next: change.ProposedState, changed: []string{fieldState}, reason: historyReason, purpose: roleRequestPurpose, channel: channelForActor(in.actor), requestID: in.requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: agent.Reference, previousRevision: agent.Revision, revision: agent.Revision + 1, action: action, actor: in.actor.ID, office: partyInfo.Office, previous: agent.State, next: change.ProposedState, changed: []string{fieldState}, reason: historyReason, purpose: roleRequestPurpose, channel: channelForActor(in.actor), requestID: in.requestID, mandateEventFacts: mandateEventFacts{representativeReference: agent.Taxpayer, representativePrincipal: partyInfo.Owner, state: change.ProposedState}}); err != nil {
 		return RepresentativeRoleChange{}, err
 	}
 	return s.reloadRoleChange(ctx, tx, change.Reference)
