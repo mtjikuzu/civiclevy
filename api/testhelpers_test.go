@@ -130,6 +130,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(nil)),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
+		server.WithPublicRoute(filing.ReceiptVerificationPath,
+			filing.NewReceiptVerificationHandler(st, pack, c)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(clearance.NewService(st, pack, c))),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(partySvc)),

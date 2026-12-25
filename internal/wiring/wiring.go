@@ -209,6 +209,10 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
 	)
+	if config.filingStore != nil {
+		opts = append(opts, server.WithPublicRoute(filing.ReceiptVerificationPath,
+			filing.NewReceiptVerificationHandler(config.filingStore, pack, c)))
+	}
 	snapshotReader := newFilingSnapshotReader(regSvc, pack)
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{

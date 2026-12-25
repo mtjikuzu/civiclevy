@@ -290,6 +290,12 @@ func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[st
 			t.Error("public validity must allow anonymous access")
 		}
 	}
+	if item.OpID == "get_api_v1_filing_receipts_reference_verification" {
+		requiredCodes = []string{"404", "429", "500", "503"}
+		if security, ok := item.Op["security"]; !ok || len(asSlice(t, security)) != 0 || statuses["401"] || statuses["403"] {
+			t.Error("public receipt verification must allow anonymous access")
+		}
+	}
 	for _, required := range requiredCodes {
 		if !statuses[required] {
 			t.Errorf("%s is missing common error status %s", item.OpID, required)
@@ -362,7 +368,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	want := false
 	switch item.OpID {
 	case "post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
-		"getPublicValidity", "reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics":
+		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
+		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics":
 		want = true
 	}
 	if statuses["503"] != want {
@@ -547,6 +554,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReturnVersionContent":              reflect.TypeOf(filing.ReturnVersionContent{}),
 		"ReturnVersionHistoryEntry":         reflect.TypeOf(filing.ReturnVersionHistoryEntry{}),
 		"ReturnReceipt":                     reflect.TypeOf(filing.ReturnReceiptView{}),
+		"ReceiptVerification":               reflect.TypeOf(filing.ReceiptVerificationView{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)
