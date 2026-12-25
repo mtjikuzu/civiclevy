@@ -37,9 +37,23 @@ type FilingPolicy struct {
 	Extensions              FilingExtensions            `json:"extensions"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
+	// Paper holds the controlled paper channel policy.
+	Paper FilingPaper `json:"paper"`
 	// DormantPolicy is keep (the default) or waive while a taxpayer is
 	// dormant.
 	DormantPolicy string `json:"dormantPolicy,omitempty"`
+}
+
+// FilingPaper holds the pack's paper channel settings. Mandatory electronic
+// segments must file by an electronic channel rather than at the counter.
+type FilingPaper struct {
+	MandatoryElectronicSegments []string `json:"mandatoryElectronicSegments,omitempty"`
+}
+
+// RequiresElectronicFiling reports whether the segment must file by an
+// electronic channel rather than at the counter.
+func (p *Pack) RequiresElectronicFiling(segment string) bool {
+	return p != nil && segment != "" && slices.Contains(p.Filing.Paper.MandatoryElectronicSegments, segment)
 }
 
 // FilingFinalReturn holds the pack's deadline for the final return created by
@@ -124,6 +138,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkNonFilers(); err != nil {
 		return err
 	}
+	if err := p.checkPaper(); err != nil {
+		return err
+	}
 	if err := p.checkReturnTypes(); err != nil {
 		return err
 	}
@@ -188,6 +205,27 @@ func (p *Pack) checkFinalReturn() error {
 		return invalid(setting, "disagrees with taxes.vat.finalReturnDueDays")
 	}
 	return nil
+}
+
+func (p *Pack) checkPaper() error {
+	const setting = "filing.paper.mandatoryElectronicSegments"
+	seen := make(map[string]bool, len(p.Filing.Paper.MandatoryElectronicSegments))
+	for _, segment := range p.Filing.Paper.MandatoryElectronicSegments {
+		if !knownSizeSegment(segment) || seen[segment] {
+			return invalid(setting, "unknown or duplicate segment")
+		}
+		seen[segment] = true
+	}
+	return nil
+}
+
+func knownSizeSegment(segment string) bool {
+	switch segment {
+	case SizeIndividual, SizeMicro, SizeSmall, SizeMedium, SizeLarge:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *Pack) checkReturnTypes() error {

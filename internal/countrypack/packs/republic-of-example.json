@@ -67,6 +67,9 @@
       "groupMaxMembers": 450
     },
     "obligationHorizonMonths": 12,
+    "paper": {
+      "mandatoryElectronicSegments": ["large"]
+    },
     "dormantPolicy": "waive",
     "nonFilers": {
       "escalationDays": {
