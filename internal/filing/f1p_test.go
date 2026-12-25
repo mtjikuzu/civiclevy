@@ -148,7 +148,7 @@ func TestF1pAssessesSubmittedVATVersionAndServesPinnedAssessment(t *testing.T) {
 			t.Parallel()
 			rec := f1lRequest(t, handler, tc.actor, tc.method, tc.target, "", "")
 			f1iAssertProblem(t, rec, tc.status, tc.pointer, tc.reason)
-			if got := f1pSnapshot(t, st); got != before {
+			if f1pSnapshot(t, st) != before {
 				t.Fatalf("%s changed stored state", tc.name)
 			}
 		})
@@ -156,7 +156,7 @@ func TestF1pAssessesSubmittedVATVersionAndServesPinnedAssessment(t *testing.T) {
 	noPrincipal := f1iRequestNoPrincipal(t, handler, http.MethodGet,
 		f1pAssessmentPath(opened.Reference, 1), "")
 	f1iAssertProblem(t, noPrincipal, http.StatusUnauthorized, "", "")
-	if got := f1pSnapshot(t, st); got != before {
+	if f1pSnapshot(t, st) != before {
 		t.Fatal("missing principal changed stored state")
 	}
 	staffRead := f1pDecodeAssessment(t, f1lRequest(t, handler, f1eCheckerA(), http.MethodGet,
@@ -336,7 +336,7 @@ func TestF1pStoredAssessmentRefusesEveryMutation(t *testing.T) {
 		if _, err := st.Exec(t.Context(), tc.sql, opened.Reference); err == nil {
 			t.Fatalf("%s succeeded, want database refusal", tc.name)
 		}
-		if got := f1pSnapshot(t, st); got != before {
+		if f1pSnapshot(t, st) != before {
 			t.Fatalf("%s changed stored state", tc.name)
 		}
 	}
@@ -441,7 +441,7 @@ func TestF1pMissingRateRowLeavesVersionSubmittedRecordsFailureAndRetries(t *test
 	if err := filing.NewAssessmentService(st, goodPack, f1iClock()).Sweep(t.Context()); err != nil {
 		t.Fatalf("repeated completed assessment sweep: %v", err)
 	}
-	if got := f1pSnapshot(t, st); got != before {
+	if f1pSnapshot(t, st) != before {
 		t.Fatal("repeated assessment sweep changed stored state")
 	}
 }
@@ -529,7 +529,7 @@ func TestF1pAssessmentRefusesUnusableAccessAndService(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "registration_view_not_ready") {
 		t.Fatalf("bootstrapping refusal = %s, want registration_view_not_ready", rec.Body.String())
 	}
-	if got := f1pSnapshot(t, st); got != before {
+	if f1pSnapshot(t, st) != before {
 		t.Fatal("bootstrapping refusal changed stored state")
 	}
 }
