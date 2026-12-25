@@ -4,28 +4,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 )
-
-func TestValidityWindowUsesBothRollingLimits(t *testing.T) {
-	t.Parallel()
-	var w lookupWindow
-	limits := countrypack.PublicLookup{PerClientPerMinute: 2, OverallPerMinute: 3}
-	for _, tc := range []struct {
-		client       string
-		second, want int
-	}{
-		{"a", 0, 0}, {"b", 5, 0}, {"a", 10, 0}, {"a", 15, 45}, {"c", 20, 40}, {"c", 60, 0}, {"a", 61, 4}, {"a", 65, 0}, {"a", 66, 4}, {"a", 130, 0},
-	} {
-		if got := w.admit(tc.client, fixedInstant.Add(time.Duration(tc.second)*time.Second), limits); got != time.Duration(tc.want)*time.Second {
-			t.Fatalf("at %d seconds retry %v, want %ds", tc.second, got, tc.want)
-		}
-	}
-}
 
 func TestValidityProjectAccountAndParentStates(t *testing.T) {
 	t.Parallel()

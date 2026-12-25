@@ -48,6 +48,46 @@ func WithFilingSimulation(simulation FilingSimulation) Option {
 	}
 }
 
+// FilingReadsPort answers the registry's read-only Filing questions about
+// outstanding periods and open drafts. Selecting it leaves the Filing
+// simulation's PrepareReturns untouched until that port has its own wiring.
+type FilingReadsPort interface {
+	OutstandingReturns(ctx context.Context, query FilingQuery) ([]OutstandingReturn, error)
+	DraftReturnsPort
+}
+
+// WithFilingReadsPort replaces the read-only Filing returns port for
+// outstanding returns and draft returns.
+func WithFilingReadsPort(port FilingReadsPort) Option {
+	return func(s *Service) {
+		if port != nil {
+			s.filingReads = port
+		}
+	}
+}
+
+type outstandingReturnsSource interface {
+	OutstandingReturns(ctx context.Context, query FilingQuery) ([]OutstandingReturn, error)
+}
+
+func (s *Service) outstandingReturnsPort() outstandingReturnsSource {
+	if s.filingReads != nil {
+		return s.filingReads
+	}
+	if s.filing == nil {
+		return nil
+	}
+	return s.filing
+}
+
+func (s *Service) draftReturnsPort() DraftReturnsPort {
+	if s.filingReads != nil {
+		return s.filingReads
+	}
+	port, _ := s.filing.(DraftReturnsPort)
+	return port
+}
+
 // ValidDay reports whether day is a real calendar day in YYYY-MM-DD form.
 func ValidDay(day string) bool {
 	return validDay(day)
@@ -144,10 +184,11 @@ func (s *Service) prepareDeregistrationReturns(ctx context.Context, taxpayer, ti
 }
 
 func (s *Service) loadOutstandingReturns(ctx context.Context, taxpayer, tin, taxType, through string) ([]OutstandingReturn, error) {
-	if s.filing == nil {
+	port := s.outstandingReturnsPort()
+	if port == nil {
 		return []OutstandingReturn{}, nil
 	}
-	items, err := s.filing.OutstandingReturns(ctx, FilingQuery{
+	items, err := port.OutstandingReturns(ctx, FilingQuery{
 		Taxpayer: taxpayer, TIN: tin, TaxType: taxType, Through: through,
 	})
 	if err != nil {
