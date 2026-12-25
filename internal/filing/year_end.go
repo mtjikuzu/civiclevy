@@ -113,7 +113,7 @@ func yearEndPlans(pack *countrypack.Pack, views []RegistrationView,
 func yearEndPlanFor(pack *countrypack.Pack, view RegistrationView,
 	payload inboxPayload, anchor string,
 ) (yearEndPlan, bool, error) {
-	if view.ViewState != ViewReady || !isIncomeView(pack, view) {
+	if view.ViewState != ViewReady || view.State == registrationStateClosed || !isIncomeView(pack, view) {
 		return yearEndPlan{}, false, nil
 	}
 	oldEnd := payload.PreviousYearEnd

@@ -227,6 +227,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 			requests := filing.NewRequestHandler(services.FilingStore, pack, c)
 			returns := filing.NewReturnHandler(services.FilingStore, pack, c)
 			opts = append(opts,
+				server.WithRoute(filing.CancellationRequestsPath, requests),
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
 				server.WithRoute(filing.FilingRequestDecisionPath, requests),
 				server.WithRoute(filing.FilingRequestMembersPath, requests),

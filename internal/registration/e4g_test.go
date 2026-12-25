@@ -264,6 +264,14 @@ func e4gAssertVATClosureEventsAndHistory(t *testing.T, fx *tirionE4fFixture, vat
 		vat.Reference, ActionTypeRegistrationClosed); got != 1 {
 		t.Fatalf("VAT closure history rows = %d, want 1", got)
 	}
+	if got := scalarString(t, fx.s.store,
+		`SELECT (data->>'registration_reference') || ':' || (data->>'taxpayer_reference') || ':' ||
+		        (data->>'effective_date')
+		 FROM domain_events_outbox
+		 WHERE event_type = $1 AND subject = $2`,
+		outbox.EventType(ActionTypeRegistrationClosed), vat.Reference); got != vat.Reference+":"+fx.app.TaxpayerRef+":"+e4gVATClosureDate {
+		t.Fatalf("VAT closure event scope = %q", got)
+	}
 }
 
 func TestE4gRejectsSameOfficerApproval(t *testing.T) {

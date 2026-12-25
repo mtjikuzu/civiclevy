@@ -302,16 +302,17 @@ func cancelSuspendedObligation(ctx context.Context, tx pgx.Tx, view Registration
 	obligation cancellableObligation, sourceEvent, actor string, now time.Time,
 ) error {
 	return cancelObligation(ctx, tx, view, obligation, obligationCauseSuspension,
-		lifecycleAction{sourceEvent: sourceEvent, actor: actor, now: now})
+		lifecycleAction{sourceEvent: sourceEvent, actor: actor, now: now}, false)
 }
 
 func cancelObligation(ctx context.Context, tx pgx.Tx, view RegistrationView,
-	obligation cancellableObligation, cause string, action lifecycleAction,
+	obligation cancellableObligation, cause string, action lifecycleAction, final bool,
 ) error {
 	tag, err := tx.Exec(ctx,
-		`UPDATE obligation SET state = $2, cancel_reason = $3, revision = revision + 1
-		 WHERE reference = $1 AND revision = $4 AND state = $5`,
-		obligation.reference, ObligationCancelled, cause,
+		`UPDATE obligation SET state = $2, cancel_reason = $3, cancel_final = $4,
+		        revision = revision + 1
+		 WHERE reference = $1 AND revision = $5 AND state = $6`,
+		obligation.reference, ObligationCancelled, cause, final,
 		obligation.revision, obligation.state)
 	if err != nil {
 		return fmt.Errorf("cancel obligation %s: %w", obligation.reference, err)
@@ -427,7 +428,7 @@ func lockRestorableForReason(ctx context.Context, tx pgx.Tx,
 		`SELECT reference, opens_on, effective_due_date, revision
 		 FROM obligation
 		 WHERE registration_reference = $1 AND state = $2 AND cancel_reason = $3
-		   AND period_end > $4
+		   AND cancel_final = false AND period_end > $4
 		 ORDER BY period_start, reference FOR UPDATE`,
 		registration, ObligationCancelled, cancelReason, day)
 	if err != nil {

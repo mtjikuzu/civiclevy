@@ -240,6 +240,8 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
 		filing.EventTypeTypeRegistrationSuspended, filing.EventTypeTypeRegistrationReactivated,
 		filing.EventTypeTypeStatusProposed, filing.EventTypeTaxpayerStatusProposed,
+		filing.EventTypeTypeRegistrationClosed, filing.EventTypeTaxpayerDeregistered,
+		filing.EventTypeTaxpayerDeceased,
 		filing.EventTypeSuspensionExecuted, filing.EventTypeTaxpayerSuspended,
 		filing.EventTypeTaxpayerDormant, filing.EventTypeTaxpayerReactivated,
 		filing.EventTypeAccountBound,
