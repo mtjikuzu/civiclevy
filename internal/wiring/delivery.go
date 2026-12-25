@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
@@ -324,15 +326,35 @@ func filingEventFromOutbox(event outbox.Event) (filing.Event, error) {
 }
 
 func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pack) delivery.Destination {
-	subscriptions := make([]delivery.Subscription, 0, len(pack.Notices))
+	receiver := registration.NewNoticeReceiver(st, c, pack)
+	actions := make([]string, 0, len(pack.Notices))
 	for action := range pack.Notices {
+		actions = append(actions, action)
+	}
+	sort.Strings(actions)
+	subscriptions := make([]delivery.Subscription, 0, len(actions))
+	for _, action := range actions {
+		if strings.HasPrefix(action, "filing_") {
+			subscriptions = append(subscriptions, delivery.Subscription{
+				Source: filing.SourceName, EventType: filing.EventType(action),
+			})
+			continue
+		}
 		subscriptions = append(subscriptions, delivery.Subscription{EventType: outbox.EventType(action), Action: action})
 	}
 	return delivery.Destination{
 		ID:            registration.NoticeDestination,
 		Subscriptions: subscriptions,
-		Grant:         auth.Principal{Fields: []string{"/action", "/target", "/revision", "/registration_reference", "/tax_type", "/effective_date"}},
-		Sender:        delivery.NewReceiverSender(registration.NewNoticeReceiver(st, c, pack)),
+		Grant: auth.Principal{Fields: []string{
+			"/action", "/changed_fields", "/digest", "/effective_date", "/filed_at",
+			"/filed_on", "/kind", "/next_state", "/notice_number", "/obligation",
+			"/period_end", "/period_start", "/previous_state", "/receipt_reference",
+			"/registration_reference", "/return", "/return_type", "/revision",
+			"/schema_id", "/schema_version", "/target", "/target_kind", "/tax_type",
+			"/taxpayer_reference", "/version",
+		}},
+		Sender:      delivery.NewReceiverSender(receiver),
+		EventSender: receiver,
 	}
 }
 

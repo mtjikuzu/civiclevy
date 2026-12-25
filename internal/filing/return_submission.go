@@ -280,6 +280,9 @@ func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
+	if err := publishFilingReceiptNotice(ctx, tx, record, versionNo, receipt, command.now); err != nil {
+		return ReturnVersionView{}, err
+	}
 	view.Receipt = &receipt
 	return view, nil
 }
