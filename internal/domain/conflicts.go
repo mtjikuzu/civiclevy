@@ -162,6 +162,7 @@ const (
 	ReasonAuthorityInitiatedNotCancellable Code = "authority_initiated_not_cancellable"
 	ReasonVersionInFlight                  Code = "version_in_flight"
 	ReasonReturnAlreadyFiled               Code = "return_already_filed"
+	ReasonReportNotReady                   Code = "report_not_ready"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonOfficeScope        Code = "office_scope"
@@ -225,6 +226,7 @@ func AllConflictReasons() []Code {
 		ReasonDraftNotValid, ReasonObligationCancelled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
+		ReasonReportNotReady,
 	}
 }
 

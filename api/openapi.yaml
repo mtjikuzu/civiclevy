@@ -212,6 +212,7 @@ info:
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
     - `return_already_filed`
+    - `report_not_ready`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -856,6 +857,49 @@ paths:
                 example: { $ref: '#/components/examples/DerivationComparisonListExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/reports/filing-performance:
+    get:
+      operationId: get_api_v1_reports_filing_performance
+      tags: [Filing]
+      summary: Read the filing performance report
+      description: Serves the latest complete filing performance snapshot for a reporting period, optionally filtered by tax type and segment, with its frozen cutoff, build time and provisional marker. Reads never build or recompute a snapshot. Only auditors and supervisors may read it; other callers receive 403 role_missing. When no complete snapshot exists for the period the reply is 409 report_not_ready; an invalid period answers 422 invalid_format at /period.
+      parameters:
+        - name: period
+          in: query
+          required: false
+          description: Reporting period in YYYY-Qn form; omitted uses the clock's current quarter.
+          schema: { type: string }
+        - name: tax_type
+          in: query
+          required: false
+          description: Filter rows to one tax type.
+          schema: { type: string }
+        - name: segment
+          in: query
+          required: false
+          description: Filter rows to one taxpayer segment.
+          schema: { type: string }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Auditors and supervisors may read the filing performance report; other callers receive 403 role_missing.
+      responses:
+        '200':
+          description: Latest complete filing performance snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingPerformanceReport' }
+              examples:
+                example: { $ref: '#/components/examples/FilingPerformanceReportExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/return-definitions:
@@ -10691,6 +10735,7 @@ components:
         - authority_initiated_not_cancellable
         - version_in_flight
         - return_already_filed
+        - report_not_ready
 
     ForbiddenReason:
       type: string
@@ -13842,6 +13887,28 @@ components:
         reason: { type: string, description: "Why an ineligible or skipped member was not extended; empty for an eligible member." }
         previous_due_date: { type: string, description: "Effective due date when the member was proposed; empty for no obligation or outside scope." }
         new_due_date: { type: string, description: "Proposed new due date for an eligible member; empty otherwise." }
+    FilingPerformanceReport:
+      type: object
+      required: [period, cutoff, built_at, provisional, rows]
+      properties:
+        period: { type: string, description: Reporting period in YYYY-Qn form. }
+        cutoff: { type: string, format: date-time, description: Frozen input cutoff of the latest complete snapshot. }
+        built_at: { type: string, format: date-time, description: When the snapshot was built. }
+        provisional: { type: boolean, description: True when the snapshot cutoff falls before the reporting period ended. }
+        rows:
+          type: array
+          items: { $ref: '#/components/schemas/FilingPerformanceReportRow' }
+    FilingPerformanceReportRow:
+      type: object
+      required: [period, tax_type, segment, measure, numerator, denominator, cutoff]
+      properties:
+        period: { type: string }
+        tax_type: { type: string }
+        segment: { type: string }
+        measure: { type: string, enum: [obligations_due, filed_on_time, filed_late, unfiled, filed_electronically, nil, chronic_nil_registrations, auto_corrected, deemed, deemed_replaced] }
+        numerator: { type: integer, minimum: 0 }
+        denominator: { type: integer, minimum: 0 }
+        cutoff: { type: string, format: date-time, description: Frozen input cutoff shown on every row. }
     FilingRequestWithdrawal:
       type: object
       additionalProperties: false
@@ -15787,6 +15854,20 @@ components:
             - { start: '2026-07-01', end: '2026-08-01' }
           result: agree
           recorded_at: '2026-07-02T00:00:00Z'
+    FilingPerformanceReportExample:
+      value:
+        period: '2027-Q1'
+        cutoff: '2027-04-01T02:00:00Z'
+        built_at: '2027-04-01T02:00:00Z'
+        provisional: false
+        rows:
+          - period: '2027-Q1'
+            tax_type: vat
+            segment: large
+            measure: filed_on_time
+            numerator: 80
+            denominator: 100
+            cutoff: '2027-04-01T02:00:00Z'
     ReturnDefinitionExample:
       value:
         return_type: vat_monthly
