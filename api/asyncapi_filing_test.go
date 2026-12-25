@@ -360,6 +360,53 @@ func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
 	}
 }
 
+func TestFilingEnforcementCatalogueMatchesDTOsAndFixtures(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	for name, dto := range map[string]any{
+		"NonFilerCaseObligation": filing.NonFilerCaseObligation{},
+		"NonFilerCaseRequested":  filing.NonFilerCaseRequested{},
+		"ReliefHoldLifted":       filing.ReliefHoldLifted{},
+		"ReliefHoldPlaced":       filing.ReliefHoldPlaced{},
+	} {
+		assertSchema(t, spec, name, reflect.TypeOf(dto), nil, true)
+	}
+	checks := []struct {
+		action     string
+		source     string
+		schemaName string
+	}{
+		{"non_filer_case_requested", "urn:civiclevy:filing", "NonFilerCaseRequested"},
+		{"relief_hold_placed", "urn:civiclevy:enforcement", "ReliefHoldPlaced"},
+		{"relief_hold_lifted", "urn:civiclevy:enforcement", "ReliefHoldLifted"},
+	}
+	for _, tc := range checks {
+		source, schema := filingMessageSourceAndSchema(t, spec, tc.action)
+		if source != tc.source || schema != tc.schemaName {
+			t.Errorf("%s = %s %s, want %s %s", tc.action, source, schema, tc.source, tc.schemaName)
+		}
+		if _, linked := asMap(t, spec["x-catalogue"])[tc.action]; !linked {
+			t.Errorf("x-catalogue does not list %s", tc.action)
+		}
+	}
+	validFixtures := map[string]string{
+		"non_filer_case_requested.json": "NonFilerCaseRequested",
+		"relief_hold_placed.json":       "ReliefHoldPlaced",
+		"relief_hold_lifted.json":       "ReliefHoldLifted",
+	}
+	for file, schemaName := range validFixtures {
+		fixture := readFilingFixture(t, file)
+		schema := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])[schemaName])
+		for _, failure := range validateValueAgainstSchema(spec, schema, fixture, "$", 0) {
+			t.Errorf("%s does not match %s: %s", file, schemaName, failure)
+		}
+	}
+	unknown := readFilingFixture(t, "relief_hold_placed_version_99.json")
+	if object := asMap(t, unknown); object["schema_version"] != float64(99) {
+		t.Fatalf("version 99 hold fixture schema_version = %v", object["schema_version"])
+	}
+}
+
 func filingMessageSourceAndSchema(t *testing.T, spec map[string]any, action string) (string, string) {
 	t.Helper()
 	for _, rawChannel := range asMap(t, spec["channels"]) {
