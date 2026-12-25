@@ -23,6 +23,9 @@ const (
 	JobOpen = "filing_open"
 	// JobOverdue persists open obligations whose effective due date has passed.
 	JobOverdue = "filing_overdue"
+	// JobEscalation persists overdue obligations that reached the pack's
+	// escalation day for their tax type and segment.
+	JobEscalation = "filing_escalation"
 )
 
 const (
@@ -48,10 +51,10 @@ func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock) *Daily {
 	return &Daily{store: st, pack: pack, clock: c}
 }
 
-// RunScheduledDaily runs the horizon, open, overdue, due date recalculation,
-// assessment sweep and performance snapshot stages in pack order for the
-// clock's statutory local day. A day already claimed or completed by another
-// run does nothing.
+// RunScheduledDaily runs the horizon, open, overdue, escalation, due date
+// recalculation, assessment sweep and performance snapshot stages in pack
+// order for the clock's statutory local day. A day already claimed or
+// completed by another run does nothing.
 func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := d.RunHorizon(ctx); err != nil {
 		return err
@@ -60,6 +63,9 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 		return err
 	}
 	if err := d.RunOverdue(ctx); err != nil {
+		return err
+	}
+	if err := d.RunEscalation(ctx); err != nil {
 		return err
 	}
 	if err := d.RunDueDateRecalc(ctx); err != nil {
@@ -97,6 +103,15 @@ func (d *Daily) RunOverdue(ctx context.Context) error {
 		return err
 	}
 	return d.runStage(ctx, JobOverdue, d.runOverdue)
+}
+
+// RunEscalation claims and runs only the escalation stage for the clock's
+// statutory local day.
+func (d *Daily) RunEscalation(ctx context.Context) error {
+	if err := d.validate(); err != nil {
+		return err
+	}
+	return d.runStage(ctx, JobEscalation, d.runEscalation)
 }
 
 func (d *Daily) validate() error {
@@ -439,6 +454,192 @@ func markObligationOverdue(ctx context.Context, tx pgx.Tx, obligation overdueObl
 		return err
 	}
 	return publishObligationOverdue(ctx, tx, obligation, days, cutoff)
+}
+
+func (d *Daily) runEscalation(ctx context.Context, lease *jobs.Lease, day string, cutoff time.Time) error {
+	cursor := emptyCursorBase
+	for {
+		refs, err := d.escalationRegistrationsPage(ctx, cursor)
+		if err != nil {
+			return err
+		}
+		if len(refs) == 0 {
+			return nil
+		}
+		for _, ref := range refs {
+			if err := d.escalationRegistration(ctx, lease, ref, day, cutoff); err != nil {
+				return err
+			}
+		}
+		cursor = refs[len(refs)-1]
+	}
+}
+
+func (d *Daily) escalationRegistrationsPage(ctx context.Context, after string) ([]string, error) {
+	rows, err := d.store.Query(ctx,
+		`SELECT DISTINCT registration_reference FROM obligation
+		 WHERE state = $1 AND filed_return = '' AND registration_reference > $2
+		 ORDER BY registration_reference LIMIT $3`,
+		ObligationOverdue, after, dailyPageSize)
+	if err != nil {
+		return nil, fmt.Errorf("page obligations to escalate: %w", err)
+	}
+	defer rows.Close()
+	return scanReferences(rows)
+}
+
+type escalationObligation struct {
+	reference             string
+	registrationReference string
+	returnType            string
+	effectiveDueDate      string
+	revision              int
+}
+
+func (d *Daily) escalationRegistration(ctx context.Context, lease *jobs.Lease,
+	ref, day string, cutoff time.Time,
+) error {
+	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("escalate obligations for %s: registration view missing", ref)
+		}
+		obligations, err := lockEscalationObligations(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		if len(obligations) == 0 {
+			return lease.Advance(ctx, tx)
+		}
+		segment, err := RegistrationSegmentOn(ctx, tx, ref, day)
+		if err != nil {
+			return fmt.Errorf("resolve segment for escalation of %s: %w", ref, err)
+		}
+		if err := d.escalateObligations(ctx, tx, view, obligations, segment, day, cutoff); err != nil {
+			return err
+		}
+		return lease.Advance(ctx, tx)
+	})
+}
+
+func (d *Daily) escalateObligations(ctx context.Context, tx pgx.Tx,
+	view RegistrationView, obligations []escalationObligation,
+	segment, day string, cutoff time.Time,
+) error {
+	for _, obligation := range obligations {
+		taxType := d.escalationTaxType(view, obligation)
+		threshold := d.pack.EscalationDays(taxType, segment)
+		if threshold <= 0 {
+			return fmt.Errorf("escalation days for tax type %q segment %q are invalid",
+				taxType, segment)
+		}
+		days, err := daysOverdue(day, obligation.effectiveDueDate)
+		if err != nil {
+			return err
+		}
+		if days <= threshold {
+			continue
+		}
+		if err := markObligationEscalated(ctx, tx, obligation, day, days, cutoff); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Daily) escalationTaxType(view RegistrationView, obligation escalationObligation) string {
+	if view.TaxType != "" {
+		return view.TaxType
+	}
+	if returnType, ok := d.pack.ReturnType(obligation.returnType); ok {
+		return returnType.TaxType
+	}
+	return ""
+}
+
+func lockEscalationObligations(ctx context.Context, tx pgx.Tx, ref string) ([]escalationObligation, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT reference, registration_reference, return_type, effective_due_date, revision
+		 FROM obligation
+		 WHERE registration_reference = $1 AND state = $2 AND filed_return = ''
+		 ORDER BY period_start, reference FOR UPDATE`,
+		ref, ObligationOverdue)
+	if err != nil {
+		return nil, fmt.Errorf("lock overdue obligations for escalation of %s: %w", ref, err)
+	}
+	defer rows.Close()
+	var obligations []escalationObligation
+	for rows.Next() {
+		var obligation escalationObligation
+		if err := rows.Scan(&obligation.reference, &obligation.registrationReference,
+			&obligation.returnType, &obligation.effectiveDueDate, &obligation.revision); err != nil {
+			return nil, fmt.Errorf("scan overdue obligation for escalation of %s: %w", ref, err)
+		}
+		obligations = append(obligations, obligation)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate overdue obligations for escalation of %s: %w", ref, err)
+	}
+	return obligations, nil
+}
+
+func markObligationEscalated(ctx context.Context, tx pgx.Tx, obligation escalationObligation,
+	day string, days int, cutoff time.Time,
+) error {
+	tag, err := tx.Exec(ctx,
+		`UPDATE obligation SET state = $2, escalated_on = $3, revision = revision + 1
+		 WHERE reference = $1 AND state = $4 AND revision = $5`,
+		obligation.reference, ObligationEscalated, day, ObligationOverdue, obligation.revision)
+	if err != nil {
+		return fmt.Errorf("escalate obligation %s: %w", obligation.reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("escalate obligation %s: state changed concurrently", obligation.reference)
+	}
+	sequence, err := nextObligationHistorySequence(ctx, tx, obligation.reference)
+	if err != nil {
+		return err
+	}
+	if err := appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
+		reference: obligation.reference, sequence: sequence,
+		fromState: ObligationOverdue, toState: ObligationEscalated,
+		cause: obligationCauseEscalated, actor: dailyActor, now: cutoff,
+	}); err != nil {
+		return err
+	}
+	return publishObligationEscalated(ctx, tx, obligation, days, cutoff)
+}
+
+func publishObligationEscalated(ctx context.Context, tx pgx.Tx,
+	obligation escalationObligation, days int, now time.Time,
+) error {
+	revision, err := registrationSubjectRevision(ctx, tx, obligation.registrationReference)
+	if err != nil {
+		return err
+	}
+	sequence, err := nextObligationEventSequence(ctx, tx, obligation.registrationReference, revision)
+	if err != nil {
+		return err
+	}
+	payload := ObligationEscalatedPayload{
+		Obligation:            obligation.reference,
+		RegistrationReference: obligation.registrationReference,
+		DueDate:               obligation.effectiveDueDate,
+		DaysOverdue:           days,
+	}
+	event, err := NewEvent("obligation-escalated:"+obligation.reference+":"+obligation.effectiveDueDate,
+		ActionObligationEscalated, obligation.registrationReference,
+		revision, sequence, now.UTC(), payload)
+	if err != nil {
+		return fmt.Errorf("build obligation_escalated event for %s: %w", obligation.reference, err)
+	}
+	if _, err := Append(ctx, tx, event); err != nil {
+		return fmt.Errorf("append obligation_escalated event for %s: %w", obligation.reference, err)
+	}
+	return nil
 }
 
 func daysOverdue(day, dueDate string) (int, error) {
