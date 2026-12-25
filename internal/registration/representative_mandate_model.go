@@ -106,6 +106,8 @@ type RepresentativeMandate struct {
 	PackVersion             string     `json:"pack_version"`
 	Revision                int        `json:"revision"`
 	CreatedAt               time.Time  `json:"created_at"`
+
+	representativePrincipal string
 }
 
 func mandateReference() string {

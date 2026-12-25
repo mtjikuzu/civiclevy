@@ -40,10 +40,7 @@ func (s *Service) endMandateTx(ctx context.Context, tx pgx.Tx, in endMandateInpu
 	if !updated {
 		return domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "mandate state changed concurrently")
 	}
-	facts, err := mandateFactsFor(ctx, tx, m, MandateStateEnded)
-	if err != nil {
-		return err
-	}
+	facts := mandateFactsFor(m, MandateStateEnded)
 	return s.writeHistory(ctx, tx, historyInput{target: m.Reference, previousRevision: m.Revision, revision: m.Revision + 1, action: event.Action, actor: in.actor, office: in.office, previous: previous, next: MandateStateEnded, changed: event.ChangedFields, reason: in.reason, purpose: mandatePurpose, channel: in.channel, requestID: in.requestID, mandateEventFacts: facts})
 }
 
