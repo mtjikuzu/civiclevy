@@ -69,8 +69,8 @@ func assertF4iPayeSchedule(t *testing.T, def ReturnDefinition) {
 
 func assertF4iPayeScheduleRules(t *testing.T, def ReturnDefinition) {
 	t.Helper()
-	if len(def.Validations) != 6 {
-		t.Fatalf("paye_monthly validations = %+v, want 6", def.Validations)
+	if len(def.Validations) != 7 {
+		t.Fatalf("paye_monthly validations = %+v, want 7", def.Validations)
 	}
 	sumRule := def.Validations[4]
 	if sumRule.Kind != ValidationKindScheduleSumEqual || sumRule.Tier != ValidationTierBlocking ||

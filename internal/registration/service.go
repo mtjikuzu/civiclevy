@@ -185,6 +185,7 @@ type Service struct {
 	guardCostLimit       uint64
 	simulations          map[string]simulation
 	filing               FilingSimulation
+	filingReads          FilingReadsPort
 	openedPeriods        OpenedPeriodsPort
 	openCases            OpenCasesPort
 	balances             BalancePort

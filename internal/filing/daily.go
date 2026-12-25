@@ -40,18 +40,34 @@ const (
 
 // Daily runs Filing's claimed daily stages in pack order.
 type Daily struct {
-	store *store.Store
-	pack  *countrypack.Pack
-	clock clock.Clock
+	store     *store.Store
+	pack      *countrypack.Pack
+	clock     clock.Clock
+	knownTINs KnownTINsPort
+}
+
+// DailyOption configures a Daily runner.
+type DailyOption func(*Daily)
+
+// WithDailyKnownTINs supplies the registry port the scheduled post-filing
+// check uses to see which employee TINs exist.
+func WithDailyKnownTINs(port KnownTINsPort) DailyOption {
+	return func(d *Daily) { d.knownTINs = port }
 }
 
 // NewDaily builds the Filing daily stages over a Filing store, the country
 // pack and the shared service clock.
-func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock) *Daily {
+func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...DailyOption,
+) *Daily {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	return &Daily{store: st, pack: pack, clock: c}
+	d := &Daily{store: st, pack: pack, clock: c}
+	for _, opt := range opts {
+		opt(d)
+	}
+	return d
 }
 
 // RunScheduledDaily runs the horizon, open, overdue, escalation, non-filer
@@ -81,7 +97,11 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := assessment.Sweep(ctx); err != nil {
 		return err
 	}
-	if err := NewPostFilingService(d.store, d.pack, d.clock).Sweep(ctx); err != nil {
+	var postOpts []PostFilingOption
+	if d.knownTINs != nil {
+		postOpts = append(postOpts, WithKnownTINs(d.knownTINs))
+	}
+	if err := NewPostFilingService(d.store, d.pack, d.clock, postOpts...).Sweep(ctx); err != nil {
 		return err
 	}
 	return d.RunPerformanceSnapshot(ctx)
