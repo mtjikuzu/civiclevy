@@ -157,7 +157,7 @@ func TestF3gStoreObligationPropagatesOpenFailure(t *testing.T) {
 		}
 		return pgconn.CommandTag{}, openErr
 	}}
-	err := storeObligation(t.Context(), tx, ReconcileInput{
+	_, err := storeObligation(t.Context(), tx, ReconcileInput{
 		View: RegistrationView{RegistrationReference: "typereg-f3g"}, SourceEvent: "evt-f3g",
 		Actor: "actor", Now: f3gInternalNow,
 	}, Obligation{Reference: "obligation-f3g", State: ObligationOpen})
