@@ -1,0 +1,46 @@
+{
+  "returnType": "paye_annual",
+  "version": 1,
+  "edition": "Simple PAYE 1",
+  "effectiveFrom": "2026-01-01",
+  "fields": [
+    { "id": "total_remuneration", "type": "money", "required": true },
+    { "id": "total_paye_declared", "type": "money", "required": true }
+  ],
+  "taxDueField": "total_paye_declared",
+  "nilTemplate": {
+    "total_remuneration": "0.00",
+    "total_paye_declared": "0.00"
+  },
+  "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "validations": [
+    {
+      "kind": "compare",
+      "tier": "blocking",
+      "reason": "negative_not_allowed",
+      "pointer": "/fields/total_paye_declared",
+      "left": "total_paye_declared",
+      "operator": "gte",
+      "value": "0.00"
+    },
+    {
+      "kind": "compare",
+      "tier": "blocking",
+      "reason": "remuneration_negative",
+      "pointer": "/fields/total_remuneration",
+      "left": "total_remuneration",
+      "operator": "gte",
+      "value": "0.00"
+    },
+    {
+      "kind": "monthly_reconciliation",
+      "tier": "post_filing",
+      "reason": "paye_annual_mismatch",
+      "pointer": "/fields/total_paye_declared",
+      "target": "total_paye_declared",
+      "sourceReturnType": "paye_monthly",
+      "sourceField": "total_paye_declared",
+      "visibility": "taxpayer"
+    }
+  ]
+}
