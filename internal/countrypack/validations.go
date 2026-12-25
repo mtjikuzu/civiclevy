@@ -163,7 +163,7 @@ func (p *Pack) checkHistoryAverage(rule *ValidationRule, fields map[string]Retur
 		return invalid(setting, label+" left field must be numeric")
 	}
 	if !validValidationOperator(rule.Operator, left.Type) {
-		return invalid(setting, label+" has unsupported operator")
+		return invalid(setting, label+reasonUnsupportedOperator)
 	}
 	if rule.Periods < 0 {
 		return invalid(setting, label+" has negative periods")
@@ -233,7 +233,7 @@ func checkCompareOperand(rule *ValidationRule, left ReturnField, fields map[stri
 		return invalid(setting, label+" compares different field types")
 	}
 	if !validValidationOperator(rule.Operator, left.Type) {
-		return invalid(setting, label+" has unsupported operator")
+		return invalid(setting, label+reasonUnsupportedOperator)
 	}
 	return nil
 }
@@ -282,7 +282,7 @@ func (p *Pack) checkRowCompare(rule *ValidationRule, setting string) error {
 		return invalid(setting, label+" needs exactly one right column or value")
 	}
 	if !validValidationOperator(rule.Operator, "") {
-		return invalid(setting, label+" has unsupported operator")
+		return invalid(setting, label+reasonUnsupportedOperator)
 	}
 	return nil
 }
@@ -322,6 +322,7 @@ func validationGuardInputs(fields []ReturnField) []celguard.Input {
 const (
 	celGuardStringType         = "string"
 	reasonFieldsForAnotherKind = " has fields for another kind"
+	reasonUnsupportedOperator  = " has unsupported operator"
 )
 
 func validationGuardType(fieldType string) string {

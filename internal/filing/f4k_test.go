@@ -159,11 +159,22 @@ func TestF4kPostFilingFindingOnSalesAboveHistoryAverageLeavesReturnUnchanged(t *
 		[]int64{10000000, 10000000, 10000000, 40000000})
 	current := refs[len(refs)-1]
 	before := f4kStateSnapshot(t, st)
-
 	post := filing.NewPostFilingService(st, pack, clock)
 	if err := post.Sweep(t.Context()); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
+	f4kAssertSingleFinding(t, st, current)
+	if f4kStateSnapshot(t, st) != before {
+		t.Fatalf("post-filing finding changed return state:\nbefore=%s\nafter=%s",
+			before, f4kStateSnapshot(t, st))
+	}
+	f4kAssertFindingEvent(t, st, current)
+	f4kAssertFindingVisibility(t, handler, current)
+	f4kAssertSecondRunKeepsOneFinding(t, st, post, clock, current, before)
+}
+
+func f4kAssertSingleFinding(t *testing.T, st *store.Store, current string) {
+	t.Helper()
 	findings := f4kFindings(t, st, current)
 	if len(findings) != 1 {
 		t.Fatalf("findings = %+v, want exactly one", findings)
@@ -174,9 +185,10 @@ func TestF4kPostFilingFindingOnSalesAboveHistoryAverageLeavesReturnUnchanged(t *
 		!strings.Contains(f.Detail, "box_01_std_sales") {
 		t.Fatalf("finding = %+v", f)
 	}
-	if got := f4kStateSnapshot(t, st); got != before {
-		t.Fatalf("post-filing finding changed return state:\nbefore=%s\nafter=%s", before, got)
-	}
+}
+
+func f4kAssertFindingEvent(t *testing.T, st *store.Store, current string) {
+	t.Helper()
 	if got := f4kFindingEvents(t, st); got != 1 {
 		t.Fatalf("return_finding_recorded events = %d, want 1", got)
 	}
@@ -204,7 +216,10 @@ func TestF4kPostFilingFindingOnSalesAboveHistoryAverageLeavesReturnUnchanged(t *
 	if marker.SchemaID != "ReturnFindingRecorded" || marker.SchemaVersion != 1 {
 		t.Fatalf("return_finding_recorded schema marker = %+v", marker)
 	}
+}
 
+func f4kAssertFindingVisibility(t *testing.T, handler http.Handler, current string) {
+	t.Helper()
 	owner := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(current, 1), "", ""), http.StatusOK)
 	if len(owner.Findings) != 0 {
@@ -216,7 +231,12 @@ func TestF4kPostFilingFindingOnSalesAboveHistoryAverageLeavesReturnUnchanged(t *
 		officer.Findings[0].Visibility != "officer" {
 		t.Fatalf("officer findings = %+v, want one officer finding", officer.Findings)
 	}
+}
 
+func f4kAssertSecondRunKeepsOneFinding(t *testing.T, st *store.Store,
+	post *filing.PostFilingService, clock *f1lMutableClock, current, before string,
+) {
+	t.Helper()
 	clock.at = clock.at.Add(time.Minute)
 	if err := post.Sweep(t.Context()); err != nil {
 		t.Fatalf("second Sweep: %v", err)
@@ -227,7 +247,7 @@ func TestF4kPostFilingFindingOnSalesAboveHistoryAverageLeavesReturnUnchanged(t *
 	if got := f4kFindingEvents(t, st); got != 1 {
 		t.Fatalf("return_finding_recorded events after second run = %d, want 1", got)
 	}
-	if got := f4kStateSnapshot(t, st); got != before {
+	if f4kStateSnapshot(t, st) != before {
 		t.Fatal("second post-filing run changed return state")
 	}
 }
@@ -304,7 +324,7 @@ func TestF4kMissingDefinitionRecordsFailureWithoutFindingsOrStateChange(t *testi
 	if got := f4kFindingEvents(t, st); got != 0 {
 		t.Fatalf("events after failed check = %d, want 0", got)
 	}
-	if got := f4kStateSnapshot(t, st); got != before {
+	if f4kStateSnapshot(t, st) != before {
 		t.Fatal("failed post-filing check changed return state")
 	}
 	var attempts int

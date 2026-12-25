@@ -50,10 +50,9 @@ func f1jInternalDef() countrypack.ReturnDefinition {
 
 func f1jRaw(text string) json.RawMessage { return json.RawMessage(text) }
 
-func TestF1jInternalMissingAndSavedFieldConversion(t *testing.T) {
+func TestF1jInternalMissingDraftFields(t *testing.T) {
 	t.Parallel()
 	pack := f1jInternalPack()
-
 	issue, value, err := missingDraftField(
 		countrypack.ReturnField{ID: "m", Type: countrypack.FieldTypeMoney, Required: true}, pack)
 	if err != nil || issue == nil || issue.Reason != reasonFieldRequired || value != nil {
@@ -79,9 +78,13 @@ func TestF1jInternalMissingAndSavedFieldConversion(t *testing.T) {
 		countrypack.ReturnField{ID: "m", Type: countrypack.FieldTypeMoney}, badPack); err == nil {
 		t.Fatal("optional money with invalid pack = nil error, want refusal")
 	}
+}
 
+func TestF1jInternalSavedDraftFields(t *testing.T) {
+	t.Parallel()
+	pack := f1jInternalPack()
 	moneyField := countrypack.ReturnField{ID: "m", Type: countrypack.FieldTypeMoney}
-	value, issue, err = savedDraftField(moneyField, pack, f1jRaw(`"-20.00"`))
+	value, issue, err := savedDraftField(moneyField, pack, f1jRaw(`"-20.00"`))
 	if err != nil || issue != nil || value.(domain.Money).MinorUnits() != -2000 {
 		t.Fatalf("negative saved money = %v, %v, %v", value, issue, err)
 	}
