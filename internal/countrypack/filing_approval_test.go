@@ -49,6 +49,14 @@ func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
 		waiver.Schedule.Chain[0].Minimum != 1 {
 		t.Fatalf("waiver chain = %+v, want one checker", waiver.Schedule.Chain)
 	}
+}
+
+func TestF7nReferencePackDeclaresIntakeCorrectionApprovalChain(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
 	correction, err := pack.FilingApproval("intake_correction")
 	if err != nil {
 		t.Fatalf("intake correction approval: %v", err)

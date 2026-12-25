@@ -174,7 +174,7 @@ func TestF7nApprovedPeriodCorrectionRestoresAndRefilesObligations(t *testing.T) 
 			"period_start": "2027-01-01",
 		})), http.StatusCreated)
 	f7nAssertProposedView(t, proposed, original.Reference)
-	if after := f7nSnapshot(t, env.st); after == before {
+	if f7nSnapshot(t, env.st) == before {
 		t.Fatal("proposed correction changed stored state before approval")
 	}
 
@@ -286,12 +286,18 @@ func f7nAssertMovedObligations(t *testing.T, env *f7nEnv, original DocumentView,
 	t.Helper()
 	f7nAssertObligationRow(t, env.st, "ob-1", "open", "", 3)
 	f7nAssertObligationRow(t, env.st, "ob-2", "filed", original.StampDate, 2)
-	f7nAssertHistoryRow(t, env.st, "ob-1", 1, "open", "filed", "filed",
-		original.Reference, "principal-intake-a")
-	f7nAssertHistoryRow(t, env.st, "ob-1", 2, "filed", "open",
-		"intake_correction", requestRef, "principal-supervisor-a")
-	f7nAssertHistoryRow(t, env.st, "ob-2", 1, "open", "filed", "filed",
-		newRef, "principal-supervisor-a")
+	f7nAssertHistoryRow(t, env.st, f7nHistoryRow{
+		obligation: "ob-1", sequence: 1, from: "open", to: "filed",
+		cause: "filed", source: original.Reference, actor: "principal-intake-a",
+	})
+	f7nAssertHistoryRow(t, env.st, f7nHistoryRow{
+		obligation: "ob-1", sequence: 2, from: "filed", to: "open",
+		cause: "intake_correction", source: requestRef, actor: "principal-supervisor-a",
+	})
+	f7nAssertHistoryRow(t, env.st, f7nHistoryRow{
+		obligation: "ob-2", sequence: 1, from: "open", to: "filed",
+		cause: "filed", source: newRef, actor: "principal-supervisor-a",
+	})
 }
 
 func f7nAssertObligationRow(t *testing.T, st *store.Store, ref, state,
@@ -311,22 +317,32 @@ func f7nAssertObligationRow(t *testing.T, st *store.Store, ref, state,
 	}
 }
 
-func f7nAssertHistoryRow(t *testing.T, st *store.Store, obligation string, sequence int,
-	from, to, cause, source, actor string,
-) {
+type f7nHistoryRow struct {
+	obligation string
+	sequence   int
+	from       string
+	to         string
+	cause      string
+	source     string
+	actor      string
+}
+
+func f7nAssertHistoryRow(t *testing.T, st *store.Store, want f7nHistoryRow) {
 	t.Helper()
 	var gotFrom, gotTo, gotCause, gotSource, gotActor string
 	if err := st.QueryRow(t.Context(),
 		`SELECT from_state, to_state, cause, source_event, actor
 		 FROM obligation_history WHERE obligation = $1 AND sequence = $2`,
-		obligation, sequence).Scan(&gotFrom, &gotTo, &gotCause, &gotSource, &gotActor); err != nil {
-		t.Fatalf("read obligation history %s/%d: %v", obligation, sequence, err)
+		want.obligation, want.sequence).Scan(
+		&gotFrom, &gotTo, &gotCause, &gotSource, &gotActor); err != nil {
+		t.Fatalf("read obligation history %s/%d: %v",
+			want.obligation, want.sequence, err)
 	}
-	if gotFrom != from || gotTo != to || gotCause != cause ||
-		gotSource != source || gotActor != actor {
+	if gotFrom != want.from || gotTo != want.to || gotCause != want.cause ||
+		gotSource != want.source || gotActor != want.actor {
 		t.Fatalf("history %s/%d = %s->%s %s %s %s, want %s->%s %s %s %s",
-			obligation, sequence, gotFrom, gotTo, gotCause, gotSource, gotActor,
-			from, to, cause, source, actor)
+			want.obligation, want.sequence, gotFrom, gotTo, gotCause, gotSource, gotActor,
+			want.from, want.to, want.cause, want.source, want.actor)
 	}
 }
 
@@ -651,7 +667,7 @@ func TestF7nValidationRefusesBadValuesWithoutWriting(t *testing.T) {
 			"reason": "Valid correction", "period_start": "2027-01-01",
 		}))
 	f7nDecodeRequest(t, accepted, http.StatusCreated)
-	if got := f7bSnapshot(t, env.st); got == before {
+	if f7bSnapshot(t, env.st) == before {
 		t.Fatal("valid correction did not write")
 	}
 }
@@ -776,7 +792,7 @@ func TestF7nServiceUnavailableRefuses(t *testing.T) {
 		"paper-1", IntakeCorrectionInput{Reason: "x"}); err == nil {
 		t.Fatal("unavailable store ProposeIntakeCorrection succeeded, want error")
 	}
-	if applier := NewIntakeCorrectionApplier(pack, nil); applier == nil {
+	if NewIntakeCorrectionApplier(pack, nil) == nil {
 		t.Fatal("NewIntakeCorrectionApplier returned nil")
 	}
 }

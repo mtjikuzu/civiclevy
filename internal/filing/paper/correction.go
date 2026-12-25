@@ -539,6 +539,12 @@ func NewIntakeCorrectionApplier(pack *countrypack.Pack,
 	return &IntakeCorrectionApplier{pack: pack, signer: signer}
 }
 
+type correctionApplyContext struct {
+	actor auth.Principal
+	now   time.Time
+	day   string
+}
+
 // ApplyIntakeCorrection moves the received document to corrected, creates its
 // replacement, and on a period or branch change restores and files obligations
 // and revokes the old receipt while issuing a revised one.
@@ -569,14 +575,15 @@ func (a *IntakeCorrectionApplier) ApplyIntakeCorrection(ctx context.Context, tx 
 		return "", correctionRequestChanged()
 	}
 	if periodChanged || branchChanged {
-		return a.applyMovedCorrection(ctx, tx, req, payload, actor, doc, now, day)
+		decision := correctionApplyContext{actor: actor, now: now, day: day}
+		return a.applyMovedCorrection(ctx, tx, req, payload, doc, decision)
 	}
 	return a.applyAttachmentCorrection(ctx, tx, payload, doc)
 }
 
 func (a *IntakeCorrectionApplier) applyMovedCorrection(ctx context.Context, tx pgx.Tx,
-	req filing.Request, payload filing.IntakeCorrectionPayload, actor auth.Principal,
-	doc correctionDocument, now time.Time, day string,
+	req filing.Request, payload filing.IntakeCorrectionPayload, doc correctionDocument,
+	decision correctionApplyContext,
 ) (string, error) {
 	target, changed, err := resolveCorrectionTarget(ctx, tx, a.pack, doc, payload)
 	if err != nil {
@@ -598,17 +605,17 @@ func (a *IntakeCorrectionApplier) applyMovedCorrection(ctx context.Context, tx p
 		target.record.obligation.Reference == original.record.obligation.Reference {
 		return "", correctionRequestChanged()
 	}
-	newRef, err := a.replaceMovedDocument(ctx, tx, doc, payload, target, now)
+	newRef, err := a.replaceMovedDocument(ctx, tx, doc, payload, target, decision.now)
 	if err != nil {
 		return "", err
 	}
 	if err := revertCorrectionObligation(ctx, tx, original.record.obligation,
-		req.Reference, actor, now, day,
+		req.Reference, decision,
 		a.pack.EscalationDays(doc.taxType, doc.segment)); err != nil {
 		return "", err
 	}
-	if err := filePaperObligation(ctx, tx, target.record, newRef, actor, now,
-		doc.stampDate); err != nil {
+	if err := filePaperObligation(ctx, tx, target.record, newRef, decision.actor,
+		decision.now, doc.stampDate); err != nil {
 		return "", err
 	}
 	if err := markDocumentCorrected(ctx, tx, doc.reference, doc.revision); err != nil {
@@ -680,13 +687,12 @@ func revokeCorrectionReceipt(ctx context.Context, tx pgx.Tx, receipt string,
 }
 
 func revertCorrectionObligation(ctx context.Context, tx pgx.Tx, o filing.Obligation,
-	requestRef string, actor auth.Principal, now time.Time, day string,
-	escalationDays int,
+	requestRef string, decision correctionApplyContext, escalationDays int,
 ) error {
 	state := filing.ObligationClockState(filing.Obligation{
 		OpensOn: o.OpensOn, EffectiveDueDate: o.EffectiveDueDate,
 		State: filing.ObligationOpen,
-	}, day, escalationDays)
+	}, decision.day, escalationDays)
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation
 		 SET state = $2, first_filed_on = '', revision = revision + 1
@@ -707,7 +713,7 @@ func revertCorrectionObligation(ctx context.Context, tx pgx.Tx, o filing.Obligat
 		 (obligation, sequence, from_state, to_state, cause, source_event, actor, recorded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		o.Reference, sequence, obligationStateFiled, state,
-		correctionCauseObligation, requestRef, actor.ID.String(), now.UTC())
+		correctionCauseObligation, requestRef, decision.actor.ID.String(), decision.now.UTC())
 	if err != nil {
 		return fmt.Errorf("append corrective obligation history for %s: %w", o.Reference, err)
 	}
