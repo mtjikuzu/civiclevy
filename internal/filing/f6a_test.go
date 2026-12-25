@@ -343,33 +343,57 @@ func TestF6aEscalationRollsBackFailuresWithoutChangingState(t *testing.T) {
 	seedF6aOpenOverdue(t, c, daily)
 	c.Set(time.Date(2027, time.April, 21, 2, 0, 0, 0, time.UTC))
 	before := readF6aFootprint(t, st)
-	assertF6aUnchangedOverdue := func(label string) {
-		t.Helper()
-		if got := readF6aFootprint(t, st); got != before {
-			t.Fatalf("%s changed state: before=%+v after=%+v", label, before, got)
-		}
-		got := readF6aFirstObligation(t, st, "typereg-1")
-		if got.State != filing.ObligationOverdue || got.EscalatedOn != "" || got.Revision != 3 {
-			t.Fatalf("%s changed obligation to %+v", label, got)
-		}
-	}
 
 	execAdmin(t, base, `UPDATE filing.obligation SET effective_due_date = '2020-02-30' WHERE state = 'overdue'`)
-	err := daily.RunEscalation(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "due date") {
-		t.Fatalf("RunEscalation with invalid due date = %v, want parse error", err)
-	}
-	assertF6aUnchangedOverdue("invalid due date run")
+	assertF6aEscalationError(t, st, before, daily, "invalid due date", "due date")
 	execAdmin(t, base, `UPDATE filing.obligation SET effective_due_date = '2027-01-20' WHERE state = 'overdue'`)
 
 	pack.Filing.NonFilers.EscalationDays.Default = 0
-	err = daily.RunEscalation(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "escalation days") {
-		t.Fatalf("RunEscalation with invalid escalation days = %v, want policy error", err)
-	}
-	assertF6aUnchangedOverdue("invalid escalation days run")
+	assertF6aEscalationError(t, st, before, daily, "invalid escalation days", "escalation days")
 	pack.Filing.NonFilers.EscalationDays.Default = 90
 
+	assertF6aPermissionRefusals(t, st, base, daily, before)
+	assertF6aInjectedFailureRefusal(t, st, base, daily, before)
+	execAdmin(t, base,
+		`UPDATE filing.registration_view SET tax_type = '' WHERE registration_reference = 'typereg-1'`)
+
+	if err := daily.RunEscalation(t.Context()); err != nil {
+		t.Fatalf("resume RunEscalation: %v", err)
+	}
+	assertF6aResumedEscalation(t, st, before)
+}
+
+func assertF6aUnchangedOverdue(t *testing.T, st *store.Store, before f6aFootprint, label string) {
+	t.Helper()
+	if got := readF6aFootprint(t, st); got != before {
+		t.Fatalf("%s changed state: before=%+v after=%+v", label, before, got)
+	}
+	got := readF6aFirstObligation(t, st, "typereg-1")
+	if got.State != filing.ObligationOverdue || got.EscalatedOn != "" || got.Revision != 3 {
+		t.Fatalf("%s changed obligation to %+v", label, got)
+	}
+}
+
+func assertF6aEscalationError(t *testing.T, st *store.Store, before f6aFootprint,
+	daily *filing.Daily, label, want string,
+) {
+	t.Helper()
+	requireF6aEscalationError(t, daily, label, want)
+	assertF6aUnchangedOverdue(t, st, before, label+" run")
+}
+
+func requireF6aEscalationError(t *testing.T, daily *filing.Daily, label, want string) {
+	t.Helper()
+	err := daily.RunEscalation(t.Context())
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("RunEscalation with %s = %v, want %q", label, err, want)
+	}
+}
+
+func assertF6aPermissionRefusals(t *testing.T, st *store.Store, base string,
+	daily *filing.Daily, before f6aFootprint,
+) {
+	t.Helper()
 	for _, tc := range []struct {
 		name    string
 		revoke  string
@@ -398,14 +422,16 @@ func TestF6aEscalationRollsBackFailuresWithoutChangingState(t *testing.T) {
 			"append obligation_escalated"},
 	} {
 		execAdmin(t, base, tc.revoke)
-		err = daily.RunEscalation(t.Context())
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("RunEscalation with %s revoked = %v, want %q", tc.name, err, tc.want)
-		}
+		requireF6aEscalationError(t, daily, tc.name+" revoked", tc.want)
 		execAdmin(t, base, tc.restore)
-		assertF6aUnchangedOverdue(tc.name + " refusal")
+		assertF6aUnchangedOverdue(t, st, before, tc.name+" refusal")
 	}
+}
 
+func assertF6aInjectedFailureRefusal(t *testing.T, st *store.Store, base string,
+	daily *filing.Daily, before f6aFootprint,
+) {
+	t.Helper()
 	execAdmin(t, base, `CREATE FUNCTION filing.filing_test_fail_escalation() RETURNS trigger
 		LANGUAGE plpgsql AS $$
 		BEGIN
@@ -418,19 +444,14 @@ func TestF6aEscalationRollsBackFailuresWithoutChangingState(t *testing.T) {
 	execAdmin(t, base, `CREATE TRIGGER filing_test_fail_escalation_trigger
 		BEFORE UPDATE ON filing.obligation FOR EACH ROW
 		EXECUTE FUNCTION filing.filing_test_fail_escalation()`)
-	err = daily.RunEscalation(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "injected escalation failure") {
-		t.Fatalf("RunEscalation with injected failure = %v", err)
-	}
-	assertF6aUnchangedOverdue("injected failure run")
+	assertF6aEscalationError(t, st, before, daily, "injected failure",
+		"injected escalation failure")
 	execAdmin(t, base, `DROP TRIGGER filing_test_fail_escalation_trigger ON filing.obligation`)
 	execAdmin(t, base, `DROP FUNCTION filing.filing_test_fail_escalation()`)
-	execAdmin(t, base,
-		`UPDATE filing.registration_view SET tax_type = '' WHERE registration_reference = 'typereg-1'`)
+}
 
-	if err := daily.RunEscalation(t.Context()); err != nil {
-		t.Fatalf("resume RunEscalation: %v", err)
-	}
+func assertF6aResumedEscalation(t *testing.T, st *store.Store, before f6aFootprint) {
+	t.Helper()
 	after := readF6aFootprint(t, st)
 	want := before
 	want.History++
