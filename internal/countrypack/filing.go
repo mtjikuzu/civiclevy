@@ -49,6 +49,7 @@ const (
 
 // FilingPolicy holds the filing settings from the pack.
 type FilingPolicy struct {
+	Amendments              FilingAmendments           `json:"amendments"`
 	Approvals               map[string]ApprovalSchedule `json:"approvals,omitempty"`
 	ReturnTypes             []ReturnType                `json:"returnTypes"`
 	Definitions             []ReturnDefinition          `json:"definitions,omitempty"`
@@ -208,10 +209,11 @@ func (p *Pack) ReturnType(code string) (ReturnType, bool) {
 
 func (p *Pack) checkFiling() error {
 	checks := []func() error{
-		p.checkFilingApprovals, p.checkObligationHorizon, p.checkDormantPolicy,
-		p.checkReminders, p.checkExtensions, p.checkLateness, p.checkFinalReturn,
-		p.checkNonFilers, p.checkPaper, p.checkRefunds, p.checkReliefHoldFreshness,
-		p.checkLimits, p.checkReturnTypes, p.checkReturnDefinitions, p.checkVATDueDay,
+		p.checkFilingApprovals, p.checkAmendments, p.checkObligationHorizon,
+		p.checkDormantPolicy, p.checkReminders, p.checkExtensions, p.checkLateness,
+		p.checkFinalReturn, p.checkNonFilers, p.checkPaper, p.checkRefunds,
+		p.checkReliefHoldFreshness, p.checkLimits, p.checkReturnTypes,
+		p.checkReturnDefinitions, p.checkVATDueDay,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {

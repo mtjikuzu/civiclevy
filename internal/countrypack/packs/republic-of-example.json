@@ -28,7 +28,18 @@
   },
   "name": "Republic of Example",
   "filing": {
+    "amendments": {
+      "review": {
+        "decreaseAbove": "10000.00",
+        "creditAbove": "10000.00"
+      }
+    },
     "approvals": {
+      "amendment_review": {
+        "chain": [
+          { "role": "checker", "minimum": 1 }
+        ]
+      },
       "cancellation": {
         "chain": [
           { "role": "checker", "minimum": 1 }
@@ -223,6 +234,11 @@
     "filing_assessment_notice": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Assessment notice {notice_number} for period {period_start} to {period_end}, version {version}: declared tax due {declared_tax_due}, assessed tax due {assessed_tax_due} {currency}, due {due_date}. Contact {email} {phone}."}
+      ]
+    },
+    "filing_rejection_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing rejection notice {notice_number} for period {period_start} to {period_end}, version {version}: {reason}."}
       ]
     },
     "filing_reminder": {

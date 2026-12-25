@@ -1,0 +1,7 @@
+{
+  "schema_id": "ReturnVersionRejected",
+  "schema_version": 1,
+  "return": "return-example-1",
+  "version": 2,
+  "reason": "Input VAT unsupported"
+}

@@ -752,6 +752,16 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		view.VersionRevision = payload.VersionRevision
 		view.Fields = payload.Content.Fields
 		view.Schedules = payload.Content.Schedules
+	case RequestKindAmendmentReview:
+		payload, err := decodeAmendmentReviewPayload(req)
+		if err != nil {
+			return RequestView{}, err
+		}
+		view.Version = payload.Version
+		view.VersionRevision = payload.VersionRevision
+		view.PriorVersion = payload.PriorVersion
+		view.Changes = payload.Changes
+		view.TaxDueChange = payload.TaxDueChange
 	}
 	return view, nil
 }

@@ -363,6 +363,99 @@ func assertReminderNoticeBody(t *testing.T, body string) {
 	}
 }
 
+func filingRejectionNoticeEvent(t *testing.T, taxpayer string,
+	mutate func(map[string]any),
+) delivery.Event {
+	t.Helper()
+	payload := map[string]any{
+		"schema_id":              "FilingRejectionNotice",
+		"schema_version":         1,
+		"notice_number":          "notice-000004",
+		"taxpayer_reference":     taxpayer,
+		"registration_reference": "typereg-notice",
+		"obligation":             "obligation-000001",
+		"return_type":            "vat_monthly",
+		"period_start":           "2026-12-01",
+		"period_end":             "2027-01-01",
+		"return":                 "return-000001",
+		"version":                2,
+		"reason":                 "Input VAT unsupported",
+	}
+	if mutate != nil {
+		mutate(payload)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal rejection notice payload: %v", err)
+	}
+	return delivery.Event{
+		SpecVersion: "1.0",
+		ID:          "filing-rejection-notice:return-000001:v2",
+		Source:      filingNoticeSource,
+		Type:        filingNoticeTypePrefix + "filing_rejection_notice",
+		Subject:     "typereg-notice",
+		Time:        time.Date(2027, 1, 5, 9, 0, 5, 0, time.UTC),
+		Action:      "filing_rejection_notice",
+		Data:        raw,
+	}
+}
+
+func TestNoticeReceiverRendersFilingRejectionNoticeOnceWithMaskedContact(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	for _, field := range []string{"version", "reason"} {
+		event := filingRejectionNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
+			delete(payload, field)
+		})
+		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err == nil {
+			t.Errorf("missing %s rejection notice was accepted", field)
+		}
+	}
+	event := filingRejectionNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
+		payload["email"] = "attacker@example.test"
+		payload["phone"] = "+99999999"
+	})
+	for range 2 {
+		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err != nil {
+			t.Fatalf("SendEvent: %v", err)
+		}
+	}
+	var count int
+	if err := s.store.QueryRow(t.Context(),
+		`SELECT count(*) FROM owner_notice WHERE event_id = $1 AND family = $2`,
+		event.ID, "filing_rejection_notice").Scan(&count); err != nil {
+		t.Fatalf("count rejection notices: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("rejection notices = %d, want 1 after redelivery", count)
+	}
+	var recipient, body string
+	if err := s.store.QueryRow(t.Context(),
+		`SELECT recipient, body FROM owner_notice
+		 WHERE event_id = $1 AND family = 'filing_rejection_notice'`, event.ID).
+		Scan(&recipient, &body); err != nil {
+		t.Fatalf("read rejection notice: %v", err)
+	}
+	if recipient != "ada@example.test" {
+		t.Fatalf("rejection notice recipient = %q", recipient)
+	}
+	for _, want := range []string{
+		"notice-000004", "2026-12-01", "2027-01-01", "version 2",
+		"Input VAT unsupported",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rejection notice body %q does not contain %q", body, want)
+		}
+	}
+	for _, forbidden := range []string{"ada@example.test", "+12345678", "attacker@example.test"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("rejection notice body %q exposes contact detail %q", body, forbidden)
+		}
+	}
+}
+
 func TestNoticeReceiverRefusesMalformedFilingNoticeAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
