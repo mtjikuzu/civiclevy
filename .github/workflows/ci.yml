@@ -47,21 +47,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: false
-
-      # setup-go keys its cache on go.sum, so entries never refresh after that
-      # file stops changing. A rolling key restores the newest main/PR cache
-      # (falling back by prefix) and saves a fresh one after the tests build.
-      - name: Restore Go cache
-        id: go-cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-cache-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-cache-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}-
+          # Save one clean build per dependency set. Restoring and re-saving
+          # the previous commit's cache accumulated gigabytes of stale objects.
+          cache-dependency-path: |
+            go.mod
+            go.sum
 
       - name: Verify gofmt
         run: |
@@ -140,15 +130,6 @@ jobs:
               }
             }
           ' coverage.out
-
-      - name: Save Go cache
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
       - name: SonarQube Cloud scan
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0

@@ -34,7 +34,7 @@ func f5lSupervisorB() auth.Principal {
 
 func newF5lFixtureWithBase(t *testing.T) (*f5kFixture, string) {
 	t.Helper()
-	base := storetest.URL(t)
+	base := storetest.MigratedURL(t)
 	registry, err := store.New(t.Context(), base)
 	if err != nil {
 		t.Fatalf("open registry store: %v", err)
