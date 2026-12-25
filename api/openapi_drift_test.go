@@ -303,6 +303,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/nil-return" ||
+		item.Path == "/api/v1/obligations/{obligation}/prepopulated-returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
 		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
@@ -558,6 +559,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingReceiptPrint":                reflect.TypeOf(paper.PrintView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
 		"PaperReceipt":                      reflect.TypeOf(paper.ReceiptView{}),
+		"PrepopulatedReturn":                reflect.TypeOf(paper.PrepopulatedReturnView{}),
+		"PrepopulatedReturnPrint":           reflect.TypeOf(paper.PrepopulatedPrintView{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)

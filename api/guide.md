@@ -597,6 +597,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `replay_unavailable`
 - `report_not_ready`
 - `capture_started`
+- `already_issued`
+- `obligation_filed`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -656,6 +658,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
+| POST | `/api/v1/obligations/{obligation}/prepopulated-returns` | `post_api_v1_obligations_obligation_prepopulated_returns` |
+| POST | `/api/v1/prepopulated-returns/{id}/prints` | `post_api_v1_prepopulated_returns_id_prints` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1711,6 +1715,29 @@ digest, the paper document row and the obligation never change. An officer or
 in-scope staff in the document's office and segment may print it; an applicant
 receives `403` `role_missing`, an out-of-scope officer receives `403`
 `office_scope`, and an unknown receipt receives `404`.
+
+## Pre-populated returns
+
+`POST /api/v1/obligations/{obligation}/prepopulated-returns` creates one
+pre-populated paper return in state `created` for an obligation. The reply
+carries the taxpayer reference, TIN, return type, period and a unique
+`barcode_token` for the printable form. A filed obligation answers `409`
+`obligation_filed`; an obligation that already has a pre-populated return
+answers `409` `already_issued`; cancelled and waived obligations answer `409`
+`obligation_cancelled` and `409` `obligation_waived`. An officer or in-scope
+staff member in the obligation's office and segment may create it; another
+caller receives `403` `role_missing` or `403` `office_scope`.
+
+`POST /api/v1/prepopulated-returns/{id}/prints` records one print with the
+officer and instant, increments `print_count` and appends a print audit row.
+The first print reports `print_number` 1, `copy` false and `copy_number` 0 and
+moves the return from `created` to `issued`; every later print is a reprint with
+`copy` true and `copy_number` equal to the new count and leaves the return's
+state unchanged. When the obligation is filed through any channel, the
+pre-populated return moves to `filed` and stays there on later prints. A
+missing return receives `404`; an out-of-scope caller receives `403`
+`office_scope`; a bootstrapping registration view answers `409`
+`registration_view_not_ready`.
 
 `POST /api/v1/paper-documents/{document}/intake-corrections` lets an intake
 officer in the document's office and segment propose correcting its `period_start`,
