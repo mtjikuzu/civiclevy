@@ -58,6 +58,8 @@ type FilingPolicy struct {
 	Lateness                FilingLateness              `json:"lateness"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
+	// Refunds holds the pack's refund verification settings.
+	Refunds FilingRefunds `json:"refunds"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
 	// Bulk holds the bulk return submission limits.
@@ -208,7 +210,7 @@ func (p *Pack) checkFiling() error {
 	checks := []func() error{
 		p.checkFilingApprovals, p.checkObligationHorizon, p.checkDormantPolicy,
 		p.checkReminders, p.checkExtensions, p.checkLateness, p.checkFinalReturn,
-		p.checkNonFilers, p.checkPaper, p.checkReliefHoldFreshness,
+		p.checkNonFilers, p.checkPaper, p.checkRefunds, p.checkReliefHoldFreshness,
 		p.checkLimits, p.checkReturnTypes, p.checkReturnDefinitions, p.checkVATDueDay,
 	}
 	for _, check := range checks {
