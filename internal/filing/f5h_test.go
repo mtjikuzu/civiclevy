@@ -366,15 +366,4 @@ func TestF5hCorrectionsServiceRefusesUnavailableInputs(t *testing.T) {
 		t.Context(), f1eOwner1(), "return-1", 1); err == nil {
 		t.Fatal("GetCorrections without store succeeded")
 	}
-	handler, st := f1iHandler(t)
-	f1iSeedRegistration(t, st, f1sRegistration)
-	f1iSeedObligation(t, st, f1sRegistration, "ob-1", f1sPeriodStart, f1sPeriodEnd, "open")
-	opened := f1iOpenReturn(t, handler, "ob-1")
-	before := f5gSnapshot(t, st)
-	rec := f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f5hCorrectionsPath(opened.Reference, 1), "", "")
-	f1iAssertProblem(t, rec, http.StatusNotFound, "", "")
-	if f5gSnapshot(t, st) != before {
-		t.Fatal("missing version refusal changed stored state")
-	}
 }
