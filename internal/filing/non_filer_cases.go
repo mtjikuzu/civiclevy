@@ -28,6 +28,20 @@ type nonFilerCaseObligation struct {
 	returnType       string
 }
 
+type nonFilerRun struct {
+	day         string
+	cutoff      time.Time
+	granularity string
+}
+
+type nonFilerCaseDraft struct {
+	view        RegistrationView
+	taxType     string
+	scopeKey    string
+	obligations []nonFilerCaseObligation
+	blocked     bool
+}
+
 func (d *Daily) runNonFilerCases(ctx context.Context, lease *jobs.Lease,
 	day string, cutoff time.Time,
 ) error {
@@ -36,6 +50,7 @@ func (d *Daily) runNonFilerCases(ctx context.Context, lease *jobs.Lease,
 		granularity != countrypack.CaseGranularityConsolidatedPerRegistration {
 		return fmt.Errorf("non-filer case granularity %q is invalid", granularity)
 	}
+	run := nonFilerRun{day: day, cutoff: cutoff, granularity: granularity}
 	cursor := emptyCursorBase
 	for {
 		refs, err := d.nonFilerCaseRegistrationsPage(ctx, cursor, granularity)
@@ -46,7 +61,7 @@ func (d *Daily) runNonFilerCases(ctx context.Context, lease *jobs.Lease,
 			return nil
 		}
 		for _, ref := range refs {
-			if err := d.nonFilerCaseRegistration(ctx, lease, ref, day, cutoff, granularity); err != nil {
+			if err := d.nonFilerCaseRegistration(ctx, lease, ref, run); err != nil {
 				return err
 			}
 		}
@@ -80,7 +95,7 @@ func (d *Daily) nonFilerCaseRegistrationsPage(ctx context.Context, after, granul
 }
 
 func (d *Daily) nonFilerCaseRegistration(ctx context.Context, lease *jobs.Lease,
-	ref, day string, cutoff time.Time, granularity string,
+	ref string, run nonFilerRun,
 ) error {
 	return d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		view, found, err := loadRegistrationViewForUpdate(ctx, tx, ref)
@@ -97,8 +112,7 @@ func (d *Daily) nonFilerCaseRegistration(ctx context.Context, lease *jobs.Lease,
 		if len(obligations) == 0 {
 			return lease.Advance(ctx, tx)
 		}
-		if err := d.requestOrSkipNonFilerCases(ctx, tx, lease, view, obligations,
-			day, cutoff, granularity); err != nil {
+		if err := d.requestOrSkipNonFilerCases(ctx, tx, lease, view, obligations, run); err != nil {
 			return err
 		}
 		return lease.Advance(ctx, tx)
@@ -106,17 +120,16 @@ func (d *Daily) nonFilerCaseRegistration(ctx context.Context, lease *jobs.Lease,
 }
 
 func (d *Daily) requestOrSkipNonFilerCases(ctx context.Context, tx pgx.Tx, lease *jobs.Lease,
-	view RegistrationView, obligations []nonFilerCaseObligation,
-	day string, cutoff time.Time, granularity string,
+	view RegistrationView, obligations []nonFilerCaseObligation, run nonFilerRun,
 ) error {
-	fresh, err := NewReliefHolds(tx, d.pack).Fresh(ctx, EnforcementSource, cutoff)
+	fresh, err := NewReliefHolds(tx, d.pack).Fresh(ctx, EnforcementSource, run.cutoff)
 	if err != nil {
 		return fmt.Errorf("check relief view freshness for %s: %w", view.RegistrationReference, err)
 	}
 	if !fresh {
 		return recordReliefCheckSkips(ctx, tx, lease.Key().Window, obligations)
 	}
-	return d.publishNonFilerCases(ctx, tx, view, obligations, day, cutoff, granularity)
+	return d.publishNonFilerCases(ctx, tx, view, obligations, run)
 }
 
 func lockNonFilerCaseObligations(ctx context.Context, tx pgx.Tx,
@@ -165,24 +178,33 @@ func recordReliefCheckSkips(ctx context.Context, tx pgx.Tx, runWindow time.Time,
 }
 
 func (d *Daily) publishNonFilerCases(ctx context.Context, tx pgx.Tx,
-	view RegistrationView, obligations []nonFilerCaseObligation,
-	day string, cutoff time.Time, granularity string,
+	view RegistrationView, obligations []nonFilerCaseObligation, run nonFilerRun,
 ) error {
 	taxType := d.nonFilerCaseTaxType(view, obligations)
 	blocked, err := activeReliefHold(ctx, tx, view.RegistrationReference,
-		view.TaxpayerReference, taxType, cutoff)
+		view.TaxpayerReference, taxType, run.cutoff)
 	if err != nil {
 		return err
 	}
-	if granularity == countrypack.CaseGranularityConsolidatedPerRegistration {
-		scopeKey := nonFilerScopeRegistrationPrefix + view.RegistrationReference
-		return d.createNonFilerCase(ctx, tx, view, taxType, scopeKey,
-			obligations, blocked, day, cutoff)
+	if run.granularity == countrypack.CaseGranularityConsolidatedPerRegistration {
+		draft := nonFilerCaseDraft{
+			view:        view,
+			taxType:     taxType,
+			scopeKey:    nonFilerScopeRegistrationPrefix + view.RegistrationReference,
+			obligations: obligations,
+			blocked:     blocked,
+		}
+		return d.createNonFilerCase(ctx, tx, draft, run)
 	}
 	for _, obligation := range obligations {
-		scopeKey := nonFilerScopePeriodPrefix + obligation.reference
-		if err := d.createNonFilerCase(ctx, tx, view, taxType, scopeKey,
-			[]nonFilerCaseObligation{obligation}, blocked, day, cutoff); err != nil {
+		draft := nonFilerCaseDraft{
+			view:        view,
+			taxType:     taxType,
+			scopeKey:    nonFilerScopePeriodPrefix + obligation.reference,
+			obligations: []nonFilerCaseObligation{obligation},
+			blocked:     blocked,
+		}
+		if err := d.createNonFilerCase(ctx, tx, draft, run); err != nil {
 			return err
 		}
 	}
@@ -221,21 +243,20 @@ func activeReliefHold(ctx context.Context, tx pgx.Tx, registrationReference,
 }
 
 func (d *Daily) createNonFilerCase(ctx context.Context, tx pgx.Tx,
-	view RegistrationView, taxType, scopeKey string,
-	obligations []nonFilerCaseObligation, blocked bool, day string, cutoff time.Time,
+	draft nonFilerCaseDraft, run nonFilerRun,
 ) error {
-	requestReference := nonFilerCaseRequestReference(view.RegistrationReference, scopeKey)
-	payload, err := d.buildNonFilerCasePayload(view, taxType, requestReference,
-		obligations, blocked, day)
+	requestReference := nonFilerCaseRequestReference(
+		draft.view.RegistrationReference, draft.scopeKey)
+	payload, err := d.buildNonFilerCasePayload(draft.view, draft.taxType, requestReference,
+		draft.obligations, draft.blocked, run.day)
 	if err != nil {
 		return err
 	}
-	created, err := insertNonFilerCaseRequest(ctx, tx, requestReference, view,
-		taxType, scopeKey, blocked, day)
+	created, err := insertNonFilerCaseRequest(ctx, tx, requestReference, draft, run.day)
 	if err != nil || !created {
 		return err
 	}
-	for _, obligation := range obligations {
+	for _, obligation := range draft.obligations {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO non_filer_case_request_obligation (request, obligation)
 			 VALUES ($1, $2)`, requestReference, obligation.reference); err != nil {
@@ -243,8 +264,8 @@ func (d *Daily) createNonFilerCase(ctx context.Context, tx pgx.Tx,
 				requestReference, obligation.reference, err)
 		}
 	}
-	return publishNonFilerCaseRequested(ctx, tx, view.RegistrationReference,
-		requestReference, payload, cutoff)
+	return publishNonFilerCaseRequested(ctx, tx, draft.view.RegistrationReference,
+		requestReference, payload, run.cutoff)
 }
 
 func (d *Daily) buildNonFilerCasePayload(view RegistrationView, taxType, requestReference string,
@@ -276,7 +297,7 @@ func (d *Daily) buildNonFilerCasePayload(view RegistrationView, taxType, request
 }
 
 func insertNonFilerCaseRequest(ctx context.Context, tx pgx.Tx, reference string,
-	view RegistrationView, taxType, scopeKey string, blocked bool, day string,
+	draft nonFilerCaseDraft, day string,
 ) (bool, error) {
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO non_filer_case_request
@@ -284,11 +305,11 @@ func insertNonFilerCaseRequest(ctx context.Context, tx pgx.Tx, reference string,
 		  collection_actions_blocked, requested_on)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7)
 		 ON CONFLICT (registration_reference, scope_key) DO NOTHING`,
-		reference, view.RegistrationReference, view.TaxpayerReference, taxType, scopeKey,
-		blocked, day)
+		reference, draft.view.RegistrationReference, draft.view.TaxpayerReference,
+		draft.taxType, draft.scopeKey, draft.blocked, day)
 	if err != nil {
 		return false, fmt.Errorf("insert non-filer case request for %s: %w",
-			view.RegistrationReference, err)
+			draft.view.RegistrationReference, err)
 	}
 	return tag.RowsAffected() == 1, nil
 }
