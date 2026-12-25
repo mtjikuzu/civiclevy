@@ -86,8 +86,9 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 }
 
 type deliveryModuleStores struct {
-	filing     *store.Store
-	accounting *store.Store
+	filing      *store.Store
+	accounting  *store.Store
+	enforcement *store.Store
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -108,6 +109,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 		return nil, fmt.Errorf("configure task router: %w", err)
 	}
 	accountingReceiver := newAccountingReceiver(moduleStores.accounting, c, getenv)
+	enforcementReceiver := newEnforcementReceiver(moduleStores.enforcement, c)
 	registry := delivery.NewRegistry()
 	grant := auth.Principal{Fields: []string{"*"}}
 	if err := registry.Register(delivery.Destination{
@@ -155,6 +157,9 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 			})
 			subscriptions, eventSender = accountingDestinationSetup(subscriptions, accountingReceiver)
 		}
+		if destination == outbox.TaskDestinationEnforcement {
+			subscriptions, eventSender = enforcementDestinationSetup(subscriptions, enforcementReceiver)
+		}
 		destinationGrant := grant
 		var sender delivery.Sender = router
 		if destination == outbox.TaskDestinationFiling {
@@ -171,18 +176,26 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 			return nil, fmt.Errorf("configure event delivery: %w", err)
 		}
 	}
-	options := []delivery.Option{
+	options := append([]delivery.Option{
 		delivery.WithSource(delivery.RegistrySource()),
 		delivery.WithLogger(logger),
-	}
+	}, moduleOutboxOptions(moduleStores)...)
+	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
+	return dispatcher, nil
+}
+
+func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
+	var options []delivery.Option
 	if moduleStores.filing != nil {
 		options = append(options, delivery.WithSource(filingOutboxSource(moduleStores.filing)))
 	}
 	if moduleStores.accounting != nil {
 		options = append(options, delivery.WithSource(accountingOutboxSource(moduleStores.accounting)))
 	}
-	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
-	return dispatcher, nil
+	if moduleStores.enforcement != nil {
+		options = append(options, delivery.WithSource(enforcementOutboxSource(moduleStores.enforcement)))
+	}
+	return options
 }
 
 func newAccountingReceiver(st *store.Store, c clock.Clock, getenv func(string) string) *accounting.Receiver {

@@ -1,0 +1,19 @@
+{
+  "schema_id": "NonFilerCaseRequested",
+  "schema_version": 1,
+  "request_reference": "NFR-000001",
+  "taxpayer_reference": "TP-000001",
+  "registration_reference": "CLREG-0000000000000001",
+  "tax_type": "vat",
+  "obligations": [
+    {
+      "reference": "OBL-000001",
+      "period_start": "2027-01-01",
+      "period_end": "2027-02-01",
+      "due_date": "2027-02-22",
+      "days_overdue": 91
+    }
+  ],
+  "collection_actions_blocked": true,
+  "requested_on": "2027-05-24"
+}

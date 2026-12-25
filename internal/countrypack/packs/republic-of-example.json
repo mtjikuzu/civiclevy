@@ -67,6 +67,9 @@
       "groupMaxMembers": 450
     },
     "obligationHorizonMonths": 12,
+    "paper": {
+      "mandatoryElectronicSegments": ["large"]
+    },
     "dormantPolicy": "waive",
     "returnTypes": [
       { "code": "income_annual", "taxType": "income_tax", "cadences": ["annual"], "opens": "period_end",

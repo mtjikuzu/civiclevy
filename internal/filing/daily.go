@@ -48,9 +48,9 @@ func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock) *Daily {
 	return &Daily{store: st, pack: pack, clock: c}
 }
 
-// RunScheduledDaily runs the horizon, open, overdue and due date
-// recalculation stages in pack order for the clock's statutory local day. A
-// day already claimed or completed by another run does nothing.
+// RunScheduledDaily runs the horizon, open, overdue, due date recalculation
+// and performance snapshot stages in pack order for the clock's statutory
+// local day. A day already claimed or completed by another run does nothing.
 func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := d.RunHorizon(ctx); err != nil {
 		return err
@@ -61,7 +61,10 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := d.RunOverdue(ctx); err != nil {
 		return err
 	}
-	return d.RunDueDateRecalc(ctx)
+	if err := d.RunDueDateRecalc(ctx); err != nil {
+		return err
+	}
+	return d.RunPerformanceSnapshot(ctx)
 }
 
 // RunHorizon claims and runs only the horizon stage for the clock's statutory
