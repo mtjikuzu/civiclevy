@@ -48,7 +48,6 @@ func TestF4hReferencePayeMonthlyComputesWithheldAndValidates(t *testing.T) {
 			pointer: "/fields/total_remuneration"},
 	}
 	for _, tc := range cases {
-		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f4hAssertPayeCase(t, pack, def, policy, tc)
