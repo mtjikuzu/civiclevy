@@ -164,7 +164,7 @@ func TestF5gAutoCorrectionCreatesCorrectedVersionAndReplacesSubmitted(t *testing
 }
 
 func f5gAssertReplacedOriginal(t *testing.T, st *store.Store,
-	view filing.ReturnVersionView, submitted filing.ReturnVersionView,
+	view, submitted filing.ReturnVersionView,
 ) {
 	t.Helper()
 	if view.Version != 1 || view.Kind != filing.ReturnKindOriginal ||

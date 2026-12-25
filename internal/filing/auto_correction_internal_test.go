@@ -68,7 +68,10 @@ func TestF5gAutoCorrectionQueryErrorsAreWrapped(t *testing.T) {
 			"move replaced": moveVersionToReplaced(canceled(t, ctx), tx, record, now),
 			"move rows":     moveVersionToReplaced(ctx, tx, record, now),
 			"append history": appendReturnVersionTransition(canceled(t, ctx), tx,
-				"return-missing", 1, "", ReturnStateSubmitted, "cause", "actor", now),
+				returnVersionTransition{
+					returnRef: "return-missing", versionNo: 1,
+					toState: ReturnStateSubmitted, cause: "cause", actor: "actor", now: now,
+				}),
 			"insert items": insertCorrectionItems(canceled(t, ctx), tx, "return-missing",
 				1, []formula.Correction{{Pointer: "/fields/a"}}),
 			"insert version": func() error {

@@ -801,9 +801,11 @@ func moveVersionToAssessed(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("assess return version %s/v%d: state changed concurrently",
 			record.returnRef, record.versionNo)
 	}
-	return appendReturnVersionTransition(ctx, tx, record.returnRef, record.versionNo,
-		ReturnStateSubmitted, ReturnStateAssessed, returnVersionCauseAssessed,
-		assessmentActor, now)
+	return appendReturnVersionTransition(ctx, tx, returnVersionTransition{
+		returnRef: record.returnRef, versionNo: record.versionNo,
+		fromState: ReturnStateSubmitted, toState: ReturnStateAssessed,
+		cause: returnVersionCauseAssessed, actor: assessmentActor, now: now,
+	})
 }
 
 func publishReturnAssessed(ctx context.Context, tx pgx.Tx,

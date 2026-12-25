@@ -89,9 +89,11 @@ func moveVersionToReplaced(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("replace return version %s/v%d: state changed concurrently",
 			record.returnRef, record.versionNo)
 	}
-	return appendReturnVersionTransition(ctx, tx, record.returnRef, record.versionNo,
-		ReturnStateSubmitted, ReturnStateReplaced, returnVersionCauseAutoCorrected,
-		assessmentActor, now)
+	return appendReturnVersionTransition(ctx, tx, returnVersionTransition{
+		returnRef: record.returnRef, versionNo: record.versionNo,
+		fromState: ReturnStateSubmitted, toState: ReturnStateReplaced,
+		cause: returnVersionCauseAutoCorrected, actor: assessmentActor, now: now,
+	})
 }
 
 func insertAutoCorrectionVersion(ctx context.Context, tx pgx.Tx,
@@ -117,8 +119,11 @@ func insertAutoCorrectionVersion(ctx context.Context, tx pgx.Tx,
 		input.corrected.rows); err != nil {
 		return 0, err
 	}
-	if err := appendReturnVersionTransition(ctx, tx, record.returnRef, versionNo, "",
-		ReturnStateSubmitted, returnVersionCauseAutoCorrected, assessmentActor, now); err != nil {
+	if err := appendReturnVersionTransition(ctx, tx, returnVersionTransition{
+		returnRef: record.returnRef, versionNo: versionNo,
+		toState: ReturnStateSubmitted, cause: returnVersionCauseAutoCorrected,
+		actor: assessmentActor, now: now,
+	}); err != nil {
 		return 0, err
 	}
 	tag, err := tx.Exec(ctx,
@@ -157,24 +162,35 @@ func insertCorrectionItems(ctx context.Context, tx pgx.Tx, returnRef string,
 	return nil
 }
 
-func appendReturnVersionTransition(ctx context.Context, tx pgx.Tx, returnRef string,
-	versionNo int, fromState, toState, cause, actor string, now time.Time,
+type returnVersionTransition struct {
+	returnRef string
+	versionNo int
+	fromState string
+	toState   string
+	cause     string
+	actor     string
+	now       time.Time
+}
+
+func appendReturnVersionTransition(ctx context.Context, tx pgx.Tx,
+	transition returnVersionTransition,
 ) error {
 	var sequence int
 	if err := tx.QueryRow(ctx,
 		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM return_version_history
 		 WHERE "return" = $1 AND version_no = $2`,
-		returnRef, versionNo).Scan(&sequence); err != nil {
+		transition.returnRef, transition.versionNo).Scan(&sequence); err != nil {
 		return fmt.Errorf("next version history sequence for %s/v%d: %w",
-			returnRef, versionNo, err)
+			transition.returnRef, transition.versionNo, err)
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO return_version_history
 		 ("return", version_no, sequence, from_state, to_state, cause, actor, recorded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		returnRef, versionNo, sequence, fromState, toState, cause, actor, now); err != nil {
+		transition.returnRef, transition.versionNo, sequence, transition.fromState,
+		transition.toState, transition.cause, transition.actor, transition.now); err != nil {
 		return fmt.Errorf("append version history for %s/v%d: %w",
-			returnRef, versionNo, err)
+			transition.returnRef, transition.versionNo, err)
 	}
 	return nil
 }
