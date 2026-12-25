@@ -177,6 +177,10 @@ func TestF7dPrintsAuditReprintAndKeepReceiptUnchanged(t *testing.T) {
 	f7dAssertPrint(t, first, created, f7dPrintWant{
 		count: 1, printedBy: "principal-intake-a", at: t1,
 	})
+	if first.Receipt.Digest != created.Receipt.Digest {
+		t.Fatalf("first print digest = %q, want unchanged %q",
+			first.Receipt.Digest, created.Receipt.Digest)
+	}
 	immutableAfterFirst, _ := f7dState(t, env.st)
 	if immutableAfterFirst != immutableBefore {
 		t.Fatalf("first print changed receipt, document or obligation: before=%s after=%s",
