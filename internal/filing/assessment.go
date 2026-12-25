@@ -306,6 +306,7 @@ func (a *AssessmentService) assessIfSubmitted(ctx context.Context, returnRef str
 	})
 }
 
+//nolint:unparam // callers need only the failure; false reports that the version was not submitted
 func (a *AssessmentService) assessVersionTx(ctx context.Context, tx pgx.Tx,
 	returnRef string, versionNo int,
 ) (bool, error) {

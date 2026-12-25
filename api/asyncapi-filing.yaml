@@ -58,6 +58,8 @@ x-catalogue:
     - '#/channels/returns/messages/submitted'
   return_version_superseded:
     - '#/channels/returns/messages/version_superseded'
+  return_version_withdrawn:
+    - '#/channels/returns/messages/version_withdrawn'
 channels:
   accounting:
     address: accounting.liability_handoffs
@@ -174,6 +176,9 @@ channels:
       version_superseded:
         x-actions: [return_version_superseded]
         payload: {$ref: '#/components/schemas/ReturnVersionSuperseded'}
+      version_withdrawn:
+        x-actions: [return_version_withdrawn]
+        payload: {$ref: '#/components/schemas/ReturnVersionWithdrawn'}
 components:
   schemas:
     Event:
@@ -503,6 +508,15 @@ components:
         return: {type: string, minLength: 1}
         old_version: {type: integer, minimum: 1}
         new_version: {type: integer, minimum: 1}
+    ReturnVersionWithdrawn:
+      type: object
+      required: [schema_id, schema_version, return, version, reason]
+      properties:
+        schema_id: {type: string, const: ReturnVersionWithdrawn}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        reason: {type: string}
     Payload:
       type: object
       required: [schema_id, schema_version]
