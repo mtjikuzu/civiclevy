@@ -1146,7 +1146,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Obligation with history
@@ -1181,7 +1181,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner proposes an extension; an officer in the obligation's office and segment proposes an extension override beyond the pack limit. Another applicant receives 404; a caller without an allowed role receives 403 role_missing; an out-of-scope officer receives 403 office_scope.
+        description: The taxpayer applicant owner, or an agent whose mandate covers request_extension for the obligation's tax type and today, proposes an extension; an officer in the obligation's office and segment proposes an extension override beyond the pack limit. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an out-of-scope officer receives 403 office_scope.
       requestBody:
         required: true
         content:
@@ -1341,7 +1341,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+        description: The taxpayer applicant owner of the obligation or the principal who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
       responses:
         '200':
           description: Filing request with history
@@ -1420,7 +1420,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+        description: The taxpayer applicant owner of the obligation or the principal who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
       requestBody:
         required: false
         content:
@@ -1533,7 +1533,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the applicant owner of the obligation's registration may file a nil return; another principal receives 404.
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may file a nil return; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
       requestBody:
         required: false
         content:
@@ -1570,7 +1570,7 @@ paths:
       operationId: post_api_v1_obligations_obligation_returns
       tags: [Filing]
       summary: Open a return with an empty draft
-      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. Only the applicant owner may open it. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing draft return answers return_already_exists; a filed obligation answers return_already_filed at /return naming the existing return. A missing definition answers 422 definition_not_found at /return_type.
+      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may open it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing draft return answers return_already_exists; a filed obligation answers return_already_filed at /return naming the existing return. A missing definition answers 422 definition_not_found at /return_type.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1579,7 +1579,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may open a return, start an amendment, fill the draft from a file, save the draft or discard it; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
       responses:
         '201':
           description: Return opened with an empty draft
@@ -1807,7 +1807,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Obligation page
@@ -1849,7 +1849,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Obligation page
@@ -1876,7 +1876,7 @@ paths:
       operationId: get_api_v1_returns_return
       tags: [Filing]
       summary: Read a return and its draft
-      description: Returns one return with its pinned definition version, current draft revision, currency and validated fields. The applicant owner and staff in the registration's office and segment may read it; another principal receives 404. A bootstrapping view answers 409 registration_view_not_ready.
+      description: Returns one return with its pinned definition version, current draft revision, currency and validated fields. The applicant owner, an agent whose mandate covers file_return for the registration's tax type today, and staff in the registration's office and segment may read it; another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping view answers 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1885,7 +1885,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Return with its draft
@@ -1911,7 +1911,7 @@ paths:
       operationId: post_api_v1_returns_return_amendments
       tags: [Filing]
       summary: Start an amendment draft from the standing version
-      description: Copies the standing version into a new draft and stores the required non-blank amendment reason. Only the applicant owner may start it. A missing or blank reason answers 422 reason_required at /reason and a reason above 500 characters answers 422 too_long at /reason. A draft already open on the return answers 409 return_already_exists; a missing or stale registration view answers 409 registration_view_not_ready; a return with no standing version answers 409 invalid_state. Submitting the amendment draft requires confirm_supersede, refuses content identical to the standing version with 409 nothing_changed and stores the next immutable version as taxpayer_amendment without changing the earlier version or the obligation's filed state.
+      description: Copies the standing version into a new draft and stores the required non-blank amendment reason. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may start it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing. A missing or blank reason answers 422 reason_required at /reason and a reason above 500 characters answers 422 too_long at /reason. A draft already open on the return answers 409 return_already_exists; a missing or stale registration view answers 409 registration_view_not_ready; a return with no standing version answers 409 invalid_state. Submitting the amendment draft requires confirm_supersede, refuses content identical to the standing version with 409 nothing_changed and stores the next immutable version as taxpayer_amendment without changing the earlier version or the obligation's filed state.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1920,7 +1920,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may open a return, start an amendment, fill the draft from a file, save the draft or discard it; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
       requestBody:
         required: true
         content:
@@ -2001,7 +2001,7 @@ paths:
       operationId: put_api_v1_returns_return_draft
       tags: [Filing]
       summary: Save a return draft
-      description: Saves the draft under the expected revision. A draft may be incomplete, but unknown fields, wrong JSON types, out-of-range values, unknown choices and money precision beyond the pack scale are refused field by field without writing. Only the applicant owner may save it; a stale revision answers 409 stale_revision.
+      description: Saves the draft under the expected revision. A draft may be incomplete, but unknown fields, wrong JSON types, out-of-range values, unknown choices and money precision beyond the pack scale are refused field by field without writing. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may save it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing; a stale revision answers 409 stale_revision.
       requestBody:
         required: true
         content:
@@ -2015,7 +2015,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may open a return, start an amendment, fill the draft from a file, save the draft or discard it; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
       responses:
         '200':
           description: Saved return draft
@@ -2036,7 +2036,7 @@ paths:
       operationId: delete_api_v1_returns_return_draft
       tags: [Filing]
       summary: Discard a return draft
-      description: Discards the draft and removes a return that has no versions, so the obligation receives no filing. Only the applicant owner may discard it.
+      description: Discards the draft and removes a return that has no versions, so the obligation receives no filing. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may discard it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2045,7 +2045,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may open a return, start an amendment, fill the draft from a file, save the draft or discard it; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
       responses:
         '200':
           description: Discarded return draft
@@ -2094,7 +2094,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may open a return, start an amendment, fill the draft from a file, save the draft or discard it; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
       responses:
         '200':
           description: Return draft filled from the file
@@ -2123,7 +2123,7 @@ paths:
       operationId: post_api_v1_returns_return_submission
       tags: [Filing]
       summary: Submit a return draft as an immutable version
-      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. The API route records channel api; a form that does not allow that channel answers 409 channel_not_allowed at /channel. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A return that already has a version answers 409 return_already_filed at /return naming the return; a missing draft answering draft_missing is refused only when no version exists; an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
+      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. A submission by a mandated agent records the agent principal as submitted_by and the client taxpayer as on_behalf_of. The API route records channel api; a form that does not allow that channel answers 409 channel_not_allowed at /channel. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A return that already has a version answers 409 return_already_filed at /return naming the return; a missing draft answering draft_missing is refused only when no version exists; an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2132,7 +2132,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the applicant owner of the obligation's registration may submit its return; another principal receives 404.
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may submit its return; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
       requestBody:
         required: false
         content:
@@ -2177,7 +2177,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Validation result for the saved draft
@@ -2203,7 +2203,7 @@ paths:
       operationId: get_api_v1_returns_return_versions
       tags: [Filing]
       summary: List a return's submitted versions
-      description: Returns every immutable submitted version of a return in version order with its state, content, digest, filing instant and statutory local day, plus the post-filing findings the reader may see. The applicant owner sees taxpayer-visible findings only; staff in the registration's office and segment see every finding; another principal receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      description: Returns every immutable submitted version of a return in version order with its state, content, digest, filing instant and statutory local day, plus the post-filing findings the reader may see. The applicant owner and an agent whose mandate covers file_return for the registration's tax type today see taxpayer-visible findings only; staff in the registration's office and segment see every finding; another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping registration view answers 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2212,7 +2212,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Return versions in version order
@@ -2246,7 +2246,7 @@ paths:
       operationId: get_api_v1_returns_return_versions_n
       tags: [Filing]
       summary: Read one submitted return version
-      description: Returns one immutable submitted version with its wire-form content, digest, processing state and state history, submitter, channel, filing instant, statutory local day and the post-filing findings the reader may see. The applicant owner sees taxpayer-visible findings only; staff in the registration's office and segment see every finding; another principal or an unknown version receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      description: Returns one immutable submitted version with its wire-form content, digest, processing state and state history, submitter, channel, filing instant, statutory local day and the post-filing findings the reader may see. The applicant owner and an agent whose mandate covers file_return for the registration's tax type today see taxpayer-visible findings only; staff in the registration's office and segment see every finding; another applicant without a mandate or an unknown version receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping registration view answers 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2255,7 +2255,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: One submitted return version
@@ -2287,7 +2287,7 @@ paths:
       operationId: get_api_v1_returns_return_versions_n_assessment
       tags: [Filing]
       summary: Read one version's immutable assessment
-      description: Replays the stored assessment of one return version from its pinned form, archived pack edition, checksum, engine version, rate rows and inputs, checks that the recomputed result equals the stored one, then returns the stored assessment with its pins. Replay never substitutes the current pack; a missing archived pack edition, a checksum mismatch or a recomputed difference answers 409 replay_unavailable with no figure. The applicant owner, officers and auditors in the registration's office and segment may read it; another principal or a version without an assessment receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      description: Replays the stored assessment of one return version from its pinned form, archived pack edition, checksum, engine version, rate rows and inputs, checks that the recomputed result equals the stored one, then returns the stored assessment with its pins. Replay never substitutes the current pack; a missing archived pack edition, a checksum mismatch or a recomputed difference answers 409 replay_unavailable with no figure. The applicant owner, an agent whose mandate covers file_return for the registration's tax type today, officers and auditors in the registration's office and segment may read it; another applicant without a mandate or a version without an assessment receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping registration view answers 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2296,7 +2296,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: One return version assessment with its pins
@@ -2328,7 +2328,7 @@ paths:
       operationId: get_api_v1_returns_return_versions_n_receipt
       tags: [Filing]
       summary: Read the signed receipt for one submitted return version
-      description: Returns the receipt issued in the submission transaction with its sequence reference, credential serial, digest, filing instant, statutory local day, credential reference and signed compact credential. Reading it again returns the same receipt and issues nothing new. The applicant owner or staff in the registration's office and segment may read it; another principal or an unknown version receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      description: Returns the receipt issued in the submission transaction with its sequence reference, credential serial, digest, filing instant, statutory local day, credential reference and signed compact credential. Reading it again returns the same receipt and issues nothing new. The applicant owner, an agent whose mandate covers file_return for the registration's tax type today, or staff in the registration's office and segment may read it; another applicant without a mandate or an unknown version receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing. A bootstrapping registration view answers 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2337,7 +2337,7 @@ paths:
         office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Signed receipt for the submitted return version
@@ -11359,6 +11359,7 @@ components:
       type: string
       description: Stable machine reason for a 403 Forbidden problem errors issue that names a forbidden rule.
       enum:
+        - mandate_scope_missing
         - office_scope
         - role_missing
         - separation_of_duties
