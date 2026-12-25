@@ -214,6 +214,7 @@ info:
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
     - `return_already_filed`
+    - `replay_unavailable`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1718,7 +1719,7 @@ paths:
       operationId: get_api_v1_returns_return_versions_n_assessment
       tags: [Filing]
       summary: Read one version's immutable assessment
-      description: Returns the stored assessment of one return version with its outcome, pinned form and pack inputs, engine version, rate rows used, input digest, computed values, declared and assessed tax due, due date and filing day. The applicant owner or staff in the registration's office and segment may read it; another principal or a version without an assessment receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      description: Replays the stored assessment of one return version from its pinned form, archived pack edition, checksum, engine version, rate rows and inputs, checks that the recomputed result equals the stored one, then returns the stored assessment with its pins. Replay never substitutes the current pack; a missing archived pack edition, a checksum mismatch or a recomputed difference answers 409 replay_unavailable with no figure. The applicant owner, officers and auditors in the registration's office and segment may read it; another principal or a version without an assessment receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -10736,6 +10737,7 @@ components:
         - authority_initiated_not_cancellable
         - version_in_flight
         - return_already_filed
+        - replay_unavailable
 
     ForbiddenReason:
       type: string
