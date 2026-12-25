@@ -587,6 +587,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `request_changed`
 - `draft_missing`
 - `draft_not_valid`
+- `authority_initiated_not_cancellable`
+- `version_in_flight`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -626,6 +628,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
+| POST | `/api/v1/returns/{return}/cancellation-requests` | `post_api_v1_returns_return_cancellation_requests` |
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/returns/{return}/submission` | `post_api_v1_returns_return_submission` |
@@ -1429,6 +1432,14 @@ request is proposed. An override pins its senior approval chain and, once
 approved, writes the same extension fact marked as an override and moves the
 due date; the obligation list shows its reason category, not the internal note.
 
+`POST /api/v1/returns/{return}/cancellation-requests` lets a maker in the
+return's office and segment scope ask to cancel the standing version with a
+non-blank `reason`. Deemed versions and officer revisions answer `409`
+`authority_initiated_not_cancellable`, a version still being processed answers
+`409` `version_in_flight` and another open cancellation request for the return
+answers `409` `request_already_open`. Proposing the request changes nothing on
+the return, its standing version or its obligation.
+
 `GET /api/v1/filing-requests/{request}` reads any kind of filing request with
 its state, reason, extension due dates when applicable, revision and history.
 `POST /api/v1/filing-requests/{request}/withdrawal` moves a `proposed` request
@@ -1482,7 +1493,21 @@ with `/members` `member_list_empty`, `/members` `member_list_too_large`,
 malformed TIN or `mismatch` for a duplicate. A caller without an officer role
 receives `403` `role_missing` and an unassigned or out-of-scope office receives
 `403` `office_scope`. A proposal never moves an obligation or publishes an
-event; the decision belongs to the group extension decision workflow.
+event.
+
+`POST /api/v1/filing-requests/{request}/decision` decides a group extension
+through the same pinned approval chain. On the completing approval it re-checks
+each proposed eligible member. A member that became ineligible since the
+proposal (filed, cancelled or waived, at the pack extension limit, outside
+scope or without an obligation) stays listed as `ineligible` with the new
+recorded reason and is skipped. Every remaining eligible obligation moves to
+the proposed new due date together in one transaction, each with one extension
+row, one `obligation_due_date_changed` event and one
+`filing_extension_decision` event for its taxpayer. If any eligible member
+fails to update, the whole approval rolls back and the request stays
+`proposed`. A rejection or send back publishes a `filing_extension_decision`
+event for each member eligible when proposed. Groups above the pack cap need
+separate requests.
 
 ## Officer work list
 
