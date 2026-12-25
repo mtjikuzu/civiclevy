@@ -185,7 +185,9 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		registration.WithOpenedPeriodsPort(filingProjection),
 	)
 	if config.filingStore != nil {
-		filingDaily := filing.NewDaily(config.filingStore, pack, c)
+		knownTINs := newFilingKnownTINs(registration.NewKnownTINsQuery(st))
+		filingDaily := filing.NewDaily(config.filingStore, pack, c,
+			filing.WithDailyKnownTINs(knownTINs))
 		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
 		regOpts = append(regOpts,
 			registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)))
@@ -298,6 +300,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
 				server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 				server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
+				server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
+				server.WithRoute(paper.PrepopulatedReturnsForObligationPath, paperReceipts),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
 				server.WithRoute(filing.ReturnAssessmentPath, returns),
 				server.WithRoute(filing.ReturnDraftPath, returns),
