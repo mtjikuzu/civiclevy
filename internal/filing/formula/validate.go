@@ -3,6 +3,7 @@ package formula
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -17,7 +18,7 @@ const guardCostLimit uint64 = 10000
 // belong to the draft shape layer. Schedules holds row content keyed by
 // schedule code. It never modifies its inputs.
 func Validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
-	return validate(def, inputs, computed, schedules, nil, policy, false)
+	return validate(def, inputs, computed, schedules, evidence{}, policy, false)
 }
 
 // ValidateAvailable evaluates every declared validation rule like Validate,
@@ -25,16 +26,22 @@ func Validate(def Definition, inputs, computed map[string]any, schedules map[str
 // an input of the draft is missing. It never reports a false failure for an
 // incomplete draft.
 func ValidateAvailable(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
-	return validate(def, inputs, computed, schedules, nil, policy, true)
+	return validate(def, inputs, computed, schedules, evidence{}, policy, true)
 }
 
 // ValidatePostFiling evaluates every declared rule against an accepted version
-// with prior accepted values available to history_average rules and returns
-// every failed post-filing rule in declaration order. Other tiers are ignored.
+// with prior accepted values available to history_average rules and standing
+// monthly totals available to monthly_reconciliation rules, and returns every
+// failed post-filing rule in declaration order. Other tiers are ignored.
 func ValidatePostFiling(def Definition, inputs, computed map[string]any,
-	history map[string][]any, policy Policy,
+	history map[string][]any, policy Policy, periods ...StandingPeriods,
 ) ([]Issue, error) {
-	all, err := validate(def, inputs, computed, nil, history, policy, false)
+	standing := make(map[string]StandingPeriods, len(periods))
+	for _, period := range periods {
+		standing[period.ReturnType] = period
+	}
+	all, err := validate(def, inputs, computed, nil,
+		evidence{history: history, standing: standing}, policy, false)
 	if err != nil {
 		return nil, err
 	}
@@ -47,8 +54,13 @@ func ValidatePostFiling(def Definition, inputs, computed map[string]any,
 	return issues, nil
 }
 
+type evidence struct {
+	history  map[string][]any
+	standing map[string]StandingPeriods
+}
+
 func validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any,
-	history map[string][]any, policy Policy, allowMissingComputed bool,
+	ev evidence, policy Policy, allowMissingComputed bool,
 ) ([]Issue, error) {
 	_, fields, err := prepare(def, policy)
 	if err != nil {
@@ -67,7 +79,7 @@ func validate(def Definition, inputs, computed map[string]any, schedules map[str
 	}
 	ctx := ruleContext{
 		fields: fields, inputs: inputs, computed: computed, schedules: schedules,
-		history: history, vars: vars, policy: policy,
+		history: ev.history, standing: ev.standing, vars: vars, policy: policy,
 		allowMissingComputed: allowMissingComputed,
 	}
 	issues := make([]Issue, 0)
@@ -87,6 +99,7 @@ type ruleContext struct {
 	computed             map[string]any
 	schedules            map[string][]map[string]any
 	history              map[string][]any
+	standing             map[string]StandingPeriods
 	vars                 map[string]any
 	policy               Policy
 	allowMissingComputed bool
@@ -134,7 +147,8 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool) error {
 	}
 	switch rule.Kind {
 	case ValidationEqualsComputed, ValidationCompare, ValidationScheduleSumEqual, ValidationRowCompare,
-		ValidationTINFormat, ValidationGuard, ValidationHistoryAverage:
+		ValidationTINFormat, ValidationGuard, ValidationHistoryAverage,
+		ValidationMonthlyReconciliation:
 		return nil
 	default:
 		return fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
@@ -160,6 +174,10 @@ func checkValidationKind(rule ValidationRule, fields map[string]Field, computed 
 	if rule.Kind != ValidationHistoryAverage && rule.Periods != 0 {
 		return fmt.Errorf("%w: validation %q has fields for another kind", ErrInvalidDefinition, rule.Reason)
 	}
+	if rule.Kind != ValidationMonthlyReconciliation &&
+		(rule.SourceReturnType != "" || rule.SourceField != "") {
+		return fmt.Errorf("%w: validation %q has fields for another kind", ErrInvalidDefinition, rule.Reason)
+	}
 	switch rule.Kind {
 	case ValidationEqualsComputed:
 		return checkEqualsKind(rule, fields, computed)
@@ -175,6 +193,8 @@ func checkValidationKind(rule ValidationRule, fields map[string]Field, computed 
 		return checkGuardKind(rule)
 	case ValidationHistoryAverage:
 		return checkHistoryAverageKind(rule, fields)
+	case ValidationMonthlyReconciliation:
+		return checkMonthlyReconciliationKind(rule, fields)
 	default:
 		return nil
 	}
@@ -205,7 +225,33 @@ func checkHistoryAverageKind(rule ValidationRule, fields map[string]Field) error
 
 func historyAverageHasForeignFields(rule ValidationRule) bool {
 	return rule.Target != "" || rule.Tolerance != 0 || rule.Right != "" || rule.Value != "" ||
-		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != ""
+		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != "" ||
+		rule.SourceReturnType != "" || rule.SourceField != ""
+}
+
+func checkMonthlyReconciliationKind(rule ValidationRule, fields map[string]Field) error {
+	if rule.Tier != TierPostFiling {
+		return fmt.Errorf("%w: validation %q monthly_reconciliation requires post-filing tier",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	if monthlyReconciliationHasForeignFields(rule) {
+		return fmt.Errorf("%w: validation %q has fields for another kind", ErrInvalidDefinition, rule.Reason)
+	}
+	target, ok := fields[rule.Target]
+	if rule.Target == "" || !ok || target.Type != FieldTypeMoney {
+		return fmt.Errorf("%w: validation %q needs money target field", ErrInvalidDefinition, rule.Reason)
+	}
+	if strings.TrimSpace(rule.SourceReturnType) == "" || strings.TrimSpace(rule.SourceField) == "" {
+		return fmt.Errorf("%w: validation %q needs sourceReturnType and sourceField",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
+func monthlyReconciliationHasForeignFields(rule ValidationRule) bool {
+	return rule.Tolerance != 0 || rule.Left != "" || rule.Operator != "" || rule.Right != "" ||
+		rule.Value != "" || rule.Schedule != "" || rule.Column != "" || rule.Name != "" ||
+		rule.Expression != ""
 }
 
 func checkEqualsKind(rule ValidationRule, fields map[string]Field, computed map[string]bool) error {
@@ -301,6 +347,8 @@ func evaluateRule(rule ValidationRule, ctx ruleContext) ([]Issue, error) {
 		return evaluateGuard(rule, ctx.fields, ctx.vars)
 	case ValidationHistoryAverage:
 		return evaluateHistoryAverage(rule, ctx.inputs, ctx.computed, ctx.history)
+	case ValidationMonthlyReconciliation:
+		return evaluateMonthlyReconciliation(rule, ctx.inputs, ctx.computed, ctx.standing)
 	default:
 		return nil, fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
 	}
@@ -577,6 +625,62 @@ func dynamicFieldType(value any) string {
 	default:
 		return FieldTypeText
 	}
+}
+
+func evaluateMonthlyReconciliation(rule ValidationRule, inputs, computed map[string]any,
+	standing map[string]StandingPeriods,
+) ([]Issue, error) {
+	annualRaw, ok := resolveFieldValue(rule.Target, inputs, computed)
+	if !ok {
+		return nil, nil
+	}
+	period, ok := standing[rule.SourceReturnType]
+	if !ok {
+		return nil, nil
+	}
+	annual, ok := annualRaw.(domain.Money)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s is not money", ErrInvalidValue, rule.Target)
+	}
+	sumRaw, ok := period.Sums[rule.SourceField]
+	if !ok {
+		zero, err := annual.Sub(annual)
+		if err != nil {
+			return nil, err
+		}
+		sumRaw = zero
+	}
+	sum, ok := sumRaw.(domain.Money)
+	if !ok {
+		return nil, fmt.Errorf("%w: standing sum for %s is not money", ErrInvalidValue, rule.SourceField)
+	}
+	difference, err := absoluteMoneyDifference(annual, sum)
+	if err != nil {
+		return nil, err
+	}
+	missing := slices.Clone(period.MissingMonths)
+	slices.Sort(missing)
+	if difference.MinorUnits() == 0 && len(missing) == 0 {
+		return nil, nil
+	}
+	issue := newIssue(rule, rule.Pointer)
+	issue.Detail = monthlyReconciliationDetail(rule.Target, annual, sum, difference, missing)
+	return []Issue{issue}, nil
+}
+
+func monthlyReconciliationDetail(target string, annual, sum, difference domain.Money,
+	missing []string,
+) string {
+	detail := fmt.Sprintf("annual %s %s matches the standing monthly total %s",
+		target, annual.String(), sum.String())
+	if difference.MinorUnits() != 0 {
+		detail = fmt.Sprintf("annual %s %s differs from the standing monthly total %s by %s",
+			target, annual.String(), sum.String(), difference.String())
+	}
+	if len(missing) > 0 {
+		detail += "; missing monthly returns: " + strings.Join(missing, ", ")
+	}
+	return detail
 }
 
 func evaluateHistoryAverage(rule ValidationRule, inputs, computed map[string]any,
