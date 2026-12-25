@@ -29,18 +29,25 @@ const (
 
 // RequestService owns the shared Filing request record and extension requests.
 type RequestService struct {
-	store *store.Store
-	pack  *countrypack.Pack
-	clock clock.Clock
+	store            *store.Store
+	pack             *countrypack.Pack
+	clock            clock.Clock
+	intakeCorrection IntakeCorrectionApplier
 }
 
 // NewRequestService builds the request service over a Filing store, pack and
 // injected clock.
-func NewRequestService(st *store.Store, pack *countrypack.Pack, c clock.Clock) *RequestService {
+func NewRequestService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...RequestServiceOption,
+) *RequestService {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	return &RequestService{store: st, pack: pack, clock: c}
+	s := &RequestService{store: st, pack: pack, clock: c}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // CreateExtensionRequest proposes a filing extension for the owner, or a
@@ -591,6 +598,9 @@ func insertRequest(ctx context.Context, tx pgx.Tx, req Request) error {
 			if req.SubjectKind == RequestSubjectReturn {
 				pointer = cancellationPointerReturn
 			}
+			if req.SubjectKind == RequestSubjectPaperDocument {
+				pointer = "/document"
+			}
 			return domain.NewConflict(domain.ReasonRequestAlreadyOpen, pointer,
 				"a request of the same kind is already open for the subject")
 		}
@@ -716,6 +726,19 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		}
 		view.ReturnType = payload.ReturnType
 		view.PeriodStart = payload.PeriodStart
+	case RequestKindIntakeCorrection:
+		payload, err := decodeIntakeCorrectionPayload(req)
+		if err != nil {
+			return RequestView{}, err
+		}
+		view.ReturnType = payload.ReturnType
+		if payload.PeriodStart != nil {
+			view.PeriodStart = *payload.PeriodStart
+		}
+		if payload.BranchReference != nil {
+			view.BranchReference = *payload.BranchReference
+		}
+		view.ResultingDocument = payload.ResultingDocument
 	}
 	return view, nil
 }

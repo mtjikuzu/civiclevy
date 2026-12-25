@@ -60,6 +60,11 @@
           { "role": "supervisor", "minimum": 1 }
         ]
       },
+      "intake_correction": {
+        "chain": [
+          { "role": "supervisor", "minimum": 1 }
+        ]
+      },
       "waiver": {
         "chain": [
           { "role": "checker", "minimum": 1 }

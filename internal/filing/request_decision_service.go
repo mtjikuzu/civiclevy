@@ -176,6 +176,10 @@ func separationForbidden() error {
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, error) {
+	if req.Kind == RequestKindIntakeCorrection &&
+		req.SubjectKind == RequestSubjectPaperDocument {
+		return loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
+	}
 	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
 		req.Kind != RequestKindWaiver &&
 		req.Kind != RequestKindElectronicFilingWaiver) ||
@@ -422,6 +426,11 @@ func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 			return ExtensionPayload{}, GroupExtensionPayload{}, err
 		}
 		return ExtensionPayload{}, GroupExtensionPayload{}, nil
+	case RequestKindIntakeCorrection:
+		if err := checkIntakeCorrectionSubject(ctx, tx, d.req); err != nil {
+			return ExtensionPayload{}, GroupExtensionPayload{}, err
+		}
+		return ExtensionPayload{}, GroupExtensionPayload{}, nil
 	default:
 		return ExtensionPayload{}, GroupExtensionPayload{},
 			fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
@@ -468,6 +477,12 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 		}
 		return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
 			requestCauseApproved, d.actor, d.now)
+	case RequestKindIntakeCorrection:
+		payload, err := decodeIntakeCorrectionPayload(d.req)
+		if err != nil {
+			return err
+		}
+		return s.applyIntakeCorrectionApproval(ctx, tx, d, payload)
 	default:
 		return fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}

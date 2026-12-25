@@ -101,8 +101,10 @@ type requestHandler struct {
 
 // NewRequestHandler serves extension requests and the shared filing-request
 // read and withdrawal paths over the Filing schema store.
-func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
-	h := requestHandler{svc: NewRequestService(st, pack, c)}
+func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...RequestServiceOption,
+) http.Handler {
+	h := requestHandler{svc: NewRequestService(st, pack, c, opts...)}
 	mux := httproute.NewMux()
 	mux.Handle(ExtensionRequestsPath, h.handleCreateExtension, httproute.POST(extensionRequestAccess))
 	mux.Handle(FilingRequestMembersPath, h.handleGroupExtensionMembers, httproute.GET(groupExtensionAccess))
