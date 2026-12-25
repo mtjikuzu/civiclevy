@@ -25,6 +25,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
+	"github.com/mtjikuzu/civiclevy/internal/filing/paper"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/quality"
@@ -95,6 +96,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	returns := filing.NewReturnHandler(st, pack, c,
 		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
 	requests := filing.NewRequestHandler(st, pack, c)
+	paperReceipts := paper.NewHandler(st, pack, c,
+		paper.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
 	deemed := filing.NewDeemedAssessmentHandler(st, pack, c)
 	srv := server.New(
 		c,
@@ -121,6 +124,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.FilingWorkPath, requests),
 		server.WithRoute(filing.GroupExtensionRequestsPath, requests),
 		server.WithRoute(filing.ObligationReturnsPath, returns),
+		server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
+		server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 		server.WithRoute(filing.ReturnAssessmentPath, returns),
 		server.WithRoute(filing.ReturnDraftPath, returns),
 		server.WithRoute(filing.ReturnPath, returns),

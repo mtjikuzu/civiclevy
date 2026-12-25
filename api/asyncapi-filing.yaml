@@ -14,6 +14,8 @@ defaultContentType: application/json
 x-catalogue:
   filing_extension_decision:
     - '#/channels/requests/messages/extension_decision'
+  filing_fact_of_filing_receipt:
+    - '#/channels/paper/messages/fact_of_filing_receipt'
   filing_receipt:
     - '#/channels/notices/messages/filing_receipt'
   liability_handoff_acknowledged:
@@ -125,6 +127,13 @@ channels:
       waived:
         x-actions: [obligation_waived]
         payload: {$ref: '#/components/schemas/ObligationWaived'}
+  paper:
+    address: filing.paper_receipts
+    description: Filing's paper counter receipt notice events, ordered by registration reference.
+    messages:
+      fact_of_filing_receipt:
+        x-actions: [filing_fact_of_filing_receipt]
+        payload: {$ref: '#/components/schemas/FilingFactOfFilingReceipt'}
   requests:
     address: filing.requests
     description: Filing request decisions, ordered by registration reference.
@@ -177,6 +186,25 @@ components:
         reason: {type: string}
         previous_due_date: {type: string, format: date}
         new_due_date: {type: string, format: date}
+    FilingFactOfFilingReceipt:
+      type: object
+      required: [schema_id, schema_version, document, receipt, obligation, registration_reference, taxpayer_reference, return_type, period_start, period_end, stamp_date, office, serial, digest, issued_at]
+      properties:
+        schema_id: {type: string, const: FilingFactOfFilingReceipt}
+        schema_version: {type: integer, const: 1}
+        document: {type: string, minLength: 1}
+        receipt: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        stamp_date: {type: string, format: date}
+        office: {type: string, minLength: 1}
+        serial: {type: string, minLength: 1}
+        digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        issued_at: {type: string, format: date-time}
     FilingReceipt:
       type: object
       required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, receipt_reference, return, version, kind, digest, filed_at, filed_on]
