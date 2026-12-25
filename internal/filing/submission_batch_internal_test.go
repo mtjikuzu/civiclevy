@@ -307,3 +307,74 @@ func TestF4dBatchItemInsertRejectsInvalidJSON(t *testing.T) {
 		t.Fatal("insertSubmissionBatchItem accepted invalid raw JSON")
 	}
 }
+
+func TestF4eBatchJudgesItemMandateWhenAccepted(t *testing.T) {
+	t.Parallel()
+	st := openF3cInternalFilingStore(t)
+	now := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	fixed := clock.NewFixedClock(now)
+	pack, err := countrypack.Default(fixed)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	actor := auth.Principal{ID: "principal-agent", Roles: []auth.Role{auth.RoleApplicant}}
+	service := NewSubmissionBatchService(st, pack, fixed, WithReceiptSigner(f4dInternalSigner{}))
+	first := f4dInternalSeedClient(t, st, 1, now)
+	second := f4dInternalSeedClient(t, st, 2, now)
+	fields := f4dInternalFields(t)
+	accepted, err := service.SubmitBatch(t.Context(), actor, SubmissionBatchInput{
+		Items: []SubmissionBatchItemInput{
+			{TIN: first, ReturnType: "vat_monthly", PeriodStart: "2026-12-01", Fields: fields},
+			{TIN: second, ReturnType: "vat_monthly", PeriodStart: "2026-12-01", Fields: fields},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SubmitBatch: %v", err)
+	}
+	service.afterItem = func(ctx context.Context, _ string, position int) error {
+		if position != 0 {
+			return nil
+		}
+		_, err := st.Exec(ctx,
+			`UPDATE mandate_view SET state = $2, ended_at = $3
+			 WHERE mandate_reference = $1`,
+			"mandate-2", MandateStateRevoked, now)
+		return err
+	}
+	if err := service.RunBatch(t.Context(), accepted.Reference); err != nil {
+		t.Fatalf("RunBatch: %v", err)
+	}
+	items, err := service.ListItems(t.Context(), actor, accepted.Reference, true)
+	if err != nil {
+		t.Fatalf("ListItems: %v", err)
+	}
+	if len(items) != 2 || items[0].Outcome != SubmissionBatchItemAccepted ||
+		items[1].Outcome != SubmissionBatchItemRefused ||
+		items[1].Reason != "mandate_scope_missing" ||
+		len(items[1].Issues) != 1 ||
+		items[1].Issues[0].Reason != "mandate_scope_missing" {
+		t.Fatalf("revoked mid-batch items = %+v", items)
+	}
+	if got := f4dInternalCount(t, st, `SELECT count(*) FROM return_version`); got != 1 {
+		t.Fatalf("return_version rows = %d, want 1", got)
+	}
+}
+
+func TestF4eDecodeBatchItemIssues(t *testing.T) {
+	t.Parallel()
+	for _, raw := range [][]byte{nil, {}, []byte("[]"), []byte("null")} {
+		issues, err := decodeSubmissionBatchItemIssues(raw)
+		if err != nil || len(issues) != 0 {
+			t.Fatalf("decode %q = %+v, %v; want empty issues", raw, issues, err)
+		}
+	}
+	issues, err := decodeSubmissionBatchItemIssues([]byte(
+		`[{"pointer":"/items/1/fields/a","reason":"required","detail":"missing"}]`))
+	if err != nil || len(issues) != 1 || issues[0].Pointer != "/items/1/fields/a" ||
+		issues[0].Reason != "required" || issues[0].Detail != "missing" {
+		t.Fatalf("decoded issues = %+v, %v", issues, err)
+	}
+	if _, err := decodeSubmissionBatchItemIssues([]byte("{")); err == nil {
+		t.Fatal("decode malformed issues succeeded")
+	}
+}

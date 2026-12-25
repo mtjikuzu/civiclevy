@@ -145,6 +145,7 @@ const (
 	ReasonFieldPacketConflict            Code = "field_packet_conflict"
 
 	// Filing.
+	ReasonBatchNotComplete                 Code = "batch_not_complete"
 	ReasonChannelNotAllowed                Code = "channel_not_allowed"
 	ReasonDraftMissing                     Code = "draft_missing"
 	ReasonDraftNotValid                    Code = "draft_not_valid"
@@ -234,6 +235,7 @@ func AllConflictReasons() []Code {
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonChannelNotAllowed,
+		ReasonBatchNotComplete,
 		ReasonDraftMissing, ReasonDraftNotValid, ReasonElectronicFilingRequired,
 		ReasonAlreadyIssued, ReasonObligationCancelled, ReasonObligationFiled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,

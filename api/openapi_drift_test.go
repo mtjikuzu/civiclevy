@@ -571,6 +571,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"DeemedBaseline":                    reflect.TypeOf(filing.DeemedBaselineView{}),
 		"ReturnReceipt":                     reflect.TypeOf(filing.ReturnReceiptView{}),
 		"SubmissionBatch":                   reflect.TypeOf(filing.SubmissionBatchView{}),
+		"SubmissionBatchItem":               reflect.TypeOf(filing.SubmissionBatchItemView{}),
 		"ReceiptVerification":               reflect.TypeOf(filing.ReceiptVerificationView{}),
 		"FilingReceiptPrint":                reflect.TypeOf(paper.PrintView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),

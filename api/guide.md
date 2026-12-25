@@ -597,6 +597,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `request_changed`
 - `draft_missing`
 - `draft_not_valid`
+- `batch_not_complete`
 - `channel_not_allowed`
 - `electronic_filing_required`
 - `authority_initiated_not_cancellable`
@@ -642,6 +643,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | POST | `/api/v1/return-submission-batches` | `post_api_v1_return_submission_batches` |
 | GET | `/api/v1/return-submission-batches/{batch}` | `get_api_v1_return_submission_batches_batch` |
+| GET | `/api/v1/return-submission-batches/{batch}/items` | `get_api_v1_return_submission_batches_batch_items` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | GET | `/api/v1/obligations/{obligation}/deemed-baseline` | `get_api_v1_obligations_obligation_deemed_baseline` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
@@ -1460,6 +1462,15 @@ existing mandate missing the action or tax type refuses that item with
 `mandate_scope_missing`. `GET /api/v1/return-submission-batches/{batch}` returns
 the same batch view to its submitter; another applicant or an unknown batch
 answers `404`.
+
+`GET /api/v1/return-submission-batches/{batch}/items` lists the batch's items
+in position order with `position`, `tin`, `return_type`, `period_start` and
+`outcome`. An accepted item carries `resulting_return`, `resulting_version` and
+`resulting_receipt`; a refused item carries its `reason` and the same `issues`
+a single submission would give. Another applicant or an unknown batch answers
+`404`. Send `complete=true` to require every item to have an outcome: while any
+item is pending the reply is `409` `batch_not_complete` at `/items`, and an
+invalid value answers `422` `wrong_type` at `/complete`.
 
 ## Obligations
 

@@ -540,7 +540,7 @@ func filingRegisterEIDTaxpayer(t *testing.T, a *app, token, assertion string,
 func TestFilingJ03DeadlineSecondByLocalDateThroughHTTP(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	claims := eidClaims("000000002", "Grace", "Hopper", "1985-05-05", "female")
+	claims := eidClaims("000000002", "Grace", "Hopper", "1985-05-05")
 	writeEIDAssertion(t, dir, "second", claims)
 	a := startAppWithClock(t, newTestDatabase(t, "filingj03deadline").url,
 		func(pack *countrypack.Pack) { pack.Timezone = "Etc/GMT-2" }, deliveryStepped,
