@@ -708,60 +708,93 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		ProposedBy: req.ProposedBy, Office: req.Office, Reason: req.Reason,
 		Revision: req.Revision, History: history,
 	}
-	switch req.Kind {
-	case RequestKindExtension, RequestKindExtensionOverride:
-		var payload ExtensionPayload
-		if err := json.Unmarshal(req.Payload, &payload); err != nil {
-			return RequestView{}, fmt.Errorf("decode extension payload for %s: %w", req.Reference, err)
-		}
-		view.RequestedDays = payload.RequestedDays
-		view.CurrentDueDate = payload.CurrentDueDate
-		view.ProposedDueDate = payload.ProposedDueDate
-		view.ReasonCategory = ExtensionReasonCategoryExtension
-		if req.Kind == RequestKindExtensionOverride {
-			view.ReasonCategory = ExtensionReasonCategoryOverride
-		}
-	case RequestKindGroupExtension:
-		var payload GroupExtensionPayload
-		if err := json.Unmarshal(req.Payload, &payload); err != nil {
-			return RequestView{}, fmt.Errorf("decode group extension payload for %s: %w", req.Reference, err)
-		}
-		view.ReturnType = payload.ReturnType
-		view.PeriodStart = payload.PeriodStart
-		view.NewDueDate = payload.NewDueDate
-	case RequestKindIntakeCorrection:
-		payload, err := decodeIntakeCorrectionPayload(req)
-		if err != nil {
-			return RequestView{}, err
-		}
-		view.ReturnType = payload.ReturnType
-		if payload.PeriodStart != nil {
-			view.PeriodStart = *payload.PeriodStart
-		}
-		if payload.BranchReference != nil {
-			view.BranchReference = *payload.BranchReference
-		}
-		view.ResultingDocument = payload.ResultingDocument
-	case RequestKindOfficerRevision:
-		var payload OfficerRevisionPayload
-		if err := json.Unmarshal(req.Payload, &payload); err != nil {
-			return RequestView{}, fmt.Errorf(
-				"decode officer revision payload for %s: %w", req.Reference, err)
-		}
-		view.Version = payload.Version
-		view.VersionRevision = payload.VersionRevision
-		view.Fields = payload.Content.Fields
-		view.Schedules = payload.Content.Schedules
-	case RequestKindAmendmentReview:
-		payload, err := decodeAmendmentReviewPayload(req)
-		if err != nil {
-			return RequestView{}, err
-		}
-		view.Version = payload.Version
-		view.VersionRevision = payload.VersionRevision
-		view.PriorVersion = payload.PriorVersion
-		view.Changes = payload.Changes
-		view.TaxDueChange = payload.TaxDueChange
+	if err := applyRequestPayload(&view, req); err != nil {
+		return RequestView{}, err
 	}
 	return view, nil
+}
+
+func applyRequestPayload(view *RequestView, req Request) error {
+	switch req.Kind {
+	case RequestKindExtension, RequestKindExtensionOverride:
+		return applyExtensionPayload(view, req)
+	case RequestKindGroupExtension:
+		return applyGroupExtensionPayload(view, req)
+	case RequestKindIntakeCorrection:
+		return applyIntakeCorrectionPayload(view, req)
+	case RequestKindOfficerRevision:
+		return applyOfficerRevisionPayload(view, req)
+	case RequestKindAmendmentReview:
+		return applyAmendmentReviewPayload(view, req)
+	default:
+		return nil
+	}
+}
+
+func applyExtensionPayload(view *RequestView, req Request) error {
+	var payload ExtensionPayload
+	if err := json.Unmarshal(req.Payload, &payload); err != nil {
+		return fmt.Errorf("decode extension payload for %s: %w", req.Reference, err)
+	}
+	view.RequestedDays = payload.RequestedDays
+	view.CurrentDueDate = payload.CurrentDueDate
+	view.ProposedDueDate = payload.ProposedDueDate
+	view.ReasonCategory = ExtensionReasonCategoryExtension
+	if req.Kind == RequestKindExtensionOverride {
+		view.ReasonCategory = ExtensionReasonCategoryOverride
+	}
+	return nil
+}
+
+func applyGroupExtensionPayload(view *RequestView, req Request) error {
+	var payload GroupExtensionPayload
+	if err := json.Unmarshal(req.Payload, &payload); err != nil {
+		return fmt.Errorf("decode group extension payload for %s: %w", req.Reference, err)
+	}
+	view.ReturnType = payload.ReturnType
+	view.PeriodStart = payload.PeriodStart
+	view.NewDueDate = payload.NewDueDate
+	return nil
+}
+
+func applyIntakeCorrectionPayload(view *RequestView, req Request) error {
+	payload, err := decodeIntakeCorrectionPayload(req)
+	if err != nil {
+		return err
+	}
+	view.ReturnType = payload.ReturnType
+	if payload.PeriodStart != nil {
+		view.PeriodStart = *payload.PeriodStart
+	}
+	if payload.BranchReference != nil {
+		view.BranchReference = *payload.BranchReference
+	}
+	view.ResultingDocument = payload.ResultingDocument
+	return nil
+}
+
+func applyOfficerRevisionPayload(view *RequestView, req Request) error {
+	var payload OfficerRevisionPayload
+	if err := json.Unmarshal(req.Payload, &payload); err != nil {
+		return fmt.Errorf(
+			"decode officer revision payload for %s: %w", req.Reference, err)
+	}
+	view.Version = payload.Version
+	view.VersionRevision = payload.VersionRevision
+	view.Fields = payload.Content.Fields
+	view.Schedules = payload.Content.Schedules
+	return nil
+}
+
+func applyAmendmentReviewPayload(view *RequestView, req Request) error {
+	payload, err := decodeAmendmentReviewPayload(req)
+	if err != nil {
+		return err
+	}
+	view.Version = payload.Version
+	view.VersionRevision = payload.VersionRevision
+	view.PriorVersion = payload.PriorVersion
+	view.Changes = payload.Changes
+	view.TaxDueChange = payload.TaxDueChange
+	return nil
 }

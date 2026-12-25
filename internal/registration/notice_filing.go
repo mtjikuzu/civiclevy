@@ -141,6 +141,8 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 
 var filingNoticeRequiredFields = map[string][]string{
 	"filing_receipt":           {"receipt_reference"},
-	"filing_assessment_notice": {"declared_tax_due", "assessed_tax_due", "due_date", "version"},
-	"filing_rejection_notice":  {"version", "reason"},
+	"filing_assessment_notice": {"declared_tax_due", "assessed_tax_due", "due_date", filingNoticeVersionField},
+	"filing_rejection_notice":  {filingNoticeVersionField, balanceReasonField},
 }
+
+const filingNoticeVersionField = "version"

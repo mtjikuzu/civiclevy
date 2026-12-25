@@ -49,7 +49,7 @@ const (
 
 // FilingPolicy holds the filing settings from the pack.
 type FilingPolicy struct {
-	Amendments              FilingAmendments           `json:"amendments"`
+	Amendments              FilingAmendments            `json:"amendments"`
 	Approvals               map[string]ApprovalSchedule `json:"approvals,omitempty"`
 	ReturnTypes             []ReturnType                `json:"returnTypes"`
 	Definitions             []ReturnDefinition          `json:"definitions,omitempty"`

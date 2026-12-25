@@ -397,7 +397,7 @@ func f2mAssertRejectionEvents(t *testing.T, st *store.Store, returnRef string) {
 		t.Fatalf("return_version_rejected payload = %+v, want %+v", payload, want)
 	}
 	notice := f2mRejectionNoticeEvent(t, st)
-	wantNotice := filing.FilingRejectionNoticePayload{
+	wantNotice := filing.RejectionNoticePayload{
 		NoticeNumber:          "notice-000004",
 		TaxpayerReference:     "taxpayer-000000001",
 		RegistrationReference: f1sRegistration,
@@ -441,7 +441,7 @@ func f2mRejectedEvent(t *testing.T, st *store.Store, returnRef string) filing.Re
 	return payload
 }
 
-func f2mRejectionNoticeEvent(t *testing.T, st *store.Store) filing.FilingRejectionNoticePayload {
+func f2mRejectionNoticeEvent(t *testing.T, st *store.Store) filing.RejectionNoticePayload {
 	t.Helper()
 	var raw []byte
 	if err := st.QueryRow(t.Context(),
@@ -449,7 +449,7 @@ func f2mRejectionNoticeEvent(t *testing.T, st *store.Store) filing.FilingRejecti
 		filing.EventType(filing.ActionFilingRejectionNotice)).Scan(&raw); err != nil {
 		t.Fatalf("read filing_rejection_notice event: %v", err)
 	}
-	var payload filing.FilingRejectionNoticePayload
+	var payload filing.RejectionNoticePayload
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatalf("decode filing_rejection_notice: %v; body=%s", err, raw)
 	}

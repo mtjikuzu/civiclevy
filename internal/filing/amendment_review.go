@@ -54,10 +54,10 @@ func (ReturnVersionRejectedPayload) Schema() domain.PayloadSchema {
 	return domain.VersionOne(SchemaReturnVersionRejected)
 }
 
-// FilingRejectionNoticePayload is the typed payload of a filing_rejection_notice
+// RejectionNoticePayload is the typed payload of a filing_rejection_notice
 // notice event. It carries identifiers and filing facts only; recipient contact
 // details are resolved by the shared notice receiver.
-type FilingRejectionNoticePayload struct {
+type RejectionNoticePayload struct {
 	NoticeNumber          string `json:"notice_number"`
 	TaxpayerReference     string `json:"taxpayer_reference"`
 	RegistrationReference string `json:"registration_reference"`
@@ -71,7 +71,7 @@ type FilingRejectionNoticePayload struct {
 }
 
 // Schema names the version 1 filing_rejection_notice payload.
-func (FilingRejectionNoticePayload) Schema() domain.PayloadSchema {
+func (RejectionNoticePayload) Schema() domain.PayloadSchema {
 	return domain.VersionOne(SchemaFilingRejectionNotice)
 }
 
@@ -485,7 +485,7 @@ func publishFilingRejectionNotice(ctx context.Context, tx pgx.Tx, d decisionCont
 	if err != nil {
 		return err
 	}
-	payload := FilingRejectionNoticePayload{
+	payload := RejectionNoticePayload{
 		NoticeNumber:          noticeNumber,
 		TaxpayerReference:     taxpayer,
 		RegistrationReference: d.record.RegistrationReference,
@@ -516,7 +516,7 @@ func publishFilingRejectionNotice(ctx context.Context, tx pgx.Tx, d decisionCont
 // assesses it in the same transaction, so approval releases it to assessment
 // and the normal handoff path replaces the standing version.
 func (s *RequestService) approveAmendmentReviewVersion(ctx context.Context, tx pgx.Tx,
-	d *decisionContext, reason string,
+	d *decisionContext,
 ) error {
 	payload, err := decodeAmendmentReviewPayload(d.req)
 	if err != nil {

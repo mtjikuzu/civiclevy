@@ -496,7 +496,7 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 		}
 		return s.applyIntakeCorrectionApproval(ctx, tx, d, payload)
 	case RequestKindAmendmentReview:
-		return s.approveAmendmentReviewVersion(ctx, tx, d, reason)
+		return s.approveAmendmentReviewVersion(ctx, tx, d)
 	default:
 		return fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}

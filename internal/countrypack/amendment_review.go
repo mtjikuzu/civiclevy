@@ -26,15 +26,16 @@ const (
 	AmendmentReviewTriggerCredit   = "credit_above"
 
 	amendmentReviewSetting = "filing.amendments.review"
+	guardInputInt          = "int"
 )
 
 func amendmentReviewInputs() []celguard.Input {
 	return []celguard.Input{
-		{Name: "previous_tax_due", Type: "int"},
-		{Name: "amended_tax_due", Type: "int"},
-		{Name: "tax_due_change", Type: "int"},
-		{Name: "decrease", Type: "int"},
-		{Name: "credit", Type: "int"},
+		{Name: "previous_tax_due", Type: guardInputInt},
+		{Name: "amended_tax_due", Type: guardInputInt},
+		{Name: "tax_due_change", Type: guardInputInt},
+		{Name: "decrease", Type: guardInputInt},
+		{Name: "credit", Type: guardInputInt},
 	}
 }
 
