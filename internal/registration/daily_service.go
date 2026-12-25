@@ -120,16 +120,24 @@ type taxpayerActivityInput struct {
 // the taxpayer row so a concurrent daily dormancy recheck observes activity in
 // mutation order.
 func (s *Service) recordTaxpayerActivity(ctx context.Context, tx pgx.Tx, in taxpayerActivityInput) error {
-	taxpayerRef, kind, day, source := in.taxpayerRef, in.kind, in.day, in.source
-	actor, office, now, requestID := in.actor, in.office, in.now, in.requestID
-	found, err := lockTaxpayer(ctx, tx, taxpayerRef)
+	return appendTaxpayerActivity(ctx, tx, in)
+}
+
+// appendTaxpayerActivity appends one qualifying activity row inside tx after
+// locking the taxpayer row.
+func appendTaxpayerActivity(ctx context.Context, tx pgx.Tx, in taxpayerActivityInput) error {
+	found, err := lockTaxpayer(ctx, tx, in.taxpayerRef)
 	if err != nil {
 		return err
 	}
 	if !found {
-		return fmt.Errorf("record taxpayer activity: taxpayer %s not found", taxpayerRef)
+		return fmt.Errorf("record taxpayer activity: taxpayer %s not found", in.taxpayerRef)
 	}
-	activityDay, err := parseDay(day)
+	return insertTaxpayerActivity(ctx, tx, in)
+}
+
+func insertTaxpayerActivity(ctx context.Context, tx pgx.Tx, in taxpayerActivityInput) error {
+	activityDay, err := parseDay(in.day)
 	if err != nil {
 		return fmt.Errorf("record taxpayer activity: %w", err)
 	}
@@ -137,7 +145,8 @@ func (s *Service) recordTaxpayerActivity(ctx context.Context, tx pgx.Tx, in taxp
 		`INSERT INTO taxpayer_activity
 		 (taxpayer, kind, activity_date, source, actor, office, recorded_at, correlation_reference)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		taxpayerRef, kind, activityDay, source, string(actor), officeOr(office, fallbackOffice), now, requestID,
+		in.taxpayerRef, in.kind, activityDay, in.source, string(in.actor),
+		officeOr(in.office, fallbackOffice), in.now, in.requestID,
 	); err != nil {
 		return fmt.Errorf("record taxpayer activity: %w", err)
 	}
