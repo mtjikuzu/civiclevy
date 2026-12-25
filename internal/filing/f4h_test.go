@@ -185,10 +185,12 @@ func f4hAssertServedPayeDefinition(t *testing.T, pack *countrypack.Pack) {
 func f4hAssertSubmittedPayeReturn(t *testing.T, handler http.Handler, ref string) {
 	t.Helper()
 	f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPut,
-		f1iDraftPath(ref), f1iSaveBody(1, map[string]string{
-			"total_remuneration":  "120000.00",
-			"total_paye_declared": "12000.00",
-		})), http.StatusOK)
+		f1iDraftPath(ref), `{"revision":1,"fields":{`+
+			`"total_remuneration":"120000.00","total_paye_declared":"12000.00"},`+
+			`"schedules":{"paye_emp_list":[{`+
+			`"employee_tin":"TIN-0001","gross_remuneration":"120000.00",`+
+			`"pension_deduction":"0.00","paye_withheld":"12000.00"}]}}`),
+		http.StatusOK)
 	clean := f1jDecodeValidation(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPost,
 		f1jValidationPath(ref), "{}"))
 	if len(clean.Issues) != 0 || len(clean.Warnings) != 0 {

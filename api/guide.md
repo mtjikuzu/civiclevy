@@ -1400,11 +1400,14 @@ start while any kind remains on `instruction`.
 
 `GET /api/v1/return-definitions` lists every return form version loaded from
 the active country pack. Each definition carries its version, edition,
-effective dates, typed fields with required flags, the tax due field, the nil
-template, allowed channels, mandatory attachment checklist codes, dated rate
-tables and dated progressive bracket tables. A form version covers an
+effective dates, typed fields with required flags, any declared schedules, the
+tax due field, the nil template, allowed channels, mandatory attachment
+checklist codes, dated rate tables and dated progressive bracket tables. A form
+version covers an
 inclusive `effective_from` and an exclusive `effective_until`; versions of one
-form meet without gaps or overlaps.
+form meet without gaps or overlaps. A schedule declares its code, typed columns,
+the required column that keys its rows, its row limit and whether it is
+required.
 
 `GET /api/v1/return-definitions/{return_type}?date=YYYY-MM-DD` returns the
 version in force on that statutory local day. Omit `date` to use the service
@@ -1588,13 +1591,18 @@ answers `return_already_exists`; a filed obligation answers `return_already_file
 at `/return` naming the existing return so the client can offer an amendment.
 
 `GET /api/v1/returns/{return}` returns the return revision, pinned definition
-version, currency and validated draft fields. `PUT /api/v1/returns/{return}/draft`
-saves `fields` under the expected `revision`. A draft may be incomplete, but
-unknown fields, wrong JSON types, out-of-range values, unknown choices and
-money precision beyond the pack scale are refused field by field with `422`
-and nothing is written; a stale revision answers `409` `stale_revision`.
-`DELETE /api/v1/returns/{return}/draft` discards the draft and removes a return
-that has no versions.
+version, currency, validated draft fields and, when present, schedule rows in
+their sent order. `PUT /api/v1/returns/{return}/draft` saves `fields` and
+optional `schedules` under the expected `revision`. A schedule is an array of
+row objects keyed by schedule code; a draft may be incomplete, but unknown
+fields, unknown schedules or columns, wrong JSON types, out-of-range values,
+unknown choices, money precision beyond the pack scale and rows above the
+schedule limit are refused with `422` and nothing is written. The schedule row
+limit answers `schedule_row_limit`; validation names a repeated row key on the
+later row with `duplicate_row_key` and a box that differs from its schedule
+column total with `schedule_sum_mismatch`. A stale revision answers `409`
+`stale_revision`. `DELETE /api/v1/returns/{return}/draft` discards the draft and
+removes a return that has no versions.
 
 `POST /api/v1/returns/{return}/draft-imports` fills the draft from a multipart
 request with `revision` and a `file` part holding JSON or CSV. A JSON file is an
@@ -1615,10 +1623,11 @@ blocking issues answer `422`; every warning whose code is sent back in
 `acknowledged_warnings` is recorded, an unacknowledged warning answers `422`
 `warning_not_acknowledged` at `/acknowledged_warnings` naming the code, and an
 unknown code answers `422` `unknown_code` at `/acknowledged_warnings/{index}`.
-Acceptance stores the canonical content and digest, the filing channel, the
-submitter, the UTC filing instant and statutory local day, moves the obligation
-to `filed`, removes the draft and publishes `return_submitted` in one
-transaction. The submission route records channel `api`; a form that does not
+Acceptance stores the canonical content and digest, one row per schedule entry
+in row order, the filing channel, the submitter, the UTC filing instant and
+statutory local day, moves the obligation to `filed`, removes the draft and
+publishes `return_submitted` in one transaction. Schedule rows are part of the
+canonical content and digest, so changing their order changes the digest. The submission route records channel `api`; a form that does not
 allow that channel answers `409` `channel_not_allowed` at `/channel`. Internal
 channels pass the channel to the same submission service; a counter filing for
 a segment named in `filing.paper.mandatoryElectronicSegments` answers `409`
