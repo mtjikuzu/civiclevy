@@ -31,6 +31,14 @@ const (
 	ValidationScheduleSumEqual = "schedule_sum_equals"
 	ValidationRowCompare       = "row_compare"
 	ValidationGuard            = "guard"
+	ValidationHistoryAverage   = "history_average"
+)
+
+// Visibility of a post-filing finding. A taxpayer sees taxpayer findings and
+// never sees officer-only findings.
+const (
+	VisibilityTaxpayer = "taxpayer"
+	VisibilityOfficer  = "officer"
 )
 
 // Field types a return form may declare.
@@ -105,7 +113,9 @@ type BracketBand struct {
 
 // ValidationRule declares one validation rule. Reason is the unique reason
 // code of the rule within a form version. Tolerance is in whole minor units of
-// money and applies to money comparisons.
+// money and applies to money comparisons. Post-filing rules declare their
+// finding's Visibility to the taxpayer or officers only. Periods bounds a
+// history_average comparison (zero means the last three accepted versions).
 type ValidationRule struct {
 	Kind       string
 	Tier       string
@@ -121,15 +131,18 @@ type ValidationRule struct {
 	Column     string
 	Name       string
 	Expression string
+	Visibility string
+	Periods    int
 	Guard      celguard.Guard
 }
 
 // Issue is one failed validation rule.
 type Issue struct {
-	Reason  string
-	Tier    string
-	Pointer string
-	Detail  string
+	Reason     string
+	Tier       string
+	Pointer    string
+	Detail     string
+	Visibility string
 }
 
 // Code returns the rule's reason code. Warnings expose the same code to the
