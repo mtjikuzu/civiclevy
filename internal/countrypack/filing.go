@@ -25,6 +25,7 @@ const (
 	maxExtensionCount      = 100
 	maxExtensionNoticeDays = 366
 	maxGroupMembers        = 1000
+	maxScheduleRows        = 100000
 	suffixCadences         = ".cadences"
 )
 
@@ -39,9 +40,16 @@ type FilingPolicy struct {
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
+	// Schedules holds the pack-wide schedule limits.
+	Schedules FilingSchedules `json:"schedules"`
 	// DormantPolicy is keep (the default) or waive while a taxpayer is
 	// dormant.
 	DormantPolicy string `json:"dormantPolicy,omitempty"`
+}
+
+// FilingSchedules holds the pack-wide schedule limits.
+type FilingSchedules struct {
+	MaxRows int `json:"maxRows"`
 }
 
 // FilingPaper holds the pack's paper channel settings. Mandatory electronic
@@ -141,6 +149,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkPaper(); err != nil {
 		return err
 	}
+	if err := p.checkSchedules(); err != nil {
+		return err
+	}
 	if err := p.checkReturnTypes(); err != nil {
 		return err
 	}
@@ -226,6 +237,14 @@ func knownSizeSegment(segment string) bool {
 	default:
 		return false
 	}
+}
+
+func (p *Pack) checkSchedules() error {
+	const setting = "filing.schedules.maxRows"
+	if p.Filing.Schedules.MaxRows <= 0 || p.Filing.Schedules.MaxRows > maxScheduleRows {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
 }
 
 func (p *Pack) checkReturnTypes() error {

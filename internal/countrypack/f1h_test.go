@@ -343,6 +343,17 @@ func TestF1hLoaderRejectsInvalidValidationRulesNamingTheRule(t *testing.T) {
 	}
 }
 
+func f1hEmployeesSchedule() map[string]any {
+	return map[string]any{
+		"code": "employees", "rowKey": "id", "maxRows": 10, "required": true,
+		"columns": []any{
+			map[string]any{"id": "id", "type": FieldTypeText, "required": true},
+			map[string]any{"id": "withheld", "type": FieldTypeMoney, "required": true},
+			map[string]any{"id": "gross", "type": FieldTypeMoney, "required": true},
+		},
+	}
+}
+
 func TestF1hLoaderAcceptsEveryValidationKind(t *testing.T) {
 	t.Parallel()
 	pack, err := f1fLoad(t, func(_ map[string]any, defs map[string]map[string]any) {
@@ -364,6 +375,7 @@ func TestF1hLoaderAcceptsEveryValidationKind(t *testing.T) {
 		set(row, "left", "withheld")
 		set(row, "operator", "lte")
 		set(row, "right", "gross")
+		set(defs[f1fVATFileOne], "schedules", []any{f1hEmployeesSchedule()})
 		set(defs[f1fVATFileOne], "validations", append(f1hValidations(defs[f1fVATFileOne]), compare, compareField, schedule, row))
 	})
 	if err != nil {
