@@ -22,6 +22,7 @@ const (
 	ReturnPath            = "/api/v1/returns/{return}"
 	ReturnDraftPath       = "/api/v1/returns/{return}/draft"
 	ReturnSubmissionPath  = "/api/v1/returns/{return}/submission"
+	ReturnAmendmentsPath  = "/api/v1/returns/{return}/amendments"
 	ReturnVersionsPath    = "/api/v1/returns/{return}/versions"
 	ReturnVersionPath     = "/api/v1/returns/{return}/versions/{n}"
 	ReturnAssessmentPath  = "/api/v1/returns/{return}/versions/{n}/assessment"
@@ -84,6 +85,7 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(DraftImportPath, h.handleDraftImport, httproute.POST(returnWriteAccess))
 	mux.Handle(ReturnValidationPath, h.handleValidation, httproute.POST(returnReadAccess))
 	mux.Handle(ReturnSubmissionPath, submission.ServeHTTP, httproute.POST(returnSubmissionAccess))
+	mux.Handle(ReturnAmendmentsPath, h.handleAmendments, httproute.POST(returnWriteAccess))
 	mux.Handle(ReturnVersionsPath, h.handleVersions, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnVersionPath, h.handleVersion, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnAssessmentPath, h.handleAssessment, httproute.GET(returnReadAccess))
@@ -192,6 +194,25 @@ func (h returnHandler) handleNilReturn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.FileNilReturn(r.Context(), actor, r.PathValue("obligation"))
+	writeReturnResult(w, r, http.StatusCreated, view, err)
+}
+
+func (h returnHandler) handleAmendments(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var input ReturnAmendmentInput
+	if r.Body != nil && r.Body != http.NoBody && r.ContentLength != 0 {
+		if err := api.DecodeJSON(r, &input); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+	}
+	view, err := h.service.StartAmendment(r.Context(), actor, r.PathValue("return"), input)
 	writeReturnResult(w, r, http.StatusCreated, view, err)
 }
 

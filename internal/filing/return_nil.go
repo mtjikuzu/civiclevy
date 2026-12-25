@@ -61,15 +61,21 @@ func (s *ReturnService) fileNilReturnInTx(ctx context.Context, tx pgx.Tx,
 	}
 	content := nilTemplateContent(definition)
 	command.ref = record.taxReturn.Reference
-	versionNo, digest, err := s.acceptVersionInTx(ctx, tx, actor, record, definition,
-		content, command, true)
+	acknowledged, err := s.validateSubmissionContent(record, definition, content,
+		command.input)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	versionNo, digest, kind, err := s.acceptVersionInTx(ctx, tx, actor, record,
+		definition, content, acknowledged, command, true)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
 	if err := removeNilReturnDraft(ctx, tx, record.taxReturn.Reference); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, command, true); err != nil {
+	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, kind, true,
+		command); err != nil {
 		return ReturnVersionView{}, err
 	}
 	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, command)

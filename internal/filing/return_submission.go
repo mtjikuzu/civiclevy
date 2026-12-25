@@ -53,6 +53,7 @@ const (
 // ReturnSubmissionInput is the body of POST /api/v1/returns/{return}/submission.
 type ReturnSubmissionInput struct {
 	AcknowledgedWarnings []string `json:"acknowledged_warnings"`
+	ConfirmSupersede     bool     `json:"confirm_supersede,omitempty"`
 }
 
 // ReturnVersionHistoryEntry is one append-only return version state change.
@@ -221,73 +222,100 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := checkSubmittableDraft(record); err != nil {
 		return ReturnVersionView{}, err
 	}
-	definition, err := s.submissionDefinitionOnChannel(ctx, tx, record,
-		command.channel, command.day)
+	if err := checkSubmissionConfirmation(record, command.input); err != nil {
+		return ReturnVersionView{}, err
+	}
+	definition, content, acknowledged, err := s.validatedSubmissionDraft(ctx, tx, record, command)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
-	content, err := decodeReturnDraftContent(record.draft.Content)
-	if err != nil {
-		return ReturnVersionView{}, domain.NewConflict(domain.ReasonDraftNotValid,
-			returnVersionPointerDraft, "the return draft content is not valid")
-	}
-	versionNo, digest, err := s.acceptVersionInTx(ctx, tx, actor, record, definition,
-		content, command, false)
+	versionNo, digest, kind, err := s.acceptVersionInTx(ctx, tx, actor, record, definition,
+		content, acknowledged, command, false)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
 	if err := removeSubmittedDraft(ctx, tx, command.ref); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, command, false); err != nil {
+	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, kind, false, command); err != nil {
 		return ReturnVersionView{}, err
 	}
 	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, command)
 }
 
-// acceptVersionInTx validates one submission's content, stores it as the
-// return's next immutable version and moves the obligation to filed. Submission
-// and the one-call nil return share this path.
-func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, record returnSubmissionRecord,
+func (s *ReturnService) validatedSubmissionDraft(ctx context.Context, tx pgx.Tx,
+	record returnSubmissionRecord, command returnSubmissionCommand,
+) (countrypack.ReturnDefinition, ReturnDraftContent, []string, error) {
+	definition, err := s.submissionDefinitionOnChannel(ctx, tx, record,
+		command.channel, command.day)
+	if err != nil {
+		return countrypack.ReturnDefinition{}, ReturnDraftContent{}, nil, err
+	}
+	content, err := decodeReturnDraftContent(record.draft.Content)
+	if err != nil {
+		return countrypack.ReturnDefinition{}, ReturnDraftContent{}, nil,
+			domain.NewConflict(domain.ReasonDraftNotValid,
+				returnVersionPointerDraft, "the return draft content is not valid")
+	}
+	acknowledged, err := s.validateSubmissionContent(record, definition, content,
+		command.input)
+	if err != nil {
+		return countrypack.ReturnDefinition{}, ReturnDraftContent{}, nil, err
+	}
+	return definition, content, acknowledged, nil
+}
+
+func (s *ReturnService) validateSubmissionContent(record returnSubmissionRecord,
 	definition countrypack.ReturnDefinition, content ReturnDraftContent,
-	command returnSubmissionCommand, nilReturn bool,
-) (int, string, error) {
+	input ReturnSubmissionInput,
+) ([]string, error) {
 	validation, err := validateDraftContentForPeriod(definition, s.pack,
 		record.obligation.PeriodStart, content)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
 	if len(validation.Issues) > 0 {
-		return 0, "", &ReturnValidationError{Issues: validation.Issues}
+		return nil, &ReturnValidationError{Issues: validation.Issues}
 	}
-	acknowledged, err := acknowledgeReturnWarnings(validation.Warnings,
-		command.input.AcknowledgedWarnings)
-	if err != nil {
-		return 0, "", err
-	}
-	if !filedFromObligationState(record.obligation.State) {
-		return 0, "", domain.NewConflict(domain.ReasonInvalidState,
-			returnVersionPointerObl, "the obligation cannot be filed from its current state")
+	return acknowledgeReturnWarnings(validation.Warnings, input.AcknowledgedWarnings)
+}
+
+// acceptVersionInTx stores validated content as the return's next immutable
+// version and moves the obligation as the submission requires. Submission and
+// the one-call nil return share this path.
+func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, record returnSubmissionRecord,
+	definition countrypack.ReturnDefinition, content ReturnDraftContent,
+	acknowledged []string, command returnSubmissionCommand, nilReturn bool,
+) (int, string, string, error) {
+	if err := checkOriginalSubmissionState(record); err != nil {
+		return 0, "", "", err
 	}
 	canonical, digest, rows, err := canonicalSubmittedContent(definition, s.pack,
 		content, nilReturn)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
+	}
+	kind, priorVersion, reason := ReturnKindOriginal, 0, ""
+	if !nilReturn {
+		kind, priorVersion, reason, err = submissionVersionFacts(ctx, tx, record, digest)
+		if err != nil {
+			return 0, "", "", err
+		}
 	}
 	versionNo := record.taxReturn.LatestVersionNo + 1
 	if err := insertReturnVersion(ctx, tx, returnVersionInsert{
-		record: record, definition: definition, versionNo: versionNo,
-		channel: command.channel, content: canonical, digest: digest, rows: rows,
-		nilReturn: nilReturn, acknowledged: acknowledged,
+		record: record, definition: definition, versionNo: versionNo, channel: command.channel,
+		kind: kind, priorVersion: priorVersion, reason: reason, nilReturn: nilReturn,
+		content: canonical, digest: digest, rows: rows, acknowledged: acknowledged,
 		actor: actor, now: command.now, day: command.day,
 	}); err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
-	if err := moveObligationToFiled(ctx, tx, record, actor, command.now, command.day); err != nil {
-		return 0, "", err
+	if err := moveObligationAfterSubmission(ctx, tx, record, actor, command); err != nil {
+		return 0, "", "", err
 	}
-	return versionNo, digest, nil
+	return versionNo, digest, kind, nil
 }
 
 func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.Tx,
@@ -311,11 +339,83 @@ func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.
 
 func checkSubmittableDraft(record returnSubmissionRecord) error {
 	if record.taxReturn.LatestVersionNo > 0 {
+		if isAmendmentDraft(record) {
+			return nil
+		}
 		return returnAlreadyFiled(record.taxReturn.Reference)
 	}
 	if !record.hasDraft {
 		return domain.NewConflict(domain.ReasonDraftMissing,
 			returnVersionPointerDraft, "the return has no draft to submit")
+	}
+	return nil
+}
+
+func isAmendmentDraft(record returnSubmissionRecord) bool {
+	return record.hasDraft && record.draft.BasedOnVersion > 0
+}
+
+func checkSubmissionConfirmation(record returnSubmissionRecord,
+	input ReturnSubmissionInput,
+) error {
+	if !isAmendmentDraft(record) || input.ConfirmSupersede {
+		return nil
+	}
+	return &ReturnValidationError{Issues: []api.FieldError{{
+		Pointer: pointerConfirmSupersede,
+		Reason:  reasonConfirmationRequired,
+		Detail:  "confirm_supersede must be true to replace the filed version",
+	}}}
+}
+
+func checkOriginalSubmissionState(record returnSubmissionRecord) error {
+	if isAmendmentDraft(record) || filedFromObligationState(record.obligation.State) {
+		return nil
+	}
+	return domain.NewConflict(domain.ReasonInvalidState,
+		returnVersionPointerObl, "the obligation cannot be filed from its current state")
+}
+
+func submissionVersionFacts(ctx context.Context, tx pgx.Tx, record returnSubmissionRecord,
+	digest string,
+) (string, int, string, error) {
+	if !isAmendmentDraft(record) {
+		return ReturnKindOriginal, 0, "", nil
+	}
+	if err := checkAmendmentChanged(ctx, tx, record, digest); err != nil {
+		return "", 0, "", err
+	}
+	return ReturnKindTaxpayerAmendment, record.draft.BasedOnVersion, record.draft.Reason, nil
+}
+
+func moveObligationAfterSubmission(ctx context.Context, tx pgx.Tx,
+	record returnSubmissionRecord, actor auth.Principal,
+	command returnSubmissionCommand,
+) error {
+	if isAmendmentDraft(record) {
+		return nil
+	}
+	return moveObligationToFiled(ctx, tx, record, actor, command.now, command.day)
+}
+
+func checkAmendmentChanged(ctx context.Context, tx pgx.Tx,
+	record returnSubmissionRecord, digest string,
+) error {
+	prior := record.taxReturn.StandingVersion
+	if prior < 1 {
+		prior = record.draft.BasedOnVersion
+	}
+	var standingDigest string
+	if err := tx.QueryRow(ctx,
+		`SELECT content_digest FROM return_version
+		 WHERE "return" = $1 AND version_no = $2`,
+		record.taxReturn.Reference, prior).Scan(&standingDigest); err != nil {
+		return fmt.Errorf("read standing digest for %s/v%d: %w",
+			record.taxReturn.Reference, prior, err)
+	}
+	if digest == standingDigest {
+		return domain.NewConflict(domain.ReasonNothingChanged, amendmentPointerFields,
+			"the amendment content is identical to the standing version")
 	}
 	return nil
 }
@@ -497,6 +597,9 @@ type returnVersionInsert struct {
 	definition   countrypack.ReturnDefinition
 	versionNo    int
 	channel      string
+	kind         string
+	priorVersion int
+	reason       string
 	content      []byte
 	digest       string
 	rows         []scheduleRowInsert
@@ -517,10 +620,10 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 		 ("return", version_no, kind, prior_version, state, channel, definition_code,
 		  definition_version, content, content_digest, nil, reason, acknowledged_warnings,
 		  submitted_by, on_behalf_of, filed_at, filed_on, revision)
-		 VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10, '', $11, $12, '', $13, $14, 1)`,
-		in.record.taxReturn.Reference, in.versionNo, ReturnKindOriginal, ReturnStateSubmitted,
-		in.channel, in.definition.ReturnType, in.definition.Version,
-		in.content, in.digest, in.nilReturn, acknowledged, in.actor.ID.String(),
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, '', $15, $16, 1)`,
+		in.record.taxReturn.Reference, in.versionNo, in.kind, in.priorVersion,
+		ReturnStateSubmitted, in.channel, in.definition.ReturnType, in.definition.Version,
+		in.content, in.digest, in.nilReturn, in.reason, acknowledged, in.actor.ID.String(),
 		in.now.UTC(), in.day)
 	if err != nil {
 		return fmt.Errorf("insert return version %s/v%d: %w",
@@ -596,7 +699,7 @@ func removeSubmittedDraft(ctx context.Context, tx pgx.Tx, ref string) error {
 }
 
 func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmissionRecord,
-	versionNo int, digest string, command returnSubmissionCommand, nilReturn bool,
+	versionNo int, digest, kind string, nilReturn bool, command returnSubmissionCommand,
 ) error {
 	revision := record.viewRevision
 	if revision < 1 {
@@ -610,7 +713,7 @@ func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmiss
 	payload := ReturnSubmittedPayload{
 		Return:                record.taxReturn.Reference,
 		Version:               versionNo,
-		Kind:                  ReturnKindOriginal,
+		Kind:                  kind,
 		Channel:               command.channel,
 		FiledAt:               command.now.UTC(),
 		FiledOn:               command.day,
