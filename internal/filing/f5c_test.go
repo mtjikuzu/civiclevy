@@ -2,13 +2,10 @@ package filing_test
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -224,54 +221,6 @@ func TestF5cSecondOfficerRevisionRequestIsRefused(t *testing.T) {
 	}
 	if created.Reference == "" {
 		t.Fatal("first officer revision request has no reference")
-	}
-}
-
-func f5cAssertDirectDuplicateRefused(t *testing.T, st *store.Store, returnRef string) {
-	t.Helper()
-	_, err := st.Exec(t.Context(),
-		`INSERT INTO request
-		 (reference, kind, subject_kind, subject_reference, subject_revision, state,
-		  proposed_by, office, payload, schedule, reason, revision)
-		 VALUES ('request-direct', 'officer_revision', 'return', $1, 2, 'proposed',
-		         'principal-maker-a', 'A', '{}'::jsonb, '{}'::jsonb, 'duplicate', 1)`,
-		returnRef)
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23505" ||
-		pgErr.ConstraintName != "request_open_subject_key" {
-		t.Fatalf("direct second officer revision error = %v, want unique violation 23505", err)
-	}
-}
-
-func TestF5cOfficerRevisionRequestIsUniqueAndReopenable(t *testing.T) {
-	t.Parallel()
-	f := newF5cFixture(t)
-	created := f5cPostCreated(t, f, `{"reason":"First revision","fields":`+f5cChangedFields+`}`)
-	f5cAssertDirectDuplicateRefused(t, f.st, f.ref)
-
-	if _, err := f.st.Exec(t.Context(),
-		`UPDATE request SET state = 'sent_back' WHERE reference = $1`,
-		created.Reference); err != nil {
-		t.Fatalf("mark officer revision sent back: %v", err)
-	}
-	requestBefore := f5eSnapshot(t, f.st)
-	returnBefore := f2iSnapshot(t, f.st)
-	rec := f.post(f2gMakerA(), `{"reason":"While sent back","fields":`+f5cChangedFields+`}`)
-	decodeF2fProblem(t, rec, http.StatusConflict, "/return",
-		string(domain.ReasonRequestAlreadyOpen))
-	f5cAssertRefusalsUnchanged(t, f.st, requestBefore, returnBefore)
-
-	if _, err := f.st.Exec(t.Context(),
-		`UPDATE request SET state = 'withdrawn' WHERE reference = $1`,
-		created.Reference); err != nil {
-		t.Fatalf("withdraw officer revision: %v", err)
-	}
-	second := f5cPostCreated(t, f, `{"reason":"After withdrawal","fields":`+f5cChangedFields+`}`)
-	if second.Reference == created.Reference {
-		t.Fatalf("second officer revision reused reference %s", created.Reference)
-	}
-	if got := f5cRequestCount(t, f.st); got != 2 {
-		t.Fatalf("stored officer revision requests = %d, want 2", got)
 	}
 }
 

@@ -58,15 +58,7 @@ var requestDecisionAccess = httproute.Access{
 	Description:       "An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
 }
 
-var cancellationRequestAccess = httproute.Access{
-	Roles:             []string{string(auth.RoleMaker)},
-	Ownership:         accessNoneValue,
-	Office:            accessStaffScopeValue,
-	RequiresPrincipal: true,
-	Description:       "A maker whose active office is in the return's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
-}
-
-var revisionRequestAccess = httproute.Access{
+var returnMakerRequestAccess = httproute.Access{
 	Roles:             []string{string(auth.RoleMaker)},
 	Ownership:         accessNoneValue,
 	Office:            accessStaffScopeValue,
@@ -112,8 +104,8 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
 	mux.Handle(FilingWorkPath, h.handleWork, httproute.GET(filingWorkAccess))
-	mux.Handle(CancellationRequestsPath, h.handleCreateCancellation, httproute.POST(cancellationRequestAccess))
-	mux.Handle(RevisionRequestsPath, h.handleCreateRevision, httproute.POST(revisionRequestAccess))
+	mux.Handle(CancellationRequestsPath, h.handleCreateCancellation, httproute.POST(returnMakerRequestAccess))
+	mux.Handle(RevisionRequestsPath, h.handleCreateRevision, httproute.POST(returnMakerRequestAccess))
 	mux.Handle(GroupExtensionRequestsPath, h.handleCreateGroupExtension, httproute.POST(groupExtensionAccess))
 	mux.Handle(WaiverRequestsPath, h.handleCreateWaiver, httproute.POST(waiverRequestAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
