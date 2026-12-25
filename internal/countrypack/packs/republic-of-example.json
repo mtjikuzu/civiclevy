@@ -76,6 +76,9 @@
       "allowAfterDue": false,
       "groupMaxMembers": 450
     },
+    "lateness": {
+      "lookbackMonths": 12
+    },
     "obligationHorizonMonths": 12,
     "paper": {
       "maxBatchSize": 20,
