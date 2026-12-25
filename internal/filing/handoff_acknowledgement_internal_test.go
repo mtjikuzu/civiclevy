@@ -312,7 +312,7 @@ func TestF1uPublishLiabilityPostedPropagatesFailures(t *testing.T) {
 	zeroPayload := payload
 	zeroPayload.AcknowledgedAt = time.Time{}
 	if err := publishLiabilityPosted(t.Context(), &f1uStubTx{
-		queryRow: func(call int) pgx.Row {
+		queryRow: func(_ int) pgx.Row {
 			return f1uRow{scan: func(dest ...any) error {
 				*dest[0].(*int) = 1
 				return nil
@@ -322,7 +322,7 @@ func TestF1uPublishLiabilityPostedPropagatesFailures(t *testing.T) {
 		t.Fatal("publish with zero event time error = nil")
 	}
 	if err := publishLiabilityPosted(t.Context(), &f1uStubTx{
-		queryRow: func(call int) pgx.Row {
+		queryRow: func(_ int) pgx.Row {
 			return f1uRow{scan: func(dest ...any) error {
 				*dest[0].(*int) = 1
 				return nil
@@ -333,7 +333,7 @@ func TestF1uPublishLiabilityPostedPropagatesFailures(t *testing.T) {
 		t.Fatalf("publish append error = %v, want failure", err)
 	}
 	success := &f1uStubTx{
-		queryRow: func(call int) pgx.Row {
+		queryRow: func(_ int) pgx.Row {
 			return f1uRow{scan: func(dest ...any) error {
 				*dest[0].(*int) = 1
 				return nil

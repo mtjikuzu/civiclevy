@@ -21,16 +21,14 @@ const (
 	f1uAckEventID       = "ack-evt-1"
 )
 
-func f1uPrepareHandedOver(t *testing.T) (http.Handler, *store.Store, filing.ReturnView,
-	string, string,
-) {
+func f1uPrepareHandedOver(t *testing.T) (*store.Store, filing.ReturnView, string, string) {
 	t.Helper()
 	handler, st := f1iHandler(t)
 	opened := f1sSeedAndOpen(t, handler, st, f1sCleanDraft42500)
 	f1lDecodeVersion(t, f1lSubmit(t, handler, f1eOwner1(), opened.Reference,
 		`{}`, "f1u-submit"), http.StatusCreated)
 	handoffRef, businessRef := f1uHandoff(t, st)
-	return handler, st, opened, handoffRef, businessRef
+	return st, opened, handoffRef, businessRef
 }
 
 func f1uHandoff(t *testing.T, st *store.Store) (string, string) {
@@ -121,7 +119,7 @@ func f1uAssertHandoffRow(t *testing.T, st *store.Store, handoffRef, state, journ
 
 func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef string, state string,
 	revision, historyRows int,
-) filing.ReturnVersionView {
+) {
 	t.Helper()
 	var gotState string
 	var gotRevision int
@@ -143,12 +141,11 @@ func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef string, state 
 	if history != historyRows {
 		t.Fatalf("version history rows = %d, want %d", history, historyRows)
 	}
-	return filing.ReturnVersionView{Return: returnRef, State: gotState, Revision: gotRevision}
 }
 
 func TestF1uAcknowledgementMarksVersionPostedOnce(t *testing.T) {
 	t.Parallel()
-	_, st, opened, handoffRef, businessRef := f1uPrepareHandedOver(t)
+	st, opened, handoffRef, businessRef := f1uPrepareHandedOver(t)
 	pack := f1iPack(t)
 	ackAt := f1iInstant.Add(5 * time.Second)
 	ack := f1uAcknowledgement(t, handoffRef, []string{businessRef}, f1uJournalReference, ackAt)
@@ -272,7 +269,7 @@ func f1uAssertPostedVersionRead(t *testing.T, st *store.Store, returnRef string)
 
 func TestF1uUnmatchedAcknowledgementChangesNothing(t *testing.T) {
 	t.Parallel()
-	_, st, opened, handoffRef, businessRef := f1uPrepareHandedOver(t)
+	st, opened, handoffRef, businessRef := f1uPrepareHandedOver(t)
 	pack := f1iPack(t)
 	ackAt := f1iInstant.Add(5 * time.Second)
 	inbox := filing.NewInbox(st, f1iClock(),
@@ -323,6 +320,7 @@ func TestF1uUnmatchedAcknowledgementChangesNothing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			err := inbox.Receive(t.Context(), filing.Destination, tc.event)
 			if err == nil {
 				t.Fatal("Receive succeeded, want error")
@@ -339,7 +337,7 @@ func TestF1uUnmatchedAcknowledgementChangesNothing(t *testing.T) {
 
 func TestF1uRefusesAccountingEventShapeProblems(t *testing.T) {
 	t.Parallel()
-	_, st, _, handoffRef, businessRef := f1uPrepareHandedOver(t)
+	st, _, handoffRef, businessRef := f1uPrepareHandedOver(t)
 	pack := f1iPack(t)
 	ackAt := f1iInstant.Add(5 * time.Second)
 	ack := f1uAcknowledgement(t, handoffRef, []string{businessRef}, f1uJournalReference, ackAt)
@@ -367,6 +365,7 @@ func TestF1uRefusesAccountingEventShapeProblems(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			event := valid
 			tc.mutate(&event)
 			err := inbox.Receive(t.Context(), filing.Destination, event)
@@ -386,7 +385,7 @@ func TestF1uRefusesAccountingEventShapeProblems(t *testing.T) {
 
 func TestF1uAcknowledgementRefusalsAndRollback(t *testing.T) {
 	t.Parallel()
-	_, st, opened, handoffRef, businessRef := f1uPrepareHandedOver(t)
+	st, opened, handoffRef, businessRef := f1uPrepareHandedOver(t)
 	pack := f1iPack(t)
 	ackAt := f1iInstant.Add(5 * time.Second)
 
