@@ -261,15 +261,18 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				c = clock.RealClock{}
 			}
 			obligations := filing.NewObligationHandler(services.FilingStore, pack, c)
-			requests := filing.NewRequestHandler(services.FilingStore, pack, c)
 			receiptSigner := services.Signer
 			if receiptSigner == nil {
 				receiptSigner, _ = credential.NewSigner(pack)
 			}
+			filingSigner := FilingReceiptSigner(receiptSigner)
+			requests := filing.NewRequestHandler(services.FilingStore, pack, c,
+				filing.WithIntakeCorrectionApplier(
+					paper.NewIntakeCorrectionApplier(pack, filingSigner)))
 			returns := filing.NewReturnHandler(services.FilingStore, pack, c,
-				filing.WithReceiptSigner(FilingReceiptSigner(receiptSigner)))
+				filing.WithReceiptSigner(filingSigner))
 			paperReceipts := paper.NewHandler(services.FilingStore, pack, c,
-				paper.WithReceiptSigner(FilingReceiptSigner(receiptSigner)))
+				paper.WithReceiptSigner(filingSigner))
 			deemed := filing.NewDeemedAssessmentHandler(services.FilingStore, pack, c)
 			opts = append(opts,
 				server.WithRoute(filing.DeemedAssessmentsPath, deemed),
@@ -290,6 +293,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
+				server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
 				server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 				server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
