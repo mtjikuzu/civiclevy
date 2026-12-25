@@ -27,33 +27,57 @@ type NoticeTemplate struct {
 const noticeSetting = "notices"
 
 var noticeAction = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date)\}`)
+var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|receipt_reference|return|version|kind|digest|filed_at|filed_on)\}`)
 
 func noticeIdentifier(name string) bool {
 	return name == "tin" || name == "phone" || name == "email"
 }
 
-func (p *Pack) checkNotices() error {
+func (p *Pack) checkNotices(now time.Time) error {
 	if !p.NoticeDelivery.valid() {
 		return invalid("noticeDelivery", "invalid attempt limit, retry window or backoff")
 	}
 	if len(p.Notices) == 0 {
 		return invalid(noticeSetting, "missing notice families")
 	}
+	if _, ok := p.Notices["filing_receipt"]; !ok {
+		return invalid(noticeSetting+".filing_receipt", "missing notice family")
+	}
+	day := StatutoryDay(p, now)
 	for action, family := range p.Notices {
-		if !noticeAction.MatchString(action) || len(family.Templates) == 0 {
-			return invalid(noticeSetting, "invalid family")
-		}
-		for _, name := range family.Unmasked {
-			if !noticeIdentifier(name) {
-				return invalid(noticeSetting, "unknown identifier")
-			}
-		}
-		if err := p.checkNoticeTemplates(family.Templates); err != nil {
+		if err := p.checkNoticeFamily(action, family, day); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (p *Pack) checkNoticeFamily(action string, family NoticeFamily, day string) error {
+	if !noticeAction.MatchString(action) || len(family.Templates) == 0 {
+		return invalid(noticeSetting+"."+action, "invalid family")
+	}
+	for _, name := range family.Unmasked {
+		if !noticeIdentifier(name) {
+			return invalid(noticeSetting, "unknown identifier")
+		}
+	}
+	if err := p.checkNoticeTemplates(family.Templates); err != nil {
+		return err
+	}
+	if !family.activeOn(day) {
+		return invalid(noticeSetting+"."+action, "no template in force")
+	}
+	return nil
+}
+
+// activeOn reports whether any template of the family is in force on day.
+func (f NoticeFamily) activeOn(day string) bool {
+	for _, t := range f.Templates {
+		if day >= t.EffectiveFrom && (t.EffectiveUntil == "" || day < t.EffectiveUntil) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Pack) checkNoticeTemplates(templates []NoticeTemplate) error {

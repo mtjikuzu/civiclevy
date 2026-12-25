@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,66 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 		t.Fatalf("obligation after filing = %+v, want filed for %s", obligationRead, opened.Reference)
 	}
 	filingAssertJ02Rows(t, a, opened.Reference, version)
+	filingAssertJ02ReceiptNotice(t, a, opened.Reference, version, obligation)
+}
+
+func filingAssertJ02ReceiptNotice(t *testing.T, a *app, ref string,
+	version filing.ReturnVersionView, obligation filing.ObligationView,
+) {
+	t.Helper()
+	if version.Receipt == nil {
+		t.Fatal("submitted version has no receipt to notify")
+	}
+	a.dispatchPass(t)
+	eventID := "filing-receipt:" + ref + ":v1"
+	var channel, recipient, body, noticeNumber string
+	var templateVersion int
+	if err := a.store.QueryRow(t.Context(),
+		`SELECT COALESCE(channel,''), COALESCE(recipient,''), COALESCE(body,''),
+		        COALESCE(notice_number,''), COALESCE(template_version,0)
+		 FROM owner_notice WHERE event_id = $1 AND family = 'filing_receipt'`, eventID).
+		Scan(&channel, &recipient, &body, &noticeNumber, &templateVersion); err != nil {
+		t.Fatalf("read filing receipt notice: %v", err)
+	}
+	if channel != "email" || recipient != "ada@example.test" ||
+		noticeNumber != "notice-000001" || templateVersion != 1 {
+		t.Fatalf("filing receipt notice = %s/%s number=%s version=%d",
+			channel, recipient, noticeNumber, templateVersion)
+	}
+	for _, want := range []string{
+		version.Receipt.Reference, obligation.PeriodStart, obligation.PeriodEnd,
+		"notice-000001", "****st", "****78",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("filing receipt notice body %q does not contain %q", body, want)
+		}
+	}
+	for _, forbidden := range []string{"ada@example.test", "+12345678"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("filing receipt notice body %q exposes %q", body, forbidden)
+		}
+	}
+	if got := readJSONCount(t, a.store,
+		`SELECT count(*) FROM owner_notice WHERE event_id = $1 AND family = 'filing_receipt'`,
+		eventID); got != 1 {
+		t.Fatalf("filing receipt notices = %d, want 1", got)
+	}
+
+	if _, err := a.filingStore.Exec(t.Context(), `
+		UPDATE filing.event_delivery
+		SET state = 'pending', next_attempt_at = $3, acknowledged_at = NULL,
+		    lease_owner = '', lease_token = '', lease_expires_at = NULL,
+		    last_error = '', updated_at = $3
+		WHERE destination = 'owner_notices' AND event_id = $1 AND state = $2`,
+		eventID, "acknowledged", a.clock.Now().UTC()); err != nil {
+		t.Fatalf("reset receipt notice delivery for redelivery: %v", err)
+	}
+	a.dispatchPass(t)
+	if got := readJSONCount(t, a.store,
+		`SELECT count(*) FROM owner_notice WHERE event_id = $1 AND family = 'filing_receipt'`,
+		eventID); got != 1 {
+		t.Fatalf("filing receipt notices after redelivery = %d, want 1", got)
+	}
 }
 
 var filingIncompleteDraftFields = map[string]any{

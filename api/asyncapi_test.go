@@ -133,6 +133,10 @@ func TestOutboundContractCoversSubscriptionsProducersAndPacks(t *testing.T) {
 			t.Fatal(err)
 		}
 		for action, family := range pack.Notices {
+			if strings.HasPrefix(action, "filing_") {
+				// Filing notice families are documented in asyncapi-filing.yaml.
+				continue
+			}
 			var bodies []string
 			for _, tmpl := range family.Templates {
 				bodies = append(bodies, tmpl.Body)
