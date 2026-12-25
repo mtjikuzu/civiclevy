@@ -149,7 +149,9 @@ const (
 	ReasonDraftMissing                     Code = "draft_missing"
 	ReasonDraftNotValid                    Code = "draft_not_valid"
 	ReasonElectronicFilingRequired         Code = "electronic_filing_required"
+	ReasonAlreadyIssued                    Code = "already_issued"
 	ReasonObligationCancelled              Code = "obligation_cancelled"
+	ReasonObligationFiled                  Code = "obligation_filed"
 	ReasonObligationNotOpen                Code = "obligation_not_open"
 	ReasonObligationWaived                 Code = "obligation_waived"
 	ReasonRegistrationNotEligible          Code = "registration_not_eligible"
@@ -230,7 +232,7 @@ func AllConflictReasons() []Code {
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonChannelNotAllowed,
 		ReasonDraftMissing, ReasonDraftNotValid, ReasonElectronicFilingRequired,
-		ReasonObligationCancelled, ReasonObligationNotOpen,
+		ReasonAlreadyIssued, ReasonObligationCancelled, ReasonObligationFiled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
