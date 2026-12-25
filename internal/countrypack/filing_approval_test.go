@@ -139,3 +139,20 @@ func TestF5eReferencePackDeclaresCancellationApprovalChain(t *testing.T) {
 		t.Fatalf("cancellation chain = %+v, want one checker", cancellation.Schedule.Chain)
 	}
 }
+
+func TestF5cReferencePackDeclaresOfficerRevisionApprovalChain(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	revision, err := pack.FilingApproval("officer_revision")
+	if err != nil {
+		t.Fatalf("officer revision approval: %v", err)
+	}
+	if len(revision.Schedule.Chain) != 1 ||
+		revision.Schedule.Chain[0].Role != "checker" ||
+		revision.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("officer revision chain = %+v, want one checker", revision.Schedule.Chain)
+	}
+}
