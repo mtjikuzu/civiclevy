@@ -15,7 +15,8 @@ import (
 
 func browserJourney(t *testing.T, s *testServer, path, script string) {
 	t.Helper()
-	if _, err := exec.LookPath("chrome-devtools-axi"); err != nil {
+	driver, err := exec.LookPath("chrome-devtools-axi")
+	if err != nil {
 		if os.Getenv("CI") == "true" {
 			t.Fatal(err)
 		}
@@ -24,7 +25,13 @@ func browserJourney(t *testing.T, s *testServer, path, script string) {
 	site := httptest.NewServer(s.handler)
 	defer site.Close()
 	session := "portal" + strings.ToLower(rand.Text())
-	browsertest.Run(t, session, fmt.Sprintf("await page.open(%q)\n", site.URL+path)+script+"\nconsole.log('journey passed')")
+	script = fmt.Sprintf("await page.open(%q)\n", site.URL+path) + script + "\nconsole.log('journey passed')"
+	browsertest.Run(t, session, script, func(env []string, input string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(t.Context(), driver, args...)
+		cmd.Env = env
+		cmd.Stdin = strings.NewReader(input)
+		return cmd.CombinedOutput()
+	})
 }
 
 func portalJourney(t *testing.T, s *testServer, script string) {

@@ -47,14 +47,20 @@ func registrationJourney(t *testing.T, kind, token string, profile map[string]an
 
 func runBrowserJourney(t *testing.T, db *testDatabase, script string) {
 	t.Helper()
-	if _, err := exec.LookPath("chrome-devtools-axi"); err != nil {
+	driver, err := exec.LookPath("chrome-devtools-axi")
+	if err != nil {
 		if os.Getenv("CI") == "true" {
 			t.Fatal(err)
 		}
 		t.Log("Install chrome-devtools-axi to run the browser journeys locally")
 		return
 	}
-	browsertest.Run(t, db.name, script)
+	browsertest.Run(t, db.name, script, func(env []string, input string, args ...string) ([]byte, error) {
+		cmd := exec.CommandContext(t.Context(), driver, args...)
+		cmd.Env = env
+		cmd.Stdin = strings.NewReader(input)
+		return cmd.CombinedOutput()
+	})
 }
 
 const enterReference = `
