@@ -81,6 +81,55 @@ func TestE1gInvalidDeliveryPolicyRefusedAtLoad(t *testing.T) {
 	}
 }
 
+func TestFilingAssessmentNoticeFamilyRendersAndRefusesLoadWithoutTemplate(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	family, ok := pack.Notices["filing_assessment_notice"]
+	if !ok || len(family.Active("en", "2026-06-15")) == 0 {
+		t.Fatalf("filing_assessment_notice family = %+v, want an active email template", family)
+	}
+	body := family.Render(family.Templates[0], map[string]string{
+		"notice_number": "notice-000002", "period_start": "2026-12-01",
+		"period_end": "2027-01-01", "version": "1", "declared_tax_due": "42500.00",
+		"assessed_tax_due": "42000.00", "currency": "example",
+		"due_date": "2027-02-20", "email": "ada@example.test", "phone": "+12345678",
+	})
+	for _, want := range []string{
+		"notice-000002", "2026-12-01", "2027-01-01", "version 1",
+		"declared tax due 42500.00", "assessed tax due 42000.00 example",
+		"due 2027-02-20", "****st", "****78",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("assessment notice body %q does not contain %q", body, want)
+		}
+	}
+	for name, mutate := range map[string]func(map[string]any){
+		"future": func(m map[string]any) {
+			for _, raw := range arr(obj(obj(m, noticeSetting), "filing_assessment_notice"), "templates") {
+				raw.(map[string]any)["effectiveFrom"] = "2027-01-01"
+			}
+		},
+		"expired": func(m map[string]any) {
+			for _, raw := range arr(obj(obj(m, noticeSetting), "filing_assessment_notice"), "templates") {
+				raw.(map[string]any)["effectiveFrom"] = "2026-01-01"
+				raw.(map[string]any)["effectiveUntil"] = "2026-01-02"
+			}
+		},
+		"missing": func(m map[string]any) {
+			delete(obj(m, noticeSetting), "filing_assessment_notice")
+		},
+	} {
+		_, err := loadMutated(t, mutate)
+		if err == nil || !strings.Contains(err.Error(), "filing_assessment_notice") {
+			t.Errorf("%s filing_assessment_notice templates: err = %v, want error naming family",
+				name, err)
+		}
+	}
+}
+
 func TestFilingReceiptFamilyAndNoTemplateInForceRefusesLoad(t *testing.T) {
 	t.Parallel()
 	pack, err := Default(testClock())
