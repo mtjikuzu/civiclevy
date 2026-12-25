@@ -238,5 +238,5 @@ func f1jPackWithoutRateRow(t *testing.T) *countrypack.Pack {
 func f1iHandlerWithPack(t *testing.T, pack *countrypack.Pack) (http.Handler, *store.Store) {
 	t.Helper()
 	st := openFilingTestStore(t)
-	return filing.NewReturnHandler(st, pack, f1iClock()), st
+	return filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...), st
 }
