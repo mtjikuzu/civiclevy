@@ -117,7 +117,7 @@ func f1uAssertHandoffRow(t *testing.T, st *store.Store, handoffRef, state, journ
 	}
 }
 
-func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef string, state string,
+func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef, state string,
 	revision, historyRows int,
 ) {
 	t.Helper()
@@ -376,7 +376,7 @@ func TestF1uRefusesAccountingEventShapeProblems(t *testing.T) {
 				!strings.Contains(err.Error(), "malformed") {
 				t.Fatalf("Receive error = %v, want accounting shape refusal", err)
 			}
-			if after := f1uSnapshot(t, st); after != before {
+			if f1uSnapshot(t, st) != before {
 				t.Fatalf("%s changed stored state", tc.name)
 			}
 		})
@@ -435,12 +435,22 @@ func TestF1uAcknowledgementRefusalsAndRollback(t *testing.T) {
 	if err := inbox.Receive(t.Context(), filing.Destination, conflict); err == nil {
 		t.Fatal("conflicting acknowledgement journal succeeded")
 	}
-	if after := f1uSnapshot(t, st); after != before {
-		t.Fatalf("conflicting acknowledgement changed stored state")
+	if f1uSnapshot(t, st) != before {
+		t.Fatal("conflicting acknowledgement changed stored state")
 	}
 
-	f1uInsertHandoff(t, st, opened.Reference, "handoff-missing-version", "requested", "",
-		2, opened.Reference+"/v2/post/1")
+	if _, err := st.Exec(t.Context(), `INSERT INTO liability_handoff
+		(reference, "return", registration_reference, cause, state, revision)
+		VALUES ('handoff-missing-version', $1, $2, 'first_posting', 'requested', 1)`,
+		opened.Reference, f1sRegistration); err != nil {
+		t.Fatalf("insert missing-version handoff: %v", err)
+	}
+	if _, err := st.Exec(t.Context(), `INSERT INTO liability_handoff_entry
+		(handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
+		VALUES ('handoff-missing-version', 1, 'post', $1, 2, 4250000, $2, '')`,
+		opened.Reference+"/v2/post/1", f1sCurrency); err != nil {
+		t.Fatalf("insert missing-version handoff entry: %v", err)
+	}
 	before = f1uSnapshot(t, st)
 	missingVersion := f1uAcknowledgementEvent(t, "ack-missing-version",
 		f1uAcknowledgement(t, "handoff-missing-version",
@@ -448,8 +458,8 @@ func TestF1uAcknowledgementRefusalsAndRollback(t *testing.T) {
 	if err := inbox.Receive(t.Context(), filing.Destination, missingVersion); err == nil {
 		t.Fatal("acknowledgement for missing return version succeeded")
 	}
-	if after := f1uSnapshot(t, st); after != before {
-		t.Fatalf("missing-version acknowledgement changed stored state")
+	if f1uSnapshot(t, st) != before {
+		t.Fatal("missing-version acknowledgement changed stored state")
 	}
 
 	if _, err := st.Exec(t.Context(), `UPDATE liability_handoff
@@ -461,8 +471,8 @@ func TestF1uAcknowledgementRefusalsAndRollback(t *testing.T) {
 	if err := inbox.Receive(t.Context(), filing.Destination, missingVersion); err == nil {
 		t.Fatal("acknowledgement for refused handoff succeeded")
 	}
-	if after := f1uSnapshot(t, st); after != before {
-		t.Fatalf("refused-handoff acknowledgement changed stored state")
+	if f1uSnapshot(t, st) != before {
+		t.Fatal("refused-handoff acknowledgement changed stored state")
 	}
 
 	if _, err := st.Exec(t.Context(), `INSERT INTO liability_handoff
@@ -484,26 +494,8 @@ func TestF1uAcknowledgementRefusalsAndRollback(t *testing.T) {
 	if err := inbox.Receive(t.Context(), filing.Destination, reverseOnly); err == nil {
 		t.Fatal("acknowledgement for reverse-only handoff succeeded")
 	}
-	if after := f1uSnapshot(t, st); after != before {
-		t.Fatalf("reverse-only acknowledgement changed stored state")
-	}
-}
-
-func f1uInsertHandoff(t *testing.T, st *store.Store, returnRef, handoffRef, state,
-	refusalReason string, versionNo int, businessRef string,
-) {
-	t.Helper()
-	if _, err := st.Exec(t.Context(), `INSERT INTO liability_handoff
-		(reference, "return", registration_reference, cause, state, refusal_reason, revision)
-		VALUES ($1, $2, $3, 'first_posting', $4, $5, 1)`,
-		handoffRef, returnRef, f1sRegistration, state, refusalReason); err != nil {
-		t.Fatalf("insert handoff %s: %v", handoffRef, err)
-	}
-	if _, err := st.Exec(t.Context(), `INSERT INTO liability_handoff_entry
-		(handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
-		VALUES ($1, 1, 'post', $2, $3, 4250000, $4, '')`,
-		handoffRef, businessRef, versionNo, f1sCurrency); err != nil {
-		t.Fatalf("insert handoff entry %s: %v", handoffRef, err)
+	if f1uSnapshot(t, st) != before {
+		t.Fatal("reverse-only acknowledgement changed stored state")
 	}
 }
 
