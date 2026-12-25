@@ -150,7 +150,7 @@ func TestF2jSupersedeHandoffReversesStandingAndPostsReplacement(t *testing.T) {
 	inbox := filing.NewInbox(filingStore, f1iClock(),
 		filing.WithInboxApply(filing.NewHandoffAcknowledgements(f1iPack(t)).Apply))
 	handoffOne := f2jPostFirstVersion(t, accountingStore, filingStore, receiver, inbox)
-	versionOneBefore := f2iVersionRow(t, filingStore, opened.Reference)
+	versionOneBefore := f2iVersionRow(t, filingStore, opened.Reference, 1)
 
 	f2jSubmitAmendment(t, handler, filingStore, opened.Reference, versionOneBefore)
 	handoffTwo, payloadTwo, rawTwo := f2jOutboxHandoff(t, filingStore)
@@ -206,7 +206,7 @@ func f2jSubmitAmendment(t *testing.T, handler http.Handler, st *store.Store,
 		detail.Version != 2 {
 		t.Fatalf("version 2 after assessment = %+v, want handed_over with prior version 1", detail)
 	}
-	if got := f2iVersionRow(t, st, returnRef); got != versionOneBefore {
+	if got := f2iVersionRow(t, st, returnRef, 1); got != versionOneBefore {
 		t.Fatalf("version 1 changed on supersession:\nbefore=%s\nafter=%s",
 			versionOneBefore, got)
 	}
@@ -396,7 +396,7 @@ func f2jAssertPostedAfterSupersede(t *testing.T, handler http.Handler, st *store
 	if detail.State != filing.ReturnStatePosted {
 		t.Fatalf("version 2 after acknowledgement = %+v, want posted", detail)
 	}
-	if got := f2iVersionRow(t, st, returnRef); got != versionOneBefore {
+	if got := f2iVersionRow(t, st, returnRef, 1); got != versionOneBefore {
 		t.Fatalf("version 1 changed after supersede acknowledgement:\nbefore=%s\nafter=%s",
 			versionOneBefore, got)
 	}
@@ -465,7 +465,7 @@ func TestF2jSupersedeRollbackLeavesStandingAndVersionUnchanged(t *testing.T) {
 	inbox := filing.NewInbox(filingStore, f1iClock(),
 		filing.WithInboxApply(filing.NewHandoffAcknowledgements(f1iPack(t)).Apply))
 	handoffRef := f2jAcknowledgeFirstHandoff(t, filingStore, inbox)
-	versionOneBefore := f2iVersionRow(t, filingStore, opened.Reference)
+	versionOneBefore := f2iVersionRow(t, filingStore, opened.Reference, 1)
 
 	f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPost,
 		f2iAmendPath(opened.Reference), `{"reason":"`+f2jReason+`"}`), http.StatusCreated)
@@ -522,7 +522,7 @@ func f2jAssertRolledBackSupersede(t *testing.T, handler http.Handler, st *store.
 		t.Fatalf("version 2 after rolled back supersede = %+v, want submitted revision 1",
 			detail)
 	}
-	if got := f2iVersionRow(t, st, returnRef); got != versionOneBefore {
+	if got := f2iVersionRow(t, st, returnRef, 1); got != versionOneBefore {
 		t.Fatalf("version 1 changed on rolled back supersede:\nbefore=%s\nafter=%s",
 			versionOneBefore, got)
 	}

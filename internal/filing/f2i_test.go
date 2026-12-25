@@ -75,13 +75,13 @@ func f2iSnapshot(t *testing.T, st *store.Store) string {
 	return snapshot
 }
 
-func f2iVersionRow(t *testing.T, st *store.Store, ref string) string {
+func f2iVersionRow(t *testing.T, st *store.Store, ref string, version int) string {
 	t.Helper()
 	var row string
 	if err := st.QueryRow(t.Context(),
 		`SELECT to_jsonb(v)::text FROM return_version v
-		 WHERE v."return" = $1 AND v.version_no = 1`, ref).Scan(&row); err != nil {
-		t.Fatalf("read version row %s/v1: %v", ref, err)
+		 WHERE v."return" = $1 AND v.version_no = $2`, ref, version).Scan(&row); err != nil {
+		t.Fatalf("read version row %s/v%d: %v", ref, version, err)
 	}
 	return row
 }
@@ -123,7 +123,7 @@ func f2iStartAndEdit(t *testing.T, handler http.Handler, ref string) {
 func TestF2iAmendmentCreatesVersionTwoAndLeavesVersionOneAndObligationUnchanged(t *testing.T) {
 	t.Parallel()
 	handler, st, ref := f2iPostedReturn(t)
-	versionOne := f2iVersionRow(t, st, ref)
+	versionOne := f2iVersionRow(t, st, ref, 1)
 	obligation := f2iObligationRow(t, st)
 
 	started := f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPost,
@@ -163,7 +163,7 @@ func TestF2iAmendmentCreatesVersionTwoAndLeavesVersionOneAndObligationUnchanged(
 		t.Fatalf("amended version digest %s equals the original digest", submitted.Digest)
 	}
 
-	if got := f2iVersionRow(t, st, ref); got != versionOne {
+	if got := f2iVersionRow(t, st, ref, 1); got != versionOne {
 		t.Fatalf("version 1 changed:\nbefore=%s\nafter=%s", versionOne, got)
 	}
 	if got := f2iObligationRow(t, st); got != obligation {
