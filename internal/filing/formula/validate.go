@@ -17,7 +17,7 @@ const guardCostLimit uint64 = 10000
 // belong to the draft shape layer. Schedules holds row content keyed by
 // schedule code. It never modifies its inputs.
 func Validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
-	return validate(def, inputs, computed, schedules, policy, false)
+	return validate(def, inputs, computed, schedules, nil, policy, false)
 }
 
 // ValidateAvailable evaluates every declared validation rule like Validate,
@@ -25,10 +25,31 @@ func Validate(def Definition, inputs, computed map[string]any, schedules map[str
 // an input of the draft is missing. It never reports a false failure for an
 // incomplete draft.
 func ValidateAvailable(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
-	return validate(def, inputs, computed, schedules, policy, true)
+	return validate(def, inputs, computed, schedules, nil, policy, true)
 }
 
-func validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy, allowMissingComputed bool) ([]Issue, error) {
+// ValidatePostFiling evaluates every declared rule against an accepted version
+// with prior accepted values available to history_average rules and returns
+// every failed post-filing rule in declaration order. Other tiers are ignored.
+func ValidatePostFiling(def Definition, inputs, computed map[string]any,
+	history map[string][]any, policy Policy,
+) ([]Issue, error) {
+	all, err := validate(def, inputs, computed, nil, history, policy, false)
+	if err != nil {
+		return nil, err
+	}
+	issues := make([]Issue, 0)
+	for _, issue := range all {
+		if issue.Tier == TierPostFiling {
+			issues = append(issues, issue)
+		}
+	}
+	return issues, nil
+}
+
+func validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any,
+	history map[string][]any, policy Policy, allowMissingComputed bool,
+) ([]Issue, error) {
 	_, fields, err := prepare(def, policy)
 	if err != nil {
 		return nil, err
@@ -46,7 +67,8 @@ func validate(def Definition, inputs, computed map[string]any, schedules map[str
 	}
 	ctx := ruleContext{
 		fields: fields, inputs: inputs, computed: computed, schedules: schedules,
-		vars: vars, policy: policy, allowMissingComputed: allowMissingComputed,
+		history: history, vars: vars, policy: policy,
+		allowMissingComputed: allowMissingComputed,
 	}
 	issues := make([]Issue, 0)
 	for _, rule := range def.Validations {
@@ -64,6 +86,7 @@ type ruleContext struct {
 	inputs               map[string]any
 	computed             map[string]any
 	schedules            map[string][]map[string]any
+	history              map[string][]any
 	vars                 map[string]any
 	policy               Policy
 	allowMissingComputed bool
@@ -106,15 +129,37 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool) error {
 	if strings.TrimSpace(rule.Pointer) == "" || !strings.HasPrefix(rule.Pointer, "/") {
 		return fmt.Errorf("%w: validation %q missing pointer", ErrInvalidDefinition, rule.Reason)
 	}
+	if err := checkValidationVisibility(rule); err != nil {
+		return err
+	}
 	switch rule.Kind {
-	case ValidationEqualsComputed, ValidationCompare, ValidationScheduleSumEqual, ValidationRowCompare, ValidationGuard:
+	case ValidationEqualsComputed, ValidationCompare, ValidationScheduleSumEqual, ValidationRowCompare,
+		ValidationGuard, ValidationHistoryAverage:
 		return nil
 	default:
 		return fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
 	}
 }
 
+func checkValidationVisibility(rule ValidationRule) error {
+	if rule.Tier == TierPostFiling {
+		if rule.Visibility != VisibilityTaxpayer && rule.Visibility != VisibilityOfficer {
+			return fmt.Errorf("%w: validation %q needs visibility taxpayer or officer",
+				ErrInvalidDefinition, rule.Reason)
+		}
+		return nil
+	}
+	if rule.Visibility != "" {
+		return fmt.Errorf("%w: validation %q visibility applies only to post-filing rules",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
 func checkValidationKind(rule ValidationRule, fields map[string]Field, computed map[string]bool, policy Policy) error {
+	if rule.Kind != ValidationHistoryAverage && rule.Periods != 0 {
+		return fmt.Errorf("%w: validation %q has fields for another kind", ErrInvalidDefinition, rule.Reason)
+	}
 	switch rule.Kind {
 	case ValidationEqualsComputed:
 		return checkEqualsKind(rule, fields, computed)
@@ -126,9 +171,39 @@ func checkValidationKind(rule ValidationRule, fields map[string]Field, computed 
 		return checkRowCompareKind(rule)
 	case ValidationGuard:
 		return checkGuardKind(rule)
+	case ValidationHistoryAverage:
+		return checkHistoryAverageKind(rule, fields)
 	default:
 		return nil
 	}
+}
+
+func checkHistoryAverageKind(rule ValidationRule, fields map[string]Field) error {
+	if rule.Tier != TierPostFiling {
+		return fmt.Errorf("%w: validation %q history_average requires post-filing tier", ErrInvalidDefinition, rule.Reason)
+	}
+	if historyAverageHasForeignFields(rule) {
+		return fmt.Errorf("%w: validation %q has fields for another kind", ErrInvalidDefinition, rule.Reason)
+	}
+	left, ok := fields[rule.Left]
+	if rule.Left == "" || !ok {
+		return fmt.Errorf("%w: validation %q names unknown left field", ErrInvalidDefinition, rule.Reason)
+	}
+	if left.Type != FieldTypeMoney && left.Type != FieldTypeWholeNumber {
+		return fmt.Errorf("%w: validation %q history_average left field must be numeric", ErrInvalidDefinition, rule.Reason)
+	}
+	if !validOperator(rule.Operator, left.Type != FieldTypeBoolean) {
+		return fmt.Errorf("%w: validation %q has unsupported operator", ErrInvalidDefinition, rule.Reason)
+	}
+	if rule.Periods < 0 {
+		return fmt.Errorf("%w: validation %q has negative periods", ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
+}
+
+func historyAverageHasForeignFields(rule ValidationRule) bool {
+	return rule.Target != "" || rule.Tolerance != 0 || rule.Right != "" || rule.Value != "" ||
+		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != ""
 }
 
 func checkEqualsKind(rule ValidationRule, fields map[string]Field, computed map[string]bool) error {
@@ -203,6 +278,8 @@ func evaluateRule(rule ValidationRule, ctx ruleContext) ([]Issue, error) {
 		return evaluateRowCompare(rule, ctx.schedules, ctx.policy)
 	case ValidationGuard:
 		return evaluateGuard(rule, ctx.fields, ctx.vars)
+	case ValidationHistoryAverage:
+		return evaluateHistoryAverage(rule, ctx.inputs, ctx.computed, ctx.history)
 	default:
 		return nil, fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
 	}
@@ -444,6 +521,84 @@ func dynamicFieldType(value any) string {
 	}
 }
 
+func evaluateHistoryAverage(rule ValidationRule, inputs, computed map[string]any,
+	history map[string][]any,
+) ([]Issue, error) {
+	current, ok := resolveFieldValue(rule.Left, inputs, computed)
+	if !ok {
+		return nil, nil
+	}
+	periods := rule.Periods
+	if periods == 0 {
+		periods = 3
+	}
+	values := history[rule.Left]
+	if periods < 1 || len(values) < periods {
+		return nil, nil
+	}
+	order, err := compareHistoryAverage(rule.Left, current, values[:periods], periods)
+	if err != nil {
+		return nil, err
+	}
+	holds, err := applyOrder(rule.Operator, order)
+	if err != nil {
+		return nil, err
+	}
+	if holds {
+		return nil, nil
+	}
+	issue := newIssue(rule, rule.Pointer)
+	issue.Detail = fmt.Sprintf("%s tripped %s against the average of the last %d accepted versions",
+		rule.Left, rule.Reason, periods)
+	return []Issue{issue}, nil
+}
+
+func compareHistoryAverage(fieldID string, current any, values []any,
+	periods int,
+) (int, error) {
+	switch left := current.(type) {
+	case domain.Money:
+		return compareMoneyHistory(fieldID, left, values, periods)
+	case int64:
+		return compareWholeHistory(fieldID, left, values, periods)
+	default:
+		return 0, fmt.Errorf("%w: history_average field %s is not numeric", ErrInvalidValue, fieldID)
+	}
+}
+
+func compareMoneyHistory(fieldID string, left domain.Money, values []any,
+	periods int,
+) (int, error) {
+	sum := new(big.Int)
+	for _, raw := range values {
+		value, ok := raw.(domain.Money)
+		if !ok {
+			return 0, fmt.Errorf("%w: history for %s is not money", ErrInvalidValue, fieldID)
+		}
+		if _, err := value.Compare(left); err != nil {
+			return 0, fmt.Errorf("%w: history for %s has wrong unit", ErrInvalidValue, fieldID)
+		}
+		sum.Add(sum, big.NewInt(value.MinorUnits()))
+	}
+	lhs := new(big.Int).Mul(big.NewInt(left.MinorUnits()), big.NewInt(int64(periods)))
+	return lhs.Cmp(sum), nil
+}
+
+func compareWholeHistory(fieldID string, left int64, values []any,
+	periods int,
+) (int, error) {
+	sum := new(big.Int)
+	for _, raw := range values {
+		value, ok := raw.(int64)
+		if !ok {
+			return 0, fmt.Errorf("%w: history for %s is not a whole number", ErrInvalidValue, fieldID)
+		}
+		sum.Add(sum, big.NewInt(value))
+	}
+	lhs := new(big.Int).Mul(big.NewInt(left), big.NewInt(int64(periods)))
+	return lhs.Cmp(sum), nil
+}
+
 func evaluateGuard(rule ValidationRule, fields map[string]Field, vars map[string]any) ([]Issue, error) {
 	for _, identifier := range rule.Guard.Identifiers() {
 		if _, declared := fields[identifier]; !declared {
@@ -678,9 +833,10 @@ func parseValidationLiteral(fieldType, raw string, policy Policy) (any, error) {
 
 func newIssue(rule ValidationRule, pointer string) Issue {
 	return Issue{
-		Reason:  rule.Reason,
-		Tier:    rule.Tier,
-		Pointer: pointer,
-		Detail:  "validation rule " + rule.Reason + " failed",
+		Reason:     rule.Reason,
+		Tier:       rule.Tier,
+		Pointer:    pointer,
+		Detail:     "validation rule " + rule.Reason + " failed",
+		Visibility: rule.Visibility,
 	}
 }
