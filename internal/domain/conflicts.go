@@ -149,7 +149,9 @@ const (
 	ReasonDraftMissing                     Code = "draft_missing"
 	ReasonDraftNotValid                    Code = "draft_not_valid"
 	ReasonElectronicFilingRequired         Code = "electronic_filing_required"
+	ReasonAlreadyIssued                    Code = "already_issued"
 	ReasonObligationCancelled              Code = "obligation_cancelled"
+	ReasonObligationFiled                  Code = "obligation_filed"
 	ReasonObligationNotOpen                Code = "obligation_not_open"
 	ReasonObligationWaived                 Code = "obligation_waived"
 	ReasonRegistrationNotEligible          Code = "registration_not_eligible"
@@ -165,8 +167,10 @@ const (
 	ReasonAuthorityInitiatedNotCancellable Code = "authority_initiated_not_cancellable"
 	ReasonVersionInFlight                  Code = "version_in_flight"
 	ReasonReturnAlreadyFiled               Code = "return_already_filed"
+	ReasonNothingChanged                   Code = "nothing_changed"
 	ReasonDeemedNotEligible                Code = "deemed_not_eligible"
 	ReasonActualReturnExists               Code = "actual_return_exists"
+	ReasonCaptureStarted                   Code = "capture_started"
 	ReasonReplayUnavailable                Code = "replay_unavailable"
 	ReasonReportNotReady                   Code = "report_not_ready"
 
@@ -230,10 +234,12 @@ func AllConflictReasons() []Code {
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonChannelNotAllowed,
 		ReasonDraftMissing, ReasonDraftNotValid, ReasonElectronicFilingRequired,
-		ReasonObligationCancelled, ReasonObligationNotOpen,
+		ReasonAlreadyIssued, ReasonObligationCancelled, ReasonObligationFiled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
+		ReasonNothingChanged,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
+		ReasonCaptureStarted,
 		ReasonReportNotReady, ReasonReplayUnavailable,
 		ReasonHandoffNotRefused,
 	}

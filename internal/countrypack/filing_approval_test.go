@@ -51,6 +51,24 @@ func TestF2gReferencePackDeclaresExtensionApprovalChain(t *testing.T) {
 	}
 }
 
+func TestF7nReferencePackDeclaresIntakeCorrectionApprovalChain(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	correction, err := pack.FilingApproval("intake_correction")
+	if err != nil {
+		t.Fatalf("intake correction approval: %v", err)
+	}
+	if len(correction.Schedule.Chain) != 1 ||
+		correction.Schedule.Chain[0].Role != "supervisor" ||
+		correction.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("intake correction chain = %+v, want one supervisor",
+			correction.Schedule.Chain)
+	}
+}
+
 func TestF5kReferencePackDeclaresGroupExtensionApprovalChain(t *testing.T) {
 	t.Parallel()
 	pack, err := Default(testClock())

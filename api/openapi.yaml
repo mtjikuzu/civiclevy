@@ -215,10 +215,14 @@ info:
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
     - `return_already_filed`
+    - `nothing_changed`
     - `deemed_not_eligible`
     - `actual_return_exists`
     - `replay_unavailable`
     - `report_not_ready`
+    - `capture_started`
+    - `already_issued`
+    - `obligation_filed`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1685,6 +1689,119 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/prepopulated-returns:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_prepopulated_returns
+      tags: [Filing]
+      summary: Issue a pre-populated return for an obligation
+      description: Creates one pre-populated paper return in state created for an obligation, carrying the taxpayer reference, TIN, return type, period and a unique barcode token. A filed obligation answers 409 obligation_filed; an obligation that already has a pre-populated return answers 409 already_issued; cancelled and waived obligations answer 409 obligation_cancelled and 409 obligation_waived; a bootstrapping registration view answers 409 registration_view_not_ready. A missing obligation answers 404; a caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, dispatch_officer, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer or in-scope staff in the obligation's office and segment may create a pre-populated return. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      responses:
+        '201':
+          description: Pre-populated return created in state created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrepopulatedReturn' }
+              examples:
+                example: { $ref: '#/components/examples/PrepopulatedReturnExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/prepopulated-returns/{id}/prints:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Pre-populated return reference returned when it was created.
+        schema: { type: string }
+        example: prepop-example-1
+    post:
+      operationId: post_api_v1_prepopulated_returns_id_prints
+      tags: [Filing]
+      summary: Print or reprint a pre-populated return
+      description: Records one print of a pre-populated return with the caller and print instant, increments its print_count and appends a print_event row. The first print reports print_number 1, copy false and copy_number 0 and moves the return from created to issued; every later print is a reprint with copy true and copy_number equal to print_count and leaves the state unchanged. A missing return answers 404; a caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope; a bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, dispatch_officer, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer or in-scope staff in the pre-populated return's office and segment may print or reprint it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      responses:
+        '200':
+          description: Pre-populated return with the recorded print details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrepopulatedReturnPrint' }
+              examples:
+                example: { $ref: '#/components/examples/PrepopulatedReturnPrintExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-documents/{document}/intake-corrections:
+    parameters:
+      - name: document
+        in: path
+        required: true
+        description: Paper document reference returned by the counter receipt route.
+        schema: { type: string }
+        example: paper-example-1
+    post:
+      operationId: post_api_v1_paper_documents_document_intake_corrections
+      tags: [Filing]
+      summary: Propose correcting paper intake details before capture
+      description: An intake officer proposes correcting the period, branch or attachments of a paper document that is still received. The request is kind intake_correction with subject paper_document and pins the pack supervisor approval chain. Once capture has started the reply is 409 capture_started and points to re-attribution. A corrected period already filed answers 409 return_already_filed. A request with no changed detail answers 422 no_change at /fields. On supervisor approval the original document becomes corrected, a new document is created received, and on a period or branch change the original obligation returns to its clock state, the corrected obligation becomes filed on the same stamp date, the old receipt is revoked and a revised receipt is issued. An attachment-only correction issues no new receipt.
+      x-access-policy:
+        roles: [intake_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An intake officer whose active office and segment cover the paper document may propose correcting its period, branch or attachments. A caller without the intake_officer role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IntakeCorrectionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/IntakeCorrectionRequestExample' }
+      responses:
+        '201':
+          description: Intake correction request proposed for supervisor decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/IntakeCorrectionFilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{registration_reference}/obligations:
     parameters:
       - name: registration_reference
@@ -1803,6 +1920,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/amendments:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_amendments
+      tags: [Filing]
+      summary: Start an amendment draft from the standing version
+      description: Copies the standing version into a new draft and stores the required non-blank amendment reason. Only the applicant owner may start it. A missing or blank reason answers 422 reason_required at /reason and a reason above 500 characters answers 422 too_long at /reason. A draft already open on the return answers 409 return_already_exists; a missing or stale registration view answers 409 registration_view_not_ready; a return with no standing version answers 409 invalid_state. Submitting the amendment draft requires confirm_supersede, refuses content identical to the standing version with 409 nothing_changed and stores the next immutable version as taxpayer_amendment without changing the earlier version or the obligation's filed state.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReturnAmendmentRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReturnAmendmentRequestExample' }
+      responses:
+        '201':
+          description: Amendment draft copied from the standing version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Return' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/cancellation-requests:
     parameters:
@@ -11057,7 +11219,7 @@ components:
       required: [pointer, reason, detail]
       properties:
         pointer: { type: string, description: "JSON Pointer into the request or conflict resource, for example /profile/birth_date or /revision." }
-        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch and duplicate_row_key; 409 reasons are listed in ConflictReason." }
+        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch, duplicate_row_key and tin_format; 409 reasons are listed in ConflictReason." }
         detail: { type: string, description: Safe human-readable detail. }
     ConflictReason:
       type: string
@@ -11207,10 +11369,14 @@ components:
         - authority_initiated_not_cancellable
         - version_in_flight
         - return_already_filed
+        - nothing_changed
         - deemed_not_eligible
         - actual_return_exists
         - replay_unavailable
         - report_not_ready
+        - capture_started
+        - already_issued
+        - obligation_filed
 
     ForbiddenReason:
       type: string
@@ -14395,8 +14561,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
-        subject_kind: { type: string, enum: [group_extension, obligation, return] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, waiver] }
+        subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
@@ -14410,6 +14576,8 @@ components:
         return_type: { type: string }
         period_start: { type: string, format: date }
         new_due_date: { type: string, format: date }
+        branch_reference: { type: string }
+        resulting_document: { type: string, description: Replacement paper document reference after an approved intake correction. }
         revision: { type: integer, minimum: 1 }
         history:
           type: array
@@ -14437,8 +14605,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
-        subject_kind: { type: string, enum: [group_extension, obligation, return] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, waiver] }
+        subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
@@ -14484,6 +14652,61 @@ components:
         print_number: { type: integer, minimum: 1 }
         copy: { type: boolean, description: True when this print is a reprint after the original. }
         copy_number: { type: integer, minimum: 0, description: Copy number of this reprint; 0 for the original print. }
+        printed_by: { type: string }
+        printed_at: { type: string, format: date-time }
+    IntakeCorrectionAttachment:
+      type: object
+      additionalProperties: false
+      required: [code, evidence_reference, digest]
+      properties:
+        code: { type: string, description: Checklist code of the corrected attachment. }
+        evidence_reference: { type: string, description: Reference from the evidence mechanism; files are not stored here. }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$', description: Lowercase SHA-256 digest of the attachment. }
+    IntakeCorrectionRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the received document needs correcting. }
+        period_start: { type: string, format: date, description: Corrected first day of the obligation period. }
+        branch_reference: { type: string, description: Corrected branch reference of the registration. }
+        attachments:
+          type: array
+          description: Corrected attachment checklist details for the document.
+          items: { $ref: '#/components/schemas/IntakeCorrectionAttachment' }
+    PrepopulatedReturn:
+      type: object
+      required: [reference, obligation, registration_reference, taxpayer_reference, tin, return_type, period_start, period_end, state, barcode_token, print_count]
+      properties:
+        reference: { type: string }
+        obligation: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tin: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        state: { type: string, enum: [created, issued, filed] }
+        barcode_token: { type: string }
+        print_count: { type: integer, minimum: 0 }
+    PrepopulatedReturnPrint:
+      type: object
+      required: [reference, obligation, registration_reference, taxpayer_reference, tin, return_type, period_start, period_end, state, barcode_token, print_count, print_number, copy, copy_number, printed_by, printed_at]
+      properties:
+        reference: { type: string }
+        obligation: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tin: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        state: { type: string, enum: [created, issued, filed] }
+        barcode_token: { type: string }
+        print_count: { type: integer, minimum: 0 }
+        print_number: { type: integer, minimum: 1 }
+        copy: { type: boolean, description: True when this print is a reprint after the first print. }
+        copy_number: { type: integer, minimum: 0, description: Copy number of this reprint; 0 for the first print. }
         printed_by: { type: string }
         printed_at: { type: string, format: date-time }
     PaperReceiptRequest:
@@ -14762,7 +14985,7 @@ components:
               rate: { type: string }
     ReturnAssessment:
       type: object
-      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on]
+      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on, days_late, lateness]
       properties:
         return: { type: string }
         version: { type: integer, minimum: 1 }
@@ -14785,6 +15008,15 @@ components:
         currency: { type: string }
         due_date: { type: string, format: date }
         filed_on: { type: string, format: date }
+        days_late: { type: integer, minimum: 0 }
+        lateness:
+          type: object
+          required: [days_late, nil, deemed, late_filings_in_lookback]
+          properties:
+            days_late: { type: integer, minimum: 0 }
+            nil: { type: boolean }
+            deemed: { type: boolean }
+            late_filings_in_lookback: { type: integer, minimum: 0 }
     ReturnSubmission:
       type: object
       additionalProperties: false
@@ -14793,6 +15025,15 @@ components:
           type: array
           description: Warning codes raised by validation that the submitter acknowledges.
           items: { type: string }
+        confirm_supersede:
+          type: boolean
+          description: Must be true when submitting an amendment draft to confirm it replaces the filed version.
+    ReturnAmendmentRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the filed return is being amended. }
     ReturnVersionContent:
       type: object
       required: [fields, nil]
@@ -16744,6 +16985,26 @@ components:
         copy_number: 2
         printed_by: principal-intake-reprint
         printed_at: '2027-01-19T10:00:00Z'
+    IntakeCorrectionRequestExample:
+      value:
+        reason: The paper return was logged to the wrong quarter
+        period_start: '2027-01-01'
+    IntakeCorrectionFilingRequestExample:
+      value:
+        reference: request-example-1
+        kind: intake_correction
+        subject_kind: paper_document
+        subject_reference: paper-example-1
+        subject_revision: 1
+        state: proposed
+        proposed_by: principal-intake-a
+        office: A
+        reason: The paper return was logged to the wrong quarter
+        return_type: vat_monthly
+        period_start: '2027-01-01'
+        revision: 1
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-intake-a, recorded_at: '2027-01-19T09:00:00Z' }
     PaperReceiptRequestExample:
       value:
         tin: '000000012'
@@ -16778,6 +17039,37 @@ components:
         resulting_return: ''
         resulting_version: 0
         revision: 1
+    PrepopulatedReturnExample:
+      value:
+        reference: prepop-example-1
+        obligation: obligation-example-1
+        registration_reference: typereg-example
+        taxpayer_reference: taxpayer-example
+        tin: '000000012'
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        period_end: '2027-01-01'
+        state: created
+        barcode_token: barcode-example-token
+        print_count: 0
+    PrepopulatedReturnPrintExample:
+      value:
+        reference: prepop-example-1
+        obligation: obligation-example-1
+        registration_reference: typereg-example
+        taxpayer_reference: taxpayer-example
+        tin: '000000012'
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        period_end: '2027-01-01'
+        state: issued
+        barcode_token: barcode-example-token
+        print_count: 2
+        print_number: 2
+        copy: true
+        copy_number: 2
+        printed_by: principal-checker-a
+        printed_at: '2027-01-19T10:00:00Z'
     ReturnAssessmentExample:
       value:
         return: return-example-1
@@ -16803,9 +17095,18 @@ components:
         currency: example
         due_date: '2027-01-20'
         filed_on: '2027-01-05'
+        days_late: 0
+        lateness:
+          days_late: 0
+          nil: false
+          deemed: false
+          late_filings_in_lookback: 0
     ReturnSubmissionExample:
       value:
         acknowledged_warnings: []
+    ReturnAmendmentRequestExample:
+      value:
+        reason: Correcting the input VAT claimed for the period
     ReturnVersionExample:
       value:
         return: return-example-1

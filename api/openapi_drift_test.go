@@ -302,10 +302,13 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
+		item.Path == "/api/v1/obligations/{obligation}/prepopulated-returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
+		item.Path == "/api/v1/returns/{return}/amendments" ||
 		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
 		item.Path == "/api/v1/group-extension-requests" ||
+		item.Path == "/api/v1/paper-documents/{document}/intake-corrections" ||
 		item.Path == "/api/v1/paper-receipts" ||
 		item.Path == "/api/v1/returns/{return}/submission" ||
 		item.Path == "/api/v1/deemed-assessments") {
@@ -557,6 +560,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingReceiptPrint":                reflect.TypeOf(paper.PrintView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
 		"PaperReceipt":                      reflect.TypeOf(paper.ReceiptView{}),
+		"PrepopulatedReturn":                reflect.TypeOf(paper.PrepopulatedReturnView{}),
+		"PrepopulatedReturnPrint":           reflect.TypeOf(paper.PrepopulatedPrintView{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)
@@ -620,7 +625,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
+		"ReturnAmendmentRequest":                {reflect.TypeOf(filing.ReturnAmendmentInput{}), []string{"reason"}},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
+		"IntakeCorrectionRequest":               {reflect.TypeOf(paper.IntakeCorrectionInput{}), []string{"reason"}},
 		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},
 		"UpdateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentUpdateInput{}), []string{"revision", "amount", "basis"}},
 	}

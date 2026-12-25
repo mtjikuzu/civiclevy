@@ -53,6 +53,7 @@ type FilingPolicy struct {
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Extensions              FilingExtensions            `json:"extensions"`
 	Handoffs                FilingHandoffs              `json:"handoffs"`
+	Lateness                FilingLateness              `json:"lateness"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
@@ -100,6 +101,11 @@ type FilingPaper struct {
 // electronic channel rather than at the counter.
 func (p *Pack) RequiresElectronicFiling(segment string) bool {
 	return p != nil && segment != "" && slices.Contains(p.Filing.Paper.MandatoryElectronicSegments, segment)
+}
+
+// FilingLateness holds the window for counting earlier late filings.
+type FilingLateness struct {
+	LookbackMonths int `json:"lookbackMonths"`
 }
 
 // FilingFinalReturn holds the pack's deadline for the final return created by
@@ -190,6 +196,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkHandoffs(); err != nil {
 		return err
 	}
+	if err := p.checkLateness(); err != nil {
+		return err
+	}
 	if err := p.checkFinalReturn(); err != nil {
 		return err
 	}
@@ -266,6 +275,13 @@ func (p *Pack) checkHandoffs() error {
 	days := p.Filing.Handoffs.StalledAfterDays
 	if days <= 0 || days > maxDueRuleDays {
 		return invalid("filing.handoffs.stalledAfterDays", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkLateness() error {
+	if p.Filing.Lateness.LookbackMonths <= 0 {
+		return invalid("filing.lateness.lookbackMonths", reasonImpossibleRange)
 	}
 	return nil
 }
