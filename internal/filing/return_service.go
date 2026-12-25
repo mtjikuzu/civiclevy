@@ -115,9 +115,11 @@ func NewReturnService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 }
 
 type returnObligationRecord struct {
-	obligation Obligation
-	owner      string
-	viewState  string
+	obligation        Obligation
+	owner             string
+	viewState         string
+	taxpayerReference string
+	viewRevision      int
 }
 
 // Open creates a return and its empty draft pinned to the form version in
@@ -197,7 +199,8 @@ func lockObligationForReturn(ctx context.Context, tx pgx.Tx,
 		        o.extended_due_date, o.state, o.cancel_reason, o.final_period,
 		        o.original_period_end, o.filed_return, o.first_filed_on, o.escalated_on,
 		        o.review_flag, o.revision, COALESCE(rv.owner_principal, ''),
-		        COALESCE(rv.view_state, '')
+		        COALESCE(rv.view_state, ''), COALESCE(rv.taxpayer_reference, ''),
+		        COALESCE(rv.revision, 1)
 		 FROM obligation o LEFT JOIN registration_view rv
 		   ON rv.registration_reference = o.registration_reference
 		 WHERE o.reference = $1
@@ -206,7 +209,8 @@ func lockObligationForReturn(ctx context.Context, tx pgx.Tx,
 			&o.PeriodEnd, &o.OpensOn, &o.StatutoryDueDate, &o.EffectiveDueDate,
 			&o.ExtendedDueDate, &o.State, &o.CancelReason, &o.FinalPeriod,
 			&o.OriginalPeriodEnd, &o.FiledReturn, &o.FirstFiledOn, &o.EscalatedOn,
-			&o.ReviewFlag, &o.Revision, &record.owner, &record.viewState)
+			&o.ReviewFlag, &o.Revision, &record.owner, &record.viewState,
+			&record.taxpayerReference, &record.viewRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return returnObligationRecord{}, domain.ErrNotFound
 	}
@@ -642,8 +646,7 @@ func updateReturnDraft(ctx context.Context, tx pgx.Tx, ref string,
 			staleDraftRevisionDetail)
 	}
 	tag, err = tx.Exec(ctx,
-		`UPDATE tax_return SET revision = $2 WHERE reference = $1 AND revision = $3`,
-		ref, nextRevision, expectedRevision)
+		`UPDATE tax_return SET revision = revision + 1 WHERE reference = $1`, ref)
 	if err != nil {
 		return fmt.Errorf("update return revision %s: %w", ref, err)
 	}

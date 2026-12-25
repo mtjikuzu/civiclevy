@@ -214,6 +214,7 @@ info:
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
     - `return_already_filed`
+    - `nothing_changed`
     - `deemed_not_eligible`
     - `actual_return_exists`
     - `replay_unavailable`
@@ -1511,6 +1512,52 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/nil-return:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_nil_return
+      tags: [Filing]
+      summary: File a nil return in one call
+      description: Files a nil return for an open obligation where the form allows nil. Filing builds the content from the form's nil template, marks the version nil, and runs the shared submission, receipt, assessment and handoff path with a zero amount. The Idempotency-Key header is required and a repeat with the same key returns the stored reply; a missing key answers 400 idempotency_key_required. A form that does not allow nil answers 422 nil_not_allowed at /nil and stores nothing. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an already filed period answers 409 return_already_filed at /return naming the existing return.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may file a nil return; another principal receives 404.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+            example: {}
+      responses:
+        '201':
+          description: Nil return accepted as an immutable version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnVersion' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnVersionExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/returns:
     parameters:
       - name: obligation
@@ -1851,6 +1898,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/amendments:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_amendments
+      tags: [Filing]
+      summary: Start an amendment draft from the standing version
+      description: Copies the standing version into a new draft and stores the required non-blank amendment reason. Only the applicant owner may start it. A missing or blank reason answers 422 reason_required at /reason and a reason above 500 characters answers 422 too_long at /reason. A draft already open on the return answers 409 return_already_exists; a missing or stale registration view answers 409 registration_view_not_ready; a return with no standing version answers 409 invalid_state. Submitting the amendment draft requires confirm_supersede, refuses content identical to the standing version with 409 nothing_changed and stores the next immutable version as taxpayer_amendment without changing the earlier version or the obligation's filed state.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReturnAmendmentRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReturnAmendmentRequestExample' }
+      responses:
+        '201':
+          description: Amendment draft copied from the standing version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Return' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/cancellation-requests:
     parameters:
@@ -11105,7 +11197,7 @@ components:
       required: [pointer, reason, detail]
       properties:
         pointer: { type: string, description: "JSON Pointer into the request or conflict resource, for example /profile/birth_date or /revision." }
-        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch and duplicate_row_key; 409 reasons are listed in ConflictReason." }
+        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch, duplicate_row_key and tin_format; 409 reasons are listed in ConflictReason." }
         detail: { type: string, description: Safe human-readable detail. }
     ConflictReason:
       type: string
@@ -11254,6 +11346,7 @@ components:
         - authority_initiated_not_cancellable
         - version_in_flight
         - return_already_filed
+        - nothing_changed
         - deemed_not_eligible
         - actual_return_exists
         - replay_unavailable
@@ -14853,7 +14946,7 @@ components:
               rate: { type: string }
     ReturnAssessment:
       type: object
-      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on]
+      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on, days_late, lateness]
       properties:
         return: { type: string }
         version: { type: integer, minimum: 1 }
@@ -14876,6 +14969,15 @@ components:
         currency: { type: string }
         due_date: { type: string, format: date }
         filed_on: { type: string, format: date }
+        days_late: { type: integer, minimum: 0 }
+        lateness:
+          type: object
+          required: [days_late, nil, deemed, late_filings_in_lookback]
+          properties:
+            days_late: { type: integer, minimum: 0 }
+            nil: { type: boolean }
+            deemed: { type: boolean }
+            late_filings_in_lookback: { type: integer, minimum: 0 }
     ReturnSubmission:
       type: object
       additionalProperties: false
@@ -14884,6 +14986,15 @@ components:
           type: array
           description: Warning codes raised by validation that the submitter acknowledges.
           items: { type: string }
+        confirm_supersede:
+          type: boolean
+          description: Must be true when submitting an amendment draft to confirm it replaces the filed version.
+    ReturnAmendmentRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the filed return is being amended. }
     ReturnVersionContent:
       type: object
       required: [fields, nil]
@@ -16945,9 +17056,18 @@ components:
         currency: example
         due_date: '2027-01-20'
         filed_on: '2027-01-05'
+        days_late: 0
+        lateness:
+          days_late: 0
+          nil: false
+          deemed: false
+          late_filings_in_lookback: 0
     ReturnSubmissionExample:
       value:
         acknowledged_warnings: []
+    ReturnAmendmentRequestExample:
+      value:
+        reason: Correcting the input VAT claimed for the period
     ReturnVersionExample:
       value:
         return: return-example-1
