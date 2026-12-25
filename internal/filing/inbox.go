@@ -205,6 +205,9 @@ func validateDelivery(destination string, event Event) error {
 	if destination != "" && destination != Destination {
 		return fmt.Errorf("filing inbox received delivery for destination %q", destination)
 	}
+	if isEnforcementDelivery(event) {
+		return validateEnforcementDelivery(event)
+	}
 	payload, err := decodeInboxEvent(event)
 	if err != nil {
 		return err

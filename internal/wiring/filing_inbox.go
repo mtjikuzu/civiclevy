@@ -2,6 +2,9 @@ package wiring
 
 import (
 	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -10,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -51,6 +55,8 @@ var filingDestinationGrant = auth.Principal{Fields: []string{
 	"/filing_cadence",
 	"/fiscal_year_start",
 	"/effective_date",
+	"/effective_at",
+	"/hold_reference",
 	"/schema_id",
 	"/schema_version",
 	"/segment",
@@ -132,7 +138,14 @@ func newFilingInbox(filingStore *store.Store, c clock.Clock, pack *countrypack.P
 		return nil
 	}
 	projector := filing.NewViewProjector(reader, c, pack)
-	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(projector.Apply))
+	reliefHolds := filing.NewReliefHoldProjector()
+	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(
+		func(ctx context.Context, tx pgx.Tx, event filing.Event) error {
+			if filing.IsReliefHoldEventType(event.Type) {
+				return reliefHolds.Apply(ctx, tx, event)
+			}
+			return projector.Apply(ctx, tx, event)
+		}))
 	return filing.NewViewReceiver(inbox)
 }
 
@@ -160,11 +173,41 @@ func filingDestinationSetup(subscriptions []delivery.Subscription, router delive
 	)
 	if inbox != nil {
 		subscriptions = append(subscriptions, filingInboxSubscriptions()...)
+		subscriptions = append(subscriptions,
+			delivery.Subscription{
+				Source:    enforcement.SourceName,
+				EventType: filing.EventTypeReliefHoldPlaced,
+			},
+			delivery.Subscription{
+				Source:    enforcement.SourceName,
+				EventType: filing.EventTypeReliefHoldLifted,
+			},
+		)
 	}
 	return subscriptions, filingDestinationSender{
 		router: router, yearEnd: yearEnd, resumption: resumption, inbox: inbox,
 		instructions: instructions,
 	}, filingDestinationGrant
+}
+
+type filingEventSender struct {
+	inbox *filing.ViewReceiver
+}
+
+// SendEvent converts a transport-neutral event from another outbox source,
+// such as Enforcement, into Filing's inbox event and applies it once.
+func (s filingEventSender) SendEvent(ctx context.Context, destination string, event delivery.Event) error {
+	if s.inbox == nil {
+		return fmt.Errorf("filing inbox unavailable for %s", event.Type)
+	}
+	return s.inbox.Receive(ctx, destination, filing.Event{
+		ID:      event.ID,
+		Source:  event.Source,
+		Type:    event.Type,
+		Subject: event.Subject,
+		Time:    event.Time,
+		Data:    event.Data,
+	})
 }
 
 func filingInboxSubscriptions() []delivery.Subscription {
