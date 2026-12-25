@@ -20,16 +20,18 @@ type f4iScenario struct {
 	ref     string
 }
 
-func f4iNewScenario(t *testing.T) f4iScenario {
+func f4iShared(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
 	handler, st := f1iHandler(t)
 	insertFilingView(t, st, "typereg-paye", "000000001", "principal-owner", "A", "paye")
-	return f4iScenarioOn(t, handler, st, "ob-paye")
+	return handler, st
 }
 
-func f4iScenarioOn(t *testing.T, handler http.Handler, st *store.Store, obligation string) f4iScenario {
+func f4iScenarioIn(t *testing.T, handler http.Handler, st *store.Store,
+	obligation, periodStart string,
+) f4iScenario {
 	t.Helper()
-	return f4iScenarioForPeriod(t, handler, st, obligation, "2026-12-01", "2027-01-01")
+	return f4iScenarioForPeriod(t, handler, st, obligation, periodStart, "2027-01-01")
 }
 
 func f4iScenarioForPeriod(t *testing.T, handler http.Handler, st *store.Store,
@@ -172,9 +174,28 @@ func f4iAssertUnchanged(t *testing.T, st *store.Store, before, action string) {
 	}
 }
 
-func TestF4iValidatesScheduleSumMismatchAgainstBox(t *testing.T) {
-	t.Parallel()
-	s := f4iNewScenario(t)
+func TestF4iSchedules(t *testing.T) {
+	handler, st := f4iShared(t)
+	cases := []struct {
+		name string
+		run  func(t *testing.T, handler http.Handler, st *store.Store)
+	}{
+		{"sum mismatch against box", f4iCaseSumMismatch},
+		{"duplicate row key on second row", f4iCaseDuplicateRowKey},
+		{"missing required schedule", f4iCaseMissingSchedule},
+		{"row rule names offending cell", f4iCaseRowRule},
+		{"row limit refusal without writing", f4iCaseRowLimit},
+		{"schedule shape refusals", f4iCaseScheduleShape},
+		{"submitted rows keep order and digest", f4iCaseSubmittedOrder},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { tc.run(t, handler, st) })
+	}
+}
+
+func f4iCaseSumMismatch(t *testing.T, handler http.Handler, st *store.Store) {
+	t.Helper()
+	s := f4iScenarioIn(t, handler, st, "ob-sched-sum", "2026-12-01")
 	saved := f1iDecodeReturn(t, s.save(t, "125000.00", "12500.00", f4iThreeRows("4000.00")),
 		http.StatusOK)
 	if len(saved.Schedules["paye_emp_list"]) != 3 ||
@@ -182,72 +203,70 @@ func TestF4iValidatesScheduleSumMismatchAgainstBox(t *testing.T) {
 		string(saved.Schedules["paye_emp_list"][2]["employee_tin"]) != `"TIN-C"` {
 		t.Fatalf("saved schedules = %+v, want three rows in order", saved.Schedules)
 	}
-	before := f4iSnapshot(t, s.store)
+	before := f4iSnapshot(t, st)
 	result := s.validate(t)
 	f4iAssertOnlyIssue(t, result, "/fields/total_paye_declared", "schedule_sum_mismatch")
 	f1jAssertComputed(t, result.Computed, map[string]string{"total_paye_declared": "12500.00"})
-	f4iAssertUnchanged(t, s.store, before, "validation")
+	f4iAssertUnchanged(t, st, before, "validation")
 
 	f4iAssertProblemIssue(t, s.submit(t, "f4i-sum"), "/fields/total_paye_declared",
 		"schedule_sum_mismatch")
-	f4iAssertUnchanged(t, s.store, before, "refused submission")
+	f4iAssertUnchanged(t, st, before, "refused submission")
 }
 
-func TestF4iRefusesDuplicateRowKeyOnSecondRow(t *testing.T) {
-	t.Parallel()
-	s := f4iNewScenario(t)
+func f4iCaseDuplicateRowKey(t *testing.T, handler http.Handler, st *store.Store) {
+	t.Helper()
+	s := f4iScenarioIn(t, handler, st, "ob-sched-dup", "2026-11-01")
 	rows := []map[string]any{
 		f4iRow("TIN-A", "60000.00", "6000.00"),
 		f4iRow("TIN-A", "60000.00", "6000.00"),
 	}
 	f1iDecodeReturn(t, s.save(t, "120000.00", "12000.00", rows), http.StatusOK)
-	before := f4iSnapshot(t, s.store)
+	before := f4iSnapshot(t, st)
 	pointer := "/schedules/paye_emp_list/rows/2/employee_tin"
 	result := s.validate(t)
 	f4iAssertOnlyIssue(t, result, pointer, "duplicate_row_key")
 	f1jAssertComputed(t, result.Computed, map[string]string{"total_paye_declared": "12000.00"})
-	f4iAssertUnchanged(t, s.store, before, "validation")
+	f4iAssertUnchanged(t, st, before, "validation")
 
 	f4iAssertProblemIssue(t, s.submit(t, "f4i-dup"), pointer, "duplicate_row_key")
-	f4iAssertUnchanged(t, s.store, before, "refused submission")
+	f4iAssertUnchanged(t, st, before, "refused submission")
 }
 
-func TestF4iValidatesRowRuleAndMissingSchedule(t *testing.T) {
-	t.Parallel()
-	t.Run("missing required schedule", func(t *testing.T) {
-		t.Parallel()
-		s := f4iNewScenario(t)
-		f1iDecodeReturn(t, s.save(t, "120000.00", "12000.00", nil), http.StatusOK)
-		before := f4iSnapshot(t, s.store)
-		result := s.validate(t)
-		f4iAssertOnlyIssue(t, result, "/schedules/paye_emp_list", "required")
-		f4iAssertUnchanged(t, s.store, before, "validation")
-		f4iAssertProblemIssue(t, s.submit(t, "f4i-missing"), "/schedules/paye_emp_list", "required")
-		f4iAssertUnchanged(t, s.store, before, "refused submission")
-	})
-	t.Run("row rule names the offending cell", func(t *testing.T) {
-		t.Parallel()
-		s := f4iNewScenario(t)
-		rows := []map[string]any{
-			f4iRow("TIN-A", "50.00", "100.00"),
-			f4iRow("TIN-B", "11950.00", "11900.00"),
-		}
-		f1iDecodeReturn(t, s.save(t, "120000.00", "12000.00", rows), http.StatusOK)
-		before := f4iSnapshot(t, s.store)
-		pointer := "/schedules/paye_emp_list/rows/1/paye_withheld"
-		result := s.validate(t)
-		f4iAssertOnlyIssue(t, result, pointer, "row_arithmetic")
-		f4iAssertUnchanged(t, s.store, before, "validation")
-		f4iAssertProblemIssue(t, s.submit(t, "f4i-row"), pointer, "row_arithmetic")
-		f4iAssertUnchanged(t, s.store, before, "refused submission")
-	})
+func f4iCaseMissingSchedule(t *testing.T, handler http.Handler, st *store.Store) {
+	t.Helper()
+	s := f4iScenarioIn(t, handler, st, "ob-sched-missing", "2026-10-01")
+	f1iDecodeReturn(t, s.save(t, "120000.00", "12000.00", nil), http.StatusOK)
+	before := f4iSnapshot(t, st)
+	result := s.validate(t)
+	f4iAssertOnlyIssue(t, result, "/schedules/paye_emp_list", "required")
+	f4iAssertUnchanged(t, st, before, "validation")
+	f4iAssertProblemIssue(t, s.submit(t, "f4i-missing"), "/schedules/paye_emp_list", "required")
+	f4iAssertUnchanged(t, st, before, "refused submission")
 }
 
-func TestF4iRefusesScheduleRowLimitWithoutWriting(t *testing.T) {
-	t.Parallel()
-	handler, st := f1iHandlerWithPack(t, f4iPackWithScheduleLimit(t, 2))
-	insertFilingView(t, st, "typereg-paye", "000000001", "principal-owner", "A", "paye")
-	s := f4iScenarioOn(t, handler, st, "ob-paye")
+func f4iCaseRowRule(t *testing.T, handler http.Handler, st *store.Store) {
+	t.Helper()
+	s := f4iScenarioIn(t, handler, st, "ob-sched-row", "2026-09-01")
+	rows := []map[string]any{
+		f4iRow("TIN-A", "50.00", "100.00"),
+		f4iRow("TIN-B", "11950.00", "11900.00"),
+	}
+	f1iDecodeReturn(t, s.save(t, "120000.00", "12000.00", rows), http.StatusOK)
+	before := f4iSnapshot(t, st)
+	pointer := "/schedules/paye_emp_list/rows/1/paye_withheld"
+	result := s.validate(t)
+	f4iAssertOnlyIssue(t, result, pointer, "row_arithmetic")
+	f4iAssertUnchanged(t, st, before, "validation")
+	f4iAssertProblemIssue(t, s.submit(t, "f4i-row"), pointer, "row_arithmetic")
+	f4iAssertUnchanged(t, st, before, "refused submission")
+}
+
+func f4iCaseRowLimit(t *testing.T, _ http.Handler, st *store.Store) {
+	t.Helper()
+	handler := filing.NewReturnHandler(st, f4iPackWithScheduleLimit(t, 2),
+		f1iClock(), f1oTestOptions()...)
+	s := f4iScenarioIn(t, handler, st, "ob-sched-limit", "2026-08-01")
 	before := f4iSnapshot(t, st)
 	rec := s.save(t, "120000.00", "12000.00", f4iThreeRows("4000.00"))
 	f4iAssertProblemIssue(t, rec, "/schedules/paye_emp_list", "schedule_row_limit")
@@ -285,10 +304,10 @@ func f4iPackWithScheduleLimit(t *testing.T, limit int) *countrypack.Pack {
 	return &copied
 }
 
-func TestF4iScheduleShapeRefusalsLeaveDraftUnchanged(t *testing.T) {
-	t.Parallel()
-	s := f4iNewScenario(t)
-	before := f4iSnapshot(t, s.store)
+func f4iCaseScheduleShape(t *testing.T, handler http.Handler, st *store.Store) {
+	t.Helper()
+	s := f4iScenarioIn(t, handler, st, "ob-sched-shape", "2026-07-01")
+	before := f4iSnapshot(t, st)
 	cases := []struct {
 		name    string
 		body    any
@@ -319,23 +338,18 @@ func TestF4iScheduleShapeRefusalsLeaveDraftUnchanged(t *testing.T) {
 		{"schedules array", []any{}, "/schedules", "wrong_type"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			body := f4iPayeBody(1, "120000.00", "12000.00", nil)
-			body["schedules"] = tc.body
-			rec := f4iSaveMap(t, s.handler, s.ref, body)
-			f4iAssertProblemIssue(t, rec, tc.pointer, tc.reason)
-			f4iAssertUnchanged(t, s.store, before, tc.name)
-		})
+		body := f4iPayeBody(1, "120000.00", "12000.00", nil)
+		body["schedules"] = tc.body
+		rec := f4iSaveMap(t, handler, s.ref, body)
+		f4iAssertProblemIssue(t, rec, tc.pointer, tc.reason)
+		f4iAssertUnchanged(t, st, before, tc.name)
 	}
 }
 
-func TestF4iSubmittedScheduleRowsKeepOrderAndDigestChangesOnOrder(t *testing.T) {
-	t.Parallel()
-	handler, st := f1iHandler(t)
-	insertFilingView(t, st, "typereg-paye", "000000001", "principal-owner", "A", "paye")
-	first := f4iScenarioOn(t, handler, st, "ob-paye-one")
-	second := f4iScenarioForPeriod(t, handler, st, "ob-paye-two", "2026-11-01", "2026-12-01")
+func f4iCaseSubmittedOrder(t *testing.T, handler http.Handler, st *store.Store) {
+	t.Helper()
+	first := f4iScenarioIn(t, handler, st, "ob-sched-order-a", "2026-06-01")
+	second := f4iScenarioIn(t, handler, st, "ob-sched-order-b", "2026-05-01")
 	rowsA := f4iThreeRows("4000.00")
 	rowsB := []map[string]any{rowsA[2], rowsA[1], rowsA[0]}
 	f1iDecodeReturn(t, first.save(t, "120000.00", "12000.00", rowsA), http.StatusOK)
