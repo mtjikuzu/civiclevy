@@ -209,7 +209,7 @@ func f4mAssertFinding(t *testing.T, st *store.Store, ref, reason string, want ..
 	}
 }
 
-func f4mAssertOwnerFinding(t *testing.T, handler http.Handler, ref string, want string) {
+func f4mAssertOwnerFinding(t *testing.T, handler http.Handler, ref, want string) {
 	t.Helper()
 	view := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(ref, 1), "", ""), http.StatusOK)

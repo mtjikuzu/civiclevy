@@ -18,7 +18,7 @@ const guardCostLimit uint64 = 10000
 // belong to the draft shape layer. Schedules holds row content keyed by
 // schedule code. It never modifies its inputs.
 func Validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
-	return validate(def, inputs, computed, schedules, nil, nil, policy, false)
+	return validate(def, inputs, computed, schedules, evidence{}, policy, false)
 }
 
 // ValidateAvailable evaluates every declared validation rule like Validate,
@@ -26,7 +26,7 @@ func Validate(def Definition, inputs, computed map[string]any, schedules map[str
 // an input of the draft is missing. It never reports a false failure for an
 // incomplete draft.
 func ValidateAvailable(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
-	return validate(def, inputs, computed, schedules, nil, nil, policy, true)
+	return validate(def, inputs, computed, schedules, evidence{}, policy, true)
 }
 
 // ValidatePostFiling evaluates every declared rule against an accepted version
@@ -40,7 +40,8 @@ func ValidatePostFiling(def Definition, inputs, computed map[string]any,
 	for _, period := range periods {
 		standing[period.ReturnType] = period
 	}
-	all, err := validate(def, inputs, computed, nil, history, standing, policy, false)
+	all, err := validate(def, inputs, computed, nil,
+		evidence{history: history, standing: standing}, policy, false)
 	if err != nil {
 		return nil, err
 	}
@@ -53,9 +54,13 @@ func ValidatePostFiling(def Definition, inputs, computed map[string]any,
 	return issues, nil
 }
 
+type evidence struct {
+	history  map[string][]any
+	standing map[string]StandingPeriods
+}
+
 func validate(def Definition, inputs, computed map[string]any, schedules map[string][]map[string]any,
-	history map[string][]any, standing map[string]StandingPeriods, policy Policy,
-	allowMissingComputed bool,
+	ev evidence, policy Policy, allowMissingComputed bool,
 ) ([]Issue, error) {
 	_, fields, err := prepare(def, policy)
 	if err != nil {
@@ -74,7 +79,7 @@ func validate(def Definition, inputs, computed map[string]any, schedules map[str
 	}
 	ctx := ruleContext{
 		fields: fields, inputs: inputs, computed: computed, schedules: schedules,
-		history: history, standing: standing, vars: vars, policy: policy,
+		history: ev.history, standing: ev.standing, vars: vars, policy: policy,
 		allowMissingComputed: allowMissingComputed,
 	}
 	issues := make([]Issue, 0)

@@ -500,7 +500,7 @@ func (p *PostFilingService) standingMonthsFor(ctx context.Context, tx pgx.Tx,
 }
 
 func (p *PostFilingService) addStandingMonth(rows pgx.Rows, sums map[string]any,
-	present map[string]bool, fields map[string]bool, record postFilingVersionRecord,
+	present, fields map[string]bool, record postFilingVersionRecord,
 ) error {
 	var periodStart, definitionCode string
 	var definitionVersion int
