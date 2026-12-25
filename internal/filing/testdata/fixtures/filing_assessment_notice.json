@@ -1,0 +1,17 @@
+{
+  "schema_id": "FilingAssessmentNotice",
+  "schema_version": 1,
+  "notice_number": "notice-000002",
+  "taxpayer_reference": "taxpayer-000000001",
+  "registration_reference": "typereg-000001",
+  "obligation": "obligation-000001",
+  "return_type": "vat_monthly",
+  "period_start": "2026-12-01",
+  "period_end": "2027-01-01",
+  "return": "return-000001",
+  "version": 1,
+  "declared_tax_due": "42500.00",
+  "assessed_tax_due": "42500.00",
+  "currency": "example",
+  "due_date": "2027-02-20"
+}

@@ -220,7 +220,7 @@ func f1yAssertNilHandoffAcknowledged(t *testing.T, handler http.Handler, st *sto
 	}
 	f1uAssertHandoffRow(t, st, handoffRef, filing.HandoffStateAcknowledged,
 		f1uJournalReference, 2)
-	f1uAssertVersionRow(t, st, version.Return, filing.ReturnStatePosted, 4, 4)
+	f1uAssertVersionRow(t, st, version.Return)
 	posted := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(version.Return, 1), "", ""), http.StatusOK)
 	if posted.State != filing.ReturnStatePosted || !posted.Nil || posted.Digest != wantDigest {

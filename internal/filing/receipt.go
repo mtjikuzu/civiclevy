@@ -77,7 +77,7 @@ func (s *ReturnService) GetReceipt(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return ReturnReceiptView{}, err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return ReturnReceiptView{}, err
 	}
 	if record.viewState == ViewBootstrapping {

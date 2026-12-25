@@ -169,7 +169,11 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 	if err := markHandoffAcknowledged(ctx, tx, payload); err != nil {
 		return err
 	}
-	return publishLiabilityPosted(ctx, tx, h.pack, handoff, *posting, payload)
+	if err := publishLiabilityPosted(ctx, tx, h.pack, handoff, *posting, payload); err != nil {
+		return err
+	}
+	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+		posting.versionNo, payload.AcknowledgedAt)
 }
 
 func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
