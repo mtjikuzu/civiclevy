@@ -54,6 +54,7 @@ type FilingPolicy struct {
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Reminders               FilingReminders             `json:"reminders"`
 	Extensions              FilingExtensions            `json:"extensions"`
+	Lateness                FilingLateness              `json:"lateness"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
@@ -96,6 +97,11 @@ func (p *Pack) RequiresElectronicFiling(segment string) bool {
 	return p != nil && segment != "" && slices.Contains(p.Filing.Paper.MandatoryElectronicSegments, segment)
 }
 
+// FilingLateness holds the window for counting earlier late filings.
+type FilingLateness struct {
+	LookbackMonths int `json:"lookbackMonths"`
+}
+
 // FilingReminders holds the offsets in statutory local days relative to an
 // obligation's effective due date at which a reminder is sent. Negative
 // offsets are before the due date and positive offsets after it.
@@ -135,15 +141,29 @@ type FilingExtensions struct {
 // ReturnType names one return type, the tax type and cadences it serves, when
 // its filing window opens and the rule that computes its statutory due date.
 type ReturnType struct {
-	Code                string   `json:"code"`
-	TaxType             string   `json:"taxType"`
-	Cadences            []string `json:"cadences"`
-	Opens               string   `json:"opens"`
-	DueRule             DueRule  `json:"dueRule"`
-	CaptureMode         string   `json:"captureMode,omitempty"`
-	BackPeriodGraceDays int      `json:"backPeriodGraceDays,omitempty"`
-	DeemedEligible      bool     `json:"deemedEligible,omitempty"`
-	DefinitionFiles     []string `json:"definitionFiles,omitempty"`
+	Code                string    `json:"code"`
+	TaxType             string    `json:"taxType"`
+	Cadences            []string  `json:"cadences"`
+	Opens               string    `json:"opens"`
+	DueRule             DueRule   `json:"dueRule"`
+	Nil                 ReturnNil `json:"nil"`
+	CaptureMode         string    `json:"captureMode,omitempty"`
+	BackPeriodGraceDays int       `json:"backPeriodGraceDays,omitempty"`
+	DeemedEligible      bool      `json:"deemedEligible,omitempty"`
+	DefinitionFiles     []string  `json:"definitionFiles,omitempty"`
+}
+
+// ReturnNil holds the pack's nil return policy for one return type.
+type ReturnNil struct {
+	Allowed          bool `json:"allowed"`
+	ChronicThreshold int  `json:"chronicThreshold,omitempty"`
+}
+
+// NilAllowed reports whether the pack allows nil returns for returnType. A
+// missing return type is not allowed.
+func (p *Pack) NilAllowed(returnType string) bool {
+	rt, ok := p.ReturnType(returnType)
+	return ok && rt.Nil.Allowed
 }
 
 // DeemedEligible reports whether the pack makes a return type eligible for a
@@ -176,47 +196,17 @@ func (p *Pack) ReturnType(code string) (ReturnType, bool) {
 }
 
 func (p *Pack) checkFiling() error {
-	if err := p.checkFilingApprovals(); err != nil {
-		return err
+	checks := []func() error{
+		p.checkFilingApprovals, p.checkObligationHorizon, p.checkDormantPolicy,
+		p.checkReminders, p.checkExtensions, p.checkLateness, p.checkFinalReturn,
+		p.checkNonFilers, p.checkPaper, p.checkReliefHoldFreshness,
+		p.checkSchedules, p.checkUploads, p.checkReturnTypes,
+		p.checkReturnDefinitions, p.checkVATDueDay,
 	}
-	if err := p.checkObligationHorizon(); err != nil {
-		return err
-	}
-	if err := p.checkDormantPolicy(); err != nil {
-		return err
-	}
-	if err := p.checkReminders(); err != nil {
-		return err
-	}
-	if err := p.checkExtensions(); err != nil {
-		return err
-	}
-	if err := p.checkFinalReturn(); err != nil {
-		return err
-	}
-	if err := p.checkNonFilers(); err != nil {
-		return err
-	}
-	if err := p.checkPaper(); err != nil {
-		return err
-	}
-	if err := p.checkReliefHoldFreshness(); err != nil {
-		return err
-	}
-	if err := p.checkSchedules(); err != nil {
-		return err
-	}
-	if err := p.checkUploads(); err != nil {
-		return err
-	}
-	if err := p.checkReturnTypes(); err != nil {
-		return err
-	}
-	if err := p.checkReturnDefinitions(); err != nil {
-		return err
-	}
-	if err := p.checkVATDueDay(); err != nil {
-		return err
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	return p.checkScheduledReturnTypes()
 }
@@ -278,6 +268,13 @@ func (p *Pack) checkExtensions() error {
 	}
 	if e.GroupMaxMembers <= 0 || e.GroupMaxMembers > maxGroupMembers {
 		return invalid("filing.extensions.groupMaxMembers", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkLateness() error {
+	if p.Filing.Lateness.LookbackMonths <= 0 {
+		return invalid("filing.lateness.lookbackMonths", reasonImpossibleRange)
 	}
 	return nil
 }
@@ -372,6 +369,9 @@ func (p *Pack) checkReturnType(rt ReturnType) error {
 	}
 	if rt.BackPeriodGraceDays < 0 || rt.BackPeriodGraceDays > maxDueRuleDays {
 		return invalid(setting+".backPeriodGraceDays", reasonImpossibleRange)
+	}
+	if rt.Nil.ChronicThreshold < 0 {
+		return invalid(setting+".nil.chronicThreshold", reasonImpossibleRange)
 	}
 	if err := p.checkReturnTypeCaptureMode(rt, setting); err != nil {
 		return err

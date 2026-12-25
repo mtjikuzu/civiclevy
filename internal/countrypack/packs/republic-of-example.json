@@ -76,6 +76,9 @@
       "allowAfterDue": false,
       "groupMaxMembers": 450
     },
+    "lateness": {
+      "lookbackMonths": 12
+    },
     "obligationHorizonMonths": 12,
     "reminders": {
       "offsets": [-7, -1, 1, 30, 60]
@@ -102,21 +105,25 @@
       { "code": "income_annual", "taxType": "income_tax", "cadences": ["annual"], "opens": "period_end",
         "captureMode": "front",
         "dueRule": { "kind": "months_after_period_end", "months": 6, "day": 30 },
+        "nil": { "allowed": true, "chronicThreshold": 6 },
         "backPeriodGraceDays": 30, "deemedEligible": true,
         "definitionFiles": ["republic-of-example/income_annual-v1.json"] },
       { "code": "paye_monthly", "taxType": "paye", "cadences": ["monthly"], "opens": "period_end",
         "captureMode": "single",
         "dueRule": { "kind": "day_of_following_month", "day": 15 },
+        "nil": { "allowed": true, "chronicThreshold": 6 },
         "backPeriodGraceDays": 30,
         "definitionFiles": ["republic-of-example/paye_monthly-v1.json"] },
       { "code": "vat_monthly", "taxType": "vat", "cadences": ["monthly"], "opens": "period_end",
         "captureMode": "double",
         "dueRule": { "kind": "day_of_following_month", "day": 20 },
+        "nil": { "allowed": true, "chronicThreshold": 6 },
         "backPeriodGraceDays": 30, "deemedEligible": true,
         "definitionFiles": ["republic-of-example/vat_monthly-v1.json"] },
       { "code": "vat_quarterly", "taxType": "vat", "cadences": ["quarterly"], "opens": "period_end",
         "captureMode": "single",
         "dueRule": { "kind": "day_of_following_month", "day": 20 },
+        "nil": { "allowed": true, "chronicThreshold": 6 },
         "backPeriodGraceDays": 30, "deemedEligible": true,
         "definitionFiles": ["republic-of-example/vat_quarterly-v1.json"] }
     ],
