@@ -25,6 +25,18 @@ func TestFilingInboxReceivesStatusProposedFacts(t *testing.T) {
 		{filing.EventTypeTaxpayerStatusProposed, "taxpayer_status_proposed", map[string]any{
 			"taxpayer_reference": "taxpayer-status",
 		}},
+		{filing.EventTypeTypeStatusRejected, "type_status_rejected", map[string]any{
+			"registration_reference": "typereg-status", "taxpayer_reference": "taxpayer-status",
+		}},
+		{filing.EventTypeTypeStatusCancelled, "type_status_cancelled", map[string]any{
+			"registration_reference": "typereg-status", "taxpayer_reference": "taxpayer-status",
+		}},
+		{filing.EventTypeTaxpayerStatusRejected, "taxpayer_status_rejected", map[string]any{
+			"taxpayer_reference": "taxpayer-status",
+		}},
+		{filing.EventTypeTaxpayerStatusWithdrawn, "taxpayer_status_withdrawn", map[string]any{
+			"taxpayer_reference": "taxpayer-status",
+		}},
 	}
 	ids := make([]string, 0, len(events))
 	for i, item := range events {

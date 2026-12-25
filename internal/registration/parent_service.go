@@ -780,7 +780,7 @@ func (s *Service) rejectTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in pa
 	if !updated {
 		return TaxpayerStatusView{}, refuse(d.partyInfo.Reference, d.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "taxpayer status request was already decided"))
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: d.taxpayer.Reference, revision: dec.revision, action: ActionTaxpayerStatusRejected, actor: actor.ID, office: d.partyInfo.Office, previous: dec.state, next: dec.state, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: d.taxpayer.Reference, revision: dec.revision, action: ActionTaxpayerStatusRejected, actor: actor.ID, office: d.partyInfo.Office, previous: dec.state, next: dec.state, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelStaff, requestID: requestID, taxpayerReference: d.taxpayer.Reference, effectiveDate: today}); err != nil {
 		return TaxpayerStatusView{}, err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{

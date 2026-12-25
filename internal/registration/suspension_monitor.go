@@ -376,7 +376,7 @@ func (s *Service) cancelSuspensionRequestTx(ctx context.Context, tx pgx.Tx, in s
 	}); err != nil {
 		return err
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusCancelled, actor: actor.ID, office: partyInfo.Office, previous: reg.State, next: reg.State, changed: []string{}, reason: suspensionCancellationReason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: reg.Reference, revision: reg.Revision, action: ActionTypeStatusCancelled, actor: actor.ID, office: partyInfo.Office, previous: reg.State, next: reg.State, changed: []string{}, reason: suspensionCancellationReason, purpose: taxTypeRegistrationPurpose, channel: channelService, requestID: requestID, registrationReference: reg.Reference, taxpayerReference: reg.Taxpayer, effectiveDate: localDay(s.pack, now)}); err != nil {
 		return err
 	}
 	if err := s.recordTypeDecision(ctx, tx, typeDecisionInput{reg: reg, office: partyInfo.Office, action: DecisionStatusCancelled, actor: actor.ID, reason: suspensionCancellationReason, now: now}); err != nil {

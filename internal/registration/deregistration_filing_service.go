@@ -355,7 +355,7 @@ func (s *Service) withdrawTaxpayerStatusCore(ctx context.Context, tx pgx.Tx, in 
 		return TaxpayerStatusView{}, err
 	}
 	if err := s.cancelPendingParentStatusRequest(ctx, tx, parentStatusCancellationInput{
-		actor: actor, requestID: requestID, data: data, statusReq: &statusReq, reason: reason, now: now,
+		actor: actor, requestID: requestID, data: data, statusReq: &statusReq, reason: reason, now: now, today: today,
 	}); err != nil {
 		return TaxpayerStatusView{}, err
 	}
@@ -402,11 +402,16 @@ type parentStatusCancellationInput struct {
 	statusReq *TaxpayerStatusRequest
 	reason    string
 	now       time.Time
+	today     string
 }
 
 func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.Tx, in parentStatusCancellationInput) error {
 	actor, requestID, data := in.actor, in.requestID, in.data
 	statusReq, reason, now := in.statusReq, in.reason, in.now
+	today := in.today
+	if today == "" {
+		today = localDay(s.pack, now)
+	}
 	updated, err := updateTaxpayerStatusRequestDecision(ctx, tx, taxpayerStatusDecisionUpdate{
 		reference: statusReq.Reference, decisionState: TypeStatusRequestCancelled,
 		decidedBy: string(actor.ID), reason: reason, now: now,
@@ -417,7 +422,7 @@ func (s *Service) cancelPendingParentStatusRequest(ctx context.Context, tx pgx.T
 	if !updated {
 		return refuse(data.partyInfo.Reference, data.partyInfo.Office, domain.NewConflict(domain.ReasonStaleRevision, pointerRevision, "closure request state changed concurrently"))
 	}
-	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: data.revision, action: ActionTaxpayerStatusWithdrawn, actor: actor.ID, office: data.partyInfo.Office, previous: data.taxpayer.Status, next: data.taxpayer.Status, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelForActor(actor), requestID: requestID}); err != nil {
+	if err := s.writeHistory(ctx, tx, historyInput{target: data.taxpayer.Reference, revision: data.revision, action: ActionTaxpayerStatusWithdrawn, actor: actor.ID, office: data.partyInfo.Office, previous: data.taxpayer.Status, next: data.taxpayer.Status, changed: []string{}, reason: reason, purpose: purposeTaxpayerStatus, channel: channelForActor(actor), requestID: requestID, taxpayerReference: data.taxpayer.Reference, effectiveDate: today}); err != nil {
 		return err
 	}
 	if err := s.recordTaxpayerStatusDecision(ctx, tx, taxpayerStatusDecisionRecord{

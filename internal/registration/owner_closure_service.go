@@ -147,7 +147,7 @@ func (s *Service) withdrawOwnerClosure(ctx context.Context, actor auth.Principal
 		if err != nil {
 			return r, err
 		}
-		err = s.cancelPendingParentStatusRequest(ctx, tx, parentStatusCancellationInput{actor: actor, requestID: requestID, data: data, statusReq: &r, reason: reason, now: now})
+		err = s.cancelPendingParentStatusRequest(ctx, tx, parentStatusCancellationInput{actor: actor, requestID: requestID, data: data, statusReq: &r, reason: reason, now: now, today: localDay(s.pack, now)})
 		return r, err
 	})
 }
