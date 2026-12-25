@@ -192,7 +192,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if config.filingStore != nil {
 		knownTINs := newFilingKnownTINs(registration.NewKnownTINsQuery(st))
 		filingDaily := filing.NewDaily(config.filingStore, pack, c,
-			filing.WithDailyKnownTINs(knownTINs))
+			filing.WithDailyKnownTINs(knownTINs),
+			filing.WithDailyReceiptSigner(FilingReceiptSigner(signer)))
 		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
 		regOpts = append(regOpts,
 			registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)))
@@ -287,6 +288,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 			returns := filing.NewReturnHandler(services.FilingStore, pack, c,
 				filing.WithReceiptSigner(filingSigner),
 				filing.WithReceiptDocumentRenderer(FilingReceiptDocumentRenderer(receiptSigner)))
+			batches := filing.NewSubmissionBatchHandler(services.FilingStore, pack, c,
+				filing.WithReceiptSigner(filingSigner))
 			paperReceipts := paper.NewHandler(services.FilingStore, pack, c,
 				paper.WithReceiptSigner(filingSigner))
 			deemed := filing.NewDeemedAssessmentHandler(services.FilingStore, pack, c)
@@ -323,10 +326,14 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.ReturnReceiptPath, returns),
+				server.WithRoute(filing.ReturnSubmissionBatchPath, batches),
+				server.WithRoute(filing.ReturnSubmissionBatchesPath, batches),
 				server.WithRoute(filing.ReturnSubmissionPath, returns),
 				server.WithRoute(filing.ReturnValidationPath, returns),
 				server.WithRoute(filing.ReturnVersionPath, returns),
 				server.WithRoute(filing.ReturnVersionsPath, returns),
+				server.WithRoute(filing.ReturnVersionWithdrawalPath, returns),
+				server.WithRoute(filing.RevisionRequestsPath, requests),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 				server.WithRoute(filing.WaiverRequestsPath, requests),
 			)

@@ -749,6 +749,16 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 			view.BranchReference = *payload.BranchReference
 		}
 		view.ResultingDocument = payload.ResultingDocument
+	case RequestKindOfficerRevision:
+		var payload OfficerRevisionPayload
+		if err := json.Unmarshal(req.Payload, &payload); err != nil {
+			return RequestView{}, fmt.Errorf(
+				"decode officer revision payload for %s: %w", req.Reference, err)
+		}
+		view.Version = payload.Version
+		view.VersionRevision = payload.VersionRevision
+		view.Fields = payload.Content.Fields
+		view.Schedules = payload.Content.Schedules
 	}
 	return view, nil
 }
