@@ -207,10 +207,7 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkExtensions(); err != nil {
 		return err
 	}
-	if err := p.checkHandoffs(); err != nil {
-		return err
-	}
-	if err := p.checkLateness(); err != nil {
+	if err := p.checkHandoffAndLateness(); err != nil {
 		return err
 	}
 	if err := p.checkFinalReturn(); err != nil {
@@ -283,6 +280,13 @@ func (p *Pack) checkExtensions() error {
 		return invalid("filing.extensions.groupMaxMembers", reasonImpossibleRange)
 	}
 	return nil
+}
+
+func (p *Pack) checkHandoffAndLateness() error {
+	if err := p.checkHandoffs(); err != nil {
+		return err
+	}
+	return p.checkLateness()
 }
 
 func (p *Pack) checkHandoffs() error {
