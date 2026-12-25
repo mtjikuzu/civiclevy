@@ -56,23 +56,26 @@ type ReturnDraft struct {
 }
 
 // ReturnDraftContent is the stored JSON shape of a draft: the fields keyed by
-// field id, each holding its validated wire value.
+// field id and the schedule rows keyed by schedule code, each holding validated
+// wire values in sent row order.
 type ReturnDraftContent struct {
-	Fields map[string]json.RawMessage `json:"fields"`
+	Fields    map[string]json.RawMessage              `json:"fields"`
+	Schedules map[string][]map[string]json.RawMessage `json:"schedules,omitempty"`
 }
 
 // ReturnView is the served shape of one return and its current draft.
 type ReturnView struct {
-	Reference             string                     `json:"reference"`
-	Obligation            string                     `json:"obligation"`
-	RegistrationReference string                     `json:"registration_reference"`
-	ReturnType            string                     `json:"return_type"`
-	DefinitionVersion     int                        `json:"definition_version"`
-	State                 string                     `json:"state"`
-	Currency              string                     `json:"currency"`
-	Revision              int                        `json:"revision"`
-	UpdatedBy             string                     `json:"updated_by"`
-	Fields                map[string]json.RawMessage `json:"fields"`
+	Reference             string                                  `json:"reference"`
+	Obligation            string                                  `json:"obligation"`
+	RegistrationReference string                                  `json:"registration_reference"`
+	ReturnType            string                                  `json:"return_type"`
+	DefinitionVersion     int                                     `json:"definition_version"`
+	State                 string                                  `json:"state"`
+	Currency              string                                  `json:"currency"`
+	Revision              int                                     `json:"revision"`
+	UpdatedBy             string                                  `json:"updated_by"`
+	Fields                map[string]json.RawMessage              `json:"fields"`
+	Schedules             map[string][]map[string]json.RawMessage `json:"schedules,omitempty"`
 }
 
 // ReturnService creates, reads, saves and discards return drafts inside
@@ -390,12 +393,12 @@ func (s *ReturnService) Get(ctx context.Context, actor auth.Principal,
 	if record.viewState == ViewBootstrapping {
 		return ReturnView{}, registrationViewNotReady()
 	}
-	fields, err := decodeReturnDraftContent(record.draft.Content)
+	content, err := decodeReturnDraftContent(record.draft.Content)
 	if err != nil {
 		return ReturnView{}, err
 	}
-	view := viewForRecord(record, ReturnStateDraft, fields, record.draft.Revision,
-		record.draft.UpdatedBy)
+	view := viewForRecord(record, ReturnStateDraft, content.Fields, content.Schedules,
+		record.draft.Revision, record.draft.UpdatedBy)
 	view.Currency = s.pack.Currency
 	return view, nil
 }
@@ -456,19 +459,21 @@ func authorizeReturnRead(actor auth.Principal, record returnRecord,
 	return domain.ErrNotFound
 }
 
-func decodeReturnDraftContent(raw json.RawMessage) (map[string]json.RawMessage, error) {
+func decodeReturnDraftContent(raw json.RawMessage) (ReturnDraftContent, error) {
 	var content ReturnDraftContent
 	if err := json.Unmarshal(raw, &content); err != nil {
-		return nil, fmt.Errorf("decode return draft content: %w", err)
+		return ReturnDraftContent{}, fmt.Errorf("decode return draft content: %w", err)
 	}
 	if content.Fields == nil {
 		content.Fields = map[string]json.RawMessage{}
 	}
-	return content.Fields, nil
+	return content, nil
 }
 
 func viewForRecord(record returnRecord, state string,
-	fields map[string]json.RawMessage, revision int, updatedBy string,
+	fields map[string]json.RawMessage,
+	schedules map[string][]map[string]json.RawMessage,
+	revision int, updatedBy string,
 ) ReturnView {
 	if fields == nil {
 		fields = map[string]json.RawMessage{}
@@ -483,6 +488,7 @@ func viewForRecord(record returnRecord, state string,
 		Revision:              revision,
 		UpdatedBy:             updatedBy,
 		Fields:                fields,
+		Schedules:             schedules,
 	}
 }
 
@@ -536,7 +542,8 @@ func (s *ReturnService) saveDraftInTx(ctx context.Context, tx pgx.Tx, actor auth
 		record.draft.Revision, nextRevision); err != nil {
 		return ReturnView{}, err
 	}
-	view := viewForRecord(record, ReturnStateDraft, normalized, nextRevision, actor.ID.String())
+	view := viewForRecord(record, ReturnStateDraft, normalized.Fields, normalized.Schedules,
+		nextRevision, actor.ID.String())
 	view.Currency = s.pack.Currency
 	return view, nil
 }
@@ -555,14 +562,19 @@ func pinnedReturnDefinition(pack *countrypack.Pack,
 
 func draftShapeIssues(definition countrypack.ReturnDefinition, pack *countrypack.Pack,
 	input saveDraftInput,
-) (map[string]json.RawMessage, []api.FieldError) {
+) (ReturnDraftContent, []api.FieldError) {
 	issues := input.preFieldIssues()
-	normalized := map[string]json.RawMessage{}
+	normalized := ReturnDraftContent{Fields: map[string]json.RawMessage{}}
 	if input.fields == nil {
 		return normalized, issues
 	}
-	validated, fieldIssues := validateReturnFields(definition, pack, input.fields)
-	return validated, append(issues, fieldIssues...)
+	fields, fieldIssues := validateReturnFields(definition, pack, input.fields)
+	issues = append(issues, fieldIssues...)
+	schedules, scheduleIssues := validateDraftSchedules(definition, pack, input.schedules)
+	issues = append(issues, scheduleIssues...)
+	normalized.Fields = fields
+	normalized.Schedules = schedules
+	return normalized, issues
 }
 
 func lockReturnForUpdate(ctx context.Context, tx pgx.Tx, ref string) (returnRecord, error) {
@@ -608,10 +620,12 @@ func returnDefinitionVersion(pack *countrypack.Pack, returnType string,
 }
 
 func updateReturnDraft(ctx context.Context, tx pgx.Tx, ref string,
-	actor auth.Principal, fields map[string]json.RawMessage,
+	actor auth.Principal, draftContent ReturnDraftContent,
 	expectedRevision, nextRevision int,
 ) error {
-	content, err := json.Marshal(ReturnDraftContent{Fields: fields})
+	content, err := json.Marshal(ReturnDraftContent{
+		Fields: draftContent.Fields, Schedules: draftContent.Schedules,
+	})
 	if err != nil {
 		return fmt.Errorf("encode return draft %s: %w", ref, err)
 	}
@@ -671,7 +685,7 @@ func (s *ReturnService) deleteDraftInTx(ctx context.Context, tx pgx.Tx,
 		return ReturnView{}, err
 	}
 	view := viewForRecord(record, ReturnStateWithdrawn,
-		map[string]json.RawMessage{}, record.draft.Revision, actor.ID.String())
+		map[string]json.RawMessage{}, nil, record.draft.Revision, actor.ID.String())
 	view.Currency = s.pack.Currency
 	if err := discardReturnDraft(ctx, tx, ref, record.taxReturn.LatestVersionNo); err != nil {
 		return ReturnView{}, err

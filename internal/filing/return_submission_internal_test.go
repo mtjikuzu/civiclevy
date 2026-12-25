@@ -164,13 +164,13 @@ func TestF1lDecodeSubmittedContentAndDefinitionRefusals(t *testing.T) {
 	if _, err := returnVersionView(pack, returnVersionRecord{
 		Return: "return-1", Version: 1, DefinitionCode: "missing", DefinitionVersion: 1,
 		Content: json.RawMessage(`{"fields":{}}`),
-	}, nil); err == nil {
+	}, nil, nil); err == nil {
 		t.Fatal("returnVersionView accepted a missing definition")
 	}
 	if _, err := returnVersionView(pack, returnVersionRecord{
 		Return: "return-1", Version: 1, DefinitionCode: "vat_monthly", DefinitionVersion: 1,
 		Content: json.RawMessage(`{`),
-	}, nil); err == nil {
+	}, nil, nil); err == nil {
 		t.Fatal("returnVersionView accepted malformed stored content")
 	}
 	var nilService *ReturnService

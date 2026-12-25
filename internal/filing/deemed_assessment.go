@@ -738,7 +738,11 @@ func (s *DeemedAssessmentService) resolveBaseline(ctx context.Context, tx pgx.Tx
 		return resolvedBaseline{}, false, fmt.Errorf("load prior standing version %s/v%d: %w",
 			returnRef, standing, err)
 	}
-	view, err := returnVersionView(s.pack, record, nil)
+	scheduleRows, err := loadScheduleRows(ctx, tx, returnRef, standing)
+	if err != nil {
+		return resolvedBaseline{}, false, err
+	}
+	view, err := returnVersionView(s.pack, record, nil, scheduleRows)
 	if err != nil {
 		return resolvedBaseline{}, false, err
 	}
