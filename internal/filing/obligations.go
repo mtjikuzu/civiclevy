@@ -23,6 +23,10 @@ const ActionObligationCreated = "obligation_created"
 // records that an obligation has become overdue.
 const ActionObligationOverdue = "obligation_overdue"
 
+// ActionObligationEscalated is the Filing event published when the daily run
+// records that an obligation has reached its escalation day.
+const ActionObligationEscalated = "obligation_escalated"
+
 // ObligationScheduled is the state a newly derived obligation starts in.
 const ObligationScheduled = "scheduled"
 
@@ -32,6 +36,10 @@ const ObligationOpen = "open"
 // ObligationOverdue is the state of an open obligation past its effective due
 // date with no accepted return.
 const ObligationOverdue = "overdue"
+
+// ObligationEscalated is the state of an overdue obligation that reached the
+// pack escalation day for its tax type and segment with no accepted return.
+const ObligationEscalated = "escalated"
 
 // ObligationCancelled is the state of a period removed by a registry fact.
 const ObligationCancelled = "cancelled"
@@ -52,6 +60,7 @@ const (
 	obligationCauseDerived    = "derived"
 	obligationCauseOpened     = "opened"
 	obligationCauseOverdue    = "overdue"
+	obligationCauseEscalated  = "escalated"
 	obligationCauseWaiver     = "waiver"
 )
 
@@ -80,9 +89,9 @@ type Obligation struct {
 
 // ObligationClockState computes the state an obligation has on the given
 // statutory local day. Terminal and escalated stored states stay as stored;
-// time-driven states follow opens_on and the effective due date without
-// writing.
-func ObligationClockState(obligation Obligation, day string) string {
+// time-driven states follow opens_on, the effective due date and the optional
+// pack escalation day (default 90) without writing.
+func ObligationClockState(obligation Obligation, day string, escalationDays ...int) string {
 	switch obligation.State {
 	case "filed", "cancelled", "waived":
 		return obligation.State
@@ -93,8 +102,15 @@ func ObligationClockState(obligation Obligation, day string) string {
 	if day <= obligation.EffectiveDueDate {
 		return ObligationOpen
 	}
-	if obligation.State == "escalated" {
+	if obligation.State == ObligationEscalated {
 		return obligation.State
+	}
+	threshold := escalationThreshold(escalationDays)
+	if threshold > 0 {
+		days, err := daysOverdue(day, obligation.EffectiveDueDate)
+		if err == nil && days > threshold {
+			return ObligationEscalated
+		}
 	}
 	return ObligationOverdue
 }
@@ -123,6 +139,20 @@ type ObligationOverduePayload struct {
 // Schema names the version 1 obligation_overdue payload.
 func (ObligationOverduePayload) Schema() domain.PayloadSchema {
 	return domain.VersionOne("ObligationOverdue")
+}
+
+// ObligationEscalatedPayload is the typed payload of an obligation_escalated
+// Filing event.
+type ObligationEscalatedPayload struct {
+	Obligation            string `json:"obligation"`
+	RegistrationReference string `json:"registration_reference"`
+	DueDate               string `json:"due_date"`
+	DaysOverdue           int    `json:"days_overdue"`
+}
+
+// Schema names the version 1 obligation_escalated payload.
+func (ObligationEscalatedPayload) Schema() domain.PayloadSchema {
+	return domain.VersionOne("ObligationEscalated")
 }
 
 // ObligationCreatedPayload is the typed payload of an obligation_created
