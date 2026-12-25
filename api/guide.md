@@ -636,6 +636,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
 | GET | `/api/v1/filing-work` | `get_api_v1_filing_work` |
+| POST | `/api/v1/filing-receipts/{reference}/prints` | `post_api_v1_filing_receipts_reference_prints` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
@@ -1685,6 +1686,16 @@ segment scope may record it.
 `GET /api/v1/paper-documents/{document}` returns the document and its receipt.
 An intake officer or in-scope staff in the document's office and segment may
 read it; another caller receives `403` `role_missing` or `403` `office_scope`.
+
+`POST /api/v1/filing-receipts/{reference}/prints` records one print of a
+fact-of-filing receipt with the printing officer and instant, and returns the
+paper document of that print. The first print reports `print_count` 1,
+`print_number` 1, `copy` false and `copy_number` 0; every later print is a
+reprint with `copy` true and `copy_number` equal to the new count. The receipt
+digest, the paper document row and the obligation never change. An officer or
+in-scope staff in the document's office and segment may print it; an applicant
+receives `403` `role_missing`, an out-of-scope officer receives `403`
+`office_scope`, and an unknown receipt receives `404`.
 
 ## Filing performance report
 
