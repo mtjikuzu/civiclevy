@@ -430,6 +430,18 @@ func TestF6eRefusesDeemedIneligibleTypesActualReturnAndOpenRequest(t *testing.T)
 		`{"obligation":"ob-pack-off","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
 	decodeF6eProblem(t, packOff, http.StatusConflict, "/obligation", "deemed_not_eligible")
 	assertF6eUnchanged(t, f.st, beforePackOff)
+
+	for i := range f.pack.Filing.ReturnTypes {
+		if f.pack.Filing.ReturnTypes[i].Code == "paye_monthly" {
+			f.pack.Filing.ReturnTypes[i].DeemedEligible = true
+		}
+	}
+	beforeNoDefinition := f6eSnapshot(t, f.st)
+	noDefinition := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-paye","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, noDefinition, http.StatusUnprocessableEntity, "/return_type",
+		"definition_not_found")
+	assertF6eUnchanged(t, f.st, beforeNoDefinition)
 }
 
 func TestF6eAcceptsOverdueNotEscalatedBecausePackSetsEligibility(t *testing.T) {
@@ -485,6 +497,16 @@ func TestF6eDeemedInputRefusalsAndRoleScopeLeaveStateUnchanged(t *testing.T) {
 			http.StatusForbidden, "/office", "office_scope"},
 		{"applicant baseline", f6eApplicant(), http.MethodGet,
 			"/api/v1/obligations/ob-jan/deemed-baseline", "",
+			http.StatusForbidden, "/roles", "role_missing"},
+		{"other office baseline", f6eOfficerB(), http.MethodGet,
+			"/api/v1/obligations/ob-jan/deemed-baseline", "",
+			http.StatusForbidden, "/office", "office_scope"},
+		{"applicant update", f6eApplicant(), http.MethodPut,
+			filing.DeemedAssessmentsPath + "/request-x",
+			`{"revision":1,"amount":"100.00","basis":"prior_period"}`,
+			http.StatusForbidden, "/roles", "role_missing"},
+		{"applicant submit", f6eApplicant(), http.MethodPost,
+			filing.DeemedAssessmentsPath + "/request-x/submission", "",
 			http.StatusForbidden, "/roles", "role_missing"},
 		{"missing amount", f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
 			`{"obligation":"ob-jan","basis":"prior_period"}`,
@@ -563,6 +585,11 @@ func TestF6eDeemedUpdateRevisionUnknownBodyAndMissingRequestRefusals(t *testing.
 		"/api/v1/obligations/ob-missing/deemed-baseline", "")
 	decodeF6eProblem(t, missingBaseline, http.StatusNotFound, "", "")
 	assertF6eUnchanged(t, f.st, before)
+
+	missingCreate := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-missing","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, missingCreate, http.StatusNotFound, "", "")
+	assertF6eUnchanged(t, f.st, before)
 }
 
 func TestF6eBaselineReportsEligibilityReasonsAndWithoutStandingReturn(t *testing.T) {
@@ -593,6 +620,13 @@ func TestF6eBaselineReportsEligibilityReasonsAndWithoutStandingReturn(t *testing
 		t.Fatalf("move obligation to bootstrapping registration: %v", err)
 	}
 	f.seedStandingReturn("ob-actual", "return-actual", "submitted")
+	if _, err := f.st.Exec(f.t.Context(),
+		`INSERT INTO tax_return
+		 (reference, obligation, registration_reference, return_type,
+		  standing_version, latest_version_no, revision)
+		 VALUES ('return-empty', 'ob-prior', 'typereg-a', 'vat_monthly', 0, 0, 1)`); err != nil {
+		f.t.Fatalf("insert standing-zero tax return: %v", err)
+	}
 	before := f6eSnapshot(t, f.st)
 
 	noReturn := decodeF6eBaseline(t, f.call(f6eOfficerA(), http.MethodGet,
@@ -620,6 +654,10 @@ func TestF6eBaselineReportsEligibilityReasonsAndWithoutStandingReturn(t *testing
 	boot := f.call(f6eOfficerA(), http.MethodGet,
 		"/api/v1/obligations/ob-boot/deemed-baseline", "")
 	decodeF6eProblem(t, boot, http.StatusConflict, "/registration_reference",
+		"registration_view_not_ready")
+	bootCreate := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-boot","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, bootCreate, http.StatusConflict, "/registration_reference",
 		"registration_view_not_ready")
 	assertF6eUnchanged(t, f.st, before)
 }
@@ -698,6 +736,23 @@ func TestF6eHandlerMethodsAndNotFound(t *testing.T) {
 	badUpdate := f.call(f6eOfficerA(), http.MethodPut,
 		filing.DeemedAssessmentsPath+"/request-x", "{")
 	decodeF6eProblem(t, badUpdate, http.StatusBadRequest, "", "")
+	badSubmit := f.call(f6eOfficerA(), http.MethodPost,
+		filing.DeemedAssessmentsPath+"/request-x/submission", "{")
+	decodeF6eProblem(t, badSubmit, http.StatusBadRequest, "", "")
+	for _, tc := range []struct {
+		method, path, body string
+	}{
+		{http.MethodGet, "/api/v1/obligations/ob-x/deemed-baseline", ""},
+		{http.MethodPost, filing.DeemedAssessmentsPath, `{}`},
+		{http.MethodPut, filing.DeemedAssessmentsPath + "/request-x", `{}`},
+		{http.MethodPost, filing.DeemedAssessmentsPath + "/request-x/submission", ""},
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path,
+			strings.NewReader(tc.body))
+		rec := httptest.NewRecorder()
+		f.handler.ServeHTTP(rec, req)
+		decodeF6eProblem(t, rec, http.StatusUnauthorized, "", "")
+	}
 }
 
 func assertF6eRequestRow(t *testing.T, st *store.Store, ref, state string, revision int) {

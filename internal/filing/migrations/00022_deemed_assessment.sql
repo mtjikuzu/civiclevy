@@ -12,8 +12,8 @@ CREATE TABLE filing.deemed_assessment (
     content           jsonb       NOT NULL CHECK (jsonb_typeof(content) = 'object'),
     resulting_version integer     NOT NULL DEFAULT 0 CHECK (resulting_version >= 0),
     CONSTRAINT deemed_assessment_baseline_check CHECK (
-        (baseline_return = '' AND baseline_version = 0)
-        OR (baseline_return <> '' AND baseline_version >= 1)
+        (length(baseline_return) = 0 AND baseline_version = 0)
+        OR (length(baseline_return) > 0 AND baseline_version >= 1)
     )
 );
 ALTER TABLE filing.deemed_assessment OWNER TO civiclevy_owner;

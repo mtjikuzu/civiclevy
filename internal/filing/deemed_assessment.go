@@ -126,6 +126,16 @@ type normalizedDeemedInput struct {
 	revision int
 }
 
+type deemedProposal struct {
+	actor    auth.Principal
+	rec      obligationRecord
+	norm     normalizedDeemedInput
+	baseline resolvedBaseline
+	content  json.RawMessage
+	computed map[string]any
+	now      time.Time
+}
+
 // DeemedAssessmentService drafts and proposes deemed assessments from the
 // prior period baseline or a manual estimate.
 type DeemedAssessmentService struct {
@@ -298,7 +308,11 @@ func (s *DeemedAssessmentService) createDraftInTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return DeemedAssessmentView{}, err
 	}
-	req, err := s.insertDeemedDraft(ctx, tx, actor, rec, norm, baseline, content, now)
+	proposal := deemedProposal{
+		actor: actor, rec: rec, norm: norm, baseline: baseline,
+		content: content, computed: computed, now: now,
+	}
+	req, err := s.insertDeemedDraft(ctx, tx, proposal)
 	if err != nil {
 		return DeemedAssessmentView{}, err
 	}
@@ -473,8 +487,10 @@ func (s *DeemedAssessmentService) submitDraftInTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return DeemedAssessmentView{}, err
 	}
-	return s.proposeDeemedDraft(ctx, tx, actor, req, rec, norm, baseline,
-		content, computed, now)
+	return s.proposeDeemedDraft(ctx, tx, req, deemedProposal{
+		actor: actor, rec: rec, norm: norm, baseline: baseline,
+		content: content, computed: computed, now: now,
+	})
 }
 
 func (s *DeemedAssessmentService) deemedSubmissionInput(ctx context.Context, tx pgx.Tx,
@@ -507,34 +523,31 @@ func (s *DeemedAssessmentService) deemedSubmissionInput(ctx context.Context, tx 
 }
 
 func (s *DeemedAssessmentService) proposeDeemedDraft(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, req Request, rec obligationRecord, norm normalizedDeemedInput,
-	baseline resolvedBaseline, content json.RawMessage, computed map[string]any,
-	now time.Time,
+	req Request, p deemedProposal,
 ) (DeemedAssessmentView, error) {
 	schedule, err := pinFilingApproval(s.pack, RequestKindDeemedAssessment)
 	if err != nil {
 		return DeemedAssessmentView{}, fmt.Errorf("pin deemed assessment approval: %w", err)
 	}
 	payloadJSON, err := json.Marshal(deemedAssessmentPayload{
-		Obligation: rec.Reference, Amount: norm.amount, Basis: norm.basis,
+		Obligation: p.rec.Reference, Amount: p.norm.amount, Basis: p.norm.basis,
 	})
 	if err != nil {
 		return DeemedAssessmentView{}, fmt.Errorf("encode deemed assessment payload: %w", err)
 	}
-	if err := moveDeemedDraftToProposed(ctx, tx, actor, &req, rec, payloadJSON,
-		schedule, now); err != nil {
+	if err := moveDeemedDraftToProposed(ctx, tx, p, &req, payloadJSON, schedule); err != nil {
 		return DeemedAssessmentView{}, err
 	}
-	if err := saveDeemedRecord(ctx, tx, req.Reference, rec.Reference, norm.basis,
-		baseline, content); err != nil {
+	if err := saveDeemedRecord(ctx, tx, req.Reference, p.rec.Reference, p.norm.basis,
+		p.baseline, p.content); err != nil {
 		return DeemedAssessmentView{}, err
 	}
 	history, err := loadRequestHistory(ctx, tx, req.Reference)
 	if err != nil {
 		return DeemedAssessmentView{}, err
 	}
-	return deemedAssessmentView(req, rec, deemedRecordFromBaseline(req.Reference,
-		rec.Reference, norm.basis, baseline, content), computed, history)
+	return deemedAssessmentView(req, p.rec, deemedRecordFromBaseline(req.Reference,
+		p.rec.Reference, p.norm.basis, p.baseline, p.content), p.computed, history)
 }
 
 func (s *DeemedAssessmentService) requireAvailable() error {
@@ -872,32 +885,31 @@ func validateDeemedAmount(amount string, pack *countrypack.Pack) (string, *Reque
 }
 
 func (s *DeemedAssessmentService) insertDeemedDraft(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, rec obligationRecord, norm normalizedDeemedInput,
-	baseline resolvedBaseline, content json.RawMessage, now time.Time,
+	p deemedProposal,
 ) (Request, error) {
 	payload, err := json.Marshal(deemedAssessmentPayload{
-		Obligation: rec.Reference, Amount: norm.amount, Basis: norm.basis,
+		Obligation: p.rec.Reference, Amount: p.norm.amount, Basis: p.norm.basis,
 	})
 	if err != nil {
 		return Request{}, fmt.Errorf("encode deemed assessment payload: %w", err)
 	}
 	req := Request{
 		Reference: newRequestReference(), Kind: RequestKindDeemedAssessment,
-		SubjectKind: RequestSubjectObligation, SubjectReference: rec.Reference,
-		SubjectRevision: rec.Revision, State: RequestStateDraft,
-		ProposedBy: string(actor.ID), Office: rec.Office, Payload: payload,
-		Schedule: []byte("{}"), Reason: norm.reason, Revision: 1,
+		SubjectKind: RequestSubjectObligation, SubjectReference: p.rec.Reference,
+		SubjectRevision: p.rec.Revision, State: RequestStateDraft,
+		ProposedBy: string(p.actor.ID), Office: p.rec.Office, Payload: payload,
+		Schedule: []byte("{}"), Reason: p.norm.reason, Revision: 1,
 	}
 	if err := insertRequest(ctx, tx, req); err != nil {
 		return Request{}, err
 	}
-	if err := saveDeemedRecord(ctx, tx, req.Reference, rec.Reference, norm.basis,
-		baseline, content); err != nil {
+	if err := saveDeemedRecord(ctx, tx, req.Reference, p.rec.Reference, p.norm.basis,
+		p.baseline, p.content); err != nil {
 		return Request{}, err
 	}
 	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
 		request: req.Reference, sequence: 1, toState: RequestStateDraft,
-		cause: requestCauseDraft, actor: string(actor.ID), at: now,
+		cause: requestCauseDraft, actor: string(p.actor.ID), at: p.now,
 	}); err != nil {
 		return Request{}, err
 	}
@@ -967,15 +979,15 @@ func updateDeemedDraft(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
-func moveDeemedDraftToProposed(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	req *Request, rec obligationRecord, payload, schedule []byte, now time.Time,
+func moveDeemedDraftToProposed(ctx context.Context, tx pgx.Tx, p deemedProposal,
+	req *Request, payload, schedule []byte,
 ) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE request
 		 SET state = $2, payload = $3, schedule = $4, subject_revision = $5,
 		     revision = revision + 1
 		 WHERE reference = $1 AND revision = $6 AND state = $7`,
-		req.Reference, RequestStateProposed, payload, schedule, rec.Revision,
+		req.Reference, RequestStateProposed, payload, schedule, p.rec.Revision,
 		req.Revision, RequestStateDraft)
 	if err != nil {
 		return fmt.Errorf("propose deemed assessment %s: %w", req.Reference, err)
@@ -991,14 +1003,14 @@ func moveDeemedDraftToProposed(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
 		request: req.Reference, sequence: sequence, fromState: RequestStateDraft,
 		toState: RequestStateProposed, cause: requestCauseProposed,
-		actor: string(actor.ID), at: now,
+		actor: string(p.actor.ID), at: p.now,
 	}); err != nil {
 		return err
 	}
 	req.State = RequestStateProposed
 	req.Payload = payload
 	req.Schedule = schedule
-	req.SubjectRevision = rec.Revision
+	req.SubjectRevision = p.rec.Revision
 	req.Revision++
 	return nil
 }
