@@ -220,6 +220,8 @@ info:
     - `replay_unavailable`
     - `report_not_ready`
     - `capture_started`
+    - `already_issued`
+    - `obligation_filed`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1614,6 +1616,76 @@ paths:
               schema: { $ref: '#/components/schemas/PaperDocument' }
               examples:
                 example: { $ref: '#/components/examples/PaperDocumentExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/prepopulated-returns:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_prepopulated_returns
+      tags: [Filing]
+      summary: Issue a pre-populated return for an obligation
+      description: Creates one pre-populated paper return in state created for an obligation, carrying the taxpayer reference, TIN, return type, period and a unique barcode token. A filed obligation answers 409 obligation_filed; an obligation that already has a pre-populated return answers 409 already_issued; cancelled and waived obligations answer 409 obligation_cancelled and 409 obligation_waived; a bootstrapping registration view answers 409 registration_view_not_ready. A missing obligation answers 404; a caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, dispatch_officer, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer or in-scope staff in the obligation's office and segment may create a pre-populated return. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      responses:
+        '201':
+          description: Pre-populated return created in state created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrepopulatedReturn' }
+              examples:
+                example: { $ref: '#/components/examples/PrepopulatedReturnExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/prepopulated-returns/{id}/prints:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Pre-populated return reference returned when it was created.
+        schema: { type: string }
+        example: prepop-example-1
+    post:
+      operationId: post_api_v1_prepopulated_returns_id_prints
+      tags: [Filing]
+      summary: Print or reprint a pre-populated return
+      description: Records one print of a pre-populated return with the caller and print instant, increments its print_count and appends a print_event row. The first print reports print_number 1, copy false and copy_number 0 and moves the return from created to issued; every later print is a reprint with copy true and copy_number equal to print_count and leaves the state unchanged. A missing return answers 404; a caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope; a bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, dispatch_officer, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer or in-scope staff in the pre-populated return's office and segment may print or reprint it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      responses:
+        '200':
+          description: Pre-populated return with the recorded print details
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrepopulatedReturnPrint' }
+              examples:
+                example: { $ref: '#/components/examples/PrepopulatedReturnPrintExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -11234,6 +11306,8 @@ components:
         - replay_unavailable
         - report_not_ready
         - capture_started
+        - already_issued
+        - obligation_filed
 
     ForbiddenReason:
       type: string
@@ -14515,6 +14589,41 @@ components:
           type: array
           description: Corrected attachment checklist details for the document.
           items: { $ref: '#/components/schemas/IntakeCorrectionAttachment' }
+    PrepopulatedReturn:
+      type: object
+      required: [reference, obligation, registration_reference, taxpayer_reference, tin, return_type, period_start, period_end, state, barcode_token, print_count]
+      properties:
+        reference: { type: string }
+        obligation: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tin: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        state: { type: string, enum: [created, issued, filed] }
+        barcode_token: { type: string }
+        print_count: { type: integer, minimum: 0 }
+    PrepopulatedReturnPrint:
+      type: object
+      required: [reference, obligation, registration_reference, taxpayer_reference, tin, return_type, period_start, period_end, state, barcode_token, print_count, print_number, copy, copy_number, printed_by, printed_at]
+      properties:
+        reference: { type: string }
+        obligation: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tin: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        state: { type: string, enum: [created, issued, filed] }
+        barcode_token: { type: string }
+        print_count: { type: integer, minimum: 0 }
+        print_number: { type: integer, minimum: 1 }
+        copy: { type: boolean, description: True when this print is a reprint after the first print. }
+        copy_number: { type: integer, minimum: 0, description: Copy number of this reprint; 0 for the first print. }
+        printed_by: { type: string }
+        printed_at: { type: string, format: date-time }
     PaperReceiptRequest:
       type: object
       additionalProperties: false
@@ -16836,6 +16945,37 @@ components:
         resulting_return: ''
         resulting_version: 0
         revision: 1
+    PrepopulatedReturnExample:
+      value:
+        reference: prepop-example-1
+        obligation: obligation-example-1
+        registration_reference: typereg-example
+        taxpayer_reference: taxpayer-example
+        tin: '000000012'
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        period_end: '2027-01-01'
+        state: created
+        barcode_token: barcode-example-token
+        print_count: 0
+    PrepopulatedReturnPrintExample:
+      value:
+        reference: prepop-example-1
+        obligation: obligation-example-1
+        registration_reference: typereg-example
+        taxpayer_reference: taxpayer-example
+        tin: '000000012'
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        period_end: '2027-01-01'
+        state: issued
+        barcode_token: barcode-example-token
+        print_count: 2
+        print_number: 2
+        copy: true
+        copy_number: 2
+        printed_by: principal-checker-a
+        printed_at: '2027-01-19T10:00:00Z'
     ReturnAssessmentExample:
       value:
         return: return-example-1
