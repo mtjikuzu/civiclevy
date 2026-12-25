@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -191,4 +192,60 @@ func f4dInternalCount(t *testing.T, st *store.Store, query string, args ...any) 
 		t.Fatalf("count query %q: %v", query, err)
 	}
 	return count
+}
+
+func TestF4dBatchItemShapeAndRefusalHelpers(t *testing.T) {
+	t.Parallel()
+	missing := validateSubmissionBatchItemFields(submissionBatchItemRecord{position: 2})
+	if missing == nil || missing.reason != reasonFieldRequired || len(missing.issues) != 3 {
+		t.Fatalf("missing item refusal = %+v", missing)
+	}
+	if missing.issues[0].Pointer != "/items/2/tin" ||
+		missing.issues[1].Pointer != "/items/2/return_type" ||
+		missing.issues[2].Pointer != "/items/2/period_start" {
+		t.Fatalf("missing item pointers = %+v", missing.issues)
+	}
+	valid := submissionBatchItemRecord{
+		position: 0, clientTIN: "000000001", returnType: "vat_monthly",
+		periodStart: "2026-12-01",
+	}
+	if got := validateSubmissionBatchItemFields(valid); got != nil {
+		t.Fatalf("valid item refusal = %+v", got)
+	}
+	badDate := valid
+	badDate.periodStart = "not-a-date"
+	if got := validateSubmissionBatchItemFields(badDate); got == nil ||
+		got.reason != reasonFieldWrongType || len(got.issues) != 1 {
+		t.Fatalf("bad date refusal = %+v", got)
+	}
+
+	prefixed := prefixSubmissionBatchIssues([]api.FieldError{
+		{Pointer: "/fields/a", Reason: "r1", Detail: "d1"},
+		{Pointer: "", Reason: "r2"},
+		{Pointer: "/", Reason: "r3"},
+		{Pointer: "rel", Reason: "r4"},
+	}, 3)
+	wantPointers := []string{"/items/3/fields/a", "/items/3", "/items/3", "/items/3/rel"}
+	for index, want := range wantPointers {
+		if prefixed[index].Pointer != want || prefixed[index].Reason == "" {
+			t.Fatalf("prefixed[%d] = %+v, want pointer %s", index, prefixed[index], want)
+		}
+	}
+	if got := prefixSubmissionBatchIssues(nil, 0); len(got) != 0 {
+		t.Fatalf("empty issues prefixed = %+v", got)
+	}
+
+	refusal, ok := classifySubmissionBatchRefusal(&ReturnValidationError{}, 1)
+	if !ok || refusal == nil || refusal.reason != "invalid" {
+		t.Fatalf("empty validation refusal = %+v, %v", refusal, ok)
+	}
+	if refusal, ok := classifySubmissionBatchRefusal(errors.New("other"), 1); ok || refusal != nil {
+		t.Fatalf("plain error refusal = %+v, %v", refusal, ok)
+	}
+	badItem := SubmissionBatchItemInput{
+		Fields: map[string]json.RawMessage{"box_01_std_sales": json.RawMessage("{")},
+	}
+	if err := insertSubmissionBatchItem(t.Context(), nil, "batch-x", 0, badItem); err == nil {
+		t.Fatal("insertSubmissionBatchItem accepted invalid raw JSON")
+	}
 }

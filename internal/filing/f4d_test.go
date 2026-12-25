@@ -2,6 +2,7 @@ package filing_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -208,6 +210,15 @@ func TestF4dBatchProcessesTenItemsWithEightAcceptedAndTwoRefusedNoMandate(t *tes
 		`SELECT count(*) FROM obligation WHERE state = 'open'`); got != 2 {
 		t.Fatalf("open obligations = %d, want 2", got)
 	}
+	service := filing.NewSubmissionBatchService(st, f1iPack(t), f1iClock(), f1oTestOptions()...)
+	if err := service.RunBatch(t.Context(), accepted.Reference); err != nil {
+		t.Fatalf("completed batch RunBatch: %v", err)
+	}
+	if got := f4dDecodeBatch(t, f4dRequest(t, handler, f4cAgent(), http.MethodGet,
+		f4dBatchPath(accepted.Reference), "", ""), http.StatusOK); got.State !=
+		filing.SubmissionBatchStateCompleted || got.AcceptedCount != 8 || got.RefusedCount != 2 {
+		t.Fatalf("completed batch changed after rerun: %+v", got)
+	}
 }
 
 func TestF4dBatchMalformedItemFailsOnlyThatItemWithPrefixedPointer(t *testing.T) {
@@ -302,6 +313,20 @@ func TestF4dBatchRefusesEmptyAndAbovePackLimitWithoutStoringAnything(t *testing.
 	if after := f4dSnapshot(t, st); after != before {
 		t.Fatalf("oversized batch changed state: before=%s after=%s", before, after)
 	}
+
+	malformed := f4dRequest(t, handler, f4cAgent(), http.MethodPost,
+		filing.ReturnSubmissionBatchesPath, `{`, "f4d-malformed-json")
+	f1iAssertProblem(t, malformed, http.StatusBadRequest, "", "")
+	if after := f4dSnapshot(t, st); after != before {
+		t.Fatalf("malformed batch body changed state: before=%s after=%s", before, after)
+	}
+
+	notFound := f4dRequest(t, handler, f4cAgent(), http.MethodGet,
+		"/api/v1/return-submission-batches/a/b", "", "")
+	f1iAssertProblem(t, notFound, http.StatusNotFound, "", "")
+	method := f4dRequest(t, handler, f4cAgent(), http.MethodDelete,
+		filing.ReturnSubmissionBatchesPath, "", "")
+	f1iAssertProblem(t, method, http.StatusMethodNotAllowed, "", "")
 }
 
 func TestF4dBatchSameKeyReturnsOriginalReferenceAndScopesReadsToSubmitter(t *testing.T) {
@@ -344,5 +369,77 @@ func TestF4dBatchSameKeyReturnsOriginalReferenceAndScopesReadsToSubmitter(t *tes
 	f1iAssertProblem(t, notApplicant, http.StatusForbidden, "/roles", "role_missing")
 	if after := f4dSnapshot(t, st); after != before {
 		t.Fatalf("refused batch reads changed state: before=%s after=%s", before, after)
+	}
+}
+
+func TestF4dBatchRefusesNonApplicantAndMalformedItemShapePerItem(t *testing.T) {
+	t.Parallel()
+	handler, st := f4dHandler(t)
+	clientTin := f4dSeedClient(t, st, 1)
+	unmandatedTin := f4dSeedClient(t, st, 2)
+	for _, method := range []string{"submit", "run", "pending", "get"} {
+		nilService := filing.NewSubmissionBatchService(nil, nil, nil)
+		var err error
+		switch method {
+		case "submit":
+			_, err = nilService.SubmitBatch(t.Context(), f4cAgent(), filing.SubmissionBatchInput{
+				Items: []filing.SubmissionBatchItemInput{{TIN: clientTin}},
+			})
+		case "run":
+			err = nilService.RunBatch(t.Context(), "submission-batch-missing")
+		case "pending":
+			err = nilService.RunPending(t.Context())
+		default:
+			_, err = nilService.GetBatch(t.Context(), f4cAgent(), "submission-batch-missing")
+		}
+		if err == nil {
+			t.Fatalf("nil batch service %s succeeded", method)
+		}
+	}
+
+	before := f4dSnapshot(t, st)
+	forbidden := f4dRequest(t, handler, f1eCheckerA(), http.MethodPost,
+		filing.ReturnSubmissionBatchesPath,
+		f4dBatchBody(t, []filing.SubmissionBatchItemInput{
+			f4dItem(t, clientTin, f4cVATFields),
+		}), "f4d-checker")
+	f1iAssertProblem(t, forbidden, http.StatusForbidden, "/roles", "role_missing")
+	if after := f4dSnapshot(t, st); after != before {
+		t.Fatalf("non-applicant batch changed state: before=%s after=%s", before, after)
+	}
+
+	items := []filing.SubmissionBatchItemInput{
+		{ReturnType: "vat_monthly", PeriodStart: "2026-12-01"},
+		{TIN: clientTin, PeriodStart: "2026-12-01"},
+		{TIN: clientTin, ReturnType: "vat_monthly", PeriodStart: "not-a-date"},
+		{TIN: "999999999", ReturnType: "vat_monthly", PeriodStart: "2026-12-01"},
+		{TIN: unmandatedTin, ReturnType: "vat_monthly", PeriodStart: "2026-12-01"},
+	}
+	accepted := f4dDecodeBatch(t, f4dRequest(t, handler, f4cAgent(), http.MethodPost,
+		filing.ReturnSubmissionBatchesPath, f4dBatchBody(t, items), "f4d-shape"),
+		http.StatusAccepted)
+	service := filing.NewSubmissionBatchService(st, f1iPack(t), f1iClock(), f1oTestOptions()...)
+	if err := service.RunBatch(t.Context(), accepted.Reference); err != nil {
+		t.Fatalf("RunBatch malformed shape: %v", err)
+	}
+	finished := f4dDecodeBatch(t, f4dRequest(t, handler, f4cAgent(), http.MethodGet,
+		f4dBatchPath(accepted.Reference), "", ""), http.StatusOK)
+	if finished.State != filing.SubmissionBatchStateCompleted ||
+		finished.TotalCount != 5 || finished.AcceptedCount != 0 ||
+		finished.RefusedCount != 5 {
+		t.Fatalf("shape batch = %+v, want all five refused", finished)
+	}
+	var reasons string
+	if err := st.QueryRow(t.Context(),
+		`SELECT string_agg(reason, ',' ORDER BY position)
+		 FROM submission_batch_item WHERE batch = $1`, accepted.Reference).
+		Scan(&reasons); err != nil {
+		t.Fatalf("read shape item reasons: %v", err)
+	}
+	if reasons != "required,required,wrong_type,not_found,not_found" {
+		t.Fatalf("shape item reasons = %q", reasons)
+	}
+	if err := service.RunBatch(t.Context(), "submission-batch-missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("RunBatch missing error = %v, want not found", err)
 	}
 }
