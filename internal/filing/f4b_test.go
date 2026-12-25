@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,10 +57,11 @@ func f4bMandatePayload(action, subject string, revision int, fields map[string]a
 	return payload
 }
 
-func f4bMandateEvent(t *testing.T, id, eventType, action, subject string, revision int,
+func f4bMandateEvent(t *testing.T, id, eventType, subject string, revision int,
 	at time.Time, fields map[string]any,
 ) filing.Event {
 	t.Helper()
+	action := strings.TrimPrefix(eventType, "io.civiclevy.registry.")
 	return filing.Event{
 		ID: id, Source: "urn:civiclevy:registry", Type: eventType,
 		Subject: subject, Time: at,
@@ -119,7 +121,7 @@ func TestF4bMandateViewHoldsOneMandateWithScopeOnRedelivery(t *testing.T) {
 	receiver := filing.NewViewReceiver(filing.NewInbox(st, c, filing.WithInboxApply(projector.Apply)))
 	const ref = "mandate-1"
 	event := f4bMandateEvent(t, "evt-mandate-accepted", filing.EventTypeMandateAccepted,
-		"mandate_accepted", ref, 2, inboxInstant, f4bAcceptedFields(ref))
+		ref, 2, inboxInstant, f4bAcceptedFields(ref))
 	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
 		t.Fatalf("receive accepted mandate: %v", err)
 	}
@@ -155,7 +157,7 @@ func TestF4bMandateRevocationEndsViewFromInstant(t *testing.T) {
 	receiver := filing.NewViewReceiver(filing.NewInbox(st, c, filing.WithInboxApply(projector.Apply)))
 	const ref = "mandate-revoked"
 	accepted := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
-		"mandate_accepted", ref, 2, inboxInstant, f4bAcceptedFields(ref))
+		ref, 2, inboxInstant, f4bAcceptedFields(ref))
 	if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
 		t.Fatalf("receive accepted mandate: %v", err)
 	}
@@ -163,7 +165,7 @@ func TestF4bMandateRevocationEndsViewFromInstant(t *testing.T) {
 	fields := f4bAcceptedFields(ref)
 	fields["state"] = "revoked"
 	revoked := f4bMandateEvent(t, "evt-revoked", filing.EventTypeMandateRevoked,
-		"mandate_revoked", ref, 3, revokedAt, fields)
+		ref, 3, revokedAt, fields)
 	if err := receiver.Receive(t.Context(), filing.Destination, revoked); err != nil {
 		t.Fatalf("receive revoked mandate: %v", err)
 	}
@@ -201,7 +203,7 @@ func TestF4bLegacyFileVatReturnGrantsFileReturnForVATOnly(t *testing.T) {
 	fields["actions"] = []string{"file_vat_return", "request_extension"}
 	fields["tax_types"] = []string{"vat", "paye"}
 	event := f4bMandateEvent(t, "evt-legacy", filing.EventTypeMandateAccepted,
-		"mandate_accepted", ref, 2, inboxInstant, fields)
+		ref, 2, inboxInstant, fields)
 	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
 		t.Fatalf("receive legacy mandate: %v", err)
 	}
@@ -257,7 +259,7 @@ func TestF4bMandateViewBootstrapsExistingMandatesFromSnapshot(t *testing.T) {
 	const existing = "mandate-existing"
 	fields := f4bAcceptedFields(existing)
 	accepted := f4bMandateEvent(t, "evt-existing-accepted", filing.EventTypeMandateAccepted,
-		"mandate_accepted", existing, 2, inboxInstant, fields)
+		existing, 2, inboxInstant, fields)
 	if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
 		t.Fatalf("receive stale accepted event: %v", err)
 	}
@@ -305,76 +307,69 @@ func TestF4bMandateViewBootstrapsExistingMandatesFromSnapshot(t *testing.T) {
 	}
 }
 
+func f4bRunAcceptedTwice(t *testing.T, receiver *filing.ViewReceiver) {
+	t.Helper()
+	event := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
+		"mandate-accepted", 2, inboxInstant, f4bAcceptedFields("mandate-accepted"))
+	for range 2 {
+		if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
+			t.Fatalf("receive accepted: %v", err)
+		}
+	}
+}
+
+func f4bRunRevokedBeforeAccepted(t *testing.T, receiver *filing.ViewReceiver) {
+	t.Helper()
+	fields := f4bAcceptedFields("mandate-revoked-first")
+	fields["state"] = "revoked"
+	revoked := f4bMandateEvent(t, "evt-revoked", filing.EventTypeMandateRevoked,
+		"mandate-revoked-first", 3, inboxInstant.Add(time.Hour), fields)
+	if err := receiver.Receive(t.Context(), filing.Destination, revoked); err != nil {
+		t.Fatalf("receive revocation first: %v", err)
+	}
+	accepted := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
+		"mandate-revoked-first", 2, inboxInstant, f4bAcceptedFields("mandate-revoked-first"))
+	if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
+		t.Fatalf("receive older acceptance: %v", err)
+	}
+}
+
+func f4bRunAcceptedWithRevocationBetween(t *testing.T, receiver *filing.ViewReceiver) {
+	t.Helper()
+	ref := "mandate-between"
+	accepted := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
+		ref, 2, inboxInstant, f4bAcceptedFields(ref))
+	if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
+		t.Fatalf("receive accepted: %v", err)
+	}
+	fields := f4bAcceptedFields(ref)
+	fields["state"] = "revoked"
+	revoked := f4bMandateEvent(t, "evt-revoked", filing.EventTypeMandateRevoked,
+		ref, 3, inboxInstant.Add(time.Hour), fields)
+	if err := receiver.Receive(t.Context(), filing.Destination, revoked); err != nil {
+		t.Fatalf("receive revoked: %v", err)
+	}
+	if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
+		t.Fatalf("receive duplicate accepted: %v", err)
+	}
+}
+
 func TestMandateViewDeliveredRepeatedlyInEitherOrder(t *testing.T) {
 	t.Parallel()
+	fullScope := []string{"file_return:paye", "file_return:vat", "read_obligations:paye", "read_obligations:vat"}
 	cases := []struct {
 		name  string
-		run   func(t *testing.T, st *store.Store, receiver *filing.ViewReceiver)
+		ref   string
+		run   func(*testing.T, *filing.ViewReceiver)
 		state string
 		scope []string
 	}{
-		{
-			name: "accepted twice",
-			run: func(t *testing.T, _ *store.Store, receiver *filing.ViewReceiver) {
-				t.Helper()
-				event := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
-					"mandate_accepted", "mandate-accepted", 2, inboxInstant,
-					f4bAcceptedFields("mandate-accepted"))
-				for range 2 {
-					if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
-						t.Fatalf("receive accepted: %v", err)
-					}
-				}
-			},
-			state: "accepted",
-			scope: []string{"file_return:paye", "file_return:vat", "read_obligations:paye", "read_obligations:vat"},
-		},
-		{
-			name: "revoked before accepted settles revoked",
-			run: func(t *testing.T, _ *store.Store, receiver *filing.ViewReceiver) {
-				t.Helper()
-				fields := f4bAcceptedFields("mandate-revoked-first")
-				fields["state"] = "revoked"
-				revoked := f4bMandateEvent(t, "evt-revoked", filing.EventTypeMandateRevoked,
-					"mandate_revoked", "mandate-revoked-first", 3,
-					inboxInstant.Add(time.Hour), fields)
-				if err := receiver.Receive(t.Context(), filing.Destination, revoked); err != nil {
-					t.Fatalf("receive revocation first: %v", err)
-				}
-				accepted := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
-					"mandate_accepted", "mandate-revoked-first", 2, inboxInstant,
-					f4bAcceptedFields("mandate-revoked-first"))
-				if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
-					t.Fatalf("receive older acceptance: %v", err)
-				}
-			},
-			state: "revoked",
-			scope: []string{"file_return:paye", "file_return:vat", "read_obligations:paye", "read_obligations:vat"},
-		},
-		{
-			name: "accepted twice with revocation between",
-			run: func(t *testing.T, _ *store.Store, receiver *filing.ViewReceiver) {
-				t.Helper()
-				ref := "mandate-between"
-				accepted := f4bMandateEvent(t, "evt-accepted", filing.EventTypeMandateAccepted,
-					"mandate_accepted", ref, 2, inboxInstant, f4bAcceptedFields(ref))
-				if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
-					t.Fatalf("receive accepted: %v", err)
-				}
-				fields := f4bAcceptedFields(ref)
-				fields["state"] = "revoked"
-				revoked := f4bMandateEvent(t, "evt-revoked", filing.EventTypeMandateRevoked,
-					"mandate_revoked", ref, 3, inboxInstant.Add(time.Hour), fields)
-				if err := receiver.Receive(t.Context(), filing.Destination, revoked); err != nil {
-					t.Fatalf("receive revoked: %v", err)
-				}
-				if err := receiver.Receive(t.Context(), filing.Destination, accepted); err != nil {
-					t.Fatalf("receive duplicate accepted: %v", err)
-				}
-			},
-			state: "revoked",
-			scope: []string{"file_return:paye", "file_return:vat", "read_obligations:paye", "read_obligations:vat"},
-		},
+		{name: "accepted twice", ref: "mandate-accepted", run: f4bRunAcceptedTwice,
+			state: "accepted", scope: fullScope},
+		{name: "revoked before accepted settles revoked", ref: "mandate-revoked-first",
+			run: f4bRunRevokedBeforeAccepted, state: "revoked", scope: fullScope},
+		{name: "accepted twice with revocation between", ref: "mandate-between",
+			run: f4bRunAcceptedWithRevocationBetween, state: "revoked", scope: fullScope},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -383,21 +378,14 @@ func TestMandateViewDeliveredRepeatedlyInEitherOrder(t *testing.T) {
 			c := clock.NewFixedClock(inboxInstant)
 			projector := filing.NewViewProjector(nil, c)
 			receiver := filing.NewViewReceiver(filing.NewInbox(st, c, filing.WithInboxApply(projector.Apply)))
-			tc.run(t, st, receiver)
-			ref := "mandate-accepted"
-			if tc.name == "revoked before accepted settles revoked" {
-				ref = "mandate-revoked-first"
-			}
-			if tc.name == "accepted twice with revocation between" {
-				ref = "mandate-between"
-			}
-			if got := fieldCount(t, st, `SELECT count(*) FROM mandate_view WHERE mandate_reference = $1`, ref); got != 1 {
+			tc.run(t, receiver)
+			if got := fieldCount(t, st, `SELECT count(*) FROM mandate_view WHERE mandate_reference = $1`, tc.ref); got != 1 {
 				t.Fatalf("mandate rows = %d, want 1", got)
 			}
-			if state := f4bMandateState(t, st, ref); state != tc.state {
+			if state := f4bMandateState(t, st, tc.ref); state != tc.state {
 				t.Fatalf("state = %q, want %q", state, tc.state)
 			}
-			if got := f4bScopeRows(t, st, ref); !slices.Equal(got, tc.scope) {
+			if got := f4bScopeRows(t, st, tc.ref); !slices.Equal(got, tc.scope) {
 				t.Fatalf("scope = %v, want %v", got, tc.scope)
 			}
 		})
@@ -454,8 +442,7 @@ func TestF4bMandateRefusalsLeaveViewUnchanged(t *testing.T) {
 	receiver := filing.NewViewReceiver(filing.NewInbox(st, c, filing.WithInboxApply(projector.Apply)))
 	const good = "mandate-good"
 	if err := receiver.Receive(t.Context(), filing.Destination,
-		f4bMandateEvent(t, "evt-good", filing.EventTypeMandateAccepted, "mandate_accepted",
-			good, 2, inboxInstant, f4bAcceptedFields(good))); err != nil {
+		f4bMandateEvent(t, "evt-good", filing.EventTypeMandateAccepted, good, 2, inboxInstant, f4bAcceptedFields(good))); err != nil {
 		t.Fatalf("receive good mandate: %v", err)
 	}
 	badFields := func(mutate func(map[string]any)) map[string]any {
@@ -472,7 +459,7 @@ func TestF4bMandateRefusalsLeaveViewUnchanged(t *testing.T) {
 			event: func() filing.Event {
 				fields := badFields(func(m map[string]any) { delete(m, "client_reference") })
 				return f4bMandateEvent(t, "evt-bad-1", filing.EventTypeMandateAccepted,
-					"mandate_accepted", "mandate-bad", 2, inboxInstant, fields)
+					"mandate-bad", 2, inboxInstant, fields)
 			},
 		},
 		{
@@ -483,7 +470,7 @@ func TestF4bMandateRefusalsLeaveViewUnchanged(t *testing.T) {
 					m["valid_until"] = "2026-12-01"
 				})
 				return f4bMandateEvent(t, "evt-bad-2", filing.EventTypeMandateAccepted,
-					"mandate_accepted", "mandate-bad", 2, inboxInstant, fields)
+					"mandate-bad", 2, inboxInstant, fields)
 			},
 		},
 		{
@@ -491,7 +478,7 @@ func TestF4bMandateRefusalsLeaveViewUnchanged(t *testing.T) {
 			event: func() filing.Event {
 				fields := badFields(func(m map[string]any) { m["target"] = "mandate-other" })
 				return f4bMandateEvent(t, "evt-bad-3", filing.EventTypeMandateAccepted,
-					"mandate_accepted", "mandate-bad", 2, inboxInstant, fields)
+					"mandate-bad", 2, inboxInstant, fields)
 			},
 		},
 		{
@@ -540,8 +527,7 @@ func TestF4bMandateSnapshotErrorsRollBackDelivery(t *testing.T) {
 	receiver := filing.NewViewReceiver(filing.NewInbox(st, c, filing.WithInboxApply(projector.Apply)))
 	const ref = "mandate-fail"
 	if err := receiver.Receive(t.Context(), filing.Destination,
-		f4bMandateEvent(t, "evt-fail-1", filing.EventTypeMandateAccepted, "mandate_accepted",
-			ref, 2, inboxInstant, f4bAcceptedFields(ref))); err == nil {
+		f4bMandateEvent(t, "evt-fail-1", filing.EventTypeMandateAccepted, ref, 2, inboxInstant, f4bAcceptedFields(ref))); err == nil {
 		t.Fatal("mandate snapshot error was swallowed")
 	}
 	if got := fieldCount(t, st, `SELECT count(*) FROM mandate_view`); got != 0 {
@@ -568,7 +554,7 @@ func TestF4bMandateScopeTrimsAndDeduplicates(t *testing.T) {
 	fields["actions"] = []string{" file_return ", "file_return", "file_vat_return", "", "   "}
 	fields["tax_types"] = []string{" vat ", "vat", "", "  "}
 	event := f4bMandateEvent(t, "evt-trim", filing.EventTypeMandateAccepted,
-		"mandate_accepted", ref, 2, time.Time{}, fields)
+		ref, 2, time.Time{}, fields)
 	if err := receiver.Receive(t.Context(), filing.Destination, event); err != nil {
 		t.Fatalf("receive trimmed mandate: %v", err)
 	}

@@ -45,7 +45,7 @@ func mandateSnapshotOf(m RepresentativeMandate) MandateSnapshot {
 // MandateSnapshotForService reads one mandate's scoped snapshot for a trusted
 // in-process module consumer, matching the registration snapshot path. It is
 // not an HTTP route and does not apply the owner-only read rules.
-func (s *Service) MandateSnapshotForService(ctx context.Context, _ string, reference string) (MandateSnapshot, error) {
+func (s *Service) MandateSnapshotForService(ctx context.Context, _, reference string) (MandateSnapshot, error) {
 	if s == nil || s.store == nil {
 		return MandateSnapshot{}, errors.New("registration service store unavailable")
 	}
