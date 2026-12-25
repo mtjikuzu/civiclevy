@@ -22,9 +22,7 @@ func TestF4fReferencePackMandatoryElectronicSegments(t *testing.T) {
 func TestF4fPackValidatesMandatoryElectronicSegments(t *testing.T) {
 	t.Parallel()
 	valid, err := loadMutated(t, func(m map[string]any) {
-		set(obj(m, "filing"), "paper", map[string]any{
-			"mandatoryElectronicSegments": []any{SizeMicro, SizeLarge},
-		})
+		set(obj(obj(m, "filing"), "paper"), "mandatoryElectronicSegments", []any{SizeMicro, SizeLarge})
 	})
 	if err != nil {
 		t.Fatalf("load valid mandatory segments: %v", err)
@@ -44,9 +42,7 @@ func TestF4fPackValidatesMandatoryElectronicSegments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			_, err := loadMutated(t, func(m map[string]any) {
-				set(obj(m, "filing"), "paper", map[string]any{
-					"mandatoryElectronicSegments": tc.segments,
-				})
+				set(obj(obj(m, "filing"), "paper"), "mandatoryElectronicSegments", tc.segments)
 			})
 			assertNamedFailure(t, err, "filing.paper.mandatoryElectronicSegments", "")
 		})
