@@ -390,7 +390,7 @@ func TestF1sRolledBackAssessmentTransactionPublishesNoHandoffEvent(t *testing.T)
 	t.Parallel()
 	base, st := f1sOpenStore(t)
 	pack := f1iPack(t)
-	handler := filing.NewReturnHandler(st, pack, f1iClock())
+	handler := filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...)
 	opened := f1sSeedAndOpen(t, handler, st, f1jCleanDraft)
 
 	execAdmin(t, base, `CREATE FUNCTION filing.filing_test_fail_handoff_event() RETURNS trigger
