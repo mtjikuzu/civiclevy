@@ -1,0 +1,230 @@
+package filing
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Return state and handoff state introduced by the liability handoff.
+const (
+	// ReturnStateHandedOver is the processing state of an assessed version
+	// whose liability handoff is requested from Accounting.
+	ReturnStateHandedOver = "handed_over"
+	// HandoffStateRequested is the initial state of a liability handoff.
+	HandoffStateRequested = "requested"
+
+	handoffReferencePrefix       = "handoff-"
+	returnStandingCauseFirst     = "first"
+	returnVersionCauseHandedOver = "handed_over"
+)
+
+// newHandoffReference builds the stable identity of one liability handoff.
+func newHandoffReference() string {
+	return handoffReferencePrefix + strings.ToLower(rand.Text())
+}
+
+// handoffAssessedVersion writes the first posting handoff for an assessed
+// version in the assessment transaction. When an earlier version stands the
+// supersession handoff belongs to F2j and nothing is written here yet.
+func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, input assessmentInput,
+) error {
+	if record.standingVersion != 0 {
+		return nil
+	}
+	handoffRef := newHandoffReference()
+	businessRef, err := BusinessReference(record.returnRef, record.versionNo,
+		HandoffEntryPost, 1)
+	if err != nil {
+		return fmt.Errorf("build handoff business reference for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record); err != nil {
+		return err
+	}
+	if err := insertLiabilityHandoffEntry(ctx, tx, handoffRef, businessRef, record, input); err != nil {
+		return err
+	}
+	if err := appendFirstReturnStanding(ctx, tx, record, handoffRef); err != nil {
+		return err
+	}
+	if err := setReturnStandingVersion(ctx, tx, record); err != nil {
+		return err
+	}
+	if err := moveVersionToHandedOver(ctx, tx, record, input.now); err != nil {
+		return err
+	}
+	return publishLiabilityHandoffRequested(ctx, tx, handoffRef, record, input)
+}
+
+func insertLiabilityHandoff(ctx context.Context, tx pgx.Tx, handoffRef string,
+	record assessmentVersionRecord,
+) error {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO liability_handoff
+		 (reference, "return", registration_reference, cause, state, revision)
+		 VALUES ($1, $2, $3, $4, $5, 1)`,
+		handoffRef, record.returnRef, record.registrationReference,
+		HandoffCauseFirstPosting, HandoffStateRequested); err != nil {
+		return fmt.Errorf("insert liability handoff %s for %s: %w",
+			handoffRef, record.returnRef, err)
+	}
+	return nil
+}
+
+func insertLiabilityHandoffEntry(ctx context.Context, tx pgx.Tx, handoffRef, businessRef string,
+	record assessmentVersionRecord, input assessmentInput,
+) error {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO liability_handoff_entry
+		 (handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
+		 VALUES ($1, 1, $2, $3, $4, $5, $6, '')`,
+		handoffRef, HandoffEntryPost, businessRef, record.versionNo,
+		input.assessedMinor, input.view.Currency); err != nil {
+		return fmt.Errorf("insert liability handoff entry %s for %s: %w",
+			businessRef, record.returnRef, err)
+	}
+	return nil
+}
+
+func appendFirstReturnStanding(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, handoffRef string,
+) error {
+	sequence, err := nextReturnStandingSequence(ctx, tx, record.returnRef)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO return_standing
+		 ("return", sequence, version_no, cause, handoff)
+		 VALUES ($1, $2, $3, $4, $5)`,
+		record.returnRef, sequence, record.versionNo,
+		returnStandingCauseFirst, handoffRef); err != nil {
+		return fmt.Errorf("insert return standing %s/%d: %w",
+			record.returnRef, sequence, err)
+	}
+	return nil
+}
+
+func nextReturnStandingSequence(ctx context.Context, tx pgx.Tx, returnRef string) (int, error) {
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM return_standing WHERE "return" = $1`,
+		returnRef).Scan(&sequence); err != nil {
+		return 0, fmt.Errorf("next return standing sequence for %s: %w", returnRef, err)
+	}
+	return sequence, nil
+}
+
+func setReturnStandingVersion(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord,
+) error {
+	tag, err := tx.Exec(ctx,
+		`UPDATE tax_return
+		 SET standing_version = $2, revision = revision + 1
+		 WHERE reference = $1 AND standing_version = 0`,
+		record.returnRef, record.versionNo)
+	if err != nil {
+		return fmt.Errorf("set standing version for return %s: %w", record.returnRef, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("set standing version for return %s: standing pointer changed concurrently",
+			record.returnRef)
+	}
+	return nil
+}
+
+func moveVersionToHandedOver(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, now time.Time,
+) error {
+	tag, err := tx.Exec(ctx,
+		`UPDATE return_version SET state = $3, revision = revision + 1
+		 WHERE "return" = $1 AND version_no = $2 AND state = $4`,
+		record.returnRef, record.versionNo, ReturnStateHandedOver, ReturnStateAssessed)
+	if err != nil {
+		return fmt.Errorf("hand over return version %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("hand over return version %s/v%d: state changed concurrently",
+			record.returnRef, record.versionNo)
+	}
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM return_version_history
+		 WHERE "return" = $1 AND version_no = $2`,
+		record.returnRef, record.versionNo).Scan(&sequence); err != nil {
+		return fmt.Errorf("next handoff history sequence for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO return_version_history
+		 ("return", version_no, sequence, from_state, to_state, cause, actor, recorded_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		record.returnRef, record.versionNo, sequence,
+		ReturnStateAssessed, ReturnStateHandedOver, returnVersionCauseHandedOver,
+		assessmentActor, now); err != nil {
+		return fmt.Errorf("append handoff history for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	return nil
+}
+
+func publishLiabilityHandoffRequested(ctx context.Context, tx pgx.Tx, handoffRef string,
+	record assessmentVersionRecord, input assessmentInput,
+) error {
+	firstFiledOn := record.firstFiledOn
+	if firstFiledOn == "" {
+		firstFiledOn = record.filedOn
+	}
+	payload, err := BuildLiabilityHandoffRequested(HandoffRequestInput{
+		HandoffReference:      handoffRef,
+		RegistrationReference: record.registrationReference,
+		TaxpayerReference:     record.taxpayerReference,
+		TaxType:               record.taxType,
+		ReturnReference:       record.returnRef,
+		ReturnType:            record.returnType,
+		PeriodStart:           record.periodStart,
+		PeriodEnd:             record.periodEnd,
+		Cause:                 HandoffCauseFirstPosting,
+		Entries: []HandoffEntryInput{{
+			Kind:      HandoffEntryPost,
+			VersionNo: record.versionNo,
+			Sequence:  1,
+			Amount:    input.view.AssessedTaxDue,
+			Currency:  input.view.Currency,
+		}},
+		DueDate:          record.effectiveDueDate,
+		StatutoryDueDate: record.statutoryDueDate,
+		FiledAt:          record.filedAt.UTC(),
+		FiledOn:          record.filedOn,
+		FirstFiledOn:     firstFiledOn,
+	})
+	if err != nil {
+		return fmt.Errorf("build liability_handoff_requested for %s: %w",
+			record.returnRef, err)
+	}
+	sequence, err := nextObligationEventSequence(ctx, tx,
+		record.registrationReference, record.subjectRevision)
+	if err != nil {
+		return err
+	}
+	event, err := NewEvent(
+		"liability-handoff-requested:"+handoffRef,
+		ActionLiabilityHandoffRequested, record.registrationReference,
+		record.subjectRevision, sequence, input.now, payload)
+	if err != nil {
+		return fmt.Errorf("build liability_handoff_requested event for %s: %w",
+			record.returnRef, err)
+	}
+	if _, err := Append(ctx, tx, event); err != nil {
+		return fmt.Errorf("append liability_handoff_requested event for %s: %w",
+			record.returnRef, err)
+	}
+	return nil
+}
