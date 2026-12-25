@@ -1,0 +1,7 @@
+{
+  "schema_id": "ReturnVersionSuperseded",
+  "schema_version": 1,
+  "return": "RET-000001",
+  "old_version": 1,
+  "new_version": 2
+}

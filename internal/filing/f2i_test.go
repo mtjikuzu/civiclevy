@@ -75,13 +75,13 @@ func f2iSnapshot(t *testing.T, st *store.Store) string {
 	return snapshot
 }
 
-func f2iVersionRow(t *testing.T, st *store.Store, ref string, version int) string {
+func f2iVersionRow(t *testing.T, st *store.Store, ref string) string {
 	t.Helper()
 	var row string
 	if err := st.QueryRow(t.Context(),
 		`SELECT to_jsonb(v)::text FROM return_version v
-		 WHERE v."return" = $1 AND v.version_no = $2`, ref, version).Scan(&row); err != nil {
-		t.Fatalf("read version row %s/v%d: %v", ref, version, err)
+		 WHERE v."return" = $1 AND v.version_no = 1`, ref).Scan(&row); err != nil {
+		t.Fatalf("read version row %s/v1: %v", ref, err)
 	}
 	return row
 }
@@ -123,7 +123,7 @@ func f2iStartAndEdit(t *testing.T, handler http.Handler, ref string) {
 func TestF2iAmendmentCreatesVersionTwoAndLeavesVersionOneAndObligationUnchanged(t *testing.T) {
 	t.Parallel()
 	handler, st, ref := f2iPostedReturn(t)
-	versionOne := f2iVersionRow(t, st, ref, 1)
+	versionOne := f2iVersionRow(t, st, ref)
 	obligation := f2iObligationRow(t, st)
 
 	started := f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPost,
@@ -163,7 +163,7 @@ func TestF2iAmendmentCreatesVersionTwoAndLeavesVersionOneAndObligationUnchanged(
 		t.Fatalf("amended version digest %s equals the original digest", submitted.Digest)
 	}
 
-	if got := f2iVersionRow(t, st, ref, 1); got != versionOne {
+	if got := f2iVersionRow(t, st, ref); got != versionOne {
 		t.Fatalf("version 1 changed:\nbefore=%s\nafter=%s", versionOne, got)
 	}
 	if got := f2iObligationRow(t, st); got != obligation {
@@ -171,9 +171,9 @@ func TestF2iAmendmentCreatesVersionTwoAndLeavesVersionOneAndObligationUnchanged(
 	}
 	detail := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(ref, 2), "", ""), http.StatusOK)
-	if detail.State != filing.ReturnStateAssessed || detail.PriorVersion != 1 ||
+	if detail.State != filing.ReturnStateHandedOver || detail.PriorVersion != 1 ||
 		string(detail.Content.Fields["box_05_net_tax_due"]) != `"12000.00"` {
-		t.Fatalf("stored version 2 = %+v, want assessed", detail)
+		t.Fatalf("stored version 2 = %+v, want handed over", detail)
 	}
 	first := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(ref, 1), "", ""), http.StatusOK)
@@ -200,10 +200,10 @@ func f2iAssertAmendmentCounts(t *testing.T, st *store.Store, ref string) {
 		Scan(&versions, &receipts, &assessments, &standing, &handoffs, &amendedEvents); err != nil {
 		t.Fatalf("read amendment counts: %v", err)
 	}
-	if versions != 2 || receipts != 2 || assessments != 2 || standing != 1 ||
-		handoffs != 1 || amendedEvents != 1 {
+	if versions != 2 || receipts != 2 || assessments != 2 || standing != 2 ||
+		handoffs != 2 || amendedEvents != 1 {
 		t.Fatalf("amendment counts = versions %d receipts %d assessments %d standing %d "+
-			"handoffs %d amended events %d, want 2/2/2/1/1/1",
+			"handoffs %d amended events %d, want 2/2/2/2/2/1",
 			versions, receipts, assessments, standing, handoffs, amendedEvents)
 	}
 	var latest, standingVersion int
@@ -212,8 +212,8 @@ func f2iAssertAmendmentCounts(t *testing.T, st *store.Store, ref string) {
 		ref).Scan(&latest, &standingVersion); err != nil {
 		t.Fatalf("read return version counters: %v", err)
 	}
-	if latest != 2 || standingVersion != 1 {
-		t.Fatalf("return counters = latest %d standing %d, want 2 and 1 before F2j", latest, standingVersion)
+	if latest != 2 || standingVersion != 2 {
+		t.Fatalf("return counters = latest %d standing %d, want 2 and 2", latest, standingVersion)
 	}
 }
 
