@@ -45,7 +45,7 @@ type RepresentativeAgent struct {
 	Revision       int       `json:"revision"`
 	CreatedAt      time.Time `json:"created_at"`
 
-	principal string
+	principal string `json:"-"`
 }
 
 func representativeReference() string {

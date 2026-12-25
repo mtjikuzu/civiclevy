@@ -17,11 +17,11 @@ const mandateSelect = `SELECT m.reference, m.client, m.representative, m.represe
        to_char(m.valid_from, 'YYYY-MM-DD'), to_char(m.valid_until, 'YYYY-MM-DD'),
        m.state, m.granted_by, m.granted_at, m.accepted_by, m.accepted_at,
        m.ended_by, m.ended_at, m.end_reason, m.pack_version, m.revision, m.created_at,
-       ct.reference, ct.tin, rt.reference, rt.tin, ra.state, rp.owner
+       ct.reference, ct.tin, rt.reference, rt.tin, ra.state,
+       (SELECT principal_party.owner FROM party principal_party WHERE principal_party.reference = rt.party)
 FROM representative_mandate m
 JOIN taxpayer ct ON ct.reference = m.client
 JOIN taxpayer rt ON rt.reference = m.representative
-JOIN party rp ON rp.reference = rt.party
 JOIN representative_agent ra ON ra.reference = m.representative_agent`
 
 func scanMandate(scanner rowScanner) (RepresentativeMandate, error) {

@@ -107,7 +107,7 @@ type RepresentativeMandate struct {
 	Revision                int        `json:"revision"`
 	CreatedAt               time.Time  `json:"created_at"`
 
-	representativePrincipal string
+	representativePrincipal string `json:"-"`
 }
 
 func mandateReference() string {
