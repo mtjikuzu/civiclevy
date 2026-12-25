@@ -539,6 +539,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingRequestHistoryEntry":         reflect.TypeOf(filing.RequestHistoryEntry{}),
 		"GroupExtensionMember":              reflect.TypeOf(filing.GroupExtensionMemberView{}),
 		"FilingWorkItem":                    reflect.TypeOf(filing.WorkItem{}),
+		"FilingPerformanceReport":           reflect.TypeOf(filing.PerformanceReport{}),
+		"FilingPerformanceReportRow":        reflect.TypeOf(filing.PerformanceReportRow{}),
 		"ReturnAssessment":                  reflect.TypeOf(filing.AssessmentView{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),

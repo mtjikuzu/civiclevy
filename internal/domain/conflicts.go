@@ -166,6 +166,7 @@ const (
 	ReasonReturnAlreadyFiled               Code = "return_already_filed"
 	ReasonDeemedNotEligible                Code = "deemed_not_eligible"
 	ReasonActualReturnExists               Code = "actual_return_exists"
+	ReasonReportNotReady                   Code = "report_not_ready"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonOfficeScope        Code = "office_scope"
@@ -231,6 +232,7 @@ func AllConflictReasons() []Code {
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
+		ReasonReportNotReady,
 	}
 }
 
