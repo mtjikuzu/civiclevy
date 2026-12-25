@@ -154,7 +154,7 @@ func TestF4kPostFilingFindingOnSalesAboveHistoryAverageLeavesReturnUnchanged(t *
 	pack := f4kPack(t, f4kHistoryRule(countrypack.ValidationVisibilityOfficer))
 	st := openFilingTestStore(t)
 	clock := &f1lMutableClock{at: f1iInstant.Add(time.Hour)}
-	handler := filing.NewReturnHandler(st, pack, clock)
+	handler := filing.NewReturnHandler(st, pack, clock, f1oTestOptions()...)
 	refs := f4kSeedPeriods(t, st, handler,
 		[]int64{10000000, 10000000, 10000000, 40000000})
 	current := refs[len(refs)-1]
@@ -243,7 +243,7 @@ func TestF4kTaxpayerFindingIsVisibleToOwnerAndOfficer(t *testing.T) {
 	pack := f4kPack(t, f4kHistoryRule(countrypack.ValidationVisibilityOfficer), taxpayerRule)
 	st := openFilingTestStore(t)
 	clock := &f1lMutableClock{at: f1iInstant.Add(time.Hour)}
-	handler := filing.NewReturnHandler(st, pack, clock)
+	handler := filing.NewReturnHandler(st, pack, clock, f1oTestOptions()...)
 	refs := f4kSeedPeriods(t, st, handler,
 		[]int64{10000000, 10000000, 10000000, 40000000})
 	current := refs[len(refs)-1]
@@ -286,7 +286,7 @@ func TestF4kMissingDefinitionRecordsFailureWithoutFindingsOrStateChange(t *testi
 	base := f1iPack(t)
 	st := openFilingTestStore(t)
 	clock := &f1lMutableClock{at: f1iInstant.Add(time.Hour)}
-	handler := filing.NewReturnHandler(st, base, clock)
+	handler := filing.NewReturnHandler(st, base, clock, f1oTestOptions()...)
 	refs := f4kSeedPeriods(t, st, handler,
 		[]int64{10000000, 10000000, 10000000, 40000000})
 	current := refs[len(refs)-1]
