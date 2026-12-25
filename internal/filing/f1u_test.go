@@ -160,7 +160,7 @@ func TestF1uAcknowledgementMarksVersionPostedOnce(t *testing.T) {
 		f1uJournalReference, 2)
 	f1uAssertVersionRow(t, st, opened.Reference, filing.ReturnStatePosted, 4, 4)
 	f1uAssertPostedHistory(t, st, opened.Reference, ackAt)
-	f1uAssertPostedEvent(t, st, opened.Reference, handoffRef)
+	f1uAssertPostedEvent(t, st, opened.Reference, handoffRef, f1sAmount42500)
 	f1uAssertPostedVersionRead(t, st, opened.Reference)
 
 	before := f1uSnapshot(t, st)
@@ -206,7 +206,7 @@ func f1uAssertPostedHistory(t *testing.T, st *store.Store, returnRef string, at 
 	}
 }
 
-func f1uAssertPostedEvent(t *testing.T, st *store.Store, returnRef, handoffRef string) {
+func f1uAssertPostedEvent(t *testing.T, st *store.Store, returnRef, handoffRef, amount string) {
 	t.Helper()
 	var eventID, eventType, source, subject, payloadJSON string
 	var revision, sequence int
@@ -235,7 +235,7 @@ func f1uAssertPostedEvent(t *testing.T, st *store.Store, returnRef, handoffRef s
 		SchemaVersion:    filing.LiabilityHandoffSchemaVersion,
 		Return:           returnRef,
 		Version:          1,
-		Amount:           f1sAmount42500,
+		Amount:           amount,
 		Currency:         f1sCurrency,
 		JournalReference: f1uJournalReference,
 	}
