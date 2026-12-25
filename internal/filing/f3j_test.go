@@ -234,7 +234,7 @@ func TestF3jDormantPackWaivesNilObligationsAndReactivationDerivesForward(t *test
 		"taxpayer_reactivated", "", "2027-12-05")
 	receiveLifecycle(t, receiver, reactivated)
 	assertReactivatedViews(t, st, vat, paye)
-	assertReactivatedObligations(t, st, vat)
+	assertReactivatedObligations(t, st, vat, paye)
 }
 
 func assertDormantViews(t *testing.T, st *store.Store, registrations ...string) {
@@ -270,23 +270,29 @@ func assertDormantObligations(t *testing.T, st *store.Store, vat, paye, sourceEv
 		}
 	}
 	assertMovedHistory(t, st, vat, "waived", "dormant", sourceEvent, 5)
-	for period, got := range readLifecycleObligations(t, st, paye) {
-		if got.state != filing.ObligationScheduled || got.cancelReason != "" || got.revision != 1 {
-			t.Fatalf("non-nil-eligible PAYE %s after dormancy = %+v, want untouched", period, got)
+	payeAfter := readLifecycleObligations(t, st, paye)
+	for _, period := range []string{"2027-06-01", "2027-07-01", "2027-08-01", "2027-09-01", "2027-10-01", "2027-11-01"} {
+		got := payeAfter[period]
+		if got.state != "waived" || got.cancelReason != "dormant" || got.revision != 2 {
+			t.Fatalf("PAYE period %s after dormancy = %+v, want waived with cause dormant", period, got)
 		}
 	}
+	assertMovedHistory(t, st, paye, "waived", "dormant", sourceEvent, 6)
 }
 
-func assertReactivatedObligations(t *testing.T, st *store.Store, vat string) {
+func assertReactivatedObligations(t *testing.T, st *store.Store, registrations ...string) {
 	t.Helper()
-	vatReactivated := readLifecycleObligations(t, st, vat)
-	if got := vatReactivated["2027-11-01"]; got.state != "waived" || got.cancelReason != "dormant" {
-		t.Fatalf("November VAT after reactivation = %+v, want still waived", got)
-	}
-	for _, period := range []string{"2027-12-01", "2028-01-01", "2028-02-01", "2028-03-01"} {
-		got, found := vatReactivated[period]
-		if !found || got.state != filing.ObligationScheduled || got.revision != 1 {
-			t.Fatalf("VAT period %s after reactivation = %+v found=%v, want newly derived", period, got, found)
+	for _, registration := range registrations {
+		reactivated := readLifecycleObligations(t, st, registration)
+		if got := reactivated["2027-11-01"]; got.state != "waived" || got.cancelReason != "dormant" {
+			t.Fatalf("%s November after reactivation = %+v, want still waived", registration, got)
+		}
+		for _, period := range []string{"2027-12-01", "2028-01-01", "2028-02-01", "2028-03-01"} {
+			got, found := reactivated[period]
+			if !found || got.state != filing.ObligationScheduled || got.revision != 1 {
+				t.Fatalf("%s period %s after reactivation = %+v found=%v, want newly derived",
+					registration, period, got, found)
+			}
 		}
 	}
 }

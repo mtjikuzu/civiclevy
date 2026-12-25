@@ -1,0 +1,66 @@
+{
+  "returnType": "paye_monthly",
+  "version": 1,
+  "edition": "Simple PAYE 1",
+  "effectiveFrom": "2026-01-01",
+  "fields": [
+    { "id": "total_remuneration", "type": "money", "required": true },
+    { "id": "total_paye_declared", "type": "money", "required": true }
+  ],
+  "taxDueField": "total_paye_declared",
+  "nilTemplate": {
+    "total_remuneration": "0.00",
+    "total_paye_declared": "0.00"
+  },
+  "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "computations": [
+    {
+      "target": "total_paye_declared",
+      "kind": "multiply_rate",
+      "inputs": ["total_remuneration"],
+      "rateTable": "withholding"
+    }
+  ],
+  "validations": [
+    {
+      "kind": "equals_computed",
+      "tier": "blocking",
+      "reason": "total_mismatch",
+      "pointer": "/fields/total_paye_declared",
+      "target": "total_paye_declared"
+    },
+    {
+      "kind": "compare",
+      "tier": "blocking",
+      "reason": "negative_not_allowed",
+      "pointer": "/fields/total_paye_declared",
+      "left": "total_paye_declared",
+      "operator": "gte",
+      "value": "0.00"
+    },
+    {
+      "kind": "compare",
+      "tier": "blocking",
+      "reason": "remuneration_negative",
+      "pointer": "/fields/total_remuneration",
+      "left": "total_remuneration",
+      "operator": "gte",
+      "value": "0.00"
+    },
+    {
+      "kind": "guard",
+      "tier": "warning",
+      "reason": "paye_ratio_high",
+      "pointer": "/fields/total_paye_declared",
+      "name": "paye_ratio_high",
+      "expression": "total_paye_declared * 100 <= total_remuneration * 50"
+    }
+  ],
+  "rateTables": {
+    "withholding": {
+      "rows": [
+        { "from": "2026-01-01", "rate": "10" }
+      ]
+    }
+  }
+}
