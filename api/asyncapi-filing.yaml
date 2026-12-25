@@ -12,6 +12,8 @@ info:
     <return reference>/v<version>/<post or reverse>/<sequence>.
 defaultContentType: application/json
 x-catalogue:
+  chronic_nil_detected:
+    - '#/channels/risk/messages/chronic_nil_detected'
   filing_extension_decision:
     - '#/channels/requests/messages/extension_decision'
   filing_fact_of_filing_receipt:
@@ -159,8 +161,30 @@ channels:
       submitted:
         x-actions: [return_submitted]
         payload: {$ref: '#/components/schemas/ReturnSubmitted'}
+  risk:
+    address: filing.risk_facts
+    description: Filing's risk facts, ordered by registration reference.
+    messages:
+      chronic_nil_detected:
+        x-actions: [chronic_nil_detected]
+        payload: {$ref: '#/components/schemas/ChronicNilDetected'}
 components:
   schemas:
+    ChronicNilDetected:
+      type: object
+      required: [schema_id, schema_version, registration_reference, count, periods]
+      properties:
+        schema_id: {type: string, const: ChronicNilDetected}
+        schema_version: {type: integer, const: 1}
+        registration_reference: {type: string, minLength: 1}
+        count: {type: integer, minimum: 1}
+        periods: {type: array, minItems: 1, items: {$ref: '#/components/schemas/ChronicNilDetectedPeriod'}}
+    ChronicNilDetectedPeriod:
+      type: object
+      required: [period_start, period_end]
+      properties:
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
     Event:
       type: object
       required: [specversion, id, source, type, subject, time, sequence, data]

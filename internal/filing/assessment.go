@@ -342,6 +342,9 @@ func (a *AssessmentService) assessVersionTx(ctx context.Context, tx pgx.Tx,
 	if err := a.handoffAssessedVersion(ctx, tx, record, input); err != nil {
 		return false, err
 	}
+	if err := a.publishChronicNilDetected(ctx, tx, record, now); err != nil {
+		return false, err
+	}
 	return true, nil
 }
 
