@@ -181,7 +181,11 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		payload.AcknowledgedAt); err != nil {
 		return err
 	}
-	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+	if err := publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+		posting.versionNo, payload.AcknowledgedAt); err != nil {
+		return err
+	}
+	return publishFilingRevisionNoticeIfNeeded(ctx, tx, h.pack, handoff,
 		posting.versionNo, payload.AcknowledgedAt)
 }
 

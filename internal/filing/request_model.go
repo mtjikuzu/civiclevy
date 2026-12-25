@@ -85,6 +85,8 @@ type RequestView struct {
 	VersionRevision int                                     `json:"version_revision,omitempty"`
 	Fields          map[string]json.RawMessage              `json:"fields,omitempty"`
 	Schedules       map[string][]map[string]json.RawMessage `json:"schedules,omitempty"`
+	Changes         []ReturnChange                          `json:"changes,omitempty"`
+	TaxDueChange    string                                  `json:"tax_due_change,omitempty"`
 }
 
 // ExtensionRequestInput is the body of POST .../extension-requests.

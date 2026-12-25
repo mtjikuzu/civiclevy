@@ -1533,7 +1533,11 @@ its state, reason, extension due dates when applicable, revision and history.
 `POST /api/v1/filing-requests/{request}/withdrawal` moves a `proposed` request
 to `withdrawn`. The applicant owner who proposed it may read and withdraw it;
 another applicant receives `404` and a caller without the applicant role
-receives `403` `role_missing`.
+receives `403` `role_missing`. An officer in the subject registration's office
+and segment may read the request; for an `officer_revision` request that read
+returns `changes` and `tax_due_change` instead of the full proposed content,
+listing only the changed boxes and schedule cells with both values and signed
+differences.
 
 Field validation answers `422` with `/reason` `reason_required` when the reason
 is absent, `/reason` `too_long` above 500 characters, `/requested_days`
@@ -1593,7 +1597,11 @@ role receives `403` `role_missing`; an out-of-scope office receives `403`
 answers `409` `request_changed`. A completing approval of an extension writes
 its extension fact, moves the effective due date while leaving the statutory
 date unchanged, returns an overdue obligation to its clock state, and publishes
-the due-date change and the decision notice event.
+the due-date change and the decision notice event. A completing approval of an
+officer revision creates a version of kind `officer_revision`, sends it through
+assessment and supersession, and publishes `filing_revision_notice` with the
+changed boxes when Accounting acknowledges the new version; if the standing
+version changed since the proposal, the approval answers `409` `request_changed`.
 
 `POST /api/v1/group-extension-requests` lets an officer propose one extension
 for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`

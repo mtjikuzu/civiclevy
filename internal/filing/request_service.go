@@ -33,6 +33,7 @@ type RequestService struct {
 	pack             *countrypack.Pack
 	clock            clock.Clock
 	intakeCorrection IntakeCorrectionApplier
+	assessment       *AssessmentService
 }
 
 // NewRequestService builds the request service over a Filing store, pack and
@@ -43,7 +44,10 @@ func NewRequestService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	s := &RequestService{store: st, pack: pack, clock: c}
+	s := &RequestService{
+		store: st, pack: pack, clock: c,
+		assessment: NewAssessmentService(st, pack, c),
+	}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -442,11 +446,14 @@ func checkExtensionLimit(ctx context.Context, tx pgx.Tx, record obligationRecord
 	return nil
 }
 
-// GetRequest returns one request when actor proposed it.
+// GetRequest returns one request when actor proposed it, or an officer in the
+// subject's office and segment scope reads it. An officer reading an officer
+// revision sees only the differences from the standing version.
 func (s *RequestService) GetRequest(ctx context.Context, actor auth.Principal,
 	ref string,
 ) (RequestView, error) {
-	if err := requireRequestApplicant(actor); err != nil {
+	applicant, staff, err := requestReadActor(actor)
+	if err != nil {
 		return RequestView{}, err
 	}
 	if s.store == nil {
@@ -456,14 +463,60 @@ func (s *RequestService) GetRequest(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return RequestView{}, err
 	}
-	if !found || req.ProposedBy != string(actor.ID) {
+	if !found {
 		return RequestView{}, domain.ErrNotFound
 	}
-	history, err := loadRequestHistory(ctx, s.store, ref)
+	if applicant && req.ProposedBy == string(actor.ID) {
+		return requestViewWithHistory(ctx, s.store, req)
+	}
+	if !staff {
+		return RequestView{}, domain.ErrNotFound
+	}
+	return s.staffRequestReadView(ctx, actor, req)
+}
+
+func requestReadActor(actor auth.Principal) (bool, bool, error) {
+	applicant := actor.HasRole(auth.RoleApplicant)
+	staff := actor.HasAnyRole(obligationStaffRoles...)
+	if actor.ID == "" || (!applicant && !staff) {
+		return false, false, domain.NewForbidden(domain.ReasonRoleMissing, requestPointerRoles,
+			"caller lacks a role that may read filing requests")
+	}
+	if staff && !applicant && (actor.Office == "" || !actor.OfficeScoped(actor.Office)) {
+		return false, false, domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+			"principal has no assigned active office")
+	}
+	return applicant, staff, nil
+}
+
+func requestViewWithHistory(ctx context.Context, q requestQuerier,
+	req Request,
+) (RequestView, error) {
+	history, err := loadRequestHistory(ctx, q, req.Reference)
 	if err != nil {
 		return RequestView{}, err
 	}
 	return buildRequestView(req, history)
+}
+
+func (s *RequestService) staffRequestReadView(ctx context.Context, actor auth.Principal,
+	req Request,
+) (RequestView, error) {
+	inScope, err := s.staffRequestScope(ctx, actor, req)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if !inScope {
+		return RequestView{}, domain.ErrNotFound
+	}
+	view, err := requestViewWithHistory(ctx, s.store, req)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if req.Kind == RequestKindOfficerRevision {
+		return s.withOfficerRevisionDifferences(ctx, s.store, req, view)
+	}
+	return view, nil
 }
 
 // WithdrawRequest moves a proposed request to withdrawn and appends its
