@@ -117,9 +117,7 @@ func f1uAssertHandoffRow(t *testing.T, st *store.Store, handoffRef, state, journ
 	}
 }
 
-func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef, state string,
-	revision, historyRows int,
-) {
+func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef string) {
 	t.Helper()
 	var gotState string
 	var gotRevision int
@@ -128,9 +126,9 @@ func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef, state string,
 		returnRef).Scan(&gotState, &gotRevision); err != nil {
 		t.Fatalf("read version state: %v", err)
 	}
-	if gotState != state || gotRevision != revision {
-		t.Fatalf("version state/revision = %s/%d, want %s/%d",
-			gotState, gotRevision, state, revision)
+	if gotState != filing.ReturnStatePosted || gotRevision != 4 {
+		t.Fatalf("version state/revision = %s/%d, want %s/4",
+			gotState, gotRevision, filing.ReturnStatePosted)
 	}
 	var history int
 	if err := st.QueryRow(t.Context(),
@@ -138,8 +136,8 @@ func f1uAssertVersionRow(t *testing.T, st *store.Store, returnRef, state string,
 		returnRef).Scan(&history); err != nil {
 		t.Fatalf("count version history: %v", err)
 	}
-	if history != historyRows {
-		t.Fatalf("version history rows = %d, want %d", history, historyRows)
+	if history != 4 {
+		t.Fatalf("version history rows = %d, want 4", history)
 	}
 }
 
@@ -158,9 +156,9 @@ func TestF1uAcknowledgementMarksVersionPostedOnce(t *testing.T) {
 	}
 	f1uAssertHandoffRow(t, st, handoffRef, filing.HandoffStateAcknowledged,
 		f1uJournalReference, 2)
-	f1uAssertVersionRow(t, st, opened.Reference, filing.ReturnStatePosted, 4, 4)
+	f1uAssertVersionRow(t, st, opened.Reference)
 	f1uAssertPostedHistory(t, st, opened.Reference, ackAt)
-	f1uAssertPostedEvent(t, st, opened.Reference, handoffRef)
+	f1uAssertPostedEvent(t, st, opened.Reference, handoffRef, f1sAmount42500)
 	f1uAssertPostedVersionRead(t, st, opened.Reference)
 
 	before := f1uSnapshot(t, st)
@@ -176,7 +174,7 @@ func TestF1uAcknowledgementMarksVersionPostedOnce(t *testing.T) {
 	if err := inbox.Receive(t.Context(), filing.Destination, secondID); err != nil {
 		t.Fatalf("receive reissued acknowledgement: %v", err)
 	}
-	f1uAssertVersionRow(t, st, opened.Reference, filing.ReturnStatePosted, 4, 4)
+	f1uAssertVersionRow(t, st, opened.Reference)
 	if got := f1sCount(t, st, `SELECT count(*) FROM outbox WHERE event_type = $1`,
 		filing.EventType(filing.ActionLiabilityPosted)); got != 1 {
 		t.Fatalf("liability_posted events = %d, want 1", got)
@@ -206,7 +204,7 @@ func f1uAssertPostedHistory(t *testing.T, st *store.Store, returnRef string, at 
 	}
 }
 
-func f1uAssertPostedEvent(t *testing.T, st *store.Store, returnRef, handoffRef string) {
+func f1uAssertPostedEvent(t *testing.T, st *store.Store, returnRef, handoffRef, amount string) {
 	t.Helper()
 	var eventID, eventType, source, subject, payloadJSON string
 	var revision, sequence int
@@ -235,7 +233,7 @@ func f1uAssertPostedEvent(t *testing.T, st *store.Store, returnRef, handoffRef s
 		SchemaVersion:    filing.LiabilityHandoffSchemaVersion,
 		Return:           returnRef,
 		Version:          1,
-		Amount:           f1sAmount42500,
+		Amount:           amount,
 		Currency:         f1sCurrency,
 		JournalReference: f1uJournalReference,
 	}

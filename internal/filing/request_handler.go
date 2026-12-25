@@ -31,7 +31,7 @@ var requestAccess = httproute.Access{
 	Ownership:         filingRequestAccessOwnerMode,
 	Office:            accessNoneValue,
 	RequiresPrincipal: true,
-	Description:       "The taxpayer applicant owner of the obligation or the owner who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.",
+	Description:       "The taxpayer applicant owner of the obligation or the principal who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.",
 }
 
 var extensionRequestAccess = httproute.Access{
@@ -43,7 +43,7 @@ var extensionRequestAccess = httproute.Access{
 	Ownership:         filingRequestAccessOwnerMode,
 	Office:            accessStaffScopeValue,
 	RequiresPrincipal: true,
-	Description:       "The taxpayer applicant owner proposes an extension; an officer in the obligation's office and segment proposes an extension override beyond the pack limit. Another applicant receives 404; a caller without an allowed role receives 403 role_missing; an out-of-scope officer receives 403 office_scope.",
+	Description:       "The taxpayer applicant owner, or an agent whose mandate covers request_extension for the obligation's tax type and today, proposes an extension; an officer in the obligation's office and segment proposes an extension override beyond the pack limit. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an out-of-scope officer receives 403 office_scope.",
 }
 
 var requestDecisionAccess = httproute.Access{
