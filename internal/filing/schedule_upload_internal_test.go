@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -21,11 +20,33 @@ import (
 
 var f4jInternalInstant = time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 
-func f4jInternalCSV(count int) string {
+func f4jCSVHeaderForTest(tin string) string {
+	return "employee_tin,gross_remuneration,pension_deduction,paye_withheld\n" +
+		tin + ",100.00,0.00,10.00\n"
+}
+
+func f4jInternalTINs(t *testing.T, pack *countrypack.Pack, count int) []string {
+	t.Helper()
+	rule := pack.TINRule()
+	tins := make([]string, 0, count)
+	for serial := int64(1); len(tins) < count; serial++ {
+		tin, skipped, err := rule.Issue(serial)
+		if err != nil {
+			t.Fatalf("issue TIN for serial %d: %v", serial, err)
+		}
+		if !skipped {
+			tins = append(tins, tin)
+		}
+	}
+	return tins
+}
+
+func f4jInternalCSV(t *testing.T, pack *countrypack.Pack, count int) string {
+	t.Helper()
 	var builder strings.Builder
 	builder.WriteString("employee_tin,gross_remuneration,pension_deduction,paye_withheld\n")
-	for i := 1; i <= count; i++ {
-		fmt.Fprintf(&builder, "TIN-%d,100.00,0.00,10.00\n", i)
+	for _, tin := range f4jInternalTINs(t, pack, count) {
+		builder.WriteString(tin + ",100.00,0.00,10.00\n")
 	}
 	return builder.String()
 }
@@ -68,7 +89,7 @@ func TestF4jInternalJobResumesMidFileWithoutDuplicatingRows(t *testing.T) {
 	actor := auth.Principal{ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}}
 	accepted, err := svc.acceptScheduleUpload(t.Context(), actor, returnRef, scheduleUploadInput{
 		scheduleCode: "paye_emp_list", fileName: "rows.csv", contentType: "text/csv",
-		content: []byte(f4jInternalCSV(250)),
+		content: []byte(f4jInternalCSV(t, svc.pack, 250)),
 	})
 	if err != nil {
 		t.Fatalf("accept upload: %v", err)
@@ -163,8 +184,9 @@ func TestF4jInternalParsersAndHelpers(t *testing.T) {
 	if !found {
 		t.Fatal("reference pack has no paye_emp_list schedule")
 	}
+	tin := f4jInternalTINs(t, pack, 1)[0]
 	if rows, err := parseScheduleUploadRows(schedule, draftImportFormatJSON,
-		[]byte("\xef\xbb\xbf"+`[{"employee_tin":"TIN-1","gross_remuneration":"100.00",`+
+		[]byte("\xef\xbb\xbf"+`[{"employee_tin":"`+tin+`","gross_remuneration":"100.00",`+
 			`"paye_withheld":"10.00"}]`)); err != nil || len(rows) != 1 {
 		t.Fatalf("JSON parser = %d rows, %v", len(rows), err)
 	}
@@ -201,14 +223,14 @@ func TestF4jInternalParsersAndHelpers(t *testing.T) {
 		t.Fatal("upload reference or digest shape is wrong")
 	}
 	seen := make(map[string]int)
-	first := json.RawMessage(`{"employee_tin":"TIN-1","gross_remuneration":"100.00","paye_withheld":"10.00"}`)
+	first := json.RawMessage(`{"employee_tin":"` + tin + `","gross_remuneration":"100.00","paye_withheld":"10.00"}`)
 	staged, issueCount, err := stageUploadRows(definition, schedule, pack,
 		[]json.RawMessage{first}, 1, seen)
 	if err != nil || issueCount != 0 || len(staged) != 1 ||
-		staged[0].rowKey != "TIN-1" || len(staged[0].issues) != 0 {
+		staged[0].rowKey != tin || len(staged[0].issues) != 0 {
 		t.Fatalf("stage first row = %+v issues=%d err=%v", staged, issueCount, err)
 	}
-	duplicate := json.RawMessage(`{"employee_tin":"TIN-1","gross_remuneration":"100.00","paye_withheld":"10.00"}`)
+	duplicate := json.RawMessage(`{"employee_tin":"` + tin + `","gross_remuneration":"100.00","paye_withheld":"10.00"}`)
 	staged, issueCount, err = stageUploadRows(definition, schedule, pack,
 		[]json.RawMessage{duplicate}, 101, seen)
 	if err != nil || issueCount != 1 || len(staged) != 1 ||
@@ -276,9 +298,10 @@ func TestF4jInternalServiceErrors(t *testing.T) {
 		t.Fatal("missing upload ProcessScheduleUpload returned nil error")
 	}
 	actor := auth.Principal{ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}}
+	secondTIN := f4jInternalTINs(t, svc.pack, 2)[1]
 	other, err := svc.acceptScheduleUpload(t.Context(), actor, returnRef, scheduleUploadInput{
 		scheduleCode: "paye_emp_list", fileName: "rows.csv", contentType: "text/csv",
-		content: []byte(strings.Replace(f4jInternalCSV(1), "TIN-1", "TIN-OTHER", 1)),
+		content: []byte(f4jCSVHeaderForTest(secondTIN)),
 	})
 	if err != nil {
 		t.Fatalf("accept pending upload: %v", err)

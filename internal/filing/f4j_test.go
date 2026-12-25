@@ -3,7 +3,6 @@ package filing_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -44,24 +43,43 @@ func f4jStatusPath(ref string) string {
 
 func f4jCode(value string) *string { return &value }
 
-func f4jCSVRow(index int) string {
-	return fmt.Sprintf("TIN-%d,100.00,0.00,10.00\n", index)
+func f4jTINs(t *testing.T, count int) []string {
+	t.Helper()
+	rule := f1iPack(t).TINRule()
+	tins := make([]string, 0, count)
+	for serial := int64(1); len(tins) < count; serial++ {
+		tin, skipped, err := rule.Issue(serial)
+		if err != nil {
+			t.Fatalf("issue TIN for serial %d: %v", serial, err)
+		}
+		if !skipped {
+			tins = append(tins, tin)
+		}
+	}
+	return tins
 }
 
-func f4jCSV(count int) string {
+func f4jCSVWithTINs(tins []string) string {
 	var builder strings.Builder
 	builder.WriteString(f4jCSVHeader)
-	for i := 1; i <= count; i++ {
-		builder.WriteString(f4jCSVRow(i))
+	for _, tin := range tins {
+		builder.WriteString(tin + ",100.00,0.00,10.00\n")
 	}
 	return builder.String()
 }
 
-func f4jJSONRows(count int) string {
+func f4jCSV(t *testing.T, count int) string {
+	t.Helper()
+	return f4jCSVWithTINs(f4jTINs(t, count))
+}
+
+func f4jJSONRows(t *testing.T, count int) string {
+	t.Helper()
+	tins := f4jTINs(t, count)
 	rows := make([]map[string]string, 0, count)
-	for i := 1; i <= count; i++ {
+	for _, tin := range tins {
 		rows = append(rows, map[string]string{
-			"employee_tin": fmt.Sprintf("TIN-%d", i), "gross_remuneration": "100.00",
+			"employee_tin": tin, "gross_remuneration": "100.00",
 			"pension_deduction": "0.00", "paye_withheld": "10.00",
 		})
 	}
@@ -195,7 +213,8 @@ func TestF4jUploadsFiveThousandRowsAndDraftHoldsThem(t *testing.T) {
 	t.Parallel()
 	handler, st, ref := f4jScenario(t)
 	before := f1iSnapshot(t, st)
-	content := f4jCSV(5000)
+	tins := f4jTINs(t, 5000)
+	content := f4jCSVWithTINs(tins)
 	rec := f4jPost(t, handler, f1eOwner1(), ref, f4jUploadSpec{
 		scheduleCode: f4jCode("paye_emp_list"), fileName: "employees.csv", content: []byte(content),
 	})
@@ -228,8 +247,8 @@ func TestF4jUploadsFiveThousandRowsAndDraftHoldsThem(t *testing.T) {
 		t.Fatalf("draft revision=%d rows=%d, want revision 2 with 5000 rows",
 			draft.Revision, len(rows))
 	}
-	if string(rows[0]["employee_tin"]) != `"TIN-1"` ||
-		string(rows[4999]["employee_tin"]) != `"TIN-5000"` ||
+	if string(rows[0]["employee_tin"]) != `"`+tins[0]+`"` ||
+		string(rows[4999]["employee_tin"]) != `"`+tins[4999]+`"` ||
 		string(rows[4999]["paye_withheld"]) != `"10.00"` {
 		t.Fatalf("draft schedule edges = %+v / %+v", rows[0], rows[4999])
 	}
@@ -273,16 +292,17 @@ func TestF4jReportsRowIssuesAcrossPagesAndLeavesDraftUnchanged(t *testing.T) {
 	if saved.Revision != 2 {
 		t.Fatalf("saved draft revision = %d, want 2", saved.Revision)
 	}
+	tins := f4jTINs(t, 2301)
 	var builder strings.Builder
 	builder.WriteString(f4jCSVHeader)
-	for i := 1; i <= 2301; i++ {
-		switch i {
+	for i, tin := range tins {
+		switch i + 1 {
 		case 17:
-			builder.WriteString("TIN-17,100.00,0.00,not-money\n")
+			builder.WriteString(tin + ",100.00,0.00,not-money\n")
 		case 2301:
-			builder.WriteString("TIN-2301,5.00,0.00,10.00\n")
+			builder.WriteString(tin + ",5.00,0.00,10.00\n")
 		default:
-			builder.WriteString(f4jCSVRow(i))
+			builder.WriteString(tin + ",100.00,0.00,10.00\n")
 		}
 	}
 	before := f1iSnapshot(t, st)
@@ -322,13 +342,13 @@ func TestF4jRejectsBadUploadRequestsWithoutWriting(t *testing.T) {
 		reason  string
 	}{
 		{"missing schedule code", f4jUploadSpec{
-			fileName: "rows.csv", content: []byte(f4jCSV(1)), omitCode: true,
+			fileName: "rows.csv", content: []byte(f4jCSV(t, 1)), omitCode: true,
 		}, "/schedule_code", "required"},
 		{"unknown schedule code", f4jUploadSpec{
-			scheduleCode: f4jCode("unknown"), fileName: "rows.csv", content: []byte(f4jCSV(1)),
+			scheduleCode: f4jCode("unknown"), fileName: "rows.csv", content: []byte(f4jCSV(t, 1)),
 		}, "/schedule_code", "unknown_field"},
 		{"unsupported format", f4jUploadSpec{
-			scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.xlsx", content: []byte(f4jCSV(1)),
+			scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.xlsx", content: []byte(f4jCSV(t, 1)),
 		}, "/file", "file_format"},
 		{"invalid CSV", f4jUploadSpec{
 			scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte("employee_tin\n\"unterminated\n"),
@@ -343,7 +363,7 @@ func TestF4jRejectsBadUploadRequestsWithoutWriting(t *testing.T) {
 			scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte(f4jCSVHeader + "TIN-1,100.00\n"),
 		}, "/file", "file_format"},
 		{"JSON not array", f4jUploadSpec{
-			scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.json", content: []byte(`{"employee_tin":"TIN-1"}`),
+			scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.json", content: []byte(`{"employee_tin":"bad"}`),
 		}, "/file", "file_format"},
 		{"JSON empty array", f4jUploadSpec{
 			scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.json", content: []byte(`[]`),
@@ -423,7 +443,7 @@ func TestF4jRejectsOversizeAndRowLimit(t *testing.T) {
 	obligation := f1iOpenInStore(t, limited, limitedStore)
 	limitedBefore := f1iSnapshot(t, limitedStore)
 	over := f1jProblem(t, f4jPost(t, limited, f1eOwner1(), obligation, f4jUploadSpec{
-		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte(f4jCSV(1)),
+		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte(f4jCSV(t, 1)),
 	}), http.StatusUnprocessableEntity)
 	if len(over.Errors) != 1 || over.Errors[0].Pointer != "/file" ||
 		over.Errors[0].Reason != "file_too_large" || over.Errors[0].Detail == "" {
@@ -436,7 +456,7 @@ func TestF4jRejectsOversizeAndRowLimit(t *testing.T) {
 	rowLimited := f4iPackWithScheduleLimit(t, 2)
 	rowHandler := filing.NewReturnHandler(st, rowLimited, f1iClock(), f1oTestOptions()...)
 	problem := f1jProblem(t, f4jPost(t, rowHandler, f1eOwner1(), ref, f4jUploadSpec{
-		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte(f4jCSV(3)),
+		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte(f4jCSV(t, 3)),
 	}), http.StatusUnprocessableEntity)
 	if len(problem.Errors) != 1 ||
 		problem.Errors[0].Pointer != "/schedules/paye_emp_list" ||
@@ -465,7 +485,7 @@ func TestF4jJSONUploadIsStoredOnceAndReadableByScopedStaff(t *testing.T) {
 	t.Parallel()
 	handler, _, ref := f4jScenario(t)
 	spec := f4jUploadSpec{
-		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.json", content: []byte(f4jJSONRows(2)),
+		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.json", content: []byte(f4jJSONRows(t, 2)),
 	}
 	accepted := f4jDecodeUpload(t, f4jPost(t, handler, f1eOwner1(), ref, spec),
 		http.StatusAccepted)
@@ -526,7 +546,7 @@ func TestF4jSubmissionAndDraftDeleteRefusedWhileUploadRuns(t *testing.T) {
 		t.Fatalf("refused submission changed state: before=%s after=%s", before, got)
 	}
 	uploadConflict := f1jProblem(t, f4jPost(t, handler, f1eOwner1(), ref, f4jUploadSpec{
-		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte(f4jCSV(1)),
+		scheduleCode: f4jCode("paye_emp_list"), fileName: "rows.csv", content: []byte(f4jCSV(t, 1)),
 	}), http.StatusConflict)
 	if len(uploadConflict.Errors) != 1 ||
 		uploadConflict.Errors[0].Reason != "upload_in_progress" {
@@ -550,7 +570,7 @@ func insertRunningUpload(t *testing.T, st *store.Store, ref string) {
 		  processed_rows, issue_count, created_by, created_at)
 		 VALUES ('upload-running', $1, 'paye_emp_list', 1, 'running', 'rows.csv',
 		         'text/csv', 'csv', $2, $3, 1, 0, 0, 'principal-owner', $4)`,
-		ref, digest, []byte(f4jCSV(1)), f1iInstant); err != nil {
+		ref, digest, []byte(f4jCSV(t, 1)), f1iInstant); err != nil {
 		t.Fatalf("insert running upload: %v", err)
 	}
 }
