@@ -12,8 +12,13 @@ const (
 	PaperDocumentsPath = "/api/v1/paper-documents/{document}"
 )
 
-// DocumentStateReceived is the state a counter document starts in.
+// DocumentStateReceived is the state a counter document starts in when its
+// capture mode waits for batch assembly or a decoded barcode payload.
 const DocumentStateReceived = "received"
+
+// DocumentStateInCapture is the state of a front-capture document whose
+// capture attempt is open for the intake officer.
+const DocumentStateInCapture = "in_capture"
 
 const (
 	pointerTin         = "/tin"

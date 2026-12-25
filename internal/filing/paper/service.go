@@ -242,13 +242,41 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	}); err != nil {
 		return DocumentView{}, err
 	}
+	state, err := routePaperDocument(ctx, tx, documentRef, captureMode)
+	if err != nil {
+		return DocumentView{}, err
+	}
 	if err := filePaperObligation(ctx, tx, record, documentRef, actor, now, in.StampDate); err != nil {
 		return DocumentView{}, err
 	}
 	if err := publishFactReceipt(ctx, tx, record, documentRef, receipt, in, now); err != nil {
 		return DocumentView{}, err
 	}
-	return buildDocumentView(documentRef, receipt, record, in, captureMode, actor), nil
+	view := buildDocumentView(documentRef, receipt, record, in, captureMode, actor)
+	view.State = state
+	return view, nil
+}
+
+// routePaperDocument moves a received document to in_capture when its return
+// type uses front capture, opening the intake officer's capture attempt at
+// once. Single, double and barcode documents stay received until batch
+// assembly or a decoded barcode payload claims them.
+func routePaperDocument(ctx context.Context, tx pgx.Tx, documentRef,
+	captureMode string,
+) (string, error) {
+	if captureMode != countrypack.CaptureModeFront {
+		return DocumentStateReceived, nil
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE paper_document SET state = $2 WHERE reference = $1 AND state = $3`,
+		documentRef, DocumentStateInCapture, DocumentStateReceived)
+	if err != nil {
+		return "", fmt.Errorf("route paper document %s: %w", documentRef, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return "", fmt.Errorf("route paper document %s: expected a received document", documentRef)
+	}
+	return DocumentStateInCapture, nil
 }
 
 func paperDocumentDigest(documentRef string, record paperObligation,

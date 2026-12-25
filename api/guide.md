@@ -1664,10 +1664,14 @@ never later: a later day answers `422` `stamp_date_in_future` at `/stamp_date`
 and an older day answers `422` `stamp_date_too_old` at `/stamp_date`. Malformed
 TINs answer `422` `invalid_tin` at `/tin`.
 
-In one transaction the route creates the paper document in state `received`,
-moves the obligation to `filed` with the stamp date as `first_filed_on`, issues
-one signed fact-of-filing receipt numbered from the receipt sequence, and
-publishes `filing_fact_of_filing_receipt`. A second receipt for a filed period
+In one transaction the route creates the paper document and routes it by the
+return type's capture mode: `front` opens a capture attempt for the intake
+officer at once and the document is `in_capture`, while `single`, `double` and
+`barcode` documents stay `received` waiting for batch assembly or a decoded
+barcode payload (F7p). The same transaction moves the obligation to `filed`
+with the stamp date as `first_filed_on`, issues one signed fact-of-filing
+receipt numbered from the receipt sequence, and publishes
+`filing_fact_of_filing_receipt`. A second receipt for a filed period
 answers `409` `return_already_filed`; a segment named in
 `filing.paper.mandatoryElectronicSegments` answers `409`
 `electronic_filing_required`; a window that has not opened answers `409`
