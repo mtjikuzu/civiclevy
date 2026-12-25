@@ -39,6 +39,7 @@ const (
 	maxDueRuleMonths       = 24
 	maxExtensionCount      = 100
 	maxExtensionNoticeDays = 366
+	maxReminderOffsetDays  = 366
 	maxGroupMembers        = 1000
 	maxBulkItems           = 1000
 	maxScheduleRows        = 100000
@@ -52,6 +53,7 @@ type FilingPolicy struct {
 	ReturnTypes             []ReturnType                `json:"returnTypes"`
 	Definitions             []ReturnDefinition          `json:"definitions,omitempty"`
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
+	Reminders               FilingReminders             `json:"reminders"`
 	Extensions              FilingExtensions            `json:"extensions"`
 	Handoffs                FilingHandoffs              `json:"handoffs"`
 	Lateness                FilingLateness              `json:"lateness"`
@@ -117,6 +119,13 @@ func (p *Pack) RequiresElectronicFiling(segment string) bool {
 // FilingLateness holds the window for counting earlier late filings.
 type FilingLateness struct {
 	LookbackMonths int `json:"lookbackMonths"`
+}
+
+// FilingReminders holds the offsets in statutory local days relative to an
+// obligation's effective due date at which a reminder is sent. Negative
+// offsets are before the due date and positive offsets after it.
+type FilingReminders struct {
+	Offsets []int `json:"offsets"`
 }
 
 // FilingFinalReturn holds the pack's deadline for the final return created by
@@ -206,47 +215,17 @@ func (p *Pack) ReturnType(code string) (ReturnType, bool) {
 }
 
 func (p *Pack) checkFiling() error {
-	if err := p.checkFilingApprovals(); err != nil {
-		return err
+	checks := []func() error{
+		p.checkFilingApprovals, p.checkObligationHorizon, p.checkDormantPolicy,
+		p.checkReminders, p.checkExtensions, p.checkHandoffAndLateness,
+		p.checkFinalReturn, p.checkNonFilers, p.checkPaper, p.checkRefunds,
+		p.checkReliefHoldFreshness, p.checkLimits, p.checkReturnTypes,
+		p.checkReturnDefinitions, p.checkVATDueDay,
 	}
-	if err := p.checkObligationHorizon(); err != nil {
-		return err
-	}
-	if err := p.checkDormantPolicy(); err != nil {
-		return err
-	}
-	if err := p.checkExtensions(); err != nil {
-		return err
-	}
-	if err := p.checkHandoffAndLateness(); err != nil {
-		return err
-	}
-	if err := p.checkFinalReturn(); err != nil {
-		return err
-	}
-	if err := p.checkNonFilers(); err != nil {
-		return err
-	}
-	if err := p.checkPaper(); err != nil {
-		return err
-	}
-	if err := p.checkRefunds(); err != nil {
-		return err
-	}
-	if err := p.checkReliefHoldFreshness(); err != nil {
-		return err
-	}
-	if err := p.checkLimits(); err != nil {
-		return err
-	}
-	if err := p.checkReturnTypes(); err != nil {
-		return err
-	}
-	if err := p.checkReturnDefinitions(); err != nil {
-		return err
-	}
-	if err := p.checkVATDueDay(); err != nil {
-		return err
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	return p.checkScheduledReturnTypes()
 }
@@ -272,6 +251,25 @@ func (p *Pack) checkFilingApprovals() error {
 func (p *Pack) checkObligationHorizon() error {
 	if p.Filing.ObligationHorizonMonths <= 0 {
 		return invalid("filing.obligationHorizonMonths", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkReminders() error {
+	const setting = "filing.reminders.offsets"
+	offsets := p.Filing.Reminders.Offsets
+	if len(offsets) == 0 {
+		return invalid(setting, "missing reminder offsets")
+	}
+	seen := make(map[int]bool, len(offsets))
+	for _, offset := range offsets {
+		if offset < -maxReminderOffsetDays || offset > maxReminderOffsetDays {
+			return invalid(setting, reasonImpossibleRange)
+		}
+		if seen[offset] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[offset] = true
 	}
 	return nil
 }
