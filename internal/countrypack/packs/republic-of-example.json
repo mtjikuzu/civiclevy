@@ -105,6 +105,12 @@
         "nil": { "allowed": true, "chronicThreshold": 6 },
         "backPeriodGraceDays": 30, "deemedEligible": true,
         "definitionFiles": ["republic-of-example/income_annual-v1.json"] },
+      { "code": "paye_annual", "taxType": "paye", "cadences": ["annual"], "opens": "period_end",
+        "captureMode": "single",
+        "dueRule": { "kind": "months_after_period_end", "months": 6, "day": 30 },
+        "nil": { "allowed": true, "chronicThreshold": 6 },
+        "backPeriodGraceDays": 30,
+        "definitionFiles": ["republic-of-example/paye_annual-v1.json"] },
       { "code": "paye_monthly", "taxType": "paye", "cadences": ["monthly"], "opens": "period_end",
         "captureMode": "single",
         "dueRule": { "kind": "day_of_following_month", "day": 15 },
@@ -198,6 +204,11 @@
     "filing_receipt": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing receipt {reference} for period {period_start} to {period_end}, notice {notice_number}. Contact {email} {phone}."}
+      ]
+    },
+    "filing_assessment_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Assessment notice {notice_number} for period {period_start} to {period_end}, version {version}: declared tax due {declared_tax_due}, assessed tax due {assessed_tax_due} {currency}, due {due_date}. Contact {email} {phone}."}
       ]
     },
     "credential_expiry": {

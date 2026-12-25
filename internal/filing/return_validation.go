@@ -49,7 +49,7 @@ func (s *ReturnService) ValidateDraft(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return ReturnValidation{}, err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return ReturnValidation{}, err
 	}
 	if record.viewState == ViewBootstrapping {
