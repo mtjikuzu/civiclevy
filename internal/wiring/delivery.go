@@ -165,6 +165,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 		if destination == outbox.TaskDestinationFiling {
 			subscriptions, sender, destinationGrant = filingDestinationSetup(subscriptions, router,
 				yearEndFiling, resumptionFiling, inbox, instructions)
+			eventSender = filingEventSender{inbox: inbox}
 		}
 		if err := registry.Register(delivery.Destination{
 			ID:            destination,
