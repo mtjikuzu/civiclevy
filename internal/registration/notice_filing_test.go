@@ -256,6 +256,113 @@ func TestNoticeReceiverRendersFilingReceiptOnceWithMaskedContact(t *testing.T) {
 	}
 }
 
+func filingReminderNoticeEvent(t *testing.T, taxpayer string, mutate func(map[string]any)) delivery.Event {
+	t.Helper()
+	payload := map[string]any{
+		"schema_id":              "FilingReminder",
+		"schema_version":         1,
+		"notice_number":          "notice-000002",
+		"taxpayer_reference":     taxpayer,
+		"registration_reference": "typereg-notice",
+		"obligation":             "obligation-000001",
+		"return_type":            "vat_monthly",
+		"period_start":           "2026-12-01",
+		"period_end":             "2027-01-01",
+		"due_date":               "2027-01-20",
+		"offset_days":            -7,
+		"step":                   "before_7",
+	}
+	if mutate != nil {
+		mutate(payload)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal reminder payload: %v", err)
+	}
+	return delivery.Event{
+		SpecVersion: "1.0",
+		ID:          "filing-reminder:obligation-000001:before_7",
+		Source:      filingNoticeSource,
+		Type:        filingNoticeTypePrefix + "filing_reminder",
+		Subject:     "typereg-notice",
+		Time:        time.Date(2027, 1, 13, 2, 0, 0, 0, time.UTC),
+		Action:      "filing_reminder",
+		Data:        raw,
+	}
+}
+
+func TestNoticeReceiverRendersFilingReminderAndRefusesMissingFields(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	assertFilingReminderRejectsMissingFields(t, s, receiver, app.TaxpayerRef)
+	assertFilingReminderRenderedOnce(t, s, receiver, app.TaxpayerRef)
+}
+
+func assertFilingReminderRejectsMissingFields(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
+	before := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`)
+	for _, field := range []string{"due_date", "offset_days", "step"} {
+		event := filingReminderNoticeEvent(t, taxpayer, func(p map[string]any) {
+			delete(p, field)
+		})
+		err := receiver.SendEvent(t.Context(), NoticeDestination, event)
+		if !errors.Is(err, domain.ErrMalformedPayload) {
+			t.Errorf("missing %s: err = %v, want malformed payload", field, err)
+		}
+		if got := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`); got != before {
+			t.Errorf("missing %s changed owner_notice rows: before=%d after=%d", field, before, got)
+		}
+	}
+}
+
+func assertFilingReminderRenderedOnce(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
+	event := filingReminderNoticeEvent(t, taxpayer, nil)
+	for range 2 {
+		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err != nil {
+			t.Fatalf("SendEvent: %v", err)
+		}
+	}
+	var count int
+	if err := s.store.QueryRow(t.Context(),
+		`SELECT count(*) FROM owner_notice WHERE event_id = $1 AND family = $2`,
+		event.ID, "filing_reminder").Scan(&count); err != nil {
+		t.Fatalf("count reminder notices: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("filing reminder notices = %d, want 1 after redelivery", count)
+	}
+	var channel, recipient, body, noticeNumber string
+	if err := s.store.QueryRow(t.Context(),
+		`SELECT channel, recipient, body, notice_number FROM owner_notice
+		 WHERE event_id = $1 AND family = 'filing_reminder'`, event.ID).
+		Scan(&channel, &recipient, &body, &noticeNumber); err != nil {
+		t.Fatalf("read reminder notice: %v", err)
+	}
+	if channel != "email" || recipient != "ada@example.test" || noticeNumber != "notice-000002" {
+		t.Fatalf("reminder notice = %s/%s number=%s", channel, recipient, noticeNumber)
+	}
+	assertReminderNoticeBody(t, body)
+}
+
+func assertReminderNoticeBody(t *testing.T, body string) {
+	t.Helper()
+	for _, want := range []string{"vat_monthly", "obligation-000001", "2026-12-01", "2027-01-01", "notice-000002"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("reminder notice body %q does not contain %q", body, want)
+		}
+	}
+	if strings.Contains(body, "ada@example.test") || strings.Contains(body, "+12345678") {
+		t.Errorf("reminder notice body %q exposes contact detail", body)
+	}
+}
+
 func TestNoticeReceiverRefusesMalformedFilingNoticeAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)

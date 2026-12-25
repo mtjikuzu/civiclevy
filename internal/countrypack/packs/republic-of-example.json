@@ -93,6 +93,9 @@
       "lookbackMonths": 12
     },
     "obligationHorizonMonths": 12,
+    "reminders": {
+      "offsets": [-7, -1, 1, 30, 60]
+    },
     "paper": {
       "maxBatchSize": 20,
       "mandatoryElectronicSegments": ["large"],
@@ -225,6 +228,11 @@
     "filing_assessment_notice": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Assessment notice {notice_number} for period {period_start} to {period_end}, version {version}: declared tax due {declared_tax_due}, assessed tax due {assessed_tax_due} {currency}, due {due_date}. Contact {email} {phone}."}
+      ]
+    },
+    "filing_reminder": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing reminder for {return_type} {obligation}, period {period_start} to {period_end}, notice {notice_number}."}
       ]
     },
     "credential_expiry": {
