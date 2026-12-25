@@ -204,6 +204,7 @@ func publishLiabilityHandoffRequested(ctx context.Context, tx pgx.Tx, handoffRef
 		FiledAt:          record.filedAt.UTC(),
 		FiledOn:          record.filedOn,
 		FirstFiledOn:     firstFiledOn,
+		Lateness:         input.view.Lateness,
 	})
 	if err != nil {
 		return fmt.Errorf("build liability_handoff_requested for %s: %w",

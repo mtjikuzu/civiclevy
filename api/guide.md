@@ -592,6 +592,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
 - `return_already_filed`
+- `nothing_changed`
 - `deemed_not_eligible`
 - `actual_return_exists`
 - `replay_unavailable`
@@ -642,8 +643,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/filing-receipts/{reference}/prints` | `post_api_v1_filing_receipts_reference_prints` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
+| POST | `/api/v1/obligations/{obligation}/nil-return` | `post_api_v1_obligations_obligation_nil_return` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
+| POST | `/api/v1/returns/{return}/amendments` | `post_api_v1_returns_return_amendments` |
 | POST | `/api/v1/returns/{return}/cancellation-requests` | `post_api_v1_returns_return_cancellation_requests` |
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
@@ -1585,6 +1588,18 @@ officer role receives `403` `role_missing`.
 
 ## Return drafts
 
+`POST /api/v1/obligations/{obligation}/nil-return` files a nil return for an
+open obligation in one call where the form allows nil. Filing builds the
+content from the form's nil template, marks the version nil and runs the shared
+submission, receipt, assessment and handoff path with a zero amount. The
+`Idempotency-Key` header is required; a missing key answers `400`
+`idempotency_key_required`, and repeating the same key returns the stored
+reply. A form that does not allow nil answers `422` `nil_not_allowed` at
+`/nil` and stores nothing. A window that has not opened answers `409`
+`obligation_not_open`; a filed period answers `409` `return_already_filed` at
+`/return` naming the existing return. Only the applicant owner of the
+registration may file it; another principal receives `404`.
+
 `POST /api/v1/obligations/{obligation}/returns` opens one return for an open
 obligation with an empty draft pinned to the return definition version in
 force for the obligation's period start. Only the applicant owner of the
@@ -1605,8 +1620,9 @@ unknown choices, money precision beyond the pack scale and rows above the
 schedule limit are refused with `422` and nothing is written. The schedule row
 limit answers `schedule_row_limit`; validation names a repeated row key on the
 later row with `duplicate_row_key` and a box that differs from its schedule
-column total with `schedule_sum_mismatch`. A stale revision answers `409`
-`stale_revision`. `DELETE /api/v1/returns/{return}/draft` discards the draft and
+column total with `schedule_sum_mismatch`. A schedule row whose TIN column
+fails the pack's TIN format answers `422` `tin_format` at that row's TIN column.
+A stale revision answers `409` `stale_revision`. `DELETE /api/v1/returns/{return}/draft` discards the draft and
 removes a return that has no versions.
 
 `POST /api/v1/returns/{return}/draft-imports` fills the draft from a multipart
@@ -1619,6 +1635,20 @@ the row and column. Only JSON and CSV are accepted; another format answers `422`
 `file_format`, and a file above `filing.uploads.maxBytes` answers `422`
 `file_too_large` at `/file`. Every refusal leaves the draft unchanged and a stale
 revision answers `409` `stale_revision`.
+
+`POST /api/v1/returns/{return}/amendments` starts an amendment draft from the
+standing version with a required non-blank `reason`, copying the standing
+content and pinning its version as the base. A missing or blank reason answers
+`422` `reason_required` at `/reason`; a reason above 500 characters answers
+`422` `too_long`; a draft already open on the return answers `409`
+`return_already_exists`. Save the edited boxes with `PUT .../draft`. Submitting
+the amendment draft requires `confirm_supersede: true` in the submission body;
+without it the reply is `422` `confirmation_required` at `/confirm_supersede`.
+Content identical to the standing version answers `409` `nothing_changed` at
+`/fields`. Acceptance creates version N+1 of kind `taxpayer_amendment` linked to
+the standing version, issues its receipt, assesses it and publishes
+`return_submitted` with that kind, without changing the earlier version or the
+obligation's filed state or first filing day.
 
 `POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
 version 1. The `Idempotency-Key` header is required; a missing key answers `400`
@@ -1647,7 +1677,10 @@ so the client can offer an amendment; a missing draft answers `409`
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
 content, digest, state history and any post-filing findings the reader may
 see. The owner sees taxpayer-visible findings only and never an officer-only
-finding; in-scope staff see every finding. Another principal receives `404`.
+finding; in-scope staff see every finding. After acceptance, the post-filing
+check reports each employee TIN that is well-formed but unknown to the registry
+as a taxpayer-visible `tin_unknown` finding naming its schedule row. Another
+principal receives `404`.
 
 `GET /api/v1/returns/{return}/versions/{n}/assessment` replays the stored
 assessment from its pinned form, archived pack edition, checksum, engine
