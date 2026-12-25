@@ -54,7 +54,7 @@ func openFilingTestStore(t *testing.T) *store.Store {
 
 func openFilingTestStores(t *testing.T) (*store.Store, *store.Store) {
 	t.Helper()
-	base := storetest.URL(t)
+	base := storetest.MigratedURL(t)
 	registry, err := store.New(t.Context(), base)
 	if err != nil {
 		t.Fatalf("open registry store: %v", err)
