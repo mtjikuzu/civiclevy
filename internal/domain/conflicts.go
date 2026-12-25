@@ -165,6 +165,7 @@ const (
 	ReasonVersionInFlight                  Code = "version_in_flight"
 	ReasonReturnAlreadyFiled               Code = "return_already_filed"
 	ReasonReplayUnavailable                Code = "replay_unavailable"
+	ReasonReportNotReady                   Code = "report_not_ready"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonOfficeScope        Code = "office_scope"
@@ -229,7 +230,7 @@ func AllConflictReasons() []Code {
 		ReasonObligationCancelled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
-		ReasonReplayUnavailable,
+		ReasonReplayUnavailable, ReasonReportNotReady,
 	}
 }
 

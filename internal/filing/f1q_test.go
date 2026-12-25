@@ -51,7 +51,7 @@ func f1qPrepareAssessed(t *testing.T) (*store.Store, *countrypack.Pack, http.Han
 	t.Helper()
 	st := openFilingTestStore(t)
 	pack := f1iPack(t)
-	handler := filing.NewReturnHandler(st, pack, f1iClock())
+	handler := filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...)
 	f1iSeedRegistration(t, st, "typereg-1")
 	f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
 	opened := f1lPrepareCleanDraft(t, handler)
@@ -76,7 +76,7 @@ func TestF1qReplayUsesPinnedEditionAfterPackChangesAndShowsPins(t *testing.T) {
 	if current.Checksum() == pack.Checksum() {
 		t.Fatal("current pack checksum did not change")
 	}
-	nextHandler := filing.NewReturnHandler(st, current, f1iClock())
+	nextHandler := filing.NewReturnHandler(st, current, f1iClock(), f1oTestOptions()...)
 	for _, tc := range []struct {
 		name  string
 		actor auth.Principal
@@ -205,7 +205,7 @@ func TestF1qReplayUnavailableLeavesStateUnchangedAndReturnsNoFigure(t *testing.T
 			t.Parallel()
 			st := openFilingTestStore(t)
 			pack := f1iPack(t)
-			handler := filing.NewReturnHandler(st, pack, f1iClock())
+			handler := filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...)
 			f1iSeedRegistration(t, st, "typereg-1")
 			f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
 			other := f1qChangedRatePack(t, pack, "EXAMPLE-2", "12")

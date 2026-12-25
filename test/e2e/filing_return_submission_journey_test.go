@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 )
 
@@ -18,10 +19,10 @@ func (a *app) filingSubmitCall(t *testing.T, step, method, path, token, body, ke
 	return resp
 }
 
-func filingCleanDraftBody(t *testing.T) string {
+func filingCleanDraftAtRevision(t *testing.T, revision int) string {
 	t.Helper()
 	return journeyBody(t, "save clean return draft", map[string]any{
-		"revision": 1,
+		"revision": revision,
 		"fields": map[string]any{
 			"box_01_std_sales":   "250000.00",
 			"box_02_output_vat":  "25000.00",
@@ -32,12 +33,22 @@ func filingCleanDraftBody(t *testing.T) string {
 	})
 }
 
-func filingSaveCleanDraft(t *testing.T, a *app, token, obligation string) filing.ReturnView {
+func filingCleanDraftBody(t *testing.T) string {
 	t.Helper()
-	opened := journeyDecodeResponse[filing.ReturnView](t, "owner opens return",
+	return filingCleanDraftAtRevision(t, 1)
+}
+
+func filingOpenReturn(t *testing.T, a *app, token, obligation string) filing.ReturnView {
+	t.Helper()
+	return journeyDecodeResponse[filing.ReturnView](t, "owner opens return",
 		a.filingSubmitCall(t, "owner opens return", http.MethodPost,
 			"/api/v1/obligations/"+obligation+"/returns", token, "", ""),
 		http.StatusCreated)
+}
+
+func filingSaveCleanDraft(t *testing.T, a *app, token, obligation string) filing.ReturnView {
+	t.Helper()
+	opened := filingOpenReturn(t, a, token, obligation)
 	saved := journeyDecodeResponse[filing.ReturnView](t, "owner saves clean return",
 		a.filingSubmitCall(t, "owner saves clean return", http.MethodPut,
 			"/api/v1/returns/"+opened.Reference+"/draft", token, filingCleanDraftBody(t), ""),
@@ -63,12 +74,14 @@ func filingOpenObligation(t *testing.T, a *app, token, registration string) fili
 	return filing.ObligationView{}
 }
 
-// TestFilingJ02SubmitDraftThroughHTTP proves F1l on the production build: the
-// required idempotency key refuses a missing header without changing state, a
-// clean draft becomes immutable version 1 in submitted with canonical digest
-// and statutory local day, the obligation moves to filed, the draft is removed,
-// the return_submitted event is published once and a repeated key returns the
-// stored reply from the version and history routes.
+// TestFilingJ02SubmitDraftThroughHTTP proves F1l and F1o on the production
+// build: the required idempotency key refuses a missing header without changing
+// state, a validation failure consumes no receipt number, a clean draft becomes
+// immutable version 1 in submitted with canonical digest and statutory local
+// day, the signed receipt is returned in the reply and read and verified on its
+// own path, the obligation moves to filed, the draft is removed, the
+// return_submitted event is published once and a repeated key returns the
+// stored reply with one receipt from the version and history routes.
 func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 	t.Parallel()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj02submit").url)
@@ -80,8 +93,18 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 	clk.atLocal("2027-01-05", "09:00:00")
 	clk.runDailyWork()
 	obligation := filingOpenObligation(t, a, testTokenApplicant1, vat.Reference)
-	opened := filingSaveCleanDraft(t, a, testTokenApplicant1, obligation.Reference)
-	submitPath := "/api/v1/returns/" + opened.Reference + "/submission"
+	opened := filingOpenReturn(t, a, testTokenApplicant1, obligation.Reference)
+	returnPath := "/api/v1/returns/" + opened.Reference
+	submitPath := returnPath + "/submission"
+	filingSaveIncompleteDraft(t, a, testTokenApplicant1, returnPath)
+	filingAssertInvalidSubmissionConsumesNoReceiptNumber(t, a, submitPath)
+	saved := journeyDecodeResponse[filing.ReturnView](t, "owner saves clean return",
+		a.filingSubmitCall(t, "owner saves clean return", http.MethodPut,
+			returnPath+"/draft", testTokenApplicant1, filingCleanDraftAtRevision(t, 2), ""),
+		http.StatusOK)
+	if saved.Revision != 3 {
+		t.Fatalf("saved clean draft revision = %d, want 3", saved.Revision)
+	}
 
 	filingAssertMissingKeyRefused(t, a, submitPath)
 	submitted := a.filingSubmitCall(t, "owner submits return", http.MethodPost,
@@ -90,6 +113,7 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 		submitted, http.StatusCreated)
 	filingAssertJ02Version(t, version, opened.Reference)
 	filingAssertJ02Replay(t, a, submitPath, submitted, version)
+	filingAssertJ02Receipt(t, a, opened.Reference, version, obligation)
 	filingAssertJ02Reads(t, a, opened.Reference, version)
 	obligationRead := journeyDecodeResponse[filing.ObligationView](t, "read filed obligation",
 		a.filingSubmitCall(t, "read filed obligation", http.MethodGet,
@@ -98,7 +122,49 @@ func TestFilingJ02SubmitDraftThroughHTTP(t *testing.T) {
 	if obligationRead.State != "filed" || obligationRead.FiledReturn != opened.Reference {
 		t.Fatalf("obligation after filing = %+v, want filed for %s", obligationRead, opened.Reference)
 	}
-	filingAssertJ02Rows(t, a, opened.Reference)
+	filingAssertJ02Rows(t, a, opened.Reference, version)
+}
+
+var filingIncompleteDraftFields = map[string]any{
+	"box_01_std_sales":  "250000.00",
+	"box_02_output_vat": "25000.00",
+	"box_03_input_vat":  "9000.00",
+	"box_04_import_vat": "1000.00",
+}
+
+func filingSaveIncompleteDraft(t *testing.T, a *app, token, returnPath string) {
+	t.Helper()
+	saved := journeyDecodeResponse[filing.ReturnView](t, "owner saves incomplete draft",
+		a.filingSubmitCall(t, "owner saves incomplete draft", http.MethodPut,
+			returnPath+"/draft", token, journeyBody(t, "save incomplete draft", map[string]any{
+				"revision": 1, "fields": filingIncompleteDraftFields,
+			}), ""), http.StatusOK)
+	if saved.Revision != 2 {
+		t.Fatalf("incomplete draft revision = %d, want 2", saved.Revision)
+	}
+}
+
+func filingAssertInvalidSubmissionConsumesNoReceiptNumber(t *testing.T, a *app, submitPath string) {
+	t.Helper()
+	before := filingSnapshot(t, a)
+	sequenceBefore := filingReceiptSequence(t, a)
+	refused := a.filingSubmitCall(t, "owner submits incomplete draft", http.MethodPost,
+		submitPath, testTokenApplicant1, `{"acknowledged_warnings":[]}`, "submit-j02-invalid")
+	journeyAssertIssue(t, "owner submits incomplete draft", refused,
+		"/fields/box_05_net_tax_due", "required", "")
+	if got := filingSnapshot(t, a); got != before {
+		t.Fatalf("invalid submission changed snapshot: before=%+v after=%+v", before, got)
+	}
+	if got := filingReceiptSequence(t, a); got != sequenceBefore {
+		t.Fatalf("invalid submission consumed a receipt number: before=%s after=%s",
+			sequenceBefore, got)
+	}
+}
+
+func filingReceiptSequence(t *testing.T, a *app) string {
+	t.Helper()
+	return readJSONString(t, a.filingStore,
+		`SELECT last_value::text || ':' || is_called::text FROM filing.filing_receipt_reference_seq`)
 }
 
 func filingAssertMissingKeyRefused(t *testing.T, a *app, submitPath string) {
@@ -106,6 +172,7 @@ func filingAssertMissingKeyRefused(t *testing.T, a *app, submitPath string) {
 	before := filingSnapshot(t, a)
 	beforeVersions := readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_version`)
 	beforeDrafts := readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_draft`)
+	beforeReceipts := readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.filing_receipt`)
 	missing := a.filingSubmitCall(t, "submit without idempotency key", http.MethodPost,
 		submitPath, testTokenApplicant1, `{}`, "")
 	problem := journeyProblemResponse(t, "submit without idempotency key", missing, http.StatusBadRequest)
@@ -123,8 +190,9 @@ func filingAssertMissingKeyRefused(t *testing.T, a *app, submitPath string) {
 		t.Fatalf("missing key changed snapshot: before=%+v after=%+v", before, got)
 	}
 	if readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_version`) != beforeVersions ||
-		readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_draft`) != beforeDrafts {
-		t.Fatal("missing key changed version or draft rows")
+		readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.return_draft`) != beforeDrafts ||
+		readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.filing_receipt`) != beforeReceipts {
+		t.Fatal("missing key changed version, draft or receipt rows")
 	}
 }
 
@@ -136,8 +204,25 @@ func filingAssertJ02Version(t *testing.T, version filing.ReturnVersionView, ref 
 		version.Digest == "" || len(version.Digest) != 64 ||
 		!version.FiledAt.Equal(wantAt) || version.FiledOn != "2027-01-05" ||
 		string(version.Content.Fields["box_01_std_sales"]) != `"250000.00"` ||
-		string(version.Content.Fields["box_05_net_tax_due"]) != `"15000.00"` {
+		string(version.Content.Fields["box_05_net_tax_due"]) != `"15000.00"` ||
+		version.Receipt == nil {
 		t.Fatalf("submitted version = %+v", version)
+	}
+	filingAssertReceiptMatchesVersion(t, *version.Receipt, version)
+}
+
+func filingAssertReceiptMatchesVersion(t *testing.T, receipt filing.ReturnReceiptView,
+	version filing.ReturnVersionView,
+) {
+	t.Helper()
+	wantAt := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	if receipt.Reference != "receipt-000001" || receipt.Return != version.Return ||
+		receipt.Version != version.Version || receipt.Kind != filing.ReceiptKindElectronic ||
+		receipt.Serial == "" || receipt.Digest != version.Digest ||
+		receipt.FiledOn != version.FiledOn || !receipt.FiledAt.Equal(wantAt) ||
+		!receipt.IssuedAt.Equal(wantAt) || receipt.CredentialReference != "cred-"+receipt.Serial ||
+		receipt.Credential == "" || receipt.PrintCount != 0 || receipt.RevokedAt != nil {
+		t.Fatalf("receipt = %+v, version = %+v", receipt, version)
 	}
 }
 
@@ -152,6 +237,57 @@ func filingAssertJ02Replay(t *testing.T, a *app, submitPath string,
 	if snapshotBody(replay) != snapshotBody(submitted) || replayed.Digest != version.Digest {
 		t.Fatalf("idempotent replay differs: first=%s replay=%s", submitted.Body, replay.Body)
 	}
+	if got := readJSONCount(t, a.filingStore,
+		`SELECT count(*) FROM filing.filing_receipt`); got != 1 {
+		t.Fatalf("stored receipts after idempotent retry = %d, want 1", got)
+	}
+}
+
+func filingAssertJ02Receipt(t *testing.T, a *app, ref string,
+	version filing.ReturnVersionView, obligation filing.ObligationView,
+) {
+	t.Helper()
+	path := "/api/v1/returns/" + ref + "/versions/1/receipt"
+	read := a.filingSubmitCall(t, "owner reads receipt", http.MethodGet,
+		path, testTokenApplicant1, "", "")
+	receipt := journeyDecodeResponse[filing.ReturnReceiptView](t, "owner reads receipt",
+		read, http.StatusOK)
+	filingAssertReceiptMatchesVersion(t, receipt, version)
+	if version.Receipt == nil || receipt.Serial != version.Receipt.Serial ||
+		receipt.Credential != version.Receipt.Credential {
+		t.Fatalf("read receipt = %+v, submission receipt = %+v", receipt, version.Receipt)
+	}
+	again := journeyDecodeResponse[filing.ReturnReceiptView](t, "owner rereads receipt",
+		a.filingSubmitCall(t, "owner rereads receipt", http.MethodGet,
+			path, testTokenApplicant1, "", ""), http.StatusOK)
+	if again.Reference != receipt.Reference || again.Serial != receipt.Serial ||
+		again.Credential != receipt.Credential || again.Digest != receipt.Digest ||
+		again.IssuedAt != receipt.IssuedAt {
+		t.Fatalf("second receipt read differs: first=%+v second=%+v", receipt, again)
+	}
+	signer := a.services.Signer
+	if signer == nil {
+		t.Fatal("production build has no credential signer")
+	}
+	document, err := credential.VerifyReceipt(receipt.Credential, signer.PublicKey())
+	if err != nil {
+		t.Fatalf("verify receipt credential: %v", err)
+	}
+	subject := document.CredentialSubject
+	if document.ID != "urn:civiclevy:credential:"+receipt.Serial ||
+		subject.Digest != version.Digest || subject.FiledOn != version.FiledOn ||
+		subject.Version != 1 || subject.ReturnType != version.DefinitionCode ||
+		subject.PeriodStart != obligation.PeriodStart ||
+		subject.PeriodEnd != obligation.PeriodEnd ||
+		subject.FiledAt != "2027-01-05T09:00:00Z" {
+		t.Fatalf("verified receipt document = %+v, version = %+v", document, version)
+	}
+	other := a.filingSubmitCall(t, "other applicant reads receipt", http.MethodGet,
+		path, testTokenApplicant2, "", "")
+	if snapshotBody(other) == snapshotBody(read) {
+		t.Fatal("other applicant read the receipt")
+	}
+	journeyProblem(t, "other applicant reads receipt", other, http.StatusNotFound)
 }
 
 func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.ReturnVersionView) {
@@ -191,7 +327,7 @@ func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.Retur
 	journeyProblem(t, "other applicant reads version", other, http.StatusNotFound)
 }
 
-func filingAssertJ02Rows(t *testing.T, a *app, ref string) {
+func filingAssertJ02Rows(t *testing.T, a *app, ref string, version filing.ReturnVersionView) {
 	t.Helper()
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.return_version WHERE "return" = $1 AND state = 'assessed'`,
@@ -225,6 +361,46 @@ func filingAssertJ02Rows(t *testing.T, a *app, ref string) {
 		`SELECT count(*) FROM core.pack_archive WHERE checksum = $1`,
 		a.pack.Checksum()); got != 1 {
 		t.Fatalf("archived pack editions = %d, want 1", got)
+	}
+	filingAssertJ02ReceiptRow(t, a, ref, version)
+}
+
+func filingAssertJ02ReceiptRow(t *testing.T, a *app, ref string,
+	version filing.ReturnVersionView,
+) {
+	t.Helper()
+	if version.Receipt == nil {
+		t.Fatal("submitted version has no receipt")
+	}
+	var receipt filing.ReturnReceiptView
+	var revokedAt *time.Time
+	err := a.filingStore.QueryRow(t.Context(),
+		`SELECT r.reference, r."return", r.version_no, r.kind, r.serial, r.digest,
+		        v.filed_at, v.filed_on, r.issued_at, r.credential_reference,
+		        r.credential, r.print_count, r.revoked_at
+		 FROM filing.filing_receipt r
+		 JOIN filing.return_version v
+		   ON v."return" = r."return" AND v.version_no = r.version_no
+		 WHERE r."return" = $1 AND r.version_no = 1`, ref).
+		Scan(&receipt.Reference, &receipt.Return, &receipt.Version, &receipt.Kind,
+			&receipt.Serial, &receipt.Digest, &receipt.FiledAt, &receipt.FiledOn,
+			&receipt.IssuedAt, &receipt.CredentialReference, &receipt.Credential,
+			&receipt.PrintCount, &revokedAt)
+	if err != nil {
+		t.Fatalf("read stored receipt: %v", err)
+	}
+	if revokedAt != nil {
+		t.Fatalf("stored receipt revoked at %s, want none", revokedAt)
+	}
+	if receipt.Reference != version.Receipt.Reference || receipt.Return != version.Receipt.Return ||
+		receipt.Version != version.Receipt.Version || receipt.Kind != version.Receipt.Kind ||
+		receipt.Serial != version.Receipt.Serial || receipt.Digest != version.Receipt.Digest ||
+		receipt.FiledOn != version.Receipt.FiledOn ||
+		!receipt.IssuedAt.Equal(version.Receipt.IssuedAt) ||
+		receipt.CredentialReference != version.Receipt.CredentialReference ||
+		receipt.Credential != version.Receipt.Credential ||
+		receipt.PrintCount != version.Receipt.PrintCount {
+		t.Fatalf("stored receipt = %+v, reply receipt = %+v", receipt, version.Receipt)
 	}
 }
 

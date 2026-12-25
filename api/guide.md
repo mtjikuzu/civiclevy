@@ -593,6 +593,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `version_in_flight`
 - `return_already_filed`
 - `replay_unavailable`
+- `report_not_ready`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -617,6 +618,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/pack` | `get_api_v1_pack` |
 | HEAD | `/api/v1/pack` | `head_api_v1_pack` |
 | GET | `/api/v1/filing-derivation-comparisons` | `get_api_v1_filing_derivation_comparisons` |
+| GET | `/api/v1/reports/filing-performance` | `get_api_v1_reports_filing_performance` |
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
@@ -640,6 +642,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
 | GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
+| GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1589,6 +1592,30 @@ to the owner, officers and auditors in scope. The current pack is never
 substituted. A missing archived edition, a checksum that differs from the pin
 or a recomputed result that differs from the stored one answers `409`
 `replay_unavailable` with no figure.
+
+Acceptance also issues one signed receipt for the version from a sequence in
+the submission transaction. It appears as `receipt` in the submission reply and
+at `GET /api/v1/returns/{return}/versions/{n}/receipt`. The receipt carries its
+sequence `reference`, the version `digest`, the filing instant, `filed_at` and
+the statutory local day `filed_on`, matching the version; reading it again
+returns the same receipt without issuing another. The shared signer seals the
+digest and legal filing time in a compact `credential` with its `serial` and
+`credential_reference`. Another principal or an unknown version receives `404`;
+a bootstrapping registration view answers `409` `registration_view_not_ready`.
+
+## Filing performance report
+
+`GET /api/v1/reports/filing-performance` serves the latest complete filing
+performance snapshot for a reporting period in `YYYY-Qn` form. Auditors and
+supervisors may read it; other callers receive `403` `role_missing`. Optional
+`tax_type` and `segment` filters narrow the rows. Each row carries exact
+numerator and denominator counts for its measure, period, tax type and segment,
+along with the snapshot `cutoff`; the response also carries `built_at` and a
+`provisional` marker that is true when the snapshot cutoff falls before the
+reporting period ended. Reads never build or recompute a snapshot. A missing
+period uses the current quarter; an invalid period answers `422`
+`invalid_format` at `/period`. When no complete snapshot exists for the period
+the reply is `409` `report_not_ready` at `/period`.
 
 ## Register data quality
 
