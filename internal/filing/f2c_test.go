@@ -110,6 +110,21 @@ func f2cReminderPayloads(t *testing.T, st *store.Store) []filing.ReminderPayload
 	return out
 }
 
+func TestF2cReminderStepNames(t *testing.T) {
+	t.Parallel()
+	for offset, want := range map[int]string{
+		-7: "before_7",
+		-1: "before_1",
+		0:  "due",
+		1:  "after_1",
+		30: "after_30",
+	} {
+		if got := filing.ReminderStep(offset); got != want {
+			t.Errorf("ReminderStep(%d) = %q, want %q", offset, got, want)
+		}
+	}
+}
+
 func TestF2cReminderOffsetsEachSentOncePerObligation(t *testing.T) {
 	t.Parallel()
 	st, pack, _ := seedDailyRegistrations(t, 12, "typereg-1")
@@ -462,6 +477,14 @@ func TestF2cReminderFailuresRollBackAndRejectInvalidInputs(t *testing.T) {
 	}
 	if got := readF2cStageSnapshot(t, st); got.Rows != 1 || got.Events != 1 {
 		t.Fatalf("restored reminder run = %+v, want one row and event", got)
+	}
+	pack.Filing.Reminders.Offsets = nil
+	c.Set(time.Date(2027, time.January, 14, 2, 0, 0, 0, time.UTC))
+	if err := daily.RunReminders(t.Context()); err != nil {
+		t.Fatalf("RunReminders without configured offsets: %v", err)
+	}
+	if got := readF2cStageSnapshot(t, st); got.Rows != 1 || got.Events != 1 {
+		t.Fatalf("run without offsets changed state: %+v", got)
 	}
 
 	var nilPack *filing.Daily

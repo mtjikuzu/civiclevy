@@ -126,5 +126,13 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 		return fmt.Errorf("%w: Filing %s notice missing receipt_reference",
 			domain.ErrMalformedPayload, action)
 	}
+	if action == "filing_reminder" {
+		for _, name := range []string{"due_date", "offset_days", "step"} {
+			if strings.TrimSpace(fields[name]) == "" {
+				return fmt.Errorf("%w: Filing %s notice missing %s",
+					domain.ErrMalformedPayload, action, name)
+			}
+		}
+	}
 	return nil
 }
