@@ -43,6 +43,9 @@ func (p *Pack) checkNotices(now time.Time) error {
 	if _, ok := p.Notices["filing_receipt"]; !ok {
 		return invalid(noticeSetting+".filing_receipt", "missing notice family")
 	}
+	if _, ok := p.Notices["filing_reminder"]; !ok {
+		return invalid(noticeSetting+".filing_reminder", "missing notice family")
+	}
 	day := StatutoryDay(p, now)
 	for action, family := range p.Notices {
 		if err := p.checkNoticeFamily(action, family, day); err != nil {

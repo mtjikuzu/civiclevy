@@ -72,6 +72,9 @@
       "groupMaxMembers": 450
     },
     "obligationHorizonMonths": 12,
+    "reminders": {
+      "offsets": [-7, -1, 1, 30, 60]
+    },
     "paper": {
       "maxBatchSize": 20,
       "mandatoryElectronicSegments": ["large"],
@@ -182,6 +185,11 @@
     "filing_receipt": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing receipt {reference} for period {period_start} to {period_end}, notice {notice_number}. Contact {email} {phone}."}
+      ]
+    },
+    "filing_reminder": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing reminder for {return_type} {obligation}, period {period_start} to {period_end}, notice {notice_number}."}
       ]
     },
     "credential_expiry": {

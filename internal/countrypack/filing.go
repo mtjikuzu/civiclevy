@@ -39,6 +39,7 @@ const (
 	maxDueRuleMonths       = 24
 	maxExtensionCount      = 100
 	maxExtensionNoticeDays = 366
+	maxReminderOffsetDays  = 366
 	maxGroupMembers        = 1000
 	maxUploadBytes         = 16 << 20
 	suffixCadences         = ".cadences"
@@ -50,6 +51,7 @@ type FilingPolicy struct {
 	ReturnTypes             []ReturnType                `json:"returnTypes"`
 	Definitions             []ReturnDefinition          `json:"definitions,omitempty"`
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
+	Reminders               FilingReminders             `json:"reminders"`
 	Extensions              FilingExtensions            `json:"extensions"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
@@ -84,6 +86,13 @@ type FilingPaper struct {
 // electronic channel rather than at the counter.
 func (p *Pack) RequiresElectronicFiling(segment string) bool {
 	return p != nil && segment != "" && slices.Contains(p.Filing.Paper.MandatoryElectronicSegments, segment)
+}
+
+// FilingReminders holds the offsets in statutory local days relative to an
+// obligation's effective due date at which a reminder is sent. Negative
+// offsets are before the due date and positive offsets after it.
+type FilingReminders struct {
+	Offsets []int `json:"offsets"`
 }
 
 // FilingFinalReturn holds the pack's deadline for the final return created by
@@ -168,6 +177,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkDormantPolicy(); err != nil {
 		return err
 	}
+	if err := p.checkReminders(); err != nil {
+		return err
+	}
 	if err := p.checkExtensions(); err != nil {
 		return err
 	}
@@ -219,6 +231,25 @@ func (p *Pack) checkFilingApprovals() error {
 func (p *Pack) checkObligationHorizon() error {
 	if p.Filing.ObligationHorizonMonths <= 0 {
 		return invalid("filing.obligationHorizonMonths", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkReminders() error {
+	const setting = "filing.reminders.offsets"
+	offsets := p.Filing.Reminders.Offsets
+	if len(offsets) == 0 {
+		return invalid(setting, "missing reminder offsets")
+	}
+	seen := make(map[int]bool, len(offsets))
+	for _, offset := range offsets {
+		if offset < -maxReminderOffsetDays || offset > maxReminderOffsetDays {
+			return invalid(setting, reasonImpossibleRange)
+		}
+		if seen[offset] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[offset] = true
 	}
 	return nil
 }
