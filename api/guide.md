@@ -587,6 +587,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `request_changed`
 - `draft_missing`
 - `draft_not_valid`
+- `authority_initiated_not_cancellable`
+- `version_in_flight`
 - `return_already_filed`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
@@ -627,6 +629,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
+| POST | `/api/v1/returns/{return}/cancellation-requests` | `post_api_v1_returns_return_cancellation_requests` |
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/returns/{return}/submission` | `post_api_v1_returns_return_submission` |
@@ -1429,6 +1432,14 @@ arrive after it. The obligation's due date and state never change when a
 request is proposed. An override pins its senior approval chain and, once
 approved, writes the same extension fact marked as an override and moves the
 due date; the obligation list shows its reason category, not the internal note.
+
+`POST /api/v1/returns/{return}/cancellation-requests` lets a maker in the
+return's office and segment scope ask to cancel the standing version with a
+non-blank `reason`. Deemed versions and officer revisions answer `409`
+`authority_initiated_not_cancellable`, a version still being processed answers
+`409` `version_in_flight` and another open cancellation request for the return
+answers `409` `request_already_open`. Proposing the request changes nothing on
+the return, its standing version or its obligation.
 
 `GET /api/v1/filing-requests/{request}` reads any kind of filing request with
 its state, reason, extension due dates when applicable, revision and history.

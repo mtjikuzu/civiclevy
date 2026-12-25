@@ -587,7 +587,11 @@ func insertRequest(ctx context.Context, tx pgx.Tx, req Request) error {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
 			pgErr.ConstraintName == "request_open_subject_key" {
-			return domain.NewConflict(domain.ReasonRequestAlreadyOpen, requestPointerSubject,
+			pointer := requestPointerSubject
+			if req.SubjectKind == RequestSubjectReturn {
+				pointer = cancellationPointerReturn
+			}
+			return domain.NewConflict(domain.ReasonRequestAlreadyOpen, pointer,
 				"a request of the same kind is already open for the subject")
 		}
 		return fmt.Errorf("insert request %s: %w", req.Reference, err)
