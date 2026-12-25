@@ -23,10 +23,10 @@ func f1pAssessmentPath(ref string, version int) string {
 	return "/api/v1/returns/" + ref + "/versions/" + jsonNumber(version) + "/assessment"
 }
 
-func f1pDecodeAssessment(t *testing.T, rec *httptest.ResponseRecorder, want int) filing.AssessmentView {
+func f1pDecodeAssessment(t *testing.T, rec *httptest.ResponseRecorder) filing.AssessmentView {
 	t.Helper()
-	if rec.Code != want {
-		t.Fatalf("status = %d, want %d; body=%s", rec.Code, want, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusOK, rec.Body.String())
 	}
 	if got := rec.Header().Get("Content-Type"); got != "application/json" {
 		t.Fatalf("Content-Type = %q, want application/json", got)
@@ -105,7 +105,7 @@ func TestF1pAssessesSubmittedVATVersionAndServesPinnedAssessment(t *testing.T) {
 	}
 
 	view := f1pDecodeAssessment(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f1pAssessmentPath(opened.Reference, 1), "", ""), http.StatusOK)
+		f1pAssessmentPath(opened.Reference, 1), "", ""))
 	f1pAssertAssessmentView(t, view, opened.Reference, pack)
 	f1pAssertAssessmentRows(t, st, opened.Reference, pack)
 	f1pAssertAssessmentEvent(t, st, opened.Reference)
@@ -160,7 +160,7 @@ func TestF1pAssessesSubmittedVATVersionAndServesPinnedAssessment(t *testing.T) {
 		t.Fatal("missing principal changed stored state")
 	}
 	staffRead := f1pDecodeAssessment(t, f1lRequest(t, handler, f1eCheckerA(), http.MethodGet,
-		f1pAssessmentPath(opened.Reference, 1), "", ""), http.StatusOK)
+		f1pAssessmentPath(opened.Reference, 1), "", ""))
 	if staffRead.Return != opened.Reference || staffRead.AssessedTaxDue != "15000.00" {
 		t.Fatalf("staff assessment read = %+v", staffRead)
 	}
@@ -289,13 +289,18 @@ func f1pAssertVersionAssessed(t *testing.T, handler http.Handler, ref, digest st
 	t.Helper()
 	detail := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(ref, 1), "", ""), http.StatusOK)
-	if detail.State != filing.ReturnStateAssessed || detail.Digest != digest ||
-		len(detail.History) != 2 ||
+	if detail.State != filing.ReturnStateHandedOver || detail.Digest != digest ||
+		len(detail.History) != 3 ||
 		detail.History[1].FromState != filing.ReturnStateSubmitted ||
 		detail.History[1].ToState != filing.ReturnStateAssessed ||
 		detail.History[1].Cause != "assessed" ||
 		detail.History[1].Actor != "filing_assessment" ||
-		!detail.History[1].RecordedAt.Equal(f1iInstant) {
+		!detail.History[1].RecordedAt.Equal(f1iInstant) ||
+		detail.History[2].FromState != filing.ReturnStateAssessed ||
+		detail.History[2].ToState != filing.ReturnStateHandedOver ||
+		detail.History[2].Cause != "handed_over" ||
+		detail.History[2].Actor != "filing_assessment" ||
+		!detail.History[2].RecordedAt.Equal(f1iInstant) {
 		t.Fatalf("assessed version = %+v", detail)
 	}
 }
@@ -424,7 +429,7 @@ func TestF1pMissingRateRowLeavesVersionSubmittedRecordsFailureAndRetries(t *test
 		t.Fatalf("retry assessment sweep: %v", err)
 	}
 	view := f1pDecodeAssessment(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f1pAssessmentPath(ref, 1), "", ""), http.StatusOK)
+		f1pAssessmentPath(ref, 1), "", ""))
 	f1pAssertAssessmentView(t, view, ref, goodPack)
 	if got := f1pCount(t, st,
 		`SELECT attempts FROM job_item_failure WHERE job = $1`,
