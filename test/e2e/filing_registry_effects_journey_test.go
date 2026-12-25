@@ -266,3 +266,119 @@ func TestFilingJ10eYearEndChangeThroughHTTP(t *testing.T) {
 	j10eAssertComparisons(t, a, income.Reference, income.Reference+":2026-12-15")
 	j10eAssertOverCapRefused(t, a, amended, income.Reference, vat.Reference)
 }
+
+type j10bObligation struct {
+	periodEnd, statutoryDue, effectiveDue string
+	state                                 string
+	finalPeriod                           bool
+	originalEnd                           string
+}
+
+func j10bReadObligations(t *testing.T, a *app, registration string) map[string]j10bObligation {
+	t.Helper()
+	resp := journeyCall(t, a, "list J10b obligations", http.MethodGet,
+		"/api/v1/registrations/"+registration+"/obligations", testTokenApplicant1, "")
+	page := journeyDecodeResponse[filing.ObligationPage](t, "list J10b obligations", resp, http.StatusOK)
+	out := make(map[string]j10bObligation, len(page.Obligations))
+	for _, item := range page.Obligations {
+		out[item.PeriodStart] = j10bObligation{
+			periodEnd: item.PeriodEnd, statutoryDue: item.StatutoryDueDate,
+			effectiveDue: item.EffectiveDueDate, state: item.State,
+			finalPeriod: item.FinalPeriod,
+			originalEnd: item.OriginalPeriodEnd,
+		}
+	}
+	return out
+}
+
+func j10bEventCount(t *testing.T, a *app, eventType, cause string) int64 {
+	t.Helper()
+	var count int64
+	if err := a.filingStore.QueryRow(t.Context(),
+		`SELECT count(*) FROM outbox WHERE event_type = $1 AND data->>'cause' = $2`,
+		eventType, cause).Scan(&count); err != nil {
+		t.Fatalf("count %s events cause %s: %v", eventType, cause, err)
+	}
+	return count
+}
+
+func j10bAssertTruncated(t *testing.T, before, clipped map[string]j10bObligation) int64 {
+	t.Helper()
+	january, ok := clipped["2027-01-01"]
+	if !ok || january != before["2027-01-01"] {
+		t.Fatalf("January after truncation = %+v, want unchanged %+v", january, before["2027-01-01"])
+	}
+	february := clipped["2027-02-01"]
+	if february.periodEnd != "2027-02-11" || !february.finalPeriod ||
+		february.originalEnd != "2027-03-01" || february.state == filing.ObligationCancelled {
+		t.Fatalf("February after truncation = %+v, want clipped final period ending 11 February", february)
+	}
+	var cancelled int64
+	for start := range before {
+		if start <= "2027-02-01" {
+			continue
+		}
+		period := clipped[start]
+		if period.state != filing.ObligationCancelled {
+			t.Fatalf("later period %s after truncation = %+v, want cancelled for cessation", start, period)
+		}
+		cancelled++
+	}
+	return cancelled
+}
+
+func j10bAssertRestored(t *testing.T, before, restored map[string]j10bObligation) {
+	t.Helper()
+	for start, want := range before {
+		got := restored[start]
+		if got != want || got.finalPeriod ||
+			got.originalEnd != "" || got.state == filing.ObligationCancelled {
+			t.Fatalf("restored period %s = %+v, want %+v", start, got, want)
+		}
+	}
+}
+
+// TestFilingJ10bDeregistrationAndReversalThroughHTTP opens an owner
+// deregistration case over the production routes, lets the status fact clip
+// February and cancel later VAT periods, then withdraws the case and proves
+// the original periods, due dates and clock states return together with the
+// restoration events.
+func TestFilingJ10bDeregistrationAndReversalThroughHTTP(t *testing.T) {
+	t.Parallel()
+	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj10b").url)
+	fx := registerTaxpayerWithVAT(t, a, registrationSetup{})
+	a.dispatchPass(t)
+	c := newFilingClock(t, a)
+	c.toDay("2027-02-10")
+	before := j10bReadObligations(t, a, fx.VAT.Reference)
+	if _, ok := before["2027-02-01"]; !ok {
+		t.Fatalf("VAT obligations before deregistration = %+v, want February", before)
+	}
+	proposed := journeyCall(t, a, "propose J10b deregistration", http.MethodPost,
+		"/api/v1/taxpayers/"+fx.TIN+"/closure-requests", testTokenApplicant1,
+		journeyBody(t, "propose J10b deregistration", map[string]any{
+			"ground": "closure", "event_date": "2027-02-10",
+		}))
+	journeyStatus(t, "propose J10b deregistration", proposed, http.StatusOK)
+	proposal := journeyDecodeResponse[ownerClosureView](t, "propose J10b deregistration",
+		proposed, http.StatusOK)
+	a.dispatchPass(t)
+	cancelled := j10bAssertTruncated(t, before, j10bReadObligations(t, a, fx.VAT.Reference))
+
+	withdrawn := journeyCall(t, a, "withdraw J10b deregistration", http.MethodPost,
+		"/api/v1/taxpayers/"+fx.TIN+"/closure-requests/"+proposal.Reference+"/withdraw",
+		testTokenApplicant1, journeyBody(t, "withdraw J10b deregistration", map[string]any{
+			"revision": 1, "reason": "continuing",
+		}))
+	journeyStatus(t, "withdraw J10b deregistration", withdrawn, http.StatusOK)
+	a.dispatchPass(t)
+	j10bAssertRestored(t, before, j10bReadObligations(t, a, fx.VAT.Reference))
+
+	restored := j10bEventCount(t, a, "io.civiclevy.filing.obligation_restored", "restoration")
+	if restored != cancelled || restored == 0 {
+		t.Fatalf("restored events = %d, want cancelled periods %d", restored, cancelled)
+	}
+	if got := j10bEventCount(t, a, "io.civiclevy.filing.obligation_due_date_changed", "restoration"); got != 1 {
+		t.Fatalf("restoration due date events = %d, want 1", got)
+	}
+}

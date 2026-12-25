@@ -221,7 +221,7 @@ components:
         obligation: {type: string, minLength: 1}
         previous_due_date: {type: string, format: date}
         new_due_date: {type: string, format: date}
-        cause: {type: string, enum: [calendar, extension, final_period]}
+        cause: {type: string, enum: [calendar, extension, final_period, restoration]}
     ObligationEscalated:
       type: object
       required: [obligation, registration_reference, due_date, days_overdue]
@@ -249,7 +249,7 @@ components:
         schema_id: {type: string, const: ObligationRestored}
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
-        cause: {type: string, enum: [exemption, frequency, resumption]}
+        cause: {type: string, enum: [exemption, frequency, resumption, restoration]}
         source_event: {type: string, minLength: 1}
     ObligationWaived:
       type: object

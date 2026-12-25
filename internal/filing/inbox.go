@@ -29,6 +29,10 @@ const (
 	EventTypeTypeRegistrationClosed      = "io.civiclevy.registry.type_registration_closed"
 	EventTypeTaxpayerDeregistered        = "io.civiclevy.registry.taxpayer_deregistered"
 	EventTypeTaxpayerDeceased            = "io.civiclevy.registry.taxpayer_deceased"
+	EventTypeTypeStatusRejected          = "io.civiclevy.registry.type_status_rejected"
+	EventTypeTypeStatusCancelled         = "io.civiclevy.registry.type_status_cancelled"
+	EventTypeTaxpayerStatusRejected      = "io.civiclevy.registry.taxpayer_status_rejected"
+	EventTypeTaxpayerStatusWithdrawn     = "io.civiclevy.registry.taxpayer_status_withdrawn"
 	EventTypeSuspensionExecuted          = "io.civiclevy.registry.suspension_executed"
 	EventTypeTaxpayerSuspended           = "io.civiclevy.registry.taxpayer_suspended"
 	EventTypeTaxpayerDormant             = "io.civiclevy.registry.taxpayer_dormant"
@@ -289,10 +293,12 @@ func validateInboxPayload(event Event, payload inboxPayload) error {
 		return validateFrequencyChangeEvent(payload)
 	case EventTypeSuspensionExecuted, EventTypeTypeRegistrationSuspended,
 		EventTypeTypeRegistrationReactivated, EventTypeTypeStatusProposed,
+		EventTypeTypeStatusRejected, EventTypeTypeStatusCancelled,
 		EventTypeTypeRegistrationClosed:
 		return validateRegistrationLifecycleEvent(payload)
 	case EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
 		EventTypeTaxpayerReactivated, EventTypeTaxpayerStatusProposed,
+		EventTypeTaxpayerStatusRejected, EventTypeTaxpayerStatusWithdrawn,
 		EventTypeTaxpayerDeregistered, EventTypeTaxpayerDeceased:
 		return validateTaxpayerLifecycleEvent(payload)
 	case EventTypeDetailsApproved:
@@ -422,7 +428,9 @@ func subscribed(eventType string) bool {
 	switch eventType {
 	case EventTypeFilingRegistrationStart, EventTypeTypeRegistrationActivated,
 		EventTypeTypeRegistrationSuspended, EventTypeTypeRegistrationReactivated,
-		EventTypeTypeStatusProposed, EventTypeTaxpayerStatusProposed,
+		EventTypeTypeStatusProposed, EventTypeTypeStatusRejected,
+		EventTypeTypeStatusCancelled, EventTypeTaxpayerStatusProposed,
+		EventTypeTaxpayerStatusRejected, EventTypeTaxpayerStatusWithdrawn,
 		EventTypeTypeRegistrationClosed, EventTypeTaxpayerDeregistered,
 		EventTypeTaxpayerDeceased, EventTypeSuspensionExecuted,
 		EventTypeTaxpayerSuspended, EventTypeTaxpayerDormant,
