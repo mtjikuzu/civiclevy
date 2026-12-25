@@ -13,6 +13,7 @@ const (
 	f1fVATFileTwo       = "republic-of-example/vat_monthly-v2.json"
 	f1fQuarterlyFileOne = "republic-of-example/vat_quarterly-v1.json"
 	f1fIncomeFileOne    = "republic-of-example/income_annual-v1.json"
+	f1fPayeFileOne      = "republic-of-example/paye_monthly-v1.json"
 	f1fVATType          = "vat_monthly"
 )
 
@@ -37,8 +38,8 @@ func f1fCloneObject(t *testing.T, value map[string]any) map[string]any {
 func f1fEdition(t *testing.T) (map[string]any, map[string]map[string]any) {
 	t.Helper()
 	pack := f1fDecodeObject(t, validPackBytes(t))
-	definitions := make(map[string]map[string]any, 3)
-	for _, name := range []string{f1fVATFileOne, f1fQuarterlyFileOne, f1fIncomeFileOne} {
+	definitions := make(map[string]map[string]any, 4)
+	for _, name := range []string{f1fVATFileOne, f1fQuarterlyFileOne, f1fIncomeFileOne, f1fPayeFileOne} {
 		data, err := packsFS.ReadFile("packs/" + name)
 		if err != nil {
 			t.Fatalf("read reference definition %s: %v", name, err)
@@ -108,8 +109,8 @@ func TestF1fReferencePackLoadsVATMonthlyDefinitionVersion1(t *testing.T) {
 		t.Fatalf("load reference pack: %v", err)
 	}
 	defs := pack.ReturnDefinitions()
-	if len(defs) != 3 {
-		t.Fatalf("reference definitions = %d, want 3", len(defs))
+	if len(defs) != 4 {
+		t.Fatalf("reference definitions = %d, want 4", len(defs))
 	}
 	var vat ReturnDefinition
 	for _, def := range defs {
@@ -494,6 +495,11 @@ func TestF1fMalformedDefinitionFileFailsStartup(t *testing.T) {
 			t.Fatalf("read quarterly definition: %v", readErr)
 		}
 		files["packs/"+f1fQuarterlyFileOne] = &fstest.MapFile{Data: quarterlyData}
+		payeData, readErr := packsFS.ReadFile("packs/" + f1fPayeFileOne)
+		if readErr != nil {
+			t.Fatalf("read paye definition: %v", readErr)
+		}
+		files["packs/"+f1fPayeFileOne] = &fstest.MapFile{Data: payeData}
 		files["packs/"+f1fVATFileOne] = &fstest.MapFile{Data: []byte(raw)}
 		_, err = LoadWithFS(files, "packs/republic-of-example.json", testClock())
 		assertNamedFailure(t, err, "filing.returnTypes.vat_monthly", "")
