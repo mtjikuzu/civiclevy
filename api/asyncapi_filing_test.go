@@ -300,6 +300,15 @@ func build() {
 	}
 }
 
+func TestFilingReturnAssessedCatalogueListsActionAndSchema(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	source, schema := filingMessageSourceAndSchema(t, spec, "return_assessed")
+	if source != "urn:civiclevy:filing" || schema != "ReturnAssessed" {
+		t.Fatalf("return_assessed = %s %s, want urn:civiclevy:filing ReturnAssessed", source, schema)
+	}
+}
+
 func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
 	t.Parallel()
 	spec := filingDocument(t)
@@ -365,7 +374,11 @@ func filingMessageSourceAndSchema(t *testing.T, spec map[string]any, action stri
 				continue
 			}
 			ref := asString(t, asMap(t, message["payload"])["$ref"])
-			return asString(t, channel["x-source"]), ref[strings.LastIndex(ref, "/")+1:]
+			source := filing.Source
+			if rawSource, ok := channel["x-source"]; ok {
+				source = asString(t, rawSource)
+			}
+			return source, ref[strings.LastIndex(ref, "/")+1:]
 		}
 	}
 	t.Fatalf("catalogue has no message for %s", action)

@@ -1650,6 +1650,47 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions/{n}/assessment:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+      - name: n
+        in: path
+        required: true
+        description: Version number starting at 1.
+        schema: { type: integer, minimum: 1 }
+        example: 1
+    get:
+      operationId: get_api_v1_returns_return_versions_n_assessment
+      tags: [Filing]
+      summary: Read one version's immutable assessment
+      description: Returns the stored assessment of one return version with its outcome, pinned form and pack inputs, engine version, rate rows used, input digest, computed values, declared and assessed tax due, due date and filing day. The applicant owner or staff in the registration's office and segment may read it; another principal or a version without an assessment receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: One return version assessment with its pins
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnAssessment' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnAssessmentExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/account-binding:
     post:
       operationId: post_api_v1_parties_account_binding
@@ -13957,6 +13998,49 @@ components:
           type: object
           description: Computed values keyed by field id; money values are decimal strings at the pack scale.
           additionalProperties: true
+    ReturnAssessmentRuleRow:
+      type: object
+      required: [table, kind, target, from]
+      properties:
+        table: { type: string }
+        kind: { type: string, enum: [rate, bracket] }
+        target: { type: string }
+        from: { type: string, format: date }
+        until: { type: string, format: date }
+        rate: { type: string }
+        bands:
+          type: array
+          items:
+            type: object
+            required: [rate]
+            properties:
+              up_to: { type: string }
+              rate: { type: string }
+    ReturnAssessment:
+      type: object
+      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on]
+      properties:
+        return: { type: string }
+        version: { type: integer, minimum: 1 }
+        outcome: { type: string, enum: [passed, corrected, failed] }
+        definition_code: { type: string }
+        definition_version: { type: integer, minimum: 1 }
+        pack_edition: { type: string }
+        pack_checksum: { type: string, pattern: '^[0-9a-f]{64}$' }
+        engine_version: { type: integer, minimum: 1 }
+        rule_rows:
+          type: array
+          items: { $ref: '#/components/schemas/ReturnAssessmentRuleRow' }
+        inputs_digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        computed:
+          type: object
+          description: Computed values keyed by field id; money values are decimal strings at the pack scale.
+          additionalProperties: true
+        declared_tax_due: { type: string }
+        assessed_tax_due: { type: string }
+        currency: { type: string }
+        due_date: { type: string, format: date }
+        filed_on: { type: string, format: date }
     ReturnSubmission:
       type: object
       additionalProperties: false
@@ -15824,6 +15908,31 @@ components:
         computed:
           box_02_output_vat: '25000.00'
           box_05_net_tax_due: '15000.00'
+    ReturnAssessmentExample:
+      value:
+        return: return-example-1
+        version: 1
+        outcome: passed
+        definition_code: vat_monthly
+        definition_version: 1
+        pack_edition: EXAMPLE-1
+        pack_checksum: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+        engine_version: 1
+        rule_rows:
+          - table: standard
+            kind: rate
+            target: box_02_output_vat
+            from: '2026-01-01'
+            rate: '10'
+        inputs_digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+        computed:
+          box_02_output_vat: '25000.00'
+          box_05_net_tax_due: '15000.00'
+        declared_tax_due: '15000.00'
+        assessed_tax_due: '15000.00'
+        currency: example
+        due_date: '2027-01-20'
+        filed_on: '2027-01-05'
     ReturnSubmissionExample:
       value:
         acknowledged_warnings: []

@@ -170,6 +170,9 @@ func (s *ReturnService) Submit(ctx context.Context, actor auth.Principal, ref st
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
+	if s.assessment != nil {
+		s.assessment.AfterSubmission(ctx, view.Return, view.Version)
+	}
 	return view, nil
 }
 

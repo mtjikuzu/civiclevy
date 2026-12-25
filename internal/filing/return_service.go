@@ -77,9 +77,10 @@ type ReturnView struct {
 // ReturnService creates, reads, saves and discards return drafts inside
 // Filing's own schema.
 type ReturnService struct {
-	store *store.Store
-	pack  *countrypack.Pack
-	clock clock.Clock
+	store      *store.Store
+	pack       *countrypack.Pack
+	clock      clock.Clock
+	assessment *AssessmentService
 }
 
 // NewReturnService builds the draft return service over a Filing store.
@@ -87,7 +88,10 @@ func NewReturnService(st *store.Store, pack *countrypack.Pack, c clock.Clock) *R
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	return &ReturnService{store: st, pack: pack, clock: c}
+	return &ReturnService{
+		store: st, pack: pack, clock: c,
+		assessment: NewAssessmentService(st, pack, c),
+	}
 }
 
 type returnObligationRecord struct {
