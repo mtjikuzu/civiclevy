@@ -43,19 +43,23 @@ func (e *ReturnValidationError) Error() string { return "return validation faile
 // applied. Its issues are the top-level shape issues, reported before field
 // issues once the caller and revision are checked.
 type saveDraftInput struct {
-	revision      int
-	revisionIssue *api.FieldError
-	fields        map[string]json.RawMessage
-	fieldsIssue   *api.FieldError
-	currency      string
-	currencyIssue *api.FieldError
-	topIssues     []api.FieldError
+	revision       int
+	revisionIssue  *api.FieldError
+	fields         map[string]json.RawMessage
+	fieldsIssue    *api.FieldError
+	schedules      map[string]json.RawMessage
+	schedulesIssue *api.FieldError
+	currency       string
+	currencyIssue  *api.FieldError
+	topIssues      []api.FieldError
 }
 
 func (in saveDraftInput) preFieldIssues() []api.FieldError {
-	issues := make([]api.FieldError, 0, len(in.topIssues)+3)
+	issues := make([]api.FieldError, 0, len(in.topIssues)+4)
 	issues = append(issues, in.topIssues...)
-	for _, issue := range []*api.FieldError{in.revisionIssue, in.fieldsIssue, in.currencyIssue} {
+	for _, issue := range []*api.FieldError{
+		in.revisionIssue, in.fieldsIssue, in.currencyIssue, in.schedulesIssue,
+	} {
 		if issue != nil {
 			issues = append(issues, *issue)
 		}
@@ -66,7 +70,7 @@ func (in saveDraftInput) preFieldIssues() []api.FieldError {
 func parseSaveDraftInput(raw map[string]json.RawMessage, packCurrency string) saveDraftInput {
 	in := saveDraftInput{}
 	for _, key := range sortedJSONKeys(raw) {
-		if key != "revision" && key != "fields" && key != "currency" {
+		if key != "revision" && key != "fields" && key != "currency" && key != "schedules" {
 			in.topIssues = append(in.topIssues, api.FieldError{
 				Pointer: "/" + escapePointerToken(key),
 				Reason:  reasonFieldUnknown,
@@ -77,6 +81,7 @@ func parseSaveDraftInput(raw map[string]json.RawMessage, packCurrency string) sa
 	parseDraftRevision(raw, &in)
 	parseDraftFields(raw, &in)
 	parseDraftCurrency(raw, packCurrency, &in)
+	parseDraftSchedules(raw, &in)
 	return in
 }
 
@@ -121,6 +126,25 @@ func parseDraftFields(raw map[string]json.RawMessage, in *saveDraftInput) {
 		fields = map[string]json.RawMessage{}
 	}
 	in.fields = fields
+}
+
+func parseDraftSchedules(raw map[string]json.RawMessage, in *saveDraftInput) {
+	value, ok := raw["schedules"]
+	if !ok {
+		return
+	}
+	if isJSONNull(value) {
+		in.schedulesIssue = newFieldIssue("/schedules", reasonFieldWrongType,
+			"schedules must be an object")
+		return
+	}
+	schedules := map[string]json.RawMessage{}
+	if err := json.Unmarshal(value, &schedules); err != nil {
+		in.schedulesIssue = newFieldIssue("/schedules", reasonFieldWrongType,
+			"schedules must be an object")
+		return
+	}
+	in.schedules = schedules
 }
 
 func parseDraftCurrency(raw map[string]json.RawMessage, packCurrency string, in *saveDraftInput) {
