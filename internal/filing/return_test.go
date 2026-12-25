@@ -521,12 +521,14 @@ func TestF1iConcurrentOpensCreateOneReturn(t *testing.T) {
 	if created != 1 || exists != 1 {
 		t.Fatalf("open race created=%d exists=%d, want one each", created, exists)
 	}
-	var rows int
-	if err := st.QueryRow(t.Context(), `SELECT count(*) FROM tax_return`).Scan(&rows); err != nil {
+	var rows, drafts int
+	if err := st.QueryRow(t.Context(),
+		`SELECT (SELECT count(*) FROM tax_return), (SELECT count(*) FROM return_draft)`).
+		Scan(&rows, &drafts); err != nil {
 		t.Fatalf("count returns: %v", err)
 	}
-	if rows != 1 {
-		t.Fatalf("stored returns = %d, want 1", rows)
+	if rows != 1 || drafts != 1 {
+		t.Fatalf("stored returns/drafts = %d/%d, want 1/1", rows, drafts)
 	}
 }
 
