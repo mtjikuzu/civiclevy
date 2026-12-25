@@ -20,6 +20,7 @@ const (
 
 	handoffReferencePrefix       = "handoff-"
 	returnStandingCauseFirst     = "first"
+	returnStandingCauseSupersede = "supersede"
 	returnVersionCauseHandedOver = "handed_over"
 )
 
@@ -28,14 +29,15 @@ func newHandoffReference() string {
 	return handoffReferencePrefix + strings.ToLower(rand.Text())
 }
 
-// handoffAssessedVersion writes the first posting handoff for an assessed
-// version in the assessment transaction. When an earlier version stands the
-// supersession handoff belongs to F2j and nothing is written here yet.
+// handoffAssessedVersion writes the handoff for an assessed version in the
+// assessment transaction. The first standing version posts alone; a version
+// assessed while another stands reverses the standing posting and posts the
+// new one in the same handoff.
 func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.Tx,
 	record assessmentVersionRecord, input assessmentInput,
 ) error {
 	if record.standingVersion != 0 {
-		return nil
+		return a.handoffSupersede(ctx, tx, record, input)
 	}
 	handoffRef := newHandoffReference()
 	businessRef, err := BusinessReference(record.returnRef, record.versionNo,
@@ -44,56 +46,81 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 		return fmt.Errorf("build handoff business reference for %s/v%d: %w",
 			record.returnRef, record.versionNo, err)
 	}
-	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record); err != nil {
+	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record,
+		HandoffCauseFirstPosting); err != nil {
 		return err
 	}
-	if err := insertLiabilityHandoffEntry(ctx, tx, handoffRef, businessRef, record, input); err != nil {
+	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
+		handoff: handoffRef, sequence: 1, kind: HandoffEntryPost,
+		businessRef: businessRef, versionNo: record.versionNo,
+		amount: input.assessedMinor, currency: input.view.Currency,
+	}); err != nil {
 		return err
 	}
-	if err := appendFirstReturnStanding(ctx, tx, record, handoffRef); err != nil {
+	if err := appendReturnStanding(ctx, tx, record, handoffRef,
+		returnStandingCauseFirst); err != nil {
 		return err
 	}
-	if err := setReturnStandingVersion(ctx, tx, record); err != nil {
+	if err := moveReturnStandingVersion(ctx, tx, record, 0); err != nil {
 		return err
 	}
 	if err := moveVersionToHandedOver(ctx, tx, record, input.now); err != nil {
 		return err
 	}
-	return publishLiabilityHandoffRequested(ctx, tx, handoffRef, record, input)
+	entries := []HandoffEntryInput{{
+		Kind:      HandoffEntryPost,
+		VersionNo: record.versionNo,
+		Sequence:  1,
+		Amount:    input.view.AssessedTaxDue,
+		Currency:  input.view.Currency,
+	}}
+	return publishLiabilityHandoffRequested(ctx, tx, handoffRef, record, input,
+		HandoffCauseFirstPosting, entries)
 }
 
 func insertLiabilityHandoff(ctx context.Context, tx pgx.Tx, handoffRef string,
-	record assessmentVersionRecord,
+	record assessmentVersionRecord, cause string,
 ) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO liability_handoff
 		 (reference, "return", registration_reference, cause, state, revision)
 		 VALUES ($1, $2, $3, $4, $5, 1)`,
 		handoffRef, record.returnRef, record.registrationReference,
-		HandoffCauseFirstPosting, HandoffStateRequested); err != nil {
+		cause, HandoffStateRequested); err != nil {
 		return fmt.Errorf("insert liability handoff %s for %s: %w",
 			handoffRef, record.returnRef, err)
 	}
 	return nil
 }
 
-func insertLiabilityHandoffEntry(ctx context.Context, tx pgx.Tx, handoffRef, businessRef string,
-	record assessmentVersionRecord, input assessmentInput,
+type liabilityHandoffEntryInsert struct {
+	handoff     string
+	sequence    int
+	kind        string
+	businessRef string
+	versionNo   int
+	amount      int64
+	currency    string
+	reverses    string
+}
+
+func insertLiabilityHandoffEntry(ctx context.Context, tx pgx.Tx,
+	entry liabilityHandoffEntryInsert,
 ) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO liability_handoff_entry
 		 (handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
-		 VALUES ($1, 1, $2, $3, $4, $5, $6, '')`,
-		handoffRef, HandoffEntryPost, businessRef, record.versionNo,
-		input.assessedMinor, input.view.Currency); err != nil {
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		entry.handoff, entry.sequence, entry.kind, entry.businessRef,
+		entry.versionNo, entry.amount, entry.currency, entry.reverses); err != nil {
 		return fmt.Errorf("insert liability handoff entry %s for %s: %w",
-			businessRef, record.returnRef, err)
+			entry.businessRef, entry.handoff, err)
 	}
 	return nil
 }
 
-func appendFirstReturnStanding(ctx context.Context, tx pgx.Tx,
-	record assessmentVersionRecord, handoffRef string,
+func appendReturnStanding(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, handoffRef, cause string,
 ) error {
 	sequence, err := nextReturnStandingSequence(ctx, tx, record.returnRef)
 	if err != nil {
@@ -103,8 +130,7 @@ func appendFirstReturnStanding(ctx context.Context, tx pgx.Tx,
 		`INSERT INTO return_standing
 		 ("return", sequence, version_no, cause, handoff)
 		 VALUES ($1, $2, $3, $4, $5)`,
-		record.returnRef, sequence, record.versionNo,
-		returnStandingCauseFirst, handoffRef); err != nil {
+		record.returnRef, sequence, record.versionNo, cause, handoffRef); err != nil {
 		return fmt.Errorf("insert return standing %s/%d: %w",
 			record.returnRef, sequence, err)
 	}
@@ -121,14 +147,14 @@ func nextReturnStandingSequence(ctx context.Context, tx pgx.Tx, returnRef string
 	return sequence, nil
 }
 
-func setReturnStandingVersion(ctx context.Context, tx pgx.Tx,
-	record assessmentVersionRecord,
+func moveReturnStandingVersion(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, expectedVersion int,
 ) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE tax_return
 		 SET standing_version = $2, revision = revision + 1
-		 WHERE reference = $1 AND standing_version = 0`,
-		record.returnRef, record.versionNo)
+		 WHERE reference = $1 AND standing_version = $3`,
+		record.returnRef, record.versionNo, expectedVersion)
 	if err != nil {
 		return fmt.Errorf("set standing version for return %s: %w", record.returnRef, err)
 	}
@@ -176,7 +202,8 @@ func moveVersionToHandedOver(ctx context.Context, tx pgx.Tx,
 }
 
 func publishLiabilityHandoffRequested(ctx context.Context, tx pgx.Tx, handoffRef string,
-	record assessmentVersionRecord, input assessmentInput,
+	record assessmentVersionRecord, input assessmentInput, cause string,
+	entries []HandoffEntryInput,
 ) error {
 	firstFiledOn := record.firstFiledOn
 	if firstFiledOn == "" {
@@ -191,20 +218,14 @@ func publishLiabilityHandoffRequested(ctx context.Context, tx pgx.Tx, handoffRef
 		ReturnType:            record.returnType,
 		PeriodStart:           record.periodStart,
 		PeriodEnd:             record.periodEnd,
-		Cause:                 HandoffCauseFirstPosting,
-		Entries: []HandoffEntryInput{{
-			Kind:      HandoffEntryPost,
-			VersionNo: record.versionNo,
-			Sequence:  1,
-			Amount:    input.view.AssessedTaxDue,
-			Currency:  input.view.Currency,
-		}},
-		DueDate:          record.effectiveDueDate,
-		StatutoryDueDate: record.statutoryDueDate,
-		FiledAt:          record.filedAt.UTC(),
-		FiledOn:          record.filedOn,
-		FirstFiledOn:     firstFiledOn,
-		Lateness:         input.view.Lateness,
+		Cause:                 cause,
+		Entries:               entries,
+		DueDate:               record.effectiveDueDate,
+		StatutoryDueDate:      record.statutoryDueDate,
+		FiledAt:               record.filedAt.UTC(),
+		FiledOn:               record.filedOn,
+		FirstFiledOn:          firstFiledOn,
+		Lateness:              input.view.Lateness,
 	})
 	if err != nil {
 		return fmt.Errorf("build liability_handoff_requested for %s: %w",
