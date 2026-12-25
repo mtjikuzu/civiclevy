@@ -286,7 +286,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				filing.WithIntakeCorrectionApplier(
 					paper.NewIntakeCorrectionApplier(pack, filingSigner)))
 			returns := filing.NewReturnHandler(services.FilingStore, pack, c,
-				filing.WithReceiptSigner(filingSigner))
+				filing.WithReceiptSigner(filingSigner),
+				filing.WithReceiptDocumentRenderer(FilingReceiptDocumentRenderer(receiptSigner)))
 			batches := filing.NewSubmissionBatchHandler(services.FilingStore, pack, c,
 				filing.WithReceiptSigner(filingSigner))
 			paperReceipts := paper.NewHandler(services.FilingStore, pack, c,
@@ -318,7 +319,9 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
 				server.WithRoute(paper.PrepopulatedReturnsForObligationPath, paperReceipts),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
+				server.WithRoute(filing.ReturnAmendmentsPath, returns),
 				server.WithRoute(filing.ReturnAssessmentPath, returns),
+				server.WithRoute(filing.ReturnComparisonPath, returns),
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.ReturnReceiptPath, returns),

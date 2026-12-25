@@ -94,7 +94,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	definitions := filing.NewHandler(pack, c)
 	obligations := filing.NewObligationHandler(st, pack, c)
 	returns := filing.NewReturnHandler(st, pack, c,
-		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
+		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)),
+		filing.WithReceiptDocumentRenderer(wiring.FilingReceiptDocumentRenderer(signer)))
 	batches := filing.NewSubmissionBatchHandler(st, pack, c,
 		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
 	filingSigner := wiring.FilingReceiptSigner(signer)
