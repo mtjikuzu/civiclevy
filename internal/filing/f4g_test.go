@@ -461,7 +461,14 @@ func f4gAssessmentView(t *testing.T, handler http.Handler, ref string,
 	t.Helper()
 	rec := f1iRequest(t, handler, f1eOwner1(), http.MethodGet,
 		"/api/v1/returns/"+ref+"/versions/"+jsonNumber(version)+"/assessment", "")
-	return f1pDecodeAssessment(t, rec, http.StatusOK)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("assessment status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var view filing.AssessmentView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatalf("decode assessment: %v; body=%s", err, rec.Body.String())
+	}
+	return view
 }
 
 func f4gSubmit(t *testing.T, handler http.Handler, ref, key string) *httptest.ResponseRecorder {
