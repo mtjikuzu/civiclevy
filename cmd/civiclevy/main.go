@@ -131,7 +131,8 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *countrypack.Pack, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
 	services, err := wiring.Build(stores.Registry, pack, c, getenv, logger,
-		wiring.WithFilingStore(stores.Filing), wiring.WithAccountingStore(stores.Accounting))
+		wiring.WithFilingStore(stores.Filing), wiring.WithAccountingStore(stores.Accounting),
+		wiring.WithEnforcementStore(stores.Enforcement))
 	if err != nil {
 		return nil, err
 	}
@@ -201,11 +202,11 @@ func ensureListener(ctx context.Context, getenv func(string) string, l net.Liste
 	return bound, nil
 }
 
-// buildReadiness opens the registry, Filing and simulated Accounting stores
-// from DATABASE_URL, applies their migration sets in order, and reports
-// readiness only when every schema matches its expected version. When the
-// database is absent readiness stays unavailable; the returned cleanup closes
-// all stores.
+// buildReadiness opens the registry, Filing, simulated Accounting and
+// simulated Enforcement stores from DATABASE_URL, applies their migration
+// sets in order, and reports readiness only when every schema matches its
+// expected version. When the database is absent readiness stays unavailable;
+// the returned cleanup closes all stores.
 func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (*wiring.Stores, server.ReadinessChecker, func(), error) {
 	noop := func() {
 		// No store was opened, so there is nothing to clean up.
@@ -218,48 +219,70 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 	if dbURL == "" {
 		return nil, ready, noop, nil
 	}
-	const initFailure = "database initialisation failed; readiness will stay unavailable"
-
-	registry, err := store.New(ctx, dbURL, store.WithProfileKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")))))
+	stores, err := openConfiguredStores(ctx, dbURL, getenv)
 	if err != nil {
-		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
+		return nil, nil, noop, err
 	}
-	filingStore, err := wiring.OpenFilingStore(ctx, dbURL)
-	if err != nil {
-		registry.Close()
-		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
-	}
-	accountingStore, err := wiring.OpenAccountingStore(ctx, dbURL)
-	if err != nil {
-		registry.Close()
-		filingStore.Close()
-		return nil, nil, noop, fmt.Errorf("configure database: %w", err)
-	}
-	stores := &wiring.Stores{Registry: registry, Filing: filingStore, Accounting: accountingStore}
-	initialised := true
-	if err := registry.Init(ctx); err != nil {
-		logger.ErrorContext(ctx, initFailure, slog.Any("error", err))
-		initialised = false
-	}
-	if initialised {
-		if err := filingStore.Init(ctx); err != nil {
-			logger.ErrorContext(ctx, initFailure, slog.Any("error", err))
-			initialised = false
-		}
-	}
-	if initialised {
-		if err := accountingStore.Init(ctx); err != nil {
-			logger.ErrorContext(ctx, initFailure, slog.Any("error", err))
-			initialised = false
-		}
-	}
-	if initialised {
-		if err := party.BackfillContacts(ctx, registry); err != nil {
+	if initModuleStores(ctx, stores, logger) {
+		if err := party.BackfillContacts(ctx, stores.Registry); err != nil {
 			stores.Close()
 			return nil, nil, noop, fmt.Errorf("protect existing contacts: %w", err)
 		}
 	}
 	return stores, stores, stores.Close, nil
+}
+
+func openConfiguredStores(ctx context.Context, dbURL string,
+	getenv func(string) string,
+) (*wiring.Stores, error) {
+	registry, err := store.New(ctx, dbURL, store.WithProfileKey(
+		protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")))))
+	if err != nil {
+		return nil, fmt.Errorf("configure database: %w", err)
+	}
+	filingStore, err := wiring.OpenFilingStore(ctx, dbURL)
+	if err != nil {
+		registry.Close()
+		return nil, fmt.Errorf("configure database: %w", err)
+	}
+	accountingStore, err := wiring.OpenAccountingStore(ctx, dbURL)
+	if err != nil {
+		registry.Close()
+		filingStore.Close()
+		return nil, fmt.Errorf("configure database: %w", err)
+	}
+	enforcementStore, err := wiring.OpenEnforcementStore(ctx, dbURL)
+	if err != nil {
+		registry.Close()
+		filingStore.Close()
+		accountingStore.Close()
+		return nil, fmt.Errorf("configure database: %w", err)
+	}
+	return &wiring.Stores{
+		Registry: registry, Filing: filingStore,
+		Accounting: accountingStore, Enforcement: enforcementStore,
+	}, nil
+}
+
+func initModuleStores(ctx context.Context, stores *wiring.Stores, logger *slog.Logger) bool {
+	const initFailure = "database initialisation failed; readiness will stay unavailable"
+	modules := []struct {
+		name  string
+		store *store.Store
+	}{
+		{"registry", stores.Registry},
+		{"filing", stores.Filing},
+		{"accounting", stores.Accounting},
+		{"enforcement", stores.Enforcement},
+	}
+	for _, module := range modules {
+		if err := module.store.Init(ctx); err != nil {
+			logger.ErrorContext(ctx, initFailure,
+				slog.String("module", module.name), slog.Any("error", err))
+			return false
+		}
+	}
+	return true
 }
 
 func resolverFor(ctx context.Context, getenv func(string) string, logger *slog.Logger) auth.Resolver {
