@@ -8,8 +8,9 @@ import (
 
 // Counter receipt paths served by paper.NewHandler.
 const (
-	PaperReceiptsPath  = "/api/v1/paper-receipts"
-	PaperDocumentsPath = "/api/v1/paper-documents/{document}"
+	PaperReceiptsPath       = "/api/v1/paper-receipts"
+	PaperDocumentsPath      = "/api/v1/paper-documents/{document}"
+	FilingReceiptPrintsPath = "/api/v1/filing-receipts/{reference}/prints"
 )
 
 // DocumentStateReceived is the state a counter document starts in.
@@ -79,6 +80,19 @@ type DocumentView struct {
 	ResultingReturn       string      `json:"resulting_return"`
 	ResultingVersion      int         `json:"resulting_version"`
 	Revision              int         `json:"revision"`
+}
+
+// PrintView is the paper document returned by a print or reprint. The first
+// print is the original (copy false, copy_number 0); every later print is a
+// copy marked with its print number. PrintNumber is the count of recorded
+// prints for the receipt.
+type PrintView struct {
+	DocumentView
+	PrintNumber int       `json:"print_number"`
+	Copy        bool      `json:"copy"`
+	CopyNumber  int       `json:"copy_number"`
+	PrintedBy   string    `json:"printed_by"`
+	PrintedAt   time.Time `json:"printed_at"`
 }
 
 // ValidationError carries every field issue of one refused counter receipt.
