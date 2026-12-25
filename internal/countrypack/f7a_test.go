@@ -11,6 +11,13 @@ func TestF7aReferencePackDeclaresPaperRolesCaptureModesAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}
+	assertF7aReferenceRoles(t, pack)
+	assertF7aReferenceCaptureModes(t, pack)
+	assertF7aReferencePaperLimits(t, pack.Filing.Paper)
+}
+
+func assertF7aReferenceRoles(t *testing.T, pack *Pack) {
+	t.Helper()
 	roleCounts := make(map[string]int, len(pack.Roles))
 	for _, role := range pack.Roles {
 		roleCounts[role.Code]++
@@ -25,25 +32,28 @@ func TestF7aReferencePackDeclaresPaperRolesCaptureModesAndLimits(t *testing.T) {
 			t.Fatalf("role %s count = %d, want 1", code, roleCounts[code])
 		}
 	}
+}
 
+func assertF7aReferenceCaptureModes(t *testing.T, pack *Pack) {
+	t.Helper()
 	vat, ok := pack.ReturnType("vat_monthly")
 	if !ok || vat.CaptureMode != CaptureModeDouble {
 		t.Fatalf("vat_monthly capture mode = %q (found=%v), want %q", vat.CaptureMode, ok, CaptureModeDouble)
 	}
 	otherFront := 0
 	for _, rt := range pack.Filing.ReturnTypes {
-		if rt.CaptureMode != CaptureModeFront {
+		if rt.Code == "vat_monthly" || rt.CaptureMode != CaptureModeFront {
 			continue
 		}
-		if rt.Code != "vat_monthly" {
-			otherFront++
-		}
+		otherFront++
 	}
 	if otherFront != 1 {
 		t.Fatalf("return types other than vat_monthly in front mode = %d, want 1", otherFront)
 	}
+}
 
-	paper := pack.Filing.Paper
+func assertF7aReferencePaperLimits(t *testing.T, paper FilingPaper) {
+	t.Helper()
 	if paper.MaxBatchSize != 20 || paper.StampBackdateDays != 30 ||
 		paper.IncompleteAttachments != IncompleteAttachmentsRefuse {
 		t.Fatalf("reference paper limits = %+v", paper)
