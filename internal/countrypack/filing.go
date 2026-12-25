@@ -19,6 +19,21 @@ const (
 	// dormant.
 	FilingDormantWaive = "waive"
 
+	// CaptureModeFront opens data entry at the counter.
+	CaptureModeFront = "front"
+	// CaptureModeSingle uses one back-office capture pass.
+	CaptureModeSingle = "single"
+	// CaptureModeDouble uses two independent capture passes.
+	CaptureModeDouble = "double"
+	// CaptureModeBarcode decodes the return from its barcode payload.
+	CaptureModeBarcode = "barcode"
+
+	// IncompleteAttachmentsRefuse refuses a paper return with a missing
+	// required attachment.
+	IncompleteAttachmentsRefuse = "refuse"
+	// IncompleteAttachmentsRecord records the return as incomplete.
+	IncompleteAttachmentsRecord = "record"
+
 	maxDueRuleDay          = 31
 	maxDueRuleDays         = 366
 	maxDueRuleMonths       = 24
@@ -47,7 +62,10 @@ type FilingPolicy struct {
 // FilingPaper holds the pack's paper channel settings. Mandatory electronic
 // segments must file by an electronic channel rather than at the counter.
 type FilingPaper struct {
+	MaxBatchSize                int      `json:"maxBatchSize"`
 	MandatoryElectronicSegments []string `json:"mandatoryElectronicSegments,omitempty"`
+	StampBackdateDays           int      `json:"stampBackdateDays"`
+	IncompleteAttachments       string   `json:"incompleteAttachments"`
 }
 
 // RequiresElectronicFiling reports whether the segment must file by an
@@ -93,6 +111,7 @@ type ReturnType struct {
 	Cadences            []string `json:"cadences"`
 	Opens               string   `json:"opens"`
 	DueRule             DueRule  `json:"dueRule"`
+	CaptureMode         string   `json:"captureMode,omitempty"`
 	BackPeriodGraceDays int      `json:"backPeriodGraceDays,omitempty"`
 	DefinitionFiles     []string `json:"definitionFiles,omitempty"`
 }
@@ -208,6 +227,17 @@ func (p *Pack) checkFinalReturn() error {
 }
 
 func (p *Pack) checkPaper() error {
+	if p.Filing.Paper.MaxBatchSize <= 0 {
+		return invalid("filing.paper.maxBatchSize", reasonImpossibleRange)
+	}
+	if p.Filing.Paper.StampBackdateDays < 0 {
+		return invalid("filing.paper.stampBackdateDays", reasonImpossibleRange)
+	}
+	switch p.Filing.Paper.IncompleteAttachments {
+	case IncompleteAttachmentsRefuse, IncompleteAttachmentsRecord:
+	default:
+		return invalid("filing.paper.incompleteAttachments", "unknown incomplete attachment mode")
+	}
 	const setting = "filing.paper.mandatoryElectronicSegments"
 	seen := make(map[string]bool, len(p.Filing.Paper.MandatoryElectronicSegments))
 	for _, segment := range p.Filing.Paper.MandatoryElectronicSegments {
@@ -259,7 +289,38 @@ func (p *Pack) checkReturnType(rt ReturnType) error {
 	if rt.BackPeriodGraceDays < 0 || rt.BackPeriodGraceDays > maxDueRuleDays {
 		return invalid(setting+".backPeriodGraceDays", reasonImpossibleRange)
 	}
+	if err := p.checkReturnTypeCaptureMode(rt, setting); err != nil {
+		return err
+	}
 	return rt.DueRule.validate(setting + ".dueRule")
+}
+
+func (p *Pack) checkReturnTypeCaptureMode(rt ReturnType, setting string) error {
+	if rt.CaptureMode != "" && !validCaptureMode(rt.CaptureMode) {
+		return invalid(setting+".captureMode", "unknown capture mode")
+	}
+	if rt.CaptureMode == "" && p.returnTypeAllowsCounter(rt.Code) {
+		return invalid(setting+".captureMode", "required when the counter channel is allowed")
+	}
+	return nil
+}
+
+func validCaptureMode(mode string) bool {
+	switch mode {
+	case CaptureModeFront, CaptureModeSingle, CaptureModeDouble, CaptureModeBarcode:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *Pack) returnTypeAllowsCounter(code string) bool {
+	for _, def := range p.Filing.Definitions {
+		if def.ReturnType == code && slices.Contains(def.Channels, ReturnChannelCounter) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Pack) checkReturnTypeCadences(setting string, tax TaxType, cadences []string) error {
