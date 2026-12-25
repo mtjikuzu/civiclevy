@@ -81,10 +81,11 @@ type SnapshotReader interface {
 // ViewProjector applies one inbox event to Filing's own registration view and
 // its append-only dated facts.
 type ViewProjector struct {
-	reader SnapshotReader
-	clock  clock.Clock
-	pack   *countrypack.Pack
-	mu     sync.Mutex
+	reader   SnapshotReader
+	mandates MandateSnapshotSource
+	clock    clock.Clock
+	pack     *countrypack.Pack
+	mu       sync.Mutex
 }
 
 // NewViewProjector builds the registration view projector. A nil reader keeps
@@ -112,6 +113,9 @@ func (p *ViewProjector) Apply(ctx context.Context, tx pgx.Tx, event Event) error
 	}
 	if IsAccreditationEventType(event.Type) {
 		return p.applyAccreditation(ctx, tx, event, payload)
+	}
+	if IsMandateEventType(event.Type) {
+		return p.applyMandateEvent(ctx, tx, event, payload)
 	}
 	if handled, err := p.applyLifecycleStatus(ctx, tx, event, payload); handled {
 		return err
