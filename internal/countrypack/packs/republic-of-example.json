@@ -74,6 +74,12 @@
       "incompleteAttachments": "refuse"
     },
     "dormantPolicy": "waive",
+    "nonFilers": {
+      "escalationDays": {
+        "default": 90,
+        "bySegment": { "large": 30 }
+      }
+    },
     "returnTypes": [
       { "code": "income_annual", "taxType": "income_tax", "cadences": ["annual"], "opens": "period_end",
         "captureMode": "front",

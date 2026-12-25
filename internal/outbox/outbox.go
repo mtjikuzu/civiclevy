@@ -151,6 +151,16 @@ type TransitionData struct {
 	Segment               string       `json:"segment,omitempty"`
 	PreviousSegment       string       `json:"previous_segment,omitempty"`
 
+	Actions                 []string `json:"actions,omitempty"`
+	ClientReference         string   `json:"client_reference,omitempty"`
+	MandateReference        string   `json:"mandate_reference,omitempty"`
+	RepresentativePrincipal string   `json:"representative_principal,omitempty"`
+	RepresentativeReference string   `json:"representative_reference,omitempty"`
+	State                   string   `json:"state,omitempty"`
+	TaxTypes                []string `json:"tax_types,omitempty"`
+	ValidFrom               string   `json:"valid_from,omitempty"`
+	ValidUntil              string   `json:"valid_until,omitempty"`
+
 	YearEndPeriod *domain.YearEndPeriod `json:"transitional_period,omitempty"`
 }
 
@@ -195,6 +205,16 @@ type Transition struct {
 	Segment               string
 	PreviousSegment       string
 	Time                  time.Time
+
+	Actions                 []string
+	ClientReference         string
+	MandateReference        string
+	RepresentativePrincipal string
+	RepresentativeReference string
+	State                   string
+	TaxTypes                []string
+	ValidFrom               string
+	ValidUntil              string
 }
 
 // TaskEscalation is one overdue task notice escalation appended to the
@@ -690,6 +710,16 @@ func NewEvent(t Transition, sequence int) Event {
 			FilingCadence:         t.FilingCadence,
 			Segment:               t.Segment,
 			PreviousSegment:       t.PreviousSegment,
+
+			Actions:                 t.Actions,
+			ClientReference:         t.ClientReference,
+			MandateReference:        t.MandateReference,
+			RepresentativePrincipal: t.RepresentativePrincipal,
+			RepresentativeReference: t.RepresentativeReference,
+			State:                   t.State,
+			TaxTypes:                t.TaxTypes,
+			ValidFrom:               t.ValidFrom,
+			ValidUntil:              t.ValidUntil,
 		},
 	}
 }
