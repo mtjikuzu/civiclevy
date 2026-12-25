@@ -587,6 +587,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `request_changed`
 - `draft_missing`
 - `draft_not_valid`
+- `channel_not_allowed`
+- `electronic_filing_required`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -1530,12 +1532,16 @@ blocking issues answer `422`; every warning whose code is sent back in
 `acknowledged_warnings` is recorded, an unacknowledged warning answers `422`
 `warning_not_acknowledged` at `/acknowledged_warnings` naming the code, and an
 unknown code answers `422` `unknown_code` at `/acknowledged_warnings/{index}`.
-Acceptance stores the canonical content and digest, the channel `api`, the
+Acceptance stores the canonical content and digest, the filing channel, the
 submitter, the UTC filing instant and statutory local day, moves the obligation
 to `filed`, removes the draft and publishes `return_submitted` in one
-transaction. A missing draft answers `409` `draft_missing`, an unusable draft
-`409` `draft_not_valid` and a missing or stale registration view `409`
-`registration_view_not_ready`.
+transaction. The submission route records channel `api`; a form that does not
+allow that channel answers `409` `channel_not_allowed` at `/channel`. Internal
+channels pass the channel to the same submission service; a counter filing for
+a segment named in `filing.paper.mandatoryElectronicSegments` answers `409`
+`electronic_filing_required` until a waiver exists. A missing draft answers
+`409` `draft_missing`, an unusable draft `409` `draft_not_valid` and a missing
+or stale registration view `409` `registration_view_not_ready`.
 
 `GET /api/v1/returns/{return}/versions` lists the immutable versions in order
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
