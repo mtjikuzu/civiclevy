@@ -125,7 +125,15 @@ type ReturnType struct {
 	DueRule             DueRule  `json:"dueRule"`
 	CaptureMode         string   `json:"captureMode,omitempty"`
 	BackPeriodGraceDays int      `json:"backPeriodGraceDays,omitempty"`
+	DeemedEligible      bool     `json:"deemedEligible,omitempty"`
 	DefinitionFiles     []string `json:"definitionFiles,omitempty"`
+}
+
+// DeemedEligible reports whether the pack makes a return type eligible for a
+// deemed assessment. A missing return type is not eligible.
+func (p *Pack) DeemedEligible(returnType string) bool {
+	rt, ok := p.ReturnType(returnType)
+	return ok && rt.DeemedEligible
 }
 
 // DueRule computes a statutory due date from a period end. Its kind selects
