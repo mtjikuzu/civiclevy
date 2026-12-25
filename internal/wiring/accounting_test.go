@@ -129,6 +129,122 @@ func appendAccountingHandoffEvent(t *testing.T, filingStore *store.Store, id str
 	return event
 }
 
+func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant time.Time) {
+	t.Helper()
+	statements := []string{
+		`INSERT INTO registration_view
+		 (registration_reference, taxpayer_reference, tax_type, state, view_state, revision)
+		 VALUES ($1, $2, 'vat', 'active', 'ready', 1)`,
+		`INSERT INTO obligation
+		 (reference, registration_reference, return_type, period_start, period_end,
+		  opens_on, statutory_due_date, effective_due_date, state)
+		 VALUES ('ob-f1u', $1, 'vat_return', '2026-12-01', '2027-01-01',
+		         '2026-12-01', '2027-01-20', '2027-01-20', 'filed')`,
+		`INSERT INTO tax_return
+		 (reference, obligation, registration_reference, return_type,
+		  standing_version, latest_version_no, revision)
+		 VALUES ($2, 'ob-f1u', $1, 'vat_return', 1, 1, 2)`,
+		`INSERT INTO return_version
+		 ("return", version_no, kind, state, channel, definition_code,
+		  definition_version, content, content_digest, submitted_by,
+		  filed_at, filed_on, revision)
+		 VALUES ($1, 1, 'original', 'handed_over', 'api', 'vat_return', 1,
+		         '{"fields":{}}'::jsonb, repeat('0', 64), 'principal-owner', $2,
+		         '2027-01-05', 3)`,
+		`INSERT INTO liability_handoff
+		 (reference, "return", registration_reference, cause, state, revision)
+		 VALUES ('HND-000001', $2, $1, 'first_posting', 'requested', 1)`,
+		`INSERT INTO liability_handoff_entry
+		 (handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
+		 VALUES ('HND-000001', 1, 'post', 'RET-000001/v1/post/1', 1, 4250000, 'example', '')`,
+	}
+	for i, statement := range statements {
+		var args []any
+		switch i {
+		case 0:
+			args = []any{wiringRegistration, wiringTaxpayer}
+		case 1:
+			args = []any{wiringRegistration}
+		case 2:
+			args = []any{wiringRegistration, wiringReturnReference}
+		case 3:
+			args = []any{wiringReturnReference, instant}
+		case 4:
+			args = []any{wiringRegistration, wiringReturnReference}
+		default:
+			args = nil
+		}
+		if _, err := filingStore.Exec(t.Context(), statement, args...); err != nil {
+			t.Fatalf("seed accounting wiring handoff statement %d: %v", i+1, err)
+		}
+	}
+}
+
+func assertFilingHandoffPosted(t *testing.T, filingStore *store.Store) {
+	t.Helper()
+	var handoffState, journal, versionState string
+	var handoffRevision, versionRevision int
+	if err := filingStore.QueryRow(t.Context(), `SELECT
+		(SELECT state FROM liability_handoff WHERE reference = 'HND-000001'),
+		(SELECT journal_reference FROM liability_handoff WHERE reference = 'HND-000001'),
+		(SELECT revision FROM liability_handoff WHERE reference = 'HND-000001'),
+		(SELECT state FROM return_version WHERE "return" = $1),
+		(SELECT revision FROM return_version WHERE "return" = $1)`,
+		wiringReturnReference).Scan(&handoffState, &journal, &handoffRevision,
+		&versionState, &versionRevision); err != nil {
+		t.Fatalf("read filing handoff posting state: %v", err)
+	}
+	if handoffState != filing.HandoffStateAcknowledged || journal != "JRN-000001" ||
+		handoffRevision != 2 || versionState != filing.ReturnStatePosted ||
+		versionRevision != 4 {
+		t.Fatalf("filing handoff posting = %s journal=%s rev=%d version=%s rev=%d",
+			handoffState, journal, handoffRevision, versionState, versionRevision)
+	}
+	var posted int
+	if err := filingStore.QueryRow(t.Context(), `SELECT count(*) FROM outbox
+		WHERE event_type = $1`, filing.EventType(filing.ActionLiabilityPosted)).Scan(&posted); err != nil {
+		t.Fatalf("count liability_posted events: %v", err)
+	}
+	if posted != 1 {
+		t.Fatalf("liability_posted events = %d, want 1", posted)
+	}
+}
+
+func insertAccountingAcknowledgement(t *testing.T, st *store.Store,
+	eventID, handoffRef string, references []string, journal string, at time.Time,
+) string {
+	t.Helper()
+	var sequence int
+	if err := st.QueryRow(t.Context(), `SELECT nextval('accounting.outbox_sequence_seq')`).Scan(&sequence); err != nil {
+		t.Fatalf("next accounting outbox sequence: %v", err)
+	}
+	event, err := accounting.NewEvent(eventID, accounting.ActionLiabilityHandoffAcknowledged,
+		handoffRef, 1, sequence, at, accounting.LiabilityHandoffAcknowledged{
+			SchemaID:           accounting.SchemaLiabilityHandoffAcknowledged,
+			SchemaVersion:      1,
+			HandoffReference:   handoffRef,
+			BusinessReferences: references,
+			JournalReference:   journal,
+			AcknowledgedAt:     at,
+		})
+	if err != nil {
+		t.Fatalf("build accounting acknowledgement event: %v", err)
+	}
+	envelope, err := json.Marshal(event)
+	if err != nil {
+		t.Fatalf("encode accounting acknowledgement envelope: %v", err)
+	}
+	if _, err := st.Exec(t.Context(), `INSERT INTO accounting.outbox
+		(event_id, specversion, event_type, source, subject, revision, sequence,
+		 event_time, data, envelope)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		event.ID, event.SpecVersion, event.Type, event.Source, event.Subject,
+		event.Revision, event.Sequence, event.Time, []byte(event.Data), envelope); err != nil {
+		t.Fatalf("insert accounting acknowledgement outbox row: %v", err)
+	}
+	return event.ID
+}
+
 func accountingJournalCount(t *testing.T, st *store.Store) int {
 	t.Helper()
 	var count int
@@ -194,6 +310,7 @@ func TestAccountingReceiverUnavailableThenRetriedThroughProductionWiring(t *test
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := &accountingMutableClock{at: instant}
 	_, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
+	seedAccountingWiringHandoff(t, filingStore, instant)
 	event := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-unavailable", 1, instant)
 
 	assertAccountingDispatch(t, dispatcher, 0, 1)
@@ -209,6 +326,8 @@ func TestAccountingReceiverUnavailableThenRetriedThroughProductionWiring(t *test
 	assertAccountingDelivery(t, dispatcher, event.ID, delivery.StateAcknowledged, 2, "")
 	assertAccountingJournalRows(t, accountingStore, 1)
 	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged, 1)
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	assertFilingHandoffPosted(t, filingStore)
 	assertAccountingDispatch(t, dispatcher, 0, 0)
 	assertAccountingJournalRows(t, accountingStore, 1)
 	assertAccountingSourceDescriptor(t, accountingStore)
@@ -256,6 +375,7 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
 	registryStore, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
+	seedAccountingWiringHandoff(t, filingStore, instant)
 	handoff := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-refused", 1, instant)
 
 	assertFixtureRefusal(t, dispatcher, accountingStore, handoff.ID)
@@ -265,6 +385,7 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 	appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-retried", 2, instant)
 	assertAcceptedAfterFixtureRemoval(t, dispatcher, accountingStore)
 	assertRegistryTaskStillRouted(t, registryStore, accountingStore, dispatcher, instant)
+	assertFilingHandoffPosted(t, filingStore)
 }
 
 func assertFixtureRefusal(t *testing.T, dispatcher *delivery.Dispatcher, accountingStore *store.Store, handoffID string) {
@@ -300,7 +421,7 @@ func assertRegistryTaskStillRouted(t *testing.T, registryStore, accountingStore 
 ) {
 	t.Helper()
 	taskEvent := appendAccountingTaskEvent(t, registryStore, instant)
-	assertAccountingDispatch(t, dispatcher, 1, 0)
+	assertAccountingDispatch(t, dispatcher, 2, 0)
 	var applied int
 	if err := registryStore.QueryRow(t.Context(),
 		`SELECT count(*) FROM receiver_applied_change WHERE receiver = $1 AND event_id = $2`,
@@ -337,6 +458,56 @@ func appendAccountingTaskEvent(t *testing.T, registryStore *store.Store, instant
 		t.Fatalf("append task event: %v", err)
 	}
 	return taskEvent
+}
+
+func TestFilingDeadLettersUnmatchedAccountingAcknowledgementThroughProductionWiring(t *testing.T) {
+	t.Parallel()
+	_, registryStore, filingStore, accountingStore := openAccountingModuleStores(t)
+	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	c := clock.NewFixedClock(instant)
+	env := map[string]string{"CIVICLEVY_DELIVERY_MAX_ATTEMPTS": "1"}
+	dispatcher, err := buildEventDeliveryWithModules(registryStore,
+		deliveryModuleStores{filing: filingStore, accounting: accountingStore},
+		c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatalf("build event delivery: %v", err)
+	}
+	eventID := insertAccountingAcknowledgement(t, accountingStore,
+		"evt-ack-unknown-handoff", "HND-MISSING", []string{wiringPostReference},
+		"JRN-000001", instant)
+	result, err := dispatcher.DispatchDue(t.Context())
+	if err != nil {
+		t.Fatalf("DispatchDue: %v", err)
+	}
+	if result.DeadLettered != 1 || result.Acknowledged != 0 || result.Failed != 0 {
+		t.Fatalf("DispatchDue = %+v, want one dead letter", result)
+	}
+	var letters int
+	if err := accountingStore.QueryRow(t.Context(),
+		`SELECT count(*) FROM accounting.event_dead_letter WHERE event_id = $1`,
+		eventID).Scan(&letters); err != nil {
+		t.Fatalf("count accounting dead letters: %v", err)
+	}
+	if letters != 1 {
+		t.Fatalf("accounting dead letters for %s = %d, want 1", eventID, letters)
+	}
+	var lastError string
+	if err := accountingStore.QueryRow(t.Context(),
+		`SELECT last_error FROM accounting.event_dead_letter WHERE event_id = $1`,
+		eventID).Scan(&lastError); err != nil {
+		t.Fatalf("read accounting dead letter error: %v", err)
+	}
+	if !strings.Contains(lastError, "names no handoff") {
+		t.Fatalf("dead letter last_error = %q, want unknown handoff refusal", lastError)
+	}
+	var inbox int
+	if err := filingStore.QueryRow(t.Context(),
+		`SELECT count(*) FROM filing.inbox_event`).Scan(&inbox); err != nil {
+		t.Fatalf("count filing inbox events: %v", err)
+	}
+	if inbox != 0 {
+		t.Fatalf("filing inbox events after unmatchable acknowledgement = %d, want 0", inbox)
+	}
 }
 
 func TestOpenAccountingStoreSessionAndBoundary(t *testing.T) {
