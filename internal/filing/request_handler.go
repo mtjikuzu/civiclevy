@@ -24,6 +24,7 @@ const (
 	RevisionRequestsPath               = "/api/v1/returns/{return}/revision-requests"
 	WaiverRequestsPath                 = "/api/v1/obligations/{obligation}/waiver-requests"
 	ElectronicFilingWaiverRequestsPath = "/api/v1/electronic-filing-waiver-requests"
+	filingRequestsLocationPrefix       = "/api/v1/filing-requests/"
 	filingRequestAccessOwnerMode       = "owner"
 )
 
@@ -149,7 +150,7 @@ func (h requestHandler) handleCreateElectronicFilingWaiver(w http.ResponseWriter
 		writeRequestError(w, r, err)
 		return
 	}
-	w.Header().Set("Location", "/api/v1/filing-requests/"+view.Reference)
+	w.Header().Set("Location", filingRequestsLocationPrefix+view.Reference)
 	writeJSON(w, http.StatusCreated, view)
 }
 
@@ -179,7 +180,7 @@ func handleSubjectRequestCreation[T any](w http.ResponseWriter, r *http.Request,
 		writeRequestError(w, r, err)
 		return
 	}
-	w.Header().Set("Location", "/api/v1/filing-requests/"+view.Reference)
+	w.Header().Set("Location", filingRequestsLocationPrefix+view.Reference)
 	writeJSON(w, http.StatusCreated, view)
 }
 

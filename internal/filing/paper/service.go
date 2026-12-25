@@ -161,8 +161,10 @@ func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DocumentView{}, err
 	}
-	requiresWaiver := s.pack.RequiresElectronicFiling(segment)
-	return s.recordPaperReceipt(ctx, tx, actor, record, in, captureMode, requiresWaiver, now)
+	return s.recordPaperReceipt(ctx, tx, paperReceiptRecord{
+		actor: actor, record: record, in: in, captureMode: captureMode,
+		requiresWaiver: s.pack.RequiresElectronicFiling(segment), now: now,
+	})
 }
 
 func (s *Service) authorizeIntakeScope(ctx context.Context, tx pgx.Tx,
@@ -226,10 +228,20 @@ func (s *Service) checkPaperChannel(returnType, periodStart string) (string, err
 	return rt.CaptureMode, nil
 }
 
+type paperReceiptRecord struct {
+	actor          auth.Principal
+	record         paperObligation
+	in             ReceiptInput
+	captureMode    string
+	requiresWaiver bool
+	now            time.Time
+}
+
 func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, record paperObligation, in ReceiptInput,
-	captureMode string, requiresWaiver bool, now time.Time,
+	run paperReceiptRecord,
 ) (DocumentView, error) {
+	actor, record, in := run.actor, run.record, run.in
+	captureMode, requiresWaiver, now := run.captureMode, run.requiresWaiver, run.now
 	documentRef := documentReferencePrefix + strings.ToLower(rand.Text())
 	if requiresWaiver {
 		consumed, err := filing.ConsumeElectronicFilingWaiver(ctx, tx,

@@ -202,18 +202,16 @@ func f7qSeedLarge(t *testing.T, env *f7qEnv, tin string) {
 	f7bSeedObligation(t, env.st, "ob-1", "typereg-large", "2026-12-01", "2027-01-01", "open")
 }
 
-func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) {
-	t.Parallel()
-	env := f7qNewEnv(t)
-	tin := f7bValidTIN(t, env.pack)
-	f7qSeedLarge(t, env, tin)
-	f7bSeedObligation(t, env.st, "ob-jan", "typereg-large", "2027-01-01", "2027-01-01", "open")
-
+func f7qAssertBeforeWaiverRefused(t *testing.T, env *f7qEnv, tin string) {
+	t.Helper()
 	before := f7qSnapshot(t, env.st)
 	refused := f7bPost(t, env.handler, f7bIntake("large"), f7bValidBody(t, tin), "f7q-before-waiver")
 	f7bAssertProblem(t, refused, http.StatusConflict, "/channel", "electronic_filing_required")
 	f7qAssertUnchanged(t, env.st, before, "refused counter receipt before waiver")
+}
 
+func f7qProposeWaiver(t *testing.T, env *f7qEnv, tin string) filing.RequestView {
+	t.Helper()
 	propose := f7qCall(t, env.requests, f7qMaker(), http.MethodPost,
 		filing.ElectronicFilingWaiverRequestsPath,
 		f7qProposeBody(tin, "vat_monthly", "2026-12-01",
@@ -249,24 +247,24 @@ func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) 
 	if payload.TIN != tin || payload.ReturnType != "vat_monthly" || payload.PeriodStart != "2026-12-01" {
 		t.Fatalf("stored waiver payload = %+v", payload)
 	}
+	return created
+}
 
+func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) {
+	t.Parallel()
+	env := f7qNewEnv(t)
+	tin := f7bValidTIN(t, env.pack)
+	f7qSeedLarge(t, env, tin)
+	f7bSeedObligation(t, env.st, "ob-jan", "typereg-large", "2027-01-01", "2027-01-01", "open")
+	f7qAssertBeforeWaiverRefused(t, env, tin)
+	created := f7qProposeWaiver(t, env, tin)
 	afterProposal := f7qSnapshot(t, env.st)
 	stillBlocked := f7bPost(t, env.handler, f7bIntake("large"), f7bValidBody(t, tin), "f7q-unapproved")
 	f7bAssertProblem(t, stillBlocked, http.StatusConflict, "/channel", "electronic_filing_required")
 	f7qAssertUnchanged(t, env.st, afterProposal, "counter receipt before waiver approval")
 
 	decisionPath := "/api/v1/filing-requests/" + created.Reference + "/decision"
-	wrongRole := f7qCall(t, env.requests, f7qChecker(), http.MethodPost, decisionPath,
-		`{"decision":"approve"}`)
-	f7bAssertProblem(t, wrongRole, http.StatusForbidden, "/roles", string(domain.ReasonRoleMissing))
-	f7qAssertUnchanged(t, env.st, afterProposal, "checker decision on the waiver")
-
-	proposerDecide := f7qCall(t, env.requests, f7qMaker(), http.MethodPost, decisionPath,
-		`{"decision":"approve"}`)
-	f7bAssertProblem(t, proposerDecide, http.StatusForbidden, "/decider",
-		string(domain.ReasonSeparationOfDuties))
-	f7qAssertUnchanged(t, env.st, afterProposal, "proposer decision on the waiver")
-
+	f7qAssertWaiverDecisionRefused(t, env, decisionPath, afterProposal)
 	approvedRec := f7qCall(t, env.requests, f7qSupervisor(), http.MethodPost, decisionPath,
 		`{"decision":"approve","revision":1}`)
 	approved := f7qDecodeRequest(t, approvedRec, http.StatusOK)
@@ -274,7 +272,28 @@ func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) 
 		t.Fatalf("approved waiver request = %+v", approved)
 	}
 	f7qAssertHistory(t, approved, 1, "proposed", "approved", "approved", "principal-supervisor-a")
+	f7qAssertApprovedWaiverRow(t, env, created, tin)
 
+	acceptedRec := f7qAcceptWaivedPaper(t, env, tin, created)
+	f7qAssertRetryAndSecondPeriodRefused(t, env, tin, acceptedRec)
+}
+
+func f7qAssertWaiverDecisionRefused(t *testing.T, env *f7qEnv, decisionPath, before string) {
+	t.Helper()
+	wrongRole := f7qCall(t, env.requests, f7qChecker(), http.MethodPost, decisionPath,
+		`{"decision":"approve"}`)
+	f7bAssertProblem(t, wrongRole, http.StatusForbidden, "/roles", string(domain.ReasonRoleMissing))
+	f7qAssertUnchanged(t, env.st, before, "checker decision on the waiver")
+
+	proposerDecide := f7qCall(t, env.requests, f7qMaker(), http.MethodPost, decisionPath,
+		`{"decision":"approve"}`)
+	f7bAssertProblem(t, proposerDecide, http.StatusForbidden, "/decider",
+		string(domain.ReasonSeparationOfDuties))
+	f7qAssertUnchanged(t, env.st, before, "proposer decision on the waiver")
+}
+
+func f7qAssertApprovedWaiverRow(t *testing.T, env *f7qEnv, created filing.RequestView, tin string) {
+	t.Helper()
 	var requestRef, obligation, registration, taxpayer, returnType, periodStart string
 	var approvedAt interface{}
 	var usedAt interface{}
@@ -309,7 +328,12 @@ func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) 
 		t.Fatalf("waiver approval moved obligation: state=%s rev=%d history=%d outbox=%d",
 			obState, obRevision, obHistory, outboxCount)
 	}
+}
 
+func f7qAcceptWaivedPaper(t *testing.T, env *f7qEnv, tin string,
+	created filing.RequestView,
+) *httptest.ResponseRecorder {
+	t.Helper()
 	acceptedRec := f7bPost(t, env.handler, f7bIntake("large"), f7bValidBody(t, tin),
 		"f7q-accepted")
 	accepted := f7bDecodeDocument(t, acceptedRec, http.StatusCreated)
@@ -322,10 +346,18 @@ func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) 
 		accepted.Receipt.FiledOn != f7bStampDate {
 		t.Fatalf("accepted paper document = %+v", accepted)
 	}
+	f7qAssertWaiverUsed(t, env, created, accepted)
+	return acceptedRec
+}
+
+func f7qAssertWaiverUsed(t *testing.T, env *f7qEnv, created filing.RequestView,
+	accepted DocumentView,
+) {
+	t.Helper()
+	var usedDocument string
 	if err := env.st.QueryRow(t.Context(),
-		`SELECT used_at IS NOT NULL, used_document, approved_at
-		 FROM electronic_filing_waiver WHERE request = $1`, created.Reference).
-		Scan(new(bool), &usedDocument, &approvedAt); err != nil {
+		`SELECT used_document FROM electronic_filing_waiver WHERE request = $1`,
+		created.Reference).Scan(&usedDocument); err != nil {
 		t.Fatalf("read consumed waiver: %v", err)
 	}
 	if usedDocument != accepted.Reference {
@@ -340,6 +372,7 @@ func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) 
 	if usedAtNull {
 		t.Fatal("used waiver has no used_at timestamp")
 	}
+	var obState string
 	if err := env.st.QueryRow(t.Context(),
 		`SELECT state FROM obligation WHERE reference = 'ob-1'`).Scan(&obState); err != nil {
 		t.Fatalf("read filed obligation: %v", err)
@@ -347,7 +380,12 @@ func TestF7qWaiverAllowsCounterReceiptOnceAndRefusesAnotherPeriod(t *testing.T) 
 	if obState != "filed" {
 		t.Fatalf("obligation state = %q, want filed", obState)
 	}
+}
 
+func f7qAssertRetryAndSecondPeriodRefused(t *testing.T, env *f7qEnv, tin string,
+	acceptedRec *httptest.ResponseRecorder,
+) {
+	t.Helper()
 	afterAccepted := f7qSnapshot(t, env.st)
 	retry := f7bPost(t, env.handler, f7bIntake("large"), f7bValidBody(t, tin),
 		"f7q-accepted")

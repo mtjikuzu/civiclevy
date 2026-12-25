@@ -82,15 +82,18 @@ func f7qSeedClosed(t *testing.T, f *f2gFixture) {
 	}
 }
 
-func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
-	t.Parallel()
+func f7qSeededFixture(t *testing.T) (*f2gFixture, string) {
+	t.Helper()
 	f := newF2gFixture(t)
 	tin := f5kTIN(t, f.f2fFixture, 1)
 	insertFilingView(t, f.st, "typereg-a", tin, "principal-owner", "A", "vat")
 	insertFilingObligation(t, f.st, f2fOpenObligation())
 	f7qSeedClosed(t, f)
-	before := f7qSnapshot(t, f)
+	return f, tin
+}
 
+func f7qAssertProposalRefusals(t *testing.T, f *f2gFixture, tin, before string) {
+	t.Helper()
 	for _, tc := range []struct {
 		name            string
 		actor           auth.Principal
@@ -121,6 +124,10 @@ func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
 		decodeF2fProblem(t, rec, tc.status, tc.pointer, tc.reason)
 		f7qUnchanged(t, f, before, tc.name)
 	}
+}
+
+func f7qAssertProposalTransportRefusals(t *testing.T, f *f2gFixture, tin, before string) {
+	t.Helper()
 	anon := f2fCall(t, f.handler, auth.Principal{}, http.MethodPost, f7qWaiverPath, f7qValidBody(tin))
 	decodeF2fProblem(t, anon, http.StatusUnauthorized, "", "")
 	f7qUnchanged(t, f, before, "anonymous waiver proposal")
@@ -154,7 +161,10 @@ func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
 		"typereg-a", filing.ViewReady); err != nil {
 		t.Fatalf("restore view ready: %v", err)
 	}
+}
 
+func f7qAssertCreatedWaiver(t *testing.T, f *f2gFixture, tin string) filing.RequestView {
+	t.Helper()
 	created := f7qPost(t, f, f2gMakerA(), f7qValidBody(tin))
 	if !strings.HasPrefix(created.Reference, "request-") ||
 		created.Kind != "electronic_filing_waiver" || created.SubjectKind != "obligation" ||
@@ -184,14 +194,11 @@ func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
 		payload.PeriodStart != "2026-12-15" {
 		t.Fatalf("waiver payload = %+v", payload)
 	}
+	return created
+}
 
-	afterProposal := f7qSnapshot(t, f)
-	duplicate := f2fCall(t, f.handler, f2gMakerA(), http.MethodPost, f7qWaiverPath, f7qValidBody(tin))
-	decodeF2fProblem(t, duplicate, http.StatusConflict, "/obligation",
-		string(domain.ReasonRequestAlreadyOpen))
-	f7qUnchanged(t, f, afterProposal, "duplicate waiver request")
-
-	decisionPath := "/api/v1/filing-requests/" + created.Reference + "/decision"
+func f7qAssertDecisionRefusals(t *testing.T, f *f2gFixture, decisionPath, before string) {
+	t.Helper()
 	for _, tc := range []struct {
 		name            string
 		actor           auth.Principal
@@ -206,16 +213,14 @@ func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
 	} {
 		rec := f2fCall(t, f.handler, tc.actor, http.MethodPost, decisionPath, tc.body)
 		decodeF2fProblem(t, rec, tc.status, tc.pointer, tc.reason)
-		f7qUnchanged(t, f, afterProposal, tc.name+" waiver decision")
+		f7qUnchanged(t, f, before, tc.name+" waiver decision")
 	}
+}
 
-	approved := decodeF2fView(t, f2fCall(t, f.handler, f2gSupervisorA(), http.MethodPost,
-		decisionPath, `{"decision":"approve","revision":1}`), http.StatusOK)
-	if approved.State != "approved" || approved.Revision != 2 || len(approved.History) != 2 {
-		t.Fatalf("approved waiver request = %+v", approved)
-	}
-	assertF2fHistoryRow(t, approved.History[1], 2, "proposed", "approved", "approved", "principal-supervisor-a")
-
+func f7qAssertApprovedWaiverStored(t *testing.T, f *f2gFixture, created filing.RequestView,
+	tin string,
+) {
+	t.Helper()
 	var requestRef, obligation, registration, taxpayer, returnType, periodStart string
 	var approvedAt time.Time
 	var usedAt *time.Time
@@ -248,7 +253,10 @@ func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
 		t.Fatalf("after approval = state %s revision %d waivers %d, want open/1/1",
 			state, revision, waivers)
 	}
+}
 
+func f7qAssertWaiverConsumedOnce(t *testing.T, f *f2gFixture, created filing.RequestView) {
+	t.Helper()
 	var consumed bool
 	err := f.st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		var err error
@@ -259,6 +267,8 @@ func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
 	if err != nil || !consumed {
 		t.Fatalf("consume waiver = %v, %v; want true, nil", consumed, err)
 	}
+	var usedAt *time.Time
+	var usedDocument string
 	if err := f.st.QueryRow(t.Context(),
 		`SELECT used_at, used_document FROM electronic_filing_waiver
 		 WHERE request = $1`, created.Reference).Scan(&usedAt, &usedDocument); err != nil {
@@ -278,6 +288,33 @@ func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
 		t.Fatalf("second consume waiver = %v, %v; want false, nil", consumed, err)
 	}
 	f7qUnchanged(t, f, afterConsume, "second waiver consume")
+}
+
+func TestF7qCreatesValidatesAndApprovesElectronicFilingWaiver(t *testing.T) {
+	t.Parallel()
+	f, tin := f7qSeededFixture(t)
+	before := f7qSnapshot(t, f)
+	f7qAssertProposalRefusals(t, f, tin, before)
+	f7qAssertProposalTransportRefusals(t, f, tin, before)
+
+	created := f7qAssertCreatedWaiver(t, f, tin)
+	afterProposal := f7qSnapshot(t, f)
+	duplicate := f2fCall(t, f.handler, f2gMakerA(), http.MethodPost, f7qWaiverPath, f7qValidBody(tin))
+	decodeF2fProblem(t, duplicate, http.StatusConflict, "/obligation",
+		string(domain.ReasonRequestAlreadyOpen))
+	f7qUnchanged(t, f, afterProposal, "duplicate waiver request")
+
+	decisionPath := "/api/v1/filing-requests/" + created.Reference + "/decision"
+	f7qAssertDecisionRefusals(t, f, decisionPath, afterProposal)
+	approved := decodeF2fView(t, f2fCall(t, f.handler, f2gSupervisorA(), http.MethodPost,
+		decisionPath, `{"decision":"approve","revision":1}`), http.StatusOK)
+	if approved.State != "approved" || approved.Revision != 2 || len(approved.History) != 2 {
+		t.Fatalf("approved waiver request = %+v", approved)
+	}
+	assertF2fHistoryRow(t, approved.History[1], 2, "proposed", "approved", "approved",
+		"principal-supervisor-a")
+	f7qAssertApprovedWaiverStored(t, f, created, tin)
+	f7qAssertWaiverConsumedOnce(t, f, created)
 }
 
 func TestF7qRejectsAndDetectsChangedSubject(t *testing.T) {
