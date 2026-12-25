@@ -168,7 +168,7 @@ func TestF2bOverdueLeavesFiledObligationAlone(t *testing.T) {
 	if err := daily.RunOpen(t.Context()); err != nil {
 		t.Fatalf("RunOpen: %v", err)
 	}
-	returns := filing.NewReturnHandler(st, pack, c)
+	returns := filing.NewReturnHandler(st, pack, c, f1oTestOptions()...)
 	openedReturn := readF2bFirstObligation(t, st)
 	returnView := f1iOpenReturn(t, returns, openedReturn.Reference)
 	f1iDecodeReturn(t, f1iRequest(t, returns, f1eOwner1(), http.MethodPut,

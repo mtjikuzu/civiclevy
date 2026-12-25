@@ -35,6 +35,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 type testAllocator struct {
@@ -91,7 +92,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	resolver := auth.NewSyntheticResolver(tokens)
 	definitions := filing.NewHandler(pack, c)
 	obligations := filing.NewObligationHandler(st, pack, c)
-	returns := filing.NewReturnHandler(st, pack, c)
+	returns := filing.NewReturnHandler(st, pack, c,
+		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
 	requests := filing.NewRequestHandler(st, pack, c)
 	srv := server.New(
 		c,
@@ -108,6 +110,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.CancellationRequestsPath, requests),
 		server.WithRoute(filing.WaiverRequestsPath, requests),
 		server.WithRoute(filing.ExtensionRequestsPath, requests),
+		server.WithRoute(filing.FilingPerformanceReportPath,
+			filing.NewPerformanceReportHandler(st, pack, c)),
 		server.WithRoute(filing.FilingRequestDecisionPath, requests),
 		server.WithRoute(filing.FilingRequestMembersPath, requests),
 		server.WithRoute(filing.FilingRequestsPath, requests),
@@ -115,11 +119,13 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.FilingWorkPath, requests),
 		server.WithRoute(filing.GroupExtensionRequestsPath, requests),
 		server.WithRoute(filing.ObligationReturnsPath, returns),
+		server.WithRoute(filing.ReturnAssessmentPath, returns),
 		server.WithRoute(filing.ReturnDraftPath, returns),
 		server.WithRoute(filing.ReturnPath, returns),
 		server.WithRoute(filing.ReturnSubmissionPath, returns),
 		server.WithRoute(filing.ReturnValidationPath, returns),
 		server.WithRoute(filing.ReturnVersionPath, returns),
+		server.WithRoute(filing.ReturnReceiptPath, returns),
 		server.WithRoute(filing.ReturnVersionsPath, returns),
 		server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(nil)),
 		server.WithRoute("/api/v1/pack", countrypack.NewHandler(pack)),

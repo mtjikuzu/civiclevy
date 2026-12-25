@@ -90,6 +90,7 @@ type ReturnVersionView struct {
 	FiledAt              time.Time                   `json:"filed_at"`
 	FiledOn              string                      `json:"filed_on"`
 	Revision             int                         `json:"revision"`
+	Receipt              *ReturnReceiptView          `json:"receipt,omitempty"`
 	History              []ReturnVersionHistoryEntry `json:"history,omitempty"`
 }
 
@@ -197,6 +198,9 @@ func (s *ReturnService) SubmitOnChannel(ctx context.Context, actor auth.Principa
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
+	if s.assessment != nil {
+		s.assessment.AfterSubmission(ctx, view.Return, view.Version)
+	}
 	return view, nil
 }
 
@@ -261,7 +265,23 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, command); err != nil {
 		return ReturnVersionView{}, err
 	}
-	return loadReturnVersion(ctx, tx, s.pack, command.ref, versionNo, true)
+	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, command)
+}
+
+func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.Tx,
+	record returnSubmissionRecord, versionNo int, digest string,
+	command returnSubmissionCommand,
+) (ReturnVersionView, error) {
+	view, err := loadReturnVersion(ctx, tx, s.pack, command.ref, versionNo, true)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	receipt, err := s.issueReceipt(ctx, tx, record, versionNo, digest, command.now, command.day)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	view.Receipt = &receipt
+	return view, nil
 }
 
 func checkSubmittableDraft(record returnSubmissionRecord) error {

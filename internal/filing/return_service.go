@@ -78,17 +78,37 @@ type ReturnView struct {
 // ReturnService creates, reads, saves and discards return drafts inside
 // Filing's own schema.
 type ReturnService struct {
-	store *store.Store
-	pack  *countrypack.Pack
-	clock clock.Clock
+	store         *store.Store
+	pack          *countrypack.Pack
+	clock         clock.Clock
+	receiptSigner ReceiptSigner
+	assessment    *AssessmentService
+}
+
+// ReturnServiceOption configures a ReturnService.
+type ReturnServiceOption func(*ReturnService)
+
+// WithReceiptSigner supplies the shared signer used to seal accepted filing
+// receipts. Wiring adapts the credential signer to ReceiptSigner.
+func WithReceiptSigner(signer ReceiptSigner) ReturnServiceOption {
+	return func(s *ReturnService) { s.receiptSigner = signer }
 }
 
 // NewReturnService builds the draft return service over a Filing store.
-func NewReturnService(st *store.Store, pack *countrypack.Pack, c clock.Clock) *ReturnService {
+func NewReturnService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...ReturnServiceOption,
+) *ReturnService {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	return &ReturnService{store: st, pack: pack, clock: c}
+	s := &ReturnService{
+		store: st, pack: pack, clock: c,
+		assessment: NewAssessmentService(st, pack, c),
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 type returnObligationRecord struct {
