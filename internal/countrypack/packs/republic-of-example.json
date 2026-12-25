@@ -99,6 +99,9 @@
       "stampBackdateDays": 30,
       "incompleteAttachments": "refuse"
     },
+    "refunds": {
+      "verifyAbove": "50000.00"
+    },
     "reliefHoldFreshnessMinutes": 60,
     "schedules": {
       "maxRows": 5000

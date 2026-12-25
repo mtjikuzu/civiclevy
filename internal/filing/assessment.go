@@ -144,6 +144,7 @@ type assessmentInput struct {
 	payload        ReturnAssessedPayload
 	declaredMinor  int64
 	assessedMinor  int64
+	refundHold     bool
 	storedComputed map[string]any
 	corrections    []formula.Correction
 	corrected      *autoCorrectionContent
@@ -368,6 +369,9 @@ func (a *AssessmentService) assessLockedVersionTx(ctx context.Context, tx pgx.Tx
 	if err := a.handoffAssessedVersion(ctx, tx, record, input); err != nil {
 		return 0, err
 	}
+	if err := a.publishChronicNilDetected(ctx, tx, record, now); err != nil {
+		return 0, err
+	}
 	return 0, nil
 }
 
@@ -463,6 +467,11 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		return assessmentInput{}, fmt.Errorf("canonicalise assessment %s/v%d computed values: %w",
 			record.returnRef, record.versionNo, err)
 	}
+	refundHold, err := pack.FlagsRefundClaim(assessed.MinorUnits())
+	if err != nil {
+		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d refund hold: %w",
+			record.returnRef, record.versionNo, err)
+	}
 	digest, err := assessmentInputsDigest(definition, inputs, record.nil, record.periodStart)
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("digest assessment %s/v%d inputs: %w",
@@ -509,6 +518,7 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		},
 		declaredMinor:  declared.MinorUnits(),
 		assessedMinor:  assessed.MinorUnits(),
+		refundHold:     refundHold,
 		storedComputed: storedComputed,
 		corrections:    corrections,
 		corrected:      corrected,
@@ -772,15 +782,15 @@ func insertAssessment(ctx context.Context, tx pgx.Tx, input assessmentInput) err
 		 ("return", version_no, outcome, definition_code, definition_version,
 		  pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
 		  computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on,
-		  days_late, lateness)
+		  days_late, lateness, refund_flag)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		         $17, $18)`,
+		         $17, $18, $19)`,
 		input.view.Return, input.view.Version, input.view.Outcome,
 		input.view.DefinitionCode, input.view.DefinitionVersion,
 		input.view.PackEdition, input.view.PackChecksum, input.view.EngineVersion,
 		ruleRows, input.view.InputsDigest, computed, input.declaredMinor,
 		input.assessedMinor, input.view.Currency, input.view.DueDate,
-		input.view.FiledOn, input.view.DaysLate, lateness); err != nil {
+		input.view.FiledOn, input.view.DaysLate, lateness, input.refundHold); err != nil {
 		return fmt.Errorf("insert assessment %s/v%d: %w",
 			input.view.Return, input.view.Version, err)
 	}

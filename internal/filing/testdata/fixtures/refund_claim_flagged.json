@@ -1,0 +1,7 @@
+{
+  "schema_id": "RefundClaimFlagged",
+  "schema_version": 1,
+  "return": "RET-000001",
+  "version": 1,
+  "amount": "-60000.00"
+}
