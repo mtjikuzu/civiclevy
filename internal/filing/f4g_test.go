@@ -365,8 +365,8 @@ func TestF4gSameContentThroughAPIAndImportAndBulkHasSameDigestAndAssessment(t *t
 	t.Parallel()
 	pack := f1iPack(t)
 	st := openFilingTestStore(t)
-	handler := filing.NewReturnHandler(st, pack, f1iClock())
-	service := filing.NewReturnService(st, pack, f1iClock())
+	handler := filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...)
+	service := filing.NewReturnService(st, pack, f1iClock(), f1oTestOptions()...)
 	f1iSeedRegistration(t, st, "typereg-1")
 	periods := []string{"2026-09-01", "2026-10-01", "2026-11-01"}
 	for i, obligation := range []string{"ob-api", "ob-import", "ob-bulk"} {
