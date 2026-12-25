@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -65,25 +67,97 @@ type ReturnReceiptView struct {
 	RevokedAt           *time.Time `json:"revoked_at,omitempty"`
 }
 
+// ReceiptDocumentInput is the stored receipt row handed to the document
+// renderer. The document is built only from these facts.
+type ReceiptDocumentInput struct {
+	Reference       string
+	Kind            string
+	Serial          string
+	Credential      string
+	VerificationURL string
+}
+
+// ReceiptDocumentRenderer renders one stored filing receipt as a PDF through
+// the existing document path. Wiring adapts internal/credential to it.
+type ReceiptDocumentRenderer interface {
+	ReceiptPDF(ReceiptDocumentInput) ([]byte, error)
+}
+
 // GetReceipt returns the receipt issued for one accepted version. The owner
 // and in-scope staff may read it; another principal receives 404.
 func (s *ReturnService) GetReceipt(ctx context.Context, actor auth.Principal,
 	ref string, version int,
 ) (ReturnReceiptView, error) {
-	if err := s.requireAvailable(); err != nil {
+	if err := s.authorizeReceiptRead(ctx, actor, ref); err != nil {
 		return ReturnReceiptView{}, err
+	}
+	return loadReturnReceipt(ctx, s.store, ref, version)
+}
+
+// GetReceiptDocument renders the stored receipt as a PDF document. Access and
+// view-state checks match GetReceipt; nothing comes from current return,
+// obligation or registration data.
+func (s *ReturnService) GetReceiptDocument(ctx context.Context, actor auth.Principal,
+	ref string, version int,
+) ([]byte, error) {
+	if err := s.authorizeReceiptRead(ctx, actor, ref); err != nil {
+		return nil, err
+	}
+	if s.receiptDocumentRenderer == nil {
+		return nil, errors.New("filing receipt document renderer unavailable")
+	}
+	input, err := loadStoredReceiptDocument(ctx, s.store, ref, version)
+	if err != nil {
+		return nil, err
+	}
+	input.VerificationURL = s.receiptVerificationURL(input.Reference)
+	pdf, err := s.receiptDocumentRenderer.ReceiptPDF(input)
+	if err != nil {
+		return nil, fmt.Errorf("render receipt document %s/v%d: %w", ref, version, err)
+	}
+	return pdf, nil
+}
+
+func (s *ReturnService) authorizeReceiptRead(ctx context.Context, actor auth.Principal,
+	ref string,
+) error {
+	if err := s.requireAvailable(); err != nil {
+		return err
 	}
 	record, err := loadReturnAccessRecord(ctx, s.store, ref)
 	if err != nil {
-		return ReturnReceiptView{}, err
+		return err
 	}
 	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
-		return ReturnReceiptView{}, err
+		return err
 	}
 	if record.viewState == ViewBootstrapping {
-		return ReturnReceiptView{}, registrationViewNotReady()
+		return registrationViewNotReady()
 	}
-	return loadReturnReceipt(ctx, s.store, ref, version)
+	return nil
+}
+
+func (s *ReturnService) receiptVerificationURL(reference string) string {
+	path := strings.Replace(ReceiptVerificationPath, "{reference}", url.PathEscape(reference), 1)
+	return s.pack.Credential.PublicOrigin() + path
+}
+
+func loadStoredReceiptDocument(ctx context.Context, q ViewQueryer, ref string,
+	version int,
+) (ReceiptDocumentInput, error) {
+	var input ReceiptDocumentInput
+	err := q.QueryRow(ctx,
+		`SELECT reference, kind, serial, credential
+		 FROM filing_receipt
+		 WHERE "return" = $1 AND version_no = $2`, ref, version).
+		Scan(&input.Reference, &input.Kind, &input.Serial, &input.Credential)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReceiptDocumentInput{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return ReceiptDocumentInput{}, fmt.Errorf("load stored receipt %s/v%d: %w", ref, version, err)
+	}
+	return input, nil
 }
 
 func loadReturnReceipt(ctx context.Context, q returnVersionQueryer, ref string,

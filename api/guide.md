@@ -1708,8 +1708,13 @@ sequence `reference`, the version `digest`, the filing instant, `filed_at` and
 the statutory local day `filed_on`, matching the version; reading it again
 returns the same receipt without issuing another. The shared signer seals the
 digest and legal filing time in a compact `credential` with its `serial` and
-`credential_reference`. Another principal or an unknown version receives `404`;
-a bootstrapping registration view answers `409` `registration_view_not_ready`.
+`credential_reference`. Requesting the path with `Accept: application/pdf`
+returns a PDF document built only from the stored receipt, with a QR code
+encoding the public verification address on the pack's issuer origin, for
+example `https://registry.example/api/v1/filing-receipts/receipt-000001/verification`.
+Requesting the same receipt twice returns byte-identical documents. Another
+principal or an unknown version receives `404`; a bootstrapping registration
+view answers `409` `registration_view_not_ready`.
 
 ## Paper counter receipts
 
