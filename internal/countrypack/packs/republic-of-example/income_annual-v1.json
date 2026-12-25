@@ -13,6 +13,7 @@
     "box_02_tax_due": "0.00"
   },
   "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "attachments": ["AUDITED_STATEMENTS"],
   "computations": [
     {
       "target": "box_02_tax_due",

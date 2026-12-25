@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -422,7 +423,7 @@ func f7bAssertReadBack(t *testing.T, env *f7bEnv, view DocumentView) {
 	t.Helper()
 	read := f7bDecodeDocument(t, f7bGet(t, env.handler, f7bIntake(),
 		http.MethodGet, view.Reference), http.StatusOK)
-	if read.Reference != view.Reference || read.Receipt != view.Receipt ||
+	if read.Reference != view.Reference || !reflect.DeepEqual(read.Receipt, view.Receipt) ||
 		read.State != view.State || read.Obligation != view.Obligation ||
 		read.StampDate != view.StampDate || read.ReceivedBy != view.ReceivedBy {
 		t.Fatalf("read document = %+v, want %+v", read, view)
@@ -795,7 +796,7 @@ func TestF7bAuthorizationRefusalsAndReadAccess(t *testing.T) {
 	}
 	read := f7bDecodeDocument(t, f7bGet(t, env.handler, f7bIntake(),
 		http.MethodGet, created.Reference), http.StatusOK)
-	if read.Reference != created.Reference || read.Receipt != created.Receipt {
+	if read.Reference != created.Reference || !reflect.DeepEqual(read.Receipt, created.Receipt) {
 		t.Fatalf("read after refusals = %+v, want %+v", read, created)
 	}
 	if got := f7bSnapshot(t, env.st); got != after {

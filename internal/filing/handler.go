@@ -68,6 +68,7 @@ type ReturnDefinition struct {
 	TaxDueField    string                        `json:"tax_due_field"`
 	NilTemplate    map[string]json.RawMessage    `json:"nil_template"`
 	Channels       []string                      `json:"channels"`
+	Attachments    []string                      `json:"attachments,omitempty"`
 	RateTables     map[string]ReturnRateTable    `json:"rate_tables,omitempty"`
 	BracketTables  map[string]ReturnBracketTable `json:"bracket_tables,omitempty"`
 }
@@ -179,6 +180,7 @@ func definitionView(def countrypack.ReturnDefinition) ReturnDefinition {
 		TaxDueField:    def.TaxDueField,
 		NilTemplate:    nilTemplate,
 		Channels:       append([]string(nil), def.Channels...),
+		Attachments:    append([]string(nil), def.Attachments...),
 		RateTables:     rates,
 		BracketTables:  bracketTableView(def.BracketTables),
 	}

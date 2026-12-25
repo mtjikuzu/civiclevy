@@ -58,10 +58,50 @@ type ReturnDefinition struct {
 	TaxDueField    string                     `json:"taxDueField"`
 	NilTemplate    map[string]json.RawMessage `json:"nilTemplate"`
 	Channels       []string                   `json:"channels"`
+	Attachments    AttachmentCodes            `json:"attachments,omitempty"`
 	Computations   []Computation              `json:"computations,omitempty"`
 	Validations    []ValidationRule           `json:"validations,omitempty"`
 	RateTables     map[string]RateTable       `json:"rateTables,omitempty"`
 	BracketTables  map[string]BracketTable    `json:"bracketTables,omitempty"`
+}
+
+// AttachmentCodes lists the mandatory attachment checklist codes of a return
+// form. In a pack file each entry is a code string; an object with a code and
+// an optional required flag is also accepted for readability.
+type AttachmentCodes []string
+
+// UnmarshalJSON accepts either a list of checklist code strings or objects
+// carrying a code and an optional required flag.
+func (a *AttachmentCodes) UnmarshalJSON(data []byte) error {
+	if string(bytes.TrimSpace(data)) == "null" {
+		*a = nil
+		return nil
+	}
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return fmt.Errorf("attachments must be a list of codes")
+	}
+	codes := make(AttachmentCodes, 0, len(raw))
+	for _, item := range raw {
+		var code string
+		if err := json.Unmarshal(item, &code); err == nil {
+			codes = append(codes, code)
+			continue
+		}
+		var entry struct {
+			Code     string `json:"code"`
+			Required *bool  `json:"required"`
+		}
+		if err := json.Unmarshal(item, &entry); err != nil || entry.Code == "" {
+			return fmt.Errorf("attachment must be a code string or an object with a code")
+		}
+		if entry.Required != nil && !*entry.Required {
+			continue
+		}
+		codes = append(codes, entry.Code)
+	}
+	*a = codes
+	return nil
 }
 
 // ReturnField declares one named field of a return form.
@@ -243,6 +283,9 @@ func (p *Pack) checkReturnDefinition(def *ReturnDefinition) error {
 		return err
 	}
 	if err := checkDefinitionChannels(*def, setting); err != nil {
+		return err
+	}
+	if err := checkDefinitionAttachments(*def, setting); err != nil {
 		return err
 	}
 	if err := checkDefinitionRateTables(*def, setting); err != nil {
@@ -436,6 +479,20 @@ func checkDefinitionChannels(def ReturnDefinition, setting string) error {
 			return invalid(setting, "unknown or duplicate channel")
 		}
 		seen[channel] = true
+	}
+	return nil
+}
+
+func checkDefinitionAttachments(def ReturnDefinition, setting string) error {
+	seen := make(map[string]bool, len(def.Attachments))
+	for _, code := range def.Attachments {
+		if strings.TrimSpace(code) == "" || code != strings.TrimSpace(code) || strings.Contains(code, "/") {
+			return invalid(setting, "attachment codes must be nonempty and contain no whitespace or slash")
+		}
+		if seen[code] {
+			return invalid(setting, "duplicate attachment code")
+		}
+		seen[code] = true
 	}
 	return nil
 }
