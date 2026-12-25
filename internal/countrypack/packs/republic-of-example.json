@@ -84,6 +84,7 @@
     "reliefHoldFreshnessMinutes": 60,
     "dormantPolicy": "waive",
     "nonFilers": {
+      "caseGranularity": "one_per_period",
       "escalationDays": {
         "default": 90,
         "bySegment": { "large": 30 }

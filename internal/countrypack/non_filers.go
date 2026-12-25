@@ -5,14 +5,23 @@ import "slices"
 const (
 	maxEscalationDays = 3650
 
-	settingNonFilers = "filing.nonFilers.escalationDays"
+	settingNonFilers           = "filing.nonFilers.escalationDays"
+	settingNonFilerGranularity = "filing.nonFilers.caseGranularity"
+
+	// CaseGranularityOnePerPeriod asks Enforcement for one case per escalated
+	// obligation period.
+	CaseGranularityOnePerPeriod = "one_per_period"
+	// CaseGranularityConsolidatedPerRegistration asks Enforcement for one case
+	// per registration that covers all of its escalated periods.
+	CaseGranularityConsolidatedPerRegistration = "consolidated_per_registration"
 )
 
 // FilingNonFilers holds the pack's non-filer escalation settings. Escalation
 // days are counted after the effective due date and resolved by tax type and
 // segment, with a required default.
 type FilingNonFilers struct {
-	EscalationDays FilingEscalationDays `json:"escalationDays"`
+	CaseGranularity string               `json:"caseGranularity"`
+	EscalationDays  FilingEscalationDays `json:"escalationDays"`
 }
 
 // FilingEscalationDays is the default escalation day plus optional overrides
@@ -68,9 +77,18 @@ func (p *Pack) checkNonFilers() error {
 			return invalid(settingNonFilers+".bySegment."+segment, reasonImpossibleRange)
 		}
 	}
-	return nil
+	return p.checkNonFilerCaseGranularity()
 }
 
 func validEscalationDays(days int) bool {
 	return days > 0 && days <= maxEscalationDays
+}
+
+func (p *Pack) checkNonFilerCaseGranularity() error {
+	switch p.Filing.NonFilers.CaseGranularity {
+	case CaseGranularityOnePerPeriod, CaseGranularityConsolidatedPerRegistration:
+		return nil
+	default:
+		return invalid(settingNonFilerGranularity, "unknown case granularity")
+	}
 }
