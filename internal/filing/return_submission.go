@@ -46,6 +46,8 @@ const (
 const (
 	reasonWarningNotAcknowledged = "warning_not_acknowledged"
 	reasonUnknownCode            = "unknown_code"
+	reasonNilNotAllowed          = "nil_not_allowed"
+	nilReturnPointer             = "/nil"
 )
 
 // ReturnSubmissionInput is the body of POST /api/v1/returns/{return}/submission.
@@ -229,45 +231,63 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		return ReturnVersionView{}, domain.NewConflict(domain.ReasonDraftNotValid,
 			returnVersionPointerDraft, "the return draft content is not valid")
 	}
-	validation, err := validateDraftContentForPeriod(definition, s.pack,
-		record.obligation.PeriodStart, content)
+	versionNo, digest, err := s.acceptVersionInTx(ctx, tx, actor, record, definition,
+		content, command, false)
 	if err != nil {
-		return ReturnVersionView{}, err
-	}
-	if len(validation.Issues) > 0 {
-		return ReturnVersionView{}, &ReturnValidationError{Issues: validation.Issues}
-	}
-	acknowledged, err := acknowledgeReturnWarnings(validation.Warnings,
-		command.input.AcknowledgedWarnings)
-	if err != nil {
-		return ReturnVersionView{}, err
-	}
-	if !filedFromObligationState(record.obligation.State) {
-		return ReturnVersionView{}, domain.NewConflict(domain.ReasonInvalidState,
-			returnVersionPointerObl, "the obligation cannot be filed from its current state")
-	}
-	canonical, digest, rows, err := canonicalSubmittedContent(definition, s.pack, content)
-	if err != nil {
-		return ReturnVersionView{}, err
-	}
-	versionNo := record.taxReturn.LatestVersionNo + 1
-	if err := insertReturnVersion(ctx, tx, returnVersionInsert{
-		record: record, definition: definition, versionNo: versionNo, channel: command.channel,
-		content: canonical, digest: digest, rows: rows, acknowledged: acknowledged,
-		actor: actor, now: command.now, day: command.day,
-	}); err != nil {
-		return ReturnVersionView{}, err
-	}
-	if err := moveObligationToFiled(ctx, tx, record, actor, command.now, command.day); err != nil {
 		return ReturnVersionView{}, err
 	}
 	if err := removeSubmittedDraft(ctx, tx, command.ref); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, command); err != nil {
+	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, command, false); err != nil {
 		return ReturnVersionView{}, err
 	}
 	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, command)
+}
+
+// acceptVersionInTx validates one submission's content, stores it as the
+// return's next immutable version and moves the obligation to filed. Submission
+// and the one-call nil return share this path.
+func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, record returnSubmissionRecord,
+	definition countrypack.ReturnDefinition, content ReturnDraftContent,
+	command returnSubmissionCommand, nilReturn bool,
+) (int, string, error) {
+	validation, err := validateDraftContentForPeriod(definition, s.pack,
+		record.obligation.PeriodStart, content)
+	if err != nil {
+		return 0, "", err
+	}
+	if len(validation.Issues) > 0 {
+		return 0, "", &ReturnValidationError{Issues: validation.Issues}
+	}
+	acknowledged, err := acknowledgeReturnWarnings(validation.Warnings,
+		command.input.AcknowledgedWarnings)
+	if err != nil {
+		return 0, "", err
+	}
+	if !filedFromObligationState(record.obligation.State) {
+		return 0, "", domain.NewConflict(domain.ReasonInvalidState,
+			returnVersionPointerObl, "the obligation cannot be filed from its current state")
+	}
+	canonical, digest, rows, err := canonicalSubmittedContent(definition, s.pack,
+		content, nilReturn)
+	if err != nil {
+		return 0, "", err
+	}
+	versionNo := record.taxReturn.LatestVersionNo + 1
+	if err := insertReturnVersion(ctx, tx, returnVersionInsert{
+		record: record, definition: definition, versionNo: versionNo,
+		channel: command.channel, content: canonical, digest: digest, rows: rows,
+		nilReturn: nilReturn, acknowledged: acknowledged,
+		actor: actor, now: command.now, day: command.day,
+	}); err != nil {
+		return 0, "", err
+	}
+	if err := moveObligationToFiled(ctx, tx, record, actor, command.now, command.day); err != nil {
+		return 0, "", err
+	}
+	return versionNo, digest, nil
 }
 
 func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.Tx,
@@ -406,7 +426,7 @@ func acknowledgeReturnWarnings(raised []ReturnValidationWarning,
 }
 
 func canonicalSubmittedContent(definition countrypack.ReturnDefinition, pack *countrypack.Pack,
-	content ReturnDraftContent,
+	content ReturnDraftContent, nilReturn bool,
 ) ([]byte, string, []scheduleRowInsert, error) {
 	typed := make(map[string]any, len(content.Fields))
 	for _, field := range definition.Fields {
@@ -420,7 +440,7 @@ func canonicalSubmittedContent(definition countrypack.ReturnDefinition, pack *co
 		}
 		typed[field.ID] = value
 	}
-	document := map[string]any{"fields": typed, "nil": false}
+	document := map[string]any{"fields": typed, "nil": nilReturn}
 	var rows []scheduleRowInsert
 	if len(definition.Schedules) > 0 {
 		schedules, scheduleRows, err := canonicalSchedules(definition, pack, content.Schedules)
@@ -480,6 +500,7 @@ type returnVersionInsert struct {
 	content      []byte
 	digest       string
 	rows         []scheduleRowInsert
+	nilReturn    bool
 	acknowledged []string
 	actor        auth.Principal
 	now          time.Time
@@ -496,10 +517,11 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 		 ("return", version_no, kind, prior_version, state, channel, definition_code,
 		  definition_version, content, content_digest, nil, reason, acknowledged_warnings,
 		  submitted_by, on_behalf_of, filed_at, filed_on, revision)
-		 VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, false, '', $10, $11, '', $12, $13, 1)`,
+		 VALUES ($1, $2, $3, 0, $4, $5, $6, $7, $8, $9, $10, '', $11, $12, '', $13, $14, 1)`,
 		in.record.taxReturn.Reference, in.versionNo, ReturnKindOriginal, ReturnStateSubmitted,
 		in.channel, in.definition.ReturnType, in.definition.Version,
-		in.content, in.digest, acknowledged, in.actor.ID.String(), in.now.UTC(), in.day)
+		in.content, in.digest, in.nilReturn, acknowledged, in.actor.ID.String(),
+		in.now.UTC(), in.day)
 	if err != nil {
 		return fmt.Errorf("insert return version %s/v%d: %w",
 			in.record.taxReturn.Reference, in.versionNo, err)
@@ -574,7 +596,7 @@ func removeSubmittedDraft(ctx context.Context, tx pgx.Tx, ref string) error {
 }
 
 func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmissionRecord,
-	versionNo int, digest string, command returnSubmissionCommand,
+	versionNo int, digest string, command returnSubmissionCommand, nilReturn bool,
 ) error {
 	revision := record.viewRevision
 	if revision < 1 {
@@ -593,7 +615,7 @@ func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmiss
 		FiledAt:               command.now.UTC(),
 		FiledOn:               command.day,
 		Digest:                digest,
-		Nil:                   false,
+		Nil:                   nilReturn,
 		TaxpayerReference:     record.taxpayerReference,
 		RegistrationReference: record.taxReturn.RegistrationReference,
 	}
