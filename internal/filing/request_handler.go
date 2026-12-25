@@ -21,6 +21,7 @@ const (
 	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
 	FilingWorkPath               = "/api/v1/filing-work"
 	CancellationRequestsPath     = "/api/v1/returns/{return}/cancellation-requests"
+	RevisionRequestsPath         = "/api/v1/returns/{return}/revision-requests"
 	WaiverRequestsPath           = "/api/v1/obligations/{obligation}/waiver-requests"
 	filingRequestAccessOwnerMode = "owner"
 )
@@ -57,7 +58,7 @@ var requestDecisionAccess = httproute.Access{
 	Description:       "An officer whose role satisfies the request's pinned approval chain and whose active office is in the request's office or segment scope. The proposer or a contributor receives 403 separation_of_duties; a caller without the required role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
 }
 
-var cancellationRequestAccess = httproute.Access{
+var returnMakerRequestAccess = httproute.Access{
 	Roles:             []string{string(auth.RoleMaker)},
 	Ownership:         accessNoneValue,
 	Office:            accessStaffScopeValue,
@@ -103,7 +104,8 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
 	mux.Handle(FilingWorkPath, h.handleWork, httproute.GET(filingWorkAccess))
-	mux.Handle(CancellationRequestsPath, h.handleCreateCancellation, httproute.POST(cancellationRequestAccess))
+	mux.Handle(CancellationRequestsPath, h.handleCreateCancellation, httproute.POST(returnMakerRequestAccess))
+	mux.Handle(RevisionRequestsPath, h.handleCreateRevision, httproute.POST(returnMakerRequestAccess))
 	mux.Handle(GroupExtensionRequestsPath, h.handleCreateGroupExtension, httproute.POST(groupExtensionAccess))
 	mux.Handle(WaiverRequestsPath, h.handleCreateWaiver, httproute.POST(waiverRequestAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
@@ -121,6 +123,12 @@ func (h requestHandler) handleCreateWaiver(w http.ResponseWriter, r *http.Reques
 func handleRequestCreation[T any](w http.ResponseWriter, r *http.Request,
 	create func(context.Context, auth.Principal, string, T) (RequestView, error),
 ) {
+	handleSubjectRequestCreation(w, r, "obligation", create)
+}
+
+func handleSubjectRequestCreation[T any](w http.ResponseWriter, r *http.Request,
+	pathParam string, create func(context.Context, auth.Principal, string, T) (RequestView, error),
+) {
 	if !requireRequestMethod(w, r, http.MethodPost) {
 		return
 	}
@@ -133,7 +141,7 @@ func handleRequestCreation[T any](w http.ResponseWriter, r *http.Request,
 		api.WriteErrorProblem(w, r, err)
 		return
 	}
-	view, err := create(r.Context(), actor, r.PathValue("obligation"), in)
+	view, err := create(r.Context(), actor, r.PathValue(pathParam), in)
 	if err != nil {
 		writeRequestError(w, r, err)
 		return
@@ -143,26 +151,11 @@ func handleRequestCreation[T any](w http.ResponseWriter, r *http.Request,
 }
 
 func (h requestHandler) handleCreateCancellation(w http.ResponseWriter, r *http.Request) {
-	if !requireRequestMethod(w, r, http.MethodPost) {
-		return
-	}
-	actor, ok := requestPrincipal(w, r)
-	if !ok {
-		return
-	}
-	var in CancellationRequestInput
-	if err := api.DecodeJSON(r, &in); err != nil {
-		api.WriteErrorProblem(w, r, err)
-		return
-	}
-	view, err := h.svc.CreateCancellationRequest(r.Context(), actor,
-		r.PathValue("return"), in)
-	if err != nil {
-		writeRequestError(w, r, err)
-		return
-	}
-	w.Header().Set("Location", "/api/v1/filing-requests/"+view.Reference)
-	writeJSON(w, http.StatusCreated, view)
+	handleSubjectRequestCreation(w, r, "return", h.svc.CreateCancellationRequest)
+}
+
+func (h requestHandler) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
+	handleSubjectRequestCreation(w, r, "return", h.svc.CreateOfficerRevisionRequest)
 }
 
 func (h requestHandler) handleGet(w http.ResponseWriter, r *http.Request) {

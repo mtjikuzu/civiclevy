@@ -285,7 +285,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				filing.WithIntakeCorrectionApplier(
 					paper.NewIntakeCorrectionApplier(pack, filingSigner)))
 			returns := filing.NewReturnHandler(services.FilingStore, pack, c,
-				filing.WithReceiptSigner(filingSigner))
+				filing.WithReceiptSigner(filingSigner),
+				filing.WithReceiptDocumentRenderer(FilingReceiptDocumentRenderer(receiptSigner)))
 			paperReceipts := paper.NewHandler(services.FilingStore, pack, c,
 				paper.WithReceiptSigner(filingSigner))
 			deemed := filing.NewDeemedAssessmentHandler(services.FilingStore, pack, c)
@@ -328,6 +329,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnValidationPath, returns),
 				server.WithRoute(filing.ReturnVersionPath, returns),
 				server.WithRoute(filing.ReturnVersionsPath, returns),
+				server.WithRoute(filing.RevisionRequestsPath, requests),
 				server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 				server.WithRoute(filing.WaiverRequestsPath, requests),
 			)

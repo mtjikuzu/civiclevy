@@ -3,8 +3,10 @@ package filing
 import (
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -268,6 +270,7 @@ func (h returnHandler) handleReceipt(w http.ResponseWriter, r *http.Request) {
 	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
 		return
 	}
+	w.Header().Set("Vary", "Accept")
 	actor, ok := obligationPrincipal(w, r)
 	if !ok {
 		return
@@ -277,8 +280,43 @@ func (h returnHandler) handleReceipt(w http.ResponseWriter, r *http.Request) {
 		h.handleNotFound(w, r)
 		return
 	}
+	if acceptsPDF(r.Header.Get("Accept")) {
+		h.writeReceiptDocument(w, r, actor, version)
+		return
+	}
 	view, err := h.service.GetReceipt(r.Context(), actor, r.PathValue("return"), version)
 	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h returnHandler) writeReceiptDocument(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal, version int,
+) {
+	document, err := h.service.GetReceiptDocument(r.Context(), actor, r.PathValue("return"), version)
+	if err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="filing-receipt.pdf"`)
+	_, _ = w.Write(document) //nolint:gosec // G705: generated PDF from the stored receipt, never request input
+}
+
+func acceptsPDF(header string) bool {
+	for _, rangeValue := range strings.Split(header, ",") {
+		mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(rangeValue))
+		if err != nil || mediaType != "application/pdf" {
+			continue
+		}
+		if q, ok := params["q"]; ok {
+			quality, err := strconv.ParseFloat(q, 64)
+			if err != nil || quality <= 0 {
+				continue
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func (h returnHandler) handleComparison(w http.ResponseWriter, r *http.Request) {

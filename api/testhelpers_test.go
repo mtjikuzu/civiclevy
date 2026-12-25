@@ -94,7 +94,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	definitions := filing.NewHandler(pack, c)
 	obligations := filing.NewObligationHandler(st, pack, c)
 	returns := filing.NewReturnHandler(st, pack, c,
-		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
+		filing.WithReceiptSigner(wiring.FilingReceiptSigner(signer)),
+		filing.WithReceiptDocumentRenderer(wiring.FilingReceiptDocumentRenderer(signer)))
 	filingSigner := wiring.FilingReceiptSigner(signer)
 	requests := filing.NewRequestHandler(st, pack, c,
 		filing.WithIntakeCorrectionApplier(
@@ -116,6 +117,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.RegistrationObligationsPath, obligations),
 		server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 		server.WithRoute(filing.CancellationRequestsPath, requests),
+		server.WithRoute(filing.RevisionRequestsPath, requests),
 		server.WithRoute(filing.DraftImportPath, returns),
 		server.WithRoute(filing.WaiverRequestsPath, requests),
 		server.WithRoute(filing.ExtensionRequestsPath, requests),
