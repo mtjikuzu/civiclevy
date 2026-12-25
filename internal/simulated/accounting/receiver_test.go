@@ -1,15 +1,19 @@
 package accounting_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
@@ -35,6 +39,12 @@ const (
 
 func openAccountingTestStore(t *testing.T) *store.Store {
 	t.Helper()
+	_, st := openAccountingTestStores(t)
+	return st
+}
+
+func openAccountingTestStores(t *testing.T) (string, *store.Store) {
+	t.Helper()
 	base := storetest.MigratedURL(t)
 	ctx := t.Context()
 	registry, err := store.New(ctx, base)
@@ -59,7 +69,7 @@ func openAccountingTestStore(t *testing.T) *store.Store {
 	if err := st.Init(ctx); err != nil {
 		t.Fatalf("apply accounting migrations: %v", err)
 	}
-	return st
+	return base, st
 }
 
 func handoffInput(handoffReference, amount string) filing.HandoffRequestInput {
@@ -696,4 +706,144 @@ func TestAccountingReceiverRefusesPayloadFieldProblems(t *testing.T) {
 	if got := len(journalRows(t, st)); got != 0 {
 		t.Fatalf("journal rows after field problems = %d, want 0", got)
 	}
+}
+
+type f2jReplyResult struct {
+	reply accounting.Reply
+	err   error
+}
+
+func TestAccountingReceiverSupersedeCommitsEntriesTogether(t *testing.T) {
+	t.Parallel()
+	base, st := openAccountingTestStores(t)
+	receiver := accounting.NewReceiver(st, clock.NewFixedClock(accountingInstant))
+	f2jApplyInitialPosting(t, receiver)
+	lockConn := f2jConnect(t, base)
+	const pauseLock int64 = 77201945
+	f2jInstallPauseTrigger(t, lockConn, pauseLock)
+	raw := f2jSupersedeRaw(t)
+	done := make(chan f2jReplyResult, 1)
+	go func() {
+		reply, applyErr := receiver.Apply(t.Context(), accounting.FilingSource, raw)
+		done <- f2jReplyResult{reply: reply, err: applyErr}
+	}()
+	f2jWaitForPause(t, lockConn)
+	reader := f2jConnect(t, base)
+	f2jAssertJournal(t, reader, 1, testAmount)
+	f2jUnlockPause(t, lockConn, pauseLock)
+	result := f2jAwaitReply(t, done)
+	if result.err != nil || result.reply.Outcome != accounting.OutcomeAcknowledged {
+		t.Fatalf("supersede after pause = %+v, %v", result.reply, result.err)
+	}
+	f2jAssertJournal(t, reader, 3, testSecondAmount)
+}
+
+func f2jConnect(t *testing.T, base string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), base)
+	if err != nil {
+		t.Fatalf("connect test session: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
+
+func f2jApplyInitialPosting(t *testing.T, receiver *accounting.Receiver) {
+	t.Helper()
+	reply, err := receiver.Apply(t.Context(), accounting.FilingSource,
+		firstPostingPayload(t, testHandoffReference, testAmount))
+	if err != nil || reply.Outcome != accounting.OutcomeAcknowledged {
+		t.Fatalf("initial posting = %+v, %v", reply, err)
+	}
+}
+
+func f2jInstallPauseTrigger(t *testing.T, conn *pgx.Conn, pauseLock int64) {
+	t.Helper()
+	if _, err := conn.Exec(t.Context(), `CREATE SEQUENCE accounting.test_f2j_pause_seq AS integer;
+CREATE FUNCTION accounting.test_f2j_pause_after_reverse() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+BEGIN
+    IF NEW.business_reference = '`+testV2PostReference+`' THEN
+        PERFORM setval('accounting.test_f2j_pause_seq', 1, false);
+        PERFORM pg_advisory_xact_lock(`+strconv.FormatInt(pauseLock, 10)+`);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER test_f2j_pause BEFORE INSERT ON accounting.journal
+FOR EACH ROW EXECUTE FUNCTION accounting.test_f2j_pause_after_reverse();`); err != nil {
+		t.Fatalf("install pause trigger: %v", err)
+	}
+	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, pauseLock); err != nil {
+		t.Fatalf("hold pause lock: %v", err)
+	}
+}
+
+func f2jSupersedeRaw(t *testing.T) []byte {
+	t.Helper()
+	supersede := handoffInput(testSecondHandoffReference, testSecondAmount)
+	supersede.Cause = filing.HandoffCauseSupersede
+	supersede.Entries = []filing.HandoffEntryInput{
+		{Kind: filing.HandoffEntryReverse, VersionNo: 1, Sequence: 1, Amount: testAmount,
+			Currency: testCurrency, Reverses: testPostReference},
+		{Kind: filing.HandoffEntryPost, VersionNo: 2, Sequence: 1, Amount: testSecondAmount,
+			Currency: testCurrency},
+	}
+	payload, err := filing.BuildLiabilityHandoffRequested(supersede)
+	if err != nil {
+		t.Fatalf("build supersede: %v", err)
+	}
+	return marshalHandoff(t, payload)
+}
+
+func f2jAssertJournal(t *testing.T, conn *pgx.Conn, wantCount int, wantNet string) {
+	t.Helper()
+	var count int
+	var net string
+	if err := conn.QueryRow(t.Context(), `SELECT count(*),
+		COALESCE(sum(CASE kind WHEN 'post' THEN amount::numeric
+		                      ELSE -amount::numeric END)::text, '0')
+		FROM accounting.journal`).Scan(&count, &net); err != nil {
+		t.Fatalf("read accounting journal: %v", err)
+	}
+	if count != wantCount || net != wantNet {
+		t.Fatalf("journal = %d rows net %s, want %d rows net %s",
+			count, net, wantCount, wantNet)
+	}
+}
+
+func f2jUnlockPause(t *testing.T, conn *pgx.Conn, pauseLock int64) {
+	t.Helper()
+	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_unlock($1)`, pauseLock); err != nil {
+		t.Fatalf("release pause lock: %v", err)
+	}
+}
+
+func f2jAwaitReply(t *testing.T, done <-chan f2jReplyResult) f2jReplyResult {
+	t.Helper()
+	select {
+	case result := <-done:
+		return result
+	case <-time.After(5 * time.Second):
+		t.Fatal("supersede did not finish after releasing pause")
+		return f2jReplyResult{}
+	}
+}
+
+func f2jWaitForPause(t *testing.T, conn *pgx.Conn) {
+	t.Helper()
+	var value int64
+	var called bool
+	var err error
+	for range 5000 {
+		err = conn.QueryRow(t.Context(),
+			`SELECT last_value, is_called FROM accounting.test_f2j_pause_seq`).
+			Scan(&value, &called)
+		if err == nil && value == 1 && !called {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("supersede never reached the pause trigger: value=%d called=%v err=%v",
+		value, called, err)
 }
