@@ -113,14 +113,19 @@ type assessmentVersionRecord struct {
 	versionNo             int
 	kind                  string
 	state                 string
+	channel               string
 	obligationRef         string
 	definitionCode        string
 	definitionVersion     int
 	content               json.RawMessage
 	nil                   bool
+	acknowledgedWarnings  []byte
+	submittedBy           string
+	onBehalfOf            string
 	filedOn               string
 	filedAt               time.Time
 	standingVersion       int
+	latestVersionNo       int
 	returnType            string
 	registrationReference string
 	periodStart           string
@@ -140,6 +145,8 @@ type assessmentInput struct {
 	declaredMinor  int64
 	assessedMinor  int64
 	storedComputed map[string]any
+	corrections    []formula.Correction
+	corrected      *autoCorrectionContent
 	now            time.Time
 }
 
@@ -309,41 +316,59 @@ func (a *AssessmentService) assessIfSubmitted(ctx context.Context, returnRef str
 func (a *AssessmentService) assessVersionTx(ctx context.Context, tx pgx.Tx,
 	returnRef string, versionNo int,
 ) (bool, error) {
-	record, found, err := lockAssessmentVersion(ctx, tx, returnRef, versionNo)
-	if err != nil || !found || record.state != ReturnStateSubmitted {
-		return false, err
+	for {
+		record, found, err := lockAssessmentVersion(ctx, tx, returnRef, versionNo)
+		if err != nil || !found || record.state != ReturnStateSubmitted {
+			return false, err
+		}
+		nextVersion, err := a.assessLockedVersionTx(ctx, tx, record)
+		if err != nil {
+			return false, err
+		}
+		if nextVersion == 0 {
+			return true, nil
+		}
+		versionNo = nextVersion
 	}
+}
+
+func (a *AssessmentService) assessLockedVersionTx(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord,
+) (int, error) {
 	definition, ok := returnDefinitionVersion(a.pack, record.definitionCode, record.definitionVersion)
 	if !ok {
-		return false, fmt.Errorf("assessment %s/v%d pins missing definition %s version %d",
-			returnRef, versionNo, record.definitionCode, record.definitionVersion)
+		return 0, fmt.Errorf("assessment %s/v%d pins missing definition %s version %d",
+			record.returnRef, record.versionNo, record.definitionCode, record.definitionVersion)
 	}
 	lateness, err := a.computeLateness(ctx, tx, record)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	record.lateness = lateness
 	now := a.clock.Now().UTC()
 	input, err := a.computeAssessment(definition, record, now)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	if err := archivePackEdition(ctx, tx, a.pack); err != nil {
-		return false, err
+		return 0, err
 	}
 	if err := insertAssessment(ctx, tx, input); err != nil {
-		return false, err
+		return 0, err
+	}
+	if input.view.Outcome == AssessmentOutcomeCorrected {
+		return replaceWithAutoCorrection(ctx, tx, record, input, now)
 	}
 	if err := moveVersionToAssessed(ctx, tx, record, now); err != nil {
-		return false, err
+		return 0, err
 	}
 	if err := publishReturnAssessed(ctx, tx, record, input); err != nil {
-		return false, err
+		return 0, err
 	}
 	if err := a.handoffAssessedVersion(ctx, tx, record, input); err != nil {
-		return false, err
+		return 0, err
 	}
-	return true, nil
+	return 0, nil
 }
 
 func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
@@ -351,9 +376,11 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 ) (assessmentVersionRecord, bool, error) {
 	var record assessmentVersionRecord
 	err := tx.QueryRow(ctx,
-		`SELECT v."return", v.version_no, v.kind, v.state, v.definition_code,
-		        v.definition_version, v.content, v.nil, v.filed_on, v.filed_at,
-		        tr.return_type, tr.standing_version, tr.obligation,
+		`SELECT v."return", v.version_no, v.kind, v.state, v.channel,
+		        v.definition_code, v.definition_version, v.content, v.nil,
+		        v.acknowledged_warnings, v.submitted_by, v.on_behalf_of,
+		        v.filed_on, v.filed_at,
+		        tr.return_type, tr.standing_version, tr.latest_version_no, tr.obligation,
 		        tr.registration_reference,
 		        o.period_start, o.period_end, o.effective_due_date,
 		        o.statutory_due_date, o.first_filed_on,
@@ -367,10 +394,11 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 		 WHERE v."return" = $1 AND v.version_no = $2
 		 FOR UPDATE OF v, tr`, returnRef, versionNo).
 		Scan(&record.returnRef, &record.versionNo, &record.kind, &record.state,
-			&record.definitionCode, &record.definitionVersion, &record.content,
-			&record.nil, &record.filedOn, &record.filedAt,
-			&record.returnType, &record.standingVersion, &record.obligationRef,
-			&record.registrationReference,
+			&record.channel, &record.definitionCode, &record.definitionVersion,
+			&record.content, &record.nil, &record.acknowledgedWarnings,
+			&record.submittedBy, &record.onBehalfOf, &record.filedOn, &record.filedAt,
+			&record.returnType, &record.standingVersion, &record.latestVersionNo,
+			&record.obligationRef, &record.registrationReference,
 			&record.periodStart, &record.periodEnd, &record.effectiveDueDate,
 			&record.statutoryDueDate, &record.firstFiledOn,
 			&record.taxpayerReference, &record.taxType, &record.subjectRevision)
@@ -410,10 +438,16 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		return assessmentInput{}, fmt.Errorf("return version %s/v%d stored content has %d invalid field(s)",
 			record.returnRef, record.versionNo, len(issues))
 	}
-	computed, rules, err := formula.EvaluatePinned(FormulaDefinition(definition), inputs,
+	formulaDef := FormulaDefinition(definition)
+	computed, rules, err := formula.EvaluatePinned(formulaDef, inputs,
 		record.periodStart, formulaPolicy(pack))
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	corrections, err := formula.AutoCorrections(formulaDef, inputs, computed)
+	if err != nil {
+		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d auto corrections: %w",
 			record.returnRef, record.versionNo, err)
 	}
 	declared, err := assessmentDeclaredTaxDue(definition, inputs, record)
@@ -437,10 +471,19 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 	if rules == nil {
 		rules = []formula.RuleRow{}
 	}
+	corrected, err := assessmentCorrectionContent(definition, pack, content,
+		corrections, record)
+	if err != nil {
+		return assessmentInput{}, err
+	}
+	outcome := AssessmentOutcomePassed
+	if len(corrections) > 0 {
+		outcome = AssessmentOutcomeCorrected
+	}
 	view := AssessmentView{
 		Return:            record.returnRef,
 		Version:           record.versionNo,
-		Outcome:           AssessmentOutcomePassed,
+		Outcome:           outcome,
 		DefinitionCode:    record.definitionCode,
 		DefinitionVersion: record.definitionVersion,
 		PackEdition:       pack.Edition,
@@ -467,6 +510,8 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		declaredMinor:  declared.MinorUnits(),
 		assessedMinor:  assessed.MinorUnits(),
 		storedComputed: storedComputed,
+		corrections:    corrections,
+		corrected:      corrected,
 		now:            now,
 	}, nil
 }
@@ -757,24 +802,11 @@ func moveVersionToAssessed(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("assess return version %s/v%d: state changed concurrently",
 			record.returnRef, record.versionNo)
 	}
-	var sequence int
-	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM return_version_history
-		 WHERE "return" = $1 AND version_no = $2`,
-		record.returnRef, record.versionNo).Scan(&sequence); err != nil {
-		return fmt.Errorf("next assessment history sequence for %s/v%d: %w",
-			record.returnRef, record.versionNo, err)
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO return_version_history
-		 ("return", version_no, sequence, from_state, to_state, cause, actor, recorded_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		record.returnRef, record.versionNo, sequence, ReturnStateSubmitted,
-		ReturnStateAssessed, returnVersionCauseAssessed, assessmentActor, now); err != nil {
-		return fmt.Errorf("append assessment history for %s/v%d: %w",
-			record.returnRef, record.versionNo, err)
-	}
-	return nil
+	return appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
+		returnRef: record.returnRef, versionNo: record.versionNo,
+		fromState: ReturnStateSubmitted, toState: ReturnStateAssessed,
+		cause: returnVersionCauseAssessed, actor: assessmentActor, now: now,
+	})
 }
 
 func publishReturnAssessed(ctx context.Context, tx pgx.Tx,
