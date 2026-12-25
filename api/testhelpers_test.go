@@ -133,6 +133,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
 		server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 		server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
+		server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
+		server.WithRoute(paper.PrepopulatedReturnsForObligationPath, paperReceipts),
 		server.WithRoute(filing.ReturnAssessmentPath, returns),
 		server.WithRoute(filing.ReturnDraftPath, returns),
 		server.WithRoute(filing.ReturnPath, returns),

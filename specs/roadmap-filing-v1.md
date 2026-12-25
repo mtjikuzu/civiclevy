@@ -288,7 +288,15 @@ Used by extensions, group extensions, extension overrides, amendment reviews, re
 | `pending_reallocation` | `allocated` | Allocation runs again | |
 | `allocated` | `completed` | Every present document is `captured` | |
 
-### 3.9 Schedule upload
+### 3.9 Pre-populated return
+
+| From | To | Cause | Guard |
+| --- | --- | --- | --- |
+| (none) | `created` | An officer creates a pre-populated return for an obligation | The obligation is not filed and has no pre-populated return |
+| `created` | `issued` | The first print | |
+| `created`, `issued` | `filed` | The obligation becomes filed by any channel | |
+
+### 3.10 Schedule upload
 
 | From | To | Cause | Guard |
 | --- | --- | --- | --- |
