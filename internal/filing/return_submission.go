@@ -66,8 +66,9 @@ type ReturnVersionHistoryEntry struct {
 // ReturnVersionContent is submitted return content in wire form, the shape a
 // client sent in the draft.
 type ReturnVersionContent struct {
-	Fields map[string]json.RawMessage `json:"fields"`
-	Nil    bool                       `json:"nil"`
+	Fields    map[string]json.RawMessage              `json:"fields"`
+	Schedules map[string][]map[string]json.RawMessage `json:"schedules,omitempty"`
+	Nil       bool                                    `json:"nil"`
 }
 
 // ReturnVersionView is the served shape of one submitted return version.
@@ -223,13 +224,13 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
-	fields, err := decodeReturnDraftContent(record.draft.Content)
+	content, err := decodeReturnDraftContent(record.draft.Content)
 	if err != nil {
 		return ReturnVersionView{}, domain.NewConflict(domain.ReasonDraftNotValid,
 			returnVersionPointerDraft, "the return draft content is not valid")
 	}
-	validation, err := validateDraftForPeriod(definition, s.pack,
-		record.obligation.PeriodStart, fields)
+	validation, err := validateDraftContentForPeriod(definition, s.pack,
+		record.obligation.PeriodStart, content)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
@@ -245,14 +246,14 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		return ReturnVersionView{}, domain.NewConflict(domain.ReasonInvalidState,
 			returnVersionPointerObl, "the obligation cannot be filed from its current state")
 	}
-	content, digest, err := canonicalSubmittedContent(definition, s.pack, fields)
+	canonical, digest, rows, err := canonicalSubmittedContent(definition, s.pack, content)
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
 	versionNo := record.taxReturn.LatestVersionNo + 1
 	if err := insertReturnVersion(ctx, tx, returnVersionInsert{
 		record: record, definition: definition, versionNo: versionNo, channel: command.channel,
-		content: content, digest: digest, acknowledged: acknowledged,
+		content: canonical, digest: digest, rows: rows, acknowledged: acknowledged,
 		actor: actor, now: command.now, day: command.day,
 	}); err != nil {
 		return ReturnVersionView{}, err
@@ -405,29 +406,36 @@ func acknowledgeReturnWarnings(raised []ReturnValidationWarning,
 }
 
 func canonicalSubmittedContent(definition countrypack.ReturnDefinition, pack *countrypack.Pack,
-	fields map[string]json.RawMessage,
-) ([]byte, string, error) {
-	typed := make(map[string]any, len(fields))
+	content ReturnDraftContent,
+) ([]byte, string, []scheduleRowInsert, error) {
+	typed := make(map[string]any, len(content.Fields))
 	for _, field := range definition.Fields {
-		raw, present := fields[field.ID]
+		raw, present := content.Fields[field.ID]
 		if !present {
 			continue
 		}
 		value, err := canonicalFieldValue(field, pack, raw)
 		if err != nil {
-			return nil, "", fmt.Errorf("canonicalise field %s: %w", field.ID, err)
+			return nil, "", nil, fmt.Errorf("canonicalise field %s: %w", field.ID, err)
 		}
 		typed[field.ID] = value
 	}
-	canonical, err := canon.Canonicalise(map[string]any{
-		"fields": typed,
-		"nil":    false,
-	})
+	document := map[string]any{"fields": typed, "nil": false}
+	var rows []scheduleRowInsert
+	if len(definition.Schedules) > 0 {
+		schedules, scheduleRows, err := canonicalSchedules(definition, pack, content.Schedules)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		document["schedules"] = schedules
+		rows = scheduleRows
+	}
+	canonical, err := canon.Canonicalise(document)
 	if err != nil {
-		return nil, "", fmt.Errorf("canonicalise submitted content: %w", err)
+		return nil, "", nil, fmt.Errorf("canonicalise submitted content: %w", err)
 	}
 	sum := sha256.Sum256(canonical)
-	return canonical, hex.EncodeToString(sum[:]), nil
+	return canonical, hex.EncodeToString(sum[:]), rows, nil
 }
 
 func canonicalFieldValue(field countrypack.ReturnField, pack *countrypack.Pack,
@@ -471,6 +479,7 @@ type returnVersionInsert struct {
 	channel      string
 	content      []byte
 	digest       string
+	rows         []scheduleRowInsert
 	acknowledged []string
 	actor        auth.Principal
 	now          time.Time
@@ -494,6 +503,10 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 	if err != nil {
 		return fmt.Errorf("insert return version %s/v%d: %w",
 			in.record.taxReturn.Reference, in.versionNo, err)
+	}
+	if err := insertScheduleRows(ctx, tx, in.record.taxReturn.Reference,
+		in.versionNo, in.rows); err != nil {
+		return err
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO return_version_history
@@ -741,14 +754,27 @@ func listReturnVersions(ctx context.Context, q returnVersionQueryer, pack *count
 	if err != nil {
 		return nil, fmt.Errorf("list return versions %s: %w", ref, err)
 	}
-	defer rows.Close()
-	out := make([]ReturnVersionView, 0)
+	records := make([]returnVersionRecord, 0)
 	for rows.Next() {
 		record, err := scanReturnVersion(rows)
 		if err != nil {
+			rows.Close()
 			return nil, fmt.Errorf("scan return version %s: %w", ref, err)
 		}
-		view, err := returnVersionView(pack, record, nil)
+		records = append(records, record)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate return versions %s: %w", ref, err)
+	}
+	rows.Close()
+	out := make([]ReturnVersionView, 0, len(records))
+	for _, record := range records {
+		scheduleRows, err := loadScheduleRows(ctx, q, ref, record.Version)
+		if err != nil {
+			return nil, err
+		}
+		view, err := returnVersionView(pack, record, nil, scheduleRows)
 		if err != nil {
 			return nil, err
 		}
@@ -758,9 +784,6 @@ func listReturnVersions(ctx context.Context, q returnVersionQueryer, pack *count
 			return nil, err
 		}
 		out = append(out, view)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate return versions %s: %w", ref, err)
 	}
 	return out, nil
 }
@@ -785,7 +808,11 @@ func loadReturnVersion(ctx context.Context, q returnVersionQueryer, pack *countr
 			return ReturnVersionView{}, err
 		}
 	}
-	return returnVersionView(pack, record, history)
+	scheduleRows, err := loadScheduleRows(ctx, q, ref, version)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	return returnVersionView(pack, record, history, scheduleRows)
 }
 
 func scanReturnVersion(row interface{ Scan(...any) error }) (returnVersionRecord, error) {
@@ -837,6 +864,7 @@ func loadReturnVersionHistory(ctx context.Context, q returnVersionQueryer,
 
 func returnVersionView(pack *countrypack.Pack, record returnVersionRecord,
 	history []ReturnVersionHistoryEntry,
+	scheduleRows map[string][]scheduleRowRecord,
 ) (ReturnVersionView, error) {
 	definition, found := returnDefinitionVersion(pack, record.DefinitionCode,
 		record.DefinitionVersion)
@@ -848,6 +876,13 @@ func returnVersionView(pack *countrypack.Pack, record returnVersionRecord,
 	if err != nil {
 		return ReturnVersionView{}, fmt.Errorf("decode return version %s/v%d content: %w",
 			record.Return, record.Version, err)
+	}
+	if scheduleRows != nil {
+		content.Schedules, err = scheduledRowRecordsContent(definition, pack, scheduleRows)
+		if err != nil {
+			return ReturnVersionView{}, fmt.Errorf("decode return version %s/v%d schedule rows: %w",
+				record.Return, record.Version, err)
+		}
 	}
 	return ReturnVersionView{
 		Return:               record.Return,
@@ -876,8 +911,9 @@ func decodeSubmittedContent(raw json.RawMessage, definition countrypack.ReturnDe
 	pack *countrypack.Pack,
 ) (ReturnVersionContent, error) {
 	var stored struct {
-		Fields map[string]any `json:"fields"`
-		Nil    bool           `json:"nil"`
+		Fields    map[string]any                          `json:"fields"`
+		Schedules map[string][]map[string]json.RawMessage `json:"schedules"`
+		Nil       bool                                    `json:"nil"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
@@ -896,7 +932,11 @@ func decodeSubmittedContent(raw json.RawMessage, definition countrypack.ReturnDe
 		}
 		fields[field.ID] = wire
 	}
-	return ReturnVersionContent{Fields: fields, Nil: stored.Nil}, nil
+	schedules, err := decodeStoredSchedules(definition, pack, stored.Schedules)
+	if err != nil {
+		return ReturnVersionContent{}, err
+	}
+	return ReturnVersionContent{Fields: fields, Schedules: schedules, Nil: stored.Nil}, nil
 }
 
 func submittedFieldWire(field countrypack.ReturnField, pack *countrypack.Pack, value any) (json.RawMessage, error) {
