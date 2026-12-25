@@ -225,7 +225,7 @@ func (f *f6eFixture) create(amount, basis string) filing.DeemedAssessmentView {
 		filing.DeemedAssessmentsPath, string(body)), http.StatusCreated)
 }
 
-func TestF6eBaselineReturnsPriorPeriodStandingContentThroughHTTP(t *testing.T) {
+func TestF6eBaselineDraftRefusalsAndMutationsThroughHTTP(t *testing.T) {
 	t.Parallel()
 	f := newF6eFixture(t, f6eDay)
 	f.seedEscalatedCurrent()
@@ -258,232 +258,8 @@ func TestF6eBaselineReturnsPriorPeriodStandingContentThroughHTTP(t *testing.T) {
 	if !manager.Eligible || manager.BaselineReturn != "return-prior" {
 		t.Fatalf("manager baseline = %+v, want eligible prior return", manager)
 	}
-}
 
-func TestF6eDraftDeemedAssessmentAndSendMovesToProposed(t *testing.T) {
-	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
-	f.seedEscalatedCurrent()
-	f.seedPostedPrior()
-
-	view := f.create("50000.00", filing.DeemedBasisPriorPeriod)
-	if view.Reference == "" || !strings.HasPrefix(view.Reference, "request-") ||
-		view.State != filing.RequestStateDraft || view.Revision != 1 ||
-		view.Obligation != "ob-jan" || view.ReturnType != "vat_monthly" ||
-		view.Amount != "50000.00" || view.Basis != filing.DeemedBasisPriorPeriod ||
-		view.BaselineReturn != "return-prior" || view.BaselineVersion != 1 {
-		t.Fatalf("draft view = %+v", view)
-	}
-	if string(view.Content.Fields["box_05_net_tax_due"]) != `"50000.00"` ||
-		view.Computed["box_05_net_tax_due"] != "50000.00" ||
-		view.Computed["box_02_output_vat"] != "50000.00" {
-		t.Fatalf("draft valuation = content %+v computed %+v", view.Content.Fields, view.Computed)
-	}
-	if len(view.History) != 1 {
-		t.Fatalf("draft history = %+v, want one draft row", view.History)
-	}
-	assertF6eRequestRow(t, f.st, view.Reference, filing.RequestStateDraft, 1)
-	assertF6eHistory(t, f.st, view.Reference, 1, "", filing.RequestStateDraft, "draft")
-	assertF6eDeemedRow(t, f.st, view.Reference, filing.DeemedBasisPriorPeriod,
-		"return-prior", 1, "50000.00")
-
-	updated := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPut,
-		"/api/v1/deemed-assessments/"+view.Reference,
-		`{"revision":1,"amount":"55000.00","basis":"prior_period","reason":"Updated estimate"}`),
-		http.StatusOK)
-	if updated.State != filing.RequestStateDraft || updated.Revision != 2 ||
-		updated.Amount != "55000.00" || updated.Reason != "Updated estimate" ||
-		string(updated.Content.Fields["box_05_net_tax_due"]) != `"55000.00"` {
-		t.Fatalf("updated draft = %+v", updated)
-	}
-	assertF6eHistoryCount(t, f.st, view.Reference, 1)
-	assertF6eDeemedRow(t, f.st, view.Reference, filing.DeemedBasisPriorPeriod,
-		"return-prior", 1, "55000.00")
-
-	beforeStale := f6eSnapshot(t, f.st)
-	stale := f.call(f6eOfficerA(), http.MethodPut,
-		"/api/v1/deemed-assessments/"+view.Reference,
-		`{"revision":1,"amount":"56000.00","basis":"prior_period"}`)
-	decodeF6eProblem(t, stale, http.StatusConflict, "/revision",
-		"stale_revision")
-	assertF6eUnchanged(t, f.st, beforeStale)
-
-	submitted := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
-		"/api/v1/deemed-assessments/"+view.Reference+"/submission", ""),
-		http.StatusOK)
-	if submitted.State != filing.RequestStateProposed || submitted.Revision != 3 ||
-		submitted.Amount != "55000.00" || len(submitted.History) != 2 {
-		t.Fatalf("submitted deemed assessment = %+v", submitted)
-	}
-	assertF6eRequestRow(t, f.st, view.Reference, filing.RequestStateProposed, 3)
-	assertF6eHistoryCount(t, f.st, view.Reference, 2)
-	assertF6eHistory(t, f.st, view.Reference, 2, filing.RequestStateDraft,
-		filing.RequestStateProposed, "proposed")
-	assertF6ePinnedSchedule(t, f.st, view.Reference)
-	assertF6eObligationUnchanged(t, f.st, "ob-jan", filing.ObligationEscalated, 1)
-
-	beforeRepeat := f6eSnapshot(t, f.st)
-	repeat := f.call(f6eOfficerA(), http.MethodPost,
-		"/api/v1/deemed-assessments/"+view.Reference+"/submission", "")
-	decodeF6eProblem(t, repeat, http.StatusConflict, "/request", "invalid_state")
-	assertF6eUnchanged(t, f.st, beforeRepeat)
-}
-
-func TestF6eNoPriorPeriodAndManualEstimateRequireEstimateBasisOnSend(t *testing.T) {
-	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
-	f.seedEscalatedCurrent()
-
-	draft := f.create("12000.00", filing.DeemedBasisPriorPeriod)
-	if draft.BaselineReturn != "" || draft.BaselineVersion != 0 {
-		t.Fatalf("draft without prior baseline = %+v", draft)
-	}
-	before := f6eSnapshot(t, f.st)
-	refused := f.call(f6eOfficerA(), http.MethodPost,
-		"/api/v1/deemed-assessments/"+draft.Reference+"/submission", "")
-	decodeF6eProblem(t, refused, http.StatusUnprocessableEntity, "/basis",
-		"estimate_basis_required")
-	assertF6eUnchanged(t, f.st, before)
-	assertF6eRequestRow(t, f.st, draft.Reference, filing.RequestStateDraft, 1)
-
-	updated := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPut,
-		"/api/v1/deemed-assessments/"+draft.Reference,
-		`{"revision":1,"amount":"12000.00","basis":"manual_estimate",
-		  "reason":"Estimated from prior year bank deposits"}`), http.StatusOK)
-	if updated.Basis != filing.DeemedBasisManualEstimate || updated.Revision != 2 ||
-		updated.Reason != "Estimated from prior year bank deposits" {
-		t.Fatalf("manual draft = %+v", updated)
-	}
-	submitted := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
-		"/api/v1/deemed-assessments/"+draft.Reference+"/submission", ""),
-		http.StatusOK)
-	if submitted.State != filing.RequestStateProposed ||
-		submitted.Basis != filing.DeemedBasisManualEstimate {
-		t.Fatalf("submitted manual estimate = %+v", submitted)
-	}
-
-	f.seedObligation("ob-feb", "vat_monthly", "2027-02-01",
-		"2027-03-01", "2027-03-20", filing.ObligationEscalated)
-	manualBody := `{"obligation":"ob-feb","amount":"9000.00","basis":"manual_estimate"}`
-	manual := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
-		filing.DeemedAssessmentsPath, manualBody), http.StatusCreated)
-	beforeManual := f6eSnapshot(t, f.st)
-	unreasoned := f.call(f6eOfficerA(), http.MethodPost,
-		"/api/v1/deemed-assessments/"+manual.Reference+"/submission", "")
-	decodeF6eProblem(t, unreasoned, http.StatusUnprocessableEntity, "/basis",
-		"estimate_basis_required")
-	assertF6eUnchanged(t, f.st, beforeManual)
-}
-
-func TestF6eRefusesDeemedIneligibleTypesActualReturnAndOpenRequest(t *testing.T) {
-	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
-	f.seedRegistration("typereg-a", "000000001")
-	f.seedObligation("ob-paye", "paye_monthly", "2027-01-01",
-		"2027-02-01", "2027-02-20", filing.ObligationEscalated)
-	f.seedObligation("ob-jan", "vat_monthly", "2027-01-01",
-		"2027-02-01", "2027-02-20", filing.ObligationEscalated)
-	f.seedObligation("ob-feb", "vat_monthly", "2027-02-01",
-		"2027-03-01", "2027-03-20", filing.ObligationEscalated)
-	f.seedObligation("ob-future", "vat_monthly", "2027-05-01",
-		"2027-05-01", "2027-06-20", filing.ObligationOpen)
-
-	before := f6eSnapshot(t, f.st)
-	ineligible := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
-		`{"obligation":"ob-paye","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
-	decodeF6eProblem(t, ineligible, http.StatusConflict, "/obligation", "deemed_not_eligible")
-	assertF6eUnchanged(t, f.st, before)
-
-	notOverdue := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
-		`{"obligation":"ob-future","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
-	decodeF6eProblem(t, notOverdue, http.StatusConflict, "/obligation", "deemed_not_eligible")
-	assertF6eUnchanged(t, f.st, before)
-
-	f.seedStandingReturn("ob-jan", "return-jan", "submitted")
-	beforeActual := f6eSnapshot(t, f.st)
-	actual := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
-		`{"obligation":"ob-jan","amount":"50000.00","basis":"prior_period"}`)
-	decodeF6eProblem(t, actual, http.StatusConflict, "/obligation", "actual_return_exists")
-	assertF6eUnchanged(t, f.st, beforeActual)
-
-	draftBody := `{"obligation":"ob-feb","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`
-	draft := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
-		filing.DeemedAssessmentsPath, draftBody), http.StatusCreated)
-	beforeOpen := f6eSnapshot(t, f.st)
-	second := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
-		draftBody)
-	decodeF6eProblem(t, second, http.StatusConflict, "/obligation", "request_already_open")
-	assertF6eUnchanged(t, f.st, beforeOpen)
-	if draft.State != filing.RequestStateDraft {
-		t.Fatalf("first draft state = %q, want draft", draft.State)
-	}
-
-	f.seedObligation("ob-pack-off", "vat_monthly", "2027-03-01",
-		"2027-04-01", "2027-04-20", filing.ObligationEscalated)
-	for i := range f.pack.Filing.ReturnTypes {
-		if f.pack.Filing.ReturnTypes[i].Code == "vat_monthly" {
-			f.pack.Filing.ReturnTypes[i].DeemedEligible = false
-		}
-	}
-	beforePackOff := f6eSnapshot(t, f.st)
-	packOff := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
-		`{"obligation":"ob-pack-off","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
-	decodeF6eProblem(t, packOff, http.StatusConflict, "/obligation", "deemed_not_eligible")
-	assertF6eUnchanged(t, f.st, beforePackOff)
-
-	for i := range f.pack.Filing.ReturnTypes {
-		if f.pack.Filing.ReturnTypes[i].Code == "paye_monthly" {
-			f.pack.Filing.ReturnTypes[i].DeemedEligible = true
-		}
-	}
-	filtered := f.pack.Filing.Definitions[:0]
-	for _, def := range f.pack.Filing.Definitions {
-		if def.ReturnType != "paye_monthly" {
-			filtered = append(filtered, def)
-		}
-	}
-	f.pack.Filing.Definitions = filtered
-	beforeNoDefinition := f6eSnapshot(t, f.st)
-	noDefinition := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
-		`{"obligation":"ob-paye","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
-	decodeF6eProblem(t, noDefinition, http.StatusUnprocessableEntity, "/return_type",
-		"definition_not_found")
-	assertF6eUnchanged(t, f.st, beforeNoDefinition)
-}
-
-func TestF6eAcceptsOverdueNotEscalatedBecausePackSetsEligibility(t *testing.T) {
-	t.Parallel()
-	clock := newDailyTestClock(time.Date(2027, time.March, 2, 12, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(clock)
-	if err != nil {
-		t.Fatalf("load reference pack: %v", err)
-	}
-	st := openFilingTestStore(t)
-	handler := filing.NewDeemedAssessmentHandler(st, pack, clock)
-	insertFilingView(t, st, "typereg-a", "000000001", "principal-owner", "A", "vat")
-	insertFilingObligation(t, st, f1eObligation{
-		ref: "ob-jan", registration: "typereg-a", returnType: "vat_monthly",
-		periodStart: "2027-01-01", opensOn: "2027-02-01",
-		statutory: "2027-02-20", effective: "2027-02-20",
-		state: filing.ObligationOverdue,
-	})
-	rec := f2fCall(t, handler, f6eOfficerA(), http.MethodPost,
-		filing.DeemedAssessmentsPath,
-		`{"obligation":"ob-jan","amount":"15000.00","basis":"manual_estimate","reason":"Ten days overdue"}`)
-	view := decodeF6eView(t, rec, http.StatusCreated)
-	if view.State != filing.RequestStateDraft || view.Basis != filing.DeemedBasisManualEstimate {
-		t.Fatalf("overdue draft = %+v", view)
-	}
-}
-
-func TestF6eDeemedInputRefusalsAndRoleScopeLeaveStateUnchanged(t *testing.T) {
-	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
-	f.seedEscalatedCurrent()
-	f.seedPostedPrior()
-	before := f6eSnapshot(t, f.st)
-
-	cases := []struct {
+	for _, tc := range []struct {
 		name    string
 		actor   auth.Principal
 		method  string
@@ -547,56 +323,282 @@ func TestF6eDeemedInputRefusalsAndRoleScopeLeaveStateUnchanged(t *testing.T) {
 		{"missing obligation", f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
 			`{"amount":"100.00","basis":"manual_estimate"}`,
 			http.StatusUnprocessableEntity, "/obligation", "required"},
+	} {
+		rec := f.call(tc.actor, tc.method, tc.target, tc.body)
+		decodeF6eProblem(t, rec, tc.status, tc.pointer, tc.reason)
+		assertF6eUnchanged(t, f.st, before)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			rec := f.call(tc.actor, tc.method, tc.target, tc.body)
-			decodeF6eProblem(t, rec, tc.status, tc.pointer, tc.reason)
-			assertF6eUnchanged(t, f.st, before)
-		})
-	}
-}
 
-func TestF6eDeemedUpdateRevisionUnknownBodyAndMissingRequestRefusals(t *testing.T) {
-	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
-	f.seedEscalatedCurrent()
-	f.seedPostedPrior()
 	created := f.create("50000.00", filing.DeemedBasisPriorPeriod)
-	before := f6eSnapshot(t, f.st)
+	if created.Reference == "" || !strings.HasPrefix(created.Reference, "request-") ||
+		created.State != filing.RequestStateDraft || created.Revision != 1 ||
+		created.Obligation != "ob-jan" || created.ReturnType != "vat_monthly" ||
+		created.Amount != "50000.00" || created.Basis != filing.DeemedBasisPriorPeriod ||
+		created.BaselineReturn != "return-prior" || created.BaselineVersion != 1 {
+		t.Fatalf("draft view = %+v", created)
+	}
+	if string(created.Content.Fields["box_05_net_tax_due"]) != `"50000.00"` ||
+		created.Computed["box_05_net_tax_due"] != "50000.00" ||
+		created.Computed["box_02_output_vat"] != "50000.00" {
+		t.Fatalf("draft valuation = content %+v computed %+v",
+			created.Content.Fields, created.Computed)
+	}
+	if len(created.History) != 1 {
+		t.Fatalf("draft history = %+v, want one draft row", created.History)
+	}
+	assertF6eRequestRow(t, f.st, created.Reference, filing.RequestStateDraft, 1)
+	assertF6eHistory(t, f.st, created.Reference, 1, "", filing.RequestStateDraft, "draft")
+	assertF6eDeemedRow(t, f.st, created.Reference, filing.DeemedBasisPriorPeriod,
+		"return-prior", 1, "50000.00")
 
+	beforeDraftRefusals := f6eSnapshot(t, f.st)
 	missingRevision := f.call(f6eOfficerA(), http.MethodPut,
 		"/api/v1/deemed-assessments/"+created.Reference,
 		`{"amount":"50000.00","basis":"prior_period"}`)
 	decodeF6eProblem(t, missingRevision, http.StatusUnprocessableEntity, "/revision", "required")
-	assertF6eUnchanged(t, f.st, before)
-
+	assertF6eUnchanged(t, f.st, beforeDraftRefusals)
 	unknownField := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
 		`{"obligation":"ob-jan","amount":"1.00","basis":"manual_estimate","extra":true}`)
 	decodeF6eProblem(t, unknownField, http.StatusBadRequest, "", "")
-	assertF6eUnchanged(t, f.st, before)
-
+	assertF6eUnchanged(t, f.st, beforeDraftRefusals)
 	missing := f.call(f6eOfficerA(), http.MethodPut,
 		"/api/v1/deemed-assessments/request-missing",
 		`{"revision":1,"amount":"1.00","basis":"prior_period"}`)
 	decodeF6eProblem(t, missing, http.StatusNotFound, "", "")
-	assertF6eUnchanged(t, f.st, before)
-
+	assertF6eUnchanged(t, f.st, beforeDraftRefusals)
 	missingSubmit := f.call(f6eOfficerA(), http.MethodPost,
 		"/api/v1/deemed-assessments/request-missing/submission", "")
 	decodeF6eProblem(t, missingSubmit, http.StatusNotFound, "", "")
-	assertF6eUnchanged(t, f.st, before)
-
+	assertF6eUnchanged(t, f.st, beforeDraftRefusals)
 	missingBaseline := f.call(f6eOfficerA(), http.MethodGet,
 		"/api/v1/obligations/ob-missing/deemed-baseline", "")
 	decodeF6eProblem(t, missingBaseline, http.StatusNotFound, "", "")
-	assertF6eUnchanged(t, f.st, before)
-
+	assertF6eUnchanged(t, f.st, beforeDraftRefusals)
 	missingCreate := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
 		`{"obligation":"ob-missing","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
 	decodeF6eProblem(t, missingCreate, http.StatusNotFound, "", "")
+	assertF6eUnchanged(t, f.st, beforeDraftRefusals)
+
+	updated := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPut,
+		"/api/v1/deemed-assessments/"+created.Reference,
+		`{"revision":1,"amount":"55000.00","basis":"prior_period","reason":"Updated estimate"}`),
+		http.StatusOK)
+	if updated.State != filing.RequestStateDraft || updated.Revision != 2 ||
+		updated.Amount != "55000.00" || updated.Reason != "Updated estimate" ||
+		string(updated.Content.Fields["box_05_net_tax_due"]) != `"55000.00"` {
+		t.Fatalf("updated draft = %+v", updated)
+	}
+	assertF6eHistoryCount(t, f.st, created.Reference, 1)
+	assertF6eDeemedRow(t, f.st, created.Reference, filing.DeemedBasisPriorPeriod,
+		"return-prior", 1, "55000.00")
+
+	beforeStale := f6eSnapshot(t, f.st)
+	stale := f.call(f6eOfficerA(), http.MethodPut,
+		"/api/v1/deemed-assessments/"+created.Reference,
+		`{"revision":1,"amount":"56000.00","basis":"prior_period"}`)
+	decodeF6eProblem(t, stale, http.StatusConflict, "/revision", "stale_revision")
+	assertF6eUnchanged(t, f.st, beforeStale)
+
+	submitted := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
+		"/api/v1/deemed-assessments/"+created.Reference+"/submission", ""),
+		http.StatusOK)
+	if submitted.State != filing.RequestStateProposed || submitted.Revision != 3 ||
+		submitted.Amount != "55000.00" || len(submitted.History) != 2 {
+		t.Fatalf("submitted deemed assessment = %+v", submitted)
+	}
+	assertF6eRequestRow(t, f.st, created.Reference, filing.RequestStateProposed, 3)
+	assertF6eHistoryCount(t, f.st, created.Reference, 2)
+	assertF6eHistory(t, f.st, created.Reference, 2, filing.RequestStateDraft,
+		filing.RequestStateProposed, "proposed")
+	assertF6ePinnedSchedule(t, f.st, created.Reference)
+	assertF6eObligationUnchanged(t, f.st, "ob-jan", filing.ObligationEscalated, 1)
+
+	beforeRepeat := f6eSnapshot(t, f.st)
+	repeat := f.call(f6eOfficerA(), http.MethodPost,
+		"/api/v1/deemed-assessments/"+created.Reference+"/submission", "")
+	decodeF6eProblem(t, repeat, http.StatusConflict, "/request", "invalid_state")
+	assertF6eUnchanged(t, f.st, beforeRepeat)
+
+	f.seedObligation("ob-paye", "paye_monthly", "2027-01-01",
+		"2027-02-01", "2027-02-20", filing.ObligationEscalated)
+	f.seedObligation("ob-feb", "vat_monthly", "2027-02-01",
+		"2027-03-01", "2027-03-20", filing.ObligationEscalated)
+	f.seedObligation("ob-future", "vat_monthly", "2027-05-01",
+		"2027-05-01", "2027-06-20", filing.ObligationOpen)
+	beforeEligibility := f6eSnapshot(t, f.st)
+	ineligible := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-paye","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, ineligible, http.StatusConflict, "/obligation", "deemed_not_eligible")
+	assertF6eUnchanged(t, f.st, beforeEligibility)
+	notOverdue := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-future","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, notOverdue, http.StatusConflict, "/obligation", "deemed_not_eligible")
+	assertF6eUnchanged(t, f.st, beforeEligibility)
+
+	f.seedStandingReturn("ob-jan", "return-jan", "submitted")
+	beforeActual := f6eSnapshot(t, f.st)
+	actual := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-jan","amount":"50000.00","basis":"prior_period"}`)
+	decodeF6eProblem(t, actual, http.StatusConflict, "/obligation", "actual_return_exists")
+	assertF6eUnchanged(t, f.st, beforeActual)
+
+	draftBody := `{"obligation":"ob-feb","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`
+	draft := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
+		filing.DeemedAssessmentsPath, draftBody), http.StatusCreated)
+	beforeOpen := f6eSnapshot(t, f.st)
+	second := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath, draftBody)
+	decodeF6eProblem(t, second, http.StatusConflict, "/obligation", "request_already_open")
+	assertF6eUnchanged(t, f.st, beforeOpen)
+	if draft.State != filing.RequestStateDraft {
+		t.Fatalf("first draft state = %q, want draft", draft.State)
+	}
+
+	f.seedObligation("ob-pack-off", "vat_monthly", "2027-03-01",
+		"2027-04-01", "2027-04-20", filing.ObligationEscalated)
+	for i := range f.pack.Filing.ReturnTypes {
+		if f.pack.Filing.ReturnTypes[i].Code == "vat_monthly" {
+			f.pack.Filing.ReturnTypes[i].DeemedEligible = false
+		}
+	}
+	beforePackOff := f6eSnapshot(t, f.st)
+	packOff := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-pack-off","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, packOff, http.StatusConflict, "/obligation", "deemed_not_eligible")
+	assertF6eUnchanged(t, f.st, beforePackOff)
+
+	for i := range f.pack.Filing.ReturnTypes {
+		if f.pack.Filing.ReturnTypes[i].Code == "paye_monthly" {
+			f.pack.Filing.ReturnTypes[i].DeemedEligible = true
+		}
+	}
+	filtered := f.pack.Filing.Definitions[:0]
+	for _, def := range f.pack.Filing.Definitions {
+		if def.ReturnType != "paye_monthly" {
+			filtered = append(filtered, def)
+		}
+	}
+	f.pack.Filing.Definitions = filtered
+	beforeNoDefinition := f6eSnapshot(t, f.st)
+	noDefinition := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-paye","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, noDefinition, http.StatusUnprocessableEntity, "/return_type",
+		"definition_not_found")
+	assertF6eUnchanged(t, f.st, beforeNoDefinition)
+}
+
+func TestF6eNoPriorManualFieldsAndActualReturnThroughHTTP(t *testing.T) {
+	t.Parallel()
+	f := newF6eFixture(t, f6eDay)
+	f.seedEscalatedCurrent()
+
+	draft := f.create("12000.00", filing.DeemedBasisPriorPeriod)
+	if draft.BaselineReturn != "" || draft.BaselineVersion != 0 {
+		t.Fatalf("draft without prior baseline = %+v", draft)
+	}
+	before := f6eSnapshot(t, f.st)
+	refused := f.call(f6eOfficerA(), http.MethodPost,
+		"/api/v1/deemed-assessments/"+draft.Reference+"/submission", "")
+	decodeF6eProblem(t, refused, http.StatusUnprocessableEntity, "/basis",
+		"estimate_basis_required")
 	assertF6eUnchanged(t, f.st, before)
+	assertF6eRequestRow(t, f.st, draft.Reference, filing.RequestStateDraft, 1)
+
+	updated := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPut,
+		"/api/v1/deemed-assessments/"+draft.Reference,
+		`{"revision":1,"amount":"12000.00","basis":"manual_estimate",
+		  "reason":"Estimated from prior year bank deposits"}`), http.StatusOK)
+	if updated.Basis != filing.DeemedBasisManualEstimate || updated.Revision != 2 ||
+		updated.Reason != "Estimated from prior year bank deposits" {
+		t.Fatalf("manual draft = %+v", updated)
+	}
+	submitted := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
+		"/api/v1/deemed-assessments/"+draft.Reference+"/submission", ""),
+		http.StatusOK)
+	if submitted.State != filing.RequestStateProposed ||
+		submitted.Basis != filing.DeemedBasisManualEstimate {
+		t.Fatalf("submitted manual estimate = %+v", submitted)
+	}
+
+	f.seedObligation("ob-feb", "vat_monthly", "2027-02-01",
+		"2027-03-01", "2027-03-20", filing.ObligationEscalated)
+	manualBody := `{"obligation":"ob-feb","amount":"9000.00","basis":"manual_estimate"}`
+	manual := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
+		filing.DeemedAssessmentsPath, manualBody), http.StatusCreated)
+	beforeManual := f6eSnapshot(t, f.st)
+	unreasoned := f.call(f6eOfficerA(), http.MethodPost,
+		"/api/v1/deemed-assessments/"+manual.Reference+"/submission", "")
+	decodeF6eProblem(t, unreasoned, http.StatusUnprocessableEntity, "/basis",
+		"estimate_basis_required")
+	assertF6eUnchanged(t, f.st, beforeManual)
+
+	f.seedObligation("ob-mar", "vat_monthly", "2027-03-01",
+		"2027-04-01", "2027-04-20", filing.ObligationEscalated)
+	body := `{"obligation":"ob-mar","amount":"10000.00","basis":"manual_estimate",` +
+		`"reason":"Estimate","fields":{"box_01_std_sales":"100000.00",` +
+		`"box_03_input_vat":"0.00","box_04_import_vat":"0.00"}}`
+	withFields := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
+		filing.DeemedAssessmentsPath, body), http.StatusCreated)
+	if withFields.Computed["box_02_output_vat"] != "10000.00" ||
+		withFields.Computed["box_05_net_tax_due"] != "10000.00" ||
+		string(withFields.Content.Fields["box_01_std_sales"]) != `"100000.00"` {
+		t.Fatalf("explicit fields valuation = content %+v computed %+v",
+			withFields.Content.Fields, withFields.Computed)
+	}
+	withFieldsSubmitted := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
+		"/api/v1/deemed-assessments/"+withFields.Reference+"/submission", ""),
+		http.StatusOK)
+	if withFieldsSubmitted.State != filing.RequestStateProposed {
+		t.Fatalf("submitted state = %q, want proposed", withFieldsSubmitted.State)
+	}
+	beforeNotDraft := f6eSnapshot(t, f.st)
+	notDraft := f.call(f6eOfficerA(), http.MethodPut,
+		"/api/v1/deemed-assessments/"+withFields.Reference,
+		`{"revision":2,"amount":"10000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, notDraft, http.StatusConflict, "/request", "invalid_state")
+	assertF6eUnchanged(t, f.st, beforeNotDraft)
+
+	f.seedObligation("ob-apr", "vat_monthly", "2027-04-01",
+		"2027-05-01", "2027-05-20", filing.ObligationEscalated)
+	actualDraft := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
+		filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-apr","amount":"10000.00","basis":"manual_estimate","reason":"Estimate"}`),
+		http.StatusCreated)
+	f.seedStandingReturn("ob-apr", "return-apr", "submitted")
+	beforeActual := f6eSnapshot(t, f.st)
+	updateRefused := f.call(f6eOfficerA(), http.MethodPut,
+		"/api/v1/deemed-assessments/"+actualDraft.Reference,
+		`{"revision":1,"amount":"10000.00","basis":"manual_estimate","reason":"Estimate"}`)
+	decodeF6eProblem(t, updateRefused, http.StatusConflict, "/obligation", "actual_return_exists")
+	assertF6eUnchanged(t, f.st, beforeActual)
+	submitRefused := f.call(f6eOfficerA(), http.MethodPost,
+		"/api/v1/deemed-assessments/"+actualDraft.Reference+"/submission", "")
+	decodeF6eProblem(t, submitRefused, http.StatusConflict, "/obligation", "actual_return_exists")
+	assertF6eUnchanged(t, f.st, beforeActual)
+}
+
+func TestF6eAcceptsOverdueNotEscalatedBecausePackSetsEligibility(t *testing.T) {
+	t.Parallel()
+	clock := newDailyTestClock(time.Date(2027, time.March, 2, 12, 0, 0, 0, time.UTC))
+	pack, err := countrypack.Default(clock)
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	st := openFilingTestStore(t)
+	handler := filing.NewDeemedAssessmentHandler(st, pack, clock)
+	insertFilingView(t, st, "typereg-a", "000000001", "principal-owner", "A", "vat")
+	insertFilingObligation(t, st, f1eObligation{
+		ref: "ob-jan", registration: "typereg-a", returnType: "vat_monthly",
+		periodStart: "2027-01-01", opensOn: "2027-02-01",
+		statutory: "2027-02-20", effective: "2027-02-20",
+		state: filing.ObligationOverdue,
+	})
+	rec := f2fCall(t, handler, f6eOfficerA(), http.MethodPost,
+		filing.DeemedAssessmentsPath,
+		`{"obligation":"ob-jan","amount":"15000.00","basis":"manual_estimate","reason":"Ten days overdue"}`)
+	view := decodeF6eView(t, rec, http.StatusCreated)
+	if view.State != filing.RequestStateDraft || view.Basis != filing.DeemedBasisManualEstimate {
+		t.Fatalf("overdue draft = %+v", view)
+	}
 }
 
 func TestF6eBaselineReportsEligibilityReasonsAndWithoutStandingReturn(t *testing.T) {
@@ -669,59 +671,14 @@ func TestF6eBaselineReportsEligibilityReasonsAndWithoutStandingReturn(t *testing
 	assertF6eUnchanged(t, f.st, before)
 }
 
-func TestF6eUpdateDraftWithFieldsAndProposedStateRefusal(t *testing.T) {
-	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
-	f.seedEscalatedCurrent()
-	body := `{"obligation":"ob-jan","amount":"10000.00","basis":"manual_estimate",` +
-		`"reason":"Estimate","fields":{"box_01_std_sales":"100000.00",` +
-		`"box_03_input_vat":"0.00","box_04_import_vat":"0.00"}}`
-	created := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
-		filing.DeemedAssessmentsPath, body), http.StatusCreated)
-	if created.Computed["box_02_output_vat"] != "10000.00" ||
-		created.Computed["box_05_net_tax_due"] != "10000.00" ||
-		string(created.Content.Fields["box_01_std_sales"]) != `"100000.00"` {
-		t.Fatalf("explicit fields valuation = content %+v computed %+v",
-			created.Content.Fields, created.Computed)
-	}
-	submitted := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
-		"/api/v1/deemed-assessments/"+created.Reference+"/submission", ""),
-		http.StatusOK)
-	if submitted.State != filing.RequestStateProposed {
-		t.Fatalf("submitted state = %q, want proposed", submitted.State)
-	}
-	before := f6eSnapshot(t, f.st)
-	notDraft := f.call(f6eOfficerA(), http.MethodPut,
-		"/api/v1/deemed-assessments/"+created.Reference,
-		`{"revision":2,"amount":"10000.00","basis":"manual_estimate","reason":"Estimate"}`)
-	decodeF6eProblem(t, notDraft, http.StatusConflict, "/request", "invalid_state")
-	assertF6eUnchanged(t, f.st, before)
-}
-
-func TestF6eSubmissionDetectsActualReturnAfterDraft(t *testing.T) {
-	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
-	f.seedEscalatedCurrent()
-	created := decodeF6eView(t, f.call(f6eOfficerA(), http.MethodPost,
-		filing.DeemedAssessmentsPath,
-		`{"obligation":"ob-jan","amount":"10000.00","basis":"manual_estimate","reason":"Estimate"}`),
-		http.StatusCreated)
-	f.seedStandingReturn("ob-jan", "return-jan", "submitted")
-	before := f6eSnapshot(t, f.st)
-	updateRefused := f.call(f6eOfficerA(), http.MethodPut,
-		"/api/v1/deemed-assessments/"+created.Reference,
-		`{"revision":1,"amount":"10000.00","basis":"manual_estimate","reason":"Estimate"}`)
-	decodeF6eProblem(t, updateRefused, http.StatusConflict, "/obligation", "actual_return_exists")
-	assertF6eUnchanged(t, f.st, before)
-	refused := f.call(f6eOfficerA(), http.MethodPost,
-		"/api/v1/deemed-assessments/"+created.Reference+"/submission", "")
-	decodeF6eProblem(t, refused, http.StatusConflict, "/obligation", "actual_return_exists")
-	assertF6eUnchanged(t, f.st, before)
-}
-
 func TestF6eHandlerMethodsAndNotFound(t *testing.T) {
 	t.Parallel()
-	f := newF6eFixture(t, f6eDay)
+	pack, err := countrypack.Default(newDailyTestClock(f6eDay))
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	handler := filing.NewDeemedAssessmentHandler(nil, pack, newDailyTestClock(f6eDay))
+	f := &f6eFixture{t: t, handler: handler}
 	for _, tc := range []struct {
 		method, path string
 		want         int
