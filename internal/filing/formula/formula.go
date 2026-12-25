@@ -35,6 +35,10 @@ const (
 	ValidationHistoryAverage   = "history_average"
 )
 
+// ValidationModeAutoCorrect lets an equals_computed rule correct a declared
+// total within its tolerance at assessment.
+const ValidationModeAutoCorrect = "auto_correct"
+
 // Visibility of a post-filing finding. A taxpayer sees taxpayer findings and
 // never sees officer-only findings.
 const (
@@ -119,6 +123,7 @@ type BracketBand struct {
 // history_average comparison (zero means the last three accepted versions).
 type ValidationRule struct {
 	Kind       string
+	Mode       string
 	Tier       string
 	Reason     string
 	Pointer    string

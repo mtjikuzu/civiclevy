@@ -28,6 +28,10 @@ const (
 	ValidationKindHistoryAverage   = "history_average"
 )
 
+// ValidationModeAutoCorrect lets an equals_computed rule accept a difference
+// within its tolerance and correct it at assessment.
+const ValidationModeAutoCorrect = "auto_correct"
+
 // Visibility of a post-filing finding. A taxpayer sees taxpayer findings and
 // never sees officer-only findings.
 const (
@@ -43,6 +47,7 @@ const (
 // accepted versions (default three).
 type ValidationRule struct {
 	Kind       string         `json:"kind"`
+	Mode       string         `json:"mode,omitempty"`
 	Tier       string         `json:"tier"`
 	Reason     string         `json:"reason"`
 	Pointer    string         `json:"pointer"`
@@ -117,6 +122,23 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool, setting
 	}
 }
 
+func checkValidationMode(rule *ValidationRule, setting string) error {
+	if rule.Mode == "" {
+		return nil
+	}
+	label := validationLabel(rule)
+	if rule.Mode != ValidationModeAutoCorrect {
+		return invalid(setting, label+" has unknown mode")
+	}
+	if rule.Kind != ValidationKindEqualsComputed {
+		return invalid(setting, label+" mode applies only to equals_computed")
+	}
+	if rule.Tier != ValidationTierBlocking {
+		return invalid(setting, label+" auto_correct requires blocking tier")
+	}
+	return nil
+}
+
 func checkValidationVisibility(rule ValidationRule, setting string) error {
 	if rule.Tier == ValidationTierPostFiling {
 		if rule.Visibility != ValidationVisibilityTaxpayer &&
@@ -139,6 +161,9 @@ func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]Retur
 ) error {
 	if rule.Kind != ValidationKindHistoryAverage && rule.Periods != 0 {
 		return invalid(setting, validationLabel(rule)+reasonFieldsForAnotherKind)
+	}
+	if err := checkValidationMode(rule, setting); err != nil {
+		return err
 	}
 	switch rule.Kind {
 	case ValidationKindEqualsComputed:

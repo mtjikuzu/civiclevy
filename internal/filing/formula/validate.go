@@ -135,10 +135,28 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool) error {
 	switch rule.Kind {
 	case ValidationEqualsComputed, ValidationCompare, ValidationScheduleSumEqual, ValidationRowCompare,
 		ValidationTINFormat, ValidationGuard, ValidationHistoryAverage:
-		return nil
 	default:
 		return fmt.Errorf("%w: validation %q has unknown kind", ErrInvalidDefinition, rule.Reason)
 	}
+	return checkValidationMode(rule)
+}
+
+func checkValidationMode(rule ValidationRule) error {
+	if rule.Mode == "" {
+		return nil
+	}
+	if rule.Mode != ValidationModeAutoCorrect {
+		return fmt.Errorf("%w: validation %q has unknown mode", ErrInvalidDefinition, rule.Reason)
+	}
+	if rule.Kind != ValidationEqualsComputed {
+		return fmt.Errorf("%w: validation %q mode applies only to equals_computed",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	if rule.Tier != TierBlocking {
+		return fmt.Errorf("%w: validation %q auto_correct requires blocking tier",
+			ErrInvalidDefinition, rule.Reason)
+	}
+	return nil
 }
 
 func checkValidationVisibility(rule ValidationRule) error {
