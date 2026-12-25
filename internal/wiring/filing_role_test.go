@@ -177,7 +177,7 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 		"mandate_view_scope", "marker", "non_filer_case_request",
 		"non_filer_case_request_obligation", "obligation",
 		"obligation_extension", "obligation_history", "outbox", "performance_snapshot",
-		"performance_snapshot_row", "registration_view",
+		"performance_snapshot_row", "post_filing_finding", "registration_view",
 		"registration_view_fact", "relief_check_skip", "relief_hold_view", "request",
 		"request_contributor", "request_history",
 		"request_vote", "return_draft", "return_version", "return_version_history",

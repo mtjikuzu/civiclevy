@@ -637,6 +637,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/returns/{return}/cancellation-requests` | `post_api_v1_returns_return_cancellation_requests` |
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
+| POST | `/api/v1/returns/{return}/draft-imports` | `post_api_v1_returns_return_draft_imports` |
 | POST | `/api/v1/returns/{return}/submission` | `post_api_v1_returns_return_submission` |
 | POST | `/api/v1/returns/{return}/validation` | `post_api_v1_returns_return_validation` |
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
@@ -1558,6 +1559,17 @@ and nothing is written; a stale revision answers `409` `stale_revision`.
 `DELETE /api/v1/returns/{return}/draft` discards the draft and removes a return
 that has no versions.
 
+`POST /api/v1/returns/{return}/draft-imports` fills the draft from a multipart
+request with `revision` and a `file` part holding JSON or CSV. A JSON file is an
+object keyed by field id; a CSV file has a header row naming field ids and one
+data row. Values pass the same shape checks as `PUT .../draft`, with JSON issues
+at `/fields/<id>` and CSV issues at `/rows/2/columns/<field>`. A CSV row with the
+wrong number of columns or invalid syntax answers `422` `row_malformed` naming
+the row and column. Only JSON and CSV are accepted; another format answers `422`
+`file_format`, and a file above `filing.uploads.maxBytes` answers `422`
+`file_too_large` at `/file`. Every refusal leaves the draft unchanged and a stale
+revision answers `409` `stale_revision`.
+
 `POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
 version 1. The `Idempotency-Key` header is required; a missing key answers `400`
 `idempotency_key_required`, and repeating the same key with the same body
@@ -1582,8 +1594,9 @@ so the client can offer an amendment; a missing draft answers `409`
 
 `GET /api/v1/returns/{return}/versions` lists the immutable versions in order
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
-content, digest and state history. The owner and in-scope staff may read them;
-another principal receives `404`.
+content, digest, state history and any post-filing findings the reader may
+see. The owner sees taxpayer-visible findings only and never an officer-only
+finding; in-scope staff see every finding. Another principal receives `404`.
 
 `GET /api/v1/returns/{return}/versions/{n}/assessment` replays the stored
 assessment from its pinned form, archived pack edition, checksum, engine
