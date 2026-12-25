@@ -437,43 +437,31 @@ func TestF4gSameContentThroughAPIAndImportAndBulkHasSameDigestAndAssessment(t *t
 			t.Fatalf("validation %d = %+v, want clean", i+1, validation)
 		}
 	}
-	assessed := f4gAssessedAmount(t, validationTaxDue(t, apiValidation, pack), validations)
-	if assessed != "15000.00" {
-		t.Fatalf("assessed amount = %s, want 15000.00", assessed)
+	assessments := []filing.AssessmentView{
+		f4gAssessmentView(t, handler, apiRef, 1),
+		f4gAssessmentView(t, handler, importRef, 1),
+		f4gAssessmentView(t, handler, bulkRef, 1),
 	}
-}
-
-func validationTaxDue(t *testing.T, validation filing.ReturnValidation,
-	pack *countrypack.Pack,
-) string {
-	t.Helper()
-	def, ok := pack.ReturnDefinition("vat_monthly", "2026-09-01")
-	if !ok {
-		t.Fatal("reference pack has no vat_monthly definition")
-	}
-	value, ok := validation.Computed[def.TaxDueField]
-	if !ok {
-		t.Fatalf("computed values = %+v, want %s", validation.Computed, def.TaxDueField)
-	}
-	text, ok := value.(string)
-	if !ok || text == "" {
-		t.Fatalf("tax due computed value = %#v, want decimal string", value)
-	}
-	return text
-}
-
-func f4gAssessedAmount(t *testing.T, apiAmount string,
-	validations []filing.ReturnValidation,
-) string {
-	t.Helper()
-	for i := 1; i < len(validations); i++ {
-		value, ok := validations[i].Computed["box_05_net_tax_due"].(string)
-		if !ok || value != apiAmount {
-			t.Fatalf("version %d assessed amount = %#v, want %s",
-				i+1, validations[i].Computed["box_05_net_tax_due"], apiAmount)
+	for i, assessment := range assessments {
+		if assessment.Outcome != filing.AssessmentOutcomePassed ||
+			assessment.AssessedTaxDue != "15000.00" ||
+			assessment.DeclaredTaxDue != "15000.00" {
+			t.Fatalf("version %d assessment = %+v, want passed with 15000.00", i+1, assessment)
+		}
+		if i > 0 && assessment.AssessedTaxDue != assessments[0].AssessedTaxDue {
+			t.Fatalf("version %d assessed amount = %s, want %s",
+				i+1, assessment.AssessedTaxDue, assessments[0].AssessedTaxDue)
 		}
 	}
-	return apiAmount
+}
+
+func f4gAssessmentView(t *testing.T, handler http.Handler, ref string,
+	version int,
+) filing.AssessmentView {
+	t.Helper()
+	rec := f1iRequest(t, handler, f1eOwner1(), http.MethodGet,
+		"/api/v1/returns/"+ref+"/versions/"+jsonNumber(version)+"/assessment", "")
+	return f1pDecodeAssessment(t, rec, http.StatusOK)
 }
 
 func f4gSubmit(t *testing.T, handler http.Handler, ref, key string) *httptest.ResponseRecorder {
