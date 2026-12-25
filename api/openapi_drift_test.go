@@ -543,6 +543,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReturnAssessment":                  reflect.TypeOf(filing.AssessmentView{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),
+		"ReturnFinding":                     reflect.TypeOf(filing.PostFilingFindingView{}),
 		"ReturnVersion":                     reflect.TypeOf(filing.ReturnVersionView{}),
 		"ReturnVersionContent":              reflect.TypeOf(filing.ReturnVersionContent{}),
 		"ReturnVersionHistoryEntry":         reflect.TypeOf(filing.ReturnVersionHistoryEntry{}),
