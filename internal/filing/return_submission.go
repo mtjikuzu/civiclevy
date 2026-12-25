@@ -229,15 +229,19 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
-	versionNo, digest, kind, err := s.acceptVersionInTx(ctx, tx, actor, record, definition,
-		content, acknowledged, command, false)
+	versionNo, digest, kind, err := s.acceptVersionInTx(ctx, tx, actor, versionAcceptance{
+		record: record, definition: definition, content: content,
+		acknowledged: acknowledged, command: command,
+	})
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
 	if err := removeSubmittedDraft(ctx, tx, command.ref); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, kind, false, command); err != nil {
+	if err := publishReturnSubmitted(ctx, tx, submittedVersionEvent{
+		record: record, versionNo: versionNo, digest: digest, kind: kind, command: command,
+	}); err != nil {
 		return ReturnVersionView{}, err
 	}
 	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, command)
@@ -280,39 +284,47 @@ func (s *ReturnService) validateSubmissionContent(record returnSubmissionRecord,
 	return acknowledgeReturnWarnings(validation.Warnings, input.AcknowledgedWarnings)
 }
 
+type versionAcceptance struct {
+	record       returnSubmissionRecord
+	definition   countrypack.ReturnDefinition
+	content      ReturnDraftContent
+	acknowledged []string
+	command      returnSubmissionCommand
+	nilReturn    bool
+}
+
 // acceptVersionInTx stores validated content as the return's next immutable
 // version and moves the obligation as the submission requires. Submission and
 // the one-call nil return share this path.
 func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, record returnSubmissionRecord,
-	definition countrypack.ReturnDefinition, content ReturnDraftContent,
-	acknowledged []string, command returnSubmissionCommand, nilReturn bool,
+	actor auth.Principal, in versionAcceptance,
 ) (int, string, string, error) {
-	if err := checkOriginalSubmissionState(record); err != nil {
+	if err := checkOriginalSubmissionState(in.record); err != nil {
 		return 0, "", "", err
 	}
-	canonical, digest, rows, err := canonicalSubmittedContent(definition, s.pack,
-		content, nilReturn)
+	canonical, digest, rows, err := canonicalSubmittedContent(in.definition, s.pack,
+		in.content, in.nilReturn)
 	if err != nil {
 		return 0, "", "", err
 	}
 	kind, priorVersion, reason := ReturnKindOriginal, 0, ""
-	if !nilReturn {
-		kind, priorVersion, reason, err = submissionVersionFacts(ctx, tx, record, digest)
+	if !in.nilReturn {
+		kind, priorVersion, reason, err = submissionVersionFacts(ctx, tx, in.record, digest)
 		if err != nil {
 			return 0, "", "", err
 		}
 	}
-	versionNo := record.taxReturn.LatestVersionNo + 1
+	versionNo := in.record.taxReturn.LatestVersionNo + 1
 	if err := insertReturnVersion(ctx, tx, returnVersionInsert{
-		record: record, definition: definition, versionNo: versionNo, channel: command.channel,
-		kind: kind, priorVersion: priorVersion, reason: reason, nilReturn: nilReturn,
-		content: canonical, digest: digest, rows: rows, acknowledged: acknowledged,
-		actor: actor, now: command.now, day: command.day,
+		record: in.record, definition: in.definition, versionNo: versionNo,
+		channel: in.command.channel, kind: kind, priorVersion: priorVersion,
+		reason: reason, nilReturn: in.nilReturn, content: canonical, digest: digest,
+		rows: rows, acknowledged: in.acknowledged, actor: actor,
+		now: in.command.now, day: in.command.day,
 	}); err != nil {
 		return 0, "", "", err
 	}
-	if err := moveObligationAfterSubmission(ctx, tx, record, actor, command); err != nil {
+	if err := moveObligationAfterSubmission(ctx, tx, in.record, actor, in.command); err != nil {
 		return 0, "", "", err
 	}
 	return versionNo, digest, kind, nil
@@ -698,41 +710,48 @@ func removeSubmittedDraft(ctx context.Context, tx pgx.Tx, ref string) error {
 	return nil
 }
 
-func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, record returnSubmissionRecord,
-	versionNo int, digest, kind string, nilReturn bool, command returnSubmissionCommand,
-) error {
-	revision := record.viewRevision
+type submittedVersionEvent struct {
+	record    returnSubmissionRecord
+	versionNo int
+	digest    string
+	kind      string
+	nilReturn bool
+	command   returnSubmissionCommand
+}
+
+func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, in submittedVersionEvent) error {
+	revision := in.record.viewRevision
 	if revision < 1 {
 		revision = 1
 	}
 	sequence, err := nextObligationEventSequence(ctx, tx,
-		record.taxReturn.RegistrationReference, revision)
+		in.record.taxReturn.RegistrationReference, revision)
 	if err != nil {
 		return err
 	}
 	payload := ReturnSubmittedPayload{
-		Return:                record.taxReturn.Reference,
-		Version:               versionNo,
-		Kind:                  kind,
-		Channel:               command.channel,
-		FiledAt:               command.now.UTC(),
-		FiledOn:               command.day,
-		Digest:                digest,
-		Nil:                   nilReturn,
-		TaxpayerReference:     record.taxpayerReference,
-		RegistrationReference: record.taxReturn.RegistrationReference,
+		Return:                in.record.taxReturn.Reference,
+		Version:               in.versionNo,
+		Kind:                  in.kind,
+		Channel:               in.command.channel,
+		FiledAt:               in.command.now.UTC(),
+		FiledOn:               in.command.day,
+		Digest:                in.digest,
+		Nil:                   in.nilReturn,
+		TaxpayerReference:     in.record.taxpayerReference,
+		RegistrationReference: in.record.taxReturn.RegistrationReference,
 	}
 	event, err := NewEvent(
-		fmt.Sprintf("return-submitted:%s:v%d", record.taxReturn.Reference, versionNo),
-		ActionReturnSubmitted, record.taxReturn.RegistrationReference,
-		revision, sequence, command.now, payload)
+		fmt.Sprintf("return-submitted:%s:v%d", in.record.taxReturn.Reference, in.versionNo),
+		ActionReturnSubmitted, in.record.taxReturn.RegistrationReference,
+		revision, sequence, in.command.now, payload)
 	if err != nil {
 		return fmt.Errorf("build return_submitted event for %s: %w",
-			record.taxReturn.Reference, err)
+			in.record.taxReturn.Reference, err)
 	}
 	if _, err := Append(ctx, tx, event); err != nil {
 		return fmt.Errorf("append return_submitted event for %s: %w",
-			record.taxReturn.Reference, err)
+			in.record.taxReturn.Reference, err)
 	}
 	return nil
 }

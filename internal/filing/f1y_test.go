@@ -352,6 +352,16 @@ type f1yResponse struct {
 func TestF1yConcurrentNilReturnsStoreOneVersion(t *testing.T) {
 	t.Parallel()
 	handler, st := f1yScenario(t)
+	created, conflicts := f1yConcurrentOutcomes(t, f1yRunConcurrentNilReturns(t, handler))
+	if created != 1 || conflicts != 1 {
+		t.Fatalf("concurrent nil outcomes = created %d conflicts %d, want 1/1",
+			created, conflicts)
+	}
+	f1yAssertConcurrentNilRows(t, st)
+}
+
+func f1yRunConcurrentNilReturns(t *testing.T, handler http.Handler) []f1yResponse {
+	t.Helper()
 	start := make(chan struct{})
 	results := make(chan f1yResponse, 2)
 	var wg sync.WaitGroup
@@ -371,8 +381,17 @@ func TestF1yConcurrentNilReturnsStoreOneVersion(t *testing.T) {
 	close(start)
 	wg.Wait()
 	close(results)
-	created, conflicts := 0, 0
+	out := make([]f1yResponse, 0, 2)
 	for result := range results {
+		out = append(out, result)
+	}
+	return out
+}
+
+func f1yConcurrentOutcomes(t *testing.T, results []f1yResponse) (int, int) {
+	t.Helper()
+	created, conflicts := 0, 0
+	for _, result := range results {
 		switch result.rec.Code {
 		case http.StatusCreated:
 			created++
@@ -391,10 +410,11 @@ func TestF1yConcurrentNilReturnsStoreOneVersion(t *testing.T) {
 				result.rec.Code, result.rec.Body.String())
 		}
 	}
-	if created != 1 || conflicts != 1 {
-		t.Fatalf("concurrent nil outcomes = created %d conflicts %d, want 1/1",
-			created, conflicts)
-	}
+	return created, conflicts
+}
+
+func f1yAssertConcurrentNilRows(t *testing.T, st *store.Store) {
+	t.Helper()
 	var returns, versions, receipts, handoffs int64
 	if err := st.QueryRow(t.Context(), `SELECT
 		(SELECT count(*) FROM tax_return),
