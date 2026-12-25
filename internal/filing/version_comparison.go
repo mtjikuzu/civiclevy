@@ -52,7 +52,7 @@ func (s *ReturnService) CompareVersions(ctx context.Context, actor auth.Principa
 	if err != nil {
 		return ReturnComparison{}, err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return ReturnComparison{}, err
 	}
 	if record.viewState == ViewBootstrapping {
