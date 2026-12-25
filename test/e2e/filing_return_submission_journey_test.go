@@ -364,10 +364,11 @@ func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.Retur
 		a.filingSubmitCall(t, "read version 1", http.MethodGet,
 			"/api/v1/returns/"+ref+"/versions/1", testTokenApplicant1, "", ""),
 		http.StatusOK)
-	if detail.Digest != version.Digest || detail.State != filing.ReturnStateAssessed ||
-		len(detail.History) != 2 ||
+	if detail.Digest != version.Digest || detail.State != filing.ReturnStateHandedOver ||
+		len(detail.History) != 3 ||
 		detail.History[0].ToState != filing.ReturnStateSubmitted ||
-		detail.History[1].ToState != filing.ReturnStateAssessed {
+		detail.History[1].ToState != filing.ReturnStateAssessed ||
+		detail.History[2].ToState != filing.ReturnStateHandedOver {
 		t.Fatalf("version 1 = %+v", detail)
 	}
 	assessment := journeyDecodeResponse[filing.AssessmentView](t, "read assessment",
@@ -391,14 +392,14 @@ func filingAssertJ02Reads(t *testing.T, a *app, ref string, version filing.Retur
 func filingAssertJ02Rows(t *testing.T, a *app, ref string, version filing.ReturnVersionView) {
 	t.Helper()
 	if got := readJSONCount(t, a.filingStore,
-		`SELECT count(*) FROM filing.return_version WHERE "return" = $1 AND state = 'assessed'`,
+		`SELECT count(*) FROM filing.return_version WHERE "return" = $1 AND state = 'handed_over'`,
 		ref); got != 1 {
-		t.Fatalf("stored assessed versions = %d, want 1", got)
+		t.Fatalf("stored handed over versions = %d, want 1", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.return_version_history WHERE "return" = $1`,
-		ref); got != 2 {
-		t.Fatalf("stored version history rows = %d, want 2", got)
+		ref); got != 3 {
+		t.Fatalf("stored version history rows = %d, want 3", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.assessment WHERE "return" = $1`, ref); got != 1 {
@@ -592,8 +593,8 @@ func TestFilingJ03DeadlineSecondByLocalDateThroughHTTP(t *testing.T) {
 		t.Fatalf("return_submitted events = %d, want 2", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
-		`SELECT count(*) FROM filing.return_version WHERE state = 'assessed'`); got != 2 {
-		t.Fatalf("assessed versions = %d, want 2", got)
+		`SELECT count(*) FROM filing.return_version WHERE state = 'handed_over'`); got != 2 {
+		t.Fatalf("handed over versions = %d, want 2", got)
 	}
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.assessment`); got != 2 {
