@@ -32,6 +32,12 @@ var paperReadRoles = []auth.Role{
 	auth.RoleAuditor, auth.RoleSupervisor, auth.RoleCommissioner, auth.RoleService,
 }
 
+var paperPrintRoles = []auth.Role{
+	auth.RoleAuditor, auth.Role(RoleCaptureOfficer), auth.Role(RoleCaptureSupervisor),
+	auth.RoleChecker, auth.RoleCommissioner, auth.Role(RoleDispatchOfficer),
+	auth.Role(RoleIntakeOfficer), auth.RoleMaker, auth.RoleService, auth.RoleSupervisor,
+}
+
 // Service records paper counter receipts in Filing's own schema.
 type Service struct {
 	store  *store.Store
@@ -517,6 +523,142 @@ func lockPaperObligation(ctx context.Context, tx pgx.Tx, tin, returnType, period
 	return record, nil
 }
 
+// PrintReceipt records one print of a fact-of-filing receipt and returns the
+// document of that print. The first print is the original; later prints are
+// copies numbered from 2. The receipt, document and obligation rows are never
+// mutated and the receipt digest stays the same.
+func (s *Service) PrintReceipt(ctx context.Context, actor auth.Principal,
+	receiptRef string,
+) (PrintView, error) {
+	if err := s.requireAvailable(); err != nil {
+		return PrintView{}, err
+	}
+	if err := requirePaperPrinter(actor); err != nil {
+		return PrintView{}, err
+	}
+	now := s.clock.Now().UTC()
+	var out PrintView
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := s.printReceiptInTx(ctx, tx, actor, receiptRef, now)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return PrintView{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) printReceiptInTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, receiptRef string, now time.Time,
+) (PrintView, error) {
+	if err := lockPrintSubject(ctx, tx, receiptRef); err != nil {
+		return PrintView{}, err
+	}
+	record, err := loadPaperDocumentBy(ctx, tx, receiptRef, true)
+	if err != nil {
+		return PrintView{}, err
+	}
+	if err := s.authorizePrint(actor, record); err != nil {
+		return PrintView{}, err
+	}
+	next, err := nextPrintNumber(ctx, tx, receiptRef)
+	if err != nil {
+		return PrintView{}, err
+	}
+	if err := recordPrintEvent(ctx, tx, receiptRef, next, actor, now); err != nil {
+		return PrintView{}, err
+	}
+	updated, err := loadPaperDocumentBy(ctx, tx, receiptRef, true)
+	if err != nil {
+		return PrintView{}, err
+	}
+	return buildPrintView(updated.view, next, actor, now), nil
+}
+
+func lockPrintSubject(ctx context.Context, tx pgx.Tx, receiptRef string) error {
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`,
+		"filing_receipt_print", receiptRef); err != nil {
+		return fmt.Errorf("lock fact-of-filing receipt %s: %w", receiptRef, err)
+	}
+	var locked string
+	err := tx.QueryRow(ctx,
+		`SELECT r.reference
+		 FROM filing_receipt r
+		 JOIN paper_document d ON d.receipt = r.reference
+		 WHERE r.reference = $1`, receiptRef).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read fact-of-filing receipt %s: %w", receiptRef, err)
+	}
+	return nil
+}
+
+func (s *Service) authorizePrint(actor auth.Principal, record paperDocumentRecord) error {
+	if record.viewState == filing.ViewBootstrapping {
+		return registrationViewNotReady()
+	}
+	assignment := filing.Assignment{Office: record.view.Office, Segment: record.viewSegment}
+	if !filing.StaffScopeAllows(actor, assignment, s.pack) {
+		return domain.NewForbidden(domain.ReasonOfficeScope, pointerOffice,
+			"caller office or segment scope does not cover this paper document")
+	}
+	return nil
+}
+
+func nextPrintNumber(ctx context.Context, tx pgx.Tx, receiptRef string) (int, error) {
+	var next int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(print_no), 0) + 1 FROM print_event WHERE subject = $1`,
+		receiptRef).Scan(&next); err != nil {
+		return 0, fmt.Errorf("next print number for %s: %w", receiptRef, err)
+	}
+	return next, nil
+}
+
+func recordPrintEvent(ctx context.Context, tx pgx.Tx, receiptRef string, next int,
+	actor auth.Principal, now time.Time,
+) error {
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO print_event (subject, print_no, printed_by, printed_at)
+		 VALUES ($1, $2, $3, $4)`,
+		receiptRef, next, actor.ID.String(), now); err != nil {
+		return fmt.Errorf("record print for %s: %w", receiptRef, err)
+	}
+	return nil
+}
+
+func buildPrintView(document DocumentView, next int, actor auth.Principal,
+	now time.Time,
+) PrintView {
+	copyNumber := 0
+	if next > 1 {
+		copyNumber = next
+	}
+	return PrintView{
+		DocumentView: document,
+		PrintNumber:  next,
+		Copy:         next > 1,
+		CopyNumber:   copyNumber,
+		PrintedBy:    actor.ID.String(),
+		PrintedAt:    now,
+	}
+}
+
+func requirePaperPrinter(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasAnyRole(paperPrintRoles...) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, pointerRoles,
+			"caller lacks a role that may print a fact-of-filing receipt")
+	}
+	return nil
+}
+
 // GetDocument returns one counter document with its fact-of-filing receipt.
 func (s *Service) GetDocument(ctx context.Context, actor auth.Principal,
 	ref string,
@@ -559,6 +701,12 @@ type paperDocumentRecord struct {
 func loadPaperDocument(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, ref string) (paperDocumentRecord, error) {
+	return loadPaperDocumentBy(ctx, q, ref, false)
+}
+
+func loadPaperDocumentBy(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, ref string, byReceipt bool) (paperDocumentRecord, error) {
 	var record paperDocumentRecord
 	v := &record.view
 	r := &v.Receipt
@@ -568,13 +716,16 @@ func loadPaperDocument(ctx context.Context, q interface {
 		        d.stamp_date, d.office, d.capture_mode, d.state, d.batch, d.barcode_token,
 		        d.received_by, d.resulting_return, d.resulting_version, d.revision,
 		        r.reference, r.kind, r.serial, r.digest, r.issued_at,
-		        r.credential_reference, r.credential, r.print_count, r.revoked_at,
+		        r.credential_reference, r.credential,
+		        (SELECT count(*)::integer FROM print_event pe
+		          WHERE pe.subject = r.reference), r.revoked_at,
 		        COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
 		 FROM paper_document d
 		 JOIN filing_receipt r ON r.reference = d.receipt
 		 LEFT JOIN registration_view rv
 		   ON rv.registration_reference = d.registration_reference
-		 WHERE d.reference = $1`, ref).
+		 WHERE CASE WHEN $2::boolean THEN d.receipt ELSE d.reference END = $1`,
+		ref, byReceipt).
 		Scan(&v.Reference, &v.RegistrationReference, &v.ReturnType, &v.Obligation,
 			&v.StampDate, &v.Office, &v.CaptureMode, &v.State, &v.Batch,
 			&v.BarcodeToken, &v.ReceivedBy, &v.ResultingReturn, &v.ResultingVersion,
