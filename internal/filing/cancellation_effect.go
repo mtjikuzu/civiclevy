@@ -541,9 +541,13 @@ func (s *RequestService) revertCancelledObligation(ctx context.Context, tx pgx.T
 	d decisionContext,
 ) error {
 	o := d.record.Obligation
+	baseState := obligationStateOpen
+	if o.EscalatedOn != "" {
+		baseState = obligationStateEscalated
+	}
 	state := ObligationClockState(Obligation{
 		OpensOn: o.OpensOn, EffectiveDueDate: o.EffectiveDueDate,
-		State: obligationStateOpen,
+		State: baseState,
 	}, d.day, s.pack.EscalationDays(d.record.TaxType, d.record.Segment))
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation

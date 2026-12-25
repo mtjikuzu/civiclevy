@@ -322,6 +322,11 @@ func f5fAssertObligationRevert(t *testing.T) {
 	if err := service.revertCancelledObligation(t.Context(), &f1sStubTx{}, d); err != nil {
 		t.Fatalf("revert cancelled obligation = %v", err)
 	}
+	escalated := f5fDecisionForObligation()
+	escalated.record.EscalatedOn = "2027-01-01"
+	if err := service.revertCancelledObligation(t.Context(), &f1sStubTx{}, escalated); err != nil {
+		t.Fatalf("revert escalated obligation = %v", err)
+	}
 	failure := errors.New("revert failed")
 	for _, tc := range []struct {
 		name string
