@@ -13,7 +13,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -25,6 +24,8 @@ const NoticeDestination = "owner_notices"
 const letterChannel = "letter"
 
 const addressPostalUse = "postal"
+
+const noticeReferenceField = "reference"
 
 type noticeOwner struct {
 	owner, tin, office string
@@ -41,56 +42,167 @@ type renderedNotice struct {
 	version                          int
 }
 
+// noticeInput is one notice event normalised from a registry or Filing
+// envelope. Contact fields are never taken from an event.
+type noticeInput struct {
+	id, subject, eventType, family string
+	time                           time.Time
+	noticeNumber                   string
+	taxpayerReference              string
+	registrationReference          string
+	registryTarget                 string
+	registryRevision               int
+	fields                         map[string]string
+}
+
+// NoticeReceiver is the shared owner notice receiver. It accepts registry
+// lifecycle events through Receive and Filing events through SendEvent, and
+// deduplicates both in one receiver namespace.
+type NoticeReceiver struct {
+	store *store.Store
+	clock clock.Clock
+	pack  *countrypack.Pack
+}
+
 // NewNoticeReceiver records the entire channel set and the acknowledgement
 // atomically. A failed write leaves the event eligible for redelivery.
-func NewNoticeReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack) delivery.Receiver {
+func NewNoticeReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack) *NoticeReceiver {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	apply := func(ctx context.Context, tx pgx.Tx, _ string, event outbox.Event) error {
-		ctx = audit.WithOrigin(auth.WithPrincipal(ctx, ScheduledServicePrincipal()), "notice_receiver")
-		family, ok := pack.Notices[event.Data.Action]
-		if !ok || event.Type != outbox.EventType(event.Data.Action) || event.Time.IsZero() {
-			return fmt.Errorf("invalid owner notice event")
-		}
-		owner, err := loadNoticeOwner(ctx, tx, event.Data)
-		if err != nil {
-			return fmt.Errorf("resolve notice owner: %w", err)
-		}
-		language, notices := owner.render(event, family, pack.DefaultLanguage, pack)
-		batch := noticeBatch{language: language, office: owner.office, recordedAt: c.Now()}
-		for _, n := range notices {
-			if err := saveOwnerNotice(ctx, tx, event, pack, batch, n); err != nil {
-				return err
-			}
-		}
-		return nil
+	return &NoticeReceiver{store: st, clock: c, pack: pack}
+}
+
+// Receive applies one registry lifecycle event.
+func (r *NoticeReceiver) Receive(ctx context.Context, destination string, event outbox.Event) error {
+	if err := event.ValidatePayload(); err != nil {
+		return err
 	}
-	return delivery.NewLocalReceiver(st, c, delivery.WithReceiverName(NoticeDestination), delivery.WithApply(apply))
+	input, err := r.registryNoticeInput(event)
+	if err != nil {
+		return err
+	}
+	return r.receive(ctx, destination, input)
+}
+
+func (r *NoticeReceiver) registryNoticeInput(event outbox.Event) (noticeInput, error) {
+	action := event.Data.Action
+	_, ok := r.pack.Notices[action]
+	if !ok || event.Type != outbox.EventType(action) || event.Time.IsZero() {
+		return noticeInput{}, fmt.Errorf("invalid owner notice event")
+	}
+	return noticeInput{
+		id: event.ID, subject: event.Subject, eventType: event.Type,
+		family: action, time: event.Time.UTC(),
+		registrationReference: event.Data.RegistrationReference,
+		registryTarget:        event.Data.Target,
+		registryRevision:      event.Data.Revision,
+		fields: map[string]string{
+			noticeReferenceField: event.Data.Target,
+			balanceTaxTypeField:  event.Data.TaxType,
+			fieldEffectiveDate:   event.Data.EffectiveDate,
+		},
+	}, nil
+}
+
+func (r *NoticeReceiver) receive(ctx context.Context, destination string, input noticeInput) error {
+	if destination == "" {
+		destination = NoticeDestination
+	}
+	now := r.clock.Now().UTC()
+	err := r.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO delivery_receiver_dedup
+			 (receiver, event_id, subject, event_type, applied_at)
+			 VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (receiver, event_id) DO NOTHING`,
+			destination, input.id, input.subject, input.eventType, now)
+		if err != nil {
+			return fmt.Errorf("record receiver dedup: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return nil
+		}
+		return r.apply(ctx, tx, input)
+	})
+	if err != nil {
+		return fmt.Errorf("receive event %s: %w", input.id, err)
+	}
+	return nil
+}
+
+func (r *NoticeReceiver) apply(ctx context.Context, tx pgx.Tx, input noticeInput) error {
+	ctx = audit.WithOrigin(auth.WithPrincipal(ctx, ScheduledServicePrincipal()), "notice_receiver")
+	family, ok := r.pack.Notices[input.family]
+	if !ok {
+		return fmt.Errorf("invalid owner notice event")
+	}
+	owner, err := loadNoticeOwnerForInput(ctx, tx, input)
+	if err != nil {
+		return fmt.Errorf("resolve notice owner: %w", err)
+	}
+	language, notices := owner.renderNotice(input, family, r.pack.DefaultLanguage, r.pack)
+	batch := noticeBatch{language: language, office: owner.office, recordedAt: r.clock.Now()}
+	for _, n := range notices {
+		if err := saveOwnerNotice(ctx, tx, input, r.pack, batch, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func loadNoticeOwnerForInput(ctx context.Context, tx pgx.Tx, input noticeInput) (noticeOwner, error) {
+	if input.taxpayerReference != "" {
+		return loadFilingNoticeOwner(ctx, tx, input.taxpayerReference)
+	}
+	event := outbox.Event{Time: input.time, Data: outbox.TransitionData{
+		Action:                input.family,
+		Target:                input.registryTarget,
+		Revision:              input.registryRevision,
+		RegistrationReference: input.registrationReference,
+		TaxType:               input.fields[balanceTaxTypeField],
+		EffectiveDate:         input.fields[fieldEffectiveDate],
+	}}
+	return loadNoticeOwner(ctx, tx, event.Data)
 }
 
 func (o noticeOwner) render(event outbox.Event, family countrypack.NoticeFamily, defaultLanguage string, packs ...*countrypack.Pack) (string, []renderedNotice) {
+	input := noticeInput{
+		time: event.Time,
+		fields: map[string]string{
+			noticeReferenceField: event.Data.Target,
+			balanceTaxTypeField:  event.Data.TaxType,
+			fieldEffectiveDate:   event.Data.EffectiveDate,
+		},
+	}
+	var pack *countrypack.Pack
+	if len(packs) > 0 {
+		pack = packs[0]
+	}
+	return o.renderNotice(input, family, defaultLanguage, pack)
+}
+
+func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFamily, defaultLanguage string, pack *countrypack.Pack) (string, []renderedNotice) {
 	contact := o.profile.Contact
 	if contact == nil {
 		contact = &party.Contact{}
 	}
 	language := cmp.Or(stringValue(contact.Language), defaultLanguage)
 	preference := cmp.Or(stringValue(contact.CorrespondencePreference), stringValue(o.profile.CorrespondencePreference), stringValue(contact.Correspondence))
-	var pack *countrypack.Pack
-	if len(packs) > 0 {
-		pack = packs[0]
-	}
-	templates := family.Active(language, localDay(pack, event.Time))
+	templates := family.Active(language, localDay(pack, input.time))
 	if len(templates) == 0 {
 		return language, []renderedNotice{{reason: "no_template"}}
 	}
-	const taxTypeField = "tax_type"
 	email, phone := stringValue(contact.Email), stringValue(contact.Phone)
-	fields := map[string]string{
-		"reference": event.Data.Target, taxTypeField: event.Data.TaxType,
-		"effective_date": event.Data.EffectiveDate, "tin": o.tin,
-		"phone": phone, channelEmail: email,
+	fields := make(map[string]string, len(input.fields)+3)
+	for key, value := range input.fields {
+		fields[key] = value
 	}
+	// Recipient contact always comes from the registry's taxpayer profile,
+	// never from a Filing or registry event payload.
+	fields["tin"] = o.tin
+	fields["phone"] = phone
+	fields[channelEmail] = email
 	recipients := map[string]string{
 		channelEmail: email, channelSMS: phone, "portal": o.owner,
 		letterChannel: noticeAddress(o.profile.Addresses),

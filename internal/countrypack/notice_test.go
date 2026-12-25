@@ -80,3 +80,39 @@ func TestE1gInvalidDeliveryPolicyRefusedAtLoad(t *testing.T) {
 		}
 	}
 }
+
+func TestFilingReceiptFamilyAndNoTemplateInForceRefusesLoad(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("Default: %v", err)
+	}
+	family, ok := pack.Notices["filing_receipt"]
+	if !ok || len(family.Active("en", "2026-06-15")) == 0 {
+		t.Fatalf("filing_receipt family = %+v, want an active email template", family)
+	}
+	future := func(m map[string]any) {
+		family := obj(obj(m, noticeSetting), "filing_receipt")
+		for _, raw := range arr(family, "templates") {
+			raw.(map[string]any)["effectiveFrom"] = "2027-01-01"
+		}
+	}
+	expired := func(m map[string]any) {
+		family := obj(obj(m, noticeSetting), "filing_receipt")
+		for _, raw := range arr(family, "templates") {
+			raw.(map[string]any)["effectiveFrom"] = "2026-01-01"
+			raw.(map[string]any)["effectiveUntil"] = "2026-01-02"
+		}
+	}
+	missing := func(m map[string]any) {
+		delete(obj(m, noticeSetting), "filing_receipt")
+	}
+	for name, mutate := range map[string]func(map[string]any){
+		"future": future, "expired": expired, "missing": missing,
+	} {
+		_, err := loadMutated(t, mutate)
+		if err == nil || !strings.Contains(err.Error(), "filing_receipt") {
+			t.Errorf("%s filing_receipt templates: err = %v, want error naming filing_receipt", name, err)
+		}
+	}
+}

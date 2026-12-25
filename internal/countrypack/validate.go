@@ -54,7 +54,7 @@ func (p *Pack) validate(now time.Time) error {
 		func() error { return p.checkEditionActive(now) },
 		p.checkCalendarAndUnits,
 		p.checkLanguages,
-		p.checkNotices,
+		func() error { return p.checkNotices(now) },
 		p.checkCatalogues,
 		p.checkApprovalSchedules,
 		p.checkRegistryAccess,

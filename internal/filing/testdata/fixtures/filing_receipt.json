@@ -1,0 +1,18 @@
+{
+  "schema_id": "FilingReceipt",
+  "schema_version": 1,
+  "notice_number": "notice-000001",
+  "taxpayer_reference": "taxpayer-000000001",
+  "registration_reference": "typereg-000001",
+  "obligation": "obligation-000001",
+  "return_type": "vat_monthly",
+  "period_start": "2026-12-01",
+  "period_end": "2027-01-01",
+  "receipt_reference": "receipt-000001",
+  "return": "return-000001",
+  "version": 1,
+  "kind": "electronic",
+  "digest": "abababababababababababababababababababababababababababababababab",
+  "filed_at": "2027-01-05T09:00:00Z",
+  "filed_on": "2027-01-05"
+}

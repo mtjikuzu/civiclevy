@@ -14,6 +14,22 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+// loadFilingNoticeOwner resolves a Filing notice's taxpayer directly from the
+// registry's own taxpayer, party and profile rows. Filing events carry only the
+// taxpayer reference, never contact details.
+func loadFilingNoticeOwner(ctx context.Context, db store.DBTX, taxpayer string) (noticeOwner, error) {
+	var o noticeOwner
+	var raw []byte
+	err := db.QueryRow(ctx, `SELECT p.owner,p.office,t.tin,v.profile
+ FROM taxpayer t JOIN party p ON p.reference=t.party
+ JOIN party_profile_version v ON v.party=p.reference AND v.revision=p.revision
+ WHERE t.reference=$1`, taxpayer).Scan(&o.owner, &o.office, &o.tin, &raw)
+	if err == nil {
+		err = party.DecodeProfile(db, raw, &o.profile)
+	}
+	return o, err
+}
+
 // Resolve through the exact application or registration, since a principal
 // can represent more than one taxpayer. Rejections can precede party creation.
 func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData) (noticeOwner, error) {
@@ -49,23 +65,23 @@ func loadNoticeOwner(ctx context.Context, db store.DBTX, d outbox.TransitionData
 	return o, err
 }
 
-func saveOwnerNotice(ctx context.Context, db store.DBTX, event outbox.Event, pack *countrypack.Pack, batch noticeBatch, n renderedNotice) error {
+func saveOwnerNotice(ctx context.Context, db store.DBTX, input noticeInput, pack *countrypack.Pack, batch noticeBatch, n renderedNotice) error {
 	language, office := batch.language, batch.office
 	var state string
 	var id int64
 	err := db.QueryRow(ctx, `INSERT INTO owner_notice
-        (event_id,family,pack_version,language,channel,recipient,template_version,body,state,reason,office)
+        (event_id,family,pack_version,language,channel,recipient,template_version,body,state,reason,office,notice_number)
         VALUES ($1,$2,$3,$4,NULLIF($5,''),NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),
-            CASE WHEN $5='portal' THEN 'delivered' WHEN $9::text='' THEN 'pending' ELSE 'unsendable' END,NULLIF($9,''),$10)
+            CASE WHEN $5='portal' THEN 'delivered' WHEN $9::text='' THEN 'pending' ELSE 'unsendable' END,NULLIF($9,''),$10,NULLIF($11,''))
         ON CONFLICT (event_id,family,channel) DO NOTHING RETURNING id,state`,
-		event.ID, event.Data.Action, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason, office).Scan(&id, &state)
+		input.id, input.family, pack.Edition, language, n.channel, n.recipient, n.version, n.body, n.reason, office, input.noticeNumber).Scan(&id, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	err = audit.WriteState(ctx, db, audit.StateChange{Target: fmt.Sprint(id), Kind: noticeTarget, Action: "notice_created", After: state, Correlation: event.ID, At: batch.recordedAt})
+	err = audit.WriteState(ctx, db, audit.StateChange{Target: fmt.Sprint(id), Kind: noticeTarget, Action: "notice_created", After: state, Correlation: input.id, At: batch.recordedAt})
 	if err != nil || n.channel != letterChannel {
 		return err
 	}
