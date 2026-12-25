@@ -3,8 +3,10 @@ package filing
 import (
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -26,6 +28,7 @@ const (
 	ReturnVersionsPath    = "/api/v1/returns/{return}/versions"
 	ReturnVersionPath     = "/api/v1/returns/{return}/versions/{n}"
 	ReturnAssessmentPath  = "/api/v1/returns/{return}/versions/{n}/assessment"
+	ReturnComparisonPath  = "/api/v1/returns/{return}/versions/{n}/comparison"
 	ReturnReceiptPath     = "/api/v1/returns/{return}/versions/{n}/receipt"
 )
 
@@ -89,6 +92,7 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(ReturnVersionsPath, h.handleVersions, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnVersionPath, h.handleVersion, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnAssessmentPath, h.handleAssessment, httproute.GET(returnReadAccess))
+	mux.Handle(ReturnComparisonPath, h.handleComparison, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnReceiptPath, h.handleReceipt, httproute.GET(returnReadAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
@@ -266,6 +270,7 @@ func (h returnHandler) handleReceipt(w http.ResponseWriter, r *http.Request) {
 	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
 		return
 	}
+	w.Header().Set("Vary", "Accept")
 	actor, ok := obligationPrincipal(w, r)
 	if !ok {
 		return
@@ -275,8 +280,81 @@ func (h returnHandler) handleReceipt(w http.ResponseWriter, r *http.Request) {
 		h.handleNotFound(w, r)
 		return
 	}
+	if acceptsPDF(r.Header.Get("Accept")) {
+		h.writeReceiptDocument(w, r, actor, version)
+		return
+	}
 	view, err := h.service.GetReceipt(r.Context(), actor, r.PathValue("return"), version)
 	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h returnHandler) writeReceiptDocument(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal, version int,
+) {
+	document, err := h.service.GetReceiptDocument(r.Context(), actor, r.PathValue("return"), version)
+	if err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `attachment; filename="filing-receipt.pdf"`)
+	_, _ = w.Write(document) //nolint:gosec // G705: generated PDF from the stored receipt, never request input
+}
+
+func acceptsPDF(header string) bool {
+	for _, rangeValue := range strings.Split(header, ",") {
+		mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(rangeValue))
+		if err != nil || mediaType != "application/pdf" {
+			continue
+		}
+		if q, ok := params["q"]; ok {
+			quality, err := strconv.ParseFloat(q, 64)
+			if err != nil || quality <= 0 {
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
+func (h returnHandler) handleComparison(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	version, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil || version < 1 {
+		h.handleNotFound(w, r)
+		return
+	}
+	with, issue := parseComparisonWith(r)
+	if issue != nil {
+		writeReturnResult(w, r, http.StatusOK, nil, &ReturnValidationError{
+			Issues: []api.FieldError{*issue},
+		})
+		return
+	}
+	view, err := h.service.CompareVersions(r.Context(), actor, r.PathValue("return"), version, with)
+	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func parseComparisonWith(r *http.Request) (int, *api.FieldError) {
+	raw := r.URL.Query().Get("with")
+	if raw == "" {
+		return 0, newFieldIssue(comparisonWithPointer, reasonFieldRequired,
+			"with is required")
+	}
+	version, err := strconv.Atoi(raw)
+	if err != nil || version < 1 {
+		return 0, newFieldIssue(comparisonWithPointer, reasonComparisonInvalidFormat,
+			"with must be a positive version number")
+	}
+	return version, nil
 }
 
 func writeIdempotencyKeyRequired(w http.ResponseWriter, r *http.Request) {
