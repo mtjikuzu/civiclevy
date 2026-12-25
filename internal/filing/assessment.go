@@ -312,6 +312,7 @@ func (a *AssessmentService) assessIfSubmitted(ctx context.Context, returnRef str
 	})
 }
 
+//nolint:unparam // callers need only the failure; false reports that the version was not submitted
 func (a *AssessmentService) assessVersionTx(ctx context.Context, tx pgx.Tx,
 	returnRef string, versionNo int,
 ) (bool, error) {
@@ -801,7 +802,7 @@ func moveVersionToAssessed(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("assess return version %s/v%d: state changed concurrently",
 			record.returnRef, record.versionNo)
 	}
-	return appendReturnVersionTransition(ctx, tx, returnVersionTransition{
+	return appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
 		returnRef: record.returnRef, versionNo: record.versionNo,
 		fromState: ReturnStateSubmitted, toState: ReturnStateAssessed,
 		cause: returnVersionCauseAssessed, actor: assessmentActor, now: now,

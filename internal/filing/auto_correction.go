@@ -89,7 +89,7 @@ func moveVersionToReplaced(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("replace return version %s/v%d: state changed concurrently",
 			record.returnRef, record.versionNo)
 	}
-	return appendReturnVersionTransition(ctx, tx, returnVersionTransition{
+	return appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
 		returnRef: record.returnRef, versionNo: record.versionNo,
 		fromState: ReturnStateSubmitted, toState: ReturnStateReplaced,
 		cause: returnVersionCauseAutoCorrected, actor: assessmentActor, now: now,
@@ -119,7 +119,7 @@ func insertAutoCorrectionVersion(ctx context.Context, tx pgx.Tx,
 		input.corrected.rows); err != nil {
 		return 0, err
 	}
-	if err := appendReturnVersionTransition(ctx, tx, returnVersionTransition{
+	if err := appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
 		returnRef: record.returnRef, versionNo: versionNo,
 		toState: ReturnStateSubmitted, cause: returnVersionCauseAutoCorrected,
 		actor: assessmentActor, now: now,
@@ -158,39 +158,6 @@ func insertCorrectionItems(ctx context.Context, tx pgx.Tx, returnRef string,
 			return fmt.Errorf("insert correction item %s/v%d %s: %w",
 				returnRef, versionNo, correction.Pointer, err)
 		}
-	}
-	return nil
-}
-
-type returnVersionTransition struct {
-	returnRef string
-	versionNo int
-	fromState string
-	toState   string
-	cause     string
-	actor     string
-	now       time.Time
-}
-
-func appendReturnVersionTransition(ctx context.Context, tx pgx.Tx,
-	transition returnVersionTransition,
-) error {
-	var sequence int
-	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM return_version_history
-		 WHERE "return" = $1 AND version_no = $2`,
-		transition.returnRef, transition.versionNo).Scan(&sequence); err != nil {
-		return fmt.Errorf("next version history sequence for %s/v%d: %w",
-			transition.returnRef, transition.versionNo, err)
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO return_version_history
-		 ("return", version_no, sequence, from_state, to_state, cause, actor, recorded_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		transition.returnRef, transition.versionNo, sequence, transition.fromState,
-		transition.toState, transition.cause, transition.actor, transition.now); err != nil {
-		return fmt.Errorf("append version history for %s/v%d: %w",
-			transition.returnRef, transition.versionNo, err)
 	}
 	return nil
 }

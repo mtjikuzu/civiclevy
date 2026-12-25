@@ -67,8 +67,8 @@ func TestF5gAutoCorrectionQueryErrorsAreWrapped(t *testing.T) {
 		checks := map[string]error{
 			"move replaced": moveVersionToReplaced(canceled(t, ctx), tx, record, now),
 			"move rows":     moveVersionToReplaced(ctx, tx, record, now),
-			"append history": appendReturnVersionTransition(canceled(t, ctx), tx,
-				returnVersionTransition{
+			"append history": appendReturnVersionHistoryRow(canceled(t, ctx), tx,
+				versionHistoryRow{
 					returnRef: "return-missing", versionNo: 1,
 					toState: ReturnStateSubmitted, cause: "cause", actor: "actor", now: now,
 				}),
