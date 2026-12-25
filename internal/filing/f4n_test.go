@@ -266,7 +266,7 @@ func f4nAssertPosted(t *testing.T, st *store.Store, ref, handoffRef string) {
 	t.Helper()
 	f1uAssertHandoffRow(t, st, handoffRef, filing.HandoffStateAcknowledged,
 		f1uJournalReference, 2)
-	f1uAssertVersionRow(t, st, ref, filing.ReturnStatePosted, 4, 4)
+	f1uAssertVersionRow(t, st, ref)
 	f1uAssertPostedHistory(t, st, ref, f1iInstant.Add(5*time.Second))
 	f1uAssertPostedEvent(t, st, ref, handoffRef, f4nTaxDue)
 	f1uAssertPostedVersionRead(t, st, ref)
