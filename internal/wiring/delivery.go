@@ -122,8 +122,8 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	if err := registry.Register(ownerNoticeDestination(st, c, pack)); err != nil {
-		return nil, fmt.Errorf("configure owner notices: %w", err)
+	if err := registerNoticeAndFilingDestinations(registry, st, c, pack, moduleStores.filing); err != nil {
+		return nil, err
 	}
 	credentialConsumer := registration.NewCredentialConsumer(st, c, signer, pack)
 	if err := registry.Register(delivery.Destination{
