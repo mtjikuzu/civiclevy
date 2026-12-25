@@ -1509,6 +1509,79 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-receipts:
+    post:
+      operationId: post_api_v1_paper_receipts
+      tags: [Filing]
+      summary: Record a paper return at the counter
+      description: An intake officer records a paper return received at the counter with taxpayer TIN, return type, period, stamp date and office. The stamp date cannot be later than today or older than the pack backdate limit, and becomes the obligation's legal filing day. In one transaction the document is created received, the obligation moves to filed, a fact-of-filing receipt is signed and numbered once, and filing_fact_of_filing_receipt is published. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A second return for a filed period answers 409 return_already_filed; a segment required to file electronically answers 409 electronic_filing_required; a window that has not opened answers 409 obligation_not_open.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [intake_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An intake officer whose active office and segment cover the registration may record a counter receipt. A caller without the intake_officer role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaperReceiptRequest' }
+            examples:
+              example: { $ref: '#/components/examples/PaperReceiptRequestExample' }
+      responses:
+        '201':
+          description: Paper document received with its fact-of-filing receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperDocument' }
+              examples:
+                example: { $ref: '#/components/examples/PaperDocumentExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-documents/{document}:
+    parameters:
+      - name: document
+        in: path
+        required: true
+        description: Paper document reference returned by the counter receipt route.
+        schema: { type: string }
+        example: paper-example-1
+    get:
+      operationId: get_api_v1_paper_documents_document
+      tags: [Filing]
+      summary: Read a paper document and its counter receipt
+      description: Returns one counter paper document with its state, capture mode, stamp date, office, received-by actor and signed fact-of-filing receipt. An intake officer or in-scope staff in the document's office and segment may read it. A missing document receives 404; a caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope; a bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [auditor, checker, commissioner, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      responses:
+        '200':
+          description: Paper document with its fact-of-filing receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperDocument' }
+              examples:
+                example: { $ref: '#/components/examples/PaperDocumentExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{registration_reference}/obligations:
     parameters:
       - name: registration_reference
@@ -14269,6 +14342,50 @@ components:
         office: { type: string }
         may_decide: { type: boolean, description: Whether this caller may decide the request now. }
         reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
+    PaperReceiptRequest:
+      type: object
+      additionalProperties: false
+      required: [tin, return_type, period_start, stamp_date, office]
+      properties:
+        tin: { type: string, description: Taxpayer TIN validated against the pack format. }
+        return_type: { type: string, description: Return type code configured by the pack. }
+        period_start: { type: string, format: date, description: First day of the obligation period. }
+        stamp_date: { type: string, format: date, description: Statutory local day stamped at the counter; not later than today and no older than the pack backdate limit. }
+        office: { type: string, description: Office recording the counter receipt. }
+    PaperReceipt:
+      type: object
+      required: [reference, kind, serial, digest, filed_at, filed_on, issued_at, credential_reference, credential, print_count]
+      properties:
+        reference: { type: string }
+        kind: { type: string, enum: [fact_of_filing] }
+        serial: { type: string }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        filed_at: { type: string, format: date-time }
+        filed_on: { type: string, format: date }
+        issued_at: { type: string, format: date-time }
+        credential_reference: { type: string }
+        credential: { type: string }
+        print_count: { type: integer, minimum: 0 }
+        revoked_at: { type: string, format: date-time }
+    PaperDocument:
+      type: object
+      required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision]
+      properties:
+        reference: { type: string }
+        receipt: { $ref: '#/components/schemas/PaperReceipt' }
+        registration_reference: { type: string }
+        return_type: { type: string }
+        obligation: { type: string }
+        stamp_date: { type: string, format: date }
+        office: { type: string }
+        capture_mode: { type: string, enum: [front, single, double, barcode] }
+        state: { type: string, enum: [received, in_capture, batched, missing, discarded, captured, corrected] }
+        batch: { type: string }
+        barcode_token: { type: string }
+        received_by: { type: string }
+        resulting_return: { type: string }
+        resulting_version: { type: integer, minimum: 0 }
+        revision: { type: integer, minimum: 1 }
     DeemedAssessment:
       type: object
       required: [reference, obligation, return_type, basis, amount, state, proposed_by, office, reason, revision, content]
@@ -16402,6 +16519,40 @@ components:
         computed:
           box_02_output_vat: '25000.00'
           box_05_net_tax_due: '15000.00'
+    PaperReceiptRequestExample:
+      value:
+        tin: '000000012'
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        stamp_date: '2027-01-19'
+        office: A
+    PaperDocumentExample:
+      value:
+        reference: paper-example-1
+        receipt:
+          reference: receipt-000001
+          kind: fact_of_filing
+          serial: CLFACTOF-example-serial
+          digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+          filed_at: '2027-01-19T09:00:00Z'
+          filed_on: '2027-01-19'
+          issued_at: '2027-01-19T09:00:00Z'
+          credential_reference: cred-CLFACTOF-example-serial
+          credential: signed-fact-of-filing-example-credential
+          print_count: 0
+        registration_reference: typereg-example
+        return_type: vat_monthly
+        obligation: obligation-example-1
+        stamp_date: '2027-01-19'
+        office: A
+        capture_mode: double
+        state: received
+        batch: ''
+        barcode_token: ''
+        received_by: principal-intake-a
+        resulting_return: ''
+        resulting_version: 0
+        revision: 1
     ReturnAssessmentExample:
       value:
         return: return-example-1
