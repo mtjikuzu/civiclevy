@@ -596,6 +596,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `actual_return_exists`
 - `replay_unavailable`
 - `report_not_ready`
+- `capture_started`
 - `already_issued`
 - `obligation_filed`
 
@@ -655,6 +656,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
+| POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
 | POST | `/api/v1/obligations/{obligation}/prepopulated-returns` | `post_api_v1_obligations_obligation_prepopulated_returns` |
 | POST | `/api/v1/prepopulated-returns/{id}/prints` | `post_api_v1_prepopulated_returns_id_prints` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
@@ -1723,6 +1725,25 @@ pre-populated return moves to `filed` and stays there on later prints. A
 missing return receives `404`; an out-of-scope caller receives `403`
 `office_scope`; a bootstrapping registration view answers `409`
 `registration_view_not_ready`.
+
+`POST /api/v1/paper-documents/{document}/intake-corrections` lets an intake
+officer in the document's office and segment propose correcting its `period_start`,
+`branch_reference` or `attachments` with a non-blank `reason` while the document
+is still `received`. The request is kind `intake_correction` with subject
+`paper_document` and pins the pack supervisor approval chain. A caller without
+the `intake_officer` role receives `403` `role_missing`; an out-of-scope office
+or segment receives `403` `office_scope`; a document whose capture has started
+answers `409` `capture_started` and points to re-attribution; a corrected period
+already filed answers `409` `return_already_filed`. A request that changes
+nothing answers `422` `no_change` at `/fields`, a missing or too long reason
+answers `422` at `/reason`, and an unknown period or branch answers `422`
+`unknown_code` at `/period_start` or `/branch_reference`. On supervisor approval
+the original document moves to `corrected` and a new document is created
+`received`; a period or branch change returns the original obligation to its
+clock state, files the corrected obligation on the same stamp date, revokes the
+old receipt and issues a revised receipt, while an attachment-only correction
+issues no new receipt. The approved request names the replacement document in
+`resulting_document`.
 
 ## Filing performance report
 

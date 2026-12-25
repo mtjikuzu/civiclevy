@@ -168,6 +168,7 @@ const (
 	ReasonReturnAlreadyFiled               Code = "return_already_filed"
 	ReasonDeemedNotEligible                Code = "deemed_not_eligible"
 	ReasonActualReturnExists               Code = "actual_return_exists"
+	ReasonCaptureStarted                   Code = "capture_started"
 	ReasonReplayUnavailable                Code = "replay_unavailable"
 	ReasonReportNotReady                   Code = "report_not_ready"
 
@@ -235,6 +236,7 @@ func AllConflictReasons() []Code {
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
+		ReasonCaptureStarted,
 		ReasonReportNotReady, ReasonReplayUnavailable,
 	}
 }

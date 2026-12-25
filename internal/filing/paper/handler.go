@@ -95,6 +95,7 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
 	mux.Handle(FilingReceiptPrintsPath, h.handlePrint, httproute.POST(filingReceiptPrintAccess))
+	mux.Handle(IntakeCorrectionsPath, h.handleIntakeCorrection, httproute.POST(intakeCorrectionAccess))
 	mux.Handle(PrepopulatedReturnsForObligationPath, createPrepopulated.ServeHTTP,
 		httproute.POST(prepopulatedCreateAccess))
 	mux.Handle(PrepopulatedReturnPrintsPath, printPrepopulated.ServeHTTP,
