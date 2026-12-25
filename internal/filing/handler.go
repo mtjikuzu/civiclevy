@@ -57,6 +57,23 @@ type ReturnBracketTable struct {
 	Rows []ReturnBracketRow `json:"rows"`
 }
 
+// ReturnScheduleColumn is one typed column of a served return schedule.
+type ReturnScheduleColumn struct {
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Required bool     `json:"required"`
+	Choices  []string `json:"choices,omitempty"`
+}
+
+// ReturnSchedule is one schedule declared by a served return definition.
+type ReturnSchedule struct {
+	Code     string                 `json:"code"`
+	RowKey   string                 `json:"row_key"`
+	MaxRows  int                    `json:"max_rows"`
+	Required bool                   `json:"required"`
+	Columns  []ReturnScheduleColumn `json:"columns"`
+}
+
 // ReturnDefinition is the served shape of one version of one return form.
 type ReturnDefinition struct {
 	ReturnType     string                        `json:"return_type"`
@@ -65,6 +82,7 @@ type ReturnDefinition struct {
 	EffectiveFrom  string                        `json:"effective_from"`
 	EffectiveUntil string                        `json:"effective_until,omitempty"`
 	Fields         []ReturnDefinitionField       `json:"fields"`
+	Schedules      []ReturnSchedule              `json:"schedules,omitempty"`
 	TaxDueField    string                        `json:"tax_due_field"`
 	NilTemplate    map[string]json.RawMessage    `json:"nil_template"`
 	Channels       []string                      `json:"channels"`
@@ -145,6 +163,30 @@ func (h handler) requestDay(w http.ResponseWriter, r *http.Request) (string, boo
 	return day, true
 }
 
+func scheduleViews(schedules []countrypack.ReturnSchedule) []ReturnSchedule {
+	if len(schedules) == 0 {
+		return nil
+	}
+	views := make([]ReturnSchedule, 0, len(schedules))
+	for _, schedule := range schedules {
+		columns := make([]ReturnScheduleColumn, 0, len(schedule.Columns))
+		for _, column := range schedule.Columns {
+			view := ReturnScheduleColumn{
+				ID: column.ID, Type: column.Type, Required: column.Required,
+			}
+			if len(column.Choices) > 0 {
+				view.Choices = append([]string(nil), column.Choices...)
+			}
+			columns = append(columns, view)
+		}
+		views = append(views, ReturnSchedule{
+			Code: schedule.Code, RowKey: schedule.RowKey, MaxRows: schedule.MaxRows,
+			Required: schedule.Required, Columns: columns,
+		})
+	}
+	return views
+}
+
 func definitionView(def countrypack.ReturnDefinition) ReturnDefinition {
 	fields := make([]ReturnDefinitionField, 0, len(def.Fields))
 	for _, field := range def.Fields {
@@ -176,6 +218,7 @@ func definitionView(def countrypack.ReturnDefinition) ReturnDefinition {
 		EffectiveFrom:  def.EffectiveFrom,
 		EffectiveUntil: def.EffectiveUntil,
 		Fields:         fields,
+		Schedules:      scheduleViews(def.Schedules),
 		TaxDueField:    def.TaxDueField,
 		NilTemplate:    nilTemplate,
 		Channels:       append([]string(nil), def.Channels...),

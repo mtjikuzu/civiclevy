@@ -98,8 +98,8 @@ func assertF4hPayeComputation(t *testing.T, def ReturnDefinition) {
 
 func assertF4hPayeValidations(t *testing.T, def ReturnDefinition) {
 	t.Helper()
-	if len(def.Validations) != 4 {
-		t.Fatalf("paye_monthly validations = %+v, want 4", def.Validations)
+	if len(def.Validations) != 6 {
+		t.Fatalf("paye_monthly validations = %+v, want 6", def.Validations)
 	}
 	assertF4hPayeTotalValidation(t, def.Validations[0])
 	assertF4hPayeCompareValidation(t, def.Validations[1], "negative_not_allowed",
