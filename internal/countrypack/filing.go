@@ -37,6 +37,7 @@ type FilingPolicy struct {
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Extensions              FilingExtensions            `json:"extensions"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
+	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
 	// Uploads holds the file upload limits.
@@ -143,10 +144,13 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkFinalReturn(); err != nil {
 		return err
 	}
-	if err := p.checkUploads(); err != nil {
+	if err := p.checkNonFilers(); err != nil {
 		return err
 	}
 	if err := p.checkPaper(); err != nil {
+		return err
+	}
+	if err := p.checkUploads(); err != nil {
 		return err
 	}
 	if err := p.checkReturnTypes(); err != nil {
