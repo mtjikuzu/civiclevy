@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -219,6 +220,7 @@ type postFilingVersionRecord struct {
 	content               json.RawMessage
 	filedAt               time.Time
 	periodStart           string
+	periodEnd             string
 	returnType            string
 	registrationReference string
 	subjectRevision       int
@@ -281,8 +283,21 @@ func (p *PostFilingService) checkVersionTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return err
 	}
+	standing, err := p.loadStandingMonths(ctx, tx, record, definition, cutoff)
+	if err != nil {
+		return err
+	}
+	periods := make([]formula.StandingPeriods, 0, len(standing))
+	sourceTypes := make([]string, 0, len(standing))
+	for returnType := range standing {
+		sourceTypes = append(sourceTypes, returnType)
+	}
+	sort.Strings(sourceTypes)
+	for _, returnType := range sourceTypes {
+		periods = append(periods, standing[returnType])
+	}
 	ruleIssues, err := formula.ValidatePostFiling(formulaDef, inputs, computed, history,
-		formulaPolicy(p.pack))
+		formulaPolicy(p.pack), periods...)
 	if err != nil {
 		return fmt.Errorf("validate post-filing rules for %s/v%d: %w",
 			record.returnRef, record.versionNo, err)
@@ -300,7 +315,7 @@ func lockPostFilingVersion(ctx context.Context, tx pgx.Tx,
 	err := tx.QueryRow(ctx,
 		`SELECT v."return", v.version_no, v.state, v.definition_code,
 		        v.definition_version, v.content, v.filed_at, o.period_start,
-		        tr.return_type, tr.registration_reference,
+		        o.period_end, tr.return_type, tr.registration_reference,
 		        COALESCE(rv.revision, 1)
 		 FROM return_version v
 		 JOIN tax_return tr ON tr.reference = v."return"
@@ -311,7 +326,7 @@ func lockPostFilingVersion(ctx context.Context, tx pgx.Tx,
 		 FOR UPDATE OF v`, item.returnRef, item.versionNo).
 		Scan(&record.returnRef, &record.versionNo, &record.state,
 			&record.definitionCode, &record.definitionVersion, &record.content,
-			&record.filedAt, &record.periodStart, &record.returnType,
+			&record.filedAt, &record.periodStart, &record.periodEnd, &record.returnType,
 			&record.registrationReference, &record.subjectRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return postFilingVersionRecord{}, false, nil
@@ -372,6 +387,168 @@ func (p *PostFilingService) loadHistory(ctx context.Context, tx pgx.Tx,
 			record.returnRef, record.versionNo, err)
 	}
 	return history, nil
+}
+
+func (p *PostFilingService) loadStandingMonths(ctx context.Context, tx pgx.Tx,
+	record postFilingVersionRecord, definition countrypack.ReturnDefinition,
+	cutoff time.Time,
+) (map[string]formula.StandingPeriods, error) {
+	groups := make(map[string]map[string]bool)
+	for _, rule := range definition.Validations {
+		if rule.Kind != countrypack.ValidationKindMonthlyReconciliation {
+			continue
+		}
+		if groups[rule.SourceReturnType] == nil {
+			groups[rule.SourceReturnType] = make(map[string]bool)
+		}
+		groups[rule.SourceReturnType][rule.SourceField] = true
+	}
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	expected, err := expectedMonths(record.periodStart, record.periodEnd)
+	if err != nil {
+		return nil, fmt.Errorf("standing months for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	out := make(map[string]formula.StandingPeriods, len(groups))
+	for returnType, fields := range groups {
+		standing, err := p.standingMonthsFor(ctx, tx, record, returnType, fields,
+			expected, cutoff)
+		if err != nil {
+			return nil, err
+		}
+		out[returnType] = standing
+	}
+	return out, nil
+}
+
+func expectedMonths(periodStart, periodEnd string) ([]string, error) {
+	start, err := time.Parse(time.DateOnly, periodStart)
+	if err != nil {
+		return nil, fmt.Errorf("invalid period start %q: %w", periodStart, err)
+	}
+	end, err := time.Parse(time.DateOnly, periodEnd)
+	if err != nil {
+		return nil, fmt.Errorf("invalid period end %q: %w", periodEnd, err)
+	}
+	if !start.Before(end) {
+		return nil, fmt.Errorf("period start %s is not before end %s", periodStart, periodEnd)
+	}
+	months := make([]string, 0, 12)
+	month := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
+	for month.Before(end) {
+		months = append(months, month.Format("2006-01"))
+		month = month.AddDate(0, 1, 0)
+	}
+	return months, nil
+}
+
+func (p *PostFilingService) standingMonthsFor(ctx context.Context, tx pgx.Tx,
+	record postFilingVersionRecord, returnType string, fields map[string]bool,
+	expected []string, cutoff time.Time,
+) (formula.StandingPeriods, error) {
+	zero, err := domain.NewMoney(p.pack.Currency, p.pack.FractionalDigits, 0)
+	if err != nil {
+		return formula.StandingPeriods{}, fmt.Errorf("standing months zero for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	sums := make(map[string]any, len(fields))
+	for field := range fields {
+		sums[field] = zero
+	}
+	present := make(map[string]bool, len(expected))
+	rows, err := tx.Query(ctx,
+		`SELECT o.period_start, v.definition_code, v.definition_version, v.content
+		 FROM tax_return tr
+		 JOIN obligation o ON o.reference = tr.obligation
+		 JOIN return_version v
+		   ON v."return" = tr.reference AND v.version_no = tr.standing_version
+		 WHERE tr.registration_reference = $1
+		   AND tr.return_type = $2
+		   AND o.period_start >= $3
+		   AND o.period_start < $4
+		   AND tr.standing_version > 0
+		   AND v.state IN `+postFilingAcceptedSQL+`
+		   AND v.filed_at <= $5`,
+		record.registrationReference, returnType, record.periodStart, record.periodEnd, cutoff)
+	if err != nil {
+		return formula.StandingPeriods{}, fmt.Errorf(
+			"load standing %s returns for %s/v%d: %w",
+			returnType, record.returnRef, record.versionNo, err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := p.addStandingMonth(rows, sums, present, fields, record); err != nil {
+			return formula.StandingPeriods{}, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return formula.StandingPeriods{}, fmt.Errorf(
+			"iterate standing %s returns for %s/v%d: %w",
+			returnType, record.returnRef, record.versionNo, err)
+	}
+	missing := make([]string, 0)
+	for _, month := range expected {
+		if !present[month] {
+			missing = append(missing, month)
+		}
+	}
+	return formula.StandingPeriods{
+		ReturnType: returnType, Sums: sums, MissingMonths: missing,
+	}, nil
+}
+
+func (p *PostFilingService) addStandingMonth(rows pgx.Rows, sums map[string]any,
+	present map[string]bool, fields map[string]bool, record postFilingVersionRecord,
+) error {
+	var periodStart, definitionCode string
+	var definitionVersion int
+	var raw []byte
+	if err := rows.Scan(&periodStart, &definitionCode, &definitionVersion, &raw); err != nil {
+		return fmt.Errorf("scan standing month for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	month, err := monthKey(periodStart)
+	if err != nil {
+		return fmt.Errorf("standing month for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	inputs, err := p.historyInputs(definitionCode, definitionVersion, raw)
+	if err != nil {
+		return fmt.Errorf("standing month %s for %s/v%d: %w",
+			month, record.returnRef, record.versionNo, err)
+	}
+	for field := range fields {
+		value, ok := inputs[field]
+		if !ok {
+			continue
+		}
+		money, ok := value.(domain.Money)
+		if !ok {
+			return fmt.Errorf("standing month %s field %s is not money",
+				month, field)
+		}
+		current, ok := sums[field].(domain.Money)
+		if !ok {
+			return fmt.Errorf("standing sum for %s is not money", field)
+		}
+		next, err := current.Add(money)
+		if err != nil {
+			return fmt.Errorf("sum standing month %s field %s: %w", month, field, err)
+		}
+		sums[field] = next
+	}
+	present[month] = true
+	return nil
+}
+
+func monthKey(periodStart string) (string, error) {
+	day, err := time.Parse(time.DateOnly, periodStart)
+	if err != nil {
+		return "", fmt.Errorf("invalid standing period start %q: %w", periodStart, err)
+	}
+	return day.Format("2006-01"), nil
 }
 
 func historyAverageFields(definition countrypack.ReturnDefinition) (map[string]bool, int) {
@@ -457,18 +634,27 @@ func (p *PostFilingService) recordFinding(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("post-filing finding %s for %s/v%d has invalid visibility %q",
 			issue.Reason, record.returnRef, record.versionNo, visibility)
 	}
-	tag, err := tx.Exec(ctx,
+	var inserted bool
+	err := tx.QueryRow(ctx,
 		`INSERT INTO post_filing_finding
 		 ("return", version_no, rule, reason, visibility, detail)
 		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT ("return", version_no, rule) DO NOTHING`,
+		 ON CONFLICT ("return", version_no, rule) DO UPDATE
+		 SET detail = EXCLUDED.detail
+		 WHERE post_filing_finding.reason = EXCLUDED.reason
+		   AND post_filing_finding.visibility = EXCLUDED.visibility
+		   AND post_filing_finding.detail IS DISTINCT FROM EXCLUDED.detail
+		 RETURNING (xmax = 0)`,
 		record.returnRef, record.versionNo, issue.Reason, issue.Reason,
-		visibility, findingDetail(issue))
+		visibility, findingDetail(issue)).Scan(&inserted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		return fmt.Errorf("insert post-filing finding %s for %s/v%d: %w",
+		return fmt.Errorf("record post-filing finding %s for %s/v%d: %w",
 			issue.Reason, record.returnRef, record.versionNo, err)
 	}
-	if tag.RowsAffected() == 0 {
+	if !inserted {
 		return nil
 	}
 	return p.publishFinding(ctx, tx, record, issue, visibility, now)
