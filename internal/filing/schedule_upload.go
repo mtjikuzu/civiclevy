@@ -143,7 +143,11 @@ func (s *ReturnService) acceptScheduleUploadInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return ScheduleUploadView{}, err
 	}
-	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: record.viewState, owner: record.owner,
+		taxpayerReference: record.taxpayerReference, taxType: record.taxType,
+		actor: actor,
+	}); err != nil {
 		return ScheduleUploadView{}, err
 	}
 	schedule, format, err := s.prepareScheduleUpload(record, input)
@@ -403,7 +407,7 @@ func (s *ReturnService) GetScheduleUpload(ctx context.Context, actor auth.Princi
 	if err != nil {
 		return ScheduleUploadView{}, err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return ScheduleUploadView{}, err
 	}
 	if record.viewState == ViewBootstrapping {
@@ -426,7 +430,8 @@ func (s *ReturnService) loadScheduleUploadAccess(ctx context.Context, q schedule
 		`SELECT su.reference, su."return", su.schedule_code, su.state,
 		        su.total_rows, su.processed_rows, su.issue_count,
 		        COALESCE(rv.owner_principal, ''), COALESCE(rv.office, ''),
-		        COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
+		        COALESCE(rv.segment, ''), COALESCE(rv.view_state, ''),
+		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, '')
 		 FROM schedule_upload su
 		 JOIN tax_return tr ON tr.reference = su."return"
 		 LEFT JOIN registration_view rv
@@ -434,7 +439,8 @@ func (s *ReturnService) loadScheduleUploadAccess(ctx context.Context, q schedule
 		 WHERE su.reference = $1`, ref).
 		Scan(&view.Reference, &view.Return, &view.ScheduleCode, &view.State,
 			&view.TotalRows, &view.ProcessedRows, &view.IssueCount,
-			&record.owner, &record.office, &record.segment, &record.viewState)
+			&record.owner, &record.office, &record.segment, &record.viewState,
+			&record.taxpayerReference, &record.taxType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ScheduleUploadView{}, returnRecord{}, domain.ErrNotFound
 	}
