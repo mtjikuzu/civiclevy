@@ -307,7 +307,8 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
 		item.Path == "/api/v1/group-extension-requests" ||
 		item.Path == "/api/v1/paper-receipts" ||
-		item.Path == "/api/v1/returns/{return}/submission") {
+		item.Path == "/api/v1/returns/{return}/submission" ||
+		item.Path == "/api/v1/deemed-assessments") {
 		return "201"
 	}
 	return "200"
@@ -549,6 +550,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReturnVersion":                     reflect.TypeOf(filing.ReturnVersionView{}),
 		"ReturnVersionContent":              reflect.TypeOf(filing.ReturnVersionContent{}),
 		"ReturnVersionHistoryEntry":         reflect.TypeOf(filing.ReturnVersionHistoryEntry{}),
+		"DeemedAssessment":                  reflect.TypeOf(filing.DeemedAssessmentView{}),
+		"DeemedBaseline":                    reflect.TypeOf(filing.DeemedBaselineView{}),
 		"ReturnReceipt":                     reflect.TypeOf(filing.ReturnReceiptView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
 		"PaperReceipt":                      reflect.TypeOf(paper.ReceiptView{}),
@@ -616,6 +619,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
+		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},
+		"UpdateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentUpdateInput{}), []string{"revision", "amount", "basis"}},
 	}
 	for name, specReq := range requests {
 		assertSchema(t, spec, name, specReq.typ, specReq.required, false)

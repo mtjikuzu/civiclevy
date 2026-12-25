@@ -29,6 +29,8 @@ const (
 	RoleCommissioner          Role = "commissioner"
 	RoleLegalOfficer          Role = "legal_officer"
 	RoleFinancialIntelligence Role = "financial_intelligence"
+	RoleEnforcementOfficer    Role = "enforcement_officer"
+	RoleEnforcementManager    Role = "enforcement_manager"
 )
 
 // Office is a pack-supplied office code.
