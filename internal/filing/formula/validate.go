@@ -372,11 +372,15 @@ func evaluateScheduleSumEquals(rule ValidationRule, fields map[string]Field, inp
 	if !ok {
 		return nil, fmt.Errorf("%w: validation %q names unknown target", ErrInvalidDefinition, rule.Reason)
 	}
+	rows, present := schedules[rule.Schedule]
+	if !present {
+		return nil, nil
+	}
 	target, ok := resolveFieldValue(rule.Target, inputs, computed)
 	if !ok {
 		return nil, nil
 	}
-	sum, err := sumScheduleColumn(targetField.Type, schedules[rule.Schedule], rule.Column, policy)
+	sum, err := sumScheduleColumn(targetField.Type, rows, rule.Column, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +471,10 @@ func compareWithinTolerance(fieldType string, target, sum any, tolerance int64) 
 }
 
 func evaluateRowCompare(rule ValidationRule, schedules map[string][]map[string]any, policy Policy) ([]Issue, error) {
-	rows := schedules[rule.Schedule]
+	rows, present := schedules[rule.Schedule]
+	if !present {
+		return nil, nil
+	}
 	issues := make([]Issue, 0)
 	for i, row := range rows {
 		left, ok := row[rule.Left]

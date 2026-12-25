@@ -69,6 +69,10 @@ func (p *Pack) checkDefinitionValidations(def *ReturnDefinition, setting string)
 	for _, comp := range def.Computations {
 		computed[comp.Target] = true
 	}
+	schedules := make(map[string]ReturnSchedule, len(def.Schedules))
+	for _, schedule := range def.Schedules {
+		schedules[schedule.Code] = schedule
+	}
 	reasons := make(map[string]bool, len(def.Validations))
 	guardInputs := validationGuardInputs(def.Fields)
 	for i := range def.Validations {
@@ -76,7 +80,7 @@ func (p *Pack) checkDefinitionValidations(def *ReturnDefinition, setting string)
 		if err := checkValidationHeader(*rule, reasons, setting); err != nil {
 			return err
 		}
-		if err := p.checkValidationRule(rule, fields, computed, guardInputs, setting); err != nil {
+		if err := p.checkValidationRule(rule, fields, computed, schedules, guardInputs, setting); err != nil {
 			return err
 		}
 	}
@@ -127,7 +131,10 @@ func checkValidationVisibility(rule ValidationRule, setting string) error {
 	return nil
 }
 
-func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]ReturnField, computed map[string]bool, guardInputs []celguard.Input, setting string) error {
+func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]ReturnField,
+	computed map[string]bool, schedules map[string]ReturnSchedule,
+	guardInputs []celguard.Input, setting string,
+) error {
 	if rule.Kind != ValidationKindHistoryAverage && rule.Periods != 0 {
 		return invalid(setting, validationLabel(rule)+reasonFieldsForAnotherKind)
 	}
@@ -137,9 +144,9 @@ func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]Retur
 	case ValidationKindCompare:
 		return p.checkCompare(rule, fields, setting)
 	case ValidationKindScheduleSumEqual:
-		return p.checkScheduleSumEquals(rule, fields, setting)
+		return p.checkScheduleSumEquals(rule, fields, schedules, setting)
 	case ValidationKindRowCompare:
-		return p.checkRowCompare(rule, setting)
+		return p.checkRowCompare(rule, schedules, setting)
 	case ValidationKindHistoryAverage:
 		return p.checkHistoryAverage(rule, fields, setting)
 	default:
@@ -224,7 +231,7 @@ func checkCompareOperand(rule *ValidationRule, left ReturnField, fields map[stri
 		}
 		rightType = right.Type
 	} else {
-		if _, err := parseValidationValue(left.Type, rule.Value, p); err != nil {
+		if err := parseValidationValue(left.Type, rule.Value, p); err != nil {
 			return invalid(setting, label+" has invalid value")
 		}
 		rightType = left.Type
@@ -238,7 +245,9 @@ func checkCompareOperand(rule *ValidationRule, left ReturnField, fields map[stri
 	return nil
 }
 
-func (p *Pack) checkScheduleSumEquals(rule *ValidationRule, fields map[string]ReturnField, setting string) error {
+func (p *Pack) checkScheduleSumEquals(rule *ValidationRule, fields map[string]ReturnField,
+	schedules map[string]ReturnSchedule, setting string,
+) error {
 	label := validationLabel(rule)
 	if err := checkScheduleSumShape(rule, label, setting); err != nil {
 		return err
@@ -253,7 +262,27 @@ func (p *Pack) checkScheduleSumEquals(rule *ValidationRule, fields map[string]Re
 	if field.Type == FieldTypeWholeNumber && rule.Tolerance != 0 {
 		return invalid(setting, label+" tolerance applies to money only")
 	}
+	schedule, ok := schedules[rule.Schedule]
+	if !ok {
+		return invalid(setting, label+" names unknown schedule")
+	}
+	column, ok := scheduleColumn(schedule, rule.Column)
+	if !ok {
+		return invalid(setting, label+" names unknown column")
+	}
+	if column.Type != field.Type {
+		return invalid(setting, label+" column type does not match target")
+	}
 	return nil
+}
+
+func scheduleColumn(schedule ReturnSchedule, id string) (ReturnColumn, bool) {
+	for _, column := range schedule.Columns {
+		if column.ID == id {
+			return column, true
+		}
+	}
+	return ReturnColumn{}, false
 }
 
 func checkScheduleSumShape(rule *ValidationRule, label, setting string) error {
@@ -270,7 +299,7 @@ func checkScheduleSumShape(rule *ValidationRule, label, setting string) error {
 	return nil
 }
 
-func (p *Pack) checkRowCompare(rule *ValidationRule, setting string) error {
+func (p *Pack) checkRowCompare(rule *ValidationRule, schedules map[string]ReturnSchedule, setting string) error {
 	label := validationLabel(rule)
 	if rule.Target != "" || rule.Tolerance != 0 || rule.Column != "" || rule.Name != "" || rule.Expression != "" {
 		return invalid(setting, label+reasonFieldsForAnotherKind)
@@ -283,6 +312,36 @@ func (p *Pack) checkRowCompare(rule *ValidationRule, setting string) error {
 	}
 	if !validValidationOperator(rule.Operator, "") {
 		return invalid(setting, label+reasonUnsupportedOperator)
+	}
+	schedule, ok := schedules[rule.Schedule]
+	if !ok {
+		return invalid(setting, label+" names unknown schedule")
+	}
+	left, ok := scheduleColumn(schedule, rule.Left)
+	if !ok {
+		return invalid(setting, label+" names unknown left column")
+	}
+	if !validValidationOperator(rule.Operator, left.Type) {
+		return invalid(setting, label+" has unsupported operator")
+	}
+	return p.checkRowCompareRight(rule, left, schedule, label, setting)
+}
+
+func (p *Pack) checkRowCompareRight(rule *ValidationRule, left ReturnColumn,
+	schedule ReturnSchedule, label, setting string,
+) error {
+	if rule.Right != "" {
+		right, ok := scheduleColumn(schedule, rule.Right)
+		if !ok {
+			return invalid(setting, label+" names unknown right column")
+		}
+		if right.Type != left.Type {
+			return invalid(setting, label+" compares different column types")
+		}
+		return nil
+	}
+	if err := parseValidationValue(left.Type, rule.Value, p); err != nil {
+		return invalid(setting, label+" has invalid value")
 	}
 	return nil
 }
@@ -347,35 +406,37 @@ func validValidationOperator(operator, fieldType string) bool {
 	}
 }
 
-func parseValidationValue(fieldType, raw string, p *Pack) (any, error) {
+func parseValidationValue(fieldType, raw string, p *Pack) error {
 	switch fieldType {
 	case FieldTypeMoney:
 		negative := strings.HasPrefix(raw, "-")
 		text := strings.TrimPrefix(raw, "-")
 		_, minor, err := domain.ParseMoneyInput(text, p.FractionalDigits)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if negative {
 			minor = -minor
 		}
-		return domain.NewMoney(p.Currency, p.FractionalDigits, minor)
+		_, err = domain.NewMoney(p.Currency, p.FractionalDigits, minor)
+		return err
 	case FieldTypeWholeNumber:
-		return strconv.ParseInt(raw, 10, 64)
+		_, err := strconv.ParseInt(raw, 10, 64)
+		return err
 	case FieldTypeRate:
-		return domain.ParseDecimal(raw, maxRateFractionDigits)
+		_, err := domain.ParseDecimal(raw, maxRateFractionDigits)
+		return err
 	case FieldTypeDate:
 		if !validDay(raw) {
-			return nil, fmt.Errorf("invalid date")
+			return fmt.Errorf("invalid date")
 		}
-		return raw, nil
+		return nil
 	case FieldTypeBoolean:
-		value, err := strconv.ParseBool(raw)
-		if err != nil || raw != "true" && raw != "false" {
-			return nil, fmt.Errorf("invalid boolean")
+		if raw != "true" && raw != "false" {
+			return fmt.Errorf("invalid boolean")
 		}
-		return value, nil
+		return nil
 	default:
-		return raw, nil
+		return nil
 	}
 }
