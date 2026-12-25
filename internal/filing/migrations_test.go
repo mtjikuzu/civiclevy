@@ -36,6 +36,7 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 		"00015_group_extension_extension_rows.sql",
 		"00016_obligation_cancel_final.sql",
 		"00017_return_original_unique.sql",
+		"00018_performance_snapshot.sql",
 		"00019_relief_hold_view.sql",
 	}
 	if len(entries) != len(want) {
