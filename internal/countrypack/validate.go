@@ -1005,9 +1005,15 @@ func (p *Pack) checkCredential() error {
 	return checkCredentialLinksAndTypes(c)
 }
 
+// PublicOrigin is the public issuer origin shared by the status list and
+// public verification links.
+func (c CredentialPolicy) PublicOrigin() string {
+	return strings.TrimSuffix(c.StatusListURL, "/credentials/status")
+}
+
 // VerificationBaseURL shares the public issuer origin with the status list.
 func (c CredentialPolicy) VerificationBaseURL() string {
-	return strings.TrimSuffix(c.StatusListURL, "/credentials/status") + "/v/"
+	return c.PublicOrigin() + "/v/"
 }
 
 func checkCredentialLinksAndTypes(c CredentialPolicy) error {
