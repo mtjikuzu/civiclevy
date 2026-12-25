@@ -55,7 +55,7 @@ func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 	}
 	handoffRef := newHandoffReference()
 	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record,
-		HandoffCauseSupersede, input.now); err != nil {
+		HandoffCauseSupersede, input.now, input.refundHold); err != nil {
 		return err
 	}
 	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
@@ -87,7 +87,10 @@ func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 		HandoffCauseSupersede, plan.entries); err != nil {
 		return err
 	}
-	return publishReturnVersionSuperseded(ctx, tx, record, input)
+	if err := publishReturnVersionSuperseded(ctx, tx, record, input); err != nil {
+		return err
+	}
+	return publishRefundClaimFlaggedIfNeeded(ctx, tx, record, input)
 }
 
 func (a *AssessmentService) planHandoffSupersede(ctx context.Context, tx pgx.Tx,

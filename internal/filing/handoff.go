@@ -47,7 +47,7 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 			record.returnRef, record.versionNo, err)
 	}
 	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record,
-		HandoffCauseFirstPosting, input.now); err != nil {
+		HandoffCauseFirstPosting, input.now, input.refundHold); err != nil {
 		return err
 	}
 	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
@@ -74,20 +74,24 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 		Amount:    input.view.AssessedTaxDue,
 		Currency:  input.view.Currency,
 	}}
-	return publishLiabilityHandoffRequested(ctx, tx, handoffRef, record, input,
-		HandoffCauseFirstPosting, entries)
+	if err := publishLiabilityHandoffRequested(ctx, tx, handoffRef, record, input,
+		HandoffCauseFirstPosting, entries); err != nil {
+		return err
+	}
+	return publishRefundClaimFlaggedIfNeeded(ctx, tx, record, input)
 }
 
 func insertLiabilityHandoff(ctx context.Context, tx pgx.Tx, handoffRef string,
 	record assessmentVersionRecord, cause string, requestedAt time.Time,
+	refundHold bool,
 ) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO liability_handoff
 		 (reference, "return", registration_reference, cause, state, revision,
-		  requested_at)
-		 VALUES ($1, $2, $3, $4, $5, 1, $6)`,
+		  requested_at, refund_verify_hold)
+		 VALUES ($1, $2, $3, $4, $5, 1, $6, $7)`,
 		handoffRef, record.returnRef, record.registrationReference,
-		cause, HandoffStateRequested, requestedAt.UTC()); err != nil {
+		cause, HandoffStateRequested, requestedAt.UTC(), refundHold); err != nil {
 		return fmt.Errorf("insert liability handoff %s for %s: %w",
 			handoffRef, record.returnRef, err)
 	}
@@ -227,6 +231,7 @@ func publishLiabilityHandoffRequested(ctx context.Context, tx pgx.Tx, handoffRef
 		FiledOn:               record.filedOn,
 		FirstFiledOn:          firstFiledOn,
 		Lateness:              input.view.Lateness,
+		RefundVerifyHold:      input.refundHold,
 	})
 	if err != nil {
 		return fmt.Errorf("build liability_handoff_requested for %s: %w",
@@ -248,6 +253,44 @@ func publishLiabilityHandoffRequested(ctx context.Context, tx pgx.Tx, handoffRef
 	if _, err := Append(ctx, tx, event); err != nil {
 		return fmt.Errorf("append liability_handoff_requested event for %s: %w",
 			record.returnRef, err)
+	}
+	return nil
+}
+
+func publishRefundClaimFlaggedIfNeeded(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, input assessmentInput,
+) error {
+	if !input.refundHold {
+		return nil
+	}
+	return publishRefundClaimFlagged(ctx, tx, record, input)
+}
+
+func publishRefundClaimFlagged(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, input assessmentInput,
+) error {
+	sequence, err := nextObligationEventSequence(ctx, tx,
+		record.registrationReference, record.subjectRevision)
+	if err != nil {
+		return err
+	}
+	event, err := NewEvent(
+		fmt.Sprintf("refund-claim-flagged:%s:v%d", record.returnRef, record.versionNo),
+		ActionRefundClaimFlagged, record.registrationReference,
+		record.subjectRevision, sequence, input.now, RefundClaimFlagged{
+			SchemaID:      SchemaRefundClaimFlagged,
+			SchemaVersion: 1,
+			Return:        record.returnRef,
+			Version:       record.versionNo,
+			Amount:        input.view.AssessedTaxDue,
+		})
+	if err != nil {
+		return fmt.Errorf("build refund_claim_flagged event for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	if _, err := Append(ctx, tx, event); err != nil {
+		return fmt.Errorf("append refund_claim_flagged event for %s/v%d: %w",
+			record.returnRef, record.versionNo, err)
 	}
 	return nil
 }
