@@ -91,6 +91,7 @@ type filingSnapshotState struct {
 	DeadLetters     int64
 	NoticesByFamily string
 	HistoryRows     int64
+	Receipts        int64
 	Accounting      string
 }
 
@@ -116,6 +117,7 @@ func filingSnapshot(t *testing.T, a *app) filingSnapshotState {
 			`SELECT COALESCE(string_agg(family || '=' || total, ',' ORDER BY family), '')
 			 FROM (SELECT family, count(*)::text AS total FROM owner_notice GROUP BY family) s`),
 		HistoryRows: readJSONCount(t, a.store, `SELECT count(*) FROM history_record`),
+		Receipts:    readJSONCount(t, a.filingStore, `SELECT count(*) FROM filing.filing_receipt`),
 		Accounting:  filingAccountingSnapshot(t, a),
 	}
 }

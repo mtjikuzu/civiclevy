@@ -642,6 +642,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
 | GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
+| GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1594,6 +1595,16 @@ so the client can offer an amendment; a missing draft answers `409`
 and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
 content, digest and state history. The owner and in-scope staff may read them;
 another principal receives `404`.
+
+Acceptance also issues one signed receipt for the version from a sequence in
+the submission transaction. It appears as `receipt` in the submission reply and
+at `GET /api/v1/returns/{return}/versions/{n}/receipt`. The receipt carries its
+sequence `reference`, the version `digest`, the filing instant, `filed_at` and
+the statutory local day `filed_on`, matching the version; reading it again
+returns the same receipt without issuing another. The shared signer seals the
+digest and legal filing time in a compact `credential` with its `serial` and
+`credential_reference`. Another principal or an unknown version receives `404`;
+a bootstrapping registration view answers `409` `registration_view_not_ready`.
 
 ## Filing performance report
 
