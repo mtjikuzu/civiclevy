@@ -180,6 +180,11 @@
         {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: withdrawn. Start: {effective_date}."}
       ]
     },
+    "filing_receipt": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing receipt {reference} for period {period_start} to {period_end}, notice {notice_number}. Contact {email} {phone}."}
+      ]
+    },
     "credential_expiry": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."},
