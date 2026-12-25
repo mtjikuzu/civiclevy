@@ -110,7 +110,11 @@ func f1lSnapshot(t *testing.T, st *store.Store) string {
 		   COALESCE((SELECT string_agg(to_jsonb(oh)::text, ',' ORDER BY oh.id)
 		             FROM obligation_history oh), '') || '|' ||
 		   COALESCE((SELECT string_agg(event_id || ':' || event_type, ',' ORDER BY event_id)
-		             FROM outbox), '')`).Scan(&snapshot); err != nil {
+		             FROM outbox), '') || '|' ||
+		   COALESCE((SELECT string_agg(to_jsonb(r)::text, ',' ORDER BY r.reference)
+		             FROM filing_receipt r), '') || '|' ||
+		   COALESCE((SELECT last_value::text || ':' || is_called::text
+		             FROM filing_receipt_reference_seq), '')`).Scan(&snapshot); err != nil {
 		t.Fatalf("read F1l snapshot: %v", err)
 	}
 	return snapshot
@@ -371,7 +375,7 @@ func TestF1lDeadlineSecondUsesStatutoryLocalDay(t *testing.T) {
 	pack := f1iPack(t)
 	pack.Timezone = "Etc/GMT-2"
 	clk := &f1lMutableClock{at: time.Date(2027, 1, 20, 21, 59, 58, 0, time.UTC)}
-	handler := filing.NewReturnHandler(st, pack, clk)
+	handler := filing.NewReturnHandler(st, pack, clk, f1oTestOptions()...)
 	f1iSeedRegistration(t, st, "typereg-1")
 	f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
 	insertFilingView(t, st, "typereg-2", "000000002", "principal-owner2", "A", "vat")

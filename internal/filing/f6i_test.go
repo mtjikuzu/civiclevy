@@ -346,7 +346,7 @@ func TestF6iCountsReturnInsideApprovedExtensionAsOnTime(t *testing.T) {
 	decision := f.decide(f1eCheckerA(), created.Reference, `{"decision":"approve","revision":1}`)
 	decodeF2fView(t, decision, http.StatusOK)
 	f.clock.Set(time.Date(2027, time.January, 25, 9, 0, 0, 0, time.UTC))
-	returns := filing.NewReturnHandler(f.st, f.pack, f.clock)
+	returns := filing.NewReturnHandler(f.st, f.pack, f.clock, f1oTestOptions()...)
 	opened := f1iOpenReturn(t, returns, "ob-dec")
 	f1iDecodeReturn(t, f1iRequest(t, returns, f1eOwner1(), http.MethodPut,
 		f1iDraftPath(opened.Reference), `{"revision":1,"fields":`+f1jCleanDraft+`}`),

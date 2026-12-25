@@ -100,7 +100,7 @@ func TestF4fRefusesChannelNotAllowedAndLeavesStateUnchanged(t *testing.T) {
 	f1iSeedRegistration(t, st, "typereg-1")
 	f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
 	opened := f4fPrepareCleanDraft(t, handler, "ob-1")
-	service := filing.NewReturnService(st, pack, f1iClock())
+	service := filing.NewReturnService(st, pack, f1iClock(), f1oTestOptions()...)
 	before := f1lSnapshot(t, st)
 
 	for _, channel := range []string{
@@ -149,7 +149,7 @@ func TestF4fRecordsChannelOnEveryVersionAndEvent(t *testing.T) {
 	pack := f1iPack(t)
 	handler, st := f1iHandlerWithPack(t, pack)
 	f1iSeedRegistration(t, st, "typereg-1")
-	service := filing.NewReturnService(st, pack, f1iClock())
+	service := filing.NewReturnService(st, pack, f1iClock(), f1oTestOptions()...)
 	channels := []string{
 		countrypack.ReturnChannelAPI, countrypack.ReturnChannelPortal,
 		countrypack.ReturnChannelUpload, countrypack.ReturnChannelBulk,
@@ -202,7 +202,7 @@ func TestF4fRefusesCounterForMandatoryElectronicSegment(t *testing.T) {
 	}
 	f1iSeedObligation(t, st, "typereg-large", "ob-large", "2026-12-01", "2027-01-01", "open")
 	opened := f4fPrepareCleanDraft(t, handler, "ob-large")
-	service := filing.NewReturnService(st, pack, f1iClock())
+	service := filing.NewReturnService(st, pack, f1iClock(), f1oTestOptions()...)
 	before := f1lSnapshot(t, st)
 
 	_, err := service.SubmitOnChannel(t.Context(), f1eOwner1(), opened.Reference,
@@ -239,8 +239,8 @@ func TestF4fCounterGateUsesSegmentOnFilingDay(t *testing.T) {
 	pack := f4fPackMandatoryLarge(t)
 	st := openFilingTestStore(t)
 	clock := &f1lMutableClock{at: time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)}
-	handler := filing.NewReturnHandler(st, pack, clock)
-	service := filing.NewReturnService(st, pack, clock)
+	handler := filing.NewReturnHandler(st, pack, clock, f1oTestOptions()...)
+	service := filing.NewReturnService(st, pack, clock, f1oTestOptions()...)
 	f1iSeedRegistration(t, st, "typereg-1")
 	if _, err := st.Exec(t.Context(),
 		`INSERT INTO registration_view_fact
