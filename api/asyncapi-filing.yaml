@@ -20,6 +20,8 @@ x-catalogue:
     - '#/channels/accounting/messages/liability_handoff_refused'
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
+  non_filer_case_requested:
+    - '#/channels/non_filers/messages/non_filer_case_requested'
   obligation_cancelled:
     - '#/channels/obligations/messages/cancelled'
   obligation_created:
@@ -32,6 +34,10 @@ x-catalogue:
     - '#/channels/obligations/messages/restored'
   obligation_waived:
     - '#/channels/obligations/messages/waived'
+  relief_hold_lifted:
+    - '#/channels/enforcement/messages/relief_hold_lifted'
+  relief_hold_placed:
+    - '#/channels/enforcement/messages/relief_hold_placed'
   return_submitted:
     - '#/channels/returns/messages/submitted'
 channels:
@@ -47,6 +53,18 @@ channels:
       liability_handoff_refused:
         x-actions: [liability_handoff_refused]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRefused'}
+  enforcement:
+    address: enforcement.relief_holds
+    x-source: urn:civiclevy:enforcement
+    description: |
+      Relief hold placements and lifts consumed from Enforcement.
+    messages:
+      relief_hold_lifted:
+        x-actions: [relief_hold_lifted]
+        payload: {$ref: '#/components/schemas/ReliefHoldLifted'}
+      relief_hold_placed:
+        x-actions: [relief_hold_placed]
+        payload: {$ref: '#/components/schemas/ReliefHoldPlaced'}
   handoff:
     address: filing.liability_handoffs
     x-source: urn:civiclevy:filing
@@ -57,6 +75,16 @@ channels:
       liability_handoff_requested:
         x-actions: [liability_handoff_requested]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
+  non_filers:
+    address: filing.non_filer_cases
+    x-source: urn:civiclevy:filing
+    description: |
+      Non-filer case requests published to Enforcement as the data of
+      CloudEvents type io.civiclevy.filing.non_filer_case_requested.
+    messages:
+      non_filer_case_requested:
+        x-actions: [non_filer_case_requested]
+        payload: {$ref: '#/components/schemas/NonFilerCaseRequested'}
   obligations:
     address: filing.obligations
     description: Filing's obligation lifecycle events, ordered by registration reference.
@@ -184,6 +212,28 @@ components:
         first_filed_on: {type: string, format: date}
         lateness: {$ref: '#/components/schemas/LiabilityHandoffLateness'}
         refund_verify_hold: {type: boolean, description: 'True when Filing flags the credit for refund verification.'}
+    NonFilerCaseObligation:
+      type: object
+      required: [reference, period_start, period_end, due_date, days_overdue]
+      properties:
+        reference: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        due_date: {type: string, format: date}
+        days_overdue: {type: integer, minimum: 1}
+    NonFilerCaseRequested:
+      type: object
+      required: [schema_id, schema_version, request_reference, taxpayer_reference, registration_reference, tax_type, obligations, collection_actions_blocked, requested_on]
+      properties:
+        schema_id: {type: string, const: NonFilerCaseRequested}
+        schema_version: {type: integer, const: 1}
+        request_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        obligations: {type: array, minItems: 1, items: {$ref: '#/components/schemas/NonFilerCaseObligation'}}
+        collection_actions_blocked: {type: boolean, description: 'True when a relief hold blocks collection actions but not the duty to file.'}
+        requested_on: {type: string, format: date}
     ObligationCancelled:
       type: object
       required: [schema_id, schema_version, obligation, cause, source_event]
@@ -244,6 +294,28 @@ components:
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
         cause: {type: string, enum: [waiver, dormant]}
+    ReliefHoldLifted:
+      type: object
+      required: [schema_id, schema_version, hold_reference, effective_at]
+      properties:
+        schema_id: {type: string, const: ReliefHoldLifted}
+        schema_version: {type: integer, const: 1}
+        hold_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        effective_at: {type: string, format: date-time}
+    ReliefHoldPlaced:
+      type: object
+      required: [schema_id, schema_version, hold_reference, effective_at]
+      properties:
+        schema_id: {type: string, const: ReliefHoldPlaced}
+        schema_version: {type: integer, const: 1}
+        hold_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        effective_at: {type: string, format: date-time}
     ReturnSubmitted:
       type: object
       required: [schema_id, schema_version, return, version, kind, channel, filed_at, filed_on, digest, nil, taxpayer_reference, registration_reference]

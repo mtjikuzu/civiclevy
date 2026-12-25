@@ -1,0 +1,8 @@
+{
+  "schema_id": "ReliefHoldLifted",
+  "schema_version": 1,
+  "hold_reference": "HOLD-000001",
+  "taxpayer_reference": "TP-000001",
+  "tax_type": "vat",
+  "effective_at": "2027-06-01T08:00:00Z"
+}
