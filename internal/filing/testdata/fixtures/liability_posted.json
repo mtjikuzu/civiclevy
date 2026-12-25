@@ -1,0 +1,9 @@
+{
+  "schema_id": "LiabilityPosted",
+  "schema_version": 1,
+  "return": "RET-000001",
+  "version": 1,
+  "amount": "15000.00",
+  "currency": "example",
+  "journal_reference": "JRN-000001"
+}
