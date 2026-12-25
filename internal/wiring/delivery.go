@@ -353,7 +353,8 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		ID:            registration.NoticeDestination,
 		Subscriptions: subscriptions,
 		Grant: auth.Principal{Fields: []string{
-			"/action", "/changed_fields", "/digest", "/due_date", "/effective_date", "/filed_at",
+			"/action", "/assessed_tax_due", "/changed_fields", "/currency",
+			"/declared_tax_due", "/digest", "/due_date", "/effective_date", "/filed_at",
 			"/filed_on", "/kind", "/next_state", "/notice_number", "/obligation",
 			"/offset_days", "/period_end", "/period_start", "/previous_state", "/receipt_reference",
 			"/registration_reference", "/return", "/return_type", "/revision",

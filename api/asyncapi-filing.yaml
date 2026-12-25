@@ -12,6 +12,8 @@ info:
     <return reference>/v<version>/<post or reverse>/<sequence>.
 defaultContentType: application/json
 x-catalogue:
+  filing_assessment_notice:
+    - '#/channels/notices/messages/filing_assessment_notice'
   filing_extension_decision:
     - '#/channels/requests/messages/extension_decision'
   filing_fact_of_filing_receipt:
@@ -54,6 +56,8 @@ x-catalogue:
     - '#/channels/returns/messages/finding_recorded'
   return_submitted:
     - '#/channels/returns/messages/submitted'
+  return_version_superseded:
+    - '#/channels/returns/messages/version_superseded'
 channels:
   accounting:
     address: accounting.liability_handoffs
@@ -106,6 +110,9 @@ channels:
     address: filing.notices
     description: Filing notice families rendered by the shared notice receiver, ordered by registration reference.
     messages:
+      filing_assessment_notice:
+        x-actions: [filing_assessment_notice]
+        payload: {$ref: '#/components/schemas/FilingAssessmentNotice'}
       filing_receipt:
         x-actions: [filing_receipt]
         payload: {$ref: '#/components/schemas/FilingReceipt'}
@@ -164,6 +171,9 @@ channels:
       submitted:
         x-actions: [return_submitted]
         payload: {$ref: '#/components/schemas/ReturnSubmitted'}
+      version_superseded:
+        x-actions: [return_version_superseded]
+        payload: {$ref: '#/components/schemas/ReturnVersionSuperseded'}
 components:
   schemas:
     Event:
@@ -179,6 +189,25 @@ components:
         sequence: {type: integer, minimum: 1}
         revision: {type: integer, minimum: 0}
         data: {$ref: '#/components/schemas/Payload'}
+    FilingAssessmentNotice:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, return, version, declared_tax_due, assessed_tax_due, currency, due_date]
+      properties:
+        schema_id: {type: string, const: FilingAssessmentNotice}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        declared_tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+        assessed_tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+        currency: {type: string, minLength: 1}
+        due_date: {type: string, format: date}
     FilingExtensionDecision:
       type: object
       required: [schema_id, schema_version, request, obligation, registration_reference, taxpayer_reference, return_type, period_start, period_end, decision]
@@ -472,6 +501,15 @@ components:
         nil: {type: boolean}
         taxpayer_reference: {type: string, minLength: 1}
         registration_reference: {type: string, minLength: 1}
+    ReturnVersionSuperseded:
+      type: object
+      required: [schema_id, schema_version, return, old_version, new_version]
+      properties:
+        schema_id: {type: string, const: ReturnVersionSuperseded}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        old_version: {type: integer, minimum: 1}
+        new_version: {type: integer, minimum: 1}
     Payload:
       type: object
       required: [schema_id, schema_version]

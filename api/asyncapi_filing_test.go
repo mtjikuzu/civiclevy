@@ -309,6 +309,26 @@ func TestFilingReturnAssessedCatalogueListsActionAndSchema(t *testing.T) {
 	}
 }
 
+func TestFilingReturnVersionSupersededCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	assertSchema(t, spec, "ReturnVersionSuperseded",
+		reflect.TypeOf(filing.ReturnVersionSupersededPayload{}), nil, true)
+	source, schema := filingMessageSourceAndSchema(t, spec, "return_version_superseded")
+	if source != "urn:civiclevy:filing" || schema != "ReturnVersionSuperseded" {
+		t.Fatalf("return_version_superseded = %s %s, want urn:civiclevy:filing ReturnVersionSuperseded",
+			source, schema)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["return_version_superseded"]; !linked {
+		t.Fatal("x-catalogue does not list return_version_superseded")
+	}
+	fixture := readFilingFixture(t, "return_version_superseded.json")
+	schemaDef := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["ReturnVersionSuperseded"])
+	for _, failure := range validateValueAgainstSchema(spec, schemaDef, fixture, "$", 0) {
+		t.Errorf("return_version_superseded.json does not match ReturnVersionSuperseded: %s", failure)
+	}
+}
+
 func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
 	t.Parallel()
 	spec := filingDocument(t)
@@ -446,6 +466,43 @@ func readFilingFixture(t *testing.T, name string) any {
 		t.Fatalf("decode fixture %s: %v", name, err)
 	}
 	return value
+}
+
+func TestFilingAssessmentNoticeCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	source, schema := filingMessageSourceAndSchema(t, spec, "filing_assessment_notice")
+	if source != "urn:civiclevy:filing" || schema != "FilingAssessmentNotice" {
+		t.Fatalf("filing_assessment_notice = %s %s, want urn:civiclevy:filing FilingAssessmentNotice", source, schema)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["filing_assessment_notice"]; !linked {
+		t.Fatal("x-catalogue does not list filing_assessment_notice")
+	}
+	fixture := readFilingFixture(t, "filing_assessment_notice.json")
+	schemaMap := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["FilingAssessmentNotice"])
+	for _, failure := range validateValueAgainstSchema(spec, schemaMap, fixture, "$", 0) {
+		t.Errorf("filing_assessment_notice.json does not match FilingAssessmentNotice: %s", failure)
+	}
+	var payload filing.AssessmentNoticePayload
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		t.Fatal(err)
+	}
+	for name := range schemaMap["properties"].(map[string]any) {
+		if name == "schema_id" || name == "schema_version" {
+			continue
+		}
+		if _, present := object[name]; !present {
+			t.Errorf("AssessmentNoticePayload has no JSON field %q", name)
+		}
+	}
+	if payload.Schema().SchemaID != "FilingAssessmentNotice" || payload.Schema().SchemaVersion != 1 {
+		t.Fatalf("AssessmentNoticePayload schema = %+v", payload.Schema())
+	}
 }
 
 func TestFilingReceiptCatalogueMatchesDTOAndFixture(t *testing.T) {

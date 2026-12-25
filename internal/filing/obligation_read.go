@@ -152,6 +152,7 @@ func NewObligationReader(st ObligationQueryer, pack *countrypack.Pack, c clock.C
 
 type obligationRecord struct {
 	Obligation
+	TaxpayerReference       string
 	TaxType                 string
 	ViewState               string
 	OwnerPrincipal          string
@@ -173,7 +174,8 @@ const obligationReadColumns = `o.reference, o.registration_reference, o.return_t
 	          ORDER BY oe.new_due_date DESC, oe.recorded_at DESC, oe.request DESC LIMIT 1), false),
 	COALESCE((SELECT oe.reason_category FROM obligation_extension oe
 	          WHERE oe.obligation = o.reference
-	          ORDER BY oe.new_due_date DESC, oe.recorded_at DESC, oe.request DESC LIMIT 1), '')`
+	          ORDER BY oe.new_due_date DESC, oe.recorded_at DESC, oe.request DESC LIMIT 1), ''),
+	rv.taxpayer_reference`
 
 // ListByTaxpayer returns every obligation visible to actor for one taxpayer TIN,
 // sorted by effective due date. The owner sees all of their registrations; staff
@@ -192,7 +194,7 @@ func (s *ObligationReader) ListByTaxpayer(ctx context.Context, actor auth.Princi
 	if len(views) == 0 {
 		return ObligationPage{}, domain.ErrNotFound
 	}
-	refs, stale, err := s.visibleTaxpayerRegistrations(actor, views, staff)
+	refs, stale, err := s.visibleTaxpayerRegistrations(ctx, actor, views, staff)
 	if err != nil {
 		return ObligationPage{}, err
 	}
@@ -221,8 +223,8 @@ func (s *ObligationReader) ListByRegistration(ctx context.Context, actor auth.Pr
 	if !found || view.ViewState == ViewBootstrapping {
 		return ObligationPage{}, registrationViewNotReady()
 	}
-	if !s.canReadRegistration(actor, view, staff) {
-		return ObligationPage{}, domain.ErrNotFound
+	if err := s.access().authorizeObligationRead(ctx, actor, view, staff); err != nil {
+		return ObligationPage{}, err
 	}
 	page, err := s.listObligations(ctx, obligationScope{registration: ref}, filter)
 	if err != nil {
@@ -251,10 +253,11 @@ func (s *ObligationReader) Get(ctx context.Context, actor auth.Principal,
 	if record.ViewState == ViewBootstrapping {
 		return ObligationView{}, registrationViewNotReady()
 	}
-	if !s.canReadRegistration(actor, RegistrationView{
+	if err := s.access().authorizeObligationRead(ctx, actor, RegistrationView{
 		OwnerPrincipal: record.OwnerPrincipal, Office: record.Office, Segment: record.Segment,
-	}, staff) {
-		return ObligationView{}, domain.ErrNotFound
+		TaxpayerReference: record.TaxpayerReference, TaxType: record.TaxType,
+	}, staff); err != nil {
+		return ObligationView{}, err
 	}
 	view, err := s.buildObligationView(record)
 	if err != nil {
@@ -282,18 +285,52 @@ func (s *ObligationReader) authorizeActor(actor auth.Principal) (bool, error) {
 	return staff, nil
 }
 
-func (s *ObligationReader) visibleTaxpayerRegistrations(actor auth.Principal,
-	views []RegistrationView, staff bool,
+func (s *ObligationReader) access() accessChecker {
+	return accessChecker{q: s.store, pack: s.pack, clock: s.clock}
+}
+
+func (s *ObligationReader) visibleTaxpayerRegistrations(ctx context.Context,
+	actor auth.Principal, views []RegistrationView, staff bool,
 ) ([]string, bool, error) {
 	for _, view := range views {
 		if isTaxpayerOwner(actor, view) {
 			return ownerRegistrationRefs(views)
 		}
 	}
-	if !staff {
-		return nil, false, domain.ErrNotFound
+	if staff {
+		return s.staffRegistrationRefs(actor, views)
 	}
-	return s.staffRegistrationRefs(actor, views)
+	return s.mandatedRegistrationRefs(ctx, actor, views)
+}
+
+func (s *ObligationReader) mandatedRegistrationRefs(ctx context.Context,
+	actor auth.Principal, views []RegistrationView,
+) ([]string, bool, error) {
+	taxTypes, err := s.access().allowedTaxTypes(ctx, actor, views[0].TaxpayerReference,
+		MandateActionReadObligations)
+	if err != nil {
+		return nil, false, err
+	}
+	allowed := make(map[string]bool, len(taxTypes))
+	for _, taxType := range taxTypes {
+		allowed[taxType] = true
+	}
+	refs, stale := visibleViewRefs(views, func(view RegistrationView) bool {
+		return allowed[view.TaxType]
+	})
+	if len(refs) == 0 && allViewsBootstrapping(views) {
+		return nil, false, registrationViewNotReady()
+	}
+	return refs, stale, nil
+}
+
+func allViewsBootstrapping(views []RegistrationView) bool {
+	for _, view := range views {
+		if view.ViewState != ViewBootstrapping {
+			return false
+		}
+	}
+	return true
 }
 
 func ownerRegistrationRefs(views []RegistrationView) ([]string, bool, error) {
@@ -334,16 +371,6 @@ func visibleViewRefs(views []RegistrationView,
 func isTaxpayerOwner(actor auth.Principal, view RegistrationView) bool {
 	return actor.HasRole(auth.RoleApplicant) && actor.ID != "" &&
 		view.OwnerPrincipal != "" && string(actor.ID) == view.OwnerPrincipal
-}
-
-func (s *ObligationReader) canReadRegistration(actor auth.Principal,
-	view RegistrationView, staff bool,
-) bool {
-	if isTaxpayerOwner(actor, view) {
-		return true
-	}
-	return staff && StaffScopeAllows(actor,
-		Assignment{Office: view.Office, Segment: view.Segment}, s.pack)
 }
 
 func registrationViewNotReady() error {
@@ -409,7 +436,8 @@ func scanObligationRecord(row pgx.Row) (obligationRecord, error) {
 		&record.EscalatedOn, &record.ReviewFlag, &record.Revision,
 		&record.TaxType, &record.ViewState, &record.OwnerPrincipal,
 		&record.Office, &record.Segment, &record.ExtensionsUsed,
-		&record.ExtensionOverride, &record.ExtensionReasonCategory)
+		&record.ExtensionOverride, &record.ExtensionReasonCategory,
+		&record.TaxpayerReference)
 	return record, err
 }
 

@@ -50,6 +50,158 @@ func filingReceiptNoticeEvent(t *testing.T, taxpayer string, mutate func(map[str
 	}
 }
 
+func filingAssessmentNoticeEvent(t *testing.T, taxpayer string, mutate func(map[string]any)) delivery.Event {
+	t.Helper()
+	payload := map[string]any{
+		"schema_id":              "FilingAssessmentNotice",
+		"schema_version":         1,
+		"notice_number":          "notice-000002",
+		"taxpayer_reference":     taxpayer,
+		"registration_reference": "typereg-notice",
+		"obligation":             "obligation-000001",
+		"return_type":            "vat_monthly",
+		"period_start":           "2026-12-01",
+		"period_end":             "2027-01-01",
+		"return":                 "return-000001",
+		"version":                1,
+		"declared_tax_due":       "42500.00",
+		"assessed_tax_due":       "42500.00",
+		"currency":               "example",
+		"due_date":               "2027-02-20",
+	}
+	if mutate != nil {
+		mutate(payload)
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal assessment notice payload: %v", err)
+	}
+	return delivery.Event{
+		SpecVersion: "1.0",
+		ID:          "filing-assessment-notice:return-000001:v1",
+		Source:      filingNoticeSource,
+		Type:        filingNoticeTypePrefix + "filing_assessment_notice",
+		Subject:     "typereg-notice",
+		Time:        time.Date(2027, 1, 5, 9, 0, 5, 0, time.UTC),
+		Action:      "filing_assessment_notice",
+		Data:        raw,
+	}
+}
+
+func TestNoticeReceiverRendersAssessmentNoticeOnceWithMaskedContact(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	event := filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
+		payload["email"] = "attacker@example.test"
+		payload["phone"] = "+99999999"
+	})
+	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	for range 2 {
+		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err != nil {
+			t.Fatalf("SendEvent: %v", err)
+		}
+	}
+	var count int
+	if err := s.store.QueryRow(t.Context(),
+		`SELECT count(*) FROM owner_notice WHERE event_id = $1 AND family = $2`,
+		event.ID, "filing_assessment_notice").Scan(&count); err != nil {
+		t.Fatalf("count assessment notices: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("assessment notices = %d, want 1 after redelivery", count)
+	}
+	var channel, recipient, body, state, noticeNumber string
+	var version int
+	if err := s.store.QueryRow(t.Context(),
+		`SELECT COALESCE(channel,''), COALESCE(recipient,''), COALESCE(body,''), state,
+		        COALESCE(notice_number,''), COALESCE(template_version, 0)
+		 FROM owner_notice WHERE event_id = $1 AND family = $2`,
+		event.ID, "filing_assessment_notice").
+		Scan(&channel, &recipient, &body, &state, &noticeNumber, &version); err != nil {
+		t.Fatalf("read assessment notice: %v", err)
+	}
+	if channel != "email" || recipient != "ada@example.test" || state != "pending" ||
+		noticeNumber != "notice-000002" || version != 1 {
+		t.Fatalf("assessment notice = %s/%s state=%s number=%s version=%d",
+			channel, recipient, state, noticeNumber, version)
+	}
+	for _, want := range []string{
+		"notice-000002", "2026-12-01", "2027-01-01", "version 1",
+		"42500.00", "2027-02-20", "****st", "****78",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("assessment notice body %q does not contain %q", body, want)
+		}
+	}
+	for _, forbidden := range []string{"ada@example.test", "+12345678", "attacker@example.test"} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("assessment notice body %q exposes contact detail %q", body, forbidden)
+		}
+	}
+}
+
+func TestNoticeReceiverRefusesMalformedAssessmentNoticeAndChangesNothing(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	valid := filingAssessmentNoticeEvent(t, app.TaxpayerRef, nil)
+	before := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`)
+	cases := []struct {
+		name   string
+		event  delivery.Event
+		target error
+	}{
+		{"unknown version", filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+			p["schema_version"] = 2
+		}), domain.ErrUnknownVersion},
+		{"missing declared tax due", filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+			delete(p, "declared_tax_due")
+		}), domain.ErrMalformedPayload},
+		{"missing assessed tax due", filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+			delete(p, "assessed_tax_due")
+		}), domain.ErrMalformedPayload},
+		{"missing due date", filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+			delete(p, "due_date")
+		}), domain.ErrMalformedPayload},
+		{"missing version", filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+			delete(p, "version")
+		}), domain.ErrMalformedPayload},
+		{"missing notice number", filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+			delete(p, "notice_number")
+		}), domain.ErrMalformedPayload},
+		{"missing taxpayer reference", filingAssessmentNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+			delete(p, "taxpayer_reference")
+		}), domain.ErrMalformedPayload},
+		{"unknown family", func() delivery.Event {
+			event := valid
+			event.Action = "filing_unknown_notice"
+			event.Type = filingNoticeTypePrefix + event.Action
+			return event
+		}(), nil},
+		{"null payload", func() delivery.Event {
+			event := valid
+			event.Data = []byte("null")
+			return event
+		}(), domain.ErrMalformedPayload},
+		{"broken json", func() delivery.Event {
+			event := valid
+			event.Data = []byte("{")
+			return event
+		}(), domain.ErrMalformedPayload},
+	}
+	for _, tc := range cases {
+		err := receiver.SendEvent(t.Context(), NoticeDestination, tc.event)
+		if err == nil || (tc.target != nil && !errors.Is(err, tc.target)) {
+			t.Errorf("%s: err = %v, want %v", tc.name, err, tc.target)
+		}
+		if got := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`); got != before {
+			t.Errorf("%s changed owner_notice rows: before=%d after=%d", tc.name, before, got)
+		}
+	}
+}
+
 func TestNoticeReceiverRendersFilingReceiptOnceWithMaskedContact(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)

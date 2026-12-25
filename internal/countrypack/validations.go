@@ -19,13 +19,14 @@ const (
 
 // Validation kinds evaluated by the Filing formula engine.
 const (
-	ValidationKindEqualsComputed   = "equals_computed"
-	ValidationKindCompare          = "compare"
-	ValidationKindScheduleSumEqual = "schedule_sum_equals"
-	ValidationKindRowCompare       = "row_compare"
-	ValidationKindTINFormat        = "tin_format"
-	ValidationKindGuard            = "guard"
-	ValidationKindHistoryAverage   = "history_average"
+	ValidationKindEqualsComputed        = "equals_computed"
+	ValidationKindCompare               = "compare"
+	ValidationKindScheduleSumEqual      = "schedule_sum_equals"
+	ValidationKindRowCompare            = "row_compare"
+	ValidationKindTINFormat             = "tin_format"
+	ValidationKindGuard                 = "guard"
+	ValidationKindHistoryAverage        = "history_average"
+	ValidationKindMonthlyReconciliation = "monthly_reconciliation"
 )
 
 // Visibility of a post-filing finding. A taxpayer sees taxpayer findings and
@@ -40,25 +41,29 @@ const (
 // expression whose money inputs are whole minor units. Post-filing rules
 // declare whether their finding is visible to the taxpayer or only officers;
 // history_average compares the field against the average of PriorPeriods
-// accepted versions (default three).
+// accepted versions (default three). monthly_reconciliation compares Target
+// with the sum of SourceField across the standing versions of
+// SourceReturnType for the months of the return's period.
 type ValidationRule struct {
-	Kind       string         `json:"kind"`
-	Tier       string         `json:"tier"`
-	Reason     string         `json:"reason"`
-	Pointer    string         `json:"pointer"`
-	Target     string         `json:"target,omitempty"`
-	Tolerance  int64          `json:"tolerance,omitempty"`
-	Left       string         `json:"left,omitempty"`
-	Operator   string         `json:"operator,omitempty"`
-	Right      string         `json:"right,omitempty"`
-	Value      string         `json:"value,omitempty"`
-	Schedule   string         `json:"schedule,omitempty"`
-	Column     string         `json:"column,omitempty"`
-	Name       string         `json:"name,omitempty"`
-	Expression string         `json:"expression,omitempty"`
-	Visibility string         `json:"visibility,omitempty"`
-	Periods    int            `json:"periods,omitempty"`
-	Compiled   celguard.Guard `json:"-"`
+	Kind             string         `json:"kind"`
+	Tier             string         `json:"tier"`
+	Reason           string         `json:"reason"`
+	Pointer          string         `json:"pointer"`
+	Target           string         `json:"target,omitempty"`
+	Tolerance        int64          `json:"tolerance,omitempty"`
+	Left             string         `json:"left,omitempty"`
+	Operator         string         `json:"operator,omitempty"`
+	Right            string         `json:"right,omitempty"`
+	Value            string         `json:"value,omitempty"`
+	Schedule         string         `json:"schedule,omitempty"`
+	Column           string         `json:"column,omitempty"`
+	Name             string         `json:"name,omitempty"`
+	Expression       string         `json:"expression,omitempty"`
+	Visibility       string         `json:"visibility,omitempty"`
+	Periods          int            `json:"periods,omitempty"`
+	SourceReturnType string         `json:"sourceReturnType,omitempty"`
+	SourceField      string         `json:"sourceField,omitempty"`
+	Compiled         celguard.Guard `json:"-"`
 }
 
 func (p *Pack) checkDefinitionValidations(def *ReturnDefinition, setting string) error {
@@ -110,7 +115,7 @@ func checkValidationHeader(rule ValidationRule, reasons map[string]bool, setting
 	switch rule.Kind {
 	case ValidationKindEqualsComputed, ValidationKindCompare, ValidationKindScheduleSumEqual,
 		ValidationKindRowCompare, ValidationKindTINFormat, ValidationKindGuard,
-		ValidationKindHistoryAverage:
+		ValidationKindHistoryAverage, ValidationKindMonthlyReconciliation:
 		return nil
 	default:
 		return invalid(setting, fmt.Sprintf("validation rule %q has unknown kind", rule.Reason))
@@ -140,6 +145,10 @@ func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]Retur
 	if rule.Kind != ValidationKindHistoryAverage && rule.Periods != 0 {
 		return invalid(setting, validationLabel(rule)+reasonFieldsForAnotherKind)
 	}
+	if rule.Kind != ValidationKindMonthlyReconciliation &&
+		(rule.SourceReturnType != "" || rule.SourceField != "") {
+		return invalid(setting, validationLabel(rule)+reasonFieldsForAnotherKind)
+	}
 	switch rule.Kind {
 	case ValidationKindEqualsComputed:
 		return p.checkEqualsComputed(rule, fields, computed, setting)
@@ -153,6 +162,8 @@ func (p *Pack) checkValidationRule(rule *ValidationRule, fields map[string]Retur
 		return p.checkTINFormat(rule, schedules, setting)
 	case ValidationKindHistoryAverage:
 		return p.checkHistoryAverage(rule, fields, setting)
+	case ValidationKindMonthlyReconciliation:
+		return p.checkMonthlyReconciliation(rule, fields, setting)
 	default:
 		return p.checkGuard(rule, guardInputs, setting)
 	}
@@ -184,7 +195,59 @@ func (p *Pack) checkHistoryAverage(rule *ValidationRule, fields map[string]Retur
 
 func historyAverageHasForeignFields(rule *ValidationRule) bool {
 	return rule.Target != "" || rule.Tolerance != 0 || rule.Right != "" || rule.Value != "" ||
-		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != ""
+		rule.Schedule != "" || rule.Column != "" || rule.Name != "" || rule.Expression != "" ||
+		rule.SourceReturnType != "" || rule.SourceField != ""
+}
+
+func (p *Pack) checkMonthlyReconciliation(rule *ValidationRule, fields map[string]ReturnField,
+	setting string,
+) error {
+	label := validationLabel(rule)
+	if rule.Tier != ValidationTierPostFiling {
+		return invalid(setting, label+" monthly_reconciliation requires post-filing tier")
+	}
+	if monthlyReconciliationHasForeignFields(rule) {
+		return invalid(setting, label+reasonFieldsForAnotherKind)
+	}
+	target, ok := fields[rule.Target]
+	if rule.Target == "" || !ok {
+		return invalid(setting, label+" names unknown target field")
+	}
+	if target.Type != FieldTypeMoney {
+		return invalid(setting, label+" target field must be money")
+	}
+	if strings.TrimSpace(rule.SourceReturnType) == "" || strings.TrimSpace(rule.SourceField) == "" {
+		return invalid(setting, label+" needs sourceReturnType and sourceField")
+	}
+	if _, ok := p.ReturnType(rule.SourceReturnType); !ok {
+		return invalid(setting, label+" names unknown source return type")
+	}
+	if !p.sourceFieldIsMoney(rule.SourceReturnType, rule.SourceField) {
+		return invalid(setting, label+" names unknown or non-money source field")
+	}
+	return nil
+}
+
+func monthlyReconciliationHasForeignFields(rule *ValidationRule) bool {
+	return rule.Tolerance != 0 || rule.Left != "" || rule.Operator != "" || rule.Right != "" ||
+		rule.Value != "" || rule.Schedule != "" || rule.Column != "" || rule.Name != "" ||
+		rule.Expression != ""
+}
+
+func (p *Pack) sourceFieldIsMoney(returnType, fieldID string) bool {
+	hasDefinition := false
+	for _, def := range p.Filing.Definitions {
+		if def.ReturnType != returnType {
+			continue
+		}
+		hasDefinition = true
+		for _, field := range def.Fields {
+			if field.ID == fieldID {
+				return field.Type == FieldTypeMoney
+			}
+		}
+	}
+	return !hasDefinition
 }
 
 func (p *Pack) checkEqualsComputed(rule *ValidationRule, fields map[string]ReturnField, computed map[string]bool, setting string) error {

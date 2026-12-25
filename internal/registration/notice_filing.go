@@ -122,9 +122,11 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 				domain.ErrMalformedPayload, action, name)
 		}
 	}
-	if action == "filing_receipt" && strings.TrimSpace(fields["receipt_reference"]) == "" {
-		return fmt.Errorf("%w: Filing %s notice missing receipt_reference",
-			domain.ErrMalformedPayload, action)
+	for _, name := range filingNoticeRequiredFields[action] {
+		if strings.TrimSpace(fields[name]) == "" {
+			return fmt.Errorf("%w: Filing %s notice missing %s",
+				domain.ErrMalformedPayload, action, name)
+		}
 	}
 	if action == "filing_reminder" {
 		for _, name := range []string{"due_date", "offset_days", "step"} {
@@ -135,4 +137,9 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 		}
 	}
 	return nil
+}
+
+var filingNoticeRequiredFields = map[string][]string{
+	"filing_receipt":           {"receipt_reference"},
+	"filing_assessment_notice": {"declared_tax_due", "assessed_tax_due", "due_date", "version"},
 }
