@@ -118,27 +118,95 @@ func f4dSeedMandateFor(t *testing.T, st *store.Store, ref, client, state, action
 	})
 }
 
+func f4dSeedTenItemClient(t *testing.T, st *store.Store, index int) string {
+	t.Helper()
+	tin := f4dSeedClient(t, st, index)
+	client := "taxpayer-" + tin
+	if index <= 8 {
+		f4dSeedMandateFor(t, st, fmt.Sprintf("mandate-%d", index), client,
+			filing.MandateStateAccepted, filing.MandateActionFileReturn)
+		return tin
+	}
+	if index == 9 {
+		f4dSeedMandateFor(t, st, "mandate-9", client,
+			filing.MandateStateAccepted, filing.MandateActionReadObligations)
+		return tin
+	}
+	f4dSeedMandateFor(t, st, "mandate-10", client,
+		filing.MandateStateRevoked, filing.MandateActionFileReturn)
+	return tin
+}
+
+func f4dTenItemInputs(t *testing.T, st *store.Store) []filing.SubmissionBatchItemInput {
+	t.Helper()
+	items := make([]filing.SubmissionBatchItemInput, 0, 10)
+	for index := 1; index <= 10; index++ {
+		tin := f4dSeedTenItemClient(t, st, index)
+		items = append(items, f4dItem(t, tin, f4cVATFields))
+	}
+	return items
+}
+
+func f4dAssertTenFiledCounts(t *testing.T, st *store.Store) {
+	t.Helper()
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+		want  int64
+	}{
+		{"return_version", `SELECT count(*) FROM return_version`, nil, 8},
+		{"filing_receipt", `SELECT count(*) FROM filing_receipt`, nil, 8},
+		{"assessment", `SELECT count(*) FROM assessment`, nil, 8},
+		{"liability_handoff", `SELECT count(*) FROM liability_handoff`, nil, 8},
+		{"return_submitted events",
+			`SELECT count(*) FROM outbox WHERE event_type = $1`,
+			[]any{filing.EventType(filing.ActionReturnSubmitted)}, 8},
+		{"filed obligations",
+			`SELECT count(*) FROM obligation WHERE state = 'filed'`, nil, 8},
+		{"open obligations",
+			`SELECT count(*) FROM obligation WHERE state = 'open'`, nil, 2},
+	}
+	for _, check := range checks {
+		if got := f1sCount(t, st, check.query, check.args...); got != check.want {
+			t.Fatalf("%s = %d, want %d", check.name, got, check.want)
+		}
+	}
+}
+
+func f4dAssertTenBatchItems(t *testing.T, st *store.Store, reference string) {
+	t.Helper()
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+		want  int64
+	}{
+		{"accepted items",
+			`SELECT count(*) FROM submission_batch_item
+			 WHERE batch = $1 AND outcome = $2`,
+			[]any{reference, filing.SubmissionBatchItemAccepted}, 8},
+		{"refused mandate items",
+			`SELECT count(*) FROM submission_batch_item
+			 WHERE batch = $1 AND outcome = $2 AND reason = 'mandate_scope_missing'
+			   AND resulting_return = '' AND resulting_version = 0`,
+			[]any{reference, filing.SubmissionBatchItemRefused}, 2},
+		{"derived idempotency keys",
+			`SELECT count(DISTINCT idempotency_key) FROM submission_batch_item
+			 WHERE batch = $1 AND idempotency_key LIKE $2`,
+			[]any{reference, "submission-batch:" + reference + ":item:%"}, 10},
+	}
+	for _, check := range checks {
+		if got := f1sCount(t, st, check.query, check.args...); got != check.want {
+			t.Fatalf("%s = %d, want %d", check.name, got, check.want)
+		}
+	}
+}
+
 func TestF4dBatchProcessesTenItemsWithEightAcceptedAndTwoRefusedNoMandate(t *testing.T) {
 	t.Parallel()
 	handler, st := f4dHandler(t)
-	items := make([]filing.SubmissionBatchItemInput, 0, 10)
-	for index := 1; index <= 10; index++ {
-		tin := f4dSeedClient(t, st, index)
-		client := "taxpayer-" + tin
-		switch {
-		case index <= 8:
-			f4dSeedMandateFor(t, st, fmt.Sprintf("mandate-%d", index), client,
-				filing.MandateStateAccepted, filing.MandateActionFileReturn)
-		case index == 9:
-			f4dSeedMandateFor(t, st, "mandate-9", client,
-				filing.MandateStateAccepted, filing.MandateActionReadObligations)
-		default:
-			f4dSeedMandateFor(t, st, "mandate-10", client,
-				filing.MandateStateRevoked, filing.MandateActionFileReturn)
-		}
-		items = append(items, f4dItem(t, tin, f4cVATFields))
-	}
-
+	items := f4dTenItemInputs(t, st)
 	rec := f4dRequest(t, handler, f4cAgent(), http.MethodPost,
 		filing.ReturnSubmissionBatchesPath, f4dBatchBody(t, items), "f4d-ten")
 	accepted := f4dDecodeBatch(t, rec, http.StatusAccepted)
@@ -155,7 +223,6 @@ func TestF4dBatchProcessesTenItemsWithEightAcceptedAndTwoRefusedNoMandate(t *tes
 	if err := daily.RunSubmissionBatches(t.Context()); err != nil {
 		t.Fatalf("RunSubmissionBatches: %v", err)
 	}
-
 	finished := f4dDecodeBatch(t, f4dRequest(t, handler, f4cAgent(), http.MethodGet,
 		f4dBatchPath(accepted.Reference), "", ""), http.StatusOK)
 	if finished.Reference != accepted.Reference ||
@@ -165,59 +232,18 @@ func TestF4dBatchProcessesTenItemsWithEightAcceptedAndTwoRefusedNoMandate(t *tes
 		finished.StatusLink != accepted.StatusLink {
 		t.Fatalf("finished batch = %+v", finished)
 	}
+	f4dAssertTenFiledCounts(t, st)
+	f4dAssertTenBatchItems(t, st, accepted.Reference)
 
-	if got := f1sCount(t, st, `SELECT count(*) FROM return_version`); got != 8 {
-		t.Fatalf("return_version rows = %d, want 8", got)
-	}
-	if got := f1sCount(t, st, `SELECT count(*) FROM filing_receipt`); got != 8 {
-		t.Fatalf("filing_receipt rows = %d, want 8", got)
-	}
-	if got := f1sCount(t, st, `SELECT count(*) FROM assessment`); got != 8 {
-		t.Fatalf("assessment rows = %d, want 8", got)
-	}
-	if got := f1sCount(t, st, `SELECT count(*) FROM liability_handoff`); got != 8 {
-		t.Fatalf("liability_handoff rows = %d, want 8", got)
-	}
-	if got := f1sCount(t, st,
-		`SELECT count(*) FROM outbox WHERE event_type = $1`,
-		filing.EventType(filing.ActionReturnSubmitted)); got != 8 {
-		t.Fatalf("return_submitted events = %d, want 8", got)
-	}
-	if got := f1sCount(t, st,
-		`SELECT count(*) FROM submission_batch_item
-		 WHERE batch = $1 AND outcome = $2`, accepted.Reference,
-		filing.SubmissionBatchItemAccepted); got != 8 {
-		t.Fatalf("accepted items = %d, want 8", got)
-	}
-	if got := f1sCount(t, st,
-		`SELECT count(*) FROM submission_batch_item
-		 WHERE batch = $1 AND outcome = $2 AND reason = 'mandate_scope_missing'
-		   AND resulting_return = '' AND resulting_version = 0`,
-		accepted.Reference, filing.SubmissionBatchItemRefused); got != 2 {
-		t.Fatalf("refused mandate_scope_missing items = %d, want 2", got)
-	}
-	if got := f1sCount(t, st,
-		`SELECT count(DISTINCT idempotency_key) FROM submission_batch_item
-		 WHERE batch = $1 AND idempotency_key LIKE $2`, accepted.Reference,
-		"submission-batch:"+accepted.Reference+":item:%"); got != 10 {
-		t.Fatalf("distinct derived idempotency keys = %d, want 10", got)
-	}
-	if got := f1sCount(t, st,
-		`SELECT count(*) FROM obligation WHERE state = 'filed'`); got != 8 {
-		t.Fatalf("filed obligations = %d, want 8", got)
-	}
-	if got := f1sCount(t, st,
-		`SELECT count(*) FROM obligation WHERE state = 'open'`); got != 2 {
-		t.Fatalf("open obligations = %d, want 2", got)
-	}
 	service := filing.NewSubmissionBatchService(st, f1iPack(t), f1iClock(), f1oTestOptions()...)
 	if err := service.RunBatch(t.Context(), accepted.Reference); err != nil {
 		t.Fatalf("completed batch RunBatch: %v", err)
 	}
-	if got := f4dDecodeBatch(t, f4dRequest(t, handler, f4cAgent(), http.MethodGet,
-		f4dBatchPath(accepted.Reference), "", ""), http.StatusOK); got.State !=
-		filing.SubmissionBatchStateCompleted || got.AcceptedCount != 8 || got.RefusedCount != 2 {
-		t.Fatalf("completed batch changed after rerun: %+v", got)
+	rerun := f4dDecodeBatch(t, f4dRequest(t, handler, f4cAgent(), http.MethodGet,
+		f4dBatchPath(accepted.Reference), "", ""), http.StatusOK)
+	if rerun.State != filing.SubmissionBatchStateCompleted ||
+		rerun.AcceptedCount != 8 || rerun.RefusedCount != 2 {
+		t.Fatalf("completed batch changed after rerun: %+v", rerun)
 	}
 }
 

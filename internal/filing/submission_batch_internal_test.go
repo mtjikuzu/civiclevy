@@ -71,19 +71,18 @@ func f4dInternalSeedClient(t *testing.T, st *store.Store, index int, now time.Ti
 	return tin
 }
 
-func TestF4dBatchJobResumesAfterStopWithoutFilingTwice(t *testing.T) {
-	t.Parallel()
-	st := openF3cInternalFilingStore(t)
-	now := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
-	fixed := clock.NewFixedClock(now)
-	pack, err := countrypack.Default(fixed)
-	if err != nil {
-		t.Fatalf("load pack: %v", err)
-	}
+func f4dInternalFields(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(f4dInternalVATFields), &fields); err != nil {
 		t.Fatalf("decode fields: %v", err)
 	}
+	return fields
+}
+
+func f4dInternalItems(t *testing.T, st *store.Store, now time.Time) []SubmissionBatchItemInput {
+	t.Helper()
+	fields := f4dInternalFields(t)
 	items := make([]SubmissionBatchItemInput, 0, 10)
 	for index := 1; index <= 10; index++ {
 		tin := f4dInternalSeedClient(t, st, index, now)
@@ -91,23 +90,35 @@ func TestF4dBatchJobResumesAfterStopWithoutFilingTwice(t *testing.T) {
 			TIN: tin, ReturnType: "vat_monthly", PeriodStart: "2026-12-01", Fields: fields,
 		})
 	}
+	return items
+}
+
+func f4dInternalSubmitTen(t *testing.T) (*store.Store, *SubmissionBatchService,
+	auth.Principal, string,
+) {
+	t.Helper()
+	st := openF3cInternalFilingStore(t)
+	now := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	fixed := clock.NewFixedClock(now)
+	pack, err := countrypack.Default(fixed)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
 	actor := auth.Principal{ID: "principal-agent", Roles: []auth.Role{auth.RoleApplicant}}
 	service := NewSubmissionBatchService(st, pack, fixed, WithReceiptSigner(f4dInternalSigner{}))
-	accepted, err := service.SubmitBatch(t.Context(), actor, SubmissionBatchInput{Items: items})
+	accepted, err := service.SubmitBatch(t.Context(), actor,
+		SubmissionBatchInput{Items: f4dInternalItems(t, st, now)})
 	if err != nil {
 		t.Fatalf("SubmitBatch: %v", err)
 	}
-	stopErr := errors.New("stopped after five items")
-	service.afterItem = func(_ context.Context, _ string, position int) error {
-		if position == 4 {
-			return stopErr
-		}
-		return nil
-	}
-	if err := service.RunBatch(t.Context(), accepted.Reference); !errors.Is(err, stopErr) {
-		t.Fatalf("first RunBatch error = %v, want stop error", err)
-	}
-	mid, err := service.GetBatch(t.Context(), actor, accepted.Reference)
+	return st, service, actor, accepted.Reference
+}
+
+func f4dInternalAssertMidway(t *testing.T, st *store.Store, service *SubmissionBatchService,
+	actor auth.Principal, reference string,
+) {
+	t.Helper()
+	mid, err := service.GetBatch(t.Context(), actor, reference)
 	if err != nil {
 		t.Fatalf("GetBatch mid-way: %v", err)
 	}
@@ -117,19 +128,82 @@ func TestF4dBatchJobResumesAfterStopWithoutFilingTwice(t *testing.T) {
 	}
 	if got := f4dInternalCount(t, st,
 		`SELECT count(*) FROM submission_batch_item
-		 WHERE batch = $1 AND outcome = $2`, accepted.Reference,
+		 WHERE batch = $1 AND outcome = $2`, reference,
 		SubmissionBatchItemPending); got != 5 {
 		t.Fatalf("pending items mid-way = %d, want 5", got)
 	}
 	if got := f4dInternalCount(t, st, `SELECT count(*) FROM return_version`); got != 5 {
 		t.Fatalf("return_version rows mid-way = %d, want 5", got)
 	}
+}
 
-	service.afterItem = nil
-	if err := service.RunBatch(t.Context(), accepted.Reference); err != nil {
-		t.Fatalf("resume RunBatch: %v", err)
+func f4dInternalAssertFinalCounts(t *testing.T, st *store.Store) {
+	t.Helper()
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+		want  int64
+	}{
+		{"return versions", `SELECT count(*) FROM return_version`, nil, 10},
+		{"duplicate returns", `SELECT count(*) FROM (
+			SELECT "return" FROM return_version GROUP BY "return" HAVING count(*) > 1) d`, nil, 0},
+		{"receipts", `SELECT count(*) FROM filing_receipt`, nil, 10},
+		{"assessments", `SELECT count(*) FROM assessment`, nil, 10},
+		{"handoffs", `SELECT count(*) FROM liability_handoff`, nil, 10},
+		{"submitted events", `SELECT count(*) FROM outbox WHERE event_type = $1`,
+			[]any{EventType(ActionReturnSubmitted)}, 10},
 	}
-	final, err := service.GetBatch(t.Context(), actor, accepted.Reference)
+	for _, check := range checks {
+		if got := f4dInternalCount(t, st, check.query, check.args...); got != check.want {
+			t.Fatalf("%s = %d, want %d", check.name, got, check.want)
+		}
+	}
+}
+
+func f4dInternalAssertFinalItems(t *testing.T, st *store.Store, reference string) {
+	t.Helper()
+	checks := []struct {
+		name  string
+		query string
+		args  []any
+		want  int64
+	}{
+		{"accepted items",
+			`SELECT count(*) FROM submission_batch_item
+			 WHERE batch = $1 AND outcome = $2`,
+			[]any{reference, SubmissionBatchItemAccepted}, 10},
+		{"distinct derived idempotency keys",
+			`SELECT count(DISTINCT idempotency_key) FROM submission_batch_item
+			 WHERE batch = $1`, []any{reference}, 10},
+	}
+	for _, check := range checks {
+		if got := f4dInternalCount(t, st, check.query, check.args...); got != check.want {
+			t.Fatalf("%s = %d, want %d", check.name, got, check.want)
+		}
+	}
+}
+
+func f4dInternalAssertJobRun(t *testing.T, st *store.Store, reference string) {
+	t.Helper()
+	var progress int64
+	var completed bool
+	if err := st.QueryRow(t.Context(),
+		`SELECT progress, completed_at IS NOT NULL FROM job_run
+		 WHERE job = $1 AND scope = $2`,
+		SubmissionBatchJob, reference).Scan(&progress, &completed); err != nil {
+		t.Fatalf("read job run: %v", err)
+	}
+	if progress != 10 || !completed {
+		t.Fatalf("job run = progress %d completed %v, want 10/true", progress, completed)
+	}
+}
+
+func f4dInternalAssertFinal(t *testing.T, st *store.Store, service *SubmissionBatchService,
+	actor auth.Principal, reference string,
+) {
+	t.Helper()
+	final, err := service.GetBatch(t.Context(), actor, reference)
 	if err != nil {
 		t.Fatalf("GetBatch final: %v", err)
 	}
@@ -137,52 +211,30 @@ func TestF4dBatchJobResumesAfterStopWithoutFilingTwice(t *testing.T) {
 		final.AcceptedCount != 10 || final.RefusedCount != 0 {
 		t.Fatalf("final batch = %+v, want ten accepted", final)
 	}
-	for _, check := range []struct {
-		name  string
-		query string
-	}{
-		{"return versions", `SELECT count(*) FROM return_version`},
-		{"duplicate returns", `SELECT count(*) FROM (
-			SELECT "return" FROM return_version GROUP BY "return" HAVING count(*) > 1) d`},
-		{"receipts", `SELECT count(*) FROM filing_receipt`},
-		{"assessments", `SELECT count(*) FROM assessment`},
-		{"handoffs", `SELECT count(*) FROM liability_handoff`},
-		{"submitted events", `SELECT count(*) FROM outbox WHERE event_type = $1`},
-	} {
-		args := []any{}
-		want := int64(10)
-		if check.name == "duplicate returns" {
-			want = 0
+	f4dInternalAssertFinalCounts(t, st)
+	f4dInternalAssertFinalItems(t, st, reference)
+	f4dInternalAssertJobRun(t, st, reference)
+}
+
+func TestF4dBatchJobResumesAfterStopWithoutFilingTwice(t *testing.T) {
+	t.Parallel()
+	st, service, actor, reference := f4dInternalSubmitTen(t)
+	stopErr := errors.New("stopped after five items")
+	service.afterItem = func(_ context.Context, _ string, position int) error {
+		if position == 4 {
+			return stopErr
 		}
-		if check.name == "submitted events" {
-			args = append(args, EventType(ActionReturnSubmitted))
-		}
-		if got := f4dInternalCount(t, st, check.query, args...); got != want {
-			t.Fatalf("%s = %d, want %d", check.name, got, want)
-		}
+		return nil
 	}
-	if got := f4dInternalCount(t, st,
-		`SELECT count(*) FROM submission_batch_item
-		 WHERE batch = $1 AND outcome = $2`, accepted.Reference,
-		SubmissionBatchItemAccepted); got != 10 {
-		t.Fatalf("accepted items = %d, want 10", got)
+	if err := service.RunBatch(t.Context(), reference); !errors.Is(err, stopErr) {
+		t.Fatalf("first RunBatch error = %v, want stop error", err)
 	}
-	if got := f4dInternalCount(t, st,
-		`SELECT count(DISTINCT idempotency_key) FROM submission_batch_item
-		 WHERE batch = $1`, accepted.Reference); got != 10 {
-		t.Fatalf("distinct derived idempotency keys = %d, want 10", got)
+	f4dInternalAssertMidway(t, st, service, actor, reference)
+	service.afterItem = nil
+	if err := service.RunBatch(t.Context(), reference); err != nil {
+		t.Fatalf("resume RunBatch: %v", err)
 	}
-	var progress int64
-	var completed bool
-	if err := st.QueryRow(t.Context(),
-		`SELECT progress, completed_at IS NOT NULL FROM job_run
-		 WHERE job = $1 AND scope = $2`,
-		SubmissionBatchJob, accepted.Reference).Scan(&progress, &completed); err != nil {
-		t.Fatalf("read job run: %v", err)
-	}
-	if progress != 10 || !completed {
-		t.Fatalf("job run = progress %d completed %v, want 10/true", progress, completed)
-	}
+	f4dInternalAssertFinal(t, st, service, actor, reference)
 }
 
 func f4dInternalCount(t *testing.T, st *store.Store, query string, args ...any) int64 {
@@ -194,7 +246,7 @@ func f4dInternalCount(t *testing.T, st *store.Store, query string, args ...any) 
 	return count
 }
 
-func TestF4dBatchItemShapeAndRefusalHelpers(t *testing.T) {
+func TestF4dBatchItemFieldValidation(t *testing.T) {
 	t.Parallel()
 	missing := validateSubmissionBatchItemFields(submissionBatchItemRecord{position: 2})
 	if missing == nil || missing.reason != reasonFieldRequired || len(missing.issues) != 3 {
@@ -218,7 +270,10 @@ func TestF4dBatchItemShapeAndRefusalHelpers(t *testing.T) {
 		got.reason != reasonFieldWrongType || len(got.issues) != 1 {
 		t.Fatalf("bad date refusal = %+v", got)
 	}
+}
 
+func TestF4dBatchIssuePrefixAndRefusalClassification(t *testing.T) {
+	t.Parallel()
 	prefixed := prefixSubmissionBatchIssues([]api.FieldError{
 		{Pointer: "/fields/a", Reason: "r1", Detail: "d1"},
 		{Pointer: "", Reason: "r2"},
@@ -234,7 +289,6 @@ func TestF4dBatchItemShapeAndRefusalHelpers(t *testing.T) {
 	if got := prefixSubmissionBatchIssues(nil, 0); len(got) != 0 {
 		t.Fatalf("empty issues prefixed = %+v", got)
 	}
-
 	refusal, ok := classifySubmissionBatchRefusal(&ReturnValidationError{}, 1)
 	if !ok || refusal == nil || refusal.reason != "invalid" {
 		t.Fatalf("empty validation refusal = %+v, %v", refusal, ok)
@@ -242,6 +296,10 @@ func TestF4dBatchItemShapeAndRefusalHelpers(t *testing.T) {
 	if refusal, ok := classifySubmissionBatchRefusal(errors.New("other"), 1); ok || refusal != nil {
 		t.Fatalf("plain error refusal = %+v, %v", refusal, ok)
 	}
+}
+
+func TestF4dBatchItemInsertRejectsInvalidJSON(t *testing.T) {
+	t.Parallel()
 	badItem := SubmissionBatchItemInput{
 		Fields: map[string]json.RawMessage{"box_01_std_sales": json.RawMessage("{")},
 	}
