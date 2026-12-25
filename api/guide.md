@@ -601,6 +601,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `electronic_filing_required`
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
+- `version_not_withdrawable`
 - `return_already_filed`
 - `nothing_changed`
 - `deemed_not_eligible`
@@ -639,6 +640,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/reports/filing-performance` | `get_api_v1_reports_filing_performance` |
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
+| POST | `/api/v1/return-submission-batches` | `post_api_v1_return_submission_batches` |
+| GET | `/api/v1/return-submission-batches/{batch}` | `get_api_v1_return_submission_batches_batch` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | GET | `/api/v1/obligations/{obligation}/deemed-baseline` | `get_api_v1_obligations_obligation_deemed_baseline` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
@@ -671,6 +674,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
 | GET | `/api/v1/returns/{return}/versions/{n}/comparison` | `get_api_v1_returns_return_versions_n_comparison` |
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
+| POST | `/api/v1/returns/{return}/versions/{n}/withdrawal` | `post_api_v1_returns_return_versions_n_withdrawal` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
@@ -1436,6 +1440,27 @@ version in force on that statutory local day. Omit `date` to use the service
 clock's pack local day. An invalid date or a day with no form in force answers
 `422` with a `definition_not_found` issue at `/date`.
 
+## Bulk return submission
+
+`POST /api/v1/return-submission-batches` lets an applicant agent submit a batch
+of client return payloads (`tin`, `return_type`, `period_start`, `fields` and
+optional `acknowledged_warnings`). The `Idempotency-Key` header is required; a
+missing key answers `400` `idempotency_key_required`, and repeating the same
+key and body returns the original batch reference and status link. An empty
+`items` list answers `422` `batch_empty` at `/items`; more items than the
+pack's `filing.bulk.maxItems` answers `422` `batch_too_large` at `/items` and
+stores nothing. Acceptance answers `202` with the batch `reference`, `state`,
+counts and `status_link` (also the `Location` header).
+
+The claimed `filing_submission_batch` job processes each item in position order
+through the same submission path as a single return, with channel `bulk` and
+its own derived idempotency key. One item's refusal never fails another; the
+mandate action, tax type and day are checked when the item is processed, and an
+existing mandate missing the action or tax type refuses that item with
+`mandate_scope_missing`. `GET /api/v1/return-submission-batches/{batch}` returns
+the same batch view to its submitter; another applicant or an unknown batch
+answers `404`.
+
 ## Obligations
 
 `GET /api/v1/taxpayers/{tin}/obligations` lists everything due for a taxpayer
@@ -1753,6 +1778,16 @@ example `https://registry.example/api/v1/filing-receipts/receipt-000001/verifica
 Requesting the same receipt twice returns byte-identical documents. Another
 principal or an unknown version receives `404`; a bootstrapping registration
 view answers `409` `registration_view_not_ready`.
+
+`POST /api/v1/returns/{return}/versions/{n}/withdrawal` withdraws a version that
+is not yet assessed, moving it to `withdrawn`, appending its history row and
+publishing `return_version_withdrawn`. The owner, or an agent whose mandate
+covers `file_return` for the registration's tax type today, may withdraw it;
+another applicant or an unknown version receives `404`. A version already
+assessed or ended answers `409` `version_not_withdrawable` at `/version`. A
+version submitted while an earlier one is in flight waits in `awaiting_prior`
+and is released to `submitted` in the transaction that finishes the earlier
+one.
 
 ## Paper counter receipts
 

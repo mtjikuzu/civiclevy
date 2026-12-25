@@ -329,6 +329,26 @@ func TestFilingReturnVersionSupersededCatalogueMatchesDTOAndFixture(t *testing.T
 	}
 }
 
+func TestFilingReturnVersionWithdrawnCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	assertSchema(t, spec, "ReturnVersionWithdrawn",
+		reflect.TypeOf(filing.ReturnVersionWithdrawnPayload{}), nil, true)
+	source, schema := filingMessageSourceAndSchema(t, spec, "return_version_withdrawn")
+	if source != "urn:civiclevy:filing" || schema != "ReturnVersionWithdrawn" {
+		t.Fatalf("return_version_withdrawn = %s %s, want urn:civiclevy:filing ReturnVersionWithdrawn",
+			source, schema)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["return_version_withdrawn"]; !linked {
+		t.Fatal("x-catalogue does not list return_version_withdrawn")
+	}
+	fixture := readFilingFixture(t, "return_version_withdrawn.json")
+	schemaDef := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["ReturnVersionWithdrawn"])
+	for _, failure := range validateValueAgainstSchema(spec, schemaDef, fixture, "$", 0) {
+		t.Errorf("return_version_withdrawn.json does not match ReturnVersionWithdrawn: %s", failure)
+	}
+}
+
 func TestFilingLiabilityHandoffCatalogueMatchesDTOsAndFixtures(t *testing.T) {
 	t.Parallel()
 	spec := filingDocument(t)
