@@ -157,6 +157,7 @@ const (
 	ReasonReturnAlreadyExists              Code = "return_already_exists"
 	ReasonRuleMissing                      Code = "rule_missing"
 	ReasonExtensionLimitReached            Code = "extension_limit_reached"
+	ReasonHandoffNotRefused                Code = "handoff_not_refused"
 	ReasonExtensionAlreadyPending          Code = "extension_already_pending"
 	ReasonObligationAlreadyFiled           Code = "obligation_already_filed"
 	ReasonRequestAlreadyOpen               Code = "request_already_open"
@@ -234,6 +235,7 @@ func AllConflictReasons() []Code {
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
 		ReasonReportNotReady, ReasonReplayUnavailable,
+		ReasonHandoffNotRefused,
 	}
 }
 

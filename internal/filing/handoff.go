@@ -44,7 +44,7 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 		return fmt.Errorf("build handoff business reference for %s/v%d: %w",
 			record.returnRef, record.versionNo, err)
 	}
-	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record); err != nil {
+	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record, input.now); err != nil {
 		return err
 	}
 	if err := insertLiabilityHandoffEntry(ctx, tx, handoffRef, businessRef, record, input); err != nil {
@@ -63,14 +63,15 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 }
 
 func insertLiabilityHandoff(ctx context.Context, tx pgx.Tx, handoffRef string,
-	record assessmentVersionRecord,
+	record assessmentVersionRecord, requestedAt time.Time,
 ) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO liability_handoff
-		 (reference, "return", registration_reference, cause, state, revision)
-		 VALUES ($1, $2, $3, $4, $5, 1)`,
+		 (reference, "return", registration_reference, cause, state, revision,
+		  requested_at)
+		 VALUES ($1, $2, $3, $4, $5, 1, $6)`,
 		handoffRef, record.returnRef, record.registrationReference,
-		HandoffCauseFirstPosting, HandoffStateRequested); err != nil {
+		HandoffCauseFirstPosting, HandoffStateRequested, requestedAt.UTC()); err != nil {
 		return fmt.Errorf("insert liability handoff %s for %s: %w",
 			handoffRef, record.returnRef, err)
 	}

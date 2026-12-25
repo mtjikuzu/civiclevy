@@ -269,6 +269,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 			paperReceipts := paper.NewHandler(services.FilingStore, pack, c,
 				paper.WithReceiptSigner(FilingReceiptSigner(receiptSigner)))
 			deemed := filing.NewDeemedAssessmentHandler(services.FilingStore, pack, c)
+			handoffs := filing.NewHandoffHandler(services.FilingStore, pack, c)
 			opts = append(opts,
 				server.WithRoute(filing.DeemedAssessmentsPath, deemed),
 				server.WithRoute(filing.DeemedAssessmentPath, deemed),
@@ -285,6 +286,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
 				server.WithRoute(filing.FilingWorkPath, requests),
 				server.WithRoute(filing.GroupExtensionRequestsPath, requests),
+				server.WithRoute(filing.LiabilityHandoffRetryPath, handoffs),
+				server.WithRoute(filing.LiabilityHandoffsPath, handoffs),
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),

@@ -13,7 +13,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
@@ -133,8 +135,8 @@ func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant
 	t.Helper()
 	statements := []string{
 		`INSERT INTO registration_view
-		 (registration_reference, taxpayer_reference, tax_type, state, view_state, revision)
-		 VALUES ($1, $2, 'vat', 'active', 'ready', 1)`,
+		 (registration_reference, taxpayer_reference, tax_type, office, state, view_state, revision)
+		 VALUES ($1, $2, 'vat', 'A', 'active', 'ready', 1)`,
 		`INSERT INTO obligation
 		 (reference, registration_reference, return_type, period_start, period_end,
 		  opens_on, statutory_due_date, effective_due_date, state)
@@ -152,11 +154,18 @@ func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant
 		         '{"fields":{}}'::jsonb, repeat('0', 64), 'principal-owner', $2,
 		         '2027-01-05', 3)`,
 		`INSERT INTO liability_handoff
-		 (reference, "return", registration_reference, cause, state, revision)
-		 VALUES ('HND-000001', $2, $1, 'first_posting', 'requested', 1)`,
+		 (reference, "return", registration_reference, cause, state, revision, requested_at)
+		 VALUES ('HND-000001', $2, $1, 'first_posting', 'requested', 1, $3)`,
 		`INSERT INTO liability_handoff_entry
 		 (handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
 		 VALUES ('HND-000001', 1, 'post', 'RET-000001/v1/post/1', 1, 4250000, 'example', '')`,
+		`INSERT INTO assessment
+		 ("return", version_no, outcome, definition_code, definition_version,
+		  pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
+		  computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on)
+		 VALUES ($1, 1, 'passed', 'vat_return', 1, 'EXAMPLE-1', repeat('a', 64), 1,
+		         '[]'::jsonb, repeat('0', 64), '{}'::jsonb, 4250000, 4250000,
+		         'example', '2027-01-20', '2027-01-05')`,
 	}
 	for i, statement := range statements {
 		var args []any
@@ -170,7 +179,9 @@ func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant
 		case 3:
 			args = []any{wiringReturnReference, instant}
 		case 4:
-			args = []any{wiringRegistration, wiringReturnReference}
+			args = []any{wiringRegistration, wiringReturnReference, instant}
+		case 6:
+			args = []any{wiringReturnReference}
 		default:
 			args = nil
 		}
@@ -180,7 +191,7 @@ func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant
 	}
 }
 
-func assertFilingHandoffPosted(t *testing.T, filingStore *store.Store) {
+func assertFilingHandoffPosted(t *testing.T, filingStore *store.Store, wantHandoffRevision int) {
 	t.Helper()
 	var handoffState, journal, versionState string
 	var handoffRevision, versionRevision int
@@ -195,7 +206,7 @@ func assertFilingHandoffPosted(t *testing.T, filingStore *store.Store) {
 		t.Fatalf("read filing handoff posting state: %v", err)
 	}
 	if handoffState != filing.HandoffStateAcknowledged || journal != "JRN-000001" ||
-		handoffRevision != 2 || versionState != filing.ReturnStatePosted ||
+		handoffRevision != wantHandoffRevision || versionState != filing.ReturnStatePosted ||
 		versionRevision != 4 {
 		t.Fatalf("filing handoff posting = %s journal=%s rev=%d version=%s rev=%d",
 			handoffState, journal, handoffRevision, versionState, versionRevision)
@@ -327,7 +338,7 @@ func TestAccountingReceiverUnavailableThenRetriedThroughProductionWiring(t *test
 	assertAccountingJournalRows(t, accountingStore, 1)
 	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged, 1)
 	assertAccountingDispatch(t, dispatcher, 1, 0)
-	assertFilingHandoffPosted(t, filingStore)
+	assertFilingHandoffPosted(t, filingStore, 2)
 	assertAccountingDispatch(t, dispatcher, 0, 0)
 	assertAccountingJournalRows(t, accountingStore, 1)
 	assertAccountingSourceDescriptor(t, accountingStore)
@@ -374,18 +385,61 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 		[]byte(`{"`+wiringPostReference+`":"account_closed"}`))
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
+	pack, err := countrypack.Default(c)
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
 	registryStore, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
 	seedAccountingWiringHandoff(t, filingStore, instant)
 	handoff := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-refused", 1, instant)
 
 	assertFixtureRefusal(t, dispatcher, accountingStore, handoff.ID)
+	assertFilingHandoffRefused(t, dispatcher, filingStore)
 	if err := os.Remove(filepath.Join(dir, "refuse.json")); err != nil {
 		t.Fatalf("remove refuse fixture: %v", err)
 	}
-	appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-retried", 2, instant)
+	assertSupervisorRetry(t, filingStore, pack, c)
 	assertAcceptedAfterFixtureRemoval(t, dispatcher, accountingStore)
 	assertRegistryTaskStillRouted(t, registryStore, accountingStore, dispatcher, instant)
-	assertFilingHandoffPosted(t, filingStore)
+	assertFilingHandoffPosted(t, filingStore, 4)
+}
+
+func assertFilingHandoffRefused(t *testing.T, dispatcher *delivery.Dispatcher,
+	filingStore *store.Store,
+) {
+	t.Helper()
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	var state, reason, versionState string
+	if err := filingStore.QueryRow(t.Context(), `SELECT
+		(SELECT state FROM liability_handoff WHERE reference = 'HND-000001'),
+		(SELECT refusal_reason FROM liability_handoff WHERE reference = 'HND-000001'),
+		(SELECT state FROM return_version WHERE "return" = $1)`,
+		wiringReturnReference).Scan(&state, &reason, &versionState); err != nil {
+		t.Fatalf("read refused handoff state: %v", err)
+	}
+	if state != filing.HandoffStateRefused || reason != "account_closed" ||
+		versionState != filing.ReturnStateHandedOver {
+		t.Fatalf("refused handoff = %s %q version %s", state, reason, versionState)
+	}
+}
+
+func assertSupervisorRetry(t *testing.T, filingStore *store.Store,
+	pack *countrypack.Pack, c clock.Clock,
+) {
+	t.Helper()
+	supervisor := auth.Principal{
+		ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor},
+		Office: "A", Offices: []auth.Office{"A"},
+	}
+	view, err := filing.NewHandoffService(filingStore, pack, c).Retry(
+		t.Context(), supervisor, wiringHandoffReference)
+	if err != nil {
+		t.Fatalf("retry refused handoff: %v", err)
+	}
+	if view.State != filing.HandoffStateRequested || view.Attempts != 1 ||
+		view.Revision != 3 || view.RefusalReason != "" {
+		t.Fatalf("retried handoff view = %+v", view)
+	}
 }
 
 func assertFixtureRefusal(t *testing.T, dispatcher *delivery.Dispatcher, accountingStore *store.Store, handoffID string) {

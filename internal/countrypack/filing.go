@@ -52,6 +52,7 @@ type FilingPolicy struct {
 	Definitions             []ReturnDefinition          `json:"definitions,omitempty"`
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Extensions              FilingExtensions            `json:"extensions"`
+	Handoffs                FilingHandoffs              `json:"handoffs"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
@@ -66,6 +67,13 @@ type FilingPolicy struct {
 	// ReliefHoldFreshnessMinutes is how old Filing's relief hold checkpoint
 	// may be relative to a run's cutoff and still count as fresh.
 	ReliefHoldFreshnessMinutes int `json:"reliefHoldFreshnessMinutes"`
+}
+
+// FilingHandoffs holds the pack's liability handoff settings.
+type FilingHandoffs struct {
+	// StalledAfterDays is how many statutory local days a requested handoff
+	// may wait before it is shown as stalled.
+	StalledAfterDays int `json:"stalledAfterDays"`
 }
 
 // FilingSchedules holds the pack-wide schedule limits.
@@ -179,6 +187,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkExtensions(); err != nil {
 		return err
 	}
+	if err := p.checkHandoffs(); err != nil {
+		return err
+	}
 	if err := p.checkFinalReturn(); err != nil {
 		return err
 	}
@@ -247,6 +258,14 @@ func (p *Pack) checkExtensions() error {
 	}
 	if e.GroupMaxMembers <= 0 || e.GroupMaxMembers > maxGroupMembers {
 		return invalid("filing.extensions.groupMaxMembers", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkHandoffs() error {
+	days := p.Filing.Handoffs.StalledAfterDays
+	if days <= 0 || days > maxDueRuleDays {
+		return invalid("filing.handoffs.stalledAfterDays", reasonImpossibleRange)
 	}
 	return nil
 }

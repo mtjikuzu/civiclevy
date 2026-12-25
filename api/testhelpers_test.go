@@ -99,6 +99,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	paperReceipts := paper.NewHandler(st, pack, c,
 		paper.WithReceiptSigner(wiring.FilingReceiptSigner(signer)))
 	deemed := filing.NewDeemedAssessmentHandler(st, pack, c)
+	handoffs := filing.NewHandoffHandler(st, pack, c)
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
@@ -123,6 +124,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.FilingRequestWithdrawalPath, requests),
 		server.WithRoute(filing.FilingWorkPath, requests),
 		server.WithRoute(filing.GroupExtensionRequestsPath, requests),
+		server.WithRoute(filing.LiabilityHandoffRetryPath, handoffs),
+		server.WithRoute(filing.LiabilityHandoffsPath, handoffs),
 		server.WithRoute(filing.ObligationReturnsPath, returns),
 		server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 		server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
