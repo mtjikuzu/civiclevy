@@ -56,7 +56,11 @@ CI enforces the roadmap's 85% per-package minimum for the Filing packages (`inte
 
 ### Test time budget
 
-CI must finish within 10 minutes: the `build` job sets `timeout-minutes: 10` and takes under 4 today. When a change pushes it toward the limit, cut test setup cost rather than raising the limit or trimming tests. `storetest` clones each test database from a migrated template instead of re-running every migration, and CI turns off durability (`fsync`, `synchronous_commit`, `full_page_writes`) on its throwaway PostgreSQL. A disposable local server runs the suite much faster with the same settings: add `-c fsync=off -c synchronous_commit=off -c full_page_writes=off` to the `docker run` command above.
+The single CI job has a 10-minute limit. Aim for seven minutes or less by reducing setup costs while keeping the full test suite.
+
+`storetest.New(t)` clones a template with the registry migrations already applied. Use `storetest.MigratedURL(t)` when multiple stores need the same database. Use `storetest.URL(t)` when testing migrations from a blank database.
+
+CI turns off durability on its throwaway PostgreSQL server. To do the same on a disposable local server, add `-c fsync=off -c synchronous_commit=off -c full_page_writes=off` to the `docker run` command above.
 
 ## Style and checks
 
