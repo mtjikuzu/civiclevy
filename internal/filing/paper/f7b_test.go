@@ -710,7 +710,7 @@ func TestF7bObligationStateRules(t *testing.T) {
 
 func TestF7bValidationRefusesBadValuesWithoutWriting(t *testing.T) {
 	t.Parallel()
-	if msg := (&ValidationError{Issues: []api.FieldError{{}}}).Error(); msg == "" {
+	if (&ValidationError{Issues: []api.FieldError{{}}}).Error() == "" {
 		t.Fatal("ValidationError message is empty")
 	}
 	env := newF7bEnv(t, nil)

@@ -236,8 +236,10 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DocumentView{}, err
 	}
-	if err := insertPaperDocument(ctx, tx, documentRef, receipt.Reference, record,
-		in, captureMode, actor); err != nil {
+	if err := insertPaperDocument(ctx, tx, paperDocumentInsert{
+		reference: documentRef, receipt: receipt.Reference, record: record,
+		input: in, captureMode: captureMode, actor: actor,
+	}); err != nil {
 		return DocumentView{}, err
 	}
 	if err := filePaperObligation(ctx, tx, record, documentRef, actor, now, in.StampDate); err != nil {
@@ -324,20 +326,28 @@ func (s *Service) issueFactReceipt(ctx context.Context, tx pgx.Tx, documentRef s
 	return view, nil
 }
 
-func insertPaperDocument(ctx context.Context, tx pgx.Tx, documentRef, receiptRef string,
-	record paperObligation, in ReceiptInput, captureMode string, actor auth.Principal,
-) error {
+type paperDocumentInsert struct {
+	reference   string
+	receipt     string
+	record      paperObligation
+	input       ReceiptInput
+	captureMode string
+	actor       auth.Principal
+}
+
+func insertPaperDocument(ctx context.Context, tx pgx.Tx, insert paperDocumentInsert) error {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO paper_document
 		 (reference, receipt, registration_reference, return_type, obligation,
 		  stamp_date, office, capture_mode, state, batch, barcode_token,
 		  received_by, resulting_return, resulting_version, revision)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', '', $10, '', 0, 1)`,
-		documentRef, receiptRef, record.registrationReference, in.ReturnType,
-		record.obligation.Reference, in.StampDate, in.Office, captureMode,
-		DocumentStateReceived, actor.ID.String())
+		insert.reference, insert.receipt, insert.record.registrationReference,
+		insert.input.ReturnType, insert.record.obligation.Reference,
+		insert.input.StampDate, insert.input.Office, insert.captureMode,
+		DocumentStateReceived, insert.actor.ID.String())
 	if err != nil {
-		return fmt.Errorf("insert paper document %s: %w", documentRef, err)
+		return fmt.Errorf("insert paper document %s: %w", insert.reference, err)
 	}
 	return nil
 }
