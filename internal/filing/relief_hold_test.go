@@ -184,10 +184,20 @@ func TestF6cReliefHoldFreshnessUsesPackTolerance(t *testing.T) {
 	if err != nil || fresh {
 		t.Fatalf("fresh with no checkpoint = %v, %v; want not fresh", fresh, err)
 	}
+	if all, err := holds.Holds(t.Context()); err != nil || len(all) != 0 {
+		t.Fatalf("empty relief holds = %+v, %v; want none", all, err)
+	}
+	if _, found, err := holds.Hold(t.Context(), "HOLD-missing"); err != nil || found {
+		t.Fatalf("missing relief hold found=%v err=%v, want none", found, err)
+	}
 
 	inbox := newReliefHoldInbox(st)
 	if err := inbox.Receive(t.Context(), filing.Destination, placedReliefHoldEvent(t, "evt-fresh-1")); err != nil {
 		t.Fatalf("receive placed hold: %v", err)
+	}
+	placedHold, found, err := holds.Hold(t.Context(), reliefHoldReference)
+	if err != nil || !found || placedHold.PlacedAt.IsZero() || !placedHold.LiftedAt.IsZero() {
+		t.Fatalf("placed hold = %+v found=%v err=%v", placedHold, found, err)
 	}
 	for _, tc := range []struct {
 		name    string
@@ -239,6 +249,12 @@ func TestF6cReliefHoldViewRefusesInvalidEventsWithoutMutation(t *testing.T) {
 		event filing.Event
 		want  error
 	}{
+		{
+			name: "missing event id",
+			event: reliefHoldEvent(t, "", filing.EventTypeReliefHoldPlaced,
+				filing.EnforcementSource, reliefPlacedEventTime, placed),
+			want: domain.ErrMalformedPayload,
+		},
 		{
 			name: "unknown version",
 			event: reliefHoldEvent(t, "evt-bad-version", filing.EventTypeReliefHoldPlaced,
@@ -297,6 +313,12 @@ func TestF6cReliefHoldViewRefusesInvalidEventsWithoutMutation(t *testing.T) {
 
 func TestReliefHoldsRejectMissingConfiguration(t *testing.T) {
 	t.Parallel()
+	if !filing.IsReliefHoldEventType(filing.EventTypeReliefHoldPlaced) ||
+		!filing.IsReliefHoldEventType(filing.EventTypeReliefHoldLifted) ||
+		filing.IsReliefHoldEventType(filing.EventTypeFilingRegistrationStart) ||
+		filing.IsReliefHoldEventType("") {
+		t.Fatal("IsReliefHoldEventType did not recognise exactly the two hold event types")
+	}
 	st := openFilingTestStore(t)
 	if _, _, err := (*filing.ReliefHolds)(nil).Hold(t.Context(), "HOLD-000001"); err == nil {
 		t.Fatal("nil relief holds Hold = nil error, want error")
@@ -323,5 +345,65 @@ func TestReliefHoldsRejectMissingConfiguration(t *testing.T) {
 	}
 	if _, _, err := holds.Hold(t.Context(), ""); err == nil {
 		t.Fatal("Hold without reference = nil error, want error")
+	}
+	if err := holds.Heartbeat(t.Context(), "", reliefPlacedEventTime); err == nil {
+		t.Fatal("Heartbeat without source = nil error, want error")
+	}
+	if err := holds.Heartbeat(t.Context(), filing.EnforcementSource, time.Time{}); err == nil {
+		t.Fatal("Heartbeat without time = nil error, want error")
+	}
+}
+
+func TestReliefHoldProjectorRefusesInvalidApplication(t *testing.T) {
+	t.Parallel()
+	projector := filing.NewReliefHoldProjector()
+	placed := placedReliefHoldEvent(t, "evt-projector-1")
+	if err := projector.Apply(t.Context(), nil, placed); err == nil {
+		t.Fatal("Apply without transaction = nil error, want error")
+	}
+	failing := &stubTx{err: errors.New("exec failed")}
+	cases := []struct {
+		name  string
+		tx    *stubTx
+		event filing.Event
+	}{
+		{name: "missing source", tx: &stubTx{}, event: func() filing.Event {
+			event := placed
+			event.Source = ""
+			return event
+		}()},
+		{name: "missing event time", tx: &stubTx{}, event: func() filing.Event {
+			event := placed
+			event.Time = time.Time{}
+			return event
+		}()},
+		{name: "unsupported type", tx: &stubTx{}, event: func() filing.Event {
+			event := placed
+			event.Type = "io.civiclevy.enforcement.other"
+			return event
+		}()},
+		{name: "malformed placed", tx: &stubTx{}, event: func() filing.Event {
+			event := placed
+			event.Data = json.RawMessage(`{"schema_id":"ReliefHoldPlaced","schema_version":1}`)
+			return event
+		}()},
+		{name: "malformed lifted", tx: &stubTx{}, event: func() filing.Event {
+			event := placed
+			event.Type = filing.EventTypeReliefHoldLifted
+			event.Data = json.RawMessage(`{"schema_id":"ReliefHoldLifted","schema_version":1}`)
+			return event
+		}()},
+		{name: "place write fails", tx: failing, event: placed},
+		{name: "lift write fails", tx: failing, event: func() filing.Event {
+			event := placed
+			event.Type = filing.EventTypeReliefHoldLifted
+			event.Data = readHandoffFixture(t, "relief_hold_lifted.json")
+			return event
+		}()},
+	}
+	for _, tc := range cases {
+		if err := projector.Apply(t.Context(), tc.tx, tc.event); err == nil {
+			t.Fatalf("%s: Apply = nil error, want error", tc.name)
+		}
 	}
 }
