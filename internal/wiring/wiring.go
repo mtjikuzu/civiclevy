@@ -83,6 +83,7 @@ type buildOptions struct {
 	filingStore      *store.Store
 	accountingStore  *store.Store
 	enforcementStore *store.Store
+	filingMode       FilingMode
 }
 
 func checkStartupFilingAuthority(ctx context.Context, config buildOptions) error {
@@ -131,6 +132,10 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	config := buildOptions{}
 	for _, opt := range buildOpts {
 		opt(&config)
+	}
+	filingMode, err := resolveFilingMode(config.filingMode, getenv)
+	if err != nil {
+		return nil, err
 	}
 	if err := checkStartupFilingAuthority(ctx, config); err != nil {
 		return nil, err
@@ -195,6 +200,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	} else {
 		regOpts = append(regOpts, registration.WithSuspensionFilingPort(suspensionFiling))
 	}
+	regOpts = withFilingReadPorts(regOpts, filingMode, config.filingStore)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
