@@ -186,9 +186,8 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
 		return ReturnVersionView{}, err
 	}
-	if !record.hasDraft {
-		return ReturnVersionView{}, domain.NewConflict(domain.ReasonDraftMissing,
-			returnVersionPointerDraft, "the return has no draft to submit")
+	if err := checkSubmittableDraft(record); err != nil {
+		return ReturnVersionView{}, err
 	}
 	definition, err := submissionDefinition(s.pack, record)
 	if err != nil {
@@ -238,6 +237,17 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		return ReturnVersionView{}, err
 	}
 	return loadReturnVersion(ctx, tx, s.pack, ref, versionNo, true)
+}
+
+func checkSubmittableDraft(record returnSubmissionRecord) error {
+	if record.taxReturn.LatestVersionNo > 0 {
+		return returnAlreadyFiled(record.taxReturn.Reference)
+	}
+	if !record.hasDraft {
+		return domain.NewConflict(domain.ReasonDraftMissing,
+			returnVersionPointerDraft, "the return has no draft to submit")
+	}
+	return nil
 }
 
 func submissionDefinition(pack *countrypack.Pack,

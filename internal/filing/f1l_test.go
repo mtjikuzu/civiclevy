@@ -358,7 +358,7 @@ func TestF1lRepeatedIdempotencyKeyReturnsStoredReplyAndOneVersion(t *testing.T) 
 
 	before := f1lSnapshot(t, st)
 	otherKey := f1lSubmit(t, handler, f1eOwner1(), opened.Reference, `{}`, "new-key")
-	f1iAssertProblem(t, otherKey, http.StatusConflict, "/draft", "draft_missing")
+	f1iAssertProblem(t, otherKey, http.StatusConflict, "/return", "return_already_filed")
 	if f1lSnapshot(t, st) != before {
 		t.Fatalf("second submission with a new key changed stored state")
 	}
@@ -648,7 +648,7 @@ func TestF1lConcurrentSubmissionsCreateOneVersion(t *testing.T) {
 			created++
 		case http.StatusConflict:
 			refused++
-			f1iAssertProblem(t, rec, http.StatusConflict, "/draft", "draft_missing")
+			f1iAssertProblem(t, rec, http.StatusConflict, "/return", "return_already_filed")
 		default:
 			t.Fatalf("unexpected concurrent submission status %d: %s", rec.Code, rec.Body.String())
 		}

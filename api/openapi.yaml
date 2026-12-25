@@ -211,6 +211,7 @@ info:
     - `draft_not_valid`
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
+    - `return_already_filed`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -1281,7 +1282,7 @@ paths:
       operationId: post_api_v1_obligations_obligation_returns
       tags: [Filing]
       summary: Open a return with an empty draft
-      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. Only the applicant owner may open it. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing return answers return_already_exists. A missing definition answers 422 definition_not_found at /return_type.
+      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. Only the applicant owner may open it. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing draft return answers return_already_exists; a filed obligation answers return_already_filed at /return naming the existing return. A missing definition answers 422 definition_not_found at /return_type.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1551,7 +1552,7 @@ paths:
       operationId: post_api_v1_returns_return_submission
       tags: [Filing]
       summary: Submit a return draft as an immutable version
-      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A missing draft answers 409 draft_missing, an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
+      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A return that already has a version answers 409 return_already_filed at /return naming the return; a missing draft answering draft_missing is refused only when no version exists; an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -10730,6 +10731,7 @@ components:
         - draft_not_valid
         - authority_initiated_not_cancellable
         - version_in_flight
+        - return_already_filed
 
     ForbiddenReason:
       type: string

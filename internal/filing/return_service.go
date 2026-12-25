@@ -27,6 +27,7 @@ const (
 	returnReferencePrefix = "return-"
 
 	pointerObligation        = "/obligation"
+	pointerReturn            = "/return"
 	staleDraftRevisionDetail = "revision does not match the current draft revision"
 )
 
@@ -210,15 +211,23 @@ func checkObligationReturnable(ctx context.Context, tx pgx.Tx, o Obligation,
 	if err := refusedObligationState(live.State); err != nil {
 		return err
 	}
-	existing, err := returnExistsForObligation(ctx, tx, o.Reference)
+	existing, err := returnReferenceForObligation(ctx, tx, o.Reference)
 	if err != nil {
 		return err
 	}
-	if existing || o.State == obligationStateFiled {
+	if existing != "" && (o.State == obligationStateFiled || o.FiledReturn != "") {
+		return returnAlreadyFiled(existing)
+	}
+	if existing != "" || o.State == obligationStateFiled {
 		return domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
 			"a return already exists for this obligation")
 	}
 	return nil
+}
+
+func returnAlreadyFiled(ref string) error {
+	return domain.NewConflict(domain.ReasonReturnAlreadyFiled, pointerReturn,
+		"return "+ref+" is already filed for this obligation; submit an amendment instead")
 }
 
 func refusedObligationState(state string) error {
@@ -274,14 +283,17 @@ func authorizeReturnCommand(viewState, owner string, actor auth.Principal) error
 	return nil
 }
 
-func returnExistsForObligation(ctx context.Context, tx pgx.Tx, obligationRef string) (bool, error) {
-	var exists bool
-	if err := tx.QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM tax_return WHERE obligation = $1)`,
-		obligationRef).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check return for obligation %s: %w", obligationRef, err)
+func returnReferenceForObligation(ctx context.Context, tx pgx.Tx, obligationRef string) (string, error) {
+	var reference string
+	err := tx.QueryRow(ctx,
+		`SELECT reference FROM tax_return WHERE obligation = $1`, obligationRef).Scan(&reference)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
 	}
-	return exists, nil
+	if err != nil {
+		return "", fmt.Errorf("find return for obligation %s: %w", obligationRef, err)
+	}
+	return reference, nil
 }
 
 func insertReturnDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal,
