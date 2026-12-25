@@ -307,6 +307,10 @@ func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
 	if err := checkOriginalSubmissionState(in.record); err != nil {
 		return 0, "", "", err
 	}
+	state, err := submissionInitialState(ctx, tx, in.record.taxReturn.Reference)
+	if err != nil {
+		return 0, "", "", err
+	}
 	canonical, digest, rows, err := canonicalSubmittedContent(in.definition, s.pack,
 		in.content, in.nilReturn)
 	if err != nil {
@@ -325,7 +329,7 @@ func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
 		channel: in.command.channel, kind: kind, priorVersion: priorVersion,
 		reason: reason, nilReturn: in.nilReturn, content: canonical, digest: digest,
 		rows: rows, acknowledged: in.acknowledged, actor: actor,
-		now: in.command.now, day: in.command.day,
+		now: in.command.now, day: in.command.day, state: state,
 	}); err != nil {
 		return 0, "", "", err
 	}
@@ -625,6 +629,7 @@ type returnVersionInsert struct {
 	actor        auth.Principal
 	now          time.Time
 	day          string
+	state        string
 }
 
 func submittedOnBehalfOf(actor auth.Principal, record returnSubmissionRecord) string {
@@ -639,16 +644,20 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 	if err != nil {
 		return fmt.Errorf("encode acknowledged warnings: %w", err)
 	}
+	state, revision := in.state, 1
+	if state == ReturnStateAwaitingPrior {
+		revision = 2
+	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO return_version
 		 ("return", version_no, kind, prior_version, state, channel, definition_code,
 		  definition_version, content, content_digest, nil, reason, acknowledged_warnings,
 		  submitted_by, on_behalf_of, filed_at, filed_on, revision)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
 		in.record.taxReturn.Reference, in.versionNo, in.kind, in.priorVersion,
-		ReturnStateSubmitted, in.channel, in.definition.ReturnType, in.definition.Version,
+		state, in.channel, in.definition.ReturnType, in.definition.Version,
 		in.content, in.digest, in.nilReturn, in.reason, acknowledged, in.actor.ID.String(),
-		submittedOnBehalfOf(in.actor, in.record), in.now.UTC(), in.day)
+		submittedOnBehalfOf(in.actor, in.record), in.now.UTC(), in.day, revision)
 	if err != nil {
 		return fmt.Errorf("insert return version %s/v%d: %w",
 			in.record.taxReturn.Reference, in.versionNo, err)
@@ -657,15 +666,21 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 		in.versionNo, in.rows); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx,
-		`INSERT INTO return_version_history
-		 ("return", version_no, sequence, from_state, to_state, cause, actor, recorded_at)
-		 VALUES ($1, $2, 1, '', $3, $4, $5, $6)`,
-		in.record.taxReturn.Reference, in.versionNo, ReturnStateSubmitted,
-		returnVersionCauseSubmitted, in.actor.ID.String(), in.now.UTC())
-	if err != nil {
-		return fmt.Errorf("append return version history %s/v%d: %w",
-			in.record.taxReturn.Reference, in.versionNo, err)
+	if err := appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
+		returnRef: in.record.taxReturn.Reference, versionNo: in.versionNo,
+		fromState: "", toState: ReturnStateSubmitted,
+		cause: returnVersionCauseSubmitted, actor: in.actor.ID.String(), now: in.now.UTC(),
+	}); err != nil {
+		return err
+	}
+	if state == ReturnStateAwaitingPrior {
+		if err := appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
+			returnRef: in.record.taxReturn.Reference, versionNo: in.versionNo,
+			fromState: ReturnStateSubmitted, toState: ReturnStateAwaitingPrior,
+			cause: returnVersionCauseAwaitingPrior, actor: in.actor.ID.String(), now: in.now.UTC(),
+		}); err != nil {
+			return err
+		}
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE tax_return SET latest_version_no = $2, revision = revision + 1

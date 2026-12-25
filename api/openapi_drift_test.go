@@ -305,6 +305,9 @@ func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[st
 }
 
 func expectedSuccessStatus(item specOperation) string {
+	if item.Method == "POST" && item.Path == "/api/v1/return-submission-batches" {
+		return "202"
+	}
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
@@ -313,6 +316,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
 		item.Path == "/api/v1/returns/{return}/amendments" ||
 		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
+		item.Path == "/api/v1/returns/{return}/revision-requests" ||
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
 		item.Path == "/api/v1/group-extension-requests" ||
 		item.Path == "/api/v1/paper-documents/{document}/intake-corrections" ||
@@ -558,6 +562,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingPerformanceReport":           reflect.TypeOf(filing.PerformanceReport{}),
 		"FilingPerformanceReportRow":        reflect.TypeOf(filing.PerformanceReportRow{}),
 		"ReturnAssessment":                  reflect.TypeOf(filing.AssessmentView{}),
+		"ReturnChange":                      reflect.TypeOf(filing.ReturnChange{}),
+		"ReturnComparison":                  reflect.TypeOf(filing.ReturnComparison{}),
 		"ReturnValidation":                  reflect.TypeOf(filing.ReturnValidation{}),
 		"ReturnValidationWarning":           reflect.TypeOf(filing.ReturnValidationWarning{}),
 		"ScheduleUpload":                    reflect.TypeOf(filing.ScheduleUploadView{}),
@@ -568,6 +574,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"DeemedAssessment":                  reflect.TypeOf(filing.DeemedAssessmentView{}),
 		"DeemedBaseline":                    reflect.TypeOf(filing.DeemedBaselineView{}),
 		"ReturnReceipt":                     reflect.TypeOf(filing.ReturnReceiptView{}),
+		"SubmissionBatch":                   reflect.TypeOf(filing.SubmissionBatchView{}),
 		"ReceiptVerification":               reflect.TypeOf(filing.ReceiptVerificationView{}),
 		"FilingReceiptPrint":                reflect.TypeOf(paper.PrintView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
@@ -637,7 +644,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
+		"SubmissionBatchRequest":                {reflect.TypeOf(filing.SubmissionBatchInput{}), []string{"items"}},
 		"ReturnAmendmentRequest":                {reflect.TypeOf(filing.ReturnAmendmentInput{}), []string{"reason"}},
+		"OfficerRevisionRequest":                {reflect.TypeOf(filing.OfficerRevisionRequestInput{}), []string{"reason", "fields"}},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"IntakeCorrectionRequest":               {reflect.TypeOf(paper.IntakeCorrectionInput{}), []string{"reason"}},
 		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},

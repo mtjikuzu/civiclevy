@@ -81,11 +81,12 @@ type ReturnView struct {
 // ReturnService creates, reads, saves and discards return drafts inside
 // Filing's own schema.
 type ReturnService struct {
-	store         *store.Store
-	pack          *countrypack.Pack
-	clock         clock.Clock
-	receiptSigner ReceiptSigner
-	assessment    *AssessmentService
+	store                   *store.Store
+	pack                    *countrypack.Pack
+	clock                   clock.Clock
+	receiptSigner           ReceiptSigner
+	receiptDocumentRenderer ReceiptDocumentRenderer
+	assessment              *AssessmentService
 }
 
 // ReturnServiceOption configures a ReturnService.
@@ -95,6 +96,12 @@ type ReturnServiceOption func(*ReturnService)
 // receipts. Wiring adapts the credential signer to ReceiptSigner.
 func WithReceiptSigner(signer ReceiptSigner) ReturnServiceOption {
 	return func(s *ReturnService) { s.receiptSigner = signer }
+}
+
+// WithReceiptDocumentRenderer supplies the shared document renderer used to
+// show filing receipts as PDFs. Wiring adapts the credential signer to it.
+func WithReceiptDocumentRenderer(renderer ReceiptDocumentRenderer) ReturnServiceOption {
+	return func(s *ReturnService) { s.receiptDocumentRenderer = renderer }
 }
 
 // NewReturnService builds the draft return service over a Filing store.

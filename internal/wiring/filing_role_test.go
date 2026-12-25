@@ -183,7 +183,8 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 		"relief_check_skip", "relief_hold_view", "request", "request_contributor",
 		"request_history", "request_vote", "return_draft", "return_schedule_row",
 		"return_standing", "return_version", "return_version_history",
-		"schedule_upload", "schedule_upload_row", "source_checkpoint", "tax_return",
+		"schedule_upload", "schedule_upload_row", "source_checkpoint",
+		"submission_batch", "submission_batch_item", "tax_return",
 	}
 	var tables []string
 	rows, err := conn.Query(t.Context(),
