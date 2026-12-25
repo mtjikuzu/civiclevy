@@ -592,6 +592,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
 - `return_already_filed`
+- `deemed_not_eligible`
+- `actual_return_exists`
 - `replay_unavailable`
 - `report_not_ready`
 
@@ -622,9 +624,13 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions` | `get_api_v1_return_definitions` |
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
+| GET | `/api/v1/obligations/{obligation}/deemed-baseline` | `get_api_v1_obligations_obligation_deemed_baseline` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
 | POST | `/api/v1/group-extension-requests` | `post_api_v1_group_extension_requests` |
 | POST | `/api/v1/obligations/{obligation}/waiver-requests` | `post_api_v1_obligations_obligation_waiver_requests` |
+| POST | `/api/v1/deemed-assessments` | `post_api_v1_deemed_assessments` |
+| PUT | `/api/v1/deemed-assessments/{id}` | `put_api_v1_deemed_assessments_id` |
+| POST | `/api/v1/deemed-assessments/{id}/submission` | `post_api_v1_deemed_assessments_id_submission` |
 | GET | `/api/v1/filing-requests/{request}` | `get_api_v1_filing_requests_request` |
 | GET | `/api/v1/filing-requests/{request}/members` | `get_api_v1_filing_requests_request_members` |
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
@@ -1477,6 +1483,34 @@ and another open waiver request for the same obligation answers `409`
 `request_already_open`. An approval by a second person moves the obligation to
 `waived`, records the move and publishes `obligation_waived`; reminders and
 escalation stop.
+
+`GET /api/v1/obligations/{obligation}/deemed-baseline` lets an enforcement
+officer or enforcement manager in the obligation's office and segment scope
+read deemed assessment eligibility and the baseline: the standing return
+version of the prior period, or the last period of the previous year for a
+first period, with its wire-form content, digest and filed day. A missing or
+bootstrapping registration view answers `409` `registration_view_not_ready`.
+
+`POST /api/v1/deemed-assessments` lets an enforcement officer save a draft
+request of kind `deemed_assessment` for an overdue or escalated obligation of a
+return type the pack makes `deemedEligible` with no actual return. The body has
+`amount`, a `basis` of `prior_period` or `manual_estimate`, optional estimated
+`fields` and an optional `reason`; the return definition's formulas value the
+estimate and the reply carries the estimated content and computed values. A
+return type or obligation the pack does not make eligible, or an obligation that
+is not overdue or escalated, answers `409` `deemed_not_eligible`; an actual
+return answers `409` `actual_return_exists`; another open deemed assessment
+answers `409` `request_already_open`. Missing or malformed amounts answer `422`
+at `/amount`, missing or unknown basis at `/basis`, and unknown content fields
+at their pointer.
+
+`PUT /api/v1/deemed-assessments/{id}` updates a draft under its `revision`, and
+`POST /api/v1/deemed-assessments/{id}/submission` sends it, moving it from
+`draft` to `proposed` and pinning the pack's deemed assessment approval chain
+and the obligation revision. Sending a `prior_period` basis without a prior
+standing return or a `manual_estimate` basis without a reason answers `422`
+`estimate_basis_required` at `/basis`. A request that is not draft answers `409`
+`invalid_state`; a stale draft revision answers `409` `stale_revision`.
 
 `POST /api/v1/filing-requests/{request}/decision` records an officer vote of
 `approve`, `reject` or `send_back` against the approval chain pinned on the
