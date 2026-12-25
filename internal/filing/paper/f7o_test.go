@@ -179,7 +179,7 @@ func f7oAssertCreatedView(t *testing.T, view PrepopulatedReturnView, tin string)
 }
 
 func f7oAssertPrint(t *testing.T, view PrepopulatedPrintView,
-	base PrepopulatedReturnView, want PrepopulatedReturnView, printNo int,
+	base, want PrepopulatedReturnView, printNo int,
 	printedBy string, at time.Time,
 ) {
 	t.Helper()
