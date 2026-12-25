@@ -58,14 +58,19 @@ func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 		HandoffCauseSupersede); err != nil {
 		return err
 	}
-	if err := insertLiabilityHandoffEntry(ctx, tx, handoffRef, 1, HandoffEntryReverse,
-		plan.reverseRef, record.standingVersion, plan.prior.amount,
-		plan.prior.currency, plan.prior.businessReference); err != nil {
+	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
+		handoff: handoffRef, sequence: 1, kind: HandoffEntryReverse,
+		businessRef: plan.reverseRef, versionNo: record.standingVersion,
+		amount: plan.prior.amount, currency: plan.prior.currency,
+		reverses: plan.prior.businessReference,
+	}); err != nil {
 		return err
 	}
-	if err := insertLiabilityHandoffEntry(ctx, tx, handoffRef, 2, HandoffEntryPost,
-		plan.postRef, record.versionNo, input.assessedMinor,
-		input.view.Currency, ""); err != nil {
+	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
+		handoff: handoffRef, sequence: 2, kind: HandoffEntryPost,
+		businessRef: plan.postRef, versionNo: record.versionNo,
+		amount: input.assessedMinor, currency: input.view.Currency,
+	}); err != nil {
 		return err
 	}
 	if err := appendReturnStanding(ctx, tx, record, handoffRef,

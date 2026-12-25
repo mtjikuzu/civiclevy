@@ -708,22 +708,58 @@ func TestAccountingReceiverRefusesPayloadFieldProblems(t *testing.T) {
 	}
 }
 
+type f2jReplyResult struct {
+	reply accounting.Reply
+	err   error
+}
+
 func TestAccountingReceiverSupersedeCommitsEntriesTogether(t *testing.T) {
 	t.Parallel()
 	base, st := openAccountingTestStores(t)
 	receiver := accounting.NewReceiver(st, clock.NewFixedClock(accountingInstant))
-	if reply, err := receiver.Apply(t.Context(), accounting.FilingSource,
-		firstPostingPayload(t, testHandoffReference, testAmount)); err != nil ||
-		reply.Outcome != accounting.OutcomeAcknowledged {
+	f2jApplyInitialPosting(t, receiver)
+	lockConn := f2jConnect(t, base)
+	const pauseLock int64 = 77201945
+	f2jInstallPauseTrigger(t, lockConn, pauseLock)
+	raw := f2jSupersedeRaw(t)
+	done := make(chan f2jReplyResult, 1)
+	go func() {
+		reply, applyErr := receiver.Apply(t.Context(), accounting.FilingSource, raw)
+		done <- f2jReplyResult{reply: reply, err: applyErr}
+	}()
+	f2jWaitForPause(t, lockConn)
+	reader := f2jConnect(t, base)
+	f2jAssertJournal(t, reader, 1, testAmount)
+	f2jUnlockPause(t, lockConn, pauseLock)
+	result := f2jAwaitReply(t, done)
+	if result.err != nil || result.reply.Outcome != accounting.OutcomeAcknowledged {
+		t.Fatalf("supersede after pause = %+v, %v", result.reply, result.err)
+	}
+	f2jAssertJournal(t, reader, 3, testSecondAmount)
+}
+
+func f2jConnect(t *testing.T, base string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), base)
+	if err != nil {
+		t.Fatalf("connect test session: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
+
+func f2jApplyInitialPosting(t *testing.T, receiver *accounting.Receiver) {
+	t.Helper()
+	reply, err := receiver.Apply(t.Context(), accounting.FilingSource,
+		firstPostingPayload(t, testHandoffReference, testAmount))
+	if err != nil || reply.Outcome != accounting.OutcomeAcknowledged {
 		t.Fatalf("initial posting = %+v, %v", reply, err)
 	}
-	lockConn, err := pgx.Connect(t.Context(), base)
-	if err != nil {
-		t.Fatalf("connect lock session: %v", err)
-	}
-	t.Cleanup(func() { _ = lockConn.Close(context.Background()) })
-	const pauseLock int64 = 77201945
-	if _, err := lockConn.Exec(t.Context(), `CREATE SEQUENCE accounting.test_f2j_pause_seq AS integer;
+}
+
+func f2jInstallPauseTrigger(t *testing.T, conn *pgx.Conn, pauseLock int64) {
+	t.Helper()
+	if _, err := conn.Exec(t.Context(), `CREATE SEQUENCE accounting.test_f2j_pause_seq AS integer;
 CREATE FUNCTION accounting.test_f2j_pause_after_reverse() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 BEGIN
@@ -738,9 +774,13 @@ CREATE TRIGGER test_f2j_pause BEFORE INSERT ON accounting.journal
 FOR EACH ROW EXECUTE FUNCTION accounting.test_f2j_pause_after_reverse();`); err != nil {
 		t.Fatalf("install pause trigger: %v", err)
 	}
-	if _, err := lockConn.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, pauseLock); err != nil {
+	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_lock($1)`, pauseLock); err != nil {
 		t.Fatalf("hold pause lock: %v", err)
 	}
+}
+
+func f2jSupersedeRaw(t *testing.T) []byte {
+	t.Helper()
 	supersede := handoffInput(testSecondHandoffReference, testSecondAmount)
 	supersede.Cause = filing.HandoffCauseSupersede
 	supersede.Entries = []filing.HandoffEntryInput{
@@ -753,54 +793,40 @@ FOR EACH ROW EXECUTE FUNCTION accounting.test_f2j_pause_after_reverse();`); err 
 	if err != nil {
 		t.Fatalf("build supersede: %v", err)
 	}
-	raw := marshalHandoff(t, payload)
-	type replyResult struct {
-		reply accounting.Reply
-		err   error
-	}
-	done := make(chan replyResult, 1)
-	go func() {
-		reply, applyErr := receiver.Apply(t.Context(), accounting.FilingSource, raw)
-		done <- replyResult{reply, applyErr}
-	}()
-	f2jWaitForPause(t, lockConn)
-	reader, err := pgx.Connect(t.Context(), base)
-	if err != nil {
-		t.Fatalf("connect reader session: %v", err)
-	}
-	t.Cleanup(func() { _ = reader.Close(context.Background()) })
+	return marshalHandoff(t, payload)
+}
+
+func f2jAssertJournal(t *testing.T, conn *pgx.Conn, wantCount int, wantNet string) {
+	t.Helper()
 	var count int
 	var net string
-	if err := reader.QueryRow(t.Context(), `SELECT count(*),
+	if err := conn.QueryRow(t.Context(), `SELECT count(*),
 		COALESCE(sum(CASE kind WHEN 'post' THEN amount::numeric
 		                      ELSE -amount::numeric END)::text, '0')
 		FROM accounting.journal`).Scan(&count, &net); err != nil {
-		t.Fatalf("read journal while handoff paused: %v", err)
+		t.Fatalf("read accounting journal: %v", err)
 	}
-	if count != 1 || net != testAmount {
-		t.Fatalf("journal between entries = %d rows net %s, want 1 row net %s",
-			count, net, testAmount)
+	if count != wantCount || net != wantNet {
+		t.Fatalf("journal = %d rows net %s, want %d rows net %s",
+			count, net, wantCount, wantNet)
 	}
-	if _, err := lockConn.Exec(t.Context(), `SELECT pg_advisory_unlock($1)`, pauseLock); err != nil {
+}
+
+func f2jUnlockPause(t *testing.T, conn *pgx.Conn, pauseLock int64) {
+	t.Helper()
+	if _, err := conn.Exec(t.Context(), `SELECT pg_advisory_unlock($1)`, pauseLock); err != nil {
 		t.Fatalf("release pause lock: %v", err)
 	}
+}
+
+func f2jAwaitReply(t *testing.T, done <-chan f2jReplyResult) f2jReplyResult {
+	t.Helper()
 	select {
 	case result := <-done:
-		if result.err != nil || result.reply.Outcome != accounting.OutcomeAcknowledged {
-			t.Fatalf("supersede after pause = %+v, %v", result.reply, result.err)
-		}
+		return result
 	case <-time.After(5 * time.Second):
 		t.Fatal("supersede did not finish after releasing pause")
-	}
-	if err := reader.QueryRow(t.Context(), `SELECT count(*),
-		COALESCE(sum(CASE kind WHEN 'post' THEN amount::numeric
-		                      ELSE -amount::numeric END)::text, '0')
-		FROM accounting.journal`).Scan(&count, &net); err != nil {
-		t.Fatalf("read journal after supersede commit: %v", err)
-	}
-	if count != 3 || net != testSecondAmount {
-		t.Fatalf("journal after supersede = %d rows net %s, want 3 rows net %s",
-			count, net, testSecondAmount)
+		return f2jReplyResult{}
 	}
 }
 

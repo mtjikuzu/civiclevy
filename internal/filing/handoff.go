@@ -50,8 +50,11 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 		HandoffCauseFirstPosting); err != nil {
 		return err
 	}
-	if err := insertLiabilityHandoffEntry(ctx, tx, handoffRef, 1, HandoffEntryPost,
-		businessRef, record.versionNo, input.assessedMinor, input.view.Currency, ""); err != nil {
+	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
+		handoff: handoffRef, sequence: 1, kind: HandoffEntryPost,
+		businessRef: businessRef, versionNo: record.versionNo,
+		amount: input.assessedMinor, currency: input.view.Currency,
+	}); err != nil {
 		return err
 	}
 	if err := appendReturnStanding(ctx, tx, record, handoffRef,
@@ -90,18 +93,28 @@ func insertLiabilityHandoff(ctx context.Context, tx pgx.Tx, handoffRef string,
 	return nil
 }
 
-func insertLiabilityHandoffEntry(ctx context.Context, tx pgx.Tx, handoffRef string,
-	sequence int, kind, businessRef string, versionNo int, amount int64,
-	currency, reverses string,
+type liabilityHandoffEntryInsert struct {
+	handoff     string
+	sequence    int
+	kind        string
+	businessRef string
+	versionNo   int
+	amount      int64
+	currency    string
+	reverses    string
+}
+
+func insertLiabilityHandoffEntry(ctx context.Context, tx pgx.Tx,
+	entry liabilityHandoffEntryInsert,
 ) error {
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO liability_handoff_entry
 		 (handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		handoffRef, sequence, kind, businessRef, versionNo, amount,
-		currency, reverses); err != nil {
+		entry.handoff, entry.sequence, entry.kind, entry.businessRef,
+		entry.versionNo, entry.amount, entry.currency, entry.reverses); err != nil {
 		return fmt.Errorf("insert liability handoff entry %s for %s: %w",
-			businessRef, handoffRef, err)
+			entry.businessRef, entry.handoff, err)
 	}
 	return nil
 }
