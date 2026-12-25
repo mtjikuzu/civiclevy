@@ -129,13 +129,13 @@ func TestF4gInternalUploadLimitAndPartErrors(t *testing.T) {
 	if isMaxBytesError(errors.New("other")) {
 		t.Fatal("isMaxBytesError accepted another error")
 	}
-	input, err := importPartError(draftImportInput{}, &http.MaxBytesError{Limit: 1})
-	if err != nil || !input.tooLarge {
-		t.Fatalf("max-bytes part = %+v, %v; want tooLarge", input, err)
+	upload, err := uploadPartError(multipartUpload{}, &http.MaxBytesError{Limit: 1})
+	if err != nil || !upload.tooLarge {
+		t.Fatalf("max-bytes part = %+v, %v; want tooLarge", upload, err)
 	}
-	input, err = importPartError(draftImportInput{}, errors.New("broken"))
-	if err == nil || input.tooLarge {
-		t.Fatalf("broken part = %+v, %v; want validation error", input, err)
+	upload, err = uploadPartError(multipartUpload{}, errors.New("broken"))
+	if err == nil || upload.tooLarge {
+		t.Fatalf("broken part = %+v, %v; want validation error", upload, err)
 	}
 	var validation *ReturnValidationError
 	if !errors.As(err, &validation) || len(validation.Issues) != 1 ||

@@ -611,6 +611,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `capture_started`
 - `already_issued`
 - `obligation_filed`
+- `upload_in_progress`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -667,6 +668,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/returns/{return}/draft-imports` | `post_api_v1_returns_return_draft_imports` |
 | POST | `/api/v1/returns/{return}/revision-requests` | `post_api_v1_returns_return_revision_requests` |
+| POST | `/api/v1/returns/{return}/schedule-uploads` | `post_api_v1_returns_return_schedule_uploads` |
+| GET | `/api/v1/schedule-uploads/{upload}` | `get_api_v1_schedule_uploads_upload` |
 | POST | `/api/v1/returns/{return}/submission` | `post_api_v1_returns_return_submission` |
 | POST | `/api/v1/returns/{return}/validation` | `post_api_v1_returns_return_validation` |
 | GET | `/api/v1/returns/{return}/versions` | `get_api_v1_returns_return_versions` |
@@ -1699,6 +1702,27 @@ the row and column. Only JSON and CSV are accepted; another format answers `422`
 `file_format`, and a file above `filing.uploads.maxBytes` answers `422`
 `file_too_large` at `/file`. Every refusal leaves the draft unchanged and a stale
 revision answers `409` `stale_revision`.
+
+`POST /api/v1/returns/{return}/schedule-uploads` accepts a large schedule file
+as a multipart request with a `schedule_code` part and a `file` part holding CSV
+or JSON. A CSV file has a header row naming schedule columns; a JSON file is an
+array of row objects keyed by column id. The reply is `202` with a `Location`
+header and a status body. Only CSV and JSON are accepted; another format answers
+`422` `file_format` at `/file`, a file above `filing.uploads.maxBytes` answers
+`422` `file_too_large` at `/file`, and more rows than the schedule limit answers
+`422` `schedule_row_limit` at `/schedules/<code>`. A missing `schedule_code`
+answers `422` `required` and an undefined one answers `422` `unknown_field`.
+One active upload per return answers `409` `upload_in_progress` at
+`/schedule_uploads`. The same file for the same return and schedule is stored
+once.
+
+The claimed `filing_schedule_upload` job stages and validates rows in pages,
+reports progress, and attaches the rows to the draft only when the whole file is
+clean. `GET /api/v1/schedule-uploads/{upload}` returns the state, total and
+processed row counts, issue count and every row issue by its
+`/schedules/<code>/rows/<n>/<column>` pointer. A failed upload leaves the draft
+unchanged. Submission and draft deletion are refused with `409`
+`upload_in_progress` while an upload runs.
 
 `POST /api/v1/returns/{return}/amendments` starts an amendment draft from the
 standing version with a required non-blank `reason`, copying the standing
