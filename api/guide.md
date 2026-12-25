@@ -592,6 +592,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
 - `return_already_filed`
+- `replay_unavailable`
 - `report_not_ready`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
@@ -1584,6 +1585,14 @@ and `GET /api/v1/returns/{return}/versions/{n}` reads one with its wire-form
 content, digest, state history and any post-filing findings the reader may
 see. The owner sees taxpayer-visible findings only and never an officer-only
 finding; in-scope staff see every finding. Another principal receives `404`.
+
+`GET /api/v1/returns/{return}/versions/{n}/assessment` replays the stored
+assessment from its pinned form, archived pack edition, checksum, engine
+version, rate rows and inputs, then returns the stored result with those pins
+to the owner, officers and auditors in scope. The current pack is never
+substituted. A missing archived edition, a checksum that differs from the pin
+or a recomputed result that differs from the stored one answers `409`
+`replay_unavailable` with no figure.
 
 Acceptance also issues one signed receipt for the version from a sequence in
 the submission transaction. It appears as `receipt` in the submission reply and
