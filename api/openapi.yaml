@@ -1318,6 +1318,44 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/electronic-filing-waiver-requests:
+    post:
+      operationId: post_api_v1_electronic_filing_waiver_requests
+      tags: [Filing]
+      summary: Waive mandatory electronic filing once
+      description: A maker in the obligation's office and segment scope proposes a one-time electronic filing waiver for one taxpayer TIN, return type and period. The body requires a non-blank reason. The request kind is electronic_filing_waiver and the pack's pinned approval chain requires a supervisor. A missing obligation answers 404; a filed obligation answers 409 obligation_already_filed; another open electronic filing waiver request for the same obligation answers 409 request_already_open; a missing or stale registration view answers 409 registration_view_not_ready. Approval records one unused waiver for the period without moving the obligation, and a counter receipt for that period consumes it once.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in the obligation's office and segment scope proposes a one-time electronic filing waiver for the taxpayer, return type and period. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ElectronicFilingWaiverRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ElectronicFilingWaiverRequestExample' }
+      responses:
+        '201':
+          description: Proposed electronic filing waiver request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/ElectronicFilingWaiverFilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/filing-requests/{request}:
     parameters:
       - name: request
@@ -14229,6 +14267,15 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, maxLength: 500, description: Why the filing duty should never have been due. }
+    ElectronicFilingWaiverRequest:
+      type: object
+      required: [tin, return_type, period_start, reason]
+      additionalProperties: false
+      properties:
+        tin: { type: string, description: Taxpayer TIN validated against the pack format. }
+        return_type: { type: string, description: Return type code configured by the pack. }
+        period_start: { type: string, format: date, description: First day of the obligation period. }
+        reason: { type: string, maxLength: 500, description: Why mandatory electronic filing should be waived once for this period. }
     GroupExtensionRequest:
       type: object
       required: [return_type, period_start, new_due_date, reason, members]
@@ -14291,7 +14338,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -14333,7 +14380,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -16734,6 +16781,28 @@ components:
     WaiverRequestExample:
       value:
         reason: The registration did not carry this duty for the period
+    ElectronicFilingWaiverRequestExample:
+      value:
+        tin: '000000012'
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        reason: Counter filing agreed for this period
+    ElectronicFilingWaiverFilingRequestExample:
+      value:
+        reference: request-example-1
+        kind: electronic_filing_waiver
+        subject_kind: obligation
+        subject_reference: obligation-example-1
+        subject_revision: 1
+        state: proposed
+        proposed_by: principal-maker-a
+        office: A
+        reason: Counter filing agreed for this period
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        revision: 1
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-maker-a, recorded_at: '2027-01-05T09:00:00Z' }
     FilingRequestDecisionExample:
       value:
         decision: approve

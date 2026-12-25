@@ -155,11 +155,8 @@ func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DocumentView{}, err
 	}
-	if s.pack.RequiresElectronicFiling(segment) {
-		return DocumentView{}, domain.NewConflict(domain.ReasonElectronicFilingRequired,
-			pointerChannel, "this taxpayer segment must file electronically")
-	}
-	return s.recordPaperReceipt(ctx, tx, actor, record, in, captureMode, now)
+	requiresWaiver := s.pack.RequiresElectronicFiling(segment)
+	return s.recordPaperReceipt(ctx, tx, actor, record, in, captureMode, requiresWaiver, now)
 }
 
 func (s *Service) authorizeIntakeScope(ctx context.Context, tx pgx.Tx,
@@ -225,9 +222,21 @@ func (s *Service) checkPaperChannel(returnType, periodStart string) (string, err
 
 func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, record paperObligation, in ReceiptInput,
-	captureMode string, now time.Time,
+	captureMode string, requiresWaiver bool, now time.Time,
 ) (DocumentView, error) {
 	documentRef := documentReferencePrefix + strings.ToLower(rand.Text())
+	if requiresWaiver {
+		consumed, err := filing.ConsumeElectronicFilingWaiver(ctx, tx,
+			record.obligation.Reference, record.obligation.ReturnType,
+			record.obligation.PeriodStart, documentRef, now)
+		if err != nil {
+			return DocumentView{}, err
+		}
+		if !consumed {
+			return DocumentView{}, domain.NewConflict(domain.ReasonElectronicFilingRequired,
+				pointerChannel, "this taxpayer segment must file electronically")
+		}
+	}
 	digest, err := paperDocumentDigest(documentRef, record, in, actor)
 	if err != nil {
 		return DocumentView{}, err

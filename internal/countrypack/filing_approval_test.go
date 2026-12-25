@@ -121,3 +121,25 @@ func TestF5eReferencePackDeclaresCancellationApprovalChain(t *testing.T) {
 		t.Fatalf("cancellation chain = %+v, want one checker", cancellation.Schedule.Chain)
 	}
 }
+
+func TestF7qReferencePackDeclaresElectronicFilingWaiverApprovalChain(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load reference pack: %v", err)
+	}
+	review, err := pack.FilingApproval("electronic_filing_waiver")
+	if err != nil {
+		t.Fatalf("electronic filing waiver approval: %v", err)
+	}
+	review.Maker = "maker"
+	if len(review.Schedule.Chain) != 1 || review.Schedule.Chain[0].Role != "supervisor" ||
+		review.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("electronic filing waiver chain = %+v, want one supervisor",
+			review.Schedule.Chain)
+	}
+	got, err := review.Evaluate([]approval.Vote{{Signer: "supervisor", Role: "supervisor"}})
+	if err != nil || !got.Complete {
+		t.Fatalf("supervisor vote = %+v, %v, want complete", got, err)
+	}
+}

@@ -709,6 +709,13 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		view.ReturnType = payload.ReturnType
 		view.PeriodStart = payload.PeriodStart
 		view.NewDueDate = payload.NewDueDate
+	case RequestKindElectronicFilingWaiver:
+		var payload ElectronicFilingWaiverPayload
+		if err := json.Unmarshal(req.Payload, &payload); err != nil {
+			return RequestView{}, fmt.Errorf("decode electronic filing waiver payload for %s: %w", req.Reference, err)
+		}
+		view.ReturnType = payload.ReturnType
+		view.PeriodStart = payload.PeriodStart
 	}
 	return view, nil
 }
