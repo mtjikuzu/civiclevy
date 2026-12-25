@@ -22,6 +22,8 @@ x-catalogue:
     - '#/channels/paper/messages/fact_of_filing_receipt'
   filing_receipt:
     - '#/channels/notices/messages/filing_receipt'
+  filing_reminder:
+    - '#/channels/notices/messages/filing_reminder'
   liability_handoff_acknowledged:
     - '#/channels/accounting/messages/liability_handoff_acknowledged'
   liability_handoff_refused:
@@ -120,6 +122,9 @@ channels:
       filing_receipt:
         x-actions: [filing_receipt]
         payload: {$ref: '#/components/schemas/FilingReceipt'}
+      filing_reminder:
+        x-actions: [filing_reminder]
+        payload: {$ref: '#/components/schemas/FilingReminder'}
   obligations:
     address: filing.obligations
     description: Filing's obligation lifecycle events, ordered by registration reference.
@@ -293,6 +298,22 @@ components:
         digest: {type: string, pattern: '^[0-9a-f]{64}$'}
         filed_at: {type: string, format: date-time}
         filed_on: {type: string, format: date}
+    FilingReminder:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, due_date, offset_days, step]
+      properties:
+        schema_id: {type: string, const: FilingReminder}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        due_date: {type: string, format: date}
+        offset_days: {type: integer}
+        step: {type: string, pattern: '^(before_[0-9]+|after_[0-9]+|due)$'}
     LiabilityHandoffAcknowledged:
       type: object
       required: [schema_id, schema_version, handoff_reference, business_references, journal_reference, acknowledged_at]
