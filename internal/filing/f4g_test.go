@@ -361,97 +361,132 @@ func TestF4gRefusesFileAbovePackLimit(t *testing.T) {
 	}
 }
 
+type f4gChannelResult struct {
+	validation filing.ReturnValidation
+	version    filing.ReturnVersionView
+	assessment filing.AssessmentView
+}
+
 func TestF4gSameContentThroughAPIAndImportAndBulkHasSameDigestAndAssessment(t *testing.T) {
 	t.Parallel()
 	pack := f1iPack(t)
 	st := openFilingTestStore(t)
 	handler := filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...)
 	service := filing.NewReturnService(st, pack, f1iClock(), f1oTestOptions()...)
-	f1iSeedRegistration(t, st, "typereg-1")
-	periods := []string{"2026-09-01", "2026-10-01", "2026-11-01"}
-	for i, obligation := range []string{"ob-api", "ob-import", "ob-bulk"} {
-		f1iSeedObligation(t, st, "typereg-1", obligation, periods[i], "2026-09-01", "open")
-	}
-	apiRef := f1iOpenReturn(t, handler, "ob-api").Reference
-	importRef := f1iOpenReturn(t, handler, "ob-import").Reference
-	bulkRef := f1iOpenReturn(t, handler, "ob-bulk").Reference
-
-	apiSaved := f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPut,
-		f1iDraftPath(apiRef), f1iSaveBody(1, vatBaseline)), http.StatusOK)
-	if apiSaved.Revision != 2 {
-		t.Fatalf("API saved revision = %d, want 2", apiSaved.Revision)
-	}
-	apiValidation := f1jDecodeValidation(t, f1iRequest(t, handler, f1eOwner1(),
-		http.MethodPost, f1jValidationPath(apiRef), ""))
-	apiVersion := f1lDecodeVersion(t, f4gSubmit(t, handler, apiRef, "f4g-api"), http.StatusCreated)
-
-	imported := f1iDecodeReturn(t, f4gImportDraft(t, handler, f1eOwner1(), importRef,
-		f4gImportRequest{
+	refs := f4gSeedChannelReturns(t, st, handler)
+	results := []f4gChannelResult{
+		f4gAPIChannelResult(t, handler, refs[0]),
+		f4gImportChannelResult(t, handler, refs[1], f4gImportRequest{
 			revision: f4gString("1"), fileName: "draft.csv",
 			media: "text/csv", content: []byte(f4gCleanCSV),
-		}), http.StatusOK)
-	if imported.Revision != 2 {
-		t.Fatalf("imported revision = %d, want 2", imported.Revision)
+		}, "f4g-import"),
+		f4gBulkChannelResult(t, handler, service, refs[2]),
 	}
-	importValidation := f1jDecodeValidation(t, f1iRequest(t, handler, f1eOwner1(),
-		http.MethodPost, f1jValidationPath(importRef), ""))
-	importVersion := f1lDecodeVersion(t, f4gSubmit(t, handler, importRef, "f4g-import"),
-		http.StatusCreated)
+	f4gAssertChannelParity(t, results)
+}
 
-	bulkImported := f1iDecodeReturn(t, f4gImportDraft(t, handler, f1eOwner1(), bulkRef,
+func f4gSeedChannelReturns(t *testing.T, st *store.Store, handler http.Handler) []string {
+	t.Helper()
+	f1iSeedRegistration(t, st, "typereg-1")
+	periods := []string{"2026-09-01", "2026-10-01", "2026-11-01"}
+	obligations := []string{"ob-api", "ob-import", "ob-bulk"}
+	refs := make([]string, len(obligations))
+	for i, obligation := range obligations {
+		f1iSeedObligation(t, st, "typereg-1", obligation, periods[i], "2026-09-01", "open")
+		refs[i] = f1iOpenReturn(t, handler, obligation).Reference
+	}
+	return refs
+}
+
+func f4gAPIChannelResult(t *testing.T, handler http.Handler, ref string) f4gChannelResult {
+	t.Helper()
+	saved := f1iDecodeReturn(t, f1iRequest(t, handler, f1eOwner1(), http.MethodPut,
+		f1iDraftPath(ref), f1iSaveBody(1, vatBaseline)), http.StatusOK)
+	if saved.Revision != 2 {
+		t.Fatalf("API saved revision = %d, want 2", saved.Revision)
+	}
+	validation := f4gValidateDraft(t, handler, ref)
+	version := f1lDecodeVersion(t, f4gSubmit(t, handler, ref, "f4g-api"), http.StatusCreated)
+	return f4gChannelResult{validation: validation, version: version,
+		assessment: f4gAssessmentView(t, handler, ref, 1)}
+}
+
+func f4gImportChannelResult(t *testing.T, handler http.Handler, ref string,
+	request f4gImportRequest, key string,
+) f4gChannelResult {
+	t.Helper()
+	imported := f1iDecodeReturn(t, f4gImportDraft(t, handler, f1eOwner1(), ref, request),
+		http.StatusOK)
+	if imported.Revision != 2 {
+		t.Fatalf("%s imported revision = %d, want 2", key, imported.Revision)
+	}
+	validation := f4gValidateDraft(t, handler, ref)
+	version := f1lDecodeVersion(t, f4gSubmit(t, handler, ref, key), http.StatusCreated)
+	return f4gChannelResult{validation: validation, version: version,
+		assessment: f4gAssessmentView(t, handler, ref, 1)}
+}
+
+func f4gBulkChannelResult(t *testing.T, handler http.Handler, service *filing.ReturnService,
+	ref string,
+) f4gChannelResult {
+	t.Helper()
+	imported := f1iDecodeReturn(t, f4gImportDraft(t, handler, f1eOwner1(), ref,
 		f4gImportRequest{
 			revision: f4gString("1"), fileName: "draft.json",
 			media: "application/json", content: []byte(f1jCleanDraft),
 		}), http.StatusOK)
-	if bulkImported.Revision != 2 {
-		t.Fatalf("bulk imported revision = %d, want 2", bulkImported.Revision)
+	if imported.Revision != 2 {
+		t.Fatalf("bulk imported revision = %d, want 2", imported.Revision)
 	}
-	bulkValidation := f1jDecodeValidation(t, f1iRequest(t, handler, f1eOwner1(),
-		http.MethodPost, f1jValidationPath(bulkRef), ""))
-	bulkVersion, err := service.SubmitOnChannel(t.Context(), f1eOwner1(), bulkRef,
+	validation := f4gValidateDraft(t, handler, ref)
+	version, err := service.SubmitOnChannel(t.Context(), f1eOwner1(), ref,
 		countrypack.ReturnChannelBulk, filing.ReturnSubmissionInput{})
 	if err != nil {
 		t.Fatalf("bulk submit: %v", err)
 	}
-	if bulkVersion.Channel != countrypack.ReturnChannelBulk ||
-		bulkVersion.State != filing.ReturnStateSubmitted {
-		t.Fatalf("bulk version = %+v", bulkVersion)
+	if version.Channel != countrypack.ReturnChannelBulk ||
+		version.State != filing.ReturnStateSubmitted {
+		t.Fatalf("bulk version = %+v", version)
 	}
+	return f4gChannelResult{validation: validation, version: version,
+		assessment: f4gAssessmentView(t, handler, ref, 1)}
+}
 
-	versions := []filing.ReturnVersionView{apiVersion, importVersion, bulkVersion}
-	for i := 1; i < len(versions); i++ {
-		if versions[i].Digest != versions[0].Digest {
-			t.Fatalf("version %d digest = %s, want %s",
-				i+1, versions[i].Digest, versions[0].Digest)
-		}
+func f4gValidateDraft(t *testing.T, handler http.Handler, ref string) filing.ReturnValidation {
+	t.Helper()
+	return f1jDecodeValidation(t, f1iRequest(t, handler, f1eOwner1(),
+		http.MethodPost, f1jValidationPath(ref), ""))
+}
+
+func f4gAssertChannelParity(t *testing.T, results []f4gChannelResult) {
+	t.Helper()
+	if len(results) != 3 {
+		t.Fatalf("channel results = %d, want 3", len(results))
 	}
-	if len(apiVersion.Digest) != 64 {
-		t.Fatalf("digest = %q, want 64 hex characters", apiVersion.Digest)
+	if len(results[0].version.Digest) != 64 {
+		t.Fatalf("digest = %q, want 64 hex characters", results[0].version.Digest)
 	}
-	validations := []filing.ReturnValidation{apiValidation, importValidation, bulkValidation}
-	for i, validation := range validations {
-		if !reflect.DeepEqual(validation, apiValidation) {
-			t.Fatalf("validation %d = %+v, want %+v", i+1, validation, apiValidation)
-		}
-		if len(validation.Issues) != 0 || len(validation.Warnings) != 0 {
-			t.Fatalf("validation %d = %+v, want clean", i+1, validation)
-		}
+	for i, result := range results {
+		f4gAssertChannelMatches(t, i+1, result, results[0])
 	}
-	assessments := []filing.AssessmentView{
-		f4gAssessmentView(t, handler, apiRef, 1),
-		f4gAssessmentView(t, handler, importRef, 1),
-		f4gAssessmentView(t, handler, bulkRef, 1),
+}
+
+func f4gAssertChannelMatches(t *testing.T, index int, got, want f4gChannelResult) {
+	t.Helper()
+	if got.version.Digest != want.version.Digest {
+		t.Fatalf("version %d digest = %s, want %s",
+			index, got.version.Digest, want.version.Digest)
 	}
-	for i, assessment := range assessments {
-		if assessment.Outcome != filing.AssessmentOutcomePassed ||
-			assessment.AssessedTaxDue != "15000.00" ||
-			assessment.DeclaredTaxDue != "15000.00" {
-			t.Fatalf("version %d assessment = %+v, want passed with 15000.00", i+1, assessment)
-		}
-		if i > 0 && assessment.AssessedTaxDue != assessments[0].AssessedTaxDue {
-			t.Fatalf("version %d assessed amount = %s, want %s",
-				i+1, assessment.AssessedTaxDue, assessments[0].AssessedTaxDue)
-		}
+	if !reflect.DeepEqual(got.validation, want.validation) ||
+		len(got.validation.Issues) != 0 || len(got.validation.Warnings) != 0 {
+		t.Fatalf("version %d validation = %+v, want clean %+v",
+			index, got.validation, want.validation)
+	}
+	if got.assessment.Outcome != filing.AssessmentOutcomePassed ||
+		got.assessment.AssessedTaxDue != "15000.00" ||
+		got.assessment.DeclaredTaxDue != "15000.00" ||
+		got.assessment.AssessedTaxDue != want.assessment.AssessedTaxDue {
+		t.Fatalf("version %d assessment = %+v, want passed 15000.00", index, got.assessment)
 	}
 }
 
