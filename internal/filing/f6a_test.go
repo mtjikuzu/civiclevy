@@ -274,7 +274,7 @@ func TestF6aFiledReturnOnDay90StopsEscalation(t *testing.T) {
 	seedF6aOpenOverdue(t, c, daily)
 
 	c.Set(time.Date(2027, time.April, 20, 2, 0, 0, 0, time.UTC))
-	returns := filing.NewReturnHandler(st, pack, c)
+	returns := filing.NewReturnHandler(st, pack, c, f1oTestOptions()...)
 	openedReturn := readF2bFirstObligation(t, st)
 	returnView := f1iOpenReturn(t, returns, openedReturn.Reference)
 	f1iDecodeReturn(t, f1iRequest(t, returns, f1eOwner1(), http.MethodPut,
