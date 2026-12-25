@@ -38,7 +38,6 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 		"00017_return_original_unique.sql",
 		"00018_performance_snapshot.sql",
 		"00019_return_channel.sql",
-		"00019_return_channel.sql",
 		"00020_derivation_authority_fact.sql",
 		"00021_relief_hold_view.sql",
 	}
