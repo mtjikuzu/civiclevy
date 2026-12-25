@@ -436,6 +436,13 @@ func TestF6eRefusesDeemedIneligibleTypesActualReturnAndOpenRequest(t *testing.T)
 			f.pack.Filing.ReturnTypes[i].DeemedEligible = true
 		}
 	}
+	filtered := f.pack.Filing.Definitions[:0]
+	for _, def := range f.pack.Filing.Definitions {
+		if def.ReturnType != "paye_monthly" {
+			filtered = append(filtered, def)
+		}
+	}
+	f.pack.Filing.Definitions = filtered
 	beforeNoDefinition := f6eSnapshot(t, f.st)
 	noDefinition := f.call(f6eOfficerA(), http.MethodPost, filing.DeemedAssessmentsPath,
 		`{"obligation":"ob-paye","amount":"1000.00","basis":"manual_estimate","reason":"Estimate"}`)
