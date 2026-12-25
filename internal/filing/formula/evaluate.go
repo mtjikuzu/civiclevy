@@ -15,6 +15,13 @@ import (
 // domain.Decimal, dates and text are strings and booleans are bool. The day
 // selects dated rate rows. On any refusal it returns no computed value.
 func Evaluate(def Definition, inputs map[string]any, day string, policy Policy) (map[string]any, error) {
+	computed, _, err := evaluate(def, inputs, day, policy, false)
+	return computed, err
+}
+
+// EvaluatePinned computes every declared computation like Evaluate and also
+// returns, in evaluation order, the dated rate and bracket rows it used.
+func EvaluatePinned(def Definition, inputs map[string]any, day string, policy Policy) (map[string]any, []RuleRow, error) {
 	return evaluate(def, inputs, day, policy, false)
 }
 
@@ -23,34 +30,36 @@ func Evaluate(def Definition, inputs map[string]any, day string, policy Policy) 
 // incomplete draft can still be checked; a present input or a missing dated
 // rule is still refused. It never returns a partial map on a refusal.
 func EvaluateAvailable(def Definition, inputs map[string]any, day string, policy Policy) (map[string]any, error) {
-	return evaluate(def, inputs, day, policy, true)
+	computed, _, err := evaluate(def, inputs, day, policy, true)
+	return computed, err
 }
 
-func evaluate(def Definition, inputs map[string]any, day string, policy Policy, allowMissing bool) (map[string]any, error) {
+func evaluate(def Definition, inputs map[string]any, day string, policy Policy, allowMissing bool) (map[string]any, []RuleRow, error) {
 	ordered, fields, err := prepare(def, policy)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateInputs(inputs, fields, policy); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	state := make(map[string]any, len(inputs)+len(ordered))
 	for id, value := range inputs {
 		state[id] = value
 	}
 	computed := make(map[string]any, len(ordered))
+	rules := make([]RuleRow, 0)
 	for _, comp := range ordered {
 		if allowMissing && !inputsReady(comp.Inputs, state) {
 			continue
 		}
-		value, err := evalComputation(comp, fields[comp.Target], state, def, day, policy)
+		value, err := evalComputation(comp, fields[comp.Target], state, def, day, policy, &rules)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		state[comp.Target] = value
 		computed[comp.Target] = value
 	}
-	return computed, nil
+	return computed, rules, nil
 }
 
 func inputsReady(inputs []string, state map[string]any) bool {
@@ -224,18 +233,18 @@ func compatibleUnit(money, zero domain.Money) bool {
 	return err == nil
 }
 
-func evalComputation(comp Computation, target Field, state map[string]any, def Definition, day string, policy Policy) (any, error) {
+func evalComputation(comp Computation, target Field, state map[string]any, def Definition, day string, policy Policy, rules *[]RuleRow) (any, error) {
 	switch comp.Kind {
 	case KindSum:
 		return evalSum(comp, target, state)
 	case KindSubtract:
 		return evalSubtract(comp, target, state)
 	case KindMultiplyRate:
-		return evalMultiplyRate(comp, target, state, def, day, policy)
+		return evalMultiplyRate(comp, target, state, def, day, policy, rules)
 	case KindClamp:
 		return evalClamp(comp, target, state, policy)
 	case KindBracket:
-		return evalBracket(comp, target, state, def, day, policy)
+		return evalBracket(comp, target, state, def, day, policy, rules)
 	default:
 		return nil, fmt.Errorf("%w: unknown computation kind", ErrInvalidDefinition)
 	}
@@ -355,7 +364,7 @@ func checkedSub(a, b int64) (int64, error) {
 	return a - b, nil
 }
 
-func evalMultiplyRate(comp Computation, target Field, state map[string]any, def Definition, day string, policy Policy) (any, error) {
+func evalMultiplyRate(comp Computation, target Field, state map[string]any, def Definition, day string, policy Policy, rules *[]RuleRow) (any, error) {
 	if target.Type != FieldTypeMoney {
 		return nil, fmt.Errorf("%w: multiply_rate requires money target", ErrInvalidDefinition)
 	}
@@ -377,6 +386,10 @@ func evalMultiplyRate(comp Computation, target Field, state map[string]any, def 
 	if !ok {
 		return nil, &RuleMissingError{Target: comp.Target, Table: comp.RateTable, Day: day}
 	}
+	*rules = append(*rules, RuleRow{
+		Table: comp.RateTable, Kind: RuleRowKindRate, Target: comp.Target,
+		From: row.From, Until: row.Until, Rate: row.Rate,
+	})
 	rate, err := domain.ParseDecimal(row.Rate, maxRateFractionDigits)
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid rate", ErrInvalidDefinition)
@@ -410,7 +423,7 @@ func multiplyPercent(amount domain.Money, rate domain.Decimal, policy Policy) (d
 	return domain.NewMoney(policy.Currency, policy.Scale, whole.Int64())
 }
 
-func evalBracket(comp Computation, target Field, state map[string]any, def Definition, day string, policy Policy) (any, error) {
+func evalBracket(comp Computation, target Field, state map[string]any, def Definition, day string, policy Policy, rules *[]RuleRow) (any, error) {
 	if target.Type != FieldTypeMoney {
 		return nil, fmt.Errorf("%w: bracket requires money target", ErrInvalidDefinition)
 	}
@@ -425,14 +438,22 @@ func evalBracket(comp Computation, target Field, state map[string]any, def Defin
 	if !ok || comp.BracketTable == "" {
 		return nil, fmt.Errorf("%w: unknown bracket table", ErrInvalidDefinition)
 	}
-	bands, ok, err := lookupBracket(table, day)
+	row, ok, err := lookupBracket(table, day)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, &RuleMissingError{Target: comp.Target, Table: comp.BracketTable, Day: day}
 	}
-	parsed, err := parseBracketBands(bands, policy)
+	bandsPin := make([]RuleBand, 0, len(row.Bands))
+	for _, band := range row.Bands {
+		bandsPin = append(bandsPin, RuleBand(band))
+	}
+	*rules = append(*rules, RuleRow{
+		Table: comp.BracketTable, Kind: RuleRowKindBracket, Target: comp.Target,
+		From: row.From, Until: row.Until, Bands: bandsPin,
+	})
+	parsed, err := parseBracketBands(row.Bands, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -559,19 +580,19 @@ func addBracketSlice(total, slice domain.Money, rate domain.Decimal, policy Poli
 	return tax, nil
 }
 
-func lookupBracket(table BracketTable, day string) ([]BracketBand, bool, error) {
+func lookupBracket(table BracketTable, day string) (BracketRow, bool, error) {
 	if !validDay(day) {
-		return nil, false, fmt.Errorf("%w: invalid bracket day", ErrInvalidValue)
+		return BracketRow{}, false, fmt.Errorf("%w: invalid bracket day", ErrInvalidValue)
 	}
 	for _, row := range table.Rows {
 		if !validDay(row.From) || row.Until != "" && (!validDay(row.Until) || row.Until <= row.From) {
-			return nil, false, fmt.Errorf("%w: invalid bracket row dates", ErrInvalidDefinition)
+			return BracketRow{}, false, fmt.Errorf("%w: invalid bracket row dates", ErrInvalidDefinition)
 		}
 		if day >= row.From && (row.Until == "" || day < row.Until) {
-			return row.Bands, true, nil
+			return row, true, nil
 		}
 	}
-	return nil, false, nil
+	return BracketRow{}, false, nil
 }
 
 func lookupRate(table RateTable, day string) (RateRow, bool, error) {
