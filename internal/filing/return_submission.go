@@ -666,15 +666,19 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 		in.versionNo, in.rows); err != nil {
 		return err
 	}
-	if err := appendReturnVersionHistoryRow(ctx, tx, in.record.taxReturn.Reference,
-		in.versionNo, "", ReturnStateSubmitted, returnVersionCauseSubmitted,
-		in.actor.ID.String(), in.now.UTC()); err != nil {
+	if err := appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
+		returnRef: in.record.taxReturn.Reference, versionNo: in.versionNo,
+		fromState: "", toState: ReturnStateSubmitted,
+		cause: returnVersionCauseSubmitted, actor: in.actor.ID.String(), now: in.now.UTC(),
+	}); err != nil {
 		return err
 	}
 	if state == ReturnStateAwaitingPrior {
-		if err := appendReturnVersionHistoryRow(ctx, tx, in.record.taxReturn.Reference,
-			in.versionNo, ReturnStateSubmitted, ReturnStateAwaitingPrior,
-			returnVersionCauseAwaitingPrior, in.actor.ID.String(), in.now.UTC()); err != nil {
+		if err := appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
+			returnRef: in.record.taxReturn.Reference, versionNo: in.versionNo,
+			fromState: ReturnStateSubmitted, toState: ReturnStateAwaitingPrior,
+			cause: returnVersionCauseAwaitingPrior, actor: in.actor.ID.String(), now: in.now.UTC(),
+		}); err != nil {
 			return err
 		}
 	}

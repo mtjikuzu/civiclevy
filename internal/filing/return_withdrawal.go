@@ -163,9 +163,11 @@ func moveVersionToWithdrawn(ctx context.Context, tx pgx.Tx,
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("withdraw return version %s/v%d: state changed concurrently", command.ref, command.version)
 	}
-	return appendReturnVersionHistoryRow(ctx, tx, command.ref, command.version,
-		fromState, ReturnStateWithdrawn, returnVersionCauseWithdrawn,
-		command.actor.ID.String(), command.now)
+	return appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
+		returnRef: command.ref, versionNo: command.version,
+		fromState: fromState, toState: ReturnStateWithdrawn,
+		cause: returnVersionCauseWithdrawn, actor: command.actor.ID.String(), now: command.now,
+	})
 }
 
 func publishReturnVersionWithdrawn(ctx context.Context, tx pgx.Tx,

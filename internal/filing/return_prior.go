@@ -82,30 +82,43 @@ func releaseWaitingVersion(ctx context.Context, tx pgx.Tx, returnRef, actor stri
 	if tag.RowsAffected() != 1 {
 		return 0, fmt.Errorf("release waiting version %s/v%d: state changed concurrently", returnRef, versionNo)
 	}
-	if err := appendReturnVersionHistoryRow(ctx, tx, returnRef, versionNo,
-		ReturnStateAwaitingPrior, ReturnStateSubmitted, returnVersionCauseReleased,
-		actor, now); err != nil {
+	if err := appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
+		returnRef: returnRef, versionNo: versionNo,
+		fromState: ReturnStateAwaitingPrior, toState: ReturnStateSubmitted,
+		cause: returnVersionCauseReleased, actor: actor, now: now,
+	}); err != nil {
 		return 0, err
 	}
 	return versionNo, nil
 }
 
-func appendReturnVersionHistoryRow(ctx context.Context, tx pgx.Tx, returnRef string,
-	versionNo int, fromState, toState, cause, actor string, now time.Time,
-) error {
+type versionHistoryRow struct {
+	returnRef string
+	versionNo int
+	fromState string
+	toState   string
+	cause     string
+	actor     string
+	now       time.Time
+}
+
+func appendReturnVersionHistoryRow(ctx context.Context, tx pgx.Tx, row versionHistoryRow) error {
 	var sequence int
 	if err := tx.QueryRow(ctx,
 		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM return_version_history
 		 WHERE "return" = $1 AND version_no = $2`,
-		returnRef, versionNo).Scan(&sequence); err != nil {
-		return fmt.Errorf("next version history sequence for %s/v%d: %w", returnRef, versionNo, err)
+		row.returnRef, row.versionNo).Scan(&sequence); err != nil {
+		return fmt.Errorf("next version history sequence for %s/v%d: %w",
+			row.returnRef, row.versionNo, err)
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO return_version_history
 		 ("return", version_no, sequence, from_state, to_state, cause, actor, recorded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		returnRef, versionNo, sequence, fromState, toState, cause, actor, now); err != nil {
-		return fmt.Errorf("append version history for %s/v%d: %w", returnRef, versionNo, err)
+		row.returnRef, row.versionNo, sequence, row.fromState, row.toState,
+		row.cause, row.actor, row.now); err != nil {
+		return fmt.Errorf("append version history for %s/v%d: %w",
+			row.returnRef, row.versionNo, err)
 	}
 	return nil
 }
