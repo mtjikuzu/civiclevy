@@ -91,6 +91,14 @@ func f2cE2EAssertReminder(t *testing.T, a *app, registration, step string,
 	offset int, noticeNumber, sentOn string,
 ) {
 	t.Helper()
+	eventID, payload := f2cE2EFindReminderEvent(t, a, registration, step)
+	assertF2cReminderPayload(t, payload, offset, noticeNumber)
+	f2cE2EAssertReminderSentOn(t, a, offset, sentOn)
+	f2cE2EAssertReminderNotice(t, a, eventID, noticeNumber)
+}
+
+func f2cE2EFindReminderEvent(t *testing.T, a *app, registration, step string) (string, filing.ReminderPayload) {
+	t.Helper()
 	rows, err := a.filingStore.Query(t.Context(),
 		`SELECT event_id, data FROM outbox WHERE event_type = $1 ORDER BY id`,
 		filing.EventType(filing.ActionFilingReminder))
@@ -98,8 +106,6 @@ func f2cE2EAssertReminder(t *testing.T, a *app, registration, step string,
 		t.Fatalf("read filing_reminder events: %v", err)
 	}
 	defer rows.Close()
-	var matched bool
-	var eventID string
 	for rows.Next() {
 		var id string
 		var raw []byte
@@ -110,23 +116,30 @@ func f2cE2EAssertReminder(t *testing.T, a *app, registration, step string,
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			t.Fatalf("decode filing_reminder payload: %v", err)
 		}
-		if payload.RegistrationReference != registration || payload.Step != step {
-			continue
-		}
-		matched = true
-		eventID = id
-		if payload.OffsetDays != offset || payload.NoticeNumber != noticeNumber ||
-			payload.ReturnType != "vat_monthly" || payload.PeriodStart != "2026-12-15" ||
-			payload.PeriodEnd != "2027-01-01" || payload.DueDate != "2027-01-20" {
-			t.Fatalf("filing_reminder payload = %+v", payload)
+		if payload.RegistrationReference == registration && payload.Step == step {
+			return id, payload
 		}
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate filing_reminder events: %v", err)
 	}
-	if !matched {
-		t.Fatalf("no filing_reminder event for %s step %s", registration, step)
+	t.Fatalf("no filing_reminder event for %s step %s", registration, step)
+	return "", filing.ReminderPayload{}
+}
+
+func assertF2cReminderPayload(t *testing.T, payload filing.ReminderPayload,
+	offset int, noticeNumber string,
+) {
+	t.Helper()
+	if payload.OffsetDays != offset || payload.NoticeNumber != noticeNumber ||
+		payload.ReturnType != "vat_monthly" || payload.PeriodStart != "2026-12-15" ||
+		payload.PeriodEnd != "2027-01-01" || payload.DueDate != "2027-01-20" {
+		t.Fatalf("filing_reminder payload = %+v", payload)
 	}
+}
+
+func f2cE2EAssertReminderSentOn(t *testing.T, a *app, offset int, sentOn string) {
+	t.Helper()
 	var sent string
 	if err := a.filingStore.QueryRow(t.Context(),
 		`SELECT sent_on FROM obligation_reminder WHERE offset_days = $1`,
@@ -136,6 +149,10 @@ func f2cE2EAssertReminder(t *testing.T, a *app, registration, step string,
 	if sent != sentOn {
 		t.Fatalf("reminder offset %d sent_on = %q, want %s", offset, sent, sentOn)
 	}
+}
+
+func f2cE2EAssertReminderNotice(t *testing.T, a *app, eventID, noticeNumber string) {
+	t.Helper()
 	var channel, recipient, body, number string
 	if err := a.store.QueryRow(t.Context(),
 		`SELECT channel, recipient, body, COALESCE(notice_number, '') FROM owner_notice
@@ -147,6 +164,11 @@ func f2cE2EAssertReminder(t *testing.T, a *app, registration, step string,
 		t.Fatalf("filing_reminder notice = %s/%s number=%s, want email/ada@example.test/%s",
 			channel, recipient, number, noticeNumber)
 	}
+	assertF2cReminderNoticeBody(t, body, noticeNumber)
+}
+
+func assertF2cReminderNoticeBody(t *testing.T, body, noticeNumber string) {
+	t.Helper()
 	for _, want := range []string{"vat_monthly", "2026-12-15", "2027-01-01", noticeNumber} {
 		if !strings.Contains(body, want) {
 			t.Errorf("filing_reminder notice body %q does not contain %q", body, want)

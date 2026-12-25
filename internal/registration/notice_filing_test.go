@@ -144,9 +144,17 @@ func TestNoticeReceiverRendersFilingReminderAndRefusesMissingFields(t *testing.T
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	assertFilingReminderRejectsMissingFields(t, s, receiver, app.TaxpayerRef)
+	assertFilingReminderRenderedOnce(t, s, receiver, app.TaxpayerRef)
+}
+
+func assertFilingReminderRejectsMissingFields(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
 	before := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`)
 	for _, field := range []string{"due_date", "offset_days", "step"} {
-		event := filingReminderNoticeEvent(t, app.TaxpayerRef, func(p map[string]any) {
+		event := filingReminderNoticeEvent(t, taxpayer, func(p map[string]any) {
 			delete(p, field)
 		})
 		err := receiver.SendEvent(t.Context(), NoticeDestination, event)
@@ -157,7 +165,13 @@ func TestNoticeReceiverRendersFilingReminderAndRefusesMissingFields(t *testing.T
 			t.Errorf("missing %s changed owner_notice rows: before=%d after=%d", field, before, got)
 		}
 	}
-	event := filingReminderNoticeEvent(t, app.TaxpayerRef, nil)
+}
+
+func assertFilingReminderRenderedOnce(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
+	event := filingReminderNoticeEvent(t, taxpayer, nil)
 	for range 2 {
 		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err != nil {
 			t.Fatalf("SendEvent: %v", err)
@@ -182,6 +196,11 @@ func TestNoticeReceiverRendersFilingReminderAndRefusesMissingFields(t *testing.T
 	if channel != "email" || recipient != "ada@example.test" || noticeNumber != "notice-000002" {
 		t.Fatalf("reminder notice = %s/%s number=%s", channel, recipient, noticeNumber)
 	}
+	assertReminderNoticeBody(t, body)
+}
+
+func assertReminderNoticeBody(t *testing.T, body string) {
+	t.Helper()
 	for _, want := range []string{"vat_monthly", "obligation-000001", "2026-12-01", "2027-01-01", "notice-000002"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("reminder notice body %q does not contain %q", body, want)
