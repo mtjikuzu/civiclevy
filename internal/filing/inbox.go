@@ -213,30 +213,39 @@ func validateDelivery(destination string, event Event) error {
 }
 
 type inboxPayload struct {
-	SchemaID              string        `json:"schema_id"`
-	SchemaVersion         int           `json:"schema_version"`
-	Action                string        `json:"action"`
-	PreviousState         string        `json:"previous_state"`
-	NextState             string        `json:"next_state"`
-	Target                string        `json:"target"`
-	Actor                 string        `json:"actor"`
-	Revision              int           `json:"revision"`
-	ChangedFields         []string      `json:"changed_fields"`
-	RegistrationReference string        `json:"registration_reference"`
-	TaxpayerReference     string        `json:"taxpayer_reference"`
-	OwnerPrincipal        string        `json:"owner_principal"`
-	TaxType               string        `json:"tax_type"`
-	EffectiveDate         string        `json:"effective_date"`
-	FilingCadence         string        `json:"filing_cadence"`
-	Office                string        `json:"office"`
-	Segment               string        `json:"segment"`
-	PreviousSegment       string        `json:"previous_segment"`
-	FiscalYearStart       string        `json:"fiscal_year_start"`
-	PreviousYearEnd       string        `json:"previous_year_end"`
-	NewYearEnd            string        `json:"new_year_end"`
-	TaxpayerRevision      int           `json:"taxpayer_revision"`
-	OrderingKey           string        `json:"ordering_key"`
-	DetailChange          *detailChange `json:"detail_change"`
+	SchemaID                string        `json:"schema_id"`
+	SchemaVersion           int           `json:"schema_version"`
+	Action                  string        `json:"action"`
+	PreviousState           string        `json:"previous_state"`
+	NextState               string        `json:"next_state"`
+	Target                  string        `json:"target"`
+	Actor                   string        `json:"actor"`
+	Revision                int           `json:"revision"`
+	ChangedFields           []string      `json:"changed_fields"`
+	RegistrationReference   string        `json:"registration_reference"`
+	TaxpayerReference       string        `json:"taxpayer_reference"`
+	OwnerPrincipal          string        `json:"owner_principal"`
+	TaxType                 string        `json:"tax_type"`
+	EffectiveDate           string        `json:"effective_date"`
+	FilingCadence           string        `json:"filing_cadence"`
+	Office                  string        `json:"office"`
+	Segment                 string        `json:"segment"`
+	PreviousSegment         string        `json:"previous_segment"`
+	FiscalYearStart         string        `json:"fiscal_year_start"`
+	PreviousYearEnd         string        `json:"previous_year_end"`
+	NewYearEnd              string        `json:"new_year_end"`
+	TaxpayerRevision        int           `json:"taxpayer_revision"`
+	OrderingKey             string        `json:"ordering_key"`
+	DetailChange            *detailChange `json:"detail_change"`
+	Actions                 []string      `json:"actions"`
+	ClientReference         string        `json:"client_reference"`
+	MandateReference        string        `json:"mandate_reference"`
+	RepresentativePrincipal string        `json:"representative_principal"`
+	RepresentativeReference string        `json:"representative_reference"`
+	State                   string        `json:"state"`
+	TaxTypes                []string      `json:"tax_types"`
+	ValidFrom               string        `json:"valid_from"`
+	ValidUntil              string        `json:"valid_until"`
 }
 
 type detailChange struct {
@@ -284,6 +293,9 @@ func validateInboxEnvelope(event Event, payload inboxPayload) error {
 }
 
 func validateInboxPayload(event Event, payload inboxPayload) error {
+	if IsMandateEventType(event.Type) {
+		return validateMandateInboxEvent(event, payload)
+	}
 	switch event.Type {
 	case EventTypeFilingRegistrationStart:
 		return validateFilingStart(payload)
@@ -437,7 +449,11 @@ func subscribed(eventType string) bool {
 		EventTypeTaxpayerReactivated, EventTypeAccountBound, EventTypeDetailsApproved,
 		EventTypeOfficeAssigned, EventTypeTransferAccepted, EventTypeSegmentationRecorded,
 		EventTypeAnnualSegmentation, EventTypeTransferSegmentChanged,
-		EventTypeFrequencyApprove, EventTypeYearEndChange:
+		EventTypeFrequencyApprove, EventTypeYearEndChange,
+		EventTypeMandateAccepted, EventTypeMandateEnded, EventTypeMandateExpired,
+		EventTypeMandateRevoked, EventTypeMandateRenounced, EventTypeMandateWithdrawn,
+		EventTypeRepresentativeRoleSuspended, EventTypeRepresentativeRoleClosed,
+		EventTypeRepresentativeRoleReinstated:
 		return true
 	default:
 		return false
