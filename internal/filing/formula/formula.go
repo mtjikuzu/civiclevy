@@ -36,6 +36,10 @@ const (
 	ValidationMonthlyReconciliation = "monthly_reconciliation"
 )
 
+// ValidationModeAutoCorrect lets an equals_computed rule correct a declared
+// total within its tolerance at assessment.
+const ValidationModeAutoCorrect = "auto_correct"
+
 // Visibility of a post-filing finding. A taxpayer sees taxpayer findings and
 // never sees officer-only findings.
 const (
@@ -122,6 +126,7 @@ type BracketBand struct {
 // the standing versions of the SourceReturnType return for the same months.
 type ValidationRule struct {
 	Kind             string
+	Mode             string
 	Tier             string
 	Reason           string
 	Pointer          string
