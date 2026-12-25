@@ -6,11 +6,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 )
 
-// Counter receipt paths served by paper.NewHandler.
+// Paper channel paths served by paper.NewHandler.
 const (
-	PaperReceiptsPath       = "/api/v1/paper-receipts"
-	PaperDocumentsPath      = "/api/v1/paper-documents/{document}"
-	FilingReceiptPrintsPath = "/api/v1/filing-receipts/{reference}/prints"
+	PaperReceiptsPath                    = "/api/v1/paper-receipts"
+	PaperDocumentsPath                   = "/api/v1/paper-documents/{document}"
+	FilingReceiptPrintsPath              = "/api/v1/filing-receipts/{reference}/prints"
+	PrepopulatedReturnsForObligationPath = "/api/v1/obligations/{obligation}/prepopulated-returns"
+	PrepopulatedReturnPrintsPath         = "/api/v1/prepopulated-returns/{id}/prints"
 )
 
 // DocumentStateReceived is the state a counter document starts in when its
@@ -20,6 +22,13 @@ const DocumentStateReceived = "received"
 // DocumentStateInCapture is the state of a front-capture document whose
 // capture attempt is open for the intake officer.
 const DocumentStateInCapture = "in_capture"
+
+// Pre-populated return states.
+const (
+	PrepopulatedStateCreated = "created"
+	PrepopulatedStateIssued  = "issued"
+	PrepopulatedStateFiled   = "filed"
+)
 
 const (
 	pointerTin         = "/tin"
@@ -93,6 +102,33 @@ type DocumentView struct {
 // prints for the receipt.
 type PrintView struct {
 	DocumentView
+	PrintNumber int       `json:"print_number"`
+	Copy        bool      `json:"copy"`
+	CopyNumber  int       `json:"copy_number"`
+	PrintedBy   string    `json:"printed_by"`
+	PrintedAt   time.Time `json:"printed_at"`
+}
+
+// PrepopulatedReturnView is the served shape of a pre-populated paper form for
+// one obligation, with the taxpayer details and period needed to print it.
+type PrepopulatedReturnView struct {
+	Reference             string `json:"reference"`
+	Obligation            string `json:"obligation"`
+	RegistrationReference string `json:"registration_reference"`
+	TaxpayerReference     string `json:"taxpayer_reference"`
+	TIN                   string `json:"tin"`
+	ReturnType            string `json:"return_type"`
+	PeriodStart           string `json:"period_start"`
+	PeriodEnd             string `json:"period_end"`
+	State                 string `json:"state"`
+	BarcodeToken          string `json:"barcode_token"`
+	PrintCount            int    `json:"print_count"`
+}
+
+// PrepopulatedPrintView is a pre-populated return returned by a print or
+// reprint, with the recorded print number and officer.
+type PrepopulatedPrintView struct {
+	PrepopulatedReturnView
 	PrintNumber int       `json:"print_number"`
 	Copy        bool      `json:"copy"`
 	CopyNumber  int       `json:"copy_number"`

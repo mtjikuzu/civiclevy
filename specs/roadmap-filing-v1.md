@@ -287,6 +287,15 @@ Used by extensions, group extensions, extension overrides, amendment reviews, re
 | `allocated` | `pending_reallocation` | The officer rejects the allocation | An exclusion row is written |
 | `pending_reallocation` | `allocated` | Allocation runs again | |
 | `allocated` | `completed` | Every present document is `captured` | |
+
+### 3.9 Pre-populated return
+
+| From | To | Cause | Guard |
+| --- | --- | --- | --- |
+| (none) | `created` | An officer creates a pre-populated return for an obligation | The obligation is not filed and has no pre-populated return |
+| `created` | `issued` | The first print | |
+| `created`, `issued` | `filed` | The obligation becomes filed by any channel | |
+
 ## 4. Event contract
 
 ### 4.1 Consumed from the registry
