@@ -54,11 +54,11 @@ func f4iRow(tin, gross, withheld string) map[string]any {
 	}
 }
 
-func f4iThreeRows(withheld string) []map[string]any {
+func f4iThreeRows() []map[string]any {
 	return []map[string]any{
-		f4iRow("TIN-A", "50000.00", withheld),
-		f4iRow("TIN-B", "50000.00", withheld),
-		f4iRow("TIN-C", "50000.00", withheld),
+		f4iRow("000000012", "50000.00", "4000.00"),
+		f4iRow("000000024", "50000.00", "4000.00"),
+		f4iRow("000000036", "50000.00", "4000.00"),
 	}
 }
 
@@ -189,11 +189,11 @@ func TestF4iSchedules(t *testing.T) {
 func f4iCaseSumMismatch(t *testing.T, handler http.Handler, st *store.Store) {
 	t.Helper()
 	s := f4iScenarioIn(t, handler, st, "ob-sched-sum", "2026-12-01")
-	saved := f1iDecodeReturn(t, s.save(t, "125000.00", "12500.00", f4iThreeRows("4000.00")),
+	saved := f1iDecodeReturn(t, s.save(t, "125000.00", "12500.00", f4iThreeRows()),
 		http.StatusOK)
 	if len(saved.Schedules["paye_emp_list"]) != 3 ||
-		string(saved.Schedules["paye_emp_list"][0]["employee_tin"]) != `"TIN-A"` ||
-		string(saved.Schedules["paye_emp_list"][2]["employee_tin"]) != `"TIN-C"` {
+		string(saved.Schedules["paye_emp_list"][0]["employee_tin"]) != `"000000012"` ||
+		string(saved.Schedules["paye_emp_list"][2]["employee_tin"]) != `"000000036"` {
 		t.Fatalf("saved schedules = %+v, want three rows in order", saved.Schedules)
 	}
 	before := f4iSnapshot(t, st)
@@ -211,8 +211,8 @@ func f4iCaseDuplicateRowKey(t *testing.T, handler http.Handler, st *store.Store)
 	t.Helper()
 	s := f4iScenarioIn(t, handler, st, "ob-sched-dup", "2026-11-01")
 	rows := []map[string]any{
-		f4iRow("TIN-A", "60000.00", "6000.00"),
-		f4iRow("TIN-A", "60000.00", "6000.00"),
+		f4iRow("000000012", "60000.00", "6000.00"),
+		f4iRow("000000012", "60000.00", "6000.00"),
 	}
 	f1iDecodeReturn(t, s.save(t, "120000.00", "12000.00", rows), http.StatusOK)
 	before := f4iSnapshot(t, st)
@@ -242,8 +242,8 @@ func f4iCaseRowRule(t *testing.T, handler http.Handler, st *store.Store) {
 	t.Helper()
 	s := f4iScenarioIn(t, handler, st, "ob-sched-row", "2026-09-01")
 	rows := []map[string]any{
-		f4iRow("TIN-A", "50.00", "100.00"),
-		f4iRow("TIN-B", "11950.00", "11900.00"),
+		f4iRow("000000012", "50.00", "100.00"),
+		f4iRow("000000024", "11950.00", "11900.00"),
 	}
 	f1iDecodeReturn(t, s.save(t, "120000.00", "12000.00", rows), http.StatusOK)
 	before := f4iSnapshot(t, st)
@@ -261,15 +261,15 @@ func f4iCaseRowLimit(t *testing.T, _ http.Handler, st *store.Store) {
 		f1iClock(), f1oTestOptions()...)
 	s := f4iScenarioIn(t, handler, st, "ob-sched-limit", "2026-08-01")
 	before := f4iSnapshot(t, st)
-	rec := s.save(t, "120000.00", "12000.00", f4iThreeRows("4000.00"))
+	rec := s.save(t, "120000.00", "12000.00", f4iThreeRows())
 	f4iAssertProblemIssue(t, rec, "/schedules/paye_emp_list", "schedule_row_limit")
 	f4iAssertUnchanged(t, st, before, "row limit refusal")
 
 	content := `{"fields":{"total_remuneration":"120000.00","total_paye_declared":"12000.00"},` +
 		`"schedules":{"paye_emp_list":[` +
-		`{"employee_tin":"TIN-A","gross_remuneration":"50000.00","pension_deduction":"0.00","paye_withheld":"4000.00"},` +
-		`{"employee_tin":"TIN-B","gross_remuneration":"50000.00","pension_deduction":"0.00","paye_withheld":"4000.00"},` +
-		`{"employee_tin":"TIN-C","gross_remuneration":"50000.00","pension_deduction":"0.00","paye_withheld":"4000.00"}]}}`
+		`{"employee_tin":"000000012","gross_remuneration":"50000.00","pension_deduction":"0.00","paye_withheld":"4000.00"},` +
+		`{"employee_tin":"000000024","gross_remuneration":"50000.00","pension_deduction":"0.00","paye_withheld":"4000.00"},` +
+		`{"employee_tin":"000000036","gross_remuneration":"50000.00","pension_deduction":"0.00","paye_withheld":"4000.00"}]}}`
 	if _, err := st.Exec(t.Context(),
 		`UPDATE return_draft SET content = $2::jsonb WHERE "return" = $1`,
 		s.ref, content); err != nil {
@@ -316,13 +316,13 @@ func f4iCaseScheduleShape(t *testing.T, handler http.Handler, st *store.Store) {
 		{"row not object", map[string]any{"paye_emp_list": []any{"row"}},
 			"/schedules/paye_emp_list/rows/1", "wrong_type"},
 		{"unknown column", map[string]any{"paye_emp_list": []any{
-			map[string]any{"employee_tin": "TIN-A", "salary": "1.00"},
+			map[string]any{"employee_tin": "000000012", "salary": "1.00"},
 		}}, "/schedules/paye_emp_list/rows/1/salary", "unknown_field"},
 		{"excess precision", map[string]any{"paye_emp_list": []any{
-			map[string]any{"employee_tin": "TIN-A", "paye_withheld": "10.005"},
+			map[string]any{"employee_tin": "000000012", "paye_withheld": "10.005"},
 		}}, "/schedules/paye_emp_list/rows/1/paye_withheld", "excess_precision"},
 		{"wrong money type", map[string]any{"paye_emp_list": []any{
-			map[string]any{"employee_tin": "TIN-A", "paye_withheld": 100},
+			map[string]any{"employee_tin": "000000012", "paye_withheld": 100},
 		}}, "/schedules/paye_emp_list/rows/1/paye_withheld", "wrong_type"},
 		{"null cell", map[string]any{"paye_emp_list": []any{
 			map[string]any{"employee_tin": nil},
@@ -343,7 +343,7 @@ func f4iCaseSubmittedOrder(t *testing.T, handler http.Handler, st *store.Store) 
 	t.Helper()
 	first := f4iScenarioIn(t, handler, st, "ob-sched-order-a", "2026-06-01")
 	second := f4iScenarioIn(t, handler, st, "ob-sched-order-b", "2026-05-01")
-	rowsA := f4iThreeRows("4000.00")
+	rowsA := f4iThreeRows()
 	rowsB := []map[string]any{rowsA[2], rowsA[1], rowsA[0]}
 	f1iDecodeReturn(t, first.save(t, "120000.00", "12000.00", rowsA), http.StatusOK)
 	f1iDecodeReturn(t, second.save(t, "120000.00", "12000.00", rowsB), http.StatusOK)
@@ -355,18 +355,18 @@ func f4iCaseSubmittedOrder(t *testing.T, handler http.Handler, st *store.Store) 
 	}
 	viewA := f1lDecodeVersion(t, first.submit(t, "f4i-order-a"), http.StatusCreated)
 	viewB := f1lDecodeVersion(t, second.submit(t, "f4i-order-b"), http.StatusCreated)
-	f4iAssertVersionRows(t, viewA, []string{"TIN-A", "TIN-B", "TIN-C"})
-	f4iAssertVersionRows(t, viewB, []string{"TIN-C", "TIN-B", "TIN-A"})
+	f4iAssertVersionRows(t, viewA, []string{"000000012", "000000024", "000000036"})
+	f4iAssertVersionRows(t, viewB, []string{"000000036", "000000024", "000000012"})
 	if viewA.Digest == viewB.Digest {
 		t.Fatalf("digest %s did not change when row order changed", viewA.Digest)
 	}
-	if viewA.Digest != f4iExpectedDigest(t, []string{"TIN-A", "TIN-B", "TIN-C"}) {
+	if viewA.Digest != f4iExpectedDigest(t, []string{"000000012", "000000024", "000000036"}) {
 		t.Fatalf("digest A = %s, want canonical content digest", viewA.Digest)
 	}
-	if viewB.Digest != f4iExpectedDigest(t, []string{"TIN-C", "TIN-B", "TIN-A"}) {
+	if viewB.Digest != f4iExpectedDigest(t, []string{"000000036", "000000024", "000000012"}) {
 		t.Fatalf("digest B = %s, want canonical reordered content digest", viewB.Digest)
 	}
-	f4iAssertStoredRows(t, st, first.ref, []string{"TIN-A", "TIN-B", "TIN-C"})
+	f4iAssertStoredRows(t, st, first.ref, []string{"000000012", "000000024", "000000036"})
 	f4iAssertVersionReadFromHTTP(t, handler, first.ref, viewA.Digest)
 	f4iAssertScheduleRowDatabaseGuards(t, st, first.ref)
 }
@@ -450,13 +450,13 @@ func f4iAssertVersionReadFromHTTP(t *testing.T, handler http.Handler, ref, wantD
 	if view.Digest != wantDigest {
 		t.Fatalf("read version digest = %s, want %s", view.Digest, wantDigest)
 	}
-	f4iAssertVersionRows(t, view, []string{"TIN-A", "TIN-B", "TIN-C"})
+	f4iAssertVersionRows(t, view, []string{"000000012", "000000024", "000000036"})
 	versions := f1lDecodeVersions(t, f1iRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionsPath(ref), ""))
 	if len(versions) != 1 || versions[0].Digest != wantDigest {
 		t.Fatalf("listed versions = %+v, want one version with digest %s", versions, wantDigest)
 	}
-	f4iAssertVersionRows(t, versions[0], []string{"TIN-A", "TIN-B", "TIN-C"})
+	f4iAssertVersionRows(t, versions[0], []string{"000000012", "000000024", "000000036"})
 }
 
 func f4iAssertScheduleRowDatabaseGuards(t *testing.T, st *store.Store, ref string) {
