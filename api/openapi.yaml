@@ -223,6 +223,7 @@ info:
     - `capture_started`
     - `already_issued`
     - `obligation_filed`
+    - `upload_in_progress`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -2270,6 +2271,97 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/schedule-uploads:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_schedule_uploads
+      tags: [Filing]
+      summary: Upload a schedule file for background validation
+      description: Accepts a multipart request with a schedule_code part and a file part holding CSV or JSON rows for that schedule. A CSV file has a header row naming schedule columns; a JSON file is an array of row objects keyed by column id. The reply is 202 with a status link and Location header. Only CSV and JSON are accepted; another format answers 422 file_format at /file, a file above the pack upload limit answers 422 file_too_large at /file and more rows than the schedule limit answers 422 schedule_row_limit at /schedules/<code>. A missing schedule_code answers 422 required and an undefined one answers 422 unknown_field. One active upload at a time per return answers 409 upload_in_progress at /schedule_uploads. The same file for the same return and schedule is stored once.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [schedule_code, file]
+              properties:
+                schedule_code: { type: string }
+                file: { type: string, format: binary }
+            examples:
+              csv:
+                value:
+                  schedule_code: paye_emp_list
+                  file: "employee_tin,gross_remuneration,pension_deduction,paye_withheld\nTIN-A,50000.00,0.00,4000.00\n"
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may open a return, start an amendment, fill the draft from a file, save the draft or discard it; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
+      responses:
+        '202':
+          description: Schedule upload accepted
+          headers:
+            Location:
+              description: Status link for the accepted upload.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScheduleUpload' }
+              examples:
+                example: { $ref: '#/components/examples/ScheduleUploadExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/schedule-uploads/{upload}:
+    parameters:
+      - name: upload
+        in: path
+        required: true
+        description: Schedule upload reference.
+        schema: { type: string }
+        example: up-1
+    get:
+      operationId: get_api_v1_schedule_uploads_upload
+      tags: [Filing]
+      summary: Read a schedule upload's progress and row issues
+      description: Returns the upload state, total and processed row counts, issue count and every row issue named by its schedule row pointer. A failed upload lists all row issues and leaves the draft unchanged; a complete upload holds its rows in the draft. The applicant owner and staff in the registration's office and segment may read it; another principal receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Schedule upload status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScheduleUpload' }
+              examples:
+                example: { $ref: '#/components/examples/ScheduleUploadExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/submission:
     parameters:
@@ -11607,6 +11699,7 @@ components:
         - capture_started
         - already_issued
         - obligation_filed
+        - upload_in_progress
 
     ForbiddenReason:
       type: string
@@ -15421,6 +15514,21 @@ components:
               type: object
               additionalProperties: true
         nil: { type: boolean }
+    ScheduleUpload:
+      type: object
+      required: [reference, return, schedule_code, state, total_rows, processed_rows, issue_count, issues, status_url]
+      properties:
+        reference: { type: string }
+        return: { type: string }
+        schedule_code: { type: string }
+        state: { type: string, enum: [queued, running, complete, failed] }
+        total_rows: { type: integer, minimum: 0 }
+        processed_rows: { type: integer, minimum: 0 }
+        issue_count: { type: integer, minimum: 0 }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+        status_url: { type: string }
     ReturnFinding:
       type: object
       required: [rule, reason, visibility, detail]
@@ -17324,6 +17432,17 @@ components:
         fields:
           box_01_std_sales: '250000.00'
           box_02_output_vat: '25000.00'
+    ScheduleUploadExample:
+      value:
+        reference: up-1
+        return: return-example-1
+        schedule_code: paye_emp_list
+        state: complete
+        total_rows: 2
+        processed_rows: 2
+        issue_count: 0
+        issues: []
+        status_url: /api/v1/schedule-uploads/up-1
     ReturnValidationExample:
       value:
         issues:
