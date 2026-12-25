@@ -1587,6 +1587,58 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/draft-imports:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_draft_imports
+      tags: [Filing]
+      summary: Fill a return draft from a JSON or CSV file
+      description: Imports a multipart request with an integer revision field and a file field named file. The JSON file is an object keyed by field id; the CSV file has a header row naming field ids and one data row. Values pass the same shape checks as saving the draft, with JSON issues reported at /fields/<field> and CSV issues at /rows/2/columns/<field>. Only JSON and CSV are accepted. A file above the pack upload limit answers 422 file_too_large at /file, a malformed row answers 422 row_malformed naming its row and column, and an unsupported or unreadable file answers 422 file_format. A stale revision answers 409 stale_revision and every refusal leaves the draft unchanged.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, file]
+              properties:
+                revision: { type: integer, minimum: 1 }
+                file: { type: string, format: binary }
+            examples:
+              csv:
+                value:
+                  revision: 1
+                  file: "box_01_std_sales,box_02_output_vat\n250000.00,25000.00\n"
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.
+      responses:
+        '200':
+          description: Return draft filled from the file
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Return' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/submission:
     parameters:
       - name: return
