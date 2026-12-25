@@ -376,15 +376,19 @@ func TestF1hLoaderAcceptsEveryValidationKind(t *testing.T) {
 		set(row, "left", "withheld")
 		set(row, "operator", "lte")
 		set(row, "right", "gross")
+		tinRule := f1hRule(ValidationKindTINFormat, ValidationTierBlocking, "tin_format",
+			"/schedules/employees/rows/{row}/id")
+		set(tinRule, "schedule", "employees")
+		set(tinRule, "column", "id")
 		set(defs[f1fVATFileOne], "schedules", []any{f1hEmployeesSchedule()})
-		set(defs[f1fVATFileOne], "validations", append(f1hValidations(defs[f1fVATFileOne]), compare, compareField, schedule, row))
+		set(defs[f1fVATFileOne], "validations", append(f1hValidations(defs[f1fVATFileOne]), compare, compareField, schedule, row, tinRule))
 	})
 	if err != nil {
 		t.Fatalf("load every validation kind: %v", err)
 	}
 	def, ok := pack.ReturnDefinition("vat_monthly", "2026-12-01")
-	if !ok || len(def.Validations) != 6 {
-		t.Fatalf("validations = %+v, %v; want 6", def.Validations, ok)
+	if !ok || len(def.Validations) != 7 {
+		t.Fatalf("validations = %+v, %v; want 7", def.Validations, ok)
 	}
 }
 

@@ -185,7 +185,9 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		registration.WithOpenedPeriodsPort(filingProjection),
 	)
 	if config.filingStore != nil {
-		filingDaily := filing.NewDaily(config.filingStore, pack, c)
+		knownTINs := newFilingKnownTINs(registration.NewKnownTINsQuery(st))
+		filingDaily := filing.NewDaily(config.filingStore, pack, c,
+			filing.WithDailyKnownTINs(knownTINs))
 		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
 		regOpts = append(regOpts,
 			registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)))
