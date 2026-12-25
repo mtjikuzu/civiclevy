@@ -914,12 +914,12 @@
     "walkInIdentityProofs": 2,
     "walkInAttorneyProofs": 1,
     "maxValidDays": 365,
-    "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "walk_in_bank_change" ],
+    "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "file_return", "request_extension", "read_obligations", "walk_in_bank_change" ],
     "kinds": [
       {
         "code": "tax_practitioner",
         "label": "Tax practitioner",
-        "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "walk_in_bank_change" ],
+        "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "file_return", "request_extension", "read_obligations", "walk_in_bank_change" ],
         "licenceFormat": "PR-######",
         "organisationOnly": false,
         "representativeIndividual": false,

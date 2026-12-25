@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -64,10 +66,24 @@ var filingDestinationGrant = auth.Principal{Fields: []string{
 	"/tin",
 	"/taxpayer_revision",
 	"/transitional_period",
+	"/actions",
+	"/client_reference",
+	"/mandate_reference",
+	"/representative_principal",
+	"/representative_reference",
+	"/state",
+	"/tax_types",
+	"/valid_from",
+	"/valid_until",
 }}
 
 type registrationSnapshotService interface {
 	RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (registration.Snapshot, error)
+}
+
+type registrationMandateSnapshotService interface {
+	MandateSnapshotForService(ctx context.Context, requestID, reference string) (registration.MandateSnapshot, error)
+	MandateSnapshotsForService(ctx context.Context, requestID string) ([]registration.MandateSnapshot, error)
 }
 
 type filingSnapshotReader struct {
@@ -127,11 +143,62 @@ func (r filingSnapshotReader) RegistrationSnapshot(ctx context.Context, ref stri
 	return out, nil
 }
 
+func (r filingSnapshotReader) MandateSnapshot(ctx context.Context, reference string) (filing.MandateSnapshot, error) {
+	svc, ok := r.svc.(registrationMandateSnapshotService)
+	if !ok {
+		return filing.MandateSnapshot{}, fmt.Errorf("mandate snapshot service unavailable")
+	}
+	snap, err := svc.MandateSnapshotForService(ctx, "filing-mandate:"+reference, reference)
+	if err != nil {
+		return filing.MandateSnapshot{}, err
+	}
+	return translateMandateSnapshot(snap), nil
+}
+
+func (r filingSnapshotReader) MandateSnapshots(ctx context.Context) ([]filing.MandateSnapshot, error) {
+	svc, ok := r.svc.(registrationMandateSnapshotService)
+	if !ok {
+		return nil, fmt.Errorf("mandate snapshot service unavailable")
+	}
+	snaps, err := svc.MandateSnapshotsForService(ctx, "filing-mandates")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]filing.MandateSnapshot, 0, len(snaps))
+	for _, snap := range snaps {
+		out = append(out, translateMandateSnapshot(snap))
+	}
+	return out, nil
+}
+
+func translateMandateSnapshot(snap registration.MandateSnapshot) filing.MandateSnapshot {
+	return filing.MandateSnapshot{
+		MandateReference:        snap.MandateReference,
+		ClientReference:         snap.ClientReference,
+		RepresentativeReference: snap.RepresentativeReference,
+		RepresentativePrincipal: snap.RepresentativePrincipal,
+		Actions:                 slices.Clone(snap.Actions),
+		TaxTypes:                slices.Clone(snap.TaxTypes),
+		ValidFrom:               snap.ValidFrom,
+		ValidUntil:              snap.ValidUntil,
+		State:                   snap.State,
+		EndedAt:                 snap.EndedAt,
+		Revision:                snap.Revision,
+	}
+}
+
 func newFilingInbox(filingStore *store.Store, c clock.Clock, pack *countrypack.Pack, reader filing.SnapshotReader) *filing.ViewReceiver {
 	if filingStore == nil {
 		return nil
 	}
 	projector := filing.NewViewProjector(reader, c, pack)
+	if r, ok := reader.(filingSnapshotReader); ok {
+		if _, supported := r.svc.(registrationMandateSnapshotService); supported {
+			projector.SetMandateSnapshotSource(r)
+		}
+	} else if source, ok := reader.(filing.MandateSnapshotSource); ok {
+		projector.SetMandateSnapshotSource(source)
+	}
 	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(projector.Apply))
 	return filing.NewViewReceiver(inbox)
 }
@@ -195,5 +262,14 @@ func filingInboxSubscriptions() []delivery.Subscription {
 		{EventType: filing.EventTypeAnnualSegmentation},
 		{EventType: filing.EventTypeTransferSegmentChanged},
 		{EventType: filing.EventTypeFrequencyApprove},
+		{EventType: filing.EventTypeMandateAccepted},
+		{EventType: filing.EventTypeMandateEnded},
+		{EventType: filing.EventTypeMandateExpired},
+		{EventType: filing.EventTypeMandateRevoked},
+		{EventType: filing.EventTypeMandateRenounced},
+		{EventType: filing.EventTypeMandateWithdrawn},
+		{EventType: filing.EventTypeRepresentativeRoleSuspended},
+		{EventType: filing.EventTypeRepresentativeRoleClosed},
+		{EventType: filing.EventTypeRepresentativeRoleReinstated},
 	}
 }
