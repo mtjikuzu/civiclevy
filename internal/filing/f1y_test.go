@@ -273,6 +273,7 @@ func TestF1yNilReturnRefusalsLeaveStateUnchanged(t *testing.T) {
 	t.Parallel()
 	handler, st := f1yScenario(t)
 	f1iSeedObligation(t, st, "typereg-1", "ob-scheduled", "2027-02-01", "2027-02-01", "scheduled")
+	f1iSeedObligation(t, st, "typereg-1", "ob-filed", "2026-11-01", "2026-12-01", "filed")
 	before := f1ySnapshot(t, st)
 	cases := []struct {
 		name   string
@@ -302,6 +303,9 @@ func TestF1yNilReturnRefusalsLeaveStateUnchanged(t *testing.T) {
 		{"window not open", http.StatusConflict, func() *httptest.ResponseRecorder {
 			return f1yRequest(t, handler, f1eOwner1(), "ob-scheduled", "", "f1y-scheduled")
 		}},
+		{"filed without return", http.StatusConflict, func() *httptest.ResponseRecorder {
+			return f1yRequest(t, handler, f1eOwner1(), "ob-filed", "", "f1y-filed")
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -312,6 +316,8 @@ func TestF1yNilReturnRefusalsLeaveStateUnchanged(t *testing.T) {
 				f1iAssertProblem(t, rec, tc.status, "/idempotency_key", "idempotency_key_required")
 			case "window not open":
 				f1iAssertProblem(t, rec, tc.status, "/obligation", "obligation_not_open")
+			case "filed without return":
+				f1mAssertReturnAlreadyFiled(t, rec, "ob-filed")
 			default:
 				f1iAssertProblem(t, rec, tc.status, "", "")
 			}
@@ -401,5 +407,120 @@ func TestF1yConcurrentNilReturnsStoreOneVersion(t *testing.T) {
 	if returns != 1 || versions != 1 || receipts != 1 || handoffs != 1 {
 		t.Fatalf("concurrent nil rows = return %d version %d receipt %d handoff %d, want all 1",
 			returns, versions, receipts, handoffs)
+	}
+}
+
+func TestF1yNilReturnReplacesExistingDraftAndRefusesOtherOwner(t *testing.T) {
+	t.Parallel()
+	handler, st := f1yScenario(t)
+	opened := f1iOpenReturn(t, handler, "ob-1")
+	f1sSaveDraft(t, handler, opened.Reference, f1sCleanDraft42500)
+	before := f1ySnapshot(t, st)
+	f1iAssertProblem(t, f1yRequest(t, handler, f1eOwner2(), "ob-1", "", "f1y-draft-other"),
+		http.StatusNotFound, "", "")
+	if got := f1ySnapshot(t, st); got != before {
+		t.Fatalf("other owner nil return changed state: before=%s after=%s", before, got)
+	}
+	rec := f1yRequest(t, handler, f1eOwner1(), "ob-1", "", "f1y-draft-owner")
+	view := f1lDecodeVersion(t, rec, http.StatusCreated)
+	if view.Return != opened.Reference || !view.Nil || view.Digest != f1yExpectedDigest(t) {
+		t.Fatalf("nil return on draft = %+v, want nil version for %s", view, opened.Reference)
+	}
+	if got := f1yCount(t, st, `SELECT count(*) FROM return_draft WHERE "return" = $1`,
+		opened.Reference); got != 0 {
+		t.Fatalf("draft rows after nil return = %d, want 0", got)
+	}
+}
+
+func f1yCount(t *testing.T, st *store.Store, query string, args ...any) int64 {
+	t.Helper()
+	var count int64
+	if err := st.QueryRow(t.Context(), query, args...).Scan(&count); err != nil {
+		t.Fatalf("count query %q: %v", query, err)
+	}
+	return count
+}
+
+func f1yPackWithBrokenNilTemplate(t *testing.T) *countrypack.Pack {
+	t.Helper()
+	base := f1iPack(t)
+	copied := *base
+	copied.Filing.Definitions = append([]countrypack.ReturnDefinition(nil), base.Filing.Definitions...)
+	for i := range copied.Filing.Definitions {
+		if copied.Filing.Definitions[i].ReturnType != "vat_monthly" {
+			continue
+		}
+		def := copied.Filing.Definitions[i]
+		template := make(map[string]json.RawMessage, len(def.NilTemplate))
+		for id, value := range def.NilTemplate {
+			if id == "box_05_net_tax_due" {
+				continue
+			}
+			template[id] = value
+		}
+		def.NilTemplate = template
+		copied.Filing.Definitions[i] = def
+	}
+	return &copied
+}
+
+func TestF1yNilReturnBrokenTemplateRefusedAndRolledBack(t *testing.T) {
+	t.Parallel()
+	handler, st := f1iHandlerWithPack(t, f1yPackWithBrokenNilTemplate(t))
+	f1iSeedRegistration(t, st, "typereg-1")
+	f1iSeedObligation(t, st, "typereg-1", "ob-1", "2026-12-01", "2027-01-01", "open")
+	before := f1ySnapshot(t, st)
+	rec := f1yRequest(t, handler, f1eOwner1(), "ob-1", "", "f1y-broken-template")
+	f1iAssertProblem(t, rec, http.StatusUnprocessableEntity,
+		"/fields/box_05_net_tax_due", "required")
+	if got := f1ySnapshot(t, st); got != before {
+		t.Fatalf("broken nil template changed state: before=%s after=%s", before, got)
+	}
+}
+
+func TestF1yNilReturnMissingDefinitionAndOpenWithVersion(t *testing.T) {
+	t.Parallel()
+	handler, st := f1yScenario(t)
+	insertFilingObligation(t, st, f1eObligation{
+		ref: "ob-unknown", registration: "typereg-1", returnType: "unknown_type",
+		periodStart: "2026-12-01", opensOn: "2027-01-01",
+		statutory: "2027-01-20", effective: "2027-02-20", state: "open",
+	})
+	before := f1ySnapshot(t, st)
+	f1iAssertProblem(t, f1yRequest(t, handler, f1eOwner1(), "ob-unknown", "", "f1y-no-def"),
+		http.StatusUnprocessableEntity, "/return_type", "definition_not_found")
+	if got := f1ySnapshot(t, st); got != before {
+		t.Fatalf("missing definition refusal changed state: before=%s after=%s", before, got)
+	}
+
+	first := f1lDecodeVersion(t, f1yRequest(t, handler, f1eOwner1(), "ob-1", "", "f1y-open-version"),
+		http.StatusCreated)
+	if _, err := st.Exec(t.Context(),
+		`UPDATE obligation SET state = 'open', filed_return = '', first_filed_on = ''
+		 WHERE reference = 'ob-1'`); err != nil {
+		t.Fatalf("reopen obligation behind existing version: %v", err)
+	}
+	before = f1ySnapshot(t, st)
+	conflict := f1yRequest(t, handler, f1eOwner1(), "ob-1", "", "f1y-open-version-two")
+	f1mAssertReturnAlreadyFiled(t, conflict, first.Return)
+	if got := f1ySnapshot(t, st); got != before {
+		t.Fatalf("open obligation with version changed state: before=%s after=%s", before, got)
+	}
+}
+
+func TestF1yNilReturnUnavailableServiceAndInvalidTimezone(t *testing.T) {
+	t.Parallel()
+	var unavailable *filing.ReturnService
+	if _, err := unavailable.FileNilReturn(t.Context(), f1eOwner1(), "ob-1"); err == nil {
+		t.Fatal("unavailable nil return service succeeded")
+	}
+	st := openFilingTestStore(t)
+	pack := f1iPack(t)
+	bad := *pack
+	bad.Timezone = "Bad/Zone"
+	service := filing.NewReturnService(st, &bad, f1iClock())
+	if _, err := service.FileNilReturn(t.Context(), f1eOwner1(), "ob-1"); err == nil ||
+		!strings.Contains(err.Error(), "nil return local day") {
+		t.Fatalf("nil return with invalid timezone error = %v, want local day failure", err)
 	}
 }

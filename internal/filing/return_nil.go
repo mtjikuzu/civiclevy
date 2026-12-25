@@ -83,7 +83,7 @@ func (s *ReturnService) lockNilReturnRecord(ctx context.Context, tx pgx.Tx,
 		return returnSubmissionRecord{}, err
 	}
 	if existing != "" {
-		return s.lockExistingNilReturn(ctx, tx, actor, obligationRef, existing, day)
+		return s.lockExistingNilReturn(ctx, tx, actor, existing, day)
 	}
 	ob, err := lockObligationForReturn(ctx, tx, obligationRef)
 	if err != nil {
@@ -100,20 +100,17 @@ func (s *ReturnService) lockNilReturnRecord(ctx context.Context, tx pgx.Tx,
 		return returnSubmissionRecord{}, err
 	}
 	if existing != "" {
-		return s.lockExistingNilReturn(ctx, tx, actor, obligationRef, existing, day)
+		return s.lockExistingNilReturn(ctx, tx, actor, existing, day)
 	}
 	return insertNilReturnRow(ctx, tx, ob)
 }
 
 func (s *ReturnService) lockExistingNilReturn(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, obligationRef, returnRef, day string,
+	actor auth.Principal, returnRef, day string,
 ) (returnSubmissionRecord, error) {
 	record, err := lockReturnForSubmission(ctx, tx, returnRef)
 	if err != nil {
 		return returnSubmissionRecord{}, err
-	}
-	if record.taxReturn.Obligation != obligationRef {
-		return returnSubmissionRecord{}, domain.ErrNotFound
 	}
 	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
 		return returnSubmissionRecord{}, err
