@@ -46,6 +46,8 @@ x-catalogue:
     - '#/channels/obligations/messages/restored'
   obligation_waived:
     - '#/channels/obligations/messages/waived'
+  refund_claim_flagged:
+    - '#/channels/returns/messages/refund_claim_flagged'
   relief_hold_lifted:
     - '#/channels/enforcement/messages/relief_hold_lifted'
   relief_hold_placed:
@@ -167,6 +169,9 @@ channels:
       finding_recorded:
         x-actions: [return_finding_recorded]
         payload: {$ref: '#/components/schemas/ReturnFindingRecorded'}
+      refund_claim_flagged:
+        x-actions: [refund_claim_flagged]
+        payload: {$ref: '#/components/schemas/RefundClaimFlagged'}
       submitted:
         x-actions: [return_submitted]
         payload: {$ref: '#/components/schemas/ReturnSubmitted'}
@@ -452,6 +457,15 @@ components:
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
         cause: {type: string, enum: [waiver, dormant]}
+    RefundClaimFlagged:
+      type: object
+      required: [schema_id, schema_version, return, version, amount]
+      properties:
+        schema_id: {type: string, const: RefundClaimFlagged}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        amount: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$', description: 'Signed assessed amount at the pack scale; a credit is negative.'}
     ReliefHoldLifted:
       type: object
       required: [schema_id, schema_version, hold_reference, effective_at]
