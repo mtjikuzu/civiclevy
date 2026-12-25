@@ -264,7 +264,13 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 		filing.EventTypeDetailsApproved, filing.EventTypeOfficeAssigned,
 		filing.EventTypeTransferAccepted, filing.EventTypeSegmentationRecorded,
 		filing.EventTypeAnnualSegmentation, filing.EventTypeTransferSegmentChanged,
-		filing.EventTypeFrequencyApprove:
+		filing.EventTypeFrequencyApprove,
+		filing.EventTypeMandateAccepted, filing.EventTypeMandateEnded,
+		filing.EventTypeMandateExpired, filing.EventTypeMandateRevoked,
+		filing.EventTypeMandateRenounced, filing.EventTypeMandateWithdrawn,
+		filing.EventTypeRepresentativeRoleSuspended,
+		filing.EventTypeRepresentativeRoleClosed,
+		filing.EventTypeRepresentativeRoleReinstated:
 		if s.inbox == nil {
 			return fmt.Errorf("filing inbox unavailable for %s", event.Type)
 		}
