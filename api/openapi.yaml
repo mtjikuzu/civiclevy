@@ -214,6 +214,8 @@ info:
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
     - `return_already_filed`
+    - `deemed_not_eligible`
+    - `actual_return_exists`
     - `replay_unavailable`
     - `report_not_ready`
 
@@ -1004,6 +1006,160 @@ paths:
                 example: { $ref: '#/components/examples/ReturnDefinitionExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/deemed-baseline:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    get:
+      operationId: get_api_v1_obligations_obligation_deemed_baseline
+      tags: [Filing]
+      summary: Read the deemed assessment baseline for an obligation
+      description: Returns the obligation's deemed assessment eligibility, the prior period's standing return content when one exists, and the baseline return and version. A non-overdue obligation, a return type the pack does not make deemed eligible or an obligation with an actual return reports eligibility and its reason. The enforcement officer or manager must be in the obligation's office and segment scope.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [enforcement_officer, enforcement_manager]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An enforcement officer or enforcement manager whose active office is in the obligation's office and segment scope. A caller without an enforcement role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      responses:
+        '200':
+          description: Deemed assessment baseline and eligibility
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeemedBaseline' }
+              examples:
+                example: { $ref: '#/components/examples/DeemedBaselineExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/deemed-assessments:
+    post:
+      operationId: post_api_v1_deemed_assessments
+      tags: [Filing]
+      summary: Draft a deemed assessment
+      description: An enforcement officer saves a draft request of kind deemed_assessment for an overdue or escalated obligation of a pack-eligible return type with no actual return. The body needs an amount, a basis of prior_period or manual_estimate and optionally the estimated return fields and a reason. A non-eligible return type or obligation answers 409 deemed_not_eligible, an actual return answers 409 actual_return_exists and another open deemed assessment answers 409 request_already_open. The engine values the estimate with the return definition's formulas.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [enforcement_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An enforcement officer whose active office is in the obligation's office and segment scope. A caller without the enforcement officer role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDeemedAssessmentRequest' }
+            examples:
+              example: { $ref: '#/components/examples/CreateDeemedAssessmentRequestExample' }
+      responses:
+        '201':
+          description: Deemed assessment draft request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeemedAssessment' }
+              examples:
+                example: { $ref: '#/components/examples/DeemedAssessmentExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/deemed-assessments/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Deemed assessment request reference.
+        schema: { type: string }
+        example: request-example-1
+    put:
+      operationId: put_api_v1_deemed_assessments_id
+      tags: [Filing]
+      summary: Update a deemed assessment draft
+      description: Updates the estimated amount, basis, reason or fields of a draft deemed assessment under its expected revision. The engine revalues the estimate with the return definition's formulas. A non-draft request answers 409 invalid_state and a stale revision answers 409 stale_revision. Sending the draft uses the submission route.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [enforcement_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An enforcement officer whose active office is in the obligation's office and segment scope. A caller without the enforcement officer role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateDeemedAssessmentRequest' }
+            examples:
+              example: { $ref: '#/components/examples/UpdateDeemedAssessmentRequestExample' }
+      responses:
+        '200':
+          description: Updated deemed assessment draft
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeemedAssessment' }
+              examples:
+                example: { $ref: '#/components/examples/DeemedAssessmentExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/deemed-assessments/{id}/submission:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Deemed assessment request reference.
+        schema: { type: string }
+        example: request-example-1
+    post:
+      operationId: post_api_v1_deemed_assessments_id_submission
+      tags: [Filing]
+      summary: Submit a deemed assessment draft
+      description: Sends a draft deemed assessment to proposed, pinning the pack approval chain and the obligation revision. A prior_period basis without a prior standing return or a manual_estimate basis without a reason answers 422 estimate_basis_required at /basis. An actual return appeared or the obligation is no longer eligible before sending. A request that is not draft answers 409 invalid_state.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [enforcement_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An enforcement officer whose active office is in the obligation's office and segment scope. A caller without the enforcement officer role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      responses:
+        '200':
+          description: Proposed deemed assessment request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeemedAssessment' }
+              examples:
+                example: { $ref: '#/components/examples/DeemedAssessmentProposedExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}:
@@ -10915,6 +11071,8 @@ components:
         - authority_initiated_not_cancellable
         - version_in_flight
         - return_already_filed
+        - deemed_not_eligible
+        - actual_return_exists
         - replay_unavailable
         - report_not_ready
 
@@ -14101,7 +14259,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, extension, extension_override, group_extension, waiver] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -14143,7 +14301,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, extension, extension_override, group_extension, waiver] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -14152,6 +14310,75 @@ components:
         office: { type: string }
         may_decide: { type: boolean, description: Whether this caller may decide the request now. }
         reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
+    DeemedAssessment:
+      type: object
+      required: [reference, obligation, return_type, basis, amount, state, proposed_by, office, reason, revision, content]
+      properties:
+        reference: { type: string }
+        obligation: { type: string }
+        return_type: { type: string }
+        basis: { type: string, enum: [prior_period, manual_estimate] }
+        amount: { type: string, description: Estimated tax due as a decimal string at the pack scale. }
+        baseline_return: { type: string }
+        baseline_version: { type: integer, minimum: 1 }
+        resulting_version: { type: integer, minimum: 1 }
+        state: { type: string, enum: [draft, proposed, approved, rejected, sent_back, withdrawn, auto_rejected] }
+        proposed_by: { type: string }
+        office: { type: string }
+        reason: { type: string }
+        revision: { type: integer, minimum: 1 }
+        content: { $ref: '#/components/schemas/ReturnVersionContent' }
+        computed:
+          type: object
+          description: Values produced by the return definition's formulas; money values are decimal strings at the pack scale.
+          additionalProperties: true
+        history:
+          type: array
+          items: { $ref: '#/components/schemas/FilingRequestHistoryEntry' }
+    DeemedBaseline:
+      type: object
+      required: [obligation, return_type, tax_type, period_start, period_end, eligible]
+      properties:
+        obligation: { type: string }
+        return_type: { type: string }
+        tax_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        eligible: { type: boolean, description: Whether the obligation may receive a deemed assessment draft now. }
+        not_eligible_reason: { type: string, description: Stable conflict reason when eligible is false. }
+        prior_period_start: { type: string, format: date }
+        prior_period_end: { type: string, format: date }
+        baseline_return: { type: string }
+        baseline_version: { type: integer, minimum: 1 }
+        content: { $ref: '#/components/schemas/ReturnVersionContent' }
+        digest: { type: string }
+        filed_on: { type: string, format: date }
+    CreateDeemedAssessmentRequest:
+      type: object
+      additionalProperties: false
+      required: [obligation, amount, basis]
+      properties:
+        obligation: { type: string }
+        amount: { type: string, description: Estimated tax due as a decimal string at the pack scale; must not be negative. }
+        basis: { type: string, enum: [prior_period, manual_estimate] }
+        reason: { type: string, maxLength: 500, description: Reason for the estimate; required to send a manual_estimate. }
+        fields:
+          type: object
+          description: Optional estimated return content keyed by field id in wire form.
+          additionalProperties: true
+    UpdateDeemedAssessmentRequest:
+      type: object
+      additionalProperties: false
+      required: [revision, amount, basis]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        amount: { type: string, description: Estimated tax due as a decimal string at the pack scale; must not be negative. }
+        basis: { type: string, enum: [prior_period, manual_estimate] }
+        reason: { type: string, maxLength: 500, description: Reason for the estimate; required to send a manual_estimate. }
+        fields:
+          type: object
+          description: Optional estimated return content keyed by field id in wire form.
+          additionalProperties: true
     ReturnDefinition:
       type: object
       required: [return_type, version, edition, effective_from, fields, tax_due_field, nil_template, channels]
@@ -16474,6 +16701,94 @@ components:
           proposed_by: principal-applicant-1
           office: A
           may_decide: true
+    CreateDeemedAssessmentRequestExample:
+      value:
+        obligation: obligation-example-1
+        amount: '50000.00'
+        basis: prior_period
+    UpdateDeemedAssessmentRequestExample:
+      value:
+        revision: 1
+        amount: '50000.00'
+        basis: prior_period
+        reason: Prior period baseline estimate
+    DeemedBaselineExample:
+      value:
+        obligation: obligation-example-1
+        return_type: vat_monthly
+        tax_type: vat
+        period_start: '2027-01-01'
+        period_end: '2027-02-01'
+        eligible: true
+        prior_period_start: '2026-12-01'
+        prior_period_end: '2027-01-01'
+        baseline_return: return-example-1
+        baseline_version: 1
+        content:
+          fields:
+            box_01_std_sales: '500000.00'
+            box_02_output_vat: '50000.00'
+            box_03_input_vat: '0.00'
+            box_04_import_vat: '0.00'
+            box_05_net_tax_due: '50000.00'
+          nil: false
+        digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        filed_on: '2027-01-15'
+    DeemedAssessmentExample:
+      value:
+        reference: request-example-deemed-1
+        obligation: obligation-example-1
+        return_type: vat_monthly
+        basis: prior_period
+        amount: '50000.00'
+        baseline_return: return-example-1
+        baseline_version: 1
+        state: draft
+        proposed_by: principal-enforcement-a
+        office: A
+        reason: Prior period baseline estimate
+        revision: 1
+        content:
+          fields:
+            box_01_std_sales: '500000.00'
+            box_02_output_vat: '50000.00'
+            box_03_input_vat: '0.00'
+            box_04_import_vat: '0.00'
+            box_05_net_tax_due: '50000.00'
+          nil: false
+        computed:
+          box_02_output_vat: '50000.00'
+          box_05_net_tax_due: '50000.00'
+        history:
+          - { sequence: 1, from_state: '', to_state: draft, cause: draft, actor: principal-enforcement-a, recorded_at: '2027-05-22T12:00:00Z' }
+    DeemedAssessmentProposedExample:
+      value:
+        reference: request-example-deemed-1
+        obligation: obligation-example-1
+        return_type: vat_monthly
+        basis: prior_period
+        amount: '50000.00'
+        baseline_return: return-example-1
+        baseline_version: 1
+        state: proposed
+        proposed_by: principal-enforcement-a
+        office: A
+        reason: Prior period baseline estimate
+        revision: 2
+        content:
+          fields:
+            box_01_std_sales: '500000.00'
+            box_02_output_vat: '50000.00'
+            box_03_input_vat: '0.00'
+            box_04_import_vat: '0.00'
+            box_05_net_tax_due: '50000.00'
+          nil: false
+        computed:
+          box_02_output_vat: '50000.00'
+          box_05_net_tax_due: '50000.00'
+        history:
+          - { sequence: 1, from_state: '', to_state: draft, cause: draft, actor: principal-enforcement-a, recorded_at: '2027-05-22T12:00:00Z' }
+          - { sequence: 2, from_state: draft, to_state: proposed, cause: proposed, actor: principal-enforcement-a, recorded_at: '2027-05-22T12:00:00Z' }
     ProblemExample:
       value:
         type: about:blank
