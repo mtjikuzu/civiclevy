@@ -155,6 +155,7 @@ type returnSubmissionRecord struct {
 	owner             string
 	viewState         string
 	taxpayerReference string
+	taxType           string
 	viewRevision      int
 }
 
@@ -216,7 +217,11 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: record.viewState, owner: record.owner,
+		taxpayerReference: record.taxpayerReference, taxType: record.taxType,
+		actor: actor,
+	}); err != nil {
 		return ReturnVersionView{}, err
 	}
 	if err := checkSubmittableDraft(ctx, tx, record); err != nil {
@@ -622,6 +627,13 @@ type returnVersionInsert struct {
 	day          string
 }
 
+func submittedOnBehalfOf(actor auth.Principal, record returnSubmissionRecord) string {
+	if ownsRegistration(actor, record.owner) {
+		return ""
+	}
+	return record.taxpayerReference
+}
+
 func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert) error {
 	acknowledged, err := json.Marshal(in.acknowledged)
 	if err != nil {
@@ -632,11 +644,11 @@ func insertReturnVersion(ctx context.Context, tx pgx.Tx, in returnVersionInsert)
 		 ("return", version_no, kind, prior_version, state, channel, definition_code,
 		  definition_version, content, content_digest, nil, reason, acknowledged_warnings,
 		  submitted_by, on_behalf_of, filed_at, filed_on, revision)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, '', $15, $16, 1)`,
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 1)`,
 		in.record.taxReturn.Reference, in.versionNo, in.kind, in.priorVersion,
 		ReturnStateSubmitted, in.channel, in.definition.ReturnType, in.definition.Version,
 		in.content, in.digest, in.nilReturn, in.reason, acknowledged, in.actor.ID.String(),
-		in.now.UTC(), in.day)
+		submittedOnBehalfOf(in.actor, in.record), in.now.UTC(), in.day)
 	if err != nil {
 		return fmt.Errorf("insert return version %s/v%d: %w",
 			in.record.taxReturn.Reference, in.versionNo, err)
@@ -771,7 +783,8 @@ func lockReturnForSubmission(ctx context.Context, tx pgx.Tx,
 		        o.original_period_end, o.filed_return, o.first_filed_on, o.escalated_on,
 		        o.review_flag, o.revision,
 		        COALESCE(rv.owner_principal, ''), COALESCE(rv.view_state, ''),
-		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.revision, 1)
+		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, ''),
+		        COALESCE(rv.revision, 1)
 		 FROM tax_return tr
 		 JOIN obligation o ON o.reference = tr.obligation
 		 LEFT JOIN registration_view rv
@@ -787,7 +800,7 @@ func lockReturnForSubmission(ctx context.Context, tx pgx.Tx,
 			&o.OriginalPeriodEnd, &o.FiledReturn, &o.FirstFiledOn, &o.EscalatedOn,
 			&o.ReviewFlag, &o.Revision,
 			&record.owner, &record.viewState, &record.taxpayerReference,
-			&record.viewRevision)
+			&record.taxType, &record.viewRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return returnSubmissionRecord{}, domain.ErrNotFound
 	}
@@ -821,14 +834,16 @@ func loadReturnAccessRecord(ctx context.Context, q ViewQueryer, ref string) (ret
 		`SELECT tr.reference, tr.obligation, tr.registration_reference, tr.return_type,
 		        tr.standing_version, tr.latest_version_no, tr.review_flag, tr.linked_return,
 		        tr.revision, COALESCE(rv.owner_principal, ''), COALESCE(rv.office, ''),
-		        COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
+		        COALESCE(rv.segment, ''), COALESCE(rv.view_state, ''),
+		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, '')
 		 FROM tax_return tr
 		 LEFT JOIN registration_view rv
 		   ON rv.registration_reference = tr.registration_reference
 		 WHERE tr.reference = $1`, ref).
 		Scan(&tr.Reference, &tr.Obligation, &tr.RegistrationReference, &tr.ReturnType,
 			&tr.StandingVersion, &tr.LatestVersionNo, &tr.ReviewFlag, &tr.LinkedReturn,
-			&tr.Revision, &record.owner, &record.office, &record.segment, &record.viewState)
+			&tr.Revision, &record.owner, &record.office, &record.segment, &record.viewState,
+			&record.taxpayerReference, &record.taxType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return returnRecord{}, domain.ErrNotFound
 	}
@@ -849,7 +864,7 @@ func (s *ReturnService) ListVersions(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return nil, err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return nil, err
 	}
 	if record.viewState == ViewBootstrapping {
@@ -871,7 +886,7 @@ func (s *ReturnService) GetVersion(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return ReturnVersionView{}, err
 	}
 	if record.viewState == ViewBootstrapping {

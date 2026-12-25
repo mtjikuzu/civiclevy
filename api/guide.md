@@ -616,6 +616,7 @@ Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
 is the `ForbiddenReason` enum in `openapi.yaml`):
 
+- `mandate_scope_missing`
 - `office_scope`
 - `role_missing`
 - `separation_of_duties`
@@ -1455,18 +1456,23 @@ overdue or escalated, the `filed_return` reference when a return exists, its
 `revision` and `view_stale`. Reads compute pending time moves in memory and
 never write state.
 
-The applicant owner sees their own taxpayer. Staff in the registration's office
-and segment see only those registrations. Other callers receive `404`. A caller
-without an allowed role receives `403` `role_missing`; an unassigned staff
-office receives `403` `office_scope`. A missing or bootstrapping registration
-view answers `409` `registration_view_not_ready`; a stale view still reads with
-`view_stale: true`. Invalid filter values answer `422` naming the query
-parameter.
+The applicant owner sees their own taxpayer. A mandated agent sees only the tax
+types its mandate's `read_obligations` scope covers for the client today; a
+client the agent holds no mandate for receives `404`, and an existing mandate
+missing the action or tax type receives `403` `mandate_scope_missing`. Staff in
+the registration's office and segment see only those registrations. Other
+callers receive `404`. A caller without an allowed role receives `403`
+`role_missing`; an unassigned staff office receives `403` `office_scope`. A
+missing or bootstrapping registration view answers `409`
+`registration_view_not_ready`; a stale view still reads with `view_stale: true`.
+Invalid filter values answer `422` naming the query parameter.
 
 ## Filing requests
 
 `POST /api/v1/obligations/{obligation}/extension-requests` lets the taxpayer
-owner propose an extension for an obligation that is not filed, or lets an
+owner propose an extension for an obligation that is not filed, or lets a
+mandated agent whose mandate covers `request_extension` for the obligation's
+tax type today propose one for the client, or lets an
 officer in the obligation's office and segment propose an `extension_override`
 with a reason when the taxpayer is refused at the pack limit. The body requires
 a non-blank `reason` and may carry `requested_days`; omitted uses the pack
@@ -1611,14 +1617,19 @@ submission, receipt, assessment and handoff path with a zero amount. The
 reply. A form that does not allow nil answers `422` `nil_not_allowed` at
 `/nil` and stores nothing. A window that has not opened answers `409`
 `obligation_not_open`; a filed period answers `409` `return_already_filed` at
-`/return` naming the existing return. Only the applicant owner of the
-registration may file it; another principal receives `404`.
+`/return` naming the existing return. The applicant owner of the registration,
+or an agent whose mandate covers `file_return` for its tax type today, may file
+it; another applicant receives `404` and an existing mandate missing the action
+or tax type receives `403` `mandate_scope_missing`.
 
 `POST /api/v1/obligations/{obligation}/returns` opens one return for an open
 obligation with an empty draft pinned to the return definition version in
-force for the obligation's period start. Only the applicant owner of the
-registration may open it, save its draft or discard the draft; another
-principal receives `404`. A window that has not opened answers `409`
+force for the obligation's period start. The applicant owner of the
+registration, or an agent whose mandate covers `file_return` for its tax type
+today, may open the return, start an amendment, fill the draft from a file, save
+its draft or discard it; another applicant receives `404` and an existing
+mandate missing the action or tax type receives `403` `mandate_scope_missing`.
+A window that has not opened answers `409`
 `obligation_not_open`; cancelled and waived obligations answer
 `obligation_cancelled` and `obligation_waived`; an existing draft return
 answers `return_already_exists`; a filed obligation answers `return_already_filed`
@@ -1696,7 +1707,9 @@ unknown code answers `422` `unknown_code` at `/acknowledged_warnings/{index}`.
 Acceptance stores the canonical content and digest, one row per schedule entry
 in row order, the filing channel, the submitter, the UTC filing instant and
 statutory local day, moves the obligation to `filed`, removes the draft and
-publishes `return_submitted` in one transaction. Schedule rows are part of the
+publishes `return_submitted` in one transaction. A submission by a mandated
+agent records the agent principal as `submitted_by` and the client taxpayer as
+`on_behalf_of`; the owner's own submission leaves `on_behalf_of` empty. Schedule rows are part of the
 canonical content and digest, so changing their order changes the digest. The submission route records channel `api`; a form that does not
 allow that channel answers `409` `channel_not_allowed` at `/channel`. Internal
 channels pass the channel to the same submission service; a counter filing for
@@ -1715,7 +1728,8 @@ see. The owner sees taxpayer-visible findings only and never an officer-only
 finding; in-scope staff see every finding. After acceptance, the post-filing
 check reports each employee TIN that is well-formed but unknown to the registry
 as a taxpayer-visible `tin_unknown` finding naming its schedule row. Another
-principal receives `404`.
+applicant without a mandate receives `404`; an existing mandate missing the
+action or tax type receives `403` `mandate_scope_missing`.
 
 `GET /api/v1/returns/{return}/versions/{n}/assessment` replays the stored
 assessment from its pinned form, archived pack edition, checksum, engine
