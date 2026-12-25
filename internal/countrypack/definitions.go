@@ -62,6 +62,25 @@ type ReturnDefinition struct {
 	Validations    []ValidationRule           `json:"validations,omitempty"`
 	RateTables     map[string]RateTable       `json:"rateTables,omitempty"`
 	BracketTables  map[string]BracketTable    `json:"bracketTables,omitempty"`
+	Schedules      []ReturnSchedule           `json:"schedules,omitempty"`
+}
+
+// ReturnSchedule declares one table of repeated rows on a return form. Rows
+// are keyed by the named column, capped by MaxRows and typed by Columns.
+type ReturnSchedule struct {
+	Code     string         `json:"code"`
+	RowKey   string         `json:"rowKey"`
+	MaxRows  int            `json:"maxRows"`
+	Required bool           `json:"required,omitempty"`
+	Columns  []ReturnColumn `json:"columns"`
+}
+
+// ReturnColumn declares one typed column of a return schedule.
+type ReturnColumn struct {
+	ID       string   `json:"id"`
+	Type     string   `json:"type"`
+	Required bool     `json:"required"`
+	Choices  []string `json:"choices,omitempty"`
 }
 
 // ReturnField declares one named field of a return form.
@@ -243,6 +262,9 @@ func (p *Pack) checkReturnDefinition(def *ReturnDefinition) error {
 		return err
 	}
 	if err := checkDefinitionChannels(*def, setting); err != nil {
+		return err
+	}
+	if err := p.checkDefinitionSchedules(*def, setting); err != nil {
 		return err
 	}
 	if err := checkDefinitionRateTables(*def, setting); err != nil {
@@ -438,6 +460,62 @@ func checkDefinitionChannels(def ReturnDefinition, setting string) error {
 		seen[channel] = true
 	}
 	return nil
+}
+
+func (p *Pack) checkDefinitionSchedules(def ReturnDefinition, setting string) error {
+	seen := make(map[string]bool, len(def.Schedules))
+	for _, schedule := range def.Schedules {
+		if strings.TrimSpace(schedule.Code) == "" || seen[schedule.Code] {
+			return invalid(setting, "schedule codes must be unique and nonempty")
+		}
+		seen[schedule.Code] = true
+		if err := p.checkSchedule(schedule, setting); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkSchedule(schedule ReturnSchedule, setting string) error {
+	if schedule.MaxRows <= 0 {
+		return invalid(setting, "schedule maxRows must be positive")
+	}
+	if p.Filing.Schedules.MaxRows > 0 && schedule.MaxRows > p.Filing.Schedules.MaxRows {
+		return invalid(setting, "schedule maxRows exceeds pack limit")
+	}
+	if len(schedule.Columns) == 0 {
+		return invalid(setting, "schedule has no columns")
+	}
+	columns, err := checkScheduleColumns(schedule, setting)
+	if err != nil {
+		return err
+	}
+	key, ok := columns[schedule.RowKey]
+	if !ok {
+		return invalid(setting, "schedule row key names unknown column")
+	}
+	if !key.Required {
+		return invalid(setting, "schedule row key column must be required")
+	}
+	return nil
+}
+
+func checkScheduleColumns(schedule ReturnSchedule, setting string) (map[string]ReturnColumn, error) {
+	columns := make(map[string]ReturnColumn, len(schedule.Columns))
+	for _, column := range schedule.Columns {
+		if strings.TrimSpace(column.ID) == "" {
+			return nil, invalid(setting, "schedule column ids must be unique and nonempty")
+		}
+		if _, exists := columns[column.ID]; exists {
+			return nil, invalid(setting, "schedule column ids must be unique and nonempty")
+		}
+		field := ReturnField{ID: column.ID, Type: column.Type, Choices: column.Choices}
+		if err := checkFieldType(field, setting); err != nil {
+			return nil, err
+		}
+		columns[column.ID] = column
+	}
+	return columns, nil
 }
 
 func checkDefinitionRateTables(def ReturnDefinition, setting string) error {

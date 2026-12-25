@@ -13,6 +13,20 @@
     "total_paye_declared": "0.00"
   },
   "channels": ["api", "portal", "upload", "bulk", "counter"],
+  "schedules": [
+    {
+      "code": "paye_emp_list",
+      "rowKey": "employee_tin",
+      "maxRows": 5000,
+      "required": true,
+      "columns": [
+        { "id": "employee_tin", "type": "text", "required": true },
+        { "id": "gross_remuneration", "type": "money", "required": true },
+        { "id": "pension_deduction", "type": "money", "required": false },
+        { "id": "paye_withheld", "type": "money", "required": true }
+      ]
+    }
+  ],
   "computations": [
     {
       "target": "total_paye_declared",
@@ -54,6 +68,25 @@
       "pointer": "/fields/total_paye_declared",
       "name": "paye_ratio_high",
       "expression": "total_paye_declared * 100 <= total_remuneration * 50"
+    },
+    {
+      "kind": "schedule_sum_equals",
+      "tier": "blocking",
+      "reason": "schedule_sum_mismatch",
+      "pointer": "/fields/total_paye_declared",
+      "target": "total_paye_declared",
+      "schedule": "paye_emp_list",
+      "column": "paye_withheld"
+    },
+    {
+      "kind": "row_compare",
+      "tier": "blocking",
+      "reason": "row_arithmetic",
+      "pointer": "/schedules/paye_emp_list/rows/{row}/paye_withheld",
+      "schedule": "paye_emp_list",
+      "left": "paye_withheld",
+      "operator": "lte",
+      "right": "gross_remuneration"
     }
   ],
   "rateTables": {

@@ -55,6 +55,11 @@
           { "role": "supervisor", "minimum": 1 }
         ]
       },
+      "intake_correction": {
+        "chain": [
+          { "role": "supervisor", "minimum": 1 }
+        ]
+      },
       "waiver": {
         "chain": [
           { "role": "checker", "minimum": 1 }
@@ -82,6 +87,9 @@
       "incompleteAttachments": "refuse"
     },
     "reliefHoldFreshnessMinutes": 60,
+    "schedules": {
+      "maxRows": 5000
+    },
     "dormantPolicy": "waive",
     "nonFilers": {
       "caseGranularity": "one_per_period",

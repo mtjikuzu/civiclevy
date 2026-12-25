@@ -596,6 +596,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `actual_return_exists`
 - `replay_unavailable`
 - `report_not_ready`
+- `capture_started`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -653,6 +654,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
+| POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
 | POST | `/api/v1/parties/field-packets` | `post_api_v1_parties_field_packets` |
 | POST | `/api/v1/parties/drafts` | `post_api_v1_parties_drafts` |
@@ -1400,11 +1402,13 @@ start while any kind remains on `instruction`.
 
 `GET /api/v1/return-definitions` lists every return form version loaded from
 the active country pack. Each definition carries its version, edition,
-effective dates, typed fields with required flags, the tax due field, the nil
-template, allowed channels, dated rate tables and dated progressive bracket
-tables. A form version covers an
+effective dates, typed fields with required flags, any declared schedules, the
+tax due field, the nil template, allowed channels, dated rate tables and dated
+progressive bracket tables. A form version covers an
 inclusive `effective_from` and an exclusive `effective_until`; versions of one
-form meet without gaps or overlaps.
+form meet without gaps or overlaps. A schedule declares its code, typed columns,
+the required column that keys its rows, its row limit and whether it is
+required.
 
 `GET /api/v1/return-definitions/{return_type}?date=YYYY-MM-DD` returns the
 version in force on that statutory local day. Omit `date` to use the service
@@ -1588,13 +1592,18 @@ answers `return_already_exists`; a filed obligation answers `return_already_file
 at `/return` naming the existing return so the client can offer an amendment.
 
 `GET /api/v1/returns/{return}` returns the return revision, pinned definition
-version, currency and validated draft fields. `PUT /api/v1/returns/{return}/draft`
-saves `fields` under the expected `revision`. A draft may be incomplete, but
-unknown fields, wrong JSON types, out-of-range values, unknown choices and
-money precision beyond the pack scale are refused field by field with `422`
-and nothing is written; a stale revision answers `409` `stale_revision`.
-`DELETE /api/v1/returns/{return}/draft` discards the draft and removes a return
-that has no versions.
+version, currency, validated draft fields and, when present, schedule rows in
+their sent order. `PUT /api/v1/returns/{return}/draft` saves `fields` and
+optional `schedules` under the expected `revision`. A schedule is an array of
+row objects keyed by schedule code; a draft may be incomplete, but unknown
+fields, unknown schedules or columns, wrong JSON types, out-of-range values,
+unknown choices, money precision beyond the pack scale and rows above the
+schedule limit are refused with `422` and nothing is written. The schedule row
+limit answers `schedule_row_limit`; validation names a repeated row key on the
+later row with `duplicate_row_key` and a box that differs from its schedule
+column total with `schedule_sum_mismatch`. A stale revision answers `409`
+`stale_revision`. `DELETE /api/v1/returns/{return}/draft` discards the draft and
+removes a return that has no versions.
 
 `POST /api/v1/returns/{return}/draft-imports` fills the draft from a multipart
 request with `revision` and a `file` part holding JSON or CSV. A JSON file is an
@@ -1615,10 +1624,11 @@ blocking issues answer `422`; every warning whose code is sent back in
 `acknowledged_warnings` is recorded, an unacknowledged warning answers `422`
 `warning_not_acknowledged` at `/acknowledged_warnings` naming the code, and an
 unknown code answers `422` `unknown_code` at `/acknowledged_warnings/{index}`.
-Acceptance stores the canonical content and digest, the filing channel, the
-submitter, the UTC filing instant and statutory local day, moves the obligation
-to `filed`, removes the draft and publishes `return_submitted` in one
-transaction. The submission route records channel `api`; a form that does not
+Acceptance stores the canonical content and digest, one row per schedule entry
+in row order, the filing channel, the submitter, the UTC filing instant and
+statutory local day, moves the obligation to `filed`, removes the draft and
+publishes `return_submitted` in one transaction. Schedule rows are part of the
+canonical content and digest, so changing their order changes the digest. The submission route records channel `api`; a form that does not
 allow that channel answers `409` `channel_not_allowed` at `/channel`. Internal
 channels pass the channel to the same submission service; a counter filing for
 a segment named in `filing.paper.mandatoryElectronicSegments` answers `409`
@@ -1688,6 +1698,25 @@ digest, the paper document row and the obligation never change. An officer or
 in-scope staff in the document's office and segment may print it; an applicant
 receives `403` `role_missing`, an out-of-scope officer receives `403`
 `office_scope`, and an unknown receipt receives `404`.
+
+`POST /api/v1/paper-documents/{document}/intake-corrections` lets an intake
+officer in the document's office and segment propose correcting its `period_start`,
+`branch_reference` or `attachments` with a non-blank `reason` while the document
+is still `received`. The request is kind `intake_correction` with subject
+`paper_document` and pins the pack supervisor approval chain. A caller without
+the `intake_officer` role receives `403` `role_missing`; an out-of-scope office
+or segment receives `403` `office_scope`; a document whose capture has started
+answers `409` `capture_started` and points to re-attribution; a corrected period
+already filed answers `409` `return_already_filed`. A request that changes
+nothing answers `422` `no_change` at `/fields`, a missing or too long reason
+answers `422` at `/reason`, and an unknown period or branch answers `422`
+`unknown_code` at `/period_start` or `/branch_reference`. On supervisor approval
+the original document moves to `corrected` and a new document is created
+`received`; a period or branch change returns the original obligation to its
+clock state, files the corrected obligation on the same stamp date, revokes the
+old receipt and issues a revised receipt, while an attachment-only correction
+issues no new receipt. The approved request names the replacement document in
+`resulting_document`.
 
 ## Filing performance report
 
