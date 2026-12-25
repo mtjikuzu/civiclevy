@@ -308,6 +308,7 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
+		item.Path == "/api/v1/obligations/{obligation}/nil-return" ||
 		item.Path == "/api/v1/obligations/{obligation}/prepopulated-returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
 		item.Path == "/api/v1/returns/{return}/amendments" ||

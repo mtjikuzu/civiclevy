@@ -654,6 +654,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/filing-receipts/{reference}/prints` | `post_api_v1_filing_receipts_reference_prints` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
+| POST | `/api/v1/obligations/{obligation}/nil-return` | `post_api_v1_obligations_obligation_nil_return` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
 | POST | `/api/v1/returns/{return}/amendments` | `post_api_v1_returns_return_amendments` |
@@ -1597,6 +1598,18 @@ out-of-scope office or segment is omitted from the list. A caller without an
 officer role receives `403` `role_missing`.
 
 ## Return drafts
+
+`POST /api/v1/obligations/{obligation}/nil-return` files a nil return for an
+open obligation in one call where the form allows nil. Filing builds the
+content from the form's nil template, marks the version nil and runs the shared
+submission, receipt, assessment and handoff path with a zero amount. The
+`Idempotency-Key` header is required; a missing key answers `400`
+`idempotency_key_required`, and repeating the same key returns the stored
+reply. A form that does not allow nil answers `422` `nil_not_allowed` at
+`/nil` and stores nothing. A window that has not opened answers `409`
+`obligation_not_open`; a filed period answers `409` `return_already_filed` at
+`/return` naming the existing return. Only the applicant owner of the
+registration may file it; another principal receives `404`.
 
 `POST /api/v1/obligations/{obligation}/returns` opens one return for an open
 obligation with an empty draft pinned to the return definition version in

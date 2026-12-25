@@ -17,6 +17,7 @@ import (
 
 // Return draft and submitted version paths served by filing.NewReturnHandler.
 const (
+	NilReturnPath         = "/api/v1/obligations/{obligation}/nil-return"
 	ObligationReturnsPath = "/api/v1/obligations/{obligation}/returns"
 	ReturnPath            = "/api/v1/returns/{return}"
 	ReturnDraftPath       = "/api/v1/returns/{return}/draft"
@@ -31,7 +32,7 @@ const (
 var (
 	returnWriteAccess = httproute.Access{
 		Roles:             []string{string(auth.RoleApplicant)},
-		Ownership:         "owner",
+		Ownership:         filingRequestAccessOwnerMode,
 		Office:            accessNoneValue,
 		RequiresPrincipal: true,
 		Description:       "Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.",
@@ -49,10 +50,17 @@ var (
 	}
 	returnSubmissionAccess = httproute.Access{
 		Roles:             []string{string(auth.RoleApplicant)},
-		Ownership:         "owner",
+		Ownership:         filingRequestAccessOwnerMode,
 		Office:            accessNoneValue,
 		RequiresPrincipal: true,
 		Description:       "Only the applicant owner of the obligation's registration may submit its return; another principal receives 404.",
+	}
+	nilReturnAccess = httproute.Access{
+		Roles:             []string{string(auth.RoleApplicant)},
+		Ownership:         filingRequestAccessOwnerMode,
+		Office:            accessNoneValue,
+		RequiresPrincipal: true,
+		Description:       "Only the applicant owner of the obligation's registration may file a nil return; another principal receives 404.",
 	}
 )
 
@@ -68,7 +76,9 @@ func NewReturnHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	h := returnHandler{service: NewReturnService(st, pack, c, opts...)}
 	mux := httproute.NewMux()
 	submission := idempotency.New(st).Handler(http.HandlerFunc(h.handleSubmission))
+	nilReturn := idempotency.New(st).Handler(http.HandlerFunc(h.handleNilReturn))
 	mux.Handle(ObligationReturnsPath, h.handleOpen, httproute.POST(returnWriteAccess))
+	mux.Handle(NilReturnPath, nilReturn.ServeHTTP, httproute.POST(nilReturnAccess))
 	mux.Handle(ReturnPath, h.handleRead, httproute.GET(returnReadAccess))
 	mux.Handle(ReturnDraftPath, h.handleDraft,
 		httproute.PUT(returnWriteAccess), httproute.DELETE(returnWriteAccess))
@@ -165,6 +175,25 @@ func (h returnHandler) handleSubmission(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	view, err := h.service.Submit(r.Context(), actor, r.PathValue("return"), input)
+	writeReturnResult(w, r, http.StatusCreated, view, err)
+}
+
+func (h returnHandler) handleNilReturn(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if r.Header.Get(idempotency.HeaderKey) == "" {
+		writeIdempotencyKeyRequired(w, r)
+		return
+	}
+	if !allowEmptyObjectBody(w, r) {
+		return
+	}
+	view, err := h.service.FileNilReturn(r.Context(), actor, r.PathValue("obligation"))
 	writeReturnResult(w, r, http.StatusCreated, view, err)
 }
 

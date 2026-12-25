@@ -1553,6 +1553,52 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/nil-return:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference from a list or obligation event.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_nil_return
+      tags: [Filing]
+      summary: File a nil return in one call
+      description: Files a nil return for an open obligation where the form allows nil. Filing builds the content from the form's nil template, marks the version nil, and runs the shared submission, receipt, assessment and handoff path with a zero amount. The Idempotency-Key header is required and a repeat with the same key returns the stored reply; a missing key answers 400 idempotency_key_required. A form that does not allow nil answers 422 nil_not_allowed at /nil and stores nothing. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an already filed period answers 409 return_already_filed at /return naming the existing return.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the applicant owner of the obligation's registration may file a nil return; another principal receives 404.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+            example: {}
+      responses:
+        '201':
+          description: Nil return accepted as an immutable version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnVersion' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnVersionExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/returns:
     parameters:
       - name: obligation

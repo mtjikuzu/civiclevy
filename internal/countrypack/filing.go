@@ -132,15 +132,29 @@ type FilingExtensions struct {
 // ReturnType names one return type, the tax type and cadences it serves, when
 // its filing window opens and the rule that computes its statutory due date.
 type ReturnType struct {
-	Code                string   `json:"code"`
-	TaxType             string   `json:"taxType"`
-	Cadences            []string `json:"cadences"`
-	Opens               string   `json:"opens"`
-	DueRule             DueRule  `json:"dueRule"`
-	CaptureMode         string   `json:"captureMode,omitempty"`
-	BackPeriodGraceDays int      `json:"backPeriodGraceDays,omitempty"`
-	DeemedEligible      bool     `json:"deemedEligible,omitempty"`
-	DefinitionFiles     []string `json:"definitionFiles,omitempty"`
+	Code                string    `json:"code"`
+	TaxType             string    `json:"taxType"`
+	Cadences            []string  `json:"cadences"`
+	Opens               string    `json:"opens"`
+	DueRule             DueRule   `json:"dueRule"`
+	Nil                 ReturnNil `json:"nil"`
+	CaptureMode         string    `json:"captureMode,omitempty"`
+	BackPeriodGraceDays int       `json:"backPeriodGraceDays,omitempty"`
+	DeemedEligible      bool      `json:"deemedEligible,omitempty"`
+	DefinitionFiles     []string  `json:"definitionFiles,omitempty"`
+}
+
+// ReturnNil holds the pack's nil return policy for one return type.
+type ReturnNil struct {
+	Allowed          bool `json:"allowed"`
+	ChronicThreshold int  `json:"chronicThreshold,omitempty"`
+}
+
+// NilAllowed reports whether the pack allows nil returns for returnType. A
+// missing return type is not allowed.
+func (p *Pack) NilAllowed(returnType string) bool {
+	rt, ok := p.ReturnType(returnType)
+	return ok && rt.Nil.Allowed
 }
 
 // DeemedEligible reports whether the pack makes a return type eligible for a
@@ -357,6 +371,9 @@ func (p *Pack) checkReturnType(rt ReturnType) error {
 	}
 	if rt.BackPeriodGraceDays < 0 || rt.BackPeriodGraceDays > maxDueRuleDays {
 		return invalid(setting+".backPeriodGraceDays", reasonImpossibleRange)
+	}
+	if rt.Nil.ChronicThreshold < 0 {
+		return invalid(setting+".nil.chronicThreshold", reasonImpossibleRange)
 	}
 	if err := p.checkReturnTypeCaptureMode(rt, setting); err != nil {
 		return err
