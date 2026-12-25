@@ -14,6 +14,8 @@ defaultContentType: application/json
 x-catalogue:
   filing_extension_decision:
     - '#/channels/requests/messages/extension_decision'
+  filing_receipt:
+    - '#/channels/notices/messages/filing_receipt'
   liability_handoff_acknowledged:
     - '#/channels/accounting/messages/liability_handoff_acknowledged'
   liability_handoff_refused:
@@ -91,6 +93,13 @@ channels:
       non_filer_case_requested:
         x-actions: [non_filer_case_requested]
         payload: {$ref: '#/components/schemas/NonFilerCaseRequested'}
+  notices:
+    address: filing.notices
+    description: Filing notice families rendered by the shared notice receiver, ordered by registration reference.
+    messages:
+      filing_receipt:
+        x-actions: [filing_receipt]
+        payload: {$ref: '#/components/schemas/FilingReceipt'}
   obligations:
     address: filing.obligations
     description: Filing's obligation lifecycle events, ordered by registration reference.
@@ -168,6 +177,26 @@ components:
         reason: {type: string}
         previous_due_date: {type: string, format: date}
         new_due_date: {type: string, format: date}
+    FilingReceipt:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, receipt_reference, return, version, kind, digest, filed_at, filed_on]
+      properties:
+        schema_id: {type: string, const: FilingReceipt}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        receipt_reference: {type: string, minLength: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        kind: {type: string, enum: [electronic, fact_of_filing]}
+        digest: {type: string, pattern: '^[0-9a-f]{64}$'}
+        filed_at: {type: string, format: date-time}
+        filed_on: {type: string, format: date}
     LiabilityHandoffAcknowledged:
       type: object
       required: [schema_id, schema_version, handoff_reference, business_references, journal_reference, acknowledged_at]
