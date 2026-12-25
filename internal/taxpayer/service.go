@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/publiclimit"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -27,7 +28,7 @@ type Service struct {
 	store  *store.Store
 	rule   countrypack.TINRule
 	pack   *countrypack.Pack
-	window lookupWindow
+	window publiclimit.Window
 	audit  *audit.Writer
 	clock  clock.Clock
 }

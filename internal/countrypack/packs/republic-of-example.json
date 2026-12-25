@@ -203,6 +203,11 @@
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing receipt {reference} for period {period_start} to {period_end}, notice {notice_number}. Contact {email} {phone}."}
       ]
     },
+    "filing_assessment_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Assessment notice {notice_number} for period {period_start} to {period_end}, version {version}: declared tax due {declared_tax_due}, assessed tax due {assessed_tax_due} {currency}, due {due_date}. Contact {email} {phone}."}
+      ]
+    },
     "credential_expiry": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."},

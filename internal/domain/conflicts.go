@@ -175,9 +175,10 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 
 	// Forbidden reasons carried by 403 problem issues.
-	ReasonOfficeScope        Code = "office_scope"
-	ReasonRoleMissing        Code = "role_missing"
-	ReasonSeparationOfDuties Code = "separation_of_duties"
+	ReasonMandateScopeMissing Code = "mandate_scope_missing"
+	ReasonOfficeScope         Code = "office_scope"
+	ReasonRoleMissing         Code = "role_missing"
+	ReasonSeparationOfDuties  Code = "separation_of_duties"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -248,5 +249,6 @@ func AllConflictReasons() []Code {
 // AllForbiddenReasons lists every stable forbidden reason code documented in
 // the OpenAPI contract.
 func AllForbiddenReasons() []Code {
-	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties}
+	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
+		ReasonMandateScopeMissing}
 }

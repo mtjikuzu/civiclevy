@@ -99,7 +99,11 @@ func (s *ReturnService) lockNilReturnRecord(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return returnSubmissionRecord{}, err
 	}
-	if err := authorizeReturnCommand(ob.viewState, ob.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: ob.viewState, owner: ob.owner,
+		taxpayerReference: ob.taxpayerReference, taxType: ob.taxType,
+		actor: actor,
+	}); err != nil {
 		return returnSubmissionRecord{}, err
 	}
 	if err := checkNilObligationOpen(ob.obligation, day); err != nil {
@@ -122,7 +126,11 @@ func (s *ReturnService) lockExistingNilReturn(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return returnSubmissionRecord{}, err
 	}
-	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: record.viewState, owner: record.owner,
+		taxpayerReference: record.taxpayerReference, taxType: record.taxType,
+		actor: actor,
+	}); err != nil {
 		return returnSubmissionRecord{}, err
 	}
 	if err := checkNilObligationOpen(record.obligation, day); err != nil {
@@ -181,6 +189,7 @@ func insertNilReturnRow(ctx context.Context, tx pgx.Tx,
 		owner:             ob.owner,
 		viewState:         ob.viewState,
 		taxpayerReference: ob.taxpayerReference,
+		taxType:           ob.taxType,
 		viewRevision:      ob.viewRevision,
 	}, nil
 }

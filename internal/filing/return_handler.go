@@ -35,7 +35,7 @@ var (
 		Ownership:         filingRequestAccessOwnerMode,
 		Office:            accessNoneValue,
 		RequiresPrincipal: true,
-		Description:       "Only the applicant owner of the obligation's registration may open a return or save or discard its draft; another principal receives 404.",
+		Description:       "The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may open a return, start an amendment, fill the draft from a file, save the draft or discard it; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.",
 	}
 	returnReadAccess = httproute.Access{
 		Roles: []string{
@@ -46,21 +46,21 @@ var (
 		Ownership:         "owner_or_staff_scoped",
 		Office:            accessStaffScopeValue,
 		RequiresPrincipal: true,
-		Description:       "The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
+		Description:       "The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
 	}
 	returnSubmissionAccess = httproute.Access{
 		Roles:             []string{string(auth.RoleApplicant)},
 		Ownership:         filingRequestAccessOwnerMode,
 		Office:            accessNoneValue,
 		RequiresPrincipal: true,
-		Description:       "Only the applicant owner of the obligation's registration may submit its return; another principal receives 404.",
+		Description:       "The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may submit its return; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.",
 	}
 	nilReturnAccess = httproute.Access{
 		Roles:             []string{string(auth.RoleApplicant)},
 		Ownership:         filingRequestAccessOwnerMode,
 		Office:            accessNoneValue,
 		RequiresPrincipal: true,
-		Description:       "Only the applicant owner of the obligation's registration may file a nil return; another principal receives 404.",
+		Description:       "The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may file a nil return; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.",
 	}
 )
 

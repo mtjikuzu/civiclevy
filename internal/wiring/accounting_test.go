@@ -131,8 +131,31 @@ func appendAccountingHandoffEvent(t *testing.T, filingStore *store.Store, id str
 	return event
 }
 
-func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant time.Time) {
+func seedAccountingWiringHandoff(t *testing.T, registryStore, filingStore *store.Store, instant time.Time) {
 	t.Helper()
+	for _, statement := range []string{
+		`INSERT INTO party_application
+		 (reference, kind, purpose, state, owner, source, maker, office, pack_version,
+		  revision, created_at, updated_at, lineage)
+		 VALUES ('app-wiring-accounting', 'individual', 'full', 'draft', 'principal-owner',
+		         'self_service', 'principal-owner', 'A', 'EXAMPLE-1', 1, $1, $1,
+		         'app-wiring-accounting')`,
+		`INSERT INTO party
+		 (reference, application, kind, owner, office, pack_version, revision,
+		  display_name, created_at, updated_at)
+		 VALUES ('party-wiring-accounting', 'app-wiring-accounting', 'individual',
+		         'principal-owner', 'A', 'EXAMPLE-1', 1, 'Wiring Taxpayer', $1, $1)`,
+		`INSERT INTO party_profile_version (party, revision, profile, recorded_at)
+		 VALUES ('party-wiring-accounting', 1,
+		         '{"contact":{"email":"owner@example.test","phone":"+12345678"}}'::jsonb, $1)`,
+		`INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
+		 VALUES ('TP-000001', 'party-wiring-accounting', '000000991',
+		         '2026-12-15', 'active', $1)`,
+	} {
+		if _, err := registryStore.Exec(t.Context(), statement, instant); err != nil {
+			t.Fatalf("seed accounting wiring registry owner: %v", err)
+		}
+	}
 	statements := []string{
 		`INSERT INTO registration_view
 		 (registration_reference, taxpayer_reference, tax_type, office, state, view_state, revision)
@@ -153,19 +176,19 @@ func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant
 		 VALUES ($1, 1, 'original', 'handed_over', 'api', 'vat_return', 1,
 		         '{"fields":{}}'::jsonb, repeat('0', 64), 'principal-owner', $2,
 		         '2027-01-05', 3)`,
+		`INSERT INTO assessment
+		 ("return", version_no, outcome, definition_code, definition_version,
+		  pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
+		  computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on)
+		 VALUES ($1, 1, 'passed', 'vat_return', 1, 'EXAMPLE-1', repeat('a', 64), 1,
+		         '[]'::jsonb, repeat('b', 64), '{}'::jsonb, 4250000, 4250000,
+		         'example', '2027-01-20', '2027-01-05')`,
 		`INSERT INTO liability_handoff
 		 (reference, "return", registration_reference, cause, state, revision, requested_at)
 		 VALUES ('HND-000001', $2, $1, 'first_posting', 'requested', 1, $3)`,
 		`INSERT INTO liability_handoff_entry
 		 (handoff, sequence, kind, business_reference, version_no, amount, currency, reverses)
 		 VALUES ('HND-000001', 1, 'post', 'RET-000001/v1/post/1', 1, 4250000, 'example', '')`,
-		`INSERT INTO assessment
-		 ("return", version_no, outcome, definition_code, definition_version,
-		  pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
-		  computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on)
-		 VALUES ($1, 1, 'passed', 'vat_return', 1, 'EXAMPLE-1', repeat('a', 64), 1,
-		         '[]'::jsonb, repeat('0', 64), '{}'::jsonb, 4250000, 4250000,
-		         'example', '2027-01-20', '2027-01-05')`,
 	}
 	for i, statement := range statements {
 		var args []any
@@ -179,9 +202,9 @@ func seedAccountingWiringHandoff(t *testing.T, filingStore *store.Store, instant
 		case 3:
 			args = []any{wiringReturnReference, instant}
 		case 4:
-			args = []any{wiringRegistration, wiringReturnReference, instant}
-		case 6:
 			args = []any{wiringReturnReference}
+		case 5:
+			args = []any{wiringRegistration, wiringReturnReference, instant}
 		default:
 			args = nil
 		}
@@ -320,28 +343,82 @@ func TestAccountingReceiverUnavailableThenRetriedThroughProductionWiring(t *test
 	writeAccountingFixture(t, dir, "unavailable", []byte("1"))
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := &accountingMutableClock{at: instant}
-	_, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
-	seedAccountingWiringHandoff(t, filingStore, instant)
+	registryStore, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
+	seedAccountingWiringHandoff(t, registryStore, filingStore, instant)
 	event := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-unavailable", 1, instant)
 
 	assertAccountingDispatch(t, dispatcher, 0, 1)
 	assertAccountingDelivery(t, dispatcher, event.ID, delivery.StatePending, 1, "accounting unavailable")
 	assertAccountingJournalRows(t, accountingStore, 0)
 	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged, 0)
+	c.Set(instant.Add(time.Hour))
+	assertAccountingDispatch(t, dispatcher, 0, 1)
+	assertNoAssessmentNotice(t, filingStore, registryStore)
 
 	if err := os.Remove(filepath.Join(dir, "unavailable")); err != nil {
 		t.Fatalf("remove unavailable fixture: %v", err)
 	}
-	c.Set(instant.Add(2 * time.Minute))
+	c.Set(instant.Add(time.Hour + 2*time.Minute))
 	assertAccountingDispatch(t, dispatcher, 1, 0)
-	assertAccountingDelivery(t, dispatcher, event.ID, delivery.StateAcknowledged, 2, "")
+	assertAccountingDelivery(t, dispatcher, event.ID, delivery.StateAcknowledged, 3, "")
 	assertAccountingJournalRows(t, accountingStore, 1)
 	assertAccountingOutboxRows(t, accountingStore, accounting.ActionLiabilityHandoffAcknowledged, 1)
 	assertAccountingDispatch(t, dispatcher, 1, 0)
 	assertFilingHandoffPosted(t, filingStore, 2)
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	assertAssessmentNoticeOnce(t, filingStore, registryStore)
 	assertAccountingDispatch(t, dispatcher, 0, 0)
 	assertAccountingJournalRows(t, accountingStore, 1)
 	assertAccountingSourceDescriptor(t, accountingStore)
+}
+
+func assertNoAssessmentNotice(t *testing.T, filingStore, registryStore *store.Store) {
+	t.Helper()
+	if got := countRows(t, filingStore,
+		`SELECT count(*) FROM outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionFilingAssessmentNotice)); got != 0 {
+		t.Fatalf("assessment notice events = %d, want 0 before acknowledgement", got)
+	}
+	if got := countRows(t, registryStore,
+		`SELECT count(*) FROM owner_notice WHERE family = 'filing_assessment_notice'`); got != 0 {
+		t.Fatalf("assessment notices = %d, want 0 before acknowledgement", got)
+	}
+}
+
+func assertAssessmentNoticeOnce(t *testing.T, filingStore, registryStore *store.Store) {
+	t.Helper()
+	if got := countRows(t, filingStore,
+		`SELECT count(*) FROM outbox WHERE event_type = $1`,
+		filing.EventType(filing.ActionFilingAssessmentNotice)); got != 1 {
+		t.Fatalf("assessment notice events = %d, want 1", got)
+	}
+	var channel, recipient, body, noticeNumber string
+	if err := registryStore.QueryRow(t.Context(),
+		`SELECT COALESCE(channel,''), COALESCE(recipient,''), COALESCE(body,''),
+		        COALESCE(notice_number,'')
+		 FROM owner_notice WHERE family = 'filing_assessment_notice'`).
+		Scan(&channel, &recipient, &body, &noticeNumber); err != nil {
+		t.Fatalf("read assessment notice: %v", err)
+	}
+	if channel != "email" || recipient != "owner@example.test" ||
+		noticeNumber != "notice-000001" {
+		t.Fatalf("assessment notice = %s/%s number=%s",
+			channel, recipient, noticeNumber)
+	}
+	for _, want := range []string{"42500.00", "2026-12-01", "2027-01-01", "version 1", "2027-01-20"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("assessment notice body %q does not contain %q", body, want)
+		}
+	}
+}
+
+func countRows(t *testing.T, st *store.Store, query string, args ...any) int64 {
+	t.Helper()
+	var count int64
+	if err := st.QueryRow(t.Context(), query, args...).Scan(&count); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return count
 }
 
 func assertAccountingSourceDescriptor(t *testing.T, accountingStore *store.Store) {
@@ -390,11 +467,12 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 		t.Fatalf("load reference pack: %v", err)
 	}
 	registryStore, filingStore, accountingStore, dispatcher := newAccountingDispatcher(t, dir, c)
-	seedAccountingWiringHandoff(t, filingStore, instant)
+	seedAccountingWiringHandoff(t, registryStore, filingStore, instant)
 	handoff := appendAccountingHandoffEvent(t, filingStore, "evt-handoff-wiring-refused", 1, instant)
 
 	assertFixtureRefusal(t, dispatcher, accountingStore, handoff.ID)
 	assertFilingHandoffRefused(t, dispatcher, filingStore)
+	assertNoAssessmentNotice(t, filingStore, registryStore)
 	if err := os.Remove(filepath.Join(dir, "refuse.json")); err != nil {
 		t.Fatalf("remove refuse fixture: %v", err)
 	}

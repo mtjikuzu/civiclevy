@@ -32,7 +32,7 @@ var obligationReadAccess = httproute.Access{
 	Ownership:         "owner_or_staff_scoped",
 	Office:            accessStaffScopeValue,
 	RequiresPrincipal: true,
-	Description:       "The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
+	Description:       "The taxpayer applicant owner, an agent whose mandate covers the action and the registration's tax type for today, or staff in the registration's office and segment. Another applicant without a mandate receives 404; an existing mandate missing the action or tax type receives 403 mandate_scope_missing; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
 }
 
 type obligationHandler struct {
