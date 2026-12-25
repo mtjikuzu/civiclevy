@@ -289,13 +289,18 @@ func f1pAssertVersionAssessed(t *testing.T, handler http.Handler, ref, digest st
 	t.Helper()
 	detail := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(ref, 1), "", ""), http.StatusOK)
-	if detail.State != filing.ReturnStateAssessed || detail.Digest != digest ||
-		len(detail.History) != 2 ||
+	if detail.State != filing.ReturnStateHandedOver || detail.Digest != digest ||
+		len(detail.History) != 3 ||
 		detail.History[1].FromState != filing.ReturnStateSubmitted ||
 		detail.History[1].ToState != filing.ReturnStateAssessed ||
 		detail.History[1].Cause != "assessed" ||
 		detail.History[1].Actor != "filing_assessment" ||
-		!detail.History[1].RecordedAt.Equal(f1iInstant) {
+		!detail.History[1].RecordedAt.Equal(f1iInstant) ||
+		detail.History[2].FromState != filing.ReturnStateAssessed ||
+		detail.History[2].ToState != filing.ReturnStateHandedOver ||
+		detail.History[2].Cause != "handed_over" ||
+		detail.History[2].Actor != "filing_assessment" ||
+		!detail.History[2].RecordedAt.Equal(f1iInstant) {
 		t.Fatalf("assessed version = %+v", detail)
 	}
 }

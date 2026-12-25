@@ -191,7 +191,7 @@ func f1lAssertStoredVersionCounts(t *testing.T, st *store.Store, ref string) {
 	t.Helper()
 	var versionCount, historyCount, draftCount, eventCount, assessmentCount int
 	if err := st.QueryRow(t.Context(), `SELECT
-		(SELECT count(*) FROM return_version WHERE "return" = $1 AND version_no = 1 AND state = 'assessed'),
+		(SELECT count(*) FROM return_version WHERE "return" = $1 AND version_no = 1 AND state = 'handed_over'),
 		(SELECT count(*) FROM return_version_history WHERE "return" = $1),
 		(SELECT count(*) FROM return_draft WHERE "return" = $1),
 		(SELECT count(*) FROM outbox WHERE event_type = $2),
@@ -200,9 +200,9 @@ func f1lAssertStoredVersionCounts(t *testing.T, st *store.Store, ref string) {
 		Scan(&versionCount, &historyCount, &draftCount, &eventCount, &assessmentCount); err != nil {
 		t.Fatalf("read submitted rows: %v", err)
 	}
-	if versionCount != 1 || historyCount != 2 || draftCount != 0 || eventCount != 1 ||
+	if versionCount != 1 || historyCount != 3 || draftCount != 0 || eventCount != 1 ||
 		assessmentCount != 1 {
-		t.Fatalf("stored rows = version %d history %d draft %d event %d assessment %d, want 1/2/0/1/1",
+		t.Fatalf("stored rows = version %d history %d draft %d event %d assessment %d, want 1/3/0/1/1",
 			versionCount, historyCount, draftCount, eventCount, assessmentCount)
 	}
 	var latest, standing, returnRevision int
@@ -211,8 +211,8 @@ func f1lAssertStoredVersionCounts(t *testing.T, st *store.Store, ref string) {
 		ref).Scan(&latest, &standing, &returnRevision); err != nil {
 		t.Fatalf("read return counters: %v", err)
 	}
-	if latest != 1 || standing != 0 || returnRevision != 3 {
-		t.Fatalf("return counters = latest %d standing %d revision %d, want 1/0/3",
+	if latest != 1 || standing != 1 || returnRevision != 4 {
+		t.Fatalf("return counters = latest %d standing %d revision %d, want 1/1/4",
 			latest, standing, returnRevision)
 	}
 }
@@ -279,15 +279,16 @@ func f1lAssertVersionRoutes(t *testing.T, handler http.Handler, ref, wantDigest 
 	listed := f1lDecodeVersions(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionsPath(ref), "", "read-versions"))
 	if len(listed) != 1 || listed[0].Version != 1 || listed[0].Digest != wantDigest ||
-		listed[0].State != filing.ReturnStateAssessed || len(listed[0].History) != 0 {
-		t.Fatalf("listed versions = %+v, want one assessed version", listed)
+		listed[0].State != filing.ReturnStateHandedOver || len(listed[0].History) != 0 {
+		t.Fatalf("listed versions = %+v, want one handed over version", listed)
 	}
 	detail := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
 		f1lVersionPath(ref, 1), "", "read-version"), http.StatusOK)
-	if detail.Digest != wantDigest || detail.State != filing.ReturnStateAssessed ||
+	if detail.Digest != wantDigest || detail.State != filing.ReturnStateHandedOver ||
 		string(detail.Content.Fields["box_01_std_sales"]) != `"250000.00"` ||
-		len(detail.History) != 2 || detail.History[0].ToState != filing.ReturnStateSubmitted ||
-		detail.History[1].ToState != filing.ReturnStateAssessed {
+		len(detail.History) != 3 || detail.History[0].ToState != filing.ReturnStateSubmitted ||
+		detail.History[1].ToState != filing.ReturnStateAssessed ||
+		detail.History[2].ToState != filing.ReturnStateHandedOver {
 		t.Fatalf("version detail = %+v", detail)
 	}
 	staffRead := f1lDecodeVersion(t, f1lRequest(t, handler, f1eCheckerA(), http.MethodGet,
@@ -355,8 +356,8 @@ func TestF1lRepeatedIdempotencyKeyReturnsStoredReplyAndOneVersion(t *testing.T) 
 		Scan(&versions, &events, &returnHistory, &obligationHistory); err != nil {
 		t.Fatalf("read idempotent counts: %v", err)
 	}
-	if versions != 1 || events != 1 || returnHistory != 2 || obligationHistory != 1 {
-		t.Fatalf("counts = versions %d events %d returnHistory %d obligationHistory %d, want 1/1/2/1",
+	if versions != 1 || events != 1 || returnHistory != 3 || obligationHistory != 1 {
+		t.Fatalf("counts = versions %d events %d returnHistory %d obligationHistory %d, want 1/1/3/1",
 			versions, events, returnHistory, obligationHistory)
 	}
 
