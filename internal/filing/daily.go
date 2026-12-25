@@ -26,6 +26,9 @@ const (
 	// JobEscalation persists overdue obligations that reached the pack's
 	// escalation day for their tax type and segment.
 	JobEscalation = "filing_escalation"
+	// JobNonFilerCases publishes case requests for newly escalated obligations
+	// to Enforcement, or skips when the relief hold view is not fresh.
+	JobNonFilerCases = "filing_non_filer_cases"
 )
 
 const (
@@ -51,10 +54,10 @@ func NewDaily(st *store.Store, pack *countrypack.Pack, c clock.Clock) *Daily {
 	return &Daily{store: st, pack: pack, clock: c}
 }
 
-// RunScheduledDaily runs the horizon, open, overdue, escalation, due date
-// recalculation, assessment sweep and performance snapshot stages in pack
-// order for the clock's statutory local day. A day already claimed or
-// completed by another run does nothing.
+// RunScheduledDaily runs the horizon, open, overdue, escalation, non-filer
+// case, due date recalculation, assessment sweep and performance snapshot
+// stages in pack order for the clock's statutory local day. A day already
+// claimed or completed by another run does nothing.
 func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 	if err := d.RunHorizon(ctx); err != nil {
 		return err
@@ -66,6 +69,9 @@ func (d *Daily) RunScheduledDaily(ctx context.Context, _ string) error {
 		return err
 	}
 	if err := d.RunEscalation(ctx); err != nil {
+		return err
+	}
+	if err := d.RunNonFilerCases(ctx); err != nil {
 		return err
 	}
 	if err := d.RunDueDateRecalc(ctx); err != nil {
@@ -115,6 +121,15 @@ func (d *Daily) RunEscalation(ctx context.Context) error {
 		return err
 	}
 	return d.runStage(ctx, JobEscalation, d.runEscalation)
+}
+
+// RunNonFilerCases claims and runs only the non-filer case stage for the
+// clock's statutory local day.
+func (d *Daily) RunNonFilerCases(ctx context.Context) error {
+	if err := d.validate(); err != nil {
+		return err
+	}
+	return d.runStage(ctx, JobNonFilerCases, d.runNonFilerCases)
 }
 
 func (d *Daily) validate() error {
