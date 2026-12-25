@@ -176,9 +176,10 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 		"goose_db_version", "group_extension_member", "inbox_event", "mandate_view",
 		"mandate_view_scope", "marker", "obligation",
 		"obligation_extension", "obligation_history", "outbox", "performance_snapshot",
-		"performance_snapshot_row", "registration_view", "registration_view_fact", "request",
-		"request_contributor", "request_history", "request_vote", "return_draft",
-		"return_schedule_row", "return_version", "return_version_history", "tax_return",
+		"performance_snapshot_row", "registration_view", "registration_view_fact",
+		"relief_hold_view", "request", "request_contributor", "request_history",
+		"request_vote", "return_draft", "return_schedule_row", "return_version",
+		"return_version_history", "source_checkpoint", "tax_return",
 	}
 	var tables []string
 	rows, err := conn.Query(t.Context(),

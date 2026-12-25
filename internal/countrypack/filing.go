@@ -60,6 +60,9 @@ type FilingPolicy struct {
 	// DormantPolicy is keep (the default) or waive while a taxpayer is
 	// dormant.
 	DormantPolicy string `json:"dormantPolicy,omitempty"`
+	// ReliefHoldFreshnessMinutes is how old Filing's relief hold checkpoint
+	// may be relative to a run's cutoff and still count as fresh.
+	ReliefHoldFreshnessMinutes int `json:"reliefHoldFreshnessMinutes"`
 }
 
 // FilingSchedules holds the pack-wide schedule limits.
@@ -166,6 +169,9 @@ func (p *Pack) checkFiling() error {
 		return err
 	}
 	if err := p.checkPaper(); err != nil {
+		return err
+	}
+	if err := p.checkReliefHoldFreshness(); err != nil {
 		return err
 	}
 	if err := p.checkSchedules(); err != nil {
