@@ -213,6 +213,7 @@ info:
     - `electronic_filing_required`
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
+    - `version_not_withdrawable`
     - `return_already_filed`
     - `nothing_changed`
     - `deemed_not_eligible`
@@ -2483,6 +2484,47 @@ paths:
             application/pdf:
               schema: { type: string, format: binary }
               example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions/{n}/withdrawal:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+      - name: n
+        in: path
+        required: true
+        description: Version number starting at 1.
+        schema: { type: integer, minimum: 1 }
+        example: 1
+    post:
+      operationId: post_api_v1_returns_return_versions_n_withdrawal
+      tags: [Filing]
+      summary: Withdraw a return version that is not yet assessed
+      description: Moves a submitted, awaiting-prior or awaiting-approval version to withdrawn, appends its state history row and publishes return_version_withdrawn; a waiting version is released to submitted in the transaction that finishes the earlier version. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may withdraw it; another applicant or an unknown version receives 404, an existing mandate missing the action or tax type answers 403 mandate_scope_missing, and a version already assessed or ended answers 409 version_not_withdrawable at /version.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may withdraw a version that is not yet assessed; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
+      responses:
+        '200':
+          description: Return version after withdrawal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnVersion' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnVersionExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -11482,6 +11524,7 @@ components:
         - electronic_filing_required
         - authority_initiated_not_cancellable
         - version_in_flight
+        - version_not_withdrawable
         - return_already_filed
         - nothing_changed
         - deemed_not_eligible
