@@ -343,7 +343,7 @@ func (s *RequestService) loadExtensionObligation(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, obligationRef, kind string,
 ) (obligationRecord, error) {
 	if kind == RequestKindExtension {
-		return loadOwnedObligationForRequest(ctx, tx, actor, obligationRef)
+		return s.loadOwnedObligationForRequest(ctx, tx, actor, obligationRef)
 	}
 	record, found, err := loadObligationForRequest(ctx, tx, obligationRef)
 	if err != nil {
@@ -363,8 +363,8 @@ func (s *RequestService) loadExtensionObligation(ctx context.Context, tx pgx.Tx,
 	return record, nil
 }
 
-func loadOwnedObligationForRequest(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	obligationRef string,
+func (s *RequestService) loadOwnedObligationForRequest(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, obligationRef string,
 ) (obligationRecord, error) {
 	record, found, err := loadObligationForRequest(ctx, tx, obligationRef)
 	if err != nil {
@@ -376,10 +376,20 @@ func loadOwnedObligationForRequest(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if record.ViewState != ViewReady {
 		return obligationRecord{}, registrationViewNotReady()
 	}
-	if actor.ID == "" || record.OwnerPrincipal != string(actor.ID) {
-		return obligationRecord{}, domain.ErrNotFound
+	if ownsObligation(actor, record) {
+		return record, nil
+	}
+	err = accessChecker{q: tx, pack: s.pack, clock: s.clock}.requireMandateAction(
+		ctx, actor, record.TaxpayerReference, MandateActionRequestExtension, record.TaxType)
+	if err != nil {
+		return obligationRecord{}, err
 	}
 	return record, nil
+}
+
+func ownsObligation(actor auth.Principal, record obligationRecord) bool {
+	return applicantPrincipal(actor) && record.OwnerPrincipal != "" &&
+		string(actor.ID) == record.OwnerPrincipal
 }
 
 func checkExtensionObligationState(record obligationRecord) error {

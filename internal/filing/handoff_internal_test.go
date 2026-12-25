@@ -91,17 +91,176 @@ func f1sQueryFailingAt(failAt int, failure error) func(int) pgx.Row {
 	}
 }
 
-func TestF1sHandoffAssessedVersionSkipsWhenEarlierVersionStands(t *testing.T) {
-	t.Parallel()
-	service := &AssessmentService{}
-	standing := f1sInternalRecord()
-	standing.standingVersion = 1
-	tx := &f1sStubTx{}
-	if err := service.handoffAssessedVersion(t.Context(), tx, standing, f1sInternalInput()); err != nil {
-		t.Fatalf("supersede handoff = %v, want nil until F2j", err)
+type f2jPostingRow struct {
+	reference string
+	amount    int64
+	currency  string
+	err       error
+}
+
+func (r f2jPostingRow) Scan(dest ...any) error {
+	if r.err != nil {
+		return r.err
 	}
-	if tx.execs != 0 || tx.rows != 0 {
-		t.Fatalf("supersede handoff touched database: execs=%d rows=%d", tx.execs, tx.rows)
+	ref, ok := dest[0].(*string)
+	if !ok {
+		return errors.New("unexpected posting reference destination")
+	}
+	amount, ok := dest[1].(*int64)
+	if !ok {
+		return errors.New("unexpected posting amount destination")
+	}
+	currency, ok := dest[2].(*string)
+	if !ok {
+		return errors.New("unexpected posting currency destination")
+	}
+	*ref, *amount, *currency = r.reference, r.amount, r.currency
+	return nil
+}
+
+func f2jInternalRecord() assessmentVersionRecord {
+	record := f1sInternalRecord()
+	record.versionNo = 2
+	record.state = ReturnStateAssessed
+	record.standingVersion = 1
+	return record
+}
+
+func f2jInternalInput() assessmentInput {
+	input := f1sInternalInput()
+	input.view.AssessedTaxDue = "38000.00"
+	input.assessedMinor = 3800000
+	return input
+}
+
+func newF2jPosting() f2jPostingRow {
+	return f2jPostingRow{reference: "return-1/v1/post/1", amount: 4250000, currency: "example"}
+}
+
+func TestF2jHandoffSupersedeWritesReverseThenPostAndEvents(t *testing.T) {
+	t.Parallel()
+	pack, _ := f1pInternalPack(t)
+	service := &AssessmentService{pack: pack}
+	row := newF2jPosting()
+	tx := &f1sStubTx{queryRow: func(call int) pgx.Row {
+		if call == 1 {
+			return row
+		}
+		return f3gStubRow{value: 2}
+	}}
+	if err := service.handoffAssessedVersion(t.Context(), tx, f2jInternalRecord(),
+		f2jInternalInput()); err != nil {
+		t.Fatalf("supersede handoff = %v", err)
+	}
+	if tx.execs != 9 || tx.rows != 5 {
+		t.Fatalf("supersede handoff database calls = execs %d rows %d, want 9 and 5",
+			tx.execs, tx.rows)
+	}
+}
+
+type f2jFailureCase struct {
+	name         string
+	mutateRecord func(*assessmentVersionRecord)
+	disablePack  bool
+	posting      *f2jPostingRow
+	failQueryAt  int
+	queryRow     func(int) pgx.Row
+	exec         func(int) (pgconn.CommandTag, error)
+}
+
+func f2jFailureCases() []f2jFailureCase {
+	failExec := errors.New("injected exec failure")
+	zeroTag := pgconn.NewCommandTag("UPDATE 0")
+	badRef := newF2jPosting()
+	badRef.reference = "bad"
+	wrongVersion := newF2jPosting()
+	wrongVersion.reference = "return-1/v3/post/1"
+	invalidCurrency := newF2jPosting()
+	invalidCurrency.currency = ""
+	return []f2jFailureCase{
+		{name: "standing posting missing", queryRow: func(int) pgx.Row {
+			return f2jPostingRow{err: pgx.ErrNoRows}
+		}},
+		{name: "standing posting query fails", queryRow: func(int) pgx.Row {
+			return f2jPostingRow{err: errors.New("posting query failure")}
+		}},
+		{name: "standing posting malformed", posting: &badRef},
+		{name: "standing posting wrong version", posting: &wrongVersion},
+		{name: "pack unavailable", disablePack: true},
+		{name: "invalid new version reference", mutateRecord: func(r *assessmentVersionRecord) {
+			r.versionNo = 0
+		}},
+		{name: "invalid posting currency", posting: &invalidCurrency},
+		{name: "insert handoff fails", exec: f1sExecFailingAt(1, failExec)},
+		{name: "insert reverse entry fails", exec: f1sExecFailingAt(2, failExec)},
+		{name: "insert post entry fails", exec: f1sExecFailingAt(3, failExec)},
+		{name: "standing sequence query fails", failQueryAt: 2},
+		{name: "insert standing fails", exec: f1sExecFailingAt(4, failExec)},
+		{name: "pointer update fails", exec: f1sExecFailingAt(5, failExec)},
+		{name: "pointer update misses", exec: f1sExecTaggedAt(5, zeroTag)},
+		{name: "version move fails", exec: f1sExecFailingAt(6, failExec)},
+		{name: "version move misses", exec: f1sExecTaggedAt(6, zeroTag)},
+		{name: "history sequence query fails", failQueryAt: 3},
+		{name: "history insert fails", exec: f1sExecFailingAt(7, failExec)},
+		{name: "handoff event sequence query fails", failQueryAt: 4},
+		{name: "handoff payload build fails", mutateRecord: func(r *assessmentVersionRecord) {
+			r.taxpayerReference = ""
+		}},
+		{name: "handoff event append fails", exec: f1sExecFailingAt(8, failExec)},
+		{name: "superseded event sequence query fails", failQueryAt: 5},
+		{name: "superseded event append fails", exec: f1sExecFailingAt(9, failExec)},
+	}
+}
+
+func f2jFailureQueryRow(tc f2jFailureCase) func(int) pgx.Row {
+	if tc.queryRow != nil {
+		return tc.queryRow
+	}
+	posting := newF2jPosting()
+	if tc.posting != nil {
+		posting = *tc.posting
+	}
+	return func(call int) pgx.Row {
+		if tc.failQueryAt == call {
+			return f3gStubRow{err: errors.New("injected row failure")}
+		}
+		if call == 1 {
+			return posting
+		}
+		return f3gStubRow{value: 2}
+	}
+}
+
+func TestF2jHandoffSupersedePropagatesFailures(t *testing.T) {
+	t.Parallel()
+	pack, _ := f1pInternalPack(t)
+	for _, tc := range f2jFailureCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			service := &AssessmentService{pack: pack}
+			if tc.disablePack {
+				service.pack = nil
+			}
+			record := f2jInternalRecord()
+			if tc.mutateRecord != nil {
+				tc.mutateRecord(&record)
+			}
+			tx := &f1sStubTx{exec: tc.exec, queryRow: f2jFailureQueryRow(tc)}
+			if err := service.handoffAssessedVersion(t.Context(), tx, record,
+				f2jInternalInput()); err == nil {
+				t.Fatal("supersede handoff succeeded, want error")
+			}
+		})
+	}
+}
+
+func TestF2jPublishSupersededEventPropagatesBuildFailure(t *testing.T) {
+	t.Parallel()
+	input := f2jInternalInput()
+	input.now = time.Time{}
+	tx := &f1sStubTx{queryRow: func(int) pgx.Row { return f3gStubRow{value: 1} }}
+	if err := publishReturnVersionSuperseded(t.Context(), tx, f2jInternalRecord(), input); err == nil {
+		t.Fatal("build-failing superseded event append succeeded")
 	}
 }
 
