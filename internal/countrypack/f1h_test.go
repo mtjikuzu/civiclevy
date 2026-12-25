@@ -29,9 +29,10 @@ func TestF1hReferenceVATMonthlyLoadsValidations(t *testing.T) {
 		t.Fatalf("validations = %+v, want 2", def.Validations)
 	}
 	blocking := def.Validations[0]
-	if blocking.Kind != ValidationKindEqualsComputed || blocking.Tier != ValidationTierBlocking ||
+	if blocking.Kind != ValidationKindEqualsComputed || blocking.Mode != ValidationModeAutoCorrect ||
+		blocking.Tier != ValidationTierBlocking ||
 		blocking.Reason != "total_mismatch" || blocking.Pointer != "/fields/box_05_net_tax_due" ||
-		blocking.Target != "box_05_net_tax_due" || blocking.Tolerance != 0 {
+		blocking.Target != "box_05_net_tax_due" || blocking.Tolerance != 100 {
 		t.Fatalf("blocking validation = %+v", blocking)
 	}
 	warning := def.Validations[1]
