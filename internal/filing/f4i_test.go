@@ -175,22 +175,15 @@ func f4iAssertUnchanged(t *testing.T, st *store.Store, before, action string) {
 }
 
 func TestF4iSchedules(t *testing.T) {
+	t.Parallel()
 	handler, st := f4iShared(t)
-	cases := []struct {
-		name string
-		run  func(t *testing.T, handler http.Handler, st *store.Store)
-	}{
-		{"sum mismatch against box", f4iCaseSumMismatch},
-		{"duplicate row key on second row", f4iCaseDuplicateRowKey},
-		{"missing required schedule", f4iCaseMissingSchedule},
-		{"row rule names offending cell", f4iCaseRowRule},
-		{"row limit refusal without writing", f4iCaseRowLimit},
-		{"schedule shape refusals", f4iCaseScheduleShape},
-		{"submitted rows keep order and digest", f4iCaseSubmittedOrder},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) { tc.run(t, handler, st) })
-	}
+	f4iCaseSumMismatch(t, handler, st)
+	f4iCaseDuplicateRowKey(t, handler, st)
+	f4iCaseMissingSchedule(t, handler, st)
+	f4iCaseRowRule(t, handler, st)
+	f4iCaseRowLimit(t, handler, st)
+	f4iCaseScheduleShape(t, handler, st)
+	f4iCaseSubmittedOrder(t, handler, st)
 }
 
 func f4iCaseSumMismatch(t *testing.T, handler http.Handler, st *store.Store) {
