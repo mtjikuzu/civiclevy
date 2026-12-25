@@ -642,8 +642,7 @@ func updateReturnDraft(ctx context.Context, tx pgx.Tx, ref string,
 			staleDraftRevisionDetail)
 	}
 	tag, err = tx.Exec(ctx,
-		`UPDATE tax_return SET revision = $2 WHERE reference = $1 AND revision = $3`,
-		ref, nextRevision, expectedRevision)
+		`UPDATE tax_return SET revision = revision + 1 WHERE reference = $1`, ref)
 	if err != nil {
 		return fmt.Errorf("update return revision %s: %w", ref, err)
 	}

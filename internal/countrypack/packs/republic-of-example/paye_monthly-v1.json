@@ -87,6 +87,14 @@
       "left": "paye_withheld",
       "operator": "lte",
       "right": "gross_remuneration"
+    },
+    {
+      "kind": "tin_format",
+      "tier": "blocking",
+      "reason": "tin_format",
+      "pointer": "/schedules/paye_emp_list/rows/{row}/employee_tin",
+      "schedule": "paye_emp_list",
+      "column": "employee_tin"
     }
   ],
   "rateTables": {

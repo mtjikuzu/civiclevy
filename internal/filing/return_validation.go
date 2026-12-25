@@ -139,9 +139,13 @@ func validateDraftContentForPeriod(definition countrypack.ReturnDefinition,
 }
 
 func formulaPolicy(pack *countrypack.Pack) formula.Policy {
-	return formula.Policy{
-		Currency: pack.Currency, Scale: pack.FractionalDigits, Rounding: pack.Rounding,
+	policy := formula.Policy{}
+	if pack == nil {
+		return policy
 	}
+	policy.Currency, policy.Scale, policy.Rounding = pack.Currency, pack.FractionalDigits, pack.Rounding
+	policy.TINValid = pack.TINRule().ValidTIN
+	return policy
 }
 
 func formulaError(err error) error {
