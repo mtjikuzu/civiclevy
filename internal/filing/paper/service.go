@@ -242,14 +242,11 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DocumentView{}, err
 	}
+	state := documentStateForCaptureMode(captureMode)
 	if err := insertPaperDocument(ctx, tx, paperDocumentInsert{
 		reference: documentRef, receipt: receipt.Reference, record: record,
-		input: in, captureMode: captureMode, actor: actor,
+		input: in, captureMode: captureMode, state: state, actor: actor,
 	}); err != nil {
-		return DocumentView{}, err
-	}
-	state, err := routePaperDocument(ctx, tx, documentRef, captureMode)
-	if err != nil {
 		return DocumentView{}, err
 	}
 	if err := filePaperObligation(ctx, tx, record, documentRef, actor, now, in.StampDate); err != nil {
@@ -263,26 +260,15 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	return view, nil
 }
 
-// routePaperDocument moves a received document to in_capture when its return
-// type uses front capture, opening the intake officer's capture attempt at
-// once. Single, double and barcode documents stay received until batch
-// assembly or a decoded barcode payload claims them.
-func routePaperDocument(ctx context.Context, tx pgx.Tx, documentRef,
-	captureMode string,
-) (string, error) {
-	if captureMode != countrypack.CaptureModeFront {
-		return DocumentStateReceived, nil
+// documentStateForCaptureMode moves a front-capture document straight to
+// in_capture, opening the intake officer's capture attempt at once. Single,
+// double and barcode documents start received and wait for batch assembly or a
+// decoded barcode payload.
+func documentStateForCaptureMode(captureMode string) string {
+	if captureMode == countrypack.CaptureModeFront {
+		return DocumentStateInCapture
 	}
-	tag, err := tx.Exec(ctx,
-		`UPDATE paper_document SET state = $2 WHERE reference = $1 AND state = $3`,
-		documentRef, DocumentStateInCapture, DocumentStateReceived)
-	if err != nil {
-		return "", fmt.Errorf("route paper document %s: %w", documentRef, err)
-	}
-	if tag.RowsAffected() != 1 {
-		return "", fmt.Errorf("route paper document %s: expected a received document", documentRef)
-	}
-	return DocumentStateInCapture, nil
+	return DocumentStateReceived
 }
 
 func paperDocumentDigest(documentRef string, record paperObligation,
@@ -366,6 +352,7 @@ type paperDocumentInsert struct {
 	record      paperObligation
 	input       ReceiptInput
 	captureMode string
+	state       string
 	actor       auth.Principal
 }
 
@@ -379,7 +366,7 @@ func insertPaperDocument(ctx context.Context, tx pgx.Tx, insert paperDocumentIns
 		insert.reference, insert.receipt, insert.record.registrationReference,
 		insert.input.ReturnType, insert.record.obligation.Reference,
 		insert.input.StampDate, insert.input.Office, insert.captureMode,
-		DocumentStateReceived, insert.actor.ID.String())
+		insert.state, insert.actor.ID.String())
 	if err != nil {
 		return fmt.Errorf("insert paper document %s: %w", insert.reference, err)
 	}
