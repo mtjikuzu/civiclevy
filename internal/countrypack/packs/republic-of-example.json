@@ -82,6 +82,9 @@
       "incompleteAttachments": "refuse"
     },
     "reliefHoldFreshnessMinutes": 60,
+    "schedules": {
+      "maxRows": 5000
+    },
     "dormantPolicy": "waive",
     "nonFilers": {
       "caseGranularity": "one_per_period",

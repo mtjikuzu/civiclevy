@@ -59,7 +59,7 @@ func (s *ReturnService) ValidateDraft(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return ReturnValidation{}, err
 	}
-	fields, err := decodeReturnDraftContent(record.draft.Content)
+	content, err := decodeReturnDraftContent(record.draft.Content)
 	if err != nil {
 		return ReturnValidation{}, err
 	}
@@ -67,7 +67,7 @@ func (s *ReturnService) ValidateDraft(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return ReturnValidation{}, err
 	}
-	return validateDraftForPeriod(definition, s.pack, day, fields)
+	return validateDraftContentForPeriod(definition, s.pack, day, content)
 }
 
 func obligationPeriodStart(ctx context.Context, q ViewQueryer, ref string) (string, error) {
@@ -92,17 +92,29 @@ func obligationPeriodStart(ctx context.Context, q ViewQueryer, ref string) (stri
 func validateDraftForPeriod(definition countrypack.ReturnDefinition, pack *countrypack.Pack,
 	day string, fields map[string]json.RawMessage,
 ) (ReturnValidation, error) {
-	inputs, issues, err := draftInputs(definition, pack, fields)
+	return validateDraftContentForPeriod(definition, pack, day,
+		ReturnDraftContent{Fields: fields})
+}
+
+func validateDraftContentForPeriod(definition countrypack.ReturnDefinition,
+	pack *countrypack.Pack, day string, content ReturnDraftContent,
+) (ReturnValidation, error) {
+	inputs, issues, err := draftInputs(definition, pack, content.Fields)
 	if err != nil {
 		return ReturnValidation{}, err
 	}
+	scheduleIssues, schedules, err := scheduleValidation(definition, pack, content.Schedules)
+	if err != nil {
+		return ReturnValidation{}, err
+	}
+	issues = append(issues, scheduleIssues...)
 	policy := formulaPolicy(pack)
 	formulaDef := FormulaDefinition(definition)
 	computed, err := formula.EvaluateAvailable(formulaDef, inputs, day, policy)
 	if err != nil {
 		return ReturnValidation{}, formulaError(err)
 	}
-	ruleIssues, err := formula.ValidateAvailable(formulaDef, inputs, computed, nil, policy)
+	ruleIssues, err := formula.ValidateAvailable(formulaDef, inputs, computed, schedules, policy)
 	if err != nil {
 		return ReturnValidation{}, formulaError(err)
 	}

@@ -41,6 +41,7 @@ const (
 	maxExtensionNoticeDays = 366
 	maxReminderOffsetDays  = 366
 	maxGroupMembers        = 1000
+	maxScheduleRows        = 100000
 	maxUploadBytes         = 16 << 20
 	suffixCadences         = ".cadences"
 )
@@ -57,6 +58,8 @@ type FilingPolicy struct {
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
+	// Schedules holds the pack-wide schedule limits.
+	Schedules FilingSchedules `json:"schedules"`
 	// Uploads holds the file upload limits.
 	Uploads FilingUploads `json:"uploads"`
 	// DormantPolicy is keep (the default) or waive while a taxpayer is
@@ -65,6 +68,11 @@ type FilingPolicy struct {
 	// ReliefHoldFreshnessMinutes is how old Filing's relief hold checkpoint
 	// may be relative to a run's cutoff and still count as fresh.
 	ReliefHoldFreshnessMinutes int `json:"reliefHoldFreshnessMinutes"`
+}
+
+// FilingSchedules holds the pack-wide schedule limits.
+type FilingSchedules struct {
+	MaxRows int `json:"maxRows"`
 }
 
 // FilingUploads holds the pack's file upload limits.
@@ -195,6 +203,9 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkReliefHoldFreshness(); err != nil {
 		return err
 	}
+	if err := p.checkSchedules(); err != nil {
+		return err
+	}
 	if err := p.checkUploads(); err != nil {
 		return err
 	}
@@ -321,6 +332,14 @@ func knownSizeSegment(segment string) bool {
 	default:
 		return false
 	}
+}
+
+func (p *Pack) checkSchedules() error {
+	const setting = "filing.schedules.maxRows"
+	if p.Filing.Schedules.MaxRows <= 0 || p.Filing.Schedules.MaxRows > maxScheduleRows {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
 }
 
 func (p *Pack) checkReturnTypes() error {
