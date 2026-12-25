@@ -49,8 +49,7 @@ func WithFilingSimulation(simulation FilingSimulation) Option {
 }
 
 // FilingReadsPort answers the registry's read-only Filing questions about
-// outstanding periods and open drafts. Selecting it leaves the Filing
-// simulation's PrepareReturns untouched until that port has its own wiring.
+// outstanding periods and open drafts.
 type FilingReadsPort interface {
 	OutstandingReturns(ctx context.Context, query FilingQuery) ([]OutstandingReturn, error)
 	DraftReturnsPort
@@ -62,6 +61,21 @@ func WithFilingReadsPort(port FilingReadsPort) Option {
 	return func(s *Service) {
 		if port != nil {
 			s.filingReads = port
+		}
+	}
+}
+
+// PrepareReturnsPort asks Filing to make sure the taxpayer's obligations exist
+// through the query's day before a registry readiness check reads them.
+type PrepareReturnsPort interface {
+	PrepareReturns(ctx context.Context, query FilingQuery) ([]OutstandingReturn, error)
+}
+
+// WithPrepareReturnsPort replaces the Filing returns preparation port.
+func WithPrepareReturnsPort(port PrepareReturnsPort) Option {
+	return func(s *Service) {
+		if port != nil {
+			s.prepareReturns = port
 		}
 	}
 }
@@ -86,6 +100,16 @@ func (s *Service) draftReturnsPort() DraftReturnsPort {
 	}
 	port, _ := s.filing.(DraftReturnsPort)
 	return port
+}
+
+func (s *Service) prepareReturnsPort() PrepareReturnsPort {
+	if s.prepareReturns != nil {
+		return s.prepareReturns
+	}
+	if s.filing == nil {
+		return nil
+	}
+	return s.filing
 }
 
 // ValidDay reports whether day is a real calendar day in YYYY-MM-DD form.
@@ -162,10 +186,11 @@ func outstandingPeriodLabels(items []OutstandingReturn) []string {
 }
 
 func (s *Service) prepareMissingReturns(ctx context.Context, taxpayer, tin, taxType, through string) error {
-	if s.filing == nil {
+	port := s.prepareReturnsPort()
+	if port == nil {
 		return nil
 	}
-	_, err := s.filing.PrepareReturns(ctx, FilingQuery{
+	_, err := port.PrepareReturns(ctx, FilingQuery{
 		Taxpayer: taxpayer, TIN: tin, TaxType: taxType, Through: through,
 	})
 	return err
@@ -173,10 +198,11 @@ func (s *Service) prepareMissingReturns(ctx context.Context, taxpayer, tin, taxT
 
 func (s *Service) prepareDeregistrationReturns(ctx context.Context, taxpayer, tin, taxType,
 	through, dueDate, periodThrough string) error {
-	if s.filing == nil {
+	port := s.prepareReturnsPort()
+	if port == nil {
 		return nil
 	}
-	_, err := s.filing.PrepareReturns(ctx, FilingQuery{
+	_, err := port.PrepareReturns(ctx, FilingQuery{
 		Taxpayer: taxpayer, TIN: tin, TaxType: taxType, Through: through,
 		DueDate: dueDate, PeriodThrough: periodThrough,
 	})
