@@ -25,15 +25,15 @@ func TestStoresReadyReportsMissingStores(t *testing.T) {
 
 func TestBuildAcceptsFilingStore(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	_, st, filingStore := openModuleStores(t)
 	c, pack := wiringPack(t)
 	env := fullEnvironment(t)
 	services, err := Build(st, pack, c, func(key string) string { return env[key] },
-		slog.New(slog.DiscardHandler), WithFilingStore(st))
+		slog.New(slog.DiscardHandler), WithFilingStore(filingStore))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
-	if services.FilingStore != st {
+	if services.FilingStore != filingStore {
 		t.Fatal("Build did not retain the supplied Filing store")
 	}
 	if len(Routes(pack, services)) == 0 {

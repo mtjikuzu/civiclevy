@@ -41,6 +41,16 @@ type HistoryRecord struct {
 	FilingCadence         string
 	Segment               string
 	PreviousSegment       string
+
+	Actions                 []string
+	ClientReference         string
+	MandateReference        string
+	RepresentativePrincipal string
+	RepresentativeReference string
+	State                   string
+	TaxTypes                []string
+	ValidFrom               string
+	ValidUntil              string
 }
 
 // HistoryEntry is a stored history row including its recorded instant.
@@ -149,6 +159,16 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 		Segment:               r.Segment,
 		PreviousSegment:       r.PreviousSegment,
 		Time:                  now,
+
+		Actions:                 r.Actions,
+		ClientReference:         r.ClientReference,
+		MandateReference:        r.MandateReference,
+		RepresentativePrincipal: r.RepresentativePrincipal,
+		RepresentativeReference: r.RepresentativeReference,
+		State:                   r.State,
+		TaxTypes:                r.TaxTypes,
+		ValidFrom:               r.ValidFrom,
+		ValidUntil:              r.ValidUntil,
 	}); err != nil {
 		return fmt.Errorf("write lifecycle event: %w", err)
 	}

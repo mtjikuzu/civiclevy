@@ -220,6 +220,13 @@ func j10eAssertComparisons(t *testing.T, a *app, income, expectedEvent string) {
 		t.Fatalf("year-end comparisons = %q, want stub and year_end agree", got)
 	}
 	if got := readJSONString(t, a.filingStore,
+		`SELECT count(*)::text FROM derivation_comparison
+		 WHERE instruction_kind IN ('year_end', 'stub')
+		   AND result = 'agree' AND instruction_periods = derived_periods`); got != "2" {
+		t.Fatalf("year-end comparison periods matching derivation = %s, want 2", got)
+	}
+	j10AssertNoDifferComparisons(t, a)
+	if got := readJSONString(t, a.filingStore,
 		`SELECT fiscal_year_end || ':' || view_state FROM registration_view WHERE registration_reference = $1`,
 		income); got != "03-31:"+filing.ViewReady {
 		t.Fatalf("income view after year end = %q, want 03-31 ready", got)
@@ -289,6 +296,25 @@ func j10bReadObligations(t *testing.T, a *app, registration string) map[string]j
 		}
 	}
 	return out
+}
+
+func j10AssertNoDifferComparisons(t *testing.T, a *app) {
+	t.Helper()
+	if got := readJSONString(t, a.filingStore,
+		`SELECT count(*)::text FROM derivation_comparison WHERE result = 'differ'`); got != "0" {
+		t.Fatalf("comparison rows saying differ = %s, want 0", got)
+	}
+}
+
+func j10bAssertComparisons(t *testing.T, a *app) {
+	t.Helper()
+	if got := readJSONString(t, a.filingStore,
+		`SELECT count(*)::text FROM derivation_comparison
+		 WHERE instruction_kind IN ('truncate', 'restore')
+		   AND result = 'agree' AND instruction_periods = derived_periods`); got != "2" {
+		t.Fatalf("truncate and restore comparisons matching derivation = %s, want 2", got)
+	}
+	j10AssertNoDifferComparisons(t, a)
 }
 
 func j10bEventCount(t *testing.T, a *app, eventType, cause string) int64 {
@@ -373,6 +399,7 @@ func TestFilingJ10bDeregistrationAndReversalThroughHTTP(t *testing.T) {
 	journeyStatus(t, "withdraw J10b deregistration", withdrawn, http.StatusOK)
 	a.dispatchPass(t)
 	j10bAssertRestored(t, before, j10bReadObligations(t, a, fx.VAT.Reference))
+	j10bAssertComparisons(t, a)
 
 	restored := j10bEventCount(t, a, "io.civiclevy.filing.obligation_restored", "restoration")
 	if restored != cancelled || restored == 0 {

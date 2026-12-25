@@ -1378,7 +1378,9 @@ Optional `result=agree|differ` and `kind=start|pause|resume|truncate|restore|yea
 filters narrow the list, and an invalid value answers `422` with a
 `not_a_choice` issue. Each record carries the instruction kind, its stable
 reference, both period lists, the result and the instant recorded. Comparisons
-are append-only; authority starts as `instruction` for every kind.
+are append-only, and every instruction kind currently takes its facts as
+authoritative; a production configuration with real Filing selected refuses to
+start while any kind remains on `instruction`.
 
 ## Return definitions
 

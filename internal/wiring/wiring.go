@@ -82,6 +82,17 @@ type buildOptions struct {
 	enforcementStore *store.Store
 }
 
+func checkStartupFilingAuthority(ctx context.Context, config buildOptions) error {
+	if config.filingStore == nil || !filingStoreReady(ctx, config.filingStore) {
+		return nil
+	}
+	return filing.RequireFactAuthority(ctx, config.filingStore)
+}
+
+func filingStoreReady(ctx context.Context, st *store.Store) bool {
+	return st.Ready(ctx) == nil
+}
+
 // WithFilingStore supplies the Filing schema store to the services Build
 // constructs.
 func WithFilingStore(st *store.Store) BuildOption {
@@ -104,12 +115,22 @@ func WithEnforcementStore(st *store.Store) BuildOption {
 // and registers its routes. It starts nothing.
 func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
 	logger *slog.Logger, buildOpts ...BuildOption) (*Services, error) {
+	return BuildContext(context.Background(), st, pack, c, getenv, logger, buildOpts...)
+}
+
+// BuildContext is Build with ctx used for the Filing derivation authority
+// startup check.
+func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
+	logger *slog.Logger, buildOpts ...BuildOption) (*Services, error) {
 	if err := validateFilingFinalReturn(pack); err != nil {
 		return nil, err
 	}
 	config := buildOptions{}
 	for _, opt := range buildOpts {
 		opt(&config)
+	}
+	if err := checkStartupFilingAuthority(ctx, config); err != nil {
+		return nil, err
 	}
 	signer, err := credential.NewSigner(pack)
 	if err != nil {
