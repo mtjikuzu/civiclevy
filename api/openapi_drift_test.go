@@ -18,6 +18,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
+	"github.com/mtjikuzu/civiclevy/internal/filing/paper"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
@@ -311,6 +312,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
 		item.Path == "/api/v1/group-extension-requests" ||
+		item.Path == "/api/v1/paper-receipts" ||
 		item.Path == "/api/v1/returns/{return}/submission" ||
 		item.Path == "/api/v1/deemed-assessments") {
 		return "201"
@@ -559,6 +561,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"DeemedBaseline":                    reflect.TypeOf(filing.DeemedBaselineView{}),
 		"ReturnReceipt":                     reflect.TypeOf(filing.ReturnReceiptView{}),
 		"ReceiptVerification":               reflect.TypeOf(filing.ReceiptVerificationView{}),
+		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
+		"PaperReceipt":                      reflect.TypeOf(paper.ReceiptView{}),
 	}
 	for name, typ := range responses {
 		assertSchema(t, spec, name, typ, nil, true)
@@ -622,6 +626,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingRequestDecision":                 {reflect.TypeOf(filing.RequestDecisionInput{}), []string{"decision"}},
 		"FilingRequestWithdrawal":               {reflect.TypeOf(filing.RequestWithdrawalInput{}), nil},
 		"ReturnSubmission":                      {reflect.TypeOf(filing.ReturnSubmissionInput{}), nil},
+		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},
 		"UpdateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentUpdateInput{}), []string{"revision", "amount", "basis"}},
 	}

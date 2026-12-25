@@ -1,0 +1,180 @@
+package paper
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const (
+	accessNone        = "none"
+	accessStaffScope  = "staff_scope"
+	validationFailed  = "validation failed"
+	reasonKeyRequired = "idempotency_key_required"
+)
+
+var paperReceiptAccess = httproute.Access{
+	Roles:             []string{RoleIntakeOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An intake officer whose active office and segment cover the registration may record a counter receipt. A caller without the intake_officer role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+}
+
+var paperDocumentReadAccess = httproute.Access{
+	Roles: []string{
+		string(auth.RoleAuditor), string(auth.RoleChecker), string(auth.RoleCommissioner),
+		RoleIntakeOfficer, string(auth.RoleMaker), string(auth.RoleService),
+		string(auth.RoleSupervisor),
+	},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+}
+
+type handler struct {
+	service *Service
+}
+
+// NewHandler serves counter receipts and paper document reads over the
+// Filing schema store.
+func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...ServiceOption,
+) http.Handler {
+	h := handler{service: NewService(st, pack, c, opts...)}
+	mux := httproute.NewMux()
+	receipts := idempotency.New(st).Handler(http.HandlerFunc(h.handleCreate))
+	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
+	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
+	mux.HandleUnattended("/", h.handleNotFound)
+	return mux
+}
+
+func (h handler) handleCreate(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if r.Header.Get(idempotency.HeaderKey) == "" {
+		writeKeyRequired(w, r)
+		return
+	}
+	var in ReceiptInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.service.CreateReceipt(r.Context(), actor, in)
+	writePaperResult(w, r, http.StatusCreated, view, err)
+}
+
+func (h handler) handleRead(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.GetDocument(r.Context(), actor, r.PathValue("document"))
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func paperPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnauthorized),
+			Status:   http.StatusUnauthorized,
+			Detail:   api.SafeDetail(http.StatusUnauthorized),
+			Instance: api.RequestID(r.Context()),
+		})
+		return auth.Principal{}, false
+	}
+	return actor, true
+}
+
+func requirePaperMethod(w http.ResponseWriter, r *http.Request, allow string,
+	methods ...string,
+) bool {
+	for _, method := range methods {
+		if r.Method == method {
+			return true
+		}
+	}
+	w.Header().Set("Allow", allow)
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusMethodNotAllowed),
+		Status:   http.StatusMethodNotAllowed,
+		Detail:   "method not allowed",
+		Instance: api.RequestID(r.Context()),
+	})
+	return false
+}
+
+func writeKeyRequired(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusBadRequest),
+		Status:   http.StatusBadRequest,
+		Detail:   api.SafeDetail(http.StatusBadRequest),
+		Instance: api.RequestID(r.Context()),
+		Errors: []api.FieldError{{
+			Pointer: "/idempotency_key",
+			Reason:  reasonKeyRequired,
+			Detail:  "Idempotency-Key header is required",
+		}},
+	})
+}
+
+func writePaperResult(w http.ResponseWriter, r *http.Request, status int, body any, err error) {
+	if err == nil {
+		writeJSON(w, status, body)
+		return
+	}
+	var validation *ValidationError
+	if errors.As(err, &validation) {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnprocessableEntity),
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   validationFailed,
+			Instance: api.RequestID(r.Context()),
+			Errors:   validation.Issues,
+		})
+		return
+	}
+	api.WriteErrorProblem(w, r, err)
+}
+
+func (h handler) handleNotFound(w http.ResponseWriter, r *http.Request) {
+	api.WriteProblem(w, r, api.Problem{
+		Type:     api.TypeBlank,
+		Title:    http.StatusText(http.StatusNotFound),
+		Status:   http.StatusNotFound,
+		Detail:   api.SafeDetail(http.StatusNotFound),
+		Instance: api.RequestID(r.Context()),
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
