@@ -1698,6 +1698,47 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions/{n}/receipt:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+      - name: n
+        in: path
+        required: true
+        description: Version number starting at 1.
+        schema: { type: integer, minimum: 1 }
+        example: 1
+    get:
+      operationId: get_api_v1_returns_return_versions_n_receipt
+      tags: [Filing]
+      summary: Read the signed receipt for one submitted return version
+      description: Returns the receipt issued in the submission transaction with its sequence reference, credential serial, digest, filing instant, statutory local day, credential reference and signed compact credential. Reading it again returns the same receipt and issues nothing new. The applicant owner or staff in the registration's office and segment may read it; another principal or an unknown version receives 404. A bootstrapping registration view answers 409 registration_view_not_ready.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer applicant owner, or staff in the registration's office and segment. Another applicant or out-of-scope staff receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
+      responses:
+        '200':
+          description: Signed receipt for the submitted return version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnReceipt' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnReceiptExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/parties/account-binding:
     post:
       operationId: post_api_v1_parties_account_binding
@@ -14055,9 +14096,27 @@ components:
         filed_at: { type: string, format: date-time }
         filed_on: { type: string, format: date }
         revision: { type: integer, minimum: 1 }
+        receipt: { $ref: '#/components/schemas/ReturnReceipt' }
         history:
           type: array
           items: { $ref: '#/components/schemas/ReturnVersionHistoryEntry' }
+    ReturnReceipt:
+      type: object
+      required: [reference, return, version, kind, serial, digest, filed_at, filed_on, issued_at, credential_reference, credential, print_count]
+      properties:
+        reference: { type: string }
+        return: { type: string }
+        version: { type: integer, minimum: 1 }
+        kind: { type: string, enum: [electronic, fact_of_filing] }
+        serial: { type: string }
+        digest: { type: string, pattern: '^[0-9a-f]{64}$' }
+        filed_at: { type: string, format: date-time }
+        filed_on: { type: string, format: date }
+        issued_at: { type: string, format: date-time }
+        credential_reference: { type: string }
+        credential: { type: string }
+        print_count: { type: integer, minimum: 0 }
+        revoked_at: { type: string, format: date-time }
     ReturnVersionHistoryEntry:
       type: object
       required: [sequence, from_state, to_state, cause, actor, recorded_at]
@@ -15915,6 +15974,20 @@ components:
             cause: submitted
             actor: principal-example-1
             recorded_at: '2027-01-05T09:00:00Z'
+    ReturnReceiptExample:
+      value:
+        reference: receipt-000001
+        return: return-example-1
+        version: 1
+        kind: electronic
+        serial: CLRECEIPT-example-serial
+        digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+        filed_at: '2027-01-05T09:00:00Z'
+        filed_on: '2027-01-05'
+        issued_at: '2027-01-05T09:00:00Z'
+        credential_reference: cred-CLRECEIPT-example-serial
+        credential: signed-receipt-example-credential
+        print_count: 0
     ReturnVersionListExample:
       value:
         - return: return-example-1

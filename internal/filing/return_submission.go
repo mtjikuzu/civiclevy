@@ -84,6 +84,7 @@ type ReturnVersionView struct {
 	FiledAt              time.Time                   `json:"filed_at"`
 	FiledOn              string                      `json:"filed_on"`
 	Revision             int                         `json:"revision"`
+	Receipt              *ReturnReceiptView          `json:"receipt,omitempty"`
 	History              []ReturnVersionHistoryEntry `json:"history,omitempty"`
 }
 
@@ -233,7 +234,23 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err := publishReturnSubmitted(ctx, tx, record, versionNo, digest, now, day); err != nil {
 		return ReturnVersionView{}, err
 	}
-	return loadReturnVersion(ctx, tx, s.pack, ref, versionNo, true)
+	return s.submittedVersionWithReceipt(ctx, tx, record, versionNo, digest, now, day)
+}
+
+func (s *ReturnService) submittedVersionWithReceipt(ctx context.Context, tx pgx.Tx,
+	record returnSubmissionRecord, versionNo int, digest string,
+	now time.Time, day string,
+) (ReturnVersionView, error) {
+	view, err := loadReturnVersion(ctx, tx, s.pack, record.taxReturn.Reference, versionNo, true)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	receipt, err := s.issueReceipt(ctx, tx, record, versionNo, digest, now, day)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	view.Receipt = &receipt
+	return view, nil
 }
 
 func checkSubmittableDraft(record returnSubmissionRecord) error {

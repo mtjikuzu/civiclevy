@@ -65,6 +65,8 @@ type Services struct {
 	FilingViewRepairer *filing.ViewRepairer
 	// Clock is the injected clock shared by the wired services.
 	Clock clock.Clock
+	// Signer is the shared credential signer built from the pack.
+	Signer *credential.Signer
 	// FilingSimulation is the in-process Filing simulation wired into
 	// Registration. Its fixture methods serve local setup and tests.
 	FilingSimulation *simulatedfiling.LocalFilingSimulation
@@ -207,6 +209,7 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 		FilingStore:        config.filingStore,
 		FilingViewRepairer: newFilingViewRepairer(config.filingStore, snapshotReader, c),
 		Clock:              c,
+		Signer:             signer,
 		FilingSimulation:   filingSimulation, SuspensionFiling: suspensionFiling,
 	}, nil
 }
@@ -235,7 +238,12 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 			}
 			obligations := filing.NewObligationHandler(services.FilingStore, pack, c)
 			requests := filing.NewRequestHandler(services.FilingStore, pack, c)
-			returns := filing.NewReturnHandler(services.FilingStore, pack, c)
+			receiptSigner := services.Signer
+			if receiptSigner == nil {
+				receiptSigner, _ = credential.NewSigner(pack)
+			}
+			returns := filing.NewReturnHandler(services.FilingStore, pack, c,
+				filing.WithReceiptSigner(FilingReceiptSigner(receiptSigner)))
 			opts = append(opts,
 				server.WithRoute(filing.CancellationRequestsPath, requests),
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
@@ -250,6 +258,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
+				server.WithRoute(filing.ReturnReceiptPath, returns),
 				server.WithRoute(filing.ReturnSubmissionPath, returns),
 				server.WithRoute(filing.ReturnValidationPath, returns),
 				server.WithRoute(filing.ReturnVersionPath, returns),

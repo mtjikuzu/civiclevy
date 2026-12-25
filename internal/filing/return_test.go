@@ -33,7 +33,7 @@ func f1iPack(t *testing.T) *countrypack.Pack {
 func f1iHandler(t *testing.T) (http.Handler, *store.Store) {
 	t.Helper()
 	st := openFilingTestStore(t)
-	return filing.NewReturnHandler(st, f1iPack(t), f1iClock()), st
+	return filing.NewReturnHandler(st, f1iPack(t), f1iClock(), f1oTestOptions()...), st
 }
 
 func f1iRequest(t *testing.T, handler http.Handler, actor auth.Principal,
@@ -416,7 +416,7 @@ func TestF1iPinsDefinitionChosenByPeriodStart(t *testing.T) {
 	t.Parallel()
 	st := openFilingTestStore(t)
 	pack := f1fTwoVersionPack(t)
-	handler := filing.NewReturnHandler(st, pack, f1iClock())
+	handler := filing.NewReturnHandler(st, pack, f1iClock(), f1oTestOptions()...)
 	f1iSeedRegistration(t, st, "typereg-1")
 	f1iSeedObligation(t, st, "typereg-1", "ob-old", "2026-12-01", "2027-01-01", "open")
 	f1iSeedObligation(t, st, "typereg-1", "ob-new", "2027-01-01", "2027-01-01", "open")
