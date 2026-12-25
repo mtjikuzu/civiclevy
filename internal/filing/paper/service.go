@@ -624,9 +624,13 @@ func buildPrintView(document DocumentView, next int, actor auth.Principal,
 }
 
 func requirePaperPrinter(actor auth.Principal) error {
+	return requirePaperStaff(actor, "print a fact-of-filing receipt")
+}
+
+func requirePaperStaff(actor auth.Principal, action string) error {
 	if actor.ID == "" || !actor.HasAnyRole(paperPrintRoles...) {
 		return domain.NewForbidden(domain.ReasonRoleMissing, pointerRoles,
-			"caller lacks a role that may print a fact-of-filing receipt")
+			"caller lacks a role that may "+action)
 	}
 	return nil
 }
