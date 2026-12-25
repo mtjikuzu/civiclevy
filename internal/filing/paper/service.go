@@ -1,0 +1,565 @@
+package paper
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
+	"github.com/mtjikuzu/civiclevy/internal/filing/canon"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const (
+	obligationStateFiled = "filed"
+	obligationCauseFiled = "filed"
+
+	receiptCredentialPrefix = "cred-"
+)
+
+var paperReadRoles = []auth.Role{
+	auth.Role(RoleIntakeOfficer), auth.RoleMaker, auth.RoleChecker,
+	auth.RoleAuditor, auth.RoleSupervisor, auth.RoleCommissioner, auth.RoleService,
+}
+
+// Service records paper counter receipts in Filing's own schema.
+type Service struct {
+	store  *store.Store
+	pack   *countrypack.Pack
+	clock  clock.Clock
+	signer filing.ReceiptSigner
+}
+
+// ServiceOption configures a Service.
+type ServiceOption func(*Service)
+
+// WithReceiptSigner supplies the shared signer for fact-of-filing receipts.
+func WithReceiptSigner(signer filing.ReceiptSigner) ServiceOption {
+	return func(s *Service) { s.signer = signer }
+}
+
+// NewService builds the counter receipt service over a Filing store.
+func NewService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...ServiceOption,
+) *Service {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	s := &Service{store: st, pack: pack, clock: c}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
+
+func (s *Service) requireAvailable() error {
+	if s == nil || s.store == nil || s.pack == nil {
+		return errors.New("filing paper service unavailable")
+	}
+	return nil
+}
+
+type paperObligation struct {
+	obligation            filing.Obligation
+	taxpayerReference     string
+	registrationReference string
+	viewState             string
+	viewRevision          int
+}
+
+// CreateReceipt records a paper return at the counter in one transaction: the
+// document is received, the obligation becomes filed on the stamp date and a
+// fact-of-filing receipt is issued once.
+func (s *Service) CreateReceipt(ctx context.Context, actor auth.Principal,
+	in ReceiptInput,
+) (DocumentView, error) {
+	if err := s.requireAvailable(); err != nil {
+		return DocumentView{}, err
+	}
+	if err := requireIntakeOfficer(actor); err != nil {
+		return DocumentView{}, err
+	}
+	now := s.clock.Now().UTC()
+	today, err := s.pack.LocalDay(now)
+	if err != nil {
+		return DocumentView{}, fmt.Errorf("paper receipt local day: %w", err)
+	}
+	in, issues := validateReceiptInput(in, s.pack, today)
+	if len(issues) > 0 {
+		return DocumentView{}, &ValidationError{Issues: issues}
+	}
+	if err := requireOfficeAssigned(actor); err != nil {
+		return DocumentView{}, err
+	}
+	var out DocumentView
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := s.createReceiptInTx(ctx, tx, actor, in, now)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return DocumentView{}, err
+	}
+	return out, nil
+}
+
+func requireIntakeOfficer(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasRole(auth.Role(RoleIntakeOfficer)) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, pointerRoles,
+			"caller lacks the intake_officer role")
+	}
+	return nil
+}
+
+func requireOfficeAssigned(actor auth.Principal) error {
+	if actor.Office == "" || !actor.OfficeScoped(actor.Office) {
+		return domain.NewForbidden(domain.ReasonOfficeScope, pointerOffice,
+			"caller has no assigned active office in scope")
+	}
+	return nil
+}
+
+func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, in ReceiptInput, now time.Time,
+) (DocumentView, error) {
+	record, err := lockPaperObligation(ctx, tx, in.TIN, in.ReturnType, in.PeriodStart)
+	if err != nil {
+		return DocumentView{}, err
+	}
+	if record.viewState != filing.ViewReady {
+		return DocumentView{}, registrationViewNotReady()
+	}
+	segment, err := s.authorizeIntakeScope(ctx, tx, actor, record.registrationReference,
+		in.Office, in.StampDate)
+	if err != nil {
+		return DocumentView{}, err
+	}
+	if err := checkPaperObligation(record.obligation); err != nil {
+		return DocumentView{}, err
+	}
+	captureMode, err := s.checkPaperChannel(record.obligation.ReturnType,
+		record.obligation.PeriodStart)
+	if err != nil {
+		return DocumentView{}, err
+	}
+	if s.pack.RequiresElectronicFiling(segment) {
+		return DocumentView{}, domain.NewConflict(domain.ReasonElectronicFilingRequired,
+			pointerChannel, "this taxpayer segment must file electronically")
+	}
+	return s.recordPaperReceipt(ctx, tx, actor, record, in, captureMode, now)
+}
+
+func (s *Service) authorizeIntakeScope(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, registration, office, stampDate string,
+) (string, error) {
+	segment, err := filing.RegistrationSegmentOn(ctx, tx, registration, stampDate)
+	if err != nil {
+		return "", fmt.Errorf("resolve segment for paper receipt: %w", err)
+	}
+	assignment := filing.Assignment{Office: office, Segment: segment}
+	if !filing.StaffScopeAllows(actor, assignment, s.pack) {
+		return "", domain.NewForbidden(domain.ReasonOfficeScope, pointerOffice,
+			"caller office or segment scope does not cover this counter receipt")
+	}
+	return segment, nil
+}
+
+func checkPaperObligation(o filing.Obligation) error {
+	switch o.State {
+	case obligationStateFiled:
+		return returnAlreadyFiled()
+	case filing.ObligationScheduled:
+		return obligationNotOpen()
+	case filing.ObligationCancelled:
+		return domain.NewConflict(domain.ReasonObligationCancelled, pointerObligation,
+			"the obligation has been cancelled")
+	case filing.ObligationWaived:
+		return domain.NewConflict(domain.ReasonObligationWaived, pointerObligation,
+			"the obligation has been waived")
+	case filing.ObligationOpen, filing.ObligationOverdue, filing.ObligationEscalated:
+		if o.FiledReturn != "" {
+			return returnAlreadyFiled()
+		}
+		return nil
+	default:
+		return domain.NewConflict(domain.ReasonInvalidState, pointerObligation,
+			"the obligation cannot be filed from its current state")
+	}
+}
+
+func returnAlreadyFiled() error {
+	return domain.NewConflict(domain.ReasonReturnAlreadyFiled, pointerObligation,
+		"the period is already filed; amend the standing return instead")
+}
+
+func obligationNotOpen() error {
+	return domain.NewConflict(domain.ReasonObligationNotOpen, pointerObligation,
+		"the filing window for this obligation has not opened")
+}
+
+func (s *Service) checkPaperChannel(returnType, periodStart string) (string, error) {
+	rt, ok := s.pack.ReturnType(returnType)
+	if !ok || rt.CaptureMode == "" {
+		return "", fmt.Errorf("return type %s has no counter capture mode", returnType)
+	}
+	definition, _ := s.pack.ReturnDefinition(returnType, periodStart)
+	if !slices.Contains(definition.Channels, countrypack.ReturnChannelCounter) {
+		return "", domain.NewConflict(domain.ReasonChannelNotAllowed, pointerChannel,
+			"the return form does not accept the counter channel")
+	}
+	return rt.CaptureMode, nil
+}
+
+func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, record paperObligation, in ReceiptInput,
+	captureMode string, now time.Time,
+) (DocumentView, error) {
+	documentRef := documentReferencePrefix + strings.ToLower(rand.Text())
+	digest, err := paperDocumentDigest(documentRef, record, in, actor)
+	if err != nil {
+		return DocumentView{}, err
+	}
+	receipt, err := s.issueFactReceipt(ctx, tx, documentRef, record, in, digest, now)
+	if err != nil {
+		return DocumentView{}, err
+	}
+	if err := insertPaperDocument(ctx, tx, documentRef, receipt.Reference, record,
+		in, captureMode, actor); err != nil {
+		return DocumentView{}, err
+	}
+	if err := filePaperObligation(ctx, tx, record, documentRef, actor, now, in.StampDate); err != nil {
+		return DocumentView{}, err
+	}
+	if err := publishFactReceipt(ctx, tx, record, documentRef, receipt, in, now); err != nil {
+		return DocumentView{}, err
+	}
+	return buildDocumentView(documentRef, receipt, record, in, captureMode, actor), nil
+}
+
+func paperDocumentDigest(documentRef string, record paperObligation,
+	in ReceiptInput, actor auth.Principal,
+) (string, error) {
+	digest, err := canon.Digest(map[string]any{
+		"document":               documentRef,
+		"obligation":             record.obligation.Reference,
+		"registration_reference": record.registrationReference,
+		"taxpayer_reference":     record.taxpayerReference,
+		"return_type":            in.ReturnType,
+		"period_start":           record.obligation.PeriodStart,
+		"period_end":             record.obligation.PeriodEnd,
+		"stamp_date":             in.StampDate,
+		"office":                 in.Office,
+		"received_by":            actor.ID.String(),
+	})
+	if err != nil {
+		return "", fmt.Errorf("digest paper document %s: %w", documentRef, err)
+	}
+	return digest, nil
+}
+
+func (s *Service) issueFactReceipt(ctx context.Context, tx pgx.Tx, documentRef string,
+	record paperObligation, in ReceiptInput, digest string, now time.Time,
+) (ReceiptView, error) {
+	if s.signer == nil {
+		return ReceiptView{}, errors.New("fact-of-filing receipt signer unavailable")
+	}
+	signed, err := s.signer.SignReceipt(filing.ReceiptSigningInput{
+		FiledAt:     now.UTC(),
+		IssuanceKey: "filing_receipt:" + documentRef + ":1",
+		Kind:        filing.ReceiptKindFactOfFiling,
+		Taxpayer:    record.taxpayerReference,
+		ReturnType:  in.ReturnType,
+		PeriodStart: record.obligation.PeriodStart,
+		PeriodEnd:   record.obligation.PeriodEnd,
+		Version:     1,
+		Digest:      digest,
+		FiledOn:     in.StampDate,
+	})
+	if err != nil {
+		return ReceiptView{}, fmt.Errorf("sign fact-of-filing receipt for %s: %w", documentRef, err)
+	}
+	if signed.Serial == "" || signed.Credential == "" {
+		return ReceiptView{}, fmt.Errorf("sign fact-of-filing receipt for %s: empty signature", documentRef)
+	}
+	credentialReference := receiptCredentialPrefix + signed.Serial
+	var reference string
+	var issuedAt time.Time
+	var printCount int
+	var revoked *time.Time
+	err = tx.QueryRow(ctx,
+		`INSERT INTO filing_receipt
+		 (kind, serial, digest, issued_at, credential_reference, credential)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 RETURNING reference, issued_at, print_count, revoked_at`,
+		filing.ReceiptKindFactOfFiling, signed.Serial, digest, now.UTC(),
+		credentialReference, signed.Credential).
+		Scan(&reference, &issuedAt, &printCount, &revoked)
+	if err != nil {
+		return ReceiptView{}, fmt.Errorf("insert fact-of-filing receipt for %s: %w", documentRef, err)
+	}
+	view := ReceiptView{
+		Reference: reference, Kind: filing.ReceiptKindFactOfFiling,
+		Serial: signed.Serial, Digest: digest, FiledAt: now.UTC(),
+		FiledOn: in.StampDate, IssuedAt: issuedAt.UTC(),
+		CredentialReference: credentialReference, Credential: signed.Credential,
+		PrintCount: printCount,
+	}
+	if revoked != nil {
+		utc := revoked.UTC()
+		view.RevokedAt = &utc
+	}
+	return view, nil
+}
+
+func insertPaperDocument(ctx context.Context, tx pgx.Tx, documentRef, receiptRef string,
+	record paperObligation, in ReceiptInput, captureMode string, actor auth.Principal,
+) error {
+	_, err := tx.Exec(ctx,
+		`INSERT INTO paper_document
+		 (reference, receipt, registration_reference, return_type, obligation,
+		  stamp_date, office, capture_mode, state, batch, barcode_token,
+		  received_by, resulting_return, resulting_version, revision)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '', '', $10, '', 0, 1)`,
+		documentRef, receiptRef, record.registrationReference, in.ReturnType,
+		record.obligation.Reference, in.StampDate, in.Office, captureMode,
+		DocumentStateReceived, actor.ID.String())
+	if err != nil {
+		return fmt.Errorf("insert paper document %s: %w", documentRef, err)
+	}
+	return nil
+}
+
+func filePaperObligation(ctx context.Context, tx pgx.Tx, record paperObligation,
+	documentRef string, actor auth.Principal, now time.Time, stampDate string,
+) error {
+	o := record.obligation
+	tag, err := tx.Exec(ctx,
+		`UPDATE obligation
+		 SET state = $2,
+		     first_filed_on = CASE WHEN first_filed_on = '' THEN $3 ELSE first_filed_on END,
+		     revision = revision + 1
+		 WHERE reference = $1 AND state = $4 AND revision = $5`,
+		o.Reference, obligationStateFiled, stampDate, o.State, o.Revision)
+	if err != nil {
+		return fmt.Errorf("file obligation %s from paper receipt: %w", o.Reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.NewConflict(domain.ReasonInvalidState, pointerObligation,
+			"the obligation changed while the paper return was being recorded")
+	}
+	sequence, err := nextHistorySequence(ctx, tx, o.Reference)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx,
+		`INSERT INTO obligation_history
+		 (obligation, sequence, from_state, to_state, cause, source_event, actor, recorded_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		o.Reference, sequence, o.State, obligationStateFiled, obligationCauseFiled,
+		documentRef, actor.ID.String(), now.UTC())
+	if err != nil {
+		return fmt.Errorf("append obligation history for %s: %w", o.Reference, err)
+	}
+	return nil
+}
+
+func nextHistorySequence(ctx context.Context, tx pgx.Tx, obligation string) (int, error) {
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM obligation_history WHERE obligation = $1`,
+		obligation).Scan(&sequence); err != nil {
+		return 0, fmt.Errorf("next obligation history sequence for %s: %w", obligation, err)
+	}
+	return sequence, nil
+}
+
+func publishFactReceipt(ctx context.Context, tx pgx.Tx, record paperObligation,
+	documentRef string, receipt ReceiptView, in ReceiptInput, now time.Time,
+) error {
+	revision := record.viewRevision
+	if revision < 1 {
+		revision = 1
+	}
+	var sequence int
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(sequence), 0) + 1 FROM outbox
+		 WHERE subject = $1 AND revision = $2`,
+		record.registrationReference, revision).Scan(&sequence); err != nil {
+		return fmt.Errorf("next outbox sequence for %s: %w", record.registrationReference, err)
+	}
+	payload := filing.FactOfFilingReceiptPayload{
+		Document:              documentRef,
+		Receipt:               receipt.Reference,
+		Obligation:            record.obligation.Reference,
+		RegistrationReference: record.registrationReference,
+		TaxpayerReference:     record.taxpayerReference,
+		ReturnType:            in.ReturnType,
+		PeriodStart:           record.obligation.PeriodStart,
+		PeriodEnd:             record.obligation.PeriodEnd,
+		StampDate:             in.StampDate,
+		Office:                in.Office,
+		Serial:                receipt.Serial,
+		Digest:                receipt.Digest,
+		IssuedAt:              receipt.IssuedAt.UTC(),
+	}
+	event, err := filing.NewEvent(
+		"filing-fact-of-filing-receipt:"+documentRef,
+		filing.ActionFilingFactOfFilingReceipt,
+		record.registrationReference, revision, sequence, now.UTC(), payload)
+	if err != nil {
+		return fmt.Errorf("build fact-of-filing receipt event for %s: %w", documentRef, err)
+	}
+	if _, err := filing.Append(ctx, tx, event); err != nil {
+		return fmt.Errorf("append fact-of-filing receipt event for %s: %w", documentRef, err)
+	}
+	return nil
+}
+
+func buildDocumentView(documentRef string, receipt ReceiptView, record paperObligation,
+	in ReceiptInput, captureMode string, actor auth.Principal,
+) DocumentView {
+	return DocumentView{
+		Reference:             documentRef,
+		Receipt:               receipt,
+		RegistrationReference: record.registrationReference,
+		ReturnType:            in.ReturnType,
+		Obligation:            record.obligation.Reference,
+		StampDate:             in.StampDate,
+		Office:                in.Office,
+		CaptureMode:           captureMode,
+		State:                 DocumentStateReceived,
+		ReceivedBy:            actor.ID.String(),
+		Revision:              1,
+	}
+}
+
+func lockPaperObligation(ctx context.Context, tx pgx.Tx, tin, returnType, periodStart string,
+) (paperObligation, error) {
+	var record paperObligation
+	o := &record.obligation
+	err := tx.QueryRow(ctx,
+		`SELECT o.reference, o.registration_reference, o.return_type, o.period_start,
+		        o.period_end, o.opens_on, o.statutory_due_date, o.effective_due_date,
+		        o.extended_due_date, o.state, o.cancel_reason, o.final_period,
+		        o.original_period_end, o.filed_return, o.first_filed_on, o.escalated_on,
+		        o.review_flag, o.revision, rv.taxpayer_reference, COALESCE(rv.view_state, ''),
+		        COALESCE(rv.revision, 1)
+		 FROM obligation o
+		 JOIN registration_view rv ON rv.registration_reference = o.registration_reference
+		 WHERE rv.tin = $1 AND o.return_type = $2 AND o.period_start = $3
+		 ORDER BY rv.registration_reference
+		 LIMIT 1
+		 FOR UPDATE OF o`, tin, returnType, periodStart).
+		Scan(&o.Reference, &o.RegistrationReference, &o.ReturnType, &o.PeriodStart,
+			&o.PeriodEnd, &o.OpensOn, &o.StatutoryDueDate, &o.EffectiveDueDate,
+			&o.ExtendedDueDate, &o.State, &o.CancelReason, &o.FinalPeriod,
+			&o.OriginalPeriodEnd, &o.FiledReturn, &o.FirstFiledOn, &o.EscalatedOn,
+			&o.ReviewFlag, &o.Revision, &record.taxpayerReference, &record.viewState,
+			&record.viewRevision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return paperObligation{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return paperObligation{}, fmt.Errorf("lock obligation for paper receipt: %w", err)
+	}
+	record.registrationReference = o.RegistrationReference
+	return record, nil
+}
+
+// GetDocument returns one counter document with its fact-of-filing receipt.
+func (s *Service) GetDocument(ctx context.Context, actor auth.Principal,
+	ref string,
+) (DocumentView, error) {
+	if err := s.requireAvailable(); err != nil {
+		return DocumentView{}, err
+	}
+	if err := requirePaperReader(actor); err != nil {
+		return DocumentView{}, err
+	}
+	record, err := loadPaperDocument(ctx, s.store, ref)
+	if err != nil {
+		return DocumentView{}, err
+	}
+	if record.viewState == filing.ViewBootstrapping {
+		return DocumentView{}, registrationViewNotReady()
+	}
+	assignment := filing.Assignment{Office: record.view.Office, Segment: record.viewSegment}
+	if !filing.StaffScopeAllows(actor, assignment, s.pack) {
+		return DocumentView{}, domain.NewForbidden(domain.ReasonOfficeScope, pointerOffice,
+			"caller office or segment scope does not cover this paper document")
+	}
+	return record.view, nil
+}
+
+func requirePaperReader(actor auth.Principal) error {
+	if actor.ID == "" || !actor.HasAnyRole(paperReadRoles...) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, pointerRoles,
+			"caller lacks a role that may read paper documents")
+	}
+	return nil
+}
+
+type paperDocumentRecord struct {
+	view        DocumentView
+	viewSegment string
+	viewState   string
+}
+
+func loadPaperDocument(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, ref string) (paperDocumentRecord, error) {
+	var record paperDocumentRecord
+	v := &record.view
+	r := &v.Receipt
+	var revoked *time.Time
+	err := q.QueryRow(ctx,
+		`SELECT d.reference, d.registration_reference, d.return_type, d.obligation,
+		        d.stamp_date, d.office, d.capture_mode, d.state, d.batch, d.barcode_token,
+		        d.received_by, d.resulting_return, d.resulting_version, d.revision,
+		        r.reference, r.kind, r.serial, r.digest, r.issued_at,
+		        r.credential_reference, r.credential, r.print_count, r.revoked_at,
+		        COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
+		 FROM paper_document d
+		 JOIN filing_receipt r ON r.reference = d.receipt
+		 LEFT JOIN registration_view rv
+		   ON rv.registration_reference = d.registration_reference
+		 WHERE d.reference = $1`, ref).
+		Scan(&v.Reference, &v.RegistrationReference, &v.ReturnType, &v.Obligation,
+			&v.StampDate, &v.Office, &v.CaptureMode, &v.State, &v.Batch,
+			&v.BarcodeToken, &v.ReceivedBy, &v.ResultingReturn, &v.ResultingVersion,
+			&v.Revision, &r.Reference, &r.Kind, &r.Serial, &r.Digest, &r.IssuedAt,
+			&r.CredentialReference, &r.Credential, &r.PrintCount, &revoked,
+			&record.viewSegment, &record.viewState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return paperDocumentRecord{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return paperDocumentRecord{}, fmt.Errorf("load paper document %s: %w", ref, err)
+	}
+	r.FiledAt = r.IssuedAt.UTC()
+	r.FiledOn = v.StampDate
+	r.IssuedAt = r.IssuedAt.UTC()
+	if revoked != nil {
+		utc := revoked.UTC()
+		r.RevokedAt = &utc
+	}
+	return record, nil
+}
+
+func registrationViewNotReady() error {
+	return domain.NewConflict(domain.ReasonRegistrationViewNotReady, "/registration_reference",
+		"registration view is missing or stale; repair it from the registry snapshot before continuing")
+}

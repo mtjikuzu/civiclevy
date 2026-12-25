@@ -27,6 +27,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/external"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
+	"github.com/mtjikuzu/civiclevy/internal/filing/paper"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
@@ -265,6 +266,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 			}
 			returns := filing.NewReturnHandler(services.FilingStore, pack, c,
 				filing.WithReceiptSigner(FilingReceiptSigner(receiptSigner)))
+			paperReceipts := paper.NewHandler(services.FilingStore, pack, c,
+				paper.WithReceiptSigner(FilingReceiptSigner(receiptSigner)))
 			opts = append(opts,
 				server.WithRoute(filing.CancellationRequestsPath, requests),
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
@@ -278,6 +281,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.GroupExtensionRequestsPath, requests),
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
+				server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
+				server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
 				server.WithRoute(filing.ReturnAssessmentPath, returns),
 				server.WithRoute(filing.ReturnDraftPath, returns),
