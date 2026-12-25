@@ -272,6 +272,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.DeemedAssessmentSubmissionPath, deemed),
 				server.WithRoute(filing.DeemedBaselinePath, deemed),
 				server.WithRoute(filing.CancellationRequestsPath, requests),
+				server.WithRoute(filing.DraftImportPath, returns),
 				server.WithRoute(filing.ExtensionRequestsPath, requests),
 				server.WithRoute(filing.FilingPerformanceReportPath,
 					filing.NewPerformanceReportHandler(services.FilingStore, pack, c)),

@@ -360,6 +360,7 @@ func TestF1hLoaderAcceptsEveryValidationKind(t *testing.T) {
 		set(schedule, "column", "withheld")
 		set(schedule, "tolerance", 100)
 		row := f1hRule(ValidationKindRowCompare, ValidationTierPostFiling, "row_arithmetic", "/schedules/employees/rows/{row}/withheld")
+		set(row, "visibility", ValidationVisibilityOfficer)
 		set(row, "schedule", "employees")
 		set(row, "left", "withheld")
 		set(row, "operator", "lte")

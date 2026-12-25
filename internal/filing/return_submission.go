@@ -92,6 +92,7 @@ type ReturnVersionView struct {
 	Revision             int                         `json:"revision"`
 	Receipt              *ReturnReceiptView          `json:"receipt,omitempty"`
 	History              []ReturnVersionHistoryEntry `json:"history,omitempty"`
+	Findings             []PostFilingFindingView     `json:"findings,omitempty"`
 }
 
 // ReturnSubmittedPayload is the typed payload of a return_submitted event.
@@ -694,7 +695,8 @@ func (s *ReturnService) ListVersions(ctx context.Context, actor auth.Principal,
 	if record.viewState == ViewBootstrapping {
 		return nil, registrationViewNotReady()
 	}
-	return listReturnVersions(ctx, s.store, s.pack, ref)
+	return listReturnVersions(ctx, s.store, s.pack, ref,
+		readsAsOfficer(actor, record, s.pack))
 }
 
 // GetVersion returns one submitted version of a return with its state
@@ -715,11 +717,20 @@ func (s *ReturnService) GetVersion(ctx context.Context, actor auth.Principal,
 	if record.viewState == ViewBootstrapping {
 		return ReturnVersionView{}, registrationViewNotReady()
 	}
-	return loadReturnVersion(ctx, s.store, s.pack, ref, version, true)
+	view, err := loadReturnVersion(ctx, s.store, s.pack, ref, version, true)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	view.Findings, err = loadPostFilingFindings(ctx, s.store, ref, version,
+		readsAsOfficer(actor, record, s.pack))
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	return view, nil
 }
 
 func listReturnVersions(ctx context.Context, q returnVersionQueryer, pack *countrypack.Pack,
-	ref string,
+	ref string, includeOfficer bool,
 ) ([]ReturnVersionView, error) {
 	rows, err := q.Query(ctx,
 		`SELECT `+returnVersionColumns+` FROM return_version
@@ -735,6 +746,11 @@ func listReturnVersions(ctx context.Context, q returnVersionQueryer, pack *count
 			return nil, fmt.Errorf("scan return version %s: %w", ref, err)
 		}
 		view, err := returnVersionView(pack, record, nil)
+		if err != nil {
+			return nil, err
+		}
+		view.Findings, err = loadPostFilingFindings(ctx, q, ref, record.Version,
+			includeOfficer)
 		if err != nil {
 			return nil, err
 		}
