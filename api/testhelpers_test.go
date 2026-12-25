@@ -110,6 +110,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.CancellationRequestsPath, requests),
 		server.WithRoute(filing.WaiverRequestsPath, requests),
 		server.WithRoute(filing.ExtensionRequestsPath, requests),
+		server.WithRoute(filing.FilingPerformanceReportPath,
+			filing.NewPerformanceReportHandler(st, pack, c)),
 		server.WithRoute(filing.FilingRequestDecisionPath, requests),
 		server.WithRoute(filing.FilingRequestMembersPath, requests),
 		server.WithRoute(filing.FilingRequestsPath, requests),
