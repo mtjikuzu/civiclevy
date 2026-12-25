@@ -2152,6 +2152,51 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/revision-requests:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_revision_requests
+      tags: [Filing]
+      summary: Propose an officer revision of a filed return
+      description: A maker in the return's office and segment scope proposes changed content for a filed return as a request of kind officer_revision with a non-blank reason. The proposed fields and schedules are merged over the standing version's content, so a proposal may name only the changed boxes, and the request stores that content with the standing version number and revision. A missing or blank reason answers 422 reason_required at /reason and a reason above 500 characters answers 422 too_long at /reason. Proposed content equal to the standing version answers 409 nothing_changed at /fields, a version still being processed answers 409 version_in_flight, another open officer revision request answers 409 request_already_open, and a return without a posted standing version answers 409 invalid_state. Proposing the request changes nothing on the return until a second person approves it.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in the return's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OfficerRevisionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/OfficerRevisionRequestExample' }
+      responses:
+        '201':
+          description: Proposed officer revision request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/OfficerRevisionFilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/submission:
     parameters:
       - name: return
@@ -14517,6 +14562,24 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, maxLength: 500, description: Why the filing duty should never have been due. }
+    OfficerRevisionRequest:
+      type: object
+      required: [reason, fields]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the filed return should be revised. }
+        fields:
+          type: object
+          description: Proposed changed return content keyed by field id in wire form, merged over the standing version.
+          additionalProperties: true
+        schedules:
+          type: object
+          description: Proposed schedule rows keyed by schedule code, each an array of row objects.
+          additionalProperties:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
     GroupExtensionRequest:
       type: object
       required: [return_type, period_start, new_due_date, reason, members]
@@ -14579,7 +14642,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, waiver] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -14596,6 +14659,16 @@ components:
         new_due_date: { type: string, format: date }
         branch_reference: { type: string }
         resulting_document: { type: string, description: Replacement paper document reference after an approved intake correction. }
+        version: { type: integer, minimum: 1, description: Standing return version number proposed for revision. }
+        version_revision: { type: integer, minimum: 1, description: Standing return version revision when the revision was proposed. }
+        fields:
+          type: object
+          description: Proposed return content keyed by field id in wire form for officer_revision requests.
+          additionalProperties: true
+        schedules:
+          type: object
+          description: Proposed schedule rows keyed by schedule code for officer_revision requests.
+          additionalProperties: true
         revision: { type: integer, minimum: 1 }
         history:
           type: array
@@ -14623,7 +14696,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, waiver] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -17288,6 +17361,37 @@ components:
     WaiverRequestExample:
       value:
         reason: The registration did not carry this duty for the period
+    OfficerRevisionRequestExample:
+      value:
+        reason: Correct the input VAT keyed on the return
+        fields:
+          box_01_std_sales: '250000.00'
+          box_02_output_vat: '25000.00'
+          box_03_input_vat: '12000.00'
+          box_04_import_vat: '1000.00'
+          box_05_net_tax_due: '12000.00'
+    OfficerRevisionFilingRequestExample:
+      value:
+        reference: request-example-1
+        kind: officer_revision
+        subject_kind: return
+        subject_reference: return-example-1
+        subject_revision: 2
+        state: proposed
+        proposed_by: principal-maker-a
+        office: A
+        reason: Correct the input VAT keyed on the return
+        version: 1
+        version_revision: 1
+        fields:
+          box_01_std_sales: '250000.00'
+          box_02_output_vat: '25000.00'
+          box_03_input_vat: '12000.00'
+          box_04_import_vat: '1000.00'
+          box_05_net_tax_due: '12000.00'
+        revision: 1
+        history:
+          - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-maker-a, recorded_at: '2027-01-05T09:00:00Z' }
     FilingRequestDecisionExample:
       value:
         decision: approve
