@@ -64,6 +64,13 @@ func f4lStateSnapshot(t *testing.T, st *store.Store) string {
 	return snapshot
 }
 
+func f4lAssertStateUnchanged(t *testing.T, st *store.Store, before, action string) {
+	t.Helper()
+	if f4lStateSnapshot(t, st) != before {
+		t.Fatalf("%s changed stored state: before=%s after=%s", action, before, f4lStateSnapshot(t, st))
+	}
+}
+
 func f4lFindingEvents(t *testing.T, st *store.Store) []filing.ReturnFindingRecordedPayload {
 	t.Helper()
 	rows, err := st.Query(t.Context(),
@@ -123,15 +130,11 @@ func TestF4lValidationReportsBadEmployeeTINAtRowAndColumn(t *testing.T) {
 	result := s.validate(t)
 	f4iAssertOnlyIssue(t, result, "/schedules/paye_emp_list/rows/2/employee_tin", "tin_format")
 	f1jAssertComputed(t, result.Computed, map[string]string{"total_paye_declared": "12000.00"})
-	if after := f4lStateSnapshot(t, st); after != before {
-		t.Fatalf("validation changed stored state: before=%s after=%s", before, after)
-	}
+	f4lAssertStateUnchanged(t, st, before, "validation")
 
 	f4iAssertProblemIssue(t, s.submit(t, "f4l-format"),
 		"/schedules/paye_emp_list/rows/2/employee_tin", "tin_format")
-	if after := f4lStateSnapshot(t, st); after != before {
-		t.Fatalf("refused submission changed stored state: before=%s after=%s", before, after)
-	}
+	f4lAssertStateUnchanged(t, st, before, "refused submission")
 }
 
 func TestF4lPostFilingRecordsUnknownTINsAsTaxpayerFindings(t *testing.T) {
@@ -161,45 +164,10 @@ func TestF4lPostFilingRecordsUnknownTINsAsTaxpayerFindings(t *testing.T) {
 		"000000012,000000024,000000036" {
 		t.Fatalf("registry port calls = %v, want one bulk call in row order", port.calls)
 	}
-	findings := f4kFindings(t, st, s.ref)
-	if len(findings) != 2 {
-		t.Fatalf("findings = %+v, want two unknown TIN findings", findings)
-	}
-	for i, wantRow := range []string{"2", "3"} {
-		finding := findings[i]
-		wantRule := "tin_unknown:paye_emp_list:" + wantRow + ":employee_tin"
-		wantPointer := "/schedules/paye_emp_list/rows/" + wantRow + "/employee_tin"
-		if finding.Return != s.ref || finding.Version != 1 ||
-			finding.Rule != wantRule || finding.Reason != "tin_unknown" ||
-			finding.Visibility != "taxpayer" ||
-			!strings.Contains(finding.Detail, "row "+wantRow) ||
-			!strings.Contains(finding.Detail, wantPointer) {
-			t.Fatalf("finding %d = %+v, want taxpayer tin_unknown naming row %s", i, finding, wantRow)
-		}
-	}
-	events := f4lFindingEvents(t, st)
-	if len(events) != 2 {
-		t.Fatalf("return_finding_recorded events = %+v, want 2", events)
-	}
-	for i, wantRow := range []string{"2", "3"} {
-		if events[i].Return != s.ref || events[i].Version != 1 ||
-			events[i].Rule != "tin_unknown:paye_emp_list:"+wantRow+":employee_tin" ||
-			events[i].Visibility != "taxpayer" {
-			t.Fatalf("event %d = %+v", i, events[i])
-		}
-	}
-	if after := f4lStateSnapshot(t, st); after != before {
-		t.Fatalf("post-filing TIN finding changed return state: before=%s after=%s", before, after)
-	}
+	f4lAssertUnknownTINFindings(t, st, s.ref)
+	f4lAssertStateUnchanged(t, st, before, "post-filing TIN finding")
 	f4lObligationFiled(t, st, s.ref)
-	owner := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
-		f1lVersionPath(s.ref, 1), "", ""), http.StatusOK)
-	if len(owner.Findings) != 2 ||
-		owner.Findings[0].Rule != "tin_unknown:paye_emp_list:2:employee_tin" ||
-		owner.Findings[1].Rule != "tin_unknown:paye_emp_list:3:employee_tin" ||
-		owner.Findings[0].Visibility != "taxpayer" || owner.Findings[1].Visibility != "taxpayer" {
-		t.Fatalf("owner findings = %+v, want both taxpayer TIN findings", owner.Findings)
-	}
+	f4lAssertOwnerTINFindings(t, handler, s.ref)
 
 	clock.at = clock.at.Add(time.Minute)
 	if err := post.Sweep(t.Context()); err != nil {
@@ -211,8 +179,53 @@ func TestF4lPostFilingRecordsUnknownTINsAsTaxpayerFindings(t *testing.T) {
 	if got := f4lFindingEvents(t, st); len(got) != 2 {
 		t.Fatalf("events after second run = %+v, want still 2", got)
 	}
-	if after := f4lStateSnapshot(t, st); after != before {
-		t.Fatal("second post-filing TIN run changed return state")
+	f4lAssertStateUnchanged(t, st, before, "second post-filing TIN run")
+}
+
+func f4lAssertUnknownTINFindings(t *testing.T, st *store.Store, ref string) {
+	t.Helper()
+	findings := f4kFindings(t, st, ref)
+	if len(findings) != 2 {
+		t.Fatalf("findings = %+v, want two unknown TIN findings", findings)
+	}
+	for i, wantRow := range []string{"2", "3"} {
+		f4lAssertTINFinding(t, findings[i], ref, wantRow)
+	}
+	events := f4lFindingEvents(t, st)
+	if len(events) != 2 {
+		t.Fatalf("return_finding_recorded events = %+v, want 2", events)
+	}
+	for i, wantRow := range []string{"2", "3"} {
+		wantRule := "tin_unknown:paye_emp_list:" + wantRow + ":employee_tin"
+		if events[i].Return != ref || events[i].Version != 1 ||
+			events[i].Rule != wantRule || events[i].Visibility != "taxpayer" {
+			t.Fatalf("event %d = %+v", i, events[i])
+		}
+	}
+}
+
+func f4lAssertTINFinding(t *testing.T, finding f4kFinding, ref, wantRow string) {
+	t.Helper()
+	wantRule := "tin_unknown:paye_emp_list:" + wantRow + ":employee_tin"
+	wantPointer := "/schedules/paye_emp_list/rows/" + wantRow + "/employee_tin"
+	if finding.Return != ref || finding.Version != 1 ||
+		finding.Rule != wantRule || finding.Reason != "tin_unknown" ||
+		finding.Visibility != "taxpayer" ||
+		!strings.Contains(finding.Detail, "row "+wantRow) ||
+		!strings.Contains(finding.Detail, wantPointer) {
+		t.Fatalf("finding = %+v, want taxpayer tin_unknown naming row %s", finding, wantRow)
+	}
+}
+
+func f4lAssertOwnerTINFindings(t *testing.T, handler http.Handler, ref string) {
+	t.Helper()
+	owner := f1lDecodeVersion(t, f1lRequest(t, handler, f1eOwner1(), http.MethodGet,
+		f1lVersionPath(ref, 1), "", ""), http.StatusOK)
+	if len(owner.Findings) != 2 ||
+		owner.Findings[0].Rule != "tin_unknown:paye_emp_list:2:employee_tin" ||
+		owner.Findings[1].Rule != "tin_unknown:paye_emp_list:3:employee_tin" ||
+		owner.Findings[0].Visibility != "taxpayer" || owner.Findings[1].Visibility != "taxpayer" {
+		t.Fatalf("owner findings = %+v, want both taxpayer TIN findings", owner.Findings)
 	}
 }
 
@@ -242,9 +255,7 @@ func TestF4lPostFilingRetriesWhenRegistryPortUnavailable(t *testing.T) {
 	if got := f4lFindingEvents(t, st); len(got) != 0 {
 		t.Fatalf("events after unavailable port = %+v, want none", got)
 	}
-	if after := f4lStateSnapshot(t, st); after != before {
-		t.Fatal("unavailable registry port changed return state")
-	}
+	f4lAssertStateUnchanged(t, st, before, "unavailable registry port")
 	var attempts int
 	if err := st.QueryRow(t.Context(),
 		`SELECT attempts FROM job_item_failure WHERE job = $1`,
@@ -269,8 +280,6 @@ func TestF4lPostFilingRetriesWhenRegistryPortUnavailable(t *testing.T) {
 	if got := f4lFindingEvents(t, st); len(got) != 1 {
 		t.Fatalf("events after retry = %+v, want one", got)
 	}
-	if after := f4lStateSnapshot(t, st); after != before {
-		t.Fatal("retried post-filing TIN check changed return state")
-	}
+	f4lAssertStateUnchanged(t, st, before, "retried post-filing TIN check")
 	f4lObligationFiled(t, st, s.ref)
 }

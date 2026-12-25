@@ -268,7 +268,7 @@ func (p *Pack) checkScheduleSumEquals(rule *ValidationRule, fields map[string]Re
 	}
 	schedule, ok := schedules[rule.Schedule]
 	if !ok {
-		return invalid(setting, label+" names unknown schedule")
+		return invalid(setting, label+reasonUnknownSchedule)
 	}
 	column, ok := scheduleColumn(schedule, rule.Column)
 	if !ok {
@@ -319,7 +319,7 @@ func (p *Pack) checkRowCompare(rule *ValidationRule, schedules map[string]Return
 	}
 	schedule, ok := schedules[rule.Schedule]
 	if !ok {
-		return invalid(setting, label+" names unknown schedule")
+		return invalid(setting, label+reasonUnknownSchedule)
 	}
 	left, ok := scheduleColumn(schedule, rule.Left)
 	if !ok {
@@ -347,7 +347,7 @@ func (p *Pack) checkTINFormat(rule *ValidationRule, schedules map[string]ReturnS
 	}
 	schedule, ok := schedules[rule.Schedule]
 	if !ok {
-		return invalid(setting, label+" names unknown schedule")
+		return invalid(setting, label+reasonUnknownSchedule)
 	}
 	column, ok := scheduleColumn(schedule, rule.Column)
 	if !ok {
@@ -414,6 +414,7 @@ const (
 	celGuardStringType         = "string"
 	reasonFieldsForAnotherKind = " has fields for another kind"
 	reasonUnsupportedOperator  = " has unsupported operator"
+	reasonUnknownSchedule      = " names unknown schedule"
 )
 
 func validationGuardType(fieldType string) string {

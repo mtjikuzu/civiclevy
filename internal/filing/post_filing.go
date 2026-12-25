@@ -478,35 +478,45 @@ func (p *PostFilingService) recordFindings(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
+type postFilingFindingInput struct {
+	rule       string
+	reason     string
+	visibility string
+	detail     string
+}
+
 func (p *PostFilingService) recordFinding(ctx context.Context, tx pgx.Tx,
 	record postFilingVersionRecord, issue formula.Issue, now time.Time,
 ) error {
-	return p.recordFindingValues(ctx, tx, record, issue.Reason, issue.Reason,
-		issue.Visibility, findingDetail(issue), now)
+	return p.recordFindingValues(ctx, tx, record, postFilingFindingInput{
+		rule: issue.Reason, reason: issue.Reason,
+		visibility: issue.Visibility, detail: findingDetail(issue),
+	}, now)
 }
 
 func (p *PostFilingService) recordFindingValues(ctx context.Context, tx pgx.Tx,
-	record postFilingVersionRecord, rule, reason, visibility, detail string, now time.Time,
+	record postFilingVersionRecord, finding postFilingFindingInput, now time.Time,
 ) error {
-	if visibility != PostFilingFindingVisibilityTaxpayer &&
-		visibility != PostFilingFindingVisibilityOfficer {
+	if finding.visibility != PostFilingFindingVisibilityTaxpayer &&
+		finding.visibility != PostFilingFindingVisibilityOfficer {
 		return fmt.Errorf("post-filing finding %s for %s/v%d has invalid visibility %q",
-			reason, record.returnRef, record.versionNo, visibility)
+			finding.reason, record.returnRef, record.versionNo, finding.visibility)
 	}
 	tag, err := tx.Exec(ctx,
 		`INSERT INTO post_filing_finding
 		 ("return", version_no, rule, reason, visibility, detail)
 		 VALUES ($1, $2, $3, $4, $5, $6)
 		 ON CONFLICT ("return", version_no, rule) DO NOTHING`,
-		record.returnRef, record.versionNo, rule, reason, visibility, detail)
+		record.returnRef, record.versionNo, finding.rule, finding.reason,
+		finding.visibility, finding.detail)
 	if err != nil {
 		return fmt.Errorf("insert post-filing finding %s for %s/v%d: %w",
-			rule, record.returnRef, record.versionNo, err)
+			finding.rule, record.returnRef, record.versionNo, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	return p.publishFinding(ctx, tx, record, rule, visibility, now)
+	return p.publishFinding(ctx, tx, record, finding.rule, finding.visibility, now)
 }
 
 type scheduleTINEntry struct {
@@ -614,9 +624,11 @@ func (p *PostFilingService) recordUnknownTINFindings(ctx context.Context, tx pgx
 	}
 	now := p.clock.Now().UTC()
 	for _, finding := range findings {
-		if err := p.recordFindingValues(ctx, tx, record, finding.rule,
-			reasonTINUnknown, PostFilingFindingVisibilityTaxpayer,
-			finding.detail, now); err != nil {
+		err := p.recordFindingValues(ctx, tx, record, postFilingFindingInput{
+			rule: finding.rule, reason: reasonTINUnknown,
+			visibility: PostFilingFindingVisibilityTaxpayer, detail: finding.detail,
+		}, now)
+		if err != nil {
 			return err
 		}
 	}

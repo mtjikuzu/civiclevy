@@ -162,7 +162,7 @@ func TestF4lInternalOptionsAndFindingVisibility(t *testing.T) {
 	}
 	err := service.recordFindingValues(context.Background(), nil,
 		postFilingVersionRecord{returnRef: "return-1", versionNo: 1},
-		"rule", "reason", "public", "",
+		postFilingFindingInput{rule: "rule", reason: "reason", visibility: "public"},
 		time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC))
 	if err == nil || !strings.Contains(err.Error(), "invalid visibility") {
 		t.Fatalf("invalid visibility error = %v", err)

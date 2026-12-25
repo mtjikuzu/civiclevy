@@ -40,34 +40,34 @@ func TestF4lLoaderRejectsInvalidTINFormatRules(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
-		mutate func(def map[string]any, rule map[string]any)
+		mutate func(rule map[string]any)
 		want   string
 	}{
-		{"warning tier", func(_ map[string]any, rule map[string]any) {
+		{"warning tier", func(rule map[string]any) {
 			set(rule, "tier", ValidationTierWarning)
 		}, "tin_format requires blocking tier"},
-		{"missing schedule", func(_ map[string]any, rule map[string]any) {
+		{"missing schedule", func(rule map[string]any) {
 			set(rule, "schedule", "")
 		}, "needs schedule and column"},
-		{"missing column", func(_ map[string]any, rule map[string]any) {
+		{"missing column", func(rule map[string]any) {
 			set(rule, "column", "")
 		}, "needs schedule and column"},
-		{"unknown schedule", func(_ map[string]any, rule map[string]any) {
+		{"unknown schedule", func(rule map[string]any) {
 			set(rule, "schedule", "missing")
 		}, "names unknown schedule"},
-		{"unknown column", func(_ map[string]any, rule map[string]any) {
+		{"unknown column", func(rule map[string]any) {
 			set(rule, "column", "missing")
 		}, "names unknown column"},
-		{"non-text column", func(_ map[string]any, rule map[string]any) {
+		{"non-text column", func(rule map[string]any) {
 			set(rule, "column", "withheld")
 		}, "column must be text"},
-		{"carries target", func(_ map[string]any, rule map[string]any) {
+		{"carries target", func(rule map[string]any) {
 			set(rule, "target", "box_05_net_tax_due")
 		}, "has fields for another kind"},
-		{"carries tolerance", func(_ map[string]any, rule map[string]any) {
+		{"carries tolerance", func(rule map[string]any) {
 			set(rule, "tolerance", 1)
 		}, "has fields for another kind"},
-		{"carries operator", func(_ map[string]any, rule map[string]any) {
+		{"carries operator", func(rule map[string]any) {
 			set(rule, "operator", "eq")
 		}, "has fields for another kind"},
 	}
@@ -78,7 +78,7 @@ func TestF4lLoaderRejectsInvalidTINFormatRules(t *testing.T) {
 				def := defs[f1fVATFileOne]
 				set(def, "schedules", []any{f1hEmployeesSchedule()})
 				rule := f4lTINRuleMap(ValidationTierBlocking)
-				tc.mutate(def, rule)
+				tc.mutate(rule)
 				set(def, "validations", append(f1hValidations(def), rule))
 			})
 			if err == nil || !strings.Contains(err.Error(), "tin_format") ||
