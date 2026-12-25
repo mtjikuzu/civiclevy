@@ -81,7 +81,7 @@ func TestE1gInvalidDeliveryPolicyRefusedAtLoad(t *testing.T) {
 	}
 }
 
-func TestFilingAssessmentNoticeFamilyRendersAndRefusesLoadWithoutTemplate(t *testing.T) {
+func TestFilingAssessmentNoticeFamilyRenders(t *testing.T) {
 	t.Parallel()
 	pack, err := Default(testClock())
 	if err != nil {
@@ -106,17 +106,23 @@ func TestFilingAssessmentNoticeFamilyRendersAndRefusesLoadWithoutTemplate(t *tes
 			t.Errorf("assessment notice body %q does not contain %q", body, want)
 		}
 	}
+}
+
+func TestFilingAssessmentNoticeNoTemplateInForceRefusesLoad(t *testing.T) {
+	t.Parallel()
+	setWindow := func(m map[string]any, from, until string) {
+		for _, raw := range arr(obj(obj(m, noticeSetting), "filing_assessment_notice"), "templates") {
+			template := raw.(map[string]any)
+			template["effectiveFrom"] = from
+			template["effectiveUntil"] = until
+		}
+	}
 	for name, mutate := range map[string]func(map[string]any){
 		"future": func(m map[string]any) {
-			for _, raw := range arr(obj(obj(m, noticeSetting), "filing_assessment_notice"), "templates") {
-				raw.(map[string]any)["effectiveFrom"] = "2027-01-01"
-			}
+			setWindow(m, "2027-01-01", "")
 		},
 		"expired": func(m map[string]any) {
-			for _, raw := range arr(obj(obj(m, noticeSetting), "filing_assessment_notice"), "templates") {
-				raw.(map[string]any)["effectiveFrom"] = "2026-01-01"
-				raw.(map[string]any)["effectiveUntil"] = "2026-01-02"
-			}
+			setWindow(m, "2026-01-01", "2026-01-02")
 		},
 		"missing": func(m map[string]any) {
 			delete(obj(m, noticeSetting), "filing_assessment_notice")

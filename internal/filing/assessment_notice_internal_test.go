@@ -127,75 +127,71 @@ func TestF1wLoadAssessmentNoticeRecordRefusals(t *testing.T) {
 	}
 }
 
-func TestF1wPublishAssessmentNoticePropagatesFailures(t *testing.T) {
+func f1wPublishFixture() (*countrypack.Pack, handoffAcknowledgementRecord, time.Time) {
+	return &countrypack.Pack{FractionalDigits: 2},
+		handoffAcknowledgementRecord{
+			reference: "handoff-1", returnRef: "return-1",
+			registrationReference: "typereg-1", state: HandoffStateRequested,
+		},
+		time.Date(2027, 1, 5, 9, 0, 5, 0, time.UTC)
+}
+
+func f1wRowsWithFailureAfter(successes int, failure error) func(int) pgx.Row {
+	return func(call int) pgx.Row {
+		if call > successes {
+			return f1uRow{scan: func(...any) error { return failure }}
+		}
+		switch call {
+		case 1:
+			return f1wRecordRow("taxpayer-1")
+		case 2:
+			return f1wNoticeNumberRow()
+		default:
+			return f1wIntRow(1)
+		}
+	}
+}
+
+func TestF1wPublishAssessmentNoticePropagatesLoadAndNumberFailures(t *testing.T) {
 	t.Parallel()
 	failure := errors.New("publish failed")
-	pack := &countrypack.Pack{FractionalDigits: 2}
-	handoff := handoffAcknowledgementRecord{
-		reference: "handoff-1", returnRef: "return-1",
-		registrationReference: "typereg-1", state: HandoffStateRequested,
-	}
-	at := time.Date(2027, 1, 5, 9, 0, 5, 0, time.UTC)
-
+	pack, handoff, at := f1wPublishFixture()
 	loadFailure := &f1uStubTx{queryRow: func(int) pgx.Row {
 		return f1uRow{scan: func(...any) error { return failure }}
 	}}
 	if err := publishFilingAssessmentNotice(t.Context(), loadFailure, pack, handoff, 1, at); !errors.Is(err, failure) {
 		t.Fatalf("load failure = %v, want failure", err)
 	}
-
-	numberFailure := &f1uStubTx{queryRow: func(call int) pgx.Row {
-		if call == 1 {
-			return f1wRecordRow("taxpayer-1")
-		}
-		return f1uRow{scan: func(...any) error { return failure }}
-	}}
+	numberFailure := &f1uStubTx{queryRow: f1wRowsWithFailureAfter(1, failure)}
 	if err := publishFilingAssessmentNotice(t.Context(), numberFailure, pack, handoff, 1, at); !errors.Is(err, failure) {
 		t.Fatalf("notice number failure = %v, want failure", err)
 	}
+}
 
+func TestF1wPublishAssessmentNoticePropagatesPackAndRevisionFailures(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("publish failed")
+	pack, handoff, at := f1wPublishFixture()
 	brokenPack := *pack
 	brokenPack.FractionalDigits = 10
-	packFailure := &f1uStubTx{queryRow: func(call int) pgx.Row {
-		if call == 1 {
-			return f1wRecordRow("taxpayer-1")
-		}
-		return f1wNoticeNumberRow()
-	}}
+	packFailure := &f1uStubTx{queryRow: f1wRowsWithFailureAfter(2, failure)}
 	if err := publishFilingAssessmentNotice(t.Context(), packFailure, &brokenPack, handoff, 1, at); err == nil {
 		t.Fatal("invalid pack scale succeeded")
 	}
-
-	revisionFailure := &f1uStubTx{queryRow: func(call int) pgx.Row {
-		switch call {
-		case 1:
-			return f1wRecordRow("taxpayer-1")
-		case 2:
-			return f1wNoticeNumberRow()
-		default:
-			return f1uRow{scan: func(...any) error { return failure }}
-		}
-	}}
+	revisionFailure := &f1uStubTx{queryRow: f1wRowsWithFailureAfter(2, failure)}
 	if err := publishFilingAssessmentNotice(t.Context(), revisionFailure, pack, handoff, 1, at); !errors.Is(err, failure) {
 		t.Fatalf("revision failure = %v, want failure", err)
 	}
+}
 
-	sequenceFailure := &f1uStubTx{queryRow: func(call int) pgx.Row {
-		switch call {
-		case 1:
-			return f1wRecordRow("taxpayer-1")
-		case 2:
-			return f1wNoticeNumberRow()
-		case 3:
-			return f1wIntRow(1)
-		default:
-			return f1uRow{scan: func(...any) error { return failure }}
-		}
-	}}
+func TestF1wPublishAssessmentNoticePropagatesSequenceAndAppendFailures(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("publish failed")
+	pack, handoff, at := f1wPublishFixture()
+	sequenceFailure := &f1uStubTx{queryRow: f1wRowsWithFailureAfter(3, failure)}
 	if err := publishFilingAssessmentNotice(t.Context(), sequenceFailure, pack, handoff, 1, at); !errors.Is(err, failure) {
 		t.Fatalf("sequence failure = %v, want failure", err)
 	}
-
 	zeroTime := &f1uStubTx{queryRow: f1wSuccessRows()}
 	if err := publishFilingAssessmentNotice(t.Context(), zeroTime, pack, handoff, 1, time.Time{}); err == nil {
 		t.Fatal("zero event time succeeded")
@@ -203,7 +199,6 @@ func TestF1wPublishAssessmentNoticePropagatesFailures(t *testing.T) {
 	if zeroTime.execs != 0 {
 		t.Fatalf("zero event time execs = %d, want 0", zeroTime.execs)
 	}
-
 	appendFailure := &f1uStubTx{
 		queryRow: f1wSuccessRows(),
 		exec: func(int) (pgconn.CommandTag, error) {
@@ -213,7 +208,11 @@ func TestF1wPublishAssessmentNoticePropagatesFailures(t *testing.T) {
 	if err := publishFilingAssessmentNotice(t.Context(), appendFailure, pack, handoff, 1, at); !errors.Is(err, failure) {
 		t.Fatalf("append failure = %v, want failure", err)
 	}
+}
 
+func TestF1wPublishAssessmentNoticeSucceeds(t *testing.T) {
+	t.Parallel()
+	pack, handoff, at := f1wPublishFixture()
 	success := &f1uStubTx{queryRow: f1wSuccessRows()}
 	if err := publishFilingAssessmentNotice(t.Context(), success, pack, handoff, 1, at); err != nil {
 		t.Fatalf("publish success = %v, want nil", err)
