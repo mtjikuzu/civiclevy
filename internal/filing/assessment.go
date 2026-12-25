@@ -51,6 +51,7 @@ const (
 	replayPointerAssessment = "/assessment"
 	replayPointerEdition    = "/pack_edition"
 	replayPointerChecksum   = "/pack_checksum"
+	returnKindDeemed        = "deemed"
 )
 
 // ReturnAssessedPayload is the typed payload of a return_assessed event.
@@ -71,22 +72,24 @@ func (ReturnAssessedPayload) Schema() domain.PayloadSchema {
 // input needed to repeat it. Money values are decimal strings at the pack
 // scale.
 type AssessmentView struct {
-	Return            string            `json:"return"`
-	Version           int               `json:"version"`
-	Outcome           string            `json:"outcome"`
-	DefinitionCode    string            `json:"definition_code"`
-	DefinitionVersion int               `json:"definition_version"`
-	PackEdition       string            `json:"pack_edition"`
-	PackChecksum      string            `json:"pack_checksum"`
-	EngineVersion     int               `json:"engine_version"`
-	RuleRows          []formula.RuleRow `json:"rule_rows"`
-	InputsDigest      string            `json:"inputs_digest"`
-	Computed          map[string]any    `json:"computed"`
-	DeclaredTaxDue    string            `json:"declared_tax_due"`
-	AssessedTaxDue    string            `json:"assessed_tax_due"`
-	Currency          string            `json:"currency"`
-	DueDate           string            `json:"due_date"`
-	FiledOn           string            `json:"filed_on"`
+	Return            string                   `json:"return"`
+	Version           int                      `json:"version"`
+	Outcome           string                   `json:"outcome"`
+	DefinitionCode    string                   `json:"definition_code"`
+	DefinitionVersion int                      `json:"definition_version"`
+	PackEdition       string                   `json:"pack_edition"`
+	PackChecksum      string                   `json:"pack_checksum"`
+	EngineVersion     int                      `json:"engine_version"`
+	RuleRows          []formula.RuleRow        `json:"rule_rows"`
+	InputsDigest      string                   `json:"inputs_digest"`
+	Computed          map[string]any           `json:"computed"`
+	DeclaredTaxDue    string                   `json:"declared_tax_due"`
+	AssessedTaxDue    string                   `json:"assessed_tax_due"`
+	Currency          string                   `json:"currency"`
+	DueDate           string                   `json:"due_date"`
+	FiledOn           string                   `json:"filed_on"`
+	DaysLate          int                      `json:"days_late"`
+	Lateness          LiabilityHandoffLateness `json:"lateness"`
 }
 
 // AssessmentService computes and records immutable assessments and exposes
@@ -108,7 +111,9 @@ func NewAssessmentService(st *store.Store, pack *countrypack.Pack, c clock.Clock
 type assessmentVersionRecord struct {
 	returnRef             string
 	versionNo             int
+	kind                  string
 	state                 string
+	obligationRef         string
 	definitionCode        string
 	definitionVersion     int
 	content               json.RawMessage
@@ -126,6 +131,7 @@ type assessmentVersionRecord struct {
 	taxpayerReference     string
 	taxType               string
 	subjectRevision       int
+	lateness              LiabilityHandoffLateness
 }
 
 type assessmentInput struct {
@@ -312,6 +318,11 @@ func (a *AssessmentService) assessVersionTx(ctx context.Context, tx pgx.Tx,
 		return false, fmt.Errorf("assessment %s/v%d pins missing definition %s version %d",
 			returnRef, versionNo, record.definitionCode, record.definitionVersion)
 	}
+	lateness, err := a.computeLateness(ctx, tx, record)
+	if err != nil {
+		return false, err
+	}
+	record.lateness = lateness
 	now := a.clock.Now().UTC()
 	input, err := a.computeAssessment(definition, record, now)
 	if err != nil {
@@ -340,9 +351,10 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 ) (assessmentVersionRecord, bool, error) {
 	var record assessmentVersionRecord
 	err := tx.QueryRow(ctx,
-		`SELECT v."return", v.version_no, v.state, v.definition_code,
+		`SELECT v."return", v.version_no, v.kind, v.state, v.definition_code,
 		        v.definition_version, v.content, v.nil, v.filed_on, v.filed_at,
-		        tr.return_type, tr.standing_version, tr.registration_reference,
+		        tr.return_type, tr.standing_version, tr.obligation,
+		        tr.registration_reference,
 		        o.period_start, o.period_end, o.effective_due_date,
 		        o.statutory_due_date, o.first_filed_on,
 		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, ''),
@@ -354,10 +366,11 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 		   ON rv.registration_reference = tr.registration_reference
 		 WHERE v."return" = $1 AND v.version_no = $2
 		 FOR UPDATE OF v, tr`, returnRef, versionNo).
-		Scan(&record.returnRef, &record.versionNo, &record.state,
+		Scan(&record.returnRef, &record.versionNo, &record.kind, &record.state,
 			&record.definitionCode, &record.definitionVersion, &record.content,
 			&record.nil, &record.filedOn, &record.filedAt,
-			&record.returnType, &record.standingVersion, &record.registrationReference,
+			&record.returnType, &record.standingVersion, &record.obligationRef,
+			&record.registrationReference,
 			&record.periodStart, &record.periodEnd, &record.effectiveDueDate,
 			&record.statutoryDueDate, &record.firstFiledOn,
 			&record.taxpayerReference, &record.taxType, &record.subjectRevision)
@@ -446,6 +459,8 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		Currency:          pack.Currency,
 		DueDate:           record.effectiveDueDate,
 		FiledOn:           record.filedOn,
+		DaysLate:          record.lateness.DaysLate,
+		Lateness:          record.lateness,
 	}
 	return assessmentInput{
 		view: view,
@@ -460,6 +475,80 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		storedComputed: storedComputed,
 		now:            now,
 	}, nil
+}
+
+func (a *AssessmentService) computeLateness(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord,
+) (LiabilityHandoffLateness, error) {
+	lookbackMonths := a.pack.Filing.Lateness.LookbackMonths
+	if lookbackMonths <= 0 {
+		return LiabilityHandoffLateness{}, fmt.Errorf(
+			"filing lateness lookback is not configured")
+	}
+	earlier, err := countEarlierLateFilings(ctx, tx, record, lookbackMonths)
+	if err != nil {
+		return LiabilityHandoffLateness{}, err
+	}
+	return latenessFacts(record, earlier)
+}
+
+func latenessFacts(record assessmentVersionRecord,
+	earlierLateFilings int,
+) (LiabilityHandoffLateness, error) {
+	filingDay := record.firstFiledOn
+	if filingDay == "" {
+		filingDay = record.filedOn
+	}
+	daysLate, err := latenessDays(filingDay, record.effectiveDueDate)
+	if err != nil {
+		return LiabilityHandoffLateness{}, err
+	}
+	return LiabilityHandoffLateness{
+		DaysLate:              daysLate,
+		Nil:                   record.nil,
+		Deemed:                record.kind == returnKindDeemed,
+		LateFilingsInLookback: earlierLateFilings,
+	}, nil
+}
+
+func latenessDays(filingDay, dueDate string) (int, error) {
+	filed, err := time.Parse(time.DateOnly, filingDay)
+	if err != nil {
+		return 0, fmt.Errorf("lateness filing day %q: %w", filingDay, err)
+	}
+	due, err := time.Parse(time.DateOnly, dueDate)
+	if err != nil {
+		return 0, fmt.Errorf("lateness due date %q: %w", dueDate, err)
+	}
+	if filed.Before(due) {
+		return 0, nil
+	}
+	return int(filed.Sub(due) / (24 * time.Hour)), nil
+}
+
+func countEarlierLateFilings(ctx context.Context, tx pgx.Tx,
+	record assessmentVersionRecord, lookbackMonths int,
+) (int, error) {
+	filingDay := record.firstFiledOn
+	if filingDay == "" {
+		filingDay = record.filedOn
+	}
+	var count int
+	if err := tx.QueryRow(ctx,
+		`SELECT count(*)
+		 FROM obligation
+		 WHERE registration_reference = $1
+		   AND reference <> $2
+		   AND first_filed_on <> ''
+		   AND first_filed_on::date > effective_due_date::date
+		   AND first_filed_on::date BETWEEN
+		       ($3::date - make_interval(months => $4))::date AND $3::date`,
+		record.registrationReference, record.obligationRef, filingDay,
+		lookbackMonths).Scan(&count); err != nil {
+		return 0, fmt.Errorf(
+			"count earlier late filings for %s: %w", record.registrationReference, err)
+	}
+	return count, nil
 }
 
 func assessmentDeclaredTaxDue(definition countrypack.ReturnDefinition,
@@ -635,19 +724,24 @@ func insertAssessment(ctx context.Context, tx pgx.Tx, input assessmentInput) err
 	if err != nil {
 		return fmt.Errorf("encode assessment computed values: %w", err)
 	}
+	lateness, err := json.Marshal(input.view.Lateness)
+	if err != nil {
+		return fmt.Errorf("encode assessment lateness: %w", err)
+	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO assessment
 		 ("return", version_no, outcome, definition_code, definition_version,
 		  pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
 		  computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on,
-		  refund_flag)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+		  days_late, lateness, refund_flag)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+		         $17, $18, $19)`,
 		input.view.Return, input.view.Version, input.view.Outcome,
 		input.view.DefinitionCode, input.view.DefinitionVersion,
 		input.view.PackEdition, input.view.PackChecksum, input.view.EngineVersion,
 		ruleRows, input.view.InputsDigest, computed, input.declaredMinor,
 		input.assessedMinor, input.view.Currency, input.view.DueDate,
-		input.view.FiledOn, input.refundHold); err != nil {
+		input.view.FiledOn, input.view.DaysLate, lateness, input.refundHold); err != nil {
 		return fmt.Errorf("insert assessment %s/v%d: %w",
 			input.view.Return, input.view.Version, err)
 	}
@@ -753,6 +847,7 @@ type storedAssessmentRow struct {
 	view          AssessmentView
 	ruleRows      []byte
 	computed      []byte
+	lateness      []byte
 	declaredMinor int64
 	assessedMinor int64
 }
@@ -789,6 +884,11 @@ func (a *AssessmentService) replayAssessment(ctx context.Context, returnRef stri
 	record.definitionCode = stored.DefinitionCode
 	record.definitionVersion = stored.DefinitionVersion
 	record.effectiveDueDate = stored.DueDate
+	record.lateness, err = latenessFacts(record, stored.Lateness.LateFilingsInLookback)
+	if err != nil {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
+			"the pinned lateness facts could not be recomputed")
+	}
 	definition, ok := returnDefinitionVersion(pack, stored.DefinitionCode, stored.DefinitionVersion)
 	if !ok {
 		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
@@ -814,14 +914,15 @@ func loadStoredAssessmentRow(ctx context.Context, q ViewQueryer, returnRef strin
 	err := q.QueryRow(ctx,
 		`SELECT "return", version_no, outcome, definition_code, definition_version,
 		        pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest,
-		        computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on
+		        computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on,
+		        COALESCE(days_late, 0), COALESCE(lateness, '{}'::jsonb)
 		 FROM assessment WHERE "return" = $1 AND version_no = $2`,
 		returnRef, versionNo).
 		Scan(&view.Return, &view.Version, &view.Outcome, &view.DefinitionCode,
 			&view.DefinitionVersion, &view.PackEdition, &view.PackChecksum,
 			&view.EngineVersion, &row.ruleRows, &view.InputsDigest, &row.computed,
 			&row.declaredMinor, &row.assessedMinor, &view.Currency, &view.DueDate,
-			&view.FiledOn)
+			&view.FiledOn, &view.DaysLate, &row.lateness)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedAssessmentRow{}, domain.ErrNotFound
 	}
@@ -864,7 +965,34 @@ func decodeStoredAssessment(row storedAssessmentRow, pack *countrypack.Pack) (As
 	}
 	view.DeclaredTaxDue = declared
 	view.AssessedTaxDue = assessed
+	lateness, err := decodeAssessmentLateness(row.lateness)
+	if err != nil {
+		return AssessmentView{}, fmt.Errorf("decode assessment %s/v%d lateness: %w",
+			view.Return, view.Version, err)
+	}
+	view.Lateness = lateness
 	return view, nil
+}
+
+func decodeAssessmentLateness(raw []byte) (LiabilityHandoffLateness, error) {
+	var lateness LiabilityHandoffLateness
+	text := bytes.TrimSpace(raw)
+	if len(text) == 0 || bytes.Equal(text, []byte("null")) {
+		return lateness, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(text))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&lateness); err != nil {
+		return LiabilityHandoffLateness{}, err
+	}
+	if lateness.DaysLate < 0 || lateness.LateFilingsInLookback < 0 {
+		return LiabilityHandoffLateness{}, errors.New("lateness facts must not be negative")
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return LiabilityHandoffLateness{}, errors.New("lateness facts have trailing content")
+	}
+	return lateness, nil
 }
 
 func loadAssessmentView(ctx context.Context, q ViewQueryer, pack *countrypack.Pack,
@@ -924,16 +1052,16 @@ func loadReplayVersionRecord(ctx context.Context, q ViewQueryer, returnRef strin
 	}
 	var record assessmentVersionRecord
 	err := q.QueryRow(ctx,
-		`SELECT v."return", v.version_no, v.definition_code, v.definition_version,
-		        v.content, v.nil, v.filed_on, o.period_start
+		`SELECT v."return", v.version_no, v.kind, v.definition_code, v.definition_version,
+		        v.content, v.nil, v.filed_on, o.period_start, o.first_filed_on
 		 FROM return_version v
 		 JOIN tax_return tr ON tr.reference = v."return"
 		 JOIN obligation o ON o.reference = tr.obligation
 		 WHERE v."return" = $1 AND v.version_no = $2`,
 		returnRef, versionNo).
-		Scan(&record.returnRef, &record.versionNo, &record.definitionCode,
+		Scan(&record.returnRef, &record.versionNo, &record.kind, &record.definitionCode,
 			&record.definitionVersion, &record.content, &record.nil,
-			&record.filedOn, &record.periodStart)
+			&record.filedOn, &record.periodStart, &record.firstFiledOn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return assessmentVersionRecord{}, false, nil
 	}

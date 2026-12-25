@@ -98,8 +98,8 @@ func assertF4hPayeComputation(t *testing.T, def ReturnDefinition) {
 
 func assertF4hPayeValidations(t *testing.T, def ReturnDefinition) {
 	t.Helper()
-	if len(def.Validations) != 6 {
-		t.Fatalf("paye_monthly validations = %+v, want 6", def.Validations)
+	if len(def.Validations) != 7 {
+		t.Fatalf("paye_monthly validations = %+v, want 7", def.Validations)
 	}
 	assertF4hPayeTotalValidation(t, def.Validations[0])
 	assertF4hPayeCompareValidation(t, def.Validations[1], "negative_not_allowed",
@@ -107,6 +107,17 @@ func assertF4hPayeValidations(t *testing.T, def ReturnDefinition) {
 	assertF4hPayeCompareValidation(t, def.Validations[2], "remuneration_negative",
 		"/fields/total_remuneration", "total_remuneration")
 	assertF4hPayeWarningValidation(t, def.Validations[3])
+	assertF4hPayeTINValidation(t, def.Validations[6])
+}
+
+func assertF4hPayeTINValidation(t *testing.T, rule ValidationRule) {
+	t.Helper()
+	if rule.Kind != ValidationKindTINFormat || rule.Tier != ValidationTierBlocking ||
+		rule.Reason != "tin_format" ||
+		rule.Pointer != "/schedules/paye_emp_list/rows/{row}/employee_tin" ||
+		rule.Schedule != "paye_emp_list" || rule.Column != "employee_tin" {
+		t.Fatalf("paye TIN validation = %+v", rule)
+	}
 }
 
 func assertF4hPayeTotalValidation(t *testing.T, rule ValidationRule) {

@@ -332,8 +332,8 @@ func f1pAssessmentRow(t *testing.T, view AssessmentView, ruleRows, computed stri
 ) pgx.Row {
 	t.Helper()
 	return f1pFakeRow{scan: func(dest ...any) error {
-		if len(dest) != 16 {
-			t.Fatalf("assessment scan destinations = %d, want 16", len(dest))
+		if len(dest) != 18 {
+			t.Fatalf("assessment scan destinations = %d, want 18", len(dest))
 		}
 		*dest[0].(*string) = view.Return
 		*dest[1].(*int) = view.Version
@@ -351,6 +351,8 @@ func f1pAssessmentRow(t *testing.T, view AssessmentView, ruleRows, computed stri
 		*dest[13].(*string) = view.Currency
 		*dest[14].(*string) = view.DueDate
 		*dest[15].(*string) = view.FiledOn
+		*dest[16].(*int) = view.DaysLate
+		*dest[17].(*[]byte) = []byte(`{"days_late":0,"nil":false,"deemed":false,"late_filings_in_lookback":0}`)
 		return nil
 	}}
 }
