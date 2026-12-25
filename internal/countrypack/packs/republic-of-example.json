@@ -34,6 +34,11 @@
           { "role": "checker", "minimum": 1 }
         ]
       },
+      "deemed_assessment": {
+        "chain": [
+          { "role": "enforcement_manager", "minimum": 1 }
+        ]
+      },
       "extension": {
         "chain": [
           { "role": "checker", "minimum": 1 }
@@ -86,7 +91,7 @@
       { "code": "income_annual", "taxType": "income_tax", "cadences": ["annual"], "opens": "period_end",
         "captureMode": "front",
         "dueRule": { "kind": "months_after_period_end", "months": 6, "day": 30 },
-        "backPeriodGraceDays": 30,
+        "backPeriodGraceDays": 30, "deemedEligible": true,
         "definitionFiles": ["republic-of-example/income_annual-v1.json"] },
       { "code": "paye_monthly", "taxType": "paye", "cadences": ["monthly"], "opens": "period_end",
         "captureMode": "single",
@@ -96,12 +101,12 @@
       { "code": "vat_monthly", "taxType": "vat", "cadences": ["monthly"], "opens": "period_end",
         "captureMode": "double",
         "dueRule": { "kind": "day_of_following_month", "day": 20 },
-        "backPeriodGraceDays": 30,
+        "backPeriodGraceDays": 30, "deemedEligible": true,
         "definitionFiles": ["republic-of-example/vat_monthly-v1.json"] },
       { "code": "vat_quarterly", "taxType": "vat", "cadences": ["quarterly"], "opens": "period_end",
         "captureMode": "single",
         "dueRule": { "kind": "day_of_following_month", "day": 20 },
-        "backPeriodGraceDays": 30,
+        "backPeriodGraceDays": 30, "deemedEligible": true,
         "definitionFiles": ["republic-of-example/vat_quarterly-v1.json"] }
     ],
     "uploads": {
@@ -360,6 +365,8 @@
     { "code": "supervisor", "label": "Supervisor" },
     { "code": "commissioner", "label": "Commissioner" },
     { "code": "financial_intelligence", "label": "Financial intelligence investigator" },
+    { "code": "enforcement_officer", "label": "Enforcement officer" },
+    { "code": "enforcement_manager", "label": "Enforcement manager" },
     { "code": "legal_officer", "label": "Legal officer" },
     { "code": "capture_officer", "label": "Capture officer" },
     { "code": "capture_supervisor", "label": "Capture supervisor" },
