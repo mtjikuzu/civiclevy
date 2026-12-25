@@ -214,6 +214,7 @@ info:
     - `electronic_filing_required`
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
+    - `version_not_withdrawable`
     - `return_already_filed`
     - `nothing_changed`
     - `deemed_not_eligible`
@@ -1012,6 +1013,79 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/return-submission-batches:
+    post:
+      operationId: post_api_v1_return_submission_batches
+      tags: [Filing]
+      summary: Submit a batch of client returns
+      description: Accepts a batch of client return payloads from an applicant agent and answers 202 with the batch reference and a status link at the batch route. The Idempotency-Key header is required and a repeat with the same key returns the stored reply; a missing key answers 400 idempotency_key_required. An empty batch answers 422 batch_empty at /items, and a batch above the pack filing.bulk.maxItems limit answers 422 batch_too_large at /items and stores nothing. The claimed filing_submission_batch job processes each item in order through the same submission path as a single return, with its own derived idempotency key; one item's refusal never fails another. Each item's mandate action and tax type are checked when the item is processed; a client with no mandate looks like a missing taxpayer and a mandate missing the action or tax type answers mandate_scope_missing for that item.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: An applicant agent submits a bulk return batch and receives 202 with the batch reference and a status link; a caller without an applicant role receives 403 role_missing. Each item's mandate action and tax type are checked when the claimed job processes the item. An empty batch or one above the pack item limit stores nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmissionBatchRequest' }
+            examples:
+              example: { $ref: '#/components/examples/SubmissionBatchRequestExample' }
+      responses:
+        '202':
+          description: Batch accepted for processing
+          headers:
+            Location:
+              description: Scoped status link for the batch.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmissionBatch' }
+              examples:
+                example: { $ref: '#/components/examples/SubmissionBatchExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/return-submission-batches/{batch}:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Batch reference returned when the batch was accepted.
+        schema: { type: string }
+        example: submission-batch-example-1
+    get:
+      operationId: get_api_v1_return_submission_batches_batch
+      tags: [Filing]
+      summary: Read a return submission batch
+      description: Returns one batch's state, item totals and counts, revision and status link. The applicant who submitted the batch may read it; another applicant or an unknown reference receives 404. A caller without an applicant role receives 403 role_missing.
+      x-access-policy:
+        roles: [applicant]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The applicant who submitted the batch reads its state, counts and status link; another applicant or an unknown batch receives 404; a caller without an applicant role receives 403 role_missing.
+      responses:
+        '200':
+          description: Batch state and counts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmissionBatch' }
+              examples:
+                example: { $ref: '#/components/examples/SubmissionBatchExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/deemed-baseline:
     parameters:
@@ -2551,6 +2625,47 @@ paths:
             application/pdf:
               schema: { type: string, format: binary }
               example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/versions/{n}/withdrawal:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+      - name: n
+        in: path
+        required: true
+        description: Version number starting at 1.
+        schema: { type: integer, minimum: 1 }
+        example: 1
+    post:
+      operationId: post_api_v1_returns_return_versions_n_withdrawal
+      tags: [Filing]
+      summary: Withdraw a return version that is not yet assessed
+      description: Moves a submitted, awaiting-prior or awaiting-approval version to withdrawn, appends its state history row and publishes return_version_withdrawn; a waiting version is released to submitted in the transaction that finishes the earlier version. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may withdraw it; another applicant or an unknown version receives 404, an existing mandate missing the action or tax type answers 403 mandate_scope_missing, and a version already assessed or ended answers 409 version_not_withdrawable at /version.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The applicant owner of the obligation's registration, or an agent whose mandate covers file_return for its tax type and today, may withdraw a version that is not yet assessed; another applicant receives 404 and an existing mandate missing the action or tax type receives 403 mandate_scope_missing.
+      responses:
+        '200':
+          description: Return version after withdrawal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReturnVersion' }
+              examples:
+                example: { $ref: '#/components/examples/ReturnVersionExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -11402,7 +11517,7 @@ components:
       required: [pointer, reason, detail]
       properties:
         pointer: { type: string, description: "JSON Pointer into the request or conflict resource, for example /profile/birth_date or /revision." }
-        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, schedule_row_limit, schedule_sum_mismatch, duplicate_row_key and tin_format; 409 reasons are listed in ConflictReason." }
+        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, batch_empty, batch_too_large, schedule_row_limit, schedule_sum_mismatch, duplicate_row_key and tin_format; 409 reasons are listed in ConflictReason." }
         detail: { type: string, description: Safe human-readable detail. }
     ConflictReason:
       type: string
@@ -11551,6 +11666,7 @@ components:
         - electronic_filing_required
         - authority_initiated_not_cancellable
         - version_in_flight
+        - version_not_withdrawable
         - return_already_filed
         - nothing_changed
         - deemed_not_eligible
@@ -15277,6 +15393,42 @@ components:
         confirm_supersede:
           type: boolean
           description: Must be true when submitting an amendment draft to confirm it replaces the filed version.
+    SubmissionBatchItemInput:
+      type: object
+      required: [tin, return_type, period_start, fields]
+      additionalProperties: false
+      properties:
+        tin: { type: string, minLength: 1, description: "Client taxpayer identification number." }
+        return_type: { type: string, minLength: 1, description: "Return type code from the pack, for example vat_monthly." }
+        period_start: { type: string, format: date, description: "Obligation period start in YYYY-MM-DD form." }
+        fields:
+          type: object
+          description: Return content keyed by field id in wire form.
+          additionalProperties: true
+        acknowledged_warnings:
+          type: array
+          description: Warning codes raised by validation that the agent acknowledges for this item.
+          items: { type: string }
+    SubmissionBatchRequest:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/SubmissionBatchItemInput' }
+    SubmissionBatch:
+      type: object
+      required: [reference, state, total_count, accepted_count, refused_count, revision, status_link]
+      properties:
+        reference: { type: string }
+        state: { type: string, enum: [pending, processing, completed] }
+        total_count: { type: integer, minimum: 1 }
+        accepted_count: { type: integer, minimum: 0 }
+        refused_count: { type: integer, minimum: 0 }
+        revision: { type: integer, minimum: 1 }
+        status_link: { type: string }
     ReturnAmendmentRequest:
       type: object
       required: [reason]
@@ -17383,6 +17535,28 @@ components:
     ReturnSubmissionExample:
       value:
         acknowledged_warnings: []
+    SubmissionBatchRequestExample:
+      value:
+        items:
+          - tin: '000000002'
+            return_type: vat_monthly
+            period_start: '2026-12-01'
+            fields:
+              box_01_std_sales: '250000.00'
+              box_02_output_vat: '25000.00'
+              box_03_input_vat: '9000.00'
+              box_04_import_vat: '1000.00'
+              box_05_net_tax_due: '15000.00'
+            acknowledged_warnings: []
+    SubmissionBatchExample:
+      value:
+        reference: submission-batch-example-1
+        state: pending
+        total_count: 1
+        accepted_count: 0
+        refused_count: 0
+        revision: 1
+        status_link: https://api.example.test/api/v1/return-submission-batches/submission-batch-example-1
     ReturnAmendmentRequestExample:
       value:
         reason: Correcting the input VAT claimed for the period

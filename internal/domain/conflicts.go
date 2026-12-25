@@ -166,6 +166,7 @@ const (
 	ReasonRequestChanged                   Code = "request_changed"
 	ReasonAuthorityInitiatedNotCancellable Code = "authority_initiated_not_cancellable"
 	ReasonVersionInFlight                  Code = "version_in_flight"
+	ReasonVersionNotWithdrawable           Code = "version_not_withdrawable"
 	ReasonReturnAlreadyFiled               Code = "return_already_filed"
 	ReasonNothingChanged                   Code = "nothing_changed"
 	ReasonDeemedNotEligible                Code = "deemed_not_eligible"
@@ -237,7 +238,8 @@ func AllConflictReasons() []Code {
 		ReasonDraftMissing, ReasonDraftNotValid, ReasonElectronicFilingRequired,
 		ReasonAlreadyIssued, ReasonObligationCancelled, ReasonObligationFiled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
-		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonReturnAlreadyFiled,
+		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonVersionNotWithdrawable,
+		ReasonReturnAlreadyFiled,
 		ReasonNothingChanged,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
 		ReasonCaptureStarted,

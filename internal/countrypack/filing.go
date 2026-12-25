@@ -40,6 +40,7 @@ const (
 	maxExtensionCount      = 100
 	maxExtensionNoticeDays = 366
 	maxGroupMembers        = 1000
+	maxBulkItems           = 1000
 	maxScheduleRows        = 100000
 	maxUploadBytes         = 16 << 20
 	suffixCadences         = ".cadences"
@@ -58,6 +59,8 @@ type FilingPolicy struct {
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
 	// Paper holds the controlled paper channel policy.
 	Paper FilingPaper `json:"paper"`
+	// Bulk holds the bulk return submission limits.
+	Bulk FilingBulk `json:"bulk"`
 	// Schedules holds the pack-wide schedule limits.
 	Schedules FilingSchedules `json:"schedules"`
 	// Uploads holds the file upload limits.
@@ -75,6 +78,12 @@ type FilingHandoffs struct {
 	// StalledAfterDays is how many statutory local days a requested handoff
 	// may wait before it is shown as stalled.
 	StalledAfterDays int `json:"stalledAfterDays"`
+}
+
+// FilingBulk holds the pack's bulk return submission limits.
+type FilingBulk struct {
+	// MaxItems is the largest number of return payloads one batch may carry.
+	MaxItems int `json:"maxItems"`
 }
 
 // FilingSchedules holds the pack-wide schedule limits.
@@ -222,10 +231,7 @@ func (p *Pack) checkFiling() error {
 	if err := p.checkReliefHoldFreshness(); err != nil {
 		return err
 	}
-	if err := p.checkSchedules(); err != nil {
-		return err
-	}
-	if err := p.checkUploads(); err != nil {
+	if err := p.checkLimits(); err != nil {
 		return err
 	}
 	if err := p.checkReturnTypes(); err != nil {
@@ -359,6 +365,24 @@ func knownSizeSegment(segment string) bool {
 func (p *Pack) checkSchedules() error {
 	const setting = "filing.schedules.maxRows"
 	if p.Filing.Schedules.MaxRows <= 0 || p.Filing.Schedules.MaxRows > maxScheduleRows {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkLimits() error {
+	if err := p.checkBulk(); err != nil {
+		return err
+	}
+	if err := p.checkSchedules(); err != nil {
+		return err
+	}
+	return p.checkUploads()
+}
+
+func (p *Pack) checkBulk() error {
+	const setting = "filing.bulk.maxItems"
+	if p.Filing.Bulk.MaxItems <= 0 || p.Filing.Bulk.MaxItems > maxBulkItems {
 		return invalid(setting, reasonImpossibleRange)
 	}
 	return nil

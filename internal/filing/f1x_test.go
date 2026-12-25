@@ -242,8 +242,7 @@ func TestF1xSupervisorRetriesRefusedHandoffWithSameBusinessReferencesAndPosts(t 
 	t.Parallel()
 	st, opened, handoffRef, businessRef := f1uPrepareHandedOver(t)
 	pack := f1iPack(t)
-	inbox := f1xInbox(st)
-	f1xReceiveRefusal(t, inbox, "refuse-f1x-retry", handoffRef)
+	f1xReceiveRefusal(t, f1xInbox(st), "refuse-f1x-retry", handoffRef)
 	original := f1xRequestedEvents(t, st)
 	if len(original) != 1 {
 		t.Fatalf("requested handoff events before retry = %d, want 1", len(original))
@@ -253,8 +252,22 @@ func TestF1xSupervisorRetriesRefusedHandoffWithSameBusinessReferencesAndPosts(t 
 	handler := f1xHandler(st, pack, retryAt)
 	view := f1xDecodeView(t, f1xCall(t, handler, f2gSupervisorA(), http.MethodPost,
 		f1xRetryPath(handoffRef)))
+	f1xAssertRetriedView(t, view, opened.Reference, handoffRef, retryAt)
+	f1xAssertRetryStoredState(t, st, opened.Reference, handoffRef, retryAt)
+	f1xAssertRetryEvents(t, original, f1xRequestedEvents(t, st), businessRef, retryAt)
+
+	ackAt := retryAt.Add(time.Minute)
+	f1xAcknowledgeRetry(t, st, pack, handoffRef, businessRef, ackAt)
+	f1xAssertAcknowledgedState(t, st, opened.Reference, handoffRef)
+	f1xAssertPostedView(t, st, pack, handoffRef, retryAt, ackAt)
+}
+
+func f1xAssertRetriedView(t *testing.T, view filing.LiabilityHandoffView,
+	returnRef, handoffRef string, retryAt time.Time,
+) {
+	t.Helper()
 	want := filing.LiabilityHandoffView{
-		Reference: handoffRef, Return: opened.Reference,
+		Reference: handoffRef, Return: returnRef,
 		RegistrationReference: f1sRegistration,
 		Cause:                 filing.HandoffCauseFirstPosting,
 		State:                 filing.HandoffStateRequested,
@@ -264,18 +277,28 @@ func TestF1xSupervisorRetriesRefusedHandoffWithSameBusinessReferencesAndPosts(t 
 	if view != want {
 		t.Fatalf("retried handoff view = %+v, want %+v", view, want)
 	}
+}
+
+func f1xAssertRetryStoredState(t *testing.T, st *store.Store, returnRef, handoffRef string,
+	retryAt time.Time,
+) {
+	t.Helper()
 	row := f1xLoadHandoff(t, st, handoffRef)
 	if row.state != filing.HandoffStateRequested || row.reason != "" ||
 		row.attempts != 1 || row.revision != 3 || !row.requestedAt.Equal(retryAt) {
 		t.Fatalf("retried handoff row = %+v", row)
 	}
-	versionState, versionRevision, history := f1xVersionRow(t, st, opened.Reference)
+	versionState, versionRevision, history := f1xVersionRow(t, st, returnRef)
 	if versionState != filing.ReturnStateHandedOver || versionRevision != 3 || history != 3 {
 		t.Fatalf("version after retry = %s revision %d history %d",
 			versionState, versionRevision, history)
 	}
+}
 
-	events := f1xRequestedEvents(t, st)
+func f1xAssertRetryEvents(t *testing.T, original, events []f1xRequestedEvent,
+	businessRef string, retryAt time.Time,
+) {
+	t.Helper()
 	if len(events) != 2 {
 		t.Fatalf("requested handoff events after retry = %d, want 2", len(events))
 	}
@@ -296,8 +319,12 @@ func TestF1xSupervisorRetriesRefusedHandoffWithSameBusinessReferencesAndPosts(t 
 		t.Fatalf("retried business references = %+v, want %s",
 			retried.payload.Entries, businessRef)
 	}
+}
 
-	ackAt := retryAt.Add(time.Minute)
+func f1xAcknowledgeRetry(t *testing.T, st *store.Store, pack *countrypack.Pack,
+	handoffRef, businessRef string, ackAt time.Time,
+) {
+	t.Helper()
 	ack := f1uAcknowledgement(t, handoffRef, []string{businessRef}, f1xJournal, ackAt)
 	ackInbox := filing.NewInbox(st, clock.NewFixedClock(ackAt),
 		filing.WithInboxApply(filing.NewHandoffAcknowledgements(pack).Apply))
@@ -305,16 +332,26 @@ func TestF1xSupervisorRetriesRefusedHandoffWithSameBusinessReferencesAndPosts(t 
 		f1uAcknowledgementEvent(t, "f1x-ack-1", ack, ackAt)); err != nil {
 		t.Fatalf("receive acknowledgement after retry: %v", err)
 	}
-	row = f1xLoadHandoff(t, st, handoffRef)
+}
+
+func f1xAssertAcknowledgedState(t *testing.T, st *store.Store, returnRef, handoffRef string) {
+	t.Helper()
+	row := f1xLoadHandoff(t, st, handoffRef)
 	if row.state != filing.HandoffStateAcknowledged || row.reason != "" ||
 		row.journal != f1xJournal || row.attempts != 1 || row.revision != 4 {
 		t.Fatalf("acknowledged handoff row = %+v", row)
 	}
-	versionState, versionRevision, history = f1xVersionRow(t, st, opened.Reference)
+	versionState, versionRevision, history := f1xVersionRow(t, st, returnRef)
 	if versionState != filing.ReturnStatePosted || versionRevision != 4 || history != 4 {
 		t.Fatalf("version after acknowledgement = %s revision %d history %d",
 			versionState, versionRevision, history)
 	}
+}
+
+func f1xAssertPostedView(t *testing.T, st *store.Store, pack *countrypack.Pack,
+	handoffRef string, retryAt, ackAt time.Time,
+) {
+	t.Helper()
 	posted := f1xDecodeView(t, f1xCall(t, f1xHandler(st, pack, ackAt.Add(time.Minute)),
 		f2gSupervisorA(), http.MethodGet, f1xHandoffBase+handoffRef))
 	if posted.State != filing.HandoffStateAcknowledged ||

@@ -35,10 +35,12 @@
   "validations": [
     {
       "kind": "equals_computed",
+      "mode": "auto_correct",
       "tier": "blocking",
       "reason": "total_mismatch",
       "pointer": "/fields/box_05_net_tax_due",
-      "target": "box_05_net_tax_due"
+      "target": "box_05_net_tax_due",
+      "tolerance": 100
     },
     {
       "kind": "guard",

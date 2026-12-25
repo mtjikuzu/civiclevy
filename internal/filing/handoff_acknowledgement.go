@@ -177,10 +177,19 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		payload.AcknowledgedAt); err != nil {
 		return err
 	}
+	released, err := releaseWaitingVersion(ctx, tx, handoff.returnRef,
+		accountingAcknowledgementActor, payload.AcknowledgedAt)
+	if err != nil {
+		return err
+	}
 	if err := markHandoffAcknowledged(ctx, tx, payload); err != nil {
 		return err
 	}
 	if err := publishLiabilityPosted(ctx, tx, h.pack, handoff, *posting, payload); err != nil {
+		return err
+	}
+	if err := assessReleasedVersion(ctx, tx, h.pack, handoff.returnRef, released,
+		payload.AcknowledgedAt); err != nil {
 		return err
 	}
 	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
@@ -203,6 +212,12 @@ func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return handoffAcknowledgementRecord{}, fmt.Errorf(
 			"lock handoff %s for acknowledgement: %w", reference, err)
+	}
+	var returnRow string
+	if err := tx.QueryRow(ctx,
+		`SELECT reference FROM tax_return WHERE reference = $1 FOR UPDATE`,
+		record.returnRef).Scan(&returnRow); err != nil {
+		return handoffAcknowledgementRecord{}, fmt.Errorf("lock return %s for acknowledgement: %w", record.returnRef, err)
 	}
 	return record, nil
 }
