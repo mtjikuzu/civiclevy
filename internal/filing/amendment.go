@@ -73,7 +73,11 @@ func (s *ReturnService) startAmendmentInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return ReturnView{}, err
 	}
-	if err := authorizeReturnCommand(record.viewState, record.owner, actor); err != nil {
+	if err := s.access(tx).authorizeReturnCommand(ctx, returnCommandAuth{
+		viewState: record.viewState, owner: record.owner,
+		taxpayerReference: record.taxpayerReference, taxType: record.taxType,
+		actor: actor,
+	}); err != nil {
 		return ReturnView{}, err
 	}
 	if record.hasDraft {

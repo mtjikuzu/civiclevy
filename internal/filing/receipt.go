@@ -128,7 +128,7 @@ func (s *ReturnService) authorizeReceiptRead(ctx context.Context, actor auth.Pri
 	if err != nil {
 		return err
 	}
-	if err := authorizeReturnRead(actor, record, s.pack); err != nil {
+	if err := s.access(s.store).authorizeReturnRead(ctx, actor, record); err != nil {
 		return err
 	}
 	if record.viewState == ViewBootstrapping {
