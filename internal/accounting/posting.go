@@ -33,6 +33,8 @@ type journalRequest struct {
 	Entries                       []postingEntry
 	Voucher, ReasonCode, Evidence string
 	NewLiabilities                []initialDueDate
+	AllocateCredits               bool
+	RequireOpenLiability          int64
 }
 
 type postingEntry struct {
@@ -85,6 +87,11 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	if err := lockPostingAccounts(ctx, tx, accounts, p.pack.Currency); err != nil {
 		return postedJournal{}, fmt.Errorf("lock posting accounts: %w", err)
 	}
+	if req.RequireOpenLiability != 0 {
+		if err := requireOpenLiability(ctx, tx, req.RequireOpenLiability); err != nil {
+			return postedJournal{}, err
+		}
+	}
 	at := p.clock.Now().UTC().Truncate(time.Microsecond)
 	day, err := p.pack.LocalDay(at)
 	if err != nil {
@@ -119,6 +126,15 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 		}
 		j.EntryIDs = append(j.EntryIDs, id)
 	}
+	created, err := recordInitialDueDates(ctx, tx, j.RecordedAt, req.NewLiabilities)
+	if err != nil {
+		return postedJournal{}, fmt.Errorf("record liability due dates: %w", err)
+	}
+	if req.AllocateCredits {
+		if err := p.allocateCredits(ctx, tx, j, &resolved); err != nil {
+			return postedJournal{}, fmt.Errorf("allocate credit: %w", err)
+		}
+	}
 	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
 		return postedJournal{}, err
 	}
@@ -132,10 +148,6 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	})
 	if err != nil {
 		return postedJournal{}, err
-	}
-	created, err := recordInitialDueDates(ctx, tx, j.RecordedAt, req.NewLiabilities)
-	if err != nil {
-		return postedJournal{}, fmt.Errorf("record liability due dates: %w", err)
 	}
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
