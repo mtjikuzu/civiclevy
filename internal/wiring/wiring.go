@@ -214,7 +214,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{
 			filing: config.filingStore, accounting: config.accountingStore,
-			enforcement: config.enforcementStore,
+			enforcement: config.enforcementStore, registrations: regSvc,
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })

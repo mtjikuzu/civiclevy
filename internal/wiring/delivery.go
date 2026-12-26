@@ -87,9 +87,10 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 }
 
 type deliveryModuleStores struct {
-	filing      *store.Store
-	accounting  *store.Store
-	enforcement *store.Store
+	registrations registrationSnapshotService
+	filing        *store.Store
+	accounting    *store.Store
+	enforcement   *store.Store
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -125,7 +126,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	if err := registerNoticeAndFilingDestinations(registry, st, c, pack, moduleStores.filing); err != nil {
+	if err := registerModuleDestinations(registry, st, c, pack, moduleStores); err != nil {
 		return nil, err
 	}
 	credentialConsumer := registration.NewCredentialConsumer(st, c, signer, pack)
@@ -182,6 +183,17 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	}, moduleOutboxOptions(moduleStores)...)
 	dispatcher := delivery.NewDispatcher(st, c, cfg, registry, options...)
 	return dispatcher, nil
+}
+
+func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
+	c clock.Clock, pack *countrypack.Pack, moduleStores deliveryModuleStores,
+) error {
+	if moduleStores.accounting != nil {
+		if err := registry.Register(accountingRegistrationView(moduleStores.accounting, moduleStores.registrations)); err != nil {
+			return fmt.Errorf("configure accounting registration view: %w", err)
+		}
+	}
+	return registerNoticeAndFilingDestinations(registry, st, c, pack, moduleStores.filing)
 }
 
 func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
