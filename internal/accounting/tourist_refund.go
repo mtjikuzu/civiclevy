@@ -115,22 +115,15 @@ func (p touristPosting) priorDigest(ctx context.Context, tx pgx.Tx) (string, err
 func (p touristPosting) insert(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 	rule countrypack.PostingRule, now time.Time, day string,
 ) (int64, string, error) {
-	var next, journalID, entryID int64
-	if err := tx.QueryRow(ctx, `SELECT nextval('journal_reference_seq')`).Scan(&next); err != nil {
-		return 0, "", err
-	}
-	ref := fmt.Sprintf("JRN-%06d", next)
-	err := tx.QueryRow(ctx, `INSERT INTO ledger_journal
-		(journal_reference, recorded_at, posting_period, actor, pack_version)
-		VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		ref, now, day[:7], paymentcontract.Source, pack.Edition).Scan(&journalID)
+	j, err := startJournal(ctx, tx, pack, paymentcontract.Source, now, day)
 	if err != nil {
 		return 0, "", err
 	}
+	var entryID int64
 	err = tx.QueryRow(ctx, `INSERT INTO ledger_entry
 		(journal_id, source, kind, business_reference, content_sha256, effective_on, currency)
 		VALUES ($1, $2, $3, $4, $5, $6::text::date, $7) RETURNING id`,
-		journalID, paymentcontract.Source, TouristRefundKind, p.reference, p.digest, day, pack.Currency).Scan(&entryID)
+		j.ID, paymentcontract.Source, TouristRefundKind, p.reference, p.digest, day, pack.Currency).Scan(&entryID)
 	if err != nil {
 		return 0, "", err
 	}
@@ -138,5 +131,5 @@ func (p touristPosting) insert(ctx context.Context, tx pgx.Tx, pack *countrypack
 		(entry_id, line_no, ledger_account, side, amount_minor, bank_account)
 		VALUES ($1, 1, $2, 'debit', $3, ''), ($1, 2, $4, 'credit', $3, $5)`,
 		entryID, rule.Debit, p.minor, rule.Credit, p.bank)
-	return journalID, ref, err
+	return j.ID, j.Reference, err
 }
