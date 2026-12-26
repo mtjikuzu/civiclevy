@@ -295,7 +295,7 @@ func (s filingEventSender) SendEvent(ctx context.Context, destination string, ev
 	})
 }
 
-func filingInboxSubscriptions() []delivery.Subscription {
+func registrationViewSubscriptions() []delivery.Subscription {
 	return []delivery.Subscription{
 		{EventType: filing.EventTypeFilingRegistrationStart},
 		{EventType: filing.EventTypeTypeRegistrationActivated},
@@ -314,14 +314,19 @@ func filingInboxSubscriptions() []delivery.Subscription {
 		{EventType: filing.EventTypeTaxpayerSuspended},
 		{EventType: filing.EventTypeTaxpayerDormant},
 		{EventType: filing.EventTypeTaxpayerReactivated},
-		{Action: "accreditation_*"},
-		{EventType: filing.EventTypeAccountBound},
-		{EventType: filing.EventTypeDetailsApproved},
 		{EventType: filing.EventTypeOfficeAssigned},
 		{EventType: filing.EventTypeTransferAccepted},
 		{EventType: filing.EventTypeSegmentationRecorded},
 		{EventType: filing.EventTypeAnnualSegmentation},
 		{EventType: filing.EventTypeTransferSegmentChanged},
+	}
+}
+
+func filingInboxSubscriptions() []delivery.Subscription {
+	return append(registrationViewSubscriptions(), []delivery.Subscription{
+		{Action: "accreditation_*"},
+		{EventType: filing.EventTypeAccountBound},
+		{EventType: filing.EventTypeDetailsApproved},
 		{EventType: filing.EventTypeFrequencyApprove},
 		{EventType: filing.EventTypeMandateAccepted},
 		{EventType: filing.EventTypeMandateEnded},
@@ -332,5 +337,5 @@ func filingInboxSubscriptions() []delivery.Subscription {
 		{EventType: filing.EventTypeRepresentativeRoleSuspended},
 		{EventType: filing.EventTypeRepresentativeRoleClosed},
 		{EventType: filing.EventTypeRepresentativeRoleReinstated},
-	}
+	}...)
 }
