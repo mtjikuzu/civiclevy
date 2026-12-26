@@ -136,6 +136,7 @@ These are the synthetic tokens and identities the local demo resolver exposes
 | applicant-1 | principal-applicant-1 | applicant | - | - |
 | applicant-2 | principal-applicant-2 | applicant | - | - |
 | accounting-a | principal-accounting-a | accounting_officer | A | A |
+| accounting-supervisor-a | principal-accounting-supervisor-a | accounting_supervisor | A | A |
 | maker-a | principal-maker-a | maker | A | A |
 | maker-b | principal-maker-b | maker | B | B |
 | supervisor-a | principal-supervisor-a | supervisor | A | A |
@@ -736,6 +737,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
 | POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
+| POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
+| POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
 | POST | `/api/v1/accounting-requests/{request}/decision` | `post_api_v1_accounting_requests_request_decision` |
@@ -2543,6 +2546,42 @@ A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
 Delivery to Accounting happens separately.
 
+## General ledger vouchers
+
+An accounting officer can save a private draft with
+`POST /api/v1/ledger-vouchers`. This illustrative receipt credits revenue
+and debits the collection account.
+
+```json
+{
+  "type": "receipt",
+  "lines": [
+    {"ledger_account": "4100", "side": "credit", "amount": "10.00"},
+    {"ledger_account": "1010", "side": "debit", "amount": "10.00"}
+  ]
+}
+```
+
+The response includes the request reference, revision and debit total.
+Use the same route with `request_reference`, `revision` and the replacement
+payload to edit a draft or returned voucher. Use a new `Idempotency-Key` for
+each change. The shared accounting routes below handle review and submission.
+In the demo, use `accounting-a` to draft and submit, then
+`accounting-supervisor-a` to approve. The maker sees debits first on detail reads, including after completion.
+
+The example pack assigns TV to transfers, RV to receipts and PV to payments.
+A receipt requires a cash debit and a payment requires a cash credit.
+A transfer can avoid cash or move it between two distinct cash accounts.
+Cash accounts come from the pack's bank catalogue. Other accounts must
+allow manual posting. The first submission fixes the number series.
+
+Submission returns `422` for unequal totals (`journal_unbalanced` at `/lines`)
+or incorrect cash direction (`voucher_type_mismatch` at `/type`). An invalid
+account returns `account_not_leaf`, `account_is_taxpayer_level` or
+`account_not_manual` at the affected line, for example `/lines/0/ledger_account`.
+Final approval posts the approved lines and voucher number together on the
+general chain.
+
 ## Accounting requests
 
 Each journal kind supplies its own draft form. The shared routes do not create
@@ -2583,5 +2622,43 @@ response is `422 reason_required` at `/reason`. Rejection ends the request.
 A returned request appears as `sent_back` in the maker's queue with the
 reason. The maker can cancel it or correct and resubmit the same request.
 Resubmission validates the corrected payload and pins a fresh schedule.
+
+### Adjustment journals
+
+An accounting officer can save a private draft with
+`POST /api/v1/taxpayer-accounts/ACC-1/adjustments`. This illustrative
+example uses the reference pack's `correction` reason and a sample hash.
+
+```json
+{
+  "reason_code": "correction",
+  "evidence_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "lines": [
+    {"ledger_account": "1100", "side": "debit", "amount": "10.00", "liability_reference": "LIAB-42"},
+    {"ledger_account": "4100", "side": "credit", "amount": "10.00"}
+  ]
+}
+```
+
+A successful save returns the request summary. To replace a draft or correct
+a returned request, post the full form to the same account with its
+`request_reference` and current `revision`. Submit through the shared
+submission route. The debit total determines the approval band.
+
+Each amount must be positive and fit the pack scale. On a taxpayer leaf,
+name exactly one liability or credit already recorded on this account using
+`liability_reference` or `credit_reference`. Omit both on a general leaf.
+Submission returns 422 for these errors.
+
+| Reason | Pointer | Correction |
+| --- | --- | --- |
+| `journal_unbalanced` | `/lines` | Make the debit and credit totals equal. |
+| `account_not_manual` | `/lines/0/ledger_account` | Choose an active leaf open to manual posting. Cash and suspense are always closed. The index identifies the line. |
+| `evidence_required` | `/evidence_sha256` | Supply the document's 64-digit hexadecimal SHA-256 hash. |
+| `reason_code_unknown` | `/reason_code` | Choose a code from `accounting.adjustmentReasons`. |
+
+Final approval rechecks the lines before posting. Once period totals include
+the journal, filter the ledger inquiry by `voucher_number` to read the AD
+voucher, reason code and evidence hash in the account's current office.
 Earlier votes stay on record and do not count toward the new approval.
 Each officer can vote only once on the request.

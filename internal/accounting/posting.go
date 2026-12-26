@@ -27,10 +27,11 @@ type journalPoster struct {
 }
 
 type journalRequest struct {
-	Actor       domain.PrincipalID
-	Office      string
-	Correlation string
-	Entries     []postingEntry
+	Actor                         domain.PrincipalID
+	Office                        string
+	Correlation                   string
+	Entries                       []postingEntry
+	Voucher, ReasonCode, Evidence string
 }
 
 type postingEntry struct {
@@ -46,11 +47,12 @@ type postingEntry struct {
 // A part resolves to a debit and credit of the same size. The targets
 // describe the optional subledger references on each side.
 type postingPart struct {
-	Amount        domain.Money
-	TaxType       string
-	Component     string
-	BankAccount   string
-	Debit, Credit postingTarget
+	Amount           domain.Money
+	CreditAssessment bool
+	TaxType          string
+	Component        string
+	BankAccount      string
+	Debit, Credit    postingTarget
 }
 
 type postingTarget struct {
@@ -91,12 +93,26 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	if err != nil {
 		return postedJournal{}, err
 	}
-	j, err := startJournal(ctx, tx, p.pack, req.Actor, at, day)
+	return p.recordJournal(ctx, tx, req, resolvedJournal{at, day, entries, digests, rules})
+}
+
+type resolvedJournal struct {
+	at             time.Time
+	day            string
+	entries        []resolvedEntry
+	digests, rules []string
+}
+
+// Both rule-based and maker-drafted journals use one append, chain, audit
+// and publication path after resolving their respective lines.
+func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journalRequest, resolved resolvedJournal) (postedJournal, error) {
+	at := resolved.at
+	j, err := startJournal(ctx, tx, p.pack, req, at, resolved.day)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("insert journal: %w", err)
 	}
-	for i, entry := range entries {
-		id, err := insertPostingEntry(ctx, tx, j.ID, entry, p.pack.Currency, digests[i])
+	for i, entry := range resolved.entries {
+		id, err := insertPostingEntry(ctx, tx, j.ID, entry, p.pack.Currency, resolved.digests[i])
 		if err != nil {
 			return postedJournal{}, fmt.Errorf("insert %s entry: %w", entry.Kind, err)
 		}
@@ -111,7 +127,7 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
 		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
 		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
-		Metadata: map[string]any{"posting_rules": rules, packVersionKey: p.pack.Edition},
+		Metadata: map[string]any{"posting_rules": resolved.rules, packVersionKey: p.pack.Edition},
 	})
 	if err != nil {
 		return postedJournal{}, err
@@ -122,12 +138,12 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	return j, nil
 }
 
-func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, actor domain.PrincipalID, at time.Time, day string) (postedJournal, error) {
+func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, req journalRequest, at time.Time, day string) (postedJournal, error) {
 	period, err := openPeriod(ctx, tx, pack, day, at)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("open posting period: %w", err)
 	}
-	return insertJournal(ctx, tx, actor, at, period, pack.Edition)
+	return req.insertJournal(ctx, tx, at, period, pack.Edition)
 }
 
 func (p journalPoster) postingAccounts(entries []postingEntry) ([]int64, error) {
@@ -176,6 +192,7 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 		for _, part := range e.Parts {
 			rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
 				Kind: e.Kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
+				CreditAssessment: part.CreditAssessment,
 			}, day)
 			if err != nil {
 				return nil, nil, fmt.Errorf("resolve %s posting: %w", e.Kind, err)

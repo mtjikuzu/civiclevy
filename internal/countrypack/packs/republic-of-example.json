@@ -28,7 +28,9 @@
   },
   "name": "Republic of Example",
   "accounting": {
+    "adjustmentReasons": ["correction"],
     "approvals": {
+      "ledger_voucher": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "adjustment": {
         "bands": [
           {"from": "0", "until": "10", "chain": [{"role": "accounting_supervisor", "minimum": 1}]},
@@ -39,6 +41,7 @@
     "vouchers": {
       "fiscalYearStartMonth": 4,
       "types": {
+        "ledger_transfer": "TV", "ledger_receipt": "RV", "ledger_payment": "PV",
         "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
         "penalty": "P1", "waiver": "P2", "refund": "RP", "set_off": "NP",
         "write_off_w1": "W1", "write_off_w2": "W2", "write_off_w3": "W3", "write_off_w4": "W4"
@@ -112,6 +115,7 @@
     ],
     "postingRules": [
       {"id": "assess-tax", "kind": "assessment", "debit": "1100", "credit": "4100"},
+      {"id": "assess-credit", "kind": "assessment", "creditAssessment": true, "debit": "4100", "credit": "2100"},
       {"id": "reverse-assess-tax", "kind": "assessment_reversal", "debit": "4100", "credit": "1100"},
       {"id": "payment", "kind": "payment", "debit": "1010", "credit": "2100"},
       {"id": "reverse-payment", "kind": "payment_reversal", "debit": "2100", "credit": "1010"},

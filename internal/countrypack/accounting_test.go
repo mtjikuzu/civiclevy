@@ -17,7 +17,6 @@ func TestLoadRequiresAccounting(t *testing.T) {
 }
 
 const (
-	assessmentKind    = "assessment"
 	vatType           = "vat"
 	interestComponent = "INTRES"
 	collectionBank    = "collections"
@@ -109,6 +108,8 @@ func TestAccountingRejectsInvalidSettings(t *testing.T) {
 		change func(*AccountingPolicy)
 		want   string
 	}{
+		{"missing reasons", func(a *AccountingPolicy) { a.AdjustmentReasons = nil }, "adjustmentReasons"},
+		{"duplicate reasons", func(a *AccountingPolicy) { a.AdjustmentReasons = []string{"correction", "correction"} }, "adjustmentReasons"},
 		{"duplicate account", func(a *AccountingPolicy) { a.Chart[1].Code = a.Chart[0].Code }, chartSetting},
 		{"unknown parent", func(a *AccountingPolicy) { a.Chart[1].Parent = unknown }, chartSetting},
 		{"cycle", func(a *AccountingPolicy) { a.Chart[1].Parent = a.Chart[1].Code }, chartSetting},
@@ -124,6 +125,9 @@ func TestAccountingRejectsInvalidSettings(t *testing.T) {
 		{"bank link", func(a *AccountingPolicy) { a.BankAccounts[0].ChartAccount = unknown }, banksSetting},
 		{"inactive cash", func(a *AccountingPolicy) { a.Chart[2].Active = false }, banksSetting},
 		{"missing rule", func(a *AccountingPolicy) { a.PostingRules = a.PostingRules[1:] }, assessmentKind},
+		{"missing credit assessment", func(a *AccountingPolicy) {
+			a.PostingRules = slices.DeleteFunc(a.PostingRules, func(r PostingRule) bool { return r.CreditAssessment })
+		}, assessmentKind},
 		{"duplicate ID", func(a *AccountingPolicy) { a.PostingRules[1].ID = a.PostingRules[0].ID }, rulesSetting},
 		{"kind", func(a *AccountingPolicy) { a.PostingRules[0].Kind = unknown }, rulesSetting},
 		{"tax", func(a *AccountingPolicy) { a.PostingRules[0].TaxType = unknown }, rulesSetting},
