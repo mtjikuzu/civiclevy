@@ -49,9 +49,9 @@ func insertPostingEntry(ctx context.Context, tx pgx.Tx, journalID int64, e resol
 	var batch pgx.Batch
 	for i, l := range e.lines {
 		batch.Queue(`INSERT INTO ledger_line
-			(entry_id, line_no, ledger_account, side, amount_minor, account_id, liability_id, credit_id, component, bank_account)
-			VALUES ($1,$2,$3,$4,$5,NULLIF($6::bigint,0),NULLIF($7::bigint,0),NULLIF($8::bigint,0),$9,$10)`,
-			id, i+1, l.code, l.side, l.minor, l.AccountID, l.LiabilityID, l.CreditID, l.component, l.bank)
+			(entry_id, line_no, ledger_account, side, amount_minor, account_id, liability_id, credit_id, component, bank_account, tax_type)
+			VALUES ($1,$2,$3,$4,$5,NULLIF($6::bigint,0),NULLIF($7::bigint,0),NULLIF($8::bigint,0),$9,$10,$11)`,
+			id, i+1, l.code, l.side, l.minor, l.AccountID, l.LiabilityID, l.CreditID, l.component, l.bank, l.taxType)
 	}
 	return id, tx.SendBatch(ctx, &batch).Close()
 }

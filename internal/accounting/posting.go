@@ -156,8 +156,8 @@ type resolvedEntry struct {
 
 type postingLine struct {
 	postingTarget
-	code, side, component, bank string
-	minor                       int64
+	code, side, component, bank, taxType string
+	minor                                int64
 }
 
 func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]resolvedEntry, []string, error) {
@@ -182,8 +182,8 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 			if minor == 0 {
 				continue
 			}
-			entry.lines = append(entry.lines, postingLine{part.Debit, rule.Debit, "debit", part.Component, part.BankAccount, minor})
-			credits = append(credits, postingLine{part.Credit, rule.Credit, "credit", part.Component, part.BankAccount, minor})
+			entry.lines = append(entry.lines, postingLine{part.Debit, rule.Debit, "debit", part.Component, part.BankAccount, part.TaxType, minor})
+			credits = append(credits, postingLine{part.Credit, rule.Credit, "credit", part.Component, part.BankAccount, part.TaxType, minor})
 		}
 		entry.lines = append(entry.lines, credits...)
 		resolved = append(resolved, entry)
