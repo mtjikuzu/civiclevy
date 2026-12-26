@@ -33,7 +33,7 @@ func newAssessmentFixture(t *testing.T) assessmentFixture {
 	s, err := NewService(func(kind string) bool {
 		_, err := f.Pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, f.Pack.ValidFrom)
 		return err == nil
-	}, AssessmentHandler(f.Pack, f.Clock))
+	}, AssessmentHandler(f.Pack, f.Clock), ReceiptHandler(st, f.Clock, f.Pack, nil), AllocationHandler())
 	if err != nil {
 		t.Fatal(err)
 	}

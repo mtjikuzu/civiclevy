@@ -104,7 +104,9 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 		Parts: []postingPart{{Amount: amount, TaxType: account.taxType, BankAccount: r.BankAccount,
 			Credit: postingTarget{AccountID: account.id, CreditID: creditID}}},
 	}
-	j, err := p.postJournal(ctx, tx, journalRequest{Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: []postingEntry{entry}})
+	j, err := p.postJournal(ctx, tx, journalRequest{
+		Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: []postingEntry{entry}, AllocateCredits: true,
+	})
 	if err != nil {
 		return err
 	}

@@ -61,15 +61,14 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err != nil {
 		return postedJournal{}, err
 	}
-	if l.settlement != settlement && settlement == liabilityOpen {
-		return postedJournal{}, domain.NewConflict(domain.ReasonInvalidState, "/settlement", "A positive assessment requires an open liability.")
-	}
 	if err := l.targetAssessments(ctx, tx, account.ID, r, entries); err != nil {
 		return postedJournal{}, err
 	}
-	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries}
+	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries, AllocateCredits: true}
 	if l.created {
 		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
+	} else if settlement == liabilityOpen {
+		req.RequireOpenLiability = l.id
 	}
 	j, err := p.postJournal(ctx, tx, req)
 	if err != nil {
