@@ -108,6 +108,7 @@ type handoffAcknowledgementRecord struct {
 	reference             string
 	returnRef             string
 	registrationReference string
+	cause                 string
 	state                 string
 	journalReference      string
 }
@@ -157,18 +158,38 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 	if err := matchAcknowledgementReferences(payload, entries); err != nil {
 		return err
 	}
+	proceed, err := checkAcknowledgementState(handoff, payload)
+	if err != nil || !proceed {
+		return err
+	}
+	if handoff.cause == HandoffCauseCancel {
+		return markHandoffAcknowledged(ctx, tx, payload)
+	}
+	return h.applyPostingAcknowledgement(ctx, tx, handoff, entries, payload)
+}
+
+func checkAcknowledgementState(handoff handoffAcknowledgementRecord,
+	payload LiabilityHandoffAcknowledged,
+) (bool, error) {
 	switch handoff.state {
 	case HandoffStateRequested:
+		return true, nil
 	case HandoffStateAcknowledged:
 		if handoff.journalReference != payload.JournalReference {
-			return fmt.Errorf("handoff %s acknowledgement journal %q conflicts with %q",
+			return false, fmt.Errorf("handoff %s acknowledgement journal %q conflicts with %q",
 				handoff.reference, payload.JournalReference, handoff.journalReference)
 		}
-		return nil
+		return false, nil
 	default:
-		return fmt.Errorf("handoff %s is %s and cannot be acknowledged",
+		return false, fmt.Errorf("handoff %s is %s and cannot be acknowledged",
 			handoff.reference, handoff.state)
 	}
+}
+
+func (h *HandoffAcknowledgements) applyPostingAcknowledgement(ctx context.Context,
+	tx pgx.Tx, handoff handoffAcknowledgementRecord,
+	entries []handoffAcknowledgementEntry, payload LiabilityHandoffAcknowledged,
+) error {
 	posting := firstPostingEntry(entries)
 	if posting == nil {
 		return fmt.Errorf("handoff %s has no posting entry to acknowledge", handoff.reference)
@@ -192,7 +213,11 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		payload.AcknowledgedAt); err != nil {
 		return err
 	}
-	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+	if err := publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+		posting.versionNo, payload.AcknowledgedAt); err != nil {
+		return err
+	}
+	return publishFilingRevisionNoticeIfNeeded(ctx, tx, h.pack, handoff,
 		posting.versionNo, payload.AcknowledgedAt)
 }
 
@@ -201,10 +226,10 @@ func lockHandoffAcknowledgement(ctx context.Context, tx pgx.Tx,
 ) (handoffAcknowledgementRecord, error) {
 	record := handoffAcknowledgementRecord{reference: reference}
 	err := tx.QueryRow(ctx,
-		`SELECT "return", registration_reference, state, journal_reference
+		`SELECT "return", registration_reference, cause, state, journal_reference
 		 FROM liability_handoff WHERE reference = $1 FOR UPDATE`, reference).
-		Scan(&record.returnRef, &record.registrationReference, &record.state,
-			&record.journalReference)
+		Scan(&record.returnRef, &record.registrationReference, &record.cause,
+			&record.state, &record.journalReference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return handoffAcknowledgementRecord{}, fmt.Errorf(
 			"handoff acknowledgement %q names no handoff", reference)

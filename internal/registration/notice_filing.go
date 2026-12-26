@@ -139,10 +139,15 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 	return nil
 }
 
-const filingNoticeVersionField = "version"
+const (
+	noticeFieldVersion  = "version"
+	noticeFieldCurrency = "currency"
+)
 
 var filingNoticeRequiredFields = map[string][]string{
 	"filing_receipt":             {"receipt_reference"},
-	"filing_assessment_notice":   {"declared_tax_due", "assessed_tax_due", "due_date", filingNoticeVersionField},
-	"filing_correction_appendix": {"assessment_notice_number", "corrections", filingNoticeVersionField},
+	"filing_assessment_notice":   {"declared_tax_due", "assessed_tax_due", "due_date", noticeFieldVersion},
+	"filing_revision_notice":     {noticeFieldVersion, "prior_version", noticeFieldCurrency, "change_summary"},
+	"filing_cancellation_notice": {noticeFieldVersion},
+	"filing_correction_appendix": {"assessment_notice_number", "corrections", noticeFieldVersion},
 }

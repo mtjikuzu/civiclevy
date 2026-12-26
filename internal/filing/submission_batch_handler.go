@@ -2,6 +2,8 @@ package filing
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -15,8 +17,9 @@ import (
 // Bulk return submission batch paths served by
 // filing.NewSubmissionBatchHandler.
 const (
-	ReturnSubmissionBatchesPath = "/api/v1/return-submission-batches"
-	ReturnSubmissionBatchPath   = "/api/v1/return-submission-batches/{batch}"
+	ReturnSubmissionBatchesPath    = "/api/v1/return-submission-batches"
+	ReturnSubmissionBatchPath      = "/api/v1/return-submission-batches/{batch}"
+	ReturnSubmissionBatchItemsPath = "/api/v1/return-submission-batches/{batch}/items"
 )
 
 var (
@@ -34,6 +37,13 @@ var (
 		RequiresPrincipal: true,
 		Description:       "The applicant who submitted the batch reads its state, counts and status link; another applicant or an unknown batch receives 404; a caller without an applicant role receives 403 role_missing.",
 	}
+	submissionBatchItemsReadAccess = httproute.Access{
+		Roles:             []string{string(auth.RoleApplicant)},
+		Ownership:         accessNoneValue,
+		Office:            accessNoneValue,
+		RequiresPrincipal: true,
+		Description:       "The applicant who submitted the batch reads its items in position order; another applicant or an unknown batch receives 404; a caller without an applicant role receives 403 role_missing. With complete=true, any pending item answers 409 batch_not_complete at /items.",
+	}
 )
 
 type submissionBatchHandler struct {
@@ -50,6 +60,8 @@ func NewSubmissionBatchHandler(st *store.Store, pack *countrypack.Pack, c clock.
 	submit := idempotency.New(st).Handler(http.HandlerFunc(h.handleSubmit))
 	mux.Handle(ReturnSubmissionBatchesPath, submit.ServeHTTP, httproute.POST(submissionBatchSubmitAccess))
 	mux.Handle(ReturnSubmissionBatchPath, h.handleGet, httproute.GET(submissionBatchReadAccess))
+	mux.Handle(ReturnSubmissionBatchItemsPath, h.handleItems,
+		httproute.GET(submissionBatchItemsReadAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -88,6 +100,45 @@ func (h submissionBatchHandler) handleGet(w http.ResponseWriter, r *http.Request
 	}
 	view, err := h.service.GetBatch(r.Context(), actor, r.PathValue("batch"))
 	writeReturnResult(w, r, http.StatusOK, view, err)
+}
+
+func (h submissionBatchHandler) handleItems(w http.ResponseWriter, r *http.Request) {
+	if !requireReturnMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := obligationPrincipal(w, r)
+	if !ok {
+		return
+	}
+	complete, ok := submissionBatchCompleteQuery(w, r)
+	if !ok {
+		return
+	}
+	items, err := h.service.ListItems(r.Context(), actor, r.PathValue("batch"), complete)
+	writeReturnResult(w, r, http.StatusOK, items, err)
+}
+
+func submissionBatchCompleteQuery(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	raw := strings.TrimSpace(r.URL.Query().Get("complete"))
+	if raw == "" {
+		return false, true
+	}
+	complete, err := strconv.ParseBool(raw)
+	if err != nil {
+		api.WriteProblem(w, r, api.Problem{
+			Type:     api.TypeBlank,
+			Title:    http.StatusText(http.StatusUnprocessableEntity),
+			Status:   http.StatusUnprocessableEntity,
+			Detail:   validationFailedDetail,
+			Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{
+				Pointer: submissionBatchCompletePointer, Reason: reasonFieldWrongType,
+				Detail: "complete must be true or false",
+			}},
+		})
+		return false, false
+	}
+	return complete, true
 }
 
 func (h submissionBatchHandler) handleNotFound(w http.ResponseWriter, r *http.Request) {

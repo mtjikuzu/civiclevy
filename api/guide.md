@@ -98,12 +98,16 @@ the issuer and serial to the signed payload. Current status comes directly from
 the registry. An unknown or unsigned serial returns 404. A 503 means the check
 is unavailable. Responses use `Cache-Control: no-store`.
 
-A filing receipt is checked anonymously at
+Completing a profile amendment does not issue another registration credential.
+The certificate replacement event handles reissue.
+
+An electronic filing receipt is checked anonymously at
 `GET /api/v1/filing-receipts/{reference}/verification`. The reply carries only
 its `reference`, `status` (`valid` or `revoked`) and signed filing facts:
 `taxpayer_reference`, `return_type`, `period_start`, `period_end`, `version`,
 `filed_at`, `filed_on` and `digest`. It never returns a taxpayer name or any
-amounts. A receipt is revoked when its version is cancelled or rejected. An
+amounts. An explicit revocation or a cancelled, withdrawn or rejected version
+reports `revoked`. A counter receipt has no version and returns `404` here. An
 unknown and a malformed reference answer the same `404`. The public lookup's
 per-client and overall rolling limits apply; on `429` wait `Retry-After`
 seconds. Responses use `Cache-Control: no-store`.
@@ -598,6 +602,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `request_changed`
 - `draft_missing`
 - `draft_not_valid`
+- `batch_not_complete`
 - `channel_not_allowed`
 - `electronic_filing_required`
 - `authority_initiated_not_cancellable`
@@ -644,6 +649,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/return-definitions/{return_type}` | `get_api_v1_return_definitions_return_type` |
 | POST | `/api/v1/return-submission-batches` | `post_api_v1_return_submission_batches` |
 | GET | `/api/v1/return-submission-batches/{batch}` | `get_api_v1_return_submission_batches_batch` |
+| GET | `/api/v1/return-submission-batches/{batch}/items` | `get_api_v1_return_submission_batches_batch_items` |
 | GET | `/api/v1/obligations/{obligation}` | `get_api_v1_obligations_obligation` |
 | GET | `/api/v1/obligations/{obligation}/deemed-baseline` | `get_api_v1_obligations_obligation_deemed_baseline` |
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
@@ -1416,6 +1422,30 @@ Idempotency-Key: walkthrough-approve
 ```
 
 
+## Filing a return
+
+Start with an active registration and an open period. Use the applicant
+owner or an agent with both `read_obligations` and `file_return` for the
+client's tax type. All paths in this example are relative to `/api/v1`.
+
+| Step | Request | What to keep or check |
+| --- | --- | --- |
+| Find the duty | `GET /taxpayers/{tin}/obligations?state=open` | Pick an [obligation](#obligations) by registration, return type and period. Keep its `reference`, not the registration reference. |
+| Select the form | `GET /return-definitions/{return_type}?date={period_start}` | Use the period start, not today's date, to get the right fields and schedules. |
+| Start | `POST /obligations/{obligation}/returns` | Use the returned `reference` as `{return}` from now on. Keep the draft `revision`. |
+| Save | `PUT /returns/{return}/draft` | Send `revision`, `fields` and any `schedules`. On `stale_revision`, read `GET /returns/{return}` and reconcile edits before saving. |
+| Check | `POST /returns/{return}/validation` with `{}` | Reads the saved draft without filing. Inspect `issues`, `warnings` and `computed` even on `200`. Fix blocking issues, save and check again. |
+| Submit | `POST /returns/{return}/submission` | Set `Idempotency-Key`. Send `{"acknowledged_warnings":[]}` if none, otherwise list the warning codes the filer accepts. Retry a lost response with the same key and body. |
+| Follow up | `GET /returns/{return}/versions/{n}` | Use the submitted version number. Read its `/receipt` for proof of filing and `/assessment` for the calculation once available. |
+
+A receipt proves acceptance, not payment or even posting. A version in
+`handed_over` still awaits Accounting. Do not submit another original while
+waiting for `posted`. See the [handoff sequence](../docs/filing.md#what-a-receipt-proves).
+
+For a permitted nil filing, use the [one-call route](#return-drafts) instead
+of opening a draft. For multiple clients see [bulk submission](#bulk-return-submission);
+for a stamped document see [counter intake](#paper-counter-receipts).
+
 ## Derivation comparisons
 
 `GET /api/v1/filing-derivation-comparisons` lists where Filing's derivation
@@ -1468,6 +1498,15 @@ existing mandate missing the action or tax type refuses that item with
 `mandate_scope_missing`. `GET /api/v1/return-submission-batches/{batch}` returns
 the same batch view to its submitter; another applicant or an unknown batch
 answers `404`.
+
+`GET /api/v1/return-submission-batches/{batch}/items` lists the batch's items
+in position order with `position`, `tin`, `return_type`, `period_start` and
+`outcome`. An accepted item carries `resulting_return`, `resulting_version` and
+`resulting_receipt`; a refused item carries its `reason` and the same `issues`
+a single submission would give. Another applicant or an unknown batch answers
+`404`. Send `complete=true` to require every item to have an outcome: while any
+item is pending the reply is `409` `batch_not_complete` at `/items`, and an
+invalid value answers `422` `wrong_type` at `/complete`.
 
 ## Obligations
 
@@ -1541,7 +1580,11 @@ its state, reason, extension due dates when applicable, revision and history.
 `POST /api/v1/filing-requests/{request}/withdrawal` moves a `proposed` request
 to `withdrawn`. The applicant owner who proposed it may read and withdraw it;
 another applicant receives `404` and a caller without the applicant role
-receives `403` `role_missing`.
+receives `403` `role_missing`. An officer in the subject registration's office
+and segment may read the request; for an `officer_revision` request that read
+returns `changes` and `tax_due_change` instead of the full proposed content,
+listing only the changed boxes and schedule cells with both values and signed
+differences.
 
 Field validation answers `422` with `/reason` `reason_required` when the reason
 is absent, `/reason` `too_long` above 500 characters, `/requested_days`
@@ -1601,7 +1644,11 @@ role receives `403` `role_missing`; an out-of-scope office receives `403`
 answers `409` `request_changed`. A completing approval of an extension writes
 its extension fact, moves the effective due date while leaving the statutory
 date unchanged, returns an overdue obligation to its clock state, and publishes
-the due-date change and the decision notice event.
+the due-date change and the decision notice event. A completing approval of an
+officer revision creates a version of kind `officer_revision`, sends it through
+assessment and supersession, and publishes `filing_revision_notice` with the
+changed boxes when Accounting acknowledges the new version; if the standing
+version changed since the proposal, the approval answers `409` `request_changed`.
 
 `POST /api/v1/group-extension-requests` lets an officer propose one extension
 for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`
@@ -1761,7 +1808,7 @@ the standing version, issues its receipt, assesses it and publishes
 obligation's filed state or first filing day.
 
 `POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
-version 1. The `Idempotency-Key` header is required; a missing key answers `400`
+version (version 1 for an original). The `Idempotency-Key` header is required; a missing key answers `400`
 `idempotency_key_required`, and repeating the same key with the same body
 returns the stored reply. Validation runs the same rules as the check route and
 blocking issues answer `422`; every warning whose code is sent back in

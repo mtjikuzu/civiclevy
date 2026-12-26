@@ -7,6 +7,7 @@ When this file and the specification disagree on behaviour, the specification wi
 
 See [ADR 0001](docs/adr/0001-module-boundaries-and-event-contracts.md) for module ownership and event contracts.
 See [ADR 0006](docs/adr/0006-filing-model.md) for the Filing duty, document and liability model.
+See [Filing in the running service](docs/filing.md) for the event flow, posting sequence and PostgreSQL relationships.
 
 ## 1. Before you open a pull request
 
@@ -42,6 +43,10 @@ internal/clock/           Clock interface, RealClock, FixedClock; the only place
 internal/server/          ServeMux assembly, middleware, health and readiness, safe JSON errors
 internal/store/           pgx pool, embedded goose migrations, transactional write path
 internal/store/migrations numbered SQL migrations, never edited after merge
+internal/filing/          registration views, obligations, returns, assessments and handoffs
+internal/filing/migrations Filing schema and migration history, separate from registry
+internal/delivery/        shared dispatcher for module outboxes
+internal/simulated/       local Filing adapters and simulated Accounting and Enforcement
 internal/domain/          leaf value types shared by slices (TIN, principal, error codes); stdlib only
 internal/api/             RFC 9457 problem writer and request decoding helpers
 internal/auth/            principal, roles, office scope in context; separation-of-duty helpers
@@ -69,9 +74,11 @@ cmd/civiclevy
   |
   |-- daily scheduler (including startup catch-up)
   |     |-- registration: recheck clearance, open promotion transfers, ...
+  |     |     `-- Filing daily hook: periods, reminders, batches, assessments and reports
+  |     |-- Filing: repair stale registration views from snapshots
   |     `-- clearance: escalate overdue unacknowledged task notices
   |
-  `-- event dispatcher --> deliver outbox events
+  `-- event dispatcher --> registry, Filing, Accounting and Enforcement outboxes
         `-- after each poll
               |-- Customs holds, owner notices and deregistration Filing work
               |-- company lookups and due verification checks

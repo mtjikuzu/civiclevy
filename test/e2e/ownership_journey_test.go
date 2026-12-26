@@ -150,7 +150,7 @@ func TestJ39OwnershipJourneyThroughProductionRoutes(t *testing.T) {
 func j39Start(t *testing.T) *j39Journey {
 	t.Helper()
 	dir := t.TempDir()
-	claims := eidClaims("000000009", "Grace", "Hopper", "1985-05-05", "female")
+	claims := eidClaims("000000009", "Grace", "Hopper", "1985-05-05")
 	writeEIDAssertion(t, dir, "subsidiary", claims)
 	a := startAppWithEnvironment(t, newTestDatabase(t, "j39owners").url, nil, false,
 		map[string]string{"CIVICLEVY_EID_DIR": dir})

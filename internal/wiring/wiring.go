@@ -203,7 +203,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	} else {
 		regOpts = append(regOpts, registration.WithSuspensionFilingPort(suspensionFiling))
 	}
-	regOpts = withFilingReadPorts(regOpts, filingMode, config.filingStore)
+	regOpts = withFilingReadPorts(regOpts, filingMode, config.filingStore, pack, c)
 	regOpts = withFilingPreparePort(regOpts, filingMode, config.filingStore, pack, c)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
@@ -330,6 +330,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.ReturnReceiptPath, returns),
+				server.WithRoute(filing.ReturnSubmissionBatchItemsPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchesPath, batches),
 				server.WithRoute(filing.ReturnSubmissionPath, returns),
