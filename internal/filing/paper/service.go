@@ -277,11 +277,12 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DocumentView{}, err
 	}
+	state := documentStateForCaptureMode(channel.captureMode)
 	receipt.Incomplete = incomplete
 	receipt.MissingAttachments = append([]string{}, missing...)
 	if err := insertPaperDocument(ctx, tx, paperDocumentInsert{
 		reference: documentRef, receipt: receipt.Reference, record: record,
-		input: in, captureMode: channel.captureMode, actor: actor,
+		input: in, captureMode: channel.captureMode, state: state, actor: actor,
 		incomplete: incomplete, missingAttachments: missing,
 	}); err != nil {
 		return DocumentView{}, err
@@ -295,7 +296,20 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	if err := publishFactReceipt(ctx, tx, record, documentRef, receipt, in, now); err != nil {
 		return DocumentView{}, err
 	}
-	return buildDocumentView(documentRef, receipt, record, in, channel.captureMode, actor), nil
+	view := buildDocumentView(documentRef, receipt, record, in, channel.captureMode, actor)
+	view.State = state
+	return view, nil
+}
+
+// documentStateForCaptureMode moves a front-capture document straight to
+// in_capture, opening the intake officer's capture attempt at once. Single,
+// double and barcode documents start received and wait for batch assembly or a
+// decoded barcode payload.
+func documentStateForCaptureMode(captureMode string) string {
+	if captureMode == countrypack.CaptureModeFront {
+		return DocumentStateInCapture
+	}
+	return DocumentStateReceived
 }
 
 func missingChecklistCodes(definition countrypack.ReturnDefinition,
@@ -395,6 +409,7 @@ type paperDocumentInsert struct {
 	record             paperObligation
 	input              ReceiptInput
 	captureMode        string
+	state              string
 	actor              auth.Principal
 	incomplete         bool
 	missingAttachments []string
@@ -415,7 +430,7 @@ func insertPaperDocument(ctx context.Context, tx pgx.Tx, insert paperDocumentIns
 		insert.reference, insert.receipt, insert.record.registrationReference,
 		insert.input.ReturnType, insert.record.obligation.Reference,
 		insert.input.StampDate, insert.input.Office, insert.captureMode,
-		DocumentStateReceived, insert.actor.ID.String(), insert.incomplete, missing)
+		insert.state, insert.actor.ID.String(), insert.incomplete, missing)
 	if err != nil {
 		return fmt.Errorf("insert paper document %s: %w", insert.reference, err)
 	}
