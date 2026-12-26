@@ -635,6 +635,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `mandate_scope_missing`
 - `office_scope`
 - `role_missing`
+- `simulated_sender_disabled`
 - `separation_of_duties`
 
 ## Operations
@@ -935,6 +936,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/owner-notices` | `listOwnerNotices` |
 | POST | `/api/v1/owner-notices/{id}/retry` | `retryOwnerNotice` |
 | POST | `/api/v1/owner-notices/{id}/callback` | `reportOwnerNotice` |
+| POST | `/api/v1/simulated-payments/messages` | `sendSimulatedPayment` |
 | GET | `/api/v1/frequency-changes` | `listFrequencyChanges` |
 | POST | `/api/v1/frequency-changes` | `proposeFrequencyChange` |
 | GET | `/api/v1/frequency-changes/{reference}` | `getFrequencyChange` |
@@ -2376,3 +2378,33 @@ to that path. Downloads leave the queue unchanged. After printing, POST
 `{"batch_reference":"run-a"}` to `/api/v1/print-queue/{reference}/printed`.
 The letter leaves the pending list and the first batch stays on record even
 if another officer repeats the command. An out-of-office reference returns 404.
+
+## Simulated Payments
+
+Only a `service` principal can `POST /api/v1/simulated-payments/messages`.
+Enable it with `CIVICLEVY_PAYMENTS_MODE=simulated`. An unset or different
+mode returns `403 simulated_sender_disabled`. The sender accepts evidence
+of clearance and creates an outbox event. It does not capture or post money.
+
+```json
+{
+  "message": "payment_cleared",
+  "payment_reference": "PAY-12",
+  "amount": "125.25",
+  "currency": "example",
+  "value_date": "2026-12-12",
+  "channel": "bank_transfer",
+  "bank_account": "BANK-1",
+  "target": {"registration_reference": "CLREG-0000000000000001", "tax_type": "vat"}
+}
+```
+
+Omit `target` for unidentified payments. A target may specify a registration
+and tax type together, `liability_reference`, `plan_reference` or `purpose`.
+Use a positive decimal string and the bank's value date. Excess precision
+returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
+`422 message_unknown` at `/message`.
+
+A `201` response includes the `event_id` from the Payments outbox. Reuse
+the optional `Idempotency-Key` with the same body to replay that response.
+Delivery to Accounting happens separately.

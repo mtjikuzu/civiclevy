@@ -10,6 +10,7 @@ import (
 	accounting "github.com/mtjikuzu/civiclevy/internal/accounting/migrations"
 	filing "github.com/mtjikuzu/civiclevy/internal/filing/migrations"
 	enforcement "github.com/mtjikuzu/civiclevy/internal/simulated/enforcement/migrations"
+	payments "github.com/mtjikuzu/civiclevy/internal/simulated/payments/migrations"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -26,6 +27,7 @@ func templateModules() []module {
 		{filing.Schema, filing.Files()},
 		{accounting.Schema, accounting.Files()},
 		{enforcement.Schema, enforcement.Files()},
+		{payments.Schema, payments.Files()},
 	}
 }
 

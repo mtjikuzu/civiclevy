@@ -24,6 +24,10 @@ const (
 	// Destination is the dispatcher destination for handoff requests.
 	Destination = "accounting"
 
+	// ActionInstructionRefused names an unapplied non-Filing instruction.
+	ActionInstructionRefused = "instruction_refused"
+	// SchemaInstructionRefused identifies the refusal payload.
+	SchemaInstructionRefused = "InstructionRefused"
 	// ActionLiabilityHandoffAcknowledged is accounting's acknowledgement action.
 	ActionLiabilityHandoffAcknowledged = "liability_handoff_acknowledged"
 	// ActionLiabilityHandoffRefused is accounting's refusal action.
@@ -134,6 +138,8 @@ func expectedSchema(action string) string {
 	switch action {
 	case ActionLiabilityHandoffAcknowledged:
 		return SchemaLiabilityHandoffAcknowledged
+	case ActionInstructionRefused:
+		return SchemaInstructionRefused
 	case ActionLiabilityHandoffRefused:
 		return SchemaLiabilityHandoffRefused
 	default:
