@@ -618,6 +618,52 @@ func TestF6fSendBackAndResendClearsEarlierVotes(t *testing.T) {
 		t.Fatalf("resent deemed handoff amount = %s, want %s",
 			payload.Entries[0].Amount, f6fAmount60000)
 	}
+	f6fClockEscalationScenario(t, f)
+}
+
+func f6fClockEscalationScenario(t *testing.T, f *f6fFixture) {
+	t.Helper()
+	insertFilingObligation(t, f.st, f1eObligation{
+		ref: "ob-overdue", registration: "typereg-a", returnType: "vat_monthly",
+		periodStart: "2027-02-01", opensOn: "2027-03-01",
+		statutory: "2027-03-20", effective: "2027-03-20", state: filing.ObligationOverdue,
+	})
+	draft := f.createDeemed(map[string]any{
+		"obligation": "ob-overdue", "amount": f6fAmount50000,
+		"basis": filing.DeemedBasisManualEstimate, "reason": "Estimate",
+		"fields": map[string]any{
+			"box_01_std_sales": "500000.00", "box_02_output_vat": "50000.00",
+			"box_03_input_vat": "0.00", "box_04_import_vat": "0.00",
+		},
+	})
+	proposed := f.submitDeemed(draft.Reference)
+	if _, err := f.st.Exec(t.Context(),
+		`UPDATE obligation SET state = 'escalated', revision = revision + 1
+		 WHERE reference = 'ob-overdue'`); err != nil {
+		t.Fatalf("escalate overdue obligation: %v", err)
+	}
+	insertFilingHistory(t, f.st, f1eHistory{
+		obligation: "ob-overdue", sequence: 2, from: "overdue", to: "escalated",
+		cause: "escalated", actor: "filing_scheduler", recorded: f6eDay,
+	})
+	rec := f.decide(f6eManagerA(), proposed.Reference, `{"decision":"approve"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approval after clock escalation = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var state, obligationState string
+	var revision int
+	if err := f.st.QueryRow(t.Context(),
+		`SELECT state FROM request WHERE reference = $1`, proposed.Reference).
+		Scan(&state); err != nil || state != filing.RequestStateApproved {
+		t.Fatalf("request after clock escalation = %q, %v", state, err)
+	}
+	if err := f.st.QueryRow(t.Context(),
+		`SELECT state, revision FROM obligation WHERE reference = 'ob-overdue'`).
+		Scan(&obligationState, &revision); err != nil ||
+		obligationState != filing.ObligationEscalated || revision != 2 {
+		t.Fatalf("overdue obligation after clock escalation = %q rev %d, %v",
+			obligationState, revision, err)
+	}
 }
 
 func f6fAssertVote(t *testing.T, st *store.Store, requestRef string, round, level int,
@@ -775,47 +821,4 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 		`{"decision":"approve"}`), http.StatusConflict, "/request",
 		string(domain.ReasonInvalidState))
 	assertF6fUnchanged(t, f.st, before)
-}
-
-func TestF6fApprovalSurvivesClockEscalation(t *testing.T) {
-	t.Parallel()
-	f := newF6fFixture(t)
-	insertFilingView(t, f.st, "typereg-a", "000000001", "principal-owner", "A", "vat")
-	insertFilingObligation(t, f.st, f1eObligation{
-		ref: "ob-jan", registration: "typereg-a", returnType: "vat_monthly",
-		periodStart: "2027-01-01", opensOn: "2027-02-01",
-		statutory: "2027-02-20", effective: "2027-02-20", state: filing.ObligationOverdue,
-	})
-	proposed := f.createDeemed(map[string]any{
-		"obligation": "ob-jan", "amount": f6fAmount50000,
-		"basis": filing.DeemedBasisManualEstimate, "reason": "Estimate",
-		"fields": map[string]any{
-			"box_01_std_sales": "500000.00", "box_02_output_vat": "50000.00",
-			"box_03_input_vat": "0.00", "box_04_import_vat": "0.00",
-		},
-	})
-	proposed = f.submitDeemed(proposed.Reference)
-	if proposed.State != filing.RequestStateProposed {
-		t.Fatalf("proposed overdue deemed assessment = %+v", proposed)
-	}
-	if _, err := f.st.Exec(t.Context(),
-		`UPDATE obligation SET state = 'escalated', revision = revision + 1
-		 WHERE reference = 'ob-jan'`); err != nil {
-		t.Fatalf("escalate obligation: %v", err)
-	}
-	insertFilingHistory(t, f.st, f1eHistory{
-		obligation: "ob-jan", sequence: 2, from: "overdue", to: "escalated",
-		cause: "escalated", actor: "filing_scheduler", recorded: f6eDay,
-	})
-	rec := f.decide(f6eManagerA(), proposed.Reference, `{"decision":"approve"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("approval after clock escalation = %d body=%s", rec.Code, rec.Body.String())
-	}
-	var state string
-	if err := f.st.QueryRow(t.Context(),
-		`SELECT state FROM request WHERE reference = $1`, proposed.Reference).
-		Scan(&state); err != nil || state != filing.RequestStateApproved {
-		t.Fatalf("request after approval = %q, %v", state, err)
-	}
-	assertF6fObligationStillEscalated(t, f.st, 2)
 }
