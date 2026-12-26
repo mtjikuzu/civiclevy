@@ -60,7 +60,9 @@ func exampleRequests(t *testing.T, s *Requests, post func(context.Context, pgx.T
 			}
 			return nil
 		},
-		Post: post,
+		Post: func(ctx context.Context, tx pgx.Tx, _ RequestPosting, payload examplePayload) error {
+			return post(ctx, tx, payload)
+		},
 	}
 	drafts, err := RegisterRequestKind(s, kind)
 	if err != nil {

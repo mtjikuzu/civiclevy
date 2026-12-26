@@ -150,7 +150,9 @@ func (s *Requests) decide(ctx context.Context, tx pgx.Tx, r Request, c requestCh
 	if err != nil || next != approvedState {
 		return result, err
 	}
-	if err := s.kinds[r.Kind].Post(ctx, tx, r.Payload); err != nil {
+	posting := RequestPosting{Reference: r.Reference, VoucherNumber: r.VoucherNumber, Actor: c.actor.ID,
+		Office: string(c.actor.Office), Correlation: c.correlation}
+	if err := s.kinds[r.Kind].Post(ctx, tx, posting, r.Payload); err != nil {
 		return Request{}, err
 	}
 	c.next, c.revision = completedState, result.Revision

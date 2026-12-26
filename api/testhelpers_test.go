@@ -79,7 +79,11 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	_, st, accountingStore := apiStores(t)
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
-	accountingRequests := accounting.NewRequests(accountingStore, pack, c).Handler()
+	requestsService := accounting.NewRequests(accountingStore, pack, c)
+	if err := requestsService.EnableLedgerVouchers(); err != nil {
+		t.Fatal(err)
+	}
+	accountingRequests := requestsService.Handler()
 	chart := accounting.NewChartHandler(accountingStore, pack, writer)
 	periods := accounting.NewPeriodHandler(accountingStore, pack, writer)
 	partySvc := party.NewService(st, pack, writer, c)
@@ -120,6 +124,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		resolver,
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
+		server.WithRoute(accounting.LedgerVouchersPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithRoute(accounting.LedgerInquiryPath, chart),

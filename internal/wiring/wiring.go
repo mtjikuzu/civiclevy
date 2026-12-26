@@ -88,7 +88,7 @@ type buildOptions struct {
 
 // An unavailable database leaves readiness down. Once the stores are ready,
 // a rejected pack must stop startup before any workers run.
-func prepareModuleStores(ctx context.Context, config buildOptions, pack *countrypack.Pack) error {
+func prepareModuleStores(ctx context.Context, config buildOptions, pack *countrypack.Pack, requests *accounting.Requests) error {
 	if config.filingStore.Ready(ctx) == nil {
 		if err := filing.RequireFactAuthority(ctx, config.filingStore); err != nil {
 			return err
@@ -99,7 +99,7 @@ func prepareModuleStores(ctx context.Context, config buildOptions, pack *country
 			return fmt.Errorf("load accounting chart: %w", err)
 		}
 	}
-	return nil
+	return requests.EnableLedgerVouchers()
 }
 
 // WithFilingStore supplies the Filing schema store to the services Build
@@ -144,7 +144,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if config.filingStore == nil {
 		return nil, fmt.Errorf("configure Filing: Filing store is required")
 	}
-	if err := prepareModuleStores(ctx, config, pack); err != nil {
+	requestsService := accounting.NewRequests(config.accountingStore, pack, c)
+	if err := prepareModuleStores(ctx, config, pack, requestsService); err != nil {
 		return nil, err
 	}
 	signer, err := credential.NewSigner(pack)
@@ -152,7 +153,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
-	accountingRequests := accounting.NewRequests(config.accountingStore, pack, c).Handler()
+	accountingRequests := requestsService.Handler()
 	chart := accounting.NewChartHandler(config.accountingStore, pack, writer)
 	periods := accounting.NewPeriodHandler(config.accountingStore, pack, writer)
 	svc := party.NewService(st, pack, writer, c)
@@ -174,6 +175,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
+		server.WithRoute(accounting.LedgerVouchersPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithRoute(accounting.LedgerInquiryPath, chart),
@@ -426,6 +428,12 @@ func DemoPrincipals() map[string]auth.Principal {
 		"accounting-a": {
 			ID:      "principal-accounting-a",
 			Roles:   []auth.Role{"accounting_officer"},
+			Office:  "A",
+			Offices: []auth.Office{"A"},
+		},
+		"accounting-supervisor-a": {
+			ID:      "principal-accounting-supervisor-a",
+			Roles:   []auth.Role{"accounting_supervisor"},
 			Office:  "A",
 			Offices: []auth.Office{"A"},
 		},

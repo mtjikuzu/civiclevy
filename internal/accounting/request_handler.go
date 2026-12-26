@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,6 +39,9 @@ func (s *Requests) Handler() http.Handler {
 	const detail = RequestsPath + "{request}"
 	mux.Handle(detail, s.route(""), read)
 	mux.Handle(WorkPath, s.route(""), read)
+	if s.ledgerVouchers != nil {
+		mux.Handle(LedgerVouchersPath, s.route(draftState), write)
+	}
 	mux.Handle(detail+"/submission", s.route(pendingState), write)
 	mux.Handle(detail+"/decision", s.route(approveRequest), decide)
 	mux.Handle(detail+"/cancellation", s.route(cancelledState), write)
@@ -48,7 +52,10 @@ func (s *Requests) Handler() http.Handler {
 func (s *Requests) route(next string) http.HandlerFunc {
 	method := http.MethodGet
 	var handler http.Handler = http.HandlerFunc(s.readHTTP)
-	if next != "" {
+	if next == draftState {
+		method = http.MethodPost
+		handler = idempotency.New(s.store).WithReplayRefresh(s.replayVoucher).Handler(http.HandlerFunc(s.voucherHTTP))
+	} else if next != "" {
 		method = http.MethodPost
 		handler = idempotency.New(s.store).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.changeHTTP(w, r, next)
@@ -65,7 +72,7 @@ func (s *Requests) route(next string) http.HandlerFunc {
 		case s.store == nil:
 			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		default:
-			if next != "" && r.Header.Get(idempotency.HeaderKey) != "" {
+			if next != "" && next != draftState && r.Header.Get(idempotency.HeaderKey) != "" {
 				err := s.checkReplayAccess(r.Context(), requestChange{actor: p, correlation: api.RequestID(r.Context()), reference: r.PathValue("request"), next: next})
 				if err != nil {
 					api.WriteErrorProblem(w, r, err)
@@ -160,6 +167,11 @@ func invalidRequestNumber(w http.ResponseWriter, r *http.Request, pointer string
 }
 
 func writeRequestResult(w http.ResponseWriter, r *http.Request, result any, err error) {
+	if issue, ok := errors.AsType[*requestIssue](err); ok {
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()),
+			Errors: []api.FieldError{{Pointer: issue.pointer, Reason: string(issue.reason), Detail: issue.detail}}})
+		return
+	}
 	if err != nil {
 		api.WriteErrorProblem(w, r, err)
 		return

@@ -17,6 +17,7 @@ import (
 )
 
 const packVersionKey = "pack_version"
+const journalTarget = "ledger_journal"
 
 // Only Accounting handlers can submit entries. Neither chart codes nor a
 // recording date are inputs to the journal.
@@ -107,7 +108,7 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	// WriteHistory also appends the mutation audit. Freeze both at the journal instant.
 	writer := audit.NewWriter(clock.NewFixedClock(at))
 	err = writer.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
+		Target: j.Reference, TargetKind: journalTarget, Action: "journal_posted",
 		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
 		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
 		Metadata: map[string]any{"posting_rules": rules, packVersionKey: p.pack.Edition},
@@ -122,11 +123,15 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 }
 
 func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, actor domain.PrincipalID, at time.Time, day string) (postedJournal, error) {
+	return startNumberedJournal(ctx, tx, pack, actor, at, day, "")
+}
+
+func startNumberedJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, actor domain.PrincipalID, at time.Time, day, voucher string) (postedJournal, error) {
 	period, err := openPeriod(ctx, tx, pack, day, at)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("open posting period: %w", err)
 	}
-	return insertJournal(ctx, tx, actor, at, period, pack.Edition)
+	return insertNumberedJournal(ctx, tx, actor, at, period, pack.Edition, voucher)
 }
 
 func (p journalPoster) postingAccounts(entries []postingEntry) ([]int64, error) {
