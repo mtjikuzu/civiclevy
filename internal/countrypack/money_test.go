@@ -1,6 +1,7 @@
 package countrypack
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -97,6 +98,29 @@ func TestPackMoneySubtractsExactlyAndRoundsCalculatedTiesAwayFromZero(t *testing
 		if err != nil || result.MinorUnits() != sign*101 {
 			t.Errorf("rounded result = %v, %v", result, err)
 		}
+	}
+}
+
+func TestPackAcceptsHalfEvenRounding(t *testing.T) {
+	t.Parallel()
+	p, err := loadMutated(t, func(m map[string]any) {
+		set(m, "rounding", "half_even")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Rounding != domain.HalfEven {
+		t.Errorf("rounding = %q, want half_even", p.Rounding)
+	}
+}
+
+func TestPackRejectsBankerAndNamesAllowedRoundingModes(t *testing.T) {
+	t.Parallel()
+	_, err := loadMutated(t, func(m map[string]any) {
+		set(m, "rounding", "banker")
+	})
+	if err == nil || !strings.Contains(err.Error(), "half_up") || !strings.Contains(err.Error(), "half_even") {
+		t.Errorf("expected an error naming half_up and half_even, got %v", err)
 	}
 }
 
