@@ -15,10 +15,11 @@ var (
 
 // MovementInstruction identifies the movement and the source of its instruction.
 type MovementInstruction struct {
-	Kind    string
-	Source  string
-	EventID string
-	Payment paymentcontract.Instruction
+	Kind       string
+	Source     string
+	EventID    string
+	Payment    paymentcontract.Instruction
+	assessment *assessmentPosting
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register

@@ -122,3 +122,8 @@ func (f Fixtures) OfficerRequest(liabilityRef string, minor int64) Payload {
 		},
 	}
 }
+
+// InsertLiability gives direct journal fixtures a known liability on an existing account.
+const InsertLiability = `INSERT INTO liability
+	(id,account_id,origin,origin_reference,period_start,period_end,settlement)
+	OVERRIDING SYSTEM VALUE VALUES ($1,$2,'return','vat_monthly','2026-01-01','2026-02-01','open')`
