@@ -330,6 +330,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.ReturnReceiptPath, returns),
+				server.WithRoute(filing.ReturnSubmissionBatchItemsPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchesPath, batches),
 				server.WithRoute(filing.ReturnSubmissionPath, returns),

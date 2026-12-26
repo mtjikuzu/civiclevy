@@ -15,6 +15,7 @@ The only country pack shipped is the fictional Republic of Example, so nothing h
 - **Limited customs pass.** Non-resident and occasional traders get a time-limited pass without a domestic registration, which can be used, revoked or converted into a full registration.
 - **Tax types.** Taxpayers request, activate, cancel and withdraw tax-type registrations, with eligibility rules evaluated from the country pack.
 - **Maintenance.** Profile amendments, document replacement, segmentation and effective permissions, each with revision checks and history.
+- **Filing and returns.** [File a return](api/guide.md#filing-a-return) against a dated obligation, validate a draft, obtain a signed receipt and track assessment and posting. Agents can submit batches and intake officers can record paper receipts.
 - **Suspension and closure.** Clearance uses dated balances from simulated Accounting. A future suspension rechecks clearance on its start date. A closure refund needs settlement confirmation, not just delivery of the refund task.
 - **Office transfers.** [Handover](api/guide.md#handing-over-and-accepting-a-transfer) gives the destination access to the dossier. Only acceptance moves the home office. The daily run also opens promotion transfers and processes dormancy and deregistration.
 - **Structures and ownership.** Parent and branch structures, memberships, mandates and representative agents, and declared and effective beneficial ownership with an export.
@@ -60,18 +61,24 @@ curl localhost:8080/healthz
 curl localhost:8080/readyz
 ```
 
-`CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it every business route answers `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
+`CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it protected routes answer `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
+
+The Filing API runs with the database even when the registry uses simulated Filing checks (the default). To have the registry prepare obligations and check outstanding returns, drafts and unposted versions against Filing, set `CIVICLEVY_FILING_MODE=real` when starting the service. Accounting and Enforcement remain simulated. See the [backend and database diagrams](docs/filing.md) and [Filing event catalogue](api/asyncapi-filing.yaml).
 
 ### Database schema and roles
 
 Migration `00199_registry_schema_roles.sql` creates a dedicated `registry` schema and two fixed, cluster-wide login roles. Neither role name is configured by an environment variable:
 
 - `civiclevy_owner` owns the `registry` schema, tables, sequences, views, types and functions, and runs DDL.
-- `civiclevy_runtime` is the least-privileged service role. Each service pool connection switches to it and sets `search_path = registry`. It can read and write the registry tables the service needs, insert append-only records, execute registry functions and use registry sequences. It has no schema `CREATE` right, no ownership, no `UPDATE`, `DELETE` or `TRUNCATE` on append-only tables and no `UPDATE` or `DELETE` where the append-only triggers forbid them.
+- `civiclevy_runtime` is the least-privileged service role. Each registry pool connection switches to it and sets `search_path = registry, core`. It can read and write the registry tables the service needs, insert append-only records, execute registry functions and use registry sequences. It has no schema `CREATE` right, no ownership, no `UPDATE`, `DELETE` or `TRUNCATE` on append-only tables and no `UPDATE` or `DELETE` where the append-only triggers forbid them.
 
 Both roles have no rights on the `public` schema, and `PUBLIC` has no rights on `registry` or its objects. The first migration must run as a database owner or superuser, such as the `postgres` bootstrap URL above, so it can create the roles and move existing objects. After that, a deployment can connect `DATABASE_URL` as `civiclevy_owner` (with a password set for non-trust authentication) because `civiclevy_owner` is a member of `civiclevy_runtime` and the service pool switches to the runtime role. A superuser `DATABASE_URL` also works for local evaluation, with the same runtime session on privileged queries.
 
-Filing has its own `filing` schema, `civiclevy_filing_runtime` login role and embedded migration set under `internal/filing/migrations`, applied at startup after the registry set. Its migration history lives in `filing.goose_db_version`. Each Filing pool connection switches to `civiclevy_filing_runtime` with `search_path = filing`; the role has no rights on `registry` or `public`, and the registry runtime role has no rights on `filing`.
+Filing has its own `filing` schema, `civiclevy_filing_runtime` login role and embedded migration set under `internal/filing/migrations`, applied at startup after the registry set. Its migration history lives in `filing.goose_db_version`. Each Filing pool connection switches to `civiclevy_filing_runtime` with `search_path = filing, core`; the role has no rights on `registry` or `public`, and the registry runtime role has no rights on `filing`.
+
+The registry's [core migration](internal/store/migrations/00201_core_schema.sql) moves shared audit, history, idempotency, job and pack archive records into `core`. Filing receives [limited access](internal/filing/migrations/00005_core_schema_access.sql) to those records without access to registry tables.
+
+Startup initialises `registry`, `filing`, `accounting` and `enforcement` in that order on the same database. The last two use separate pools under `civiclevy_accounting_runtime` and `civiclevy_enforcement_runtime`. Check `/readyz` for database readiness across all four stores, not just `/healthz` for process health.
 
 ### Check a TIN or VAT number
 
@@ -233,9 +240,8 @@ The full suite needs `CIVICLEVY_TEST_DATABASE_URL` pointing to a PostgreSQL serv
 
 ## Roadmap
 
-CivicLevy so far covers the registry. The next domains, in no committed order and without dates, are:
+CivicLevy covers the registry and parts of Filing and Returns. Further domains, in no committed order and without dates, are:
 
-- Returns and filing
 - Accounts and payments
 - Notices and objections
 
