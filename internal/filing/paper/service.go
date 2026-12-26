@@ -287,7 +287,8 @@ func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
 	}
 	missing := missingChecklistCodes(channel.definition, in.Attachments)
 	incomplete := len(missing) > 0
-	receipt, err := s.issueFactReceipt(ctx, tx, documentRef, record, in, digest, now, 1)
+	issuanceKey := fmt.Sprintf("filing_receipt:%s:1", documentRef)
+	receipt, err := s.issueFactReceipt(ctx, tx, issuanceKey, record, in, digest, now)
 	if err != nil {
 		return DocumentView{}, err
 	}
@@ -363,16 +364,15 @@ func paperDocumentDigest(documentRef string, record paperObligation,
 	return digest, nil
 }
 
-func (s *Service) issueFactReceipt(ctx context.Context, tx pgx.Tx, documentRef string,
+func (s *Service) issueFactReceipt(ctx context.Context, tx pgx.Tx, issuanceKey string,
 	record paperObligation, in ReceiptInput, digest string, now time.Time,
-	generation int,
 ) (ReceiptView, error) {
 	if s.signer == nil {
 		return ReceiptView{}, errors.New("fact-of-filing receipt signer unavailable")
 	}
 	signed, err := s.signer.SignReceipt(filing.ReceiptSigningInput{
 		FiledAt:     now.UTC(),
-		IssuanceKey: fmt.Sprintf("filing_receipt:%s:%d", documentRef, generation),
+		IssuanceKey: issuanceKey,
 		Kind:        filing.ReceiptKindFactOfFiling,
 		Taxpayer:    record.taxpayerReference,
 		ReturnType:  in.ReturnType,
@@ -383,10 +383,10 @@ func (s *Service) issueFactReceipt(ctx context.Context, tx pgx.Tx, documentRef s
 		FiledOn:     in.StampDate,
 	})
 	if err != nil {
-		return ReceiptView{}, fmt.Errorf("sign fact-of-filing receipt for %s: %w", documentRef, err)
+		return ReceiptView{}, fmt.Errorf("sign fact-of-filing receipt for %s: %w", issuanceKey, err)
 	}
 	if signed.Serial == "" || signed.Credential == "" {
-		return ReceiptView{}, fmt.Errorf("sign fact-of-filing receipt for %s: empty signature", documentRef)
+		return ReceiptView{}, fmt.Errorf("sign fact-of-filing receipt for %s: empty signature", issuanceKey)
 	}
 	credentialReference := receiptCredentialPrefix + signed.Serial
 	var reference string
@@ -402,7 +402,7 @@ func (s *Service) issueFactReceipt(ctx context.Context, tx pgx.Tx, documentRef s
 		credentialReference, signed.Credential).
 		Scan(&reference, &issuedAt, &printCount, &revoked)
 	if err != nil {
-		return ReceiptView{}, fmt.Errorf("insert fact-of-filing receipt for %s: %w", documentRef, err)
+		return ReceiptView{}, fmt.Errorf("insert fact-of-filing receipt for %s: %w", issuanceKey, err)
 	}
 	view := ReceiptView{
 		Reference: reference, Kind: filing.ReceiptKindFactOfFiling,
@@ -514,16 +514,22 @@ func nextHistorySequence(ctx context.Context, tx pgx.Tx, obligation string) (int
 	return sequence, nil
 }
 
+type factReceiptNotice struct {
+	document string
+	eventID  string
+}
+
 func publishFactReceipt(ctx context.Context, tx pgx.Tx, record paperObligation,
 	documentRef string, receipt ReceiptView, in ReceiptInput, now time.Time,
 ) error {
-	return publishFactReceiptEvent(ctx, tx, record, documentRef, receipt, in, now,
-		"filing-fact-of-filing-receipt:"+documentRef)
+	return publishFactReceiptEvent(ctx, tx, record, receipt, in, now, factReceiptNotice{
+		document: documentRef,
+		eventID:  "filing-fact-of-filing-receipt:" + documentRef,
+	})
 }
 
 func publishFactReceiptEvent(ctx context.Context, tx pgx.Tx, record paperObligation,
-	documentRef string, receipt ReceiptView, in ReceiptInput, now time.Time,
-	eventID string,
+	receipt ReceiptView, in ReceiptInput, now time.Time, notice factReceiptNotice,
 ) error {
 	revision := record.viewRevision
 	if revision < 1 {
@@ -537,7 +543,7 @@ func publishFactReceiptEvent(ctx context.Context, tx pgx.Tx, record paperObligat
 		return fmt.Errorf("next outbox sequence for %s: %w", record.registrationReference, err)
 	}
 	payload := filing.FactOfFilingReceiptPayload{
-		Document:              documentRef,
+		Document:              notice.document,
 		Receipt:               receipt.Reference,
 		Obligation:            record.obligation.Reference,
 		RegistrationReference: record.registrationReference,
@@ -554,14 +560,14 @@ func publishFactReceiptEvent(ctx context.Context, tx pgx.Tx, record paperObligat
 		MissingAttachments:    append([]string{}, receipt.MissingAttachments...),
 	}
 	event, err := filing.NewEvent(
-		eventID,
+		notice.eventID,
 		filing.ActionFilingFactOfFilingReceipt,
 		record.registrationReference, revision, sequence, now.UTC(), payload)
 	if err != nil {
-		return fmt.Errorf("build fact-of-filing receipt event for %s: %w", documentRef, err)
+		return fmt.Errorf("build fact-of-filing receipt event for %s: %w", notice.document, err)
 	}
 	if _, err := filing.Append(ctx, tx, event); err != nil {
-		return fmt.Errorf("append fact-of-filing receipt event for %s: %w", documentRef, err)
+		return fmt.Errorf("append fact-of-filing receipt event for %s: %w", notice.document, err)
 	}
 	return nil
 }

@@ -278,8 +278,11 @@ func (s *Service) representMissingInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DocumentView{}, fmt.Errorf("encode represented attachments: %w", err)
 	}
-	if err := replaceRepresentedDocument(ctx, tx, doc, actor, in, issued.receipt,
-		issued.incomplete, issued.missing, attachments); err != nil {
+	if err := replaceRepresentedDocument(ctx, tx, representedDocumentUpdate{
+		doc: doc, actor: actor, in: in, receipt: issued.receipt,
+		incomplete: issued.incomplete, missing: issued.missing,
+		attachments: attachments,
+	}); err != nil {
 		return DocumentView{}, err
 	}
 	if err := replaceCounterAttachments(ctx, tx, doc.reference, in.Attachments,
@@ -289,9 +292,13 @@ func (s *Service) representMissingInTx(ctx context.Context, tx pgx.Tx,
 	if err := refileRepresentedObligation(ctx, tx, doc, in.StampDate); err != nil {
 		return DocumentView{}, err
 	}
-	if err := publishFactReceiptEvent(ctx, tx, issued.record, doc.reference,
-		issued.receipt, in, now,
-		fmt.Sprintf("filing-fact-of-filing-receipt:%s:r%d", doc.reference, newRevision)); err != nil {
+	notice := factReceiptNotice{
+		document: doc.reference,
+		eventID: fmt.Sprintf("filing-fact-of-filing-receipt:%s:r%d",
+			doc.reference, newRevision),
+	}
+	if err := publishFactReceiptEvent(ctx, tx, issued.record, issued.receipt, in,
+		now, notice); err != nil {
 		return DocumentView{}, err
 	}
 	represented, err := loadPaperDocument(ctx, tx, doc.reference)
@@ -333,8 +340,8 @@ func (s *Service) issueRepresentedReceipt(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return representedReceipt{}, err
 	}
-	receipt, err := s.issueFactReceipt(ctx, tx, doc.reference, record, in, digest,
-		now, newRevision)
+	issuanceKey := fmt.Sprintf("filing_receipt:%s:%d", doc.reference, newRevision)
+	receipt, err := s.issueFactReceipt(ctx, tx, issuanceKey, record, in, digest, now)
 	if err != nil {
 		return representedReceipt{}, err
 	}
@@ -406,10 +413,18 @@ func validateRepresentIdentity(doc representedDocument, in ReceiptInput) error {
 	return nil
 }
 
+type representedDocumentUpdate struct {
+	doc         representedDocument
+	actor       auth.Principal
+	in          ReceiptInput
+	receipt     ReceiptView
+	incomplete  bool
+	missing     []string
+	attachments []byte
+}
+
 func replaceRepresentedDocument(ctx context.Context, tx pgx.Tx,
-	doc representedDocument, actor auth.Principal, in ReceiptInput,
-	receipt ReceiptView, incomplete bool, missing []string,
-	attachments []byte,
+	update representedDocumentUpdate,
 ) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE paper_document
@@ -417,11 +432,12 @@ func replaceRepresentedDocument(ctx context.Context, tx pgx.Tx,
 		     incomplete = $5, missing_attachments = $6, received_by = $9,
 		     attachments = $10::jsonb, revision = revision + 1
 		 WHERE reference = $1 AND revision = $7 AND state = $8`,
-		doc.reference, receipt.Reference, in.StampDate, DocumentStateReceived,
-		incomplete, missing, doc.revision, DocumentStateMissing,
-		actor.ID.String(), attachments)
+		update.doc.reference, update.receipt.Reference, update.in.StampDate,
+		DocumentStateReceived, update.incomplete, update.missing,
+		update.doc.revision, DocumentStateMissing,
+		update.actor.ID.String(), update.attachments)
 	if err != nil {
-		return fmt.Errorf("represent paper document %s: %w", doc.reference, err)
+		return fmt.Errorf("represent paper document %s: %w", update.doc.reference, err)
 	}
 	if tag.RowsAffected() != 1 {
 		return domain.NewConflict(domain.ReasonInvalidState, pointerState,

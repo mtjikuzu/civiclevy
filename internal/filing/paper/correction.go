@@ -648,8 +648,8 @@ func (a *IntakeCorrectionApplier) replaceMovedDocument(ctx context.Context, tx p
 		return "", err
 	}
 	issuer := &Service{pack: a.pack, signer: a.signer}
-	receipt, err := issuer.issueFactReceipt(ctx, tx, newRef, target.record,
-		receiptIn, digest, now, 1)
+	receipt, err := issuer.issueFactReceipt(ctx, tx,
+		fmt.Sprintf("filing_receipt:%s:1", newRef), target.record, receiptIn, digest, now)
 	if err != nil {
 		return "", err
 	}

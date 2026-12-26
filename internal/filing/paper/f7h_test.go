@@ -500,7 +500,11 @@ func TestF7hTaxpayerPresentsMissingDocumentAgain(t *testing.T) {
 	oldDigest, oldSerial := f7hReceiptRow(t, env.st, missing.Receipt)
 	rec := f7bPost(t, env.handler, f7bIntake(), body, "f7h-represent")
 	view := f7bDecodeDocument(t, rec, http.StatusCreated)
-	f7hAssertRepresentedView(t, env, view, missing, tin, periodStart, periodEnd, newStamp)
+	want := f7hRepresentWant{
+		missing: missing, tin: tin, periodStart: periodStart,
+		periodEnd: periodEnd, newStamp: newStamp,
+	}
+	f7hAssertRepresentedView(t, env, view, want)
 	f7hAssertRepresentedStored(t, env, view, missing, newStamp, oldDigest, oldSerial)
 
 	afterRepresent := f7hSnapshot(t, env.st)
@@ -572,10 +576,17 @@ func f7hAssertRepresentRefusals(t *testing.T, env *f7bEnv, before, tin, periodSt
 		"/idempotency_key", "idempotency_key_required")
 }
 
+type f7hRepresentWant struct {
+	missing                               BatchDocumentView
+	tin, periodStart, periodEnd, newStamp string
+}
+
 func f7hAssertRepresentedView(t *testing.T, env *f7bEnv, view DocumentView,
-	missing BatchDocumentView, tin, periodStart, periodEnd, newStamp string,
+	want f7hRepresentWant,
 ) {
 	t.Helper()
+	missing, tin := want.missing, want.tin
+	periodStart, periodEnd, newStamp := want.periodStart, want.periodEnd, want.newStamp
 	if view.Reference != missing.Reference || view.State != DocumentStateReceived ||
 		view.StampDate != newStamp || view.Revision != 4 || view.Batch != "" ||
 		view.Office != "A" || view.CaptureMode != "double" ||
