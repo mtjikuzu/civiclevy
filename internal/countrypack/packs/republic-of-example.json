@@ -590,8 +590,18 @@
     { "code": "capture_officer", "label": "Capture officer" },
     { "code": "capture_supervisor", "label": "Capture supervisor" },
     { "code": "dispatch_officer", "label": "Dispatch officer" },
-    { "code": "intake_officer", "label": "Intake officer" }
+    { "code": "intake_officer", "label": "Intake officer" },
+    { "code": "accounting_officer", "label": "Accounting officer" },
+    { "code": "accounting_supervisor", "label": "Accounting supervisor" },
+    { "code": "chief_accountant", "label": "Chief accountant" },
+    { "code": "treasury_officer", "label": "Treasury officer" }
   ],
+  "permissions": {
+    "read_account": [ "accounting_officer", "accounting_supervisor", "chief_accountant", "treasury_officer" ],
+    "make_accounting_request": [ "accounting_officer" ],
+    "approve_accounting_request": [ "accounting_supervisor", "chief_accountant" ],
+    "reconcile_bank": [ "treasury_officer" ]
+  },
   "identity": {
     "eidReference": "hmac-sha256",
     "documentKinds": [
@@ -1142,12 +1152,12 @@
     "walkInIdentityProofs": 2,
     "walkInAttorneyProofs": 1,
     "maxValidDays": 365,
-    "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "file_return", "request_extension", "read_obligations", "walk_in_bank_change" ],
+    "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "file_return", "request_extension", "read_obligations", "read_account", "walk_in_bank_change" ],
     "kinds": [
       {
         "code": "tax_practitioner",
         "label": "Tax practitioner",
-        "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "file_return", "request_extension", "read_obligations", "walk_in_bank_change" ],
+        "actions": [ "read_profile", "read_history", "propose_profile_amendment", "request_tax_type", "withdraw_pending_request", "file_vat_return", "file_return", "request_extension", "read_obligations", "read_account", "walk_in_bank_change" ],
         "licenceFormat": "PR-######",
         "organisationOnly": false,
         "representativeIndividual": false,
