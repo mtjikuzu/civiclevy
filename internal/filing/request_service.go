@@ -784,9 +784,22 @@ func applyRequestPayload(view *RequestView, req Request) error {
 		return applyOfficerRevisionPayload(view, req)
 	case RequestKindAmendmentReview:
 		return applyAmendmentReviewPayload(view, req)
+	case RequestKindCancellation:
+		return applyCancellationPayload(view, req)
 	default:
 		return nil
 	}
+}
+
+func applyCancellationPayload(view *RequestView, req Request) error {
+	payload, err := decodeCancellationPayload(req)
+	if err != nil {
+		return err
+	}
+	view.Version = payload.Version
+	view.VersionRevision = payload.VersionRevision
+	view.ReasonCategory = payload.Category
+	return nil
 }
 
 func applyExtensionPayload(view *RequestView, req Request) error {
