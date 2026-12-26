@@ -182,7 +182,7 @@ func addOpenCaseReference(set map[string]struct{}, item OpenCase, taxType string
 }
 
 func addUnpostedObligation(set map[string]struct{}, item UnpostedReturn, taxType string, index int) {
-	if item.Processed {
+	if item.Processed || item.UnpostedAt.IsZero() {
 		return
 	}
 	obligation := strings.TrimSpace(item.Obligation)

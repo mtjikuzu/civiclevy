@@ -475,7 +475,7 @@ func TestF1uAcknowledgementRefusalsAndRollback(t *testing.T) {
 
 	if _, err := st.Exec(t.Context(), `INSERT INTO liability_handoff
 		(reference, "return", registration_reference, cause, state, revision)
-		VALUES ('handoff-reverse-only', $1, $2, 'cancel', 'requested', 1)`,
+		VALUES ('handoff-reverse-only', $1, $2, 'first_posting', 'requested', 1)`,
 		opened.Reference, f1sRegistration); err != nil {
 		t.Fatalf("insert reverse-only handoff: %v", err)
 	}
