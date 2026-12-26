@@ -50,7 +50,7 @@ func openPeriod(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, day stri
 		Target: month, TargetKind: periodKind, TargetRevision: 1, Action: "period_opened",
 		Actor: "accounting", Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		NextState: "open", CorrelationReference: "period-" + month,
-		Metadata: map[string]any{"pack_version": pack.Edition, "fiscal_year": year, "fiscal_year_start_month": start},
+		Metadata: map[string]any{packVersionKey: pack.Edition, "fiscal_year": year, "fiscal_year_start_month": start},
 	})
 	return month, err
 }

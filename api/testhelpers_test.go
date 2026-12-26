@@ -79,7 +79,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	_, st, accountingStore := apiStores(t)
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
-	accountingRequests := accounting.NewRequests(accountingStore, pack, writer).Handler()
+	accountingRequests := accounting.NewRequests(accountingStore, pack, c).Handler()
 	chart := accounting.NewChartHandler(accountingStore, pack, writer)
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)

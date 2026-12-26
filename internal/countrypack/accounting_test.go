@@ -195,3 +195,17 @@ func TestAccountingFiscalMonthMustBeInCalendar(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountingRequiresVoucherTypesByKind(t *testing.T) {
+	t.Parallel()
+	for _, types := range []map[string]string{
+		nil, {"": "CJ"}, {"test": "cj"}, {"test": "C"}, {"test": "CJ0"}, {"test": "A!"},
+	} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(obj(m, "accounting"), "vouchers")["types"] = types
+		})
+		if err == nil || !strings.Contains(err.Error(), "accounting.vouchers.types") {
+			t.Errorf("types %v: got %v", types, err)
+		}
+	}
+}

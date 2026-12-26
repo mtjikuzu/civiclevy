@@ -2,6 +2,7 @@ package countrypack
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -27,9 +28,28 @@ type AccountingPolicy struct {
 	Allocation   AllocationPolicy `json:"allocation"`
 }
 
-// VoucherPolicy defines the fiscal calendar shared by all posting periods.
+// VoucherPolicy sets the fiscal calendar and the voucher type for each request kind.
 type VoucherPolicy struct {
-	FiscalYearStartMonth time.Month `json:"fiscalYearStartMonth"`
+	FiscalYearStartMonth time.Month        `json:"fiscalYearStartMonth"`
+	Types                map[string]string `json:"types"`
+}
+
+var voucherTypePattern = regexp.MustCompile(`^[A-Z0-9]{2}$`)
+
+func (v VoucherPolicy) validate() error {
+	if v.FiscalYearStartMonth < time.January || v.FiscalYearStartMonth > time.December {
+		return invalid("accounting.vouchers.fiscalYearStartMonth", reasonImpossibleRange)
+	}
+	const setting = "accounting.vouchers.types"
+	if len(v.Types) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	for kind, code := range v.Types {
+		if !lowerCodePattern.MatchString(kind) || !voucherTypePattern.MatchString(code) {
+			return invalid(setting, reasonInconsistentFormat)
+		}
+	}
+	return nil
 }
 
 // ChartAccount is a node in the chart. The loader derives Leaf from parent links.
@@ -61,8 +81,8 @@ func (p *Pack) checkAccounting() error {
 	if err != nil {
 		return err
 	}
-	if month := p.Accounting.Vouchers.FiscalYearStartMonth; month < time.January || month > time.December {
-		return invalid("accounting.vouchers.fiscalYearStartMonth", reasonImpossibleRange)
+	if err := p.Accounting.Vouchers.validate(); err != nil {
+		return err
 	}
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
 		return err
