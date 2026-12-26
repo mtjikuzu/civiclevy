@@ -76,7 +76,7 @@ Both roles have no rights on the `public` schema, and `PUBLIC` has no rights on 
 
 Filing has its own `filing` schema, `civiclevy_filing_runtime` login role and embedded migration set under `internal/filing/migrations`, applied at startup after the registry set. Its migration history lives in `filing.goose_db_version`. Each Filing pool connection switches to `civiclevy_filing_runtime` with `search_path = filing, core`; the role has no rights on `registry` or `public`, and the registry runtime role has no rights on `filing`.
 
-The registry's [core migration](internal/store/migrations/00201_core_schema.sql) moves shared audit, history, idempotency, job and pack archive records into `core`. Filing receives [limited access](internal/filing/migrations/00005_core_schema_access.sql) to those records without access to registry tables.
+The registry's [core migration](internal/store/migrations/00201_core_schema.sql) moves shared audit, history, idempotency, job and pack archive records into `core`. [Filing](internal/filing/migrations/00005_core_schema_access.sql) and [Accounting](internal/accounting/core_access.sql) receive the same limited access to those records without access to registry tables. Accounting owns the [three original migrations](internal/accounting/migrations) and keeps the simulated receiver's history in `accounting.goose_db_version`.
 
 Startup initialises `registry`, `filing`, `accounting` and `enforcement` in that order on the same database. The last two use separate pools under `civiclevy_accounting_runtime` and `civiclevy_enforcement_runtime`. Check `/readyz` for database readiness across all four stores, not just `/healthz` for process health.
 

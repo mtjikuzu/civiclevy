@@ -323,6 +323,12 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		filingStore.Close()
 		t.Fatalf("configure Accounting store: %v", err)
 	}
+	if err := accountingStore.ApplyRuntimeGrants(t.Context()); err != nil {
+		st.Close()
+		filingStore.Close()
+		accountingStore.Close()
+		t.Fatalf("apply Accounting runtime grants: %v", err)
+	}
 	enforcementStore, err := wiring.OpenEnforcementStore(t.Context(), dbURL)
 	if err != nil {
 		st.Close()

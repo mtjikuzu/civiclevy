@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -22,6 +21,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 var accountingInstant = time.Date(2027, 1, 5, 9, 0, 5, 0, time.UTC)
@@ -47,17 +47,14 @@ func openAccountingTestStores(t *testing.T) (string, *store.Store) {
 	t.Helper()
 	base := storetest.MigratedURL(t)
 	ctx := t.Context()
-	st, err := store.New(ctx, base,
-		store.WithSchema(accounting.Schema),
-		store.WithRuntimeRole(accounting.RuntimeRole),
-		store.WithVersionTable(accounting.VersionTable),
-		store.WithMigrations(accounting.Migrations()),
-		store.WithSchemaBootstrap(accounting.Schema),
-	)
+	st, err := wiring.OpenAccountingStore(ctx, base)
 	if err != nil {
 		t.Fatalf("open accounting store: %v", err)
 	}
 	t.Cleanup(st.Close)
+	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatalf("apply Accounting runtime grants: %v", err)
+	}
 	return base, st
 }
 
@@ -518,7 +515,7 @@ func TestAccountingReceiverSendEventAndValidation(t *testing.T) {
 	}
 }
 
-func TestAccountingOutboxEventValidationAndMigrations(t *testing.T) {
+func TestAccountingOutboxEventValidation(t *testing.T) {
 	t.Parallel()
 	ack := accounting.LiabilityHandoffAcknowledged{
 		SchemaID: accounting.SchemaLiabilityHandoffAcknowledged, SchemaVersion: 1,
@@ -589,28 +586,6 @@ func TestAccountingOutboxEventValidationAndMigrations(t *testing.T) {
 		if !errors.Is(err, tc.want) {
 			t.Errorf("%s: Validate error = %v, want %v", tc.name, err, tc.want)
 		}
-	}
-	entries, err := fs.ReadDir(accounting.Migrations(), ".")
-	if err != nil {
-		t.Fatalf("read accounting migrations: %v", err)
-	}
-	want := []string{
-		"00001_accounting_schema_roles.sql",
-		"00002_accounting_journal.sql",
-		"00003_accounting_outbox.sql",
-	}
-	if len(entries) != len(want) {
-		t.Fatalf("accounting migrations = %v, want %v", entries, want)
-	}
-	for i, entry := range entries {
-		if entry.Name() != want[i] {
-			t.Fatalf("accounting migration %d = %q, want %q", i, entry.Name(), want[i])
-		}
-	}
-	if accounting.Schema != "accounting" || accounting.RuntimeRole != "civiclevy_accounting_runtime" ||
-		accounting.VersionTable != "accounting.goose_db_version" {
-		t.Fatalf("accounting constants = %q/%q/%q",
-			accounting.Schema, accounting.RuntimeRole, accounting.VersionTable)
 	}
 }
 

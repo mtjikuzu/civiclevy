@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 const (
@@ -43,17 +44,14 @@ func f2jStores(t *testing.T) (string, *store.Store, *store.Store, http.Handler) 
 
 func openAccountingStoreForFiling(t *testing.T, base string) *store.Store {
 	t.Helper()
-	accountingStore, err := store.New(t.Context(), base,
-		store.WithSchema(accounting.Schema),
-		store.WithRuntimeRole(accounting.RuntimeRole),
-		store.WithVersionTable(accounting.VersionTable),
-		store.WithMigrations(accounting.Migrations()),
-		store.WithSchemaBootstrap(accounting.Schema),
-	)
+	accountingStore, err := wiring.OpenAccountingStore(t.Context(), base)
 	if err != nil {
 		t.Fatalf("open accounting store: %v", err)
 	}
 	t.Cleanup(accountingStore.Close)
+	if err := accountingStore.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatalf("apply Accounting runtime grants: %v", err)
+	}
 	return accountingStore
 }
 
