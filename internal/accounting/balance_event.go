@@ -55,8 +55,15 @@ func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scal
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (balanceEvent, error) {
 		return readBalanceEvent(row, j, scale)
 	})
-	if err != nil || len(events) == 0 {
+	if err != nil {
 		return err
+	}
+	return appendPostingEvents(ctx, tx, events)
+}
+
+func appendPostingEvents[T any](ctx context.Context, tx pgx.Tx, events []accountingEvent[T]) error {
+	if len(events) == 0 {
+		return nil
 	}
 	var batch pgx.Batch
 	for _, event := range events {

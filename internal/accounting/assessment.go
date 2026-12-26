@@ -94,7 +94,11 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err := l.targetAssessments(ctx, tx, account.ID, r, entries); err != nil {
 		return postedJournal{}, err
 	}
-	j, err := p.postJournal(ctx, tx, journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries})
+	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries}
+	if l.created {
+		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
+	}
+	j, err := p.postJournal(ctx, tx, req)
 	if err != nil {
 		return postedJournal{}, assessmentPostingError(err)
 	}
