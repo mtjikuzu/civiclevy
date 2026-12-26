@@ -95,9 +95,6 @@ func TestE10dJulyApprovalSendsOneMonthlyChangePreservingOpenJune(t *testing.T) {
 	if scalarInt(t, f.store, "SELECT count(*) FROM filing_frequency_instruction WHERE registration=$1 AND frequency='monthly' AND effective_start='2026-07-01'", f.reg.Reference) != 1 || scalarString(t, f.store, "SELECT frequency FROM type_registration WHERE reference=$1", f.reg.Reference) != "quarterly" {
 		t.Fatal("incorrect filing schedule")
 	}
-	if scalarString(t, f.store, "SELECT period FROM filing_schedule_projection WHERE registration=$1", f.reg.Reference) != "2026-06" {
-		t.Fatal("open June changed")
-	}
 	for day, want := range map[string]string{"2026-06-30": "quarterly", "2026-07-01": "monthly"} {
 		got := decodeTypeRegistrations(t, f.request(t, tokenOwner, http.MethodGet, laterTaxTypesPath(f.tin)+"?date="+day, "", ""))
 		if len(got) != 1 || got[0].Frequency != want {
@@ -234,10 +231,7 @@ func TestE10dInvalidMethodsAndBodies(t *testing.T) {
 
 func (f frequencyFixture) openPeriod(t *testing.T, month string) {
 	t.Helper()
-	_, err := f.store.Exec(t.Context(), `INSERT INTO filing_schedule_projection
- (tax_type,period,period_start,effective_date,registration,event_id,payload,applied_at)
- VALUES ($4,$2,$3,$3,$1,'early-open','{}','2026-06-18')`, f.reg.Reference, month, month+"-01", f.reg.Type)
-	if err != nil {
+	if err := f.openedPeriods.SeedOpenedPeriod(f.reg.Reference, month+"-01"); err != nil {
 		t.Fatal(err)
 	}
 }

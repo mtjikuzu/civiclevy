@@ -34,7 +34,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
-	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
@@ -68,12 +67,6 @@ type Services struct {
 	Clock clock.Clock
 	// Signer is the shared credential signer built from the pack.
 	Signer *credential.Signer
-	// FilingSimulation is the in-process Filing simulation wired into
-	// Registration. Its fixture methods serve local setup and tests.
-	FilingSimulation *simulatedfiling.LocalFilingSimulation
-	// SuspensionFiling is the in-process suspension Filing adapter wired into
-	// Registration. Its fixture methods serve local setup and tests.
-	SuspensionFiling *simulatedfiling.LocalSuspensionFilingAdapter
 }
 
 // BuildOption configures Build.
@@ -133,9 +126,11 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	for _, opt := range buildOpts {
 		opt(&config)
 	}
-	filingMode, err := resolveFilingMode(config.filingMode, getenv)
-	if err != nil {
+	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
 		return nil, err
+	}
+	if config.filingStore == nil {
+		return nil, fmt.Errorf("configure Filing: Filing store is required")
 	}
 	if err := checkStartupFilingAuthority(ctx, config); err != nil {
 		return nil, err
@@ -182,29 +177,19 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if SyntheticPrincipalsEnabled(getenv) {
 		regOpts = append(regOpts, registration.WithReviewers(DemoPrincipals()))
 	}
-	filingSimulation := simulatedfiling.NewLocalFilingSimulation()
-	suspensionFiling := simulatedfiling.NewLocalSuspensionFilingAdapter()
-	filingProjection := simulatedfiling.NewLocalScheduleProjection()
+	knownTINs := newFilingKnownTINs(registration.NewKnownTINsQuery(st))
+	filingDaily := filing.NewDaily(config.filingStore, pack, c,
+		filing.WithDailyKnownTINs(knownTINs),
+		filing.WithDailyReceiptSigner(FilingReceiptSigner(signer)))
+	comparison := filing.NewInstructionReceiver(config.filingStore, c, pack)
+	instructions := newFilingInstructionBridge(registryFilingInstructions{}, comparison)
 	regOpts = append(regOpts,
-		registration.WithFilingSimulation(filingSimulation),
-		registration.WithOpenedPeriodsPort(filingProjection),
+		registration.WithDailyWorkHook(filingDaily.RunScheduledDaily),
+		registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)),
+		registration.WithFilingInstructionPort(instructions),
 	)
-	if config.filingStore != nil {
-		knownTINs := newFilingKnownTINs(registration.NewKnownTINsQuery(st))
-		filingDaily := filing.NewDaily(config.filingStore, pack, c,
-			filing.WithDailyKnownTINs(knownTINs),
-			filing.WithDailyReceiptSigner(FilingReceiptSigner(signer)))
-		regOpts = append(regOpts, registration.WithDailyWorkHook(filingDaily.RunScheduledDaily))
-		regOpts = append(regOpts,
-			registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)))
-		comparison := filing.NewInstructionReceiver(config.filingStore, c, pack)
-		regOpts = append(regOpts,
-			registration.WithSuspensionFilingPort(newFilingInstructionBridge(suspensionFiling, comparison)))
-	} else {
-		regOpts = append(regOpts, registration.WithSuspensionFilingPort(suspensionFiling))
-	}
-	regOpts = withFilingReadPorts(regOpts, filingMode, config.filingStore, pack, c)
-	regOpts = withFilingPreparePort(regOpts, filingMode, config.filingStore, pack, c)
+	regOpts = withFilingReadPorts(regOpts, config.filingStore, pack, c)
+	regOpts = withFilingPreparePort(regOpts, config.filingStore, pack, c)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
@@ -243,7 +228,6 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		FilingViewRepairer: newFilingViewRepairer(config.filingStore, snapshotReader, c),
 		Clock:              c,
 		Signer:             signer,
-		FilingSimulation:   filingSimulation, SuspensionFiling: suspensionFiling,
 	}, nil
 }
 

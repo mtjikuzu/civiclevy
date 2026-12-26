@@ -19,7 +19,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -381,11 +380,15 @@ func wiringFilingInstruction(t *testing.T, s *bootedService, j *wiringJourney) {
 
 func waitForFilingInstructionDelivery(t *testing.T, s *bootedService, taxpayer string) {
 	t.Helper()
-	adapter := simulatedfiling.NewLocalSuspensionFilingAdapter()
 	ctx, cancel := context.WithTimeout(t.Context(), wiringWait)
 	defer cancel()
 	for {
-		count, complete, err := adapter.StoredInstructionDelivery(ctx, s.db, "truncate", "", taxpayer)
+		var count int64
+		var complete bool
+		err := s.db.QueryRow(ctx,
+			`SELECT count(*), COALESCE(bool_and(delivered_at IS NOT NULL), false)
+			 FROM deregistration_filing_instruction
+			 WHERE taxpayer = $1 AND instruction = 'truncate'`, taxpayer).Scan(&count, &complete)
 		if err != nil {
 			t.Fatalf("read Filing instruction delivery: %v", err)
 		}

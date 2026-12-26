@@ -448,6 +448,17 @@ func journeyPrincipals() map[string]auth.Principal {
 	return principals
 }
 
+// syncFiling delivers pending registry events through one production pass
+// when the app runs stepped delivery, so real Filing projects a registration
+// view before a registry check asks it to prepare returns. Apps that run
+// without a dispatcher have no pending deliveries to apply.
+func (a *app) syncFiling(t *testing.T) {
+	t.Helper()
+	if a.delivery == deliveryStepped {
+		a.dispatchPass(t)
+	}
+}
+
 // dispatchPass runs exactly one production delivery pass: one dispatcher poll
 // followed by the production after-poll hooks. It is only for apps started
 // with startAppWithSteppedDelivery.

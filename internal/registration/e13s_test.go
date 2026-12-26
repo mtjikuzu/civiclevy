@@ -6,9 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
 
@@ -46,13 +44,8 @@ func TestE13sIncomeCommencementOrApprovalDeterminesFilingYear(t *testing.T) {
 				t.Fatal(reg)
 			}
 			event := e6aLoadEvent(t, s, outbox.ActionFilingRegistrationStart)
-			consumer := NewFilingRegistrationConsumer(s.store, clock.NewFixedClock(fixedInstant))
-			if err := consumer.Receive(t.Context(), outbound.DestinationFiling, event); err != nil {
-				t.Fatal(err)
-			}
-			got, err := consumer.Instructions(t.Context())
-			if err != nil || len(got) != 1 || got[0].EffectiveDate != tc.start || got[0].FiscalYearStart != tc.fiscal {
-				t.Fatal(got, err)
+			if event.Data.EffectiveDate != tc.start || event.Data.FiscalYearStart != tc.fiscal {
+				t.Fatal(event)
 			}
 		})
 	}

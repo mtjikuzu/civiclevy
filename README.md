@@ -63,7 +63,7 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it protected routes answer `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
-The Filing API runs with the database even when the registry uses simulated Filing checks (the default). To have the registry prepare obligations and check outstanding returns, drafts and unposted versions against Filing, set `CIVICLEVY_FILING_MODE=real` when starting the service. Accounting and Enforcement remain simulated. See the [backend and database diagrams](docs/filing.md) and [Filing event catalogue](api/asyncapi-filing.yaml).
+The Filing API and the registry checks run against real Filing by default: the service prepares obligations and checks outstanding returns, drafts and unposted versions against Filing's own tables. The in-memory simulation remains only as a test double for registry unit tests. Accounting and Enforcement remain simulated. See the [backend and database diagrams](docs/filing.md) and [Filing event catalogue](api/asyncapi-filing.yaml).
 
 ### Database schema and roles
 

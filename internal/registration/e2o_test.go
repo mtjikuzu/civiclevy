@@ -55,13 +55,9 @@ func TestE2oShortPeriodWarnsAndSendsOneTenMonthInstruction(t *testing.T) {
 	rec = s.request(t, tokenCheckerA, http.MethodPost, approvePath(ref), approveBody(t, 1), "")
 	assertStatus(t, rec, http.StatusOK)
 	event := e2jLoadYearEndEvent(t, s, ref)
-	consumer := NewYearEndFilingConsumer(s.store, s.clock)
-	if err := consumer.Receive(t.Context(), outbound.DestinationFiling, event); err != nil {
-		t.Fatal(err)
-	}
-	instructions, err := consumer.Instructions(t.Context())
-	if err != nil || len(instructions) != 1 || instructions[0].YearEndPeriod == nil || *instructions[0].YearEndPeriod != want || instructions[0].PreviousYearEnd != "02-28" || instructions[0].NewYearEnd != "12-31" {
-		t.Fatalf("instructions = %+v, %v", instructions, err)
+	if event.Data.PreviousYearEnd != "02-28" || event.Data.NewYearEnd != "12-31" ||
+		event.Data.YearEndPeriod == nil || *event.Data.YearEndPeriod != want {
+		t.Fatalf("year end event = %+v, want period %+v", event, want)
 	}
 }
 
