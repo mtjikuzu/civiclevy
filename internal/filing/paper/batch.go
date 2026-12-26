@@ -58,10 +58,18 @@ type BatchAssemblyInput struct {
 	Office string `json:"office,omitempty"`
 }
 
-// BatchCountInput is the body of a paper batch dispatch or receipt: the
-// physical count the officer verified for the move.
+// BatchCountInput is the body of a paper batch dispatch: the physical count
+// the officer verified for the move.
 type BatchCountInput struct {
 	PhysicalCount *int `json:"physical_count"`
+}
+
+// BatchReceiptInput is the body of a paper batch receipt: the physical count
+// the receiving officer verified and, when the count is lower than the system
+// count, the paper document references absent from the received batch.
+type BatchReceiptInput struct {
+	PhysicalCount    *int     `json:"physical_count"`
+	MissingDocuments []string `json:"missing_documents,omitempty"`
 }
 
 // BatchDocumentView is one counter document carried by a paper batch.
@@ -217,19 +225,28 @@ func (s *Service) PrepareBatch(ctx context.Context, actor auth.Principal,
 func (s *Service) DispatchBatch(ctx context.Context, actor auth.Principal,
 	ref string, in BatchCountInput,
 ) (BatchView, error) {
-	return s.moveBatch(ctx, actor, ref, in, dispatchBatchInTx)
+	return s.moveBatch(ctx, actor, ref, in.PhysicalCount, dispatchBatchInTx)
 }
 
 // ReceiptBatch records the receipt of a sent batch with the physical count the
-// receiving officer verified. The dispatching officer cannot receive it.
+// receiving officer verified. When the count is lower than the system count the
+// receiving officer names the missing documents, which move to missing and
+// leave the batch while the rest continues. The dispatching officer cannot
+// receive it.
 func (s *Service) ReceiptBatch(ctx context.Context, actor auth.Principal,
-	ref string, in BatchCountInput,
+	ref string, in BatchReceiptInput,
 ) (BatchView, error) {
-	return s.moveBatch(ctx, actor, ref, in, receiptBatchInTx)
+	return s.moveBatch(ctx, actor, ref, in.PhysicalCount,
+		func(ctx context.Context, tx pgx.Tx, actor auth.Principal, ref string,
+			count int,
+		) (BatchView, error) {
+			return receiptBatchInTx(ctx, tx, actor, ref, count,
+				in.MissingDocuments, s.clock.Now().UTC())
+		})
 }
 
 func (s *Service) moveBatch(ctx context.Context, actor auth.Principal,
-	ref string, in BatchCountInput,
+	ref string, physicalCount *int,
 	move func(context.Context, pgx.Tx, auth.Principal, string, int) (BatchView, error),
 ) (BatchView, error) {
 	if err := s.requireAvailable(); err != nil {
@@ -241,7 +258,7 @@ func (s *Service) moveBatch(ctx context.Context, actor auth.Principal,
 	if err := requireOfficeAssigned(actor); err != nil {
 		return BatchView{}, err
 	}
-	count, err := validateBatchCount(in)
+	count, err := validateBatchCount(physicalCount)
 	if err != nil {
 		return BatchView{}, err
 	}
@@ -260,20 +277,20 @@ func (s *Service) moveBatch(ctx context.Context, actor auth.Principal,
 	return out, nil
 }
 
-func validateBatchCount(in BatchCountInput) (int, error) {
-	if in.PhysicalCount == nil {
+func validateBatchCount(physicalCount *int) (int, error) {
+	if physicalCount == nil {
 		return 0, &ValidationError{Issues: []api.FieldError{{
 			Pointer: pointerPhysicalCount, Reason: reasonCountRequired,
 			Detail: "a physical count is required to record this paper batch move",
 		}}}
 	}
-	if *in.PhysicalCount < 0 {
+	if *physicalCount < 0 {
 		return 0, &ValidationError{Issues: []api.FieldError{{
 			Pointer: pointerPhysicalCount, Reason: reasonInvalidFormat,
 			Detail: "physical_count must be a non-negative integer",
 		}}}
 	}
-	return *in.PhysicalCount, nil
+	return *physicalCount, nil
 }
 
 func dispatchBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -308,7 +325,7 @@ func dispatchBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 }
 
 func receiptBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	ref string, count int,
+	ref string, count int, missingRefs []string, now time.Time,
 ) (BatchView, error) {
 	view, err := loadBatchView(ctx, tx, ref, true)
 	if err != nil {
@@ -326,8 +343,14 @@ func receiptBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 		return BatchView{}, domain.NewForbidden(domain.ReasonSeparationOfDuties,
 			pointerReceivedBy, "the officer who dispatched the paper batch cannot record its receipt")
 	}
-	if count != view.SystemCount {
-		return BatchView{}, countMismatchError(count, view.SystemCount)
+	missing, err := validateBatchReceiptMissing(view, count, missingRefs)
+	if err != nil {
+		return BatchView{}, err
+	}
+	if len(missing) > 0 {
+		if err := splitMissingDocuments(ctx, tx, ref, missing, now); err != nil {
+			return BatchView{}, err
+		}
 	}
 	if err := updateBatchMove(ctx, tx, batchMove{
 		ref: ref, state: BatchStateReceived, expectState: BatchStateSent,
@@ -335,11 +358,7 @@ func receiptBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	}); err != nil {
 		return BatchView{}, err
 	}
-	view.State = BatchStateReceived
-	view.ReceivedCount = count
-	view.ReceivedBy = receivedBy
-	view.Revision++
-	return view, nil
+	return loadBatchView(ctx, tx, ref, false)
 }
 
 type batchMove struct {

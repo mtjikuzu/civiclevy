@@ -105,8 +105,11 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	confirmBatch := idempotent.Handler(http.HandlerFunc(h.handleConfirmBatch))
 	dispatchBatch := idempotent.Handler(http.HandlerFunc(h.handleDispatchBatch))
 	receiptBatch := idempotent.Handler(http.HandlerFunc(h.handleReceiptBatch))
+	discardDocument := idempotent.Handler(http.HandlerFunc(h.handleDiscardDocument))
 	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
+	mux.Handle(PaperDocumentDiscardPath, discardDocument.ServeHTTP,
+		httproute.POST(paperDocumentDiscardAccess))
 	mux.Handle(PaperBatchesPath, assembleBatches.ServeHTTP, httproute.POST(paperBatchAssemblyAccess))
 	mux.Handle(PaperBatchPath, h.handleGetBatch, httproute.GET(paperBatchReadAccess))
 	mux.Handle(PaperBatchConfirmationPath, confirmBatch.ServeHTTP,

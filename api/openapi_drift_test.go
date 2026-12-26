@@ -664,6 +664,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReviewClearanceRequest":                {reflect.TypeOf(filing.ReviewClearanceInput{}), []string{"reason"}},
 		"PaperBatchAssemblyRequest":             {reflect.TypeOf(paper.BatchAssemblyInput{}), nil},
 		"PaperBatchCountRequest":                {reflect.TypeOf(paper.BatchCountInput{}), []string{"physical_count"}},
+		"PaperBatchReceiptRequest":              {reflect.TypeOf(paper.BatchReceiptInput{}), []string{"physical_count"}},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"IntakeCorrectionRequest":               {reflect.TypeOf(paper.IntakeCorrectionInput{}), []string{"reason"}},
 		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},

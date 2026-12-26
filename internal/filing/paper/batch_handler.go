@@ -51,7 +51,7 @@ var paperBatchReceiptAccess = httproute.Access{
 	Office:            accessStaffScope,
 	SeparationOfDuty:  true,
 	RequiresPrincipal: true,
-	Description:       "A dispatch officer whose active office matches the paper batch office may record its receipt with a physical count equal to the system count. The officer who dispatched the batch receives 403 separation_of_duties. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in sent answers 409 invalid_state; an absent count answers 422 count_required; a count that differs from the system count answers 409 count_mismatch.",
+	Description:       "A dispatch officer whose active office matches the paper batch office may record its receipt with a physical count equal to the system count, or lower when missing_documents names the absent documents. The officer who dispatched the batch receives 403 separation_of_duties. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in sent answers 409 invalid_state; an absent count answers 422 count_required; a count above the system count or a lower count without missing documents answers 409 count_mismatch; missing_documents that do not reconcile the shortfall answer 422 mismatch.",
 }
 
 func (h handler) handleAssembleBatches(w http.ResponseWriter, r *http.Request) {
@@ -110,15 +110,16 @@ func (h handler) handleConfirmBatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handler) handleDispatchBatch(w http.ResponseWriter, r *http.Request) {
-	h.handleBatchCountMove(w, r, h.service.DispatchBatch)
+	handleBatchMove(w, r, decodeBatchMoveInput[BatchCountInput], h.service.DispatchBatch)
 }
 
 func (h handler) handleReceiptBatch(w http.ResponseWriter, r *http.Request) {
-	h.handleBatchCountMove(w, r, h.service.ReceiptBatch)
+	handleBatchMove(w, r, decodeBatchMoveInput[BatchReceiptInput], h.service.ReceiptBatch)
 }
 
-func (h handler) handleBatchCountMove(w http.ResponseWriter, r *http.Request,
-	move func(context.Context, auth.Principal, string, BatchCountInput) (BatchView, error),
+func handleBatchMove[T any](w http.ResponseWriter, r *http.Request,
+	decode func(http.ResponseWriter, *http.Request) (T, bool),
+	move func(context.Context, auth.Principal, string, T) (BatchView, error),
 ) {
 	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
 		return
@@ -127,7 +128,7 @@ func (h handler) handleBatchCountMove(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	in, ok := decodeBatchCountInput(w, r)
+	in, ok := decode(w, r)
 	if !ok {
 		return
 	}
@@ -135,14 +136,14 @@ func (h handler) handleBatchCountMove(w http.ResponseWriter, r *http.Request,
 	writePaperResult(w, r, http.StatusOK, view, err)
 }
 
-func decodeBatchCountInput(w http.ResponseWriter, r *http.Request) (BatchCountInput, bool) {
+func decodeBatchMoveInput[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
+	var in T
 	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
-		return BatchCountInput{}, true
+		return in, true
 	}
-	var in BatchCountInput
 	if err := api.DecodeJSON(r, &in); err != nil {
 		api.WriteErrorProblem(w, r, err)
-		return BatchCountInput{}, false
+		return in, false
 	}
 	return in, true
 }

@@ -314,6 +314,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(paper.PaperBatchesPath, paperReceipts),
 				server.WithRoute(paper.PaperBatchPath, paperReceipts),
 				server.WithRoute(paper.PaperBatchReceiptPath, paperReceipts),
+				server.WithRoute(paper.PaperDocumentDiscardPath, paperReceipts),
 				server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 				server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 				server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),

@@ -281,13 +281,14 @@ func TestF7gServiceUnavailableRefuses(t *testing.T) {
 	t.Parallel()
 	count := f7gBatchCount
 	in := BatchCountInput{PhysicalCount: &count}
+	receiptIn := BatchReceiptInput{PhysicalCount: &count}
 	var nilService *Service
 	if _, err := nilService.DispatchBatch(t.Context(), f7fDispatch("A"),
 		"paper-batch-1", in); err == nil {
 		t.Fatal("nil service DispatchBatch succeeded, want error")
 	}
 	if _, err := nilService.ReceiptBatch(t.Context(), f7fDispatch("A"),
-		"paper-batch-1", in); err == nil {
+		"paper-batch-1", receiptIn); err == nil {
 		t.Fatal("nil service ReceiptBatch succeeded, want error")
 	}
 	svc := NewService(nil, f7bPack(t), nil)
@@ -296,7 +297,7 @@ func TestF7gServiceUnavailableRefuses(t *testing.T) {
 		t.Fatal("unavailable store DispatchBatch succeeded, want error")
 	}
 	if _, err := svc.ReceiptBatch(t.Context(), f7fDispatch("A"),
-		"paper-batch-1", in); err == nil {
+		"paper-batch-1", receiptIn); err == nil {
 		t.Fatal("unavailable store ReceiptBatch succeeded, want error")
 	}
 }

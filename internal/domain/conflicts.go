@@ -176,6 +176,7 @@ const (
 	ReasonActualReturnExists               Code = "actual_return_exists"
 	ReasonCountMismatch                    Code = "count_mismatch"
 	ReasonCaptureStarted                   Code = "capture_started"
+	ReasonDiscardRequiresOtherVersion      Code = "discard_requires_other_version"
 	ReasonReplayUnavailable                Code = "replay_unavailable"
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
@@ -248,7 +249,7 @@ func AllConflictReasons() []Code {
 		ReasonReturnAlreadyFiled, ReasonTargetNotSameTaxpayer, ReasonTargetObligationMissing,
 		ReasonNothingChanged,
 		ReasonDeemedNotEligible, ReasonActualReturnExists, ReasonCountMismatch,
-		ReasonCaptureStarted, ReasonReportNotReady, ReasonReplayUnavailable,
+		ReasonCaptureStarted, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady, ReasonReplayUnavailable,
 		ReasonUploadInProgress, ReasonHandoffNotRefused,
 	}
 }
