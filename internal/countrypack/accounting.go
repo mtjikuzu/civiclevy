@@ -14,8 +14,9 @@ const (
 	rulesSetting = "accounting.postingRules"
 )
 
-// AccountingPolicy is the edition's chart, cash accounts and posting and allocation rules.
+// AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
+	Penalties    []PenaltyPolicy  `json:"penalties"`
 	Chart        []ChartAccount   `json:"chart"`
 	BankAccounts []BankAccount    `json:"bankAccounts"`
 	PostingRules []PostingRule    `json:"postingRules"`
@@ -57,7 +58,10 @@ func (p *Pack) checkAccounting() error {
 	if err := p.Accounting.Allocation.validate(p.Accounting.Chart); err != nil {
 		return err
 	}
-	return p.checkPostingRules(accounts)
+	if err := p.checkPostingRules(accounts); err != nil {
+		return err
+	}
+	return p.checkPenalties()
 }
 
 func checkChart(chart []ChartAccount) (map[string]*ChartAccount, error) {
