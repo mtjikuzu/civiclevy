@@ -316,6 +316,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
 		item.Path == "/api/v1/returns/{return}/amendments" ||
 		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
+		item.Path == "/api/v1/returns/{return}/reattribution-requests" ||
 		item.Path == "/api/v1/returns/{return}/revision-requests" ||
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
 		item.Path == "/api/v1/electronic-filing-waiver-requests" ||
@@ -643,6 +644,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ProfileInput":                          {profileInputType, nil},
 		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
 		"CancellationRequest":                   {reflect.TypeOf(filing.CancellationRequestInput{}), []string{"reason"}},
+		"ReattributionRequest":                  {reflect.TypeOf(filing.ReattributionRequestInput{}), []string{"target_obligation", "reason"}},
 		"WaiverRequest":                         {reflect.TypeOf(filing.WaiverRequestInput{}), []string{"reason"}},
 		"ElectronicFilingWaiverRequest":         {reflect.TypeOf(filing.ElectronicFilingWaiverRequestInput{}), []string{"tin", "return_type", "period_start", "reason"}},
 		"GroupExtensionRequest":                 {reflect.TypeOf(filing.GroupExtensionRequestInput{}), []string{"return_type", "period_start", "new_due_date", "reason", "members"}},
