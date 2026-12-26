@@ -68,7 +68,7 @@ func newPostingFixture(t *testing.T) postingFixture {
 func (f postingFixture) entry(ref string) postingEntry {
 	return postingEntry{
 		MovementInstruction: MovementInstruction{Kind: testAssessment, Source: testFiling},
-		BusinessReference:   ref, ContentSHA256: strings.Repeat("a", 64), EffectiveOn: "2026-01-25",
+		BusinessReference:   ref, EffectiveOn: "2026-01-25",
 		Parts: []postingPart{{Amount: f.amount, TaxType: "vat", Component: "TAXLB",
 			Debit: postingTarget{AccountID: f.account.ID, LiabilityID: 42}}},
 	}
@@ -158,21 +158,22 @@ func (f postingFixture) checkRevision(t *testing.T, want int) {
 	}
 }
 
-func TestPostJournalConcurrentRevisionsNeverFork(t *testing.T) {
-	t.Parallel()
-	f := newPostingFixture(t)
+func (f postingFixture) racePosts(t *testing.T, entries [2]postingEntry) [2]postedJournal {
+	t.Helper()
 	ctx := t.Context()
+	var results [2]postedJournal
 	var ready, done sync.WaitGroup
 	var errs [2]error
 	ready.Add(len(errs))
-	for i, ref := range []string{"first", "second"} {
+	for i, entry := range entries {
 		done.Go(func() {
 			arrive := sync.OnceFunc(ready.Done)
 			defer arrive()
 			errs[i] = f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 				arrive()
 				ready.Wait()
-				_, err := f.postJournal(ctx, tx, journalRequest{Actor: "worker", Entries: []postingEntry{f.entry(ref)}})
+				var err error
+				results[i], err = f.postJournal(ctx, tx, journalRequest{Actor: "worker", Entries: []postingEntry{entry}})
 				return err
 			})
 		})
@@ -181,6 +182,14 @@ func TestPostJournalConcurrentRevisionsNeverFork(t *testing.T) {
 	if err := errors.Join(errs[:]...); err != nil {
 		t.Fatal(err)
 	}
+	return results
+}
+
+func TestPostJournalConcurrentRevisionsNeverFork(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	f.racePosts(t, [2]postingEntry{f.entry("first"), f.entry("second")})
 	f.checkRevision(t, 2)
 	var linked bool
 	err := f.store.QueryRow(ctx, `SELECT a.sha256 = b.previous_sha256 AND a.journal_id < b.journal_id
@@ -321,5 +330,11 @@ func TestPostJournalZeroAmountKeepsEntryWithoutLines(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("nil entry on general chain = %t, %v", ok, err)
 	}
+
+	// Race without a taxpayer account lock to serialise the two postings.
+	e.BusinessReference = "general"
+	e.Parts[0].Debit = postingTarget{}
+	got := f.racePosts(t, [2]postingEntry{e, e})
+	checkSameJournal(t, got[1], got[0])
 	f.checkRevision(t, 0)
 }

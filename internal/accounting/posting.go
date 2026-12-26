@@ -34,7 +34,6 @@ type journalRequest struct {
 type postingEntry struct {
 	MovementInstruction
 	BusinessReference string
-	ContentSHA256     string
 	EffectiveOn       string
 	ReversesEntryID   *int64
 	Reason            string
@@ -69,6 +68,14 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	if err != nil {
 		return postedJournal{}, err
 	}
+	digests, err := p.postingDigests(req.Entries)
+	if err != nil {
+		return postedJournal{}, err
+	}
+	previous, err := replayJournal(ctx, tx, req.Entries, digests)
+	if err != nil || previous.ID != 0 {
+		return previous, err
+	}
 	if err := lockPostingAccounts(ctx, tx, accounts, p.pack.Currency); err != nil {
 		return postedJournal{}, fmt.Errorf("lock posting accounts: %w", err)
 	}
@@ -85,8 +92,8 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("insert journal: %w", err)
 	}
-	for _, entry := range entries {
-		id, err := insertPostingEntry(ctx, tx, j.ID, entry, p.pack.Currency)
+	for i, entry := range entries {
+		id, err := insertPostingEntry(ctx, tx, j.ID, entry, p.pack.Currency, digests[i])
 		if err != nil {
 			return postedJournal{}, fmt.Errorf("insert %s entry: %w", entry.Kind, err)
 		}
@@ -153,7 +160,9 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 		entry := resolvedEntry{postingEntry: e, effective: effective}
 		var credits []postingLine
 		for _, part := range e.Parts {
-			rule, err := p.resolvePart(e.Kind, part, day)
+			rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
+				Kind: e.Kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
+			}, day)
 			if err != nil {
 				return nil, nil, fmt.Errorf("resolve %s posting: %w", e.Kind, err)
 			}
@@ -169,21 +178,4 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 		resolved = append(resolved, entry)
 	}
 	return resolved, rules, nil
-}
-
-func (p journalPoster) resolvePart(kind string, part postingPart, day string) (countrypack.PostingRule, error) {
-	zero, err := domain.NewMoney(p.pack.Currency, p.pack.FractionalDigits, 0)
-	if err != nil {
-		return countrypack.PostingRule{}, err
-	}
-	sign, err := part.Amount.Compare(zero)
-	if err != nil {
-		return countrypack.PostingRule{}, ErrCurrencyNotLedgerCurrency
-	}
-	if sign < 0 {
-		return countrypack.PostingRule{}, errors.New("negative posting amount")
-	}
-	return p.pack.ResolvePostingRule(countrypack.PostingKey{
-		Kind: kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
-	}, day)
 }
