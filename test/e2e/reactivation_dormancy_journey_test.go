@@ -476,6 +476,7 @@ func (j *reactivationJourney) setupIncome(t *testing.T) {
 
 func (j *reactivationJourney) proposeVATSuspension(t *testing.T) {
 	t.Helper()
+	j.a.syncFiling(t)
 	proposal := lifecycleProposeTypeSuspension(t, j.a, j.fx.TIN, testTokenMakerA, j.vatRef, j.dayText(0))
 	j.typeRequestRef = proposal.Reference
 	requireJourneyEqual(t, "proposal event date", proposal.EventDate, j.dayText(0))
@@ -667,7 +668,7 @@ func (j *reactivationJourney) assertFinalRows(t *testing.T) {
 // income tax permission comes back while suspended VAT stays restricted.
 func TestReactivateSuspendedCompanyJourneyThroughProductionRoutes(t *testing.T) {
 	t.Parallel()
-	a := startApp(t, newTestDatabase(t, "reactivationjourney").url)
+	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "reactivationjourney").url)
 	fx := registerTaxpayerWithVAT(t, a, registrationSetup{Kind: "organisation"})
 	j := &reactivationJourney{
 		a: a, fx: fx,
@@ -877,6 +878,7 @@ func (j *dormancyJourney) activateVAT(t *testing.T) {
 func (j *dormancyJourney) suspendVAT(t *testing.T) {
 	t.Helper()
 	j.a.clock.Set(j.day0.AddDate(0, 0, 21))
+	j.a.syncFiling(t)
 	lifecycleSuspendVATTypeThroughGates(t, j.a, j.fx.TIN, j.vatRef, j.dayText(21))
 }
 
@@ -1066,7 +1068,7 @@ func (j *dormancyJourney) assertFinalRows(t *testing.T) {
 // independent checker approves the return, restoring eligible VAT permission.
 func TestDormancyAndReturnJourneyThroughProductionRoutes(t *testing.T) {
 	t.Parallel()
-	a := startApp(t, newTestDatabase(t, "dormancyjourney").url)
+	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "dormancyjourney").url)
 	profile := validOrganisationProfile()
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{Kind: "organisation", Profile: profile})
 	j := &dormancyJourney{

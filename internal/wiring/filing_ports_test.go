@@ -410,21 +410,25 @@ func TestF2oFilingModeSelectsRealOrSimulatedAndRefusesUnknown(t *testing.T) {
 	c, pack := wiringPack(t)
 	env := fullEnvironment(t)
 	for _, tc := range []f2oFilingModeCase{
-		{name: "default simulated", env: env},
-		{name: "explicit simulated", opts: []BuildOption{WithFilingMode(FilingModeSimulated)}, env: env},
+		{name: "default real", opts: []BuildOption{WithFilingStore(filingStore)}, env: env},
 		{name: "option real", opts: []BuildOption{
 			WithFilingStore(filingStore), WithFilingMode(FilingModeReal)}, env: env},
 		{name: "env real", opts: []BuildOption{WithFilingStore(filingStore)},
 			env: map[string]string{FilingModeEnv: "real"}},
-		{name: "unknown option", opts: []BuildOption{WithFilingMode("other")},
+		{name: "missing store", env: env, want: "Filing store is required"},
+		{name: "explicit simulated", opts: []BuildOption{
+			WithFilingStore(filingStore), WithFilingMode(FilingModeSimulated)}, env: env, want: "test double"},
+		{name: "env simulated", opts: []BuildOption{WithFilingStore(filingStore)},
+			env: map[string]string{FilingModeEnv: "simulated"}, want: "test double"},
+		{name: "unknown option", opts: []BuildOption{WithFilingStore(filingStore), WithFilingMode("other")},
 			env: env, want: "unsupported"},
-		{name: "unknown env", env: map[string]string{FilingModeEnv: "other"}, want: "unsupported"},
+		{name: "unknown env", opts: []BuildOption{WithFilingStore(filingStore)},
+			env: map[string]string{FilingModeEnv: "other"}, want: "unsupported"},
 	} {
 		f2oAssertFilingModeBuild(t, registry, pack, c, env, tc)
 	}
 	for input, want := range map[FilingMode]FilingMode{
-		"": FilingModeSimulated, FilingModeSimulated: FilingModeSimulated,
-		FilingModeReal: FilingModeReal,
+		"": FilingModeReal, FilingModeReal: FilingModeReal,
 	} {
 		got, err := normalizeFilingMode(input)
 		if err != nil || got != want {
@@ -433,5 +437,8 @@ func TestF2oFilingModeSelectsRealOrSimulatedAndRefusesUnknown(t *testing.T) {
 	}
 	if _, err := normalizeFilingMode("bogus"); err == nil {
 		t.Fatal("normalizeFilingMode(bogus) returned nil error, want refusal")
+	}
+	if _, err := normalizeFilingMode(FilingModeSimulated); err == nil {
+		t.Fatal("normalizeFilingMode(simulated) returned nil error, want refusal")
 	}
 }

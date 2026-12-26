@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -16,7 +17,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
-	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 )
 
 type outboundCatalogue struct {
@@ -207,6 +207,21 @@ func validateCatalogueLinks(t *testing.T, spec map[string]any) {
 	}
 }
 
+type stubPeriodSchema struct {
+	domain.PayloadSchema
+	Reference        string                `json:"reference"`
+	EventID          string                `json:"event_id"`
+	Amendment        string                `json:"amendment"`
+	Taxpayer         string                `json:"taxpayer"`
+	PreviousYearEnd  string                `json:"previous_year_end"`
+	NewYearEnd       string                `json:"new_year_end"`
+	EffectiveDate    string                `json:"effective_date,omitempty"`
+	TaxpayerRevision int                   `json:"taxpayer_revision"`
+	Instruction      string                `json:"instruction"`
+	CreatedAt        time.Time             `json:"created_at"`
+	YearEndPeriod    *domain.YearEndPeriod `json:"transitional_period,omitempty"`
+}
+
 func TestOutboundContractSchemasMatchMessages(t *testing.T) {
 	t.Parallel()
 	spec := outboundDocument(t)
@@ -219,7 +234,7 @@ func TestOutboundContractSchemasMatchMessages(t *testing.T) {
 	for name, dto := range map[string]any{
 		"Event": outbox.Event{}, "TransitionData": outbox.TransitionData{}, "TaskPayload": outbox.TaskPayload{},
 		"TaskNotice": clearance.TaskNotice{}, "Request": outbound.Request{}, "YearEndPeriod": domain.YearEndPeriod{},
-		"Pause": registration.FilingPauseInstruction{}, "StubPeriod": simulatedfiling.YearEndInstruction{},
+		"Pause": registration.FilingPauseInstruction{}, "StubPeriod": stubPeriodSchema{},
 		"FinalPeriod": registration.FilingFinalPeriodInstruction{}, "PeriodTarget": registration.FilingPeriodTarget{},
 		"Return": registration.FilingReturn{}, "Restore": registration.FilingRestoreInstruction{},
 		"RestoreTarget": registration.FilingRestoreTarget{}, "RefundRequest": registration.DeregistrationRefundRequest{},

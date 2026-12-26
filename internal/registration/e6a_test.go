@@ -13,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
@@ -155,7 +154,6 @@ func TestE6aCase1CompulsoryVATApprovedForUnregisteredBusiness(t *testing.T) {
 	assertStatus(t, rec, http.StatusOK)
 	approved := e6aAssertApprovedVAT(t, s, app, rec)
 	e6aAssertNoticeAndFilingEvent(t, s, app, approved.TaxpayerRef)
-	e6aAssertFilingDelivery(t, s, mc.Now(), approved.TaxpayerRef)
 	e6aAssertRepeatApprovalIdempotent(t, s, app)
 }
 
@@ -217,28 +215,6 @@ func e6aAssertNoticeAndFilingEvent(t *testing.T, s *testServer, app Application,
 	if startEvent.Data.EffectiveDate != e6aStatutoryDate || startEvent.Data.Destination != outbound.DestinationFiling ||
 		startEvent.Data.TaxpayerReference != taxpayerRef || startEvent.Data.TaxType != "vat" {
 		t.Fatalf("filing start event = %+v", startEvent)
-	}
-}
-
-func e6aAssertFilingDelivery(t *testing.T, s *testServer, now time.Time, taxpayerRef string) {
-	t.Helper()
-	startEvent := e6aLoadEvent(t, s, outbox.ActionFilingRegistrationStart)
-	consumer := NewFilingRegistrationConsumer(s.store, clock.NewFixedClock(now))
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := consumer.Receive(t.Context(), outbound.DestinationFiling, startEvent); err != nil {
-			t.Fatalf("filing start delivery %d: %v", attempt, err)
-		}
-	}
-	instructions, err := consumer.Instructions(t.Context())
-	if err != nil {
-		t.Fatalf("list filing instructions: %v", err)
-	}
-	if len(instructions) != 1 {
-		t.Fatalf("filing instructions = %+v, want exactly 1", instructions)
-	}
-	if instructions[0].EffectiveDate != e6aStatutoryDate || instructions[0].Registration != startEvent.Data.RegistrationReference ||
-		instructions[0].Taxpayer != taxpayerRef {
-		t.Fatalf("filing instruction = %+v, want start %q", instructions[0], e6aStatutoryDate)
 	}
 }
 
@@ -364,17 +340,6 @@ func TestE6aIndependentApproverAddsTypeToExistingTaxpayer(t *testing.T) {
 		start.Data.RegistrationReference != ref || start.Data.TaxType != "vat" {
 		t.Fatalf("filing start event = %+v", start)
 	}
-	consumer := NewFilingRegistrationConsumer(s.store, s.clock)
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := consumer.Receive(t.Context(), outbound.DestinationFiling, start); err != nil {
-			t.Fatalf("filing delivery %d: %v", attempt, err)
-		}
-	}
-	instructions, err := consumer.Instructions(t.Context())
-	if err != nil || len(instructions) != 1 || instructions[0].EffectiveDate != "2026-11-01" {
-		t.Fatalf("filing instructions = %+v, %v; want one at 2026-11-01", instructions, err)
-	}
-
 	repeat := s.request(t, tokenCheckerA, http.MethodPost, typeActionPath(tin, ref, "approve"), approveBody(t, 1), "")
 	assertStatus(t, repeat, http.StatusConflict)
 	if got := scalarInt(t, s.store,
@@ -559,35 +524,6 @@ func TestE6aConcurrentApprovalCreatesOneSetOfEffects(t *testing.T) {
 	}
 	if got := e6aOutboxCount(t, s, outbox.ActionFilingRegistrationStart); got != 1 {
 		t.Fatalf("filing start events after concurrent approval = %d, want 1", got)
-	}
-}
-
-func TestE6aFilingConsumerRejectsInvalidDeliveryAndHandlesNilStore(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	event, err := outbox.AppendFilingRegistrationStart(t.Context(), s.store, outbox.FilingRegistrationStartNotice{
-		Application: "app-e6a", Registration: "typereg-e6a", Taxpayer: "taxpayer-e6a",
-		TaxType: "vat", EffectiveDate: e6aStatutoryDate, Source: e6aSource,
-		Actor: "principal-supervisor-a", Office: "A", RequestID: "req-e6a", Time: fixedInstant,
-	})
-	if err != nil {
-		t.Fatalf("append filing registration start: %v", err)
-	}
-	consumer := NewFilingRegistrationConsumer(s.store, s.clock)
-	if err := consumer.Receive(t.Context(), "accounting", event); err == nil {
-		t.Fatal("wrong destination error = nil, want error")
-	}
-	broken := event
-	broken.Data.EffectiveDate = "bad-date"
-	if err := consumer.Receive(t.Context(), outbound.DestinationFiling, broken); err == nil {
-		t.Fatal("broken event error = nil, want error")
-	}
-	nilConsumer := NewFilingRegistrationConsumer(nil, nil)
-	if _, err := nilConsumer.Instructions(context.Background()); err == nil {
-		t.Fatal("nil store instructions error = nil, want error")
-	}
-	if err := nilConsumer.Receive(context.Background(), outbound.DestinationFiling, event); err == nil {
-		t.Fatal("nil store receive error = nil, want error")
 	}
 }
 

@@ -12,46 +12,57 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
 
-// simulatedFilingInstructions is the simulated adapter bridge forwards through.
-type simulatedFilingInstructions interface {
-	UnpostedReturns(ctx context.Context, query registration.UnpostedReturnsQuery) ([]registration.UnpostedReturn, error)
+type filingInstructionQueue interface {
 	PauseTaxType(ctx context.Context, tx pgx.Tx, instruction registration.FilingPauseInstruction) error
 	QueueFinalPeriodInstruction(ctx context.Context, tx pgx.Tx, instruction registration.FilingFinalPeriodInstruction) error
 	QueueRestoreInstruction(ctx context.Context, tx pgx.Tx, instruction registration.FilingRestoreInstruction) error
-	ReceiveRestoreInstruction(reference string, instruction registration.FilingRestoreInstruction)
-	ReceiveFinalPeriodInstruction(ctx context.Context, reference string,
-		instruction registration.FilingFinalPeriodInstruction,
-		prepare func(context.Context, registration.FilingFinalPeriodInstruction) error) error
 }
 
 type filingInstructionSink interface {
 	Receive(ctx context.Context, destination string, event filing.Event) error
 }
 
-// filingInstructionBridge keeps the simulated suspension adapter's behaviour
-// and forwards each delivered registry instruction to real Filing's shadow
+// registryFilingInstructions stores the registry's version 1 instructions in
+// its own tables. The registry keeps publishing them until a later registry
+// item retires the instructions.
+type registryFilingInstructions struct{}
+
+func (registryFilingInstructions) PauseTaxType(ctx context.Context, tx pgx.Tx,
+	instruction registration.FilingPauseInstruction,
+) error {
+	return registration.StoreFilingPauseInstruction(ctx, tx, &instruction)
+}
+
+func (registryFilingInstructions) QueueFinalPeriodInstruction(ctx context.Context, tx pgx.Tx,
+	instruction registration.FilingFinalPeriodInstruction,
+) error {
+	return registration.StoreFilingFinalPeriodInstruction(ctx, tx, &instruction)
+}
+
+func (registryFilingInstructions) QueueRestoreInstruction(ctx context.Context, tx pgx.Tx,
+	instruction registration.FilingRestoreInstruction,
+) error {
+	return registration.StoreFilingRestoreInstruction(ctx, tx, &instruction)
+}
+
+// filingInstructionBridge records registry instructions in the registry's own
+// queue and forwards each delivered instruction to Filing's shadow
 // comparison receiver.
 type filingInstructionBridge struct {
-	sim        simulatedFilingInstructions
+	queue      filingInstructionQueue
 	comparison filingInstructionSink
 }
 
-func newFilingInstructionBridge(sim simulatedFilingInstructions,
+func newFilingInstructionBridge(queue filingInstructionQueue,
 	comparison filingInstructionSink,
 ) *filingInstructionBridge {
-	return &filingInstructionBridge{sim: sim, comparison: comparison}
-}
-
-func (b *filingInstructionBridge) UnpostedReturns(ctx context.Context,
-	query registration.UnpostedReturnsQuery,
-) ([]registration.UnpostedReturn, error) {
-	return b.sim.UnpostedReturns(ctx, query)
+	return &filingInstructionBridge{queue: queue, comparison: comparison}
 }
 
 func (b *filingInstructionBridge) PauseTaxType(ctx context.Context, tx pgx.Tx,
 	instruction registration.FilingPauseInstruction,
 ) error {
-	if err := b.sim.PauseTaxType(ctx, tx, instruction); err != nil {
+	if err := b.queue.PauseTaxType(ctx, tx, instruction); err != nil {
 		return err
 	}
 	return b.deliver(ctx, filing.EventTypePause, instruction.Reference, instruction.Registration,
@@ -61,19 +72,18 @@ func (b *filingInstructionBridge) PauseTaxType(ctx context.Context, tx pgx.Tx,
 func (b *filingInstructionBridge) QueueFinalPeriodInstruction(ctx context.Context, tx pgx.Tx,
 	instruction registration.FilingFinalPeriodInstruction,
 ) error {
-	return b.sim.QueueFinalPeriodInstruction(ctx, tx, instruction)
+	return b.queue.QueueFinalPeriodInstruction(ctx, tx, instruction)
 }
 
 func (b *filingInstructionBridge) QueueRestoreInstruction(ctx context.Context, tx pgx.Tx,
 	instruction registration.FilingRestoreInstruction,
 ) error {
-	return b.sim.QueueRestoreInstruction(ctx, tx, instruction)
+	return b.queue.QueueRestoreInstruction(ctx, tx, instruction)
 }
 
 func (b *filingInstructionBridge) ReceiveRestoreInstruction(reference string,
 	instruction registration.FilingRestoreInstruction,
 ) {
-	b.sim.ReceiveRestoreInstruction(reference, instruction)
 	if b.comparison == nil || len(instruction.Targets) == 0 {
 		return
 	}
@@ -85,8 +95,10 @@ func (b *filingInstructionBridge) ReceiveFinalPeriodInstruction(ctx context.Cont
 	instruction registration.FilingFinalPeriodInstruction,
 	prepare func(context.Context, registration.FilingFinalPeriodInstruction) error,
 ) error {
-	if err := b.sim.ReceiveFinalPeriodInstruction(ctx, reference, instruction, prepare); err != nil {
-		return err
+	if prepare != nil {
+		if err := prepare(ctx, instruction); err != nil {
+			return err
+		}
 	}
 	registrationRef := ""
 	if len(instruction.Targets) > 0 {

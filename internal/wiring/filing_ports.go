@@ -12,15 +12,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-// FilingMode selects which Filing answers the registry's read-only ports.
-// Simulated Filing stays the default until real Filing becomes the default.
+// FilingMode names the Filing implementation behind the registry's ports.
+// Real Filing is the only production wiring; the simulation is a test double
+// for registry unit tests.
 type FilingMode string
 
 const (
-	// FilingModeSimulated answers the registry's ports from the in-memory
-	// Filing simulation in internal/simulated/filing.
+	// FilingModeSimulated names the retired simulated wiring. It is kept only
+	// so old configuration fails with a clear refusal.
 	FilingModeSimulated FilingMode = "simulated"
 	// FilingModeReal answers the registry's ports from Filing's own tables.
+	// It is the default.
 	FilingModeReal FilingMode = "real"
 	// FilingModeEnv names the environment setting that selects the Filing
 	// mode when no WithFilingMode option is given.
@@ -28,7 +30,7 @@ const (
 )
 
 // WithFilingMode selects the Filing implementation behind the registry's
-// read ports. An unset mode selects the simulation.
+// read ports. An unset mode selects real Filing.
 func WithFilingMode(mode FilingMode) BuildOption {
 	return func(o *buildOptions) { o.filingMode = mode }
 }
@@ -42,21 +44,18 @@ func resolveFilingMode(mode FilingMode, getenv func(string) string) (FilingMode,
 
 func normalizeFilingMode(mode FilingMode) (FilingMode, error) {
 	switch mode {
-	case "", FilingModeSimulated:
-		return FilingModeSimulated, nil
-	case FilingModeReal:
+	case "", FilingModeReal:
 		return FilingModeReal, nil
+	case FilingModeSimulated:
+		return "", fmt.Errorf("configure Filing mode: unsupported mode %q; simulation is a test double only", mode)
 	default:
 		return "", fmt.Errorf("configure Filing mode: unsupported mode %q", mode)
 	}
 }
 
-func withFilingReadPorts(opts []registration.Option, mode FilingMode,
+func withFilingReadPorts(opts []registration.Option,
 	st *store.Store, pack *countrypack.Pack, c clock.Clock,
 ) []registration.Option {
-	if mode != FilingModeReal {
-		return opts
-	}
 	ports := newFilingPortsAt(st, pack, c)
 	return append(opts,
 		registration.WithFilingReadsPort(ports),
