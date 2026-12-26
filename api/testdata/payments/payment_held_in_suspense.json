@@ -1,0 +1,6 @@
+{
+  "schema_id": "PaymentHeldInSuspense",
+  "schema_version": 1,
+  "payment_reference": "PAY-12",
+  "suspense_reference": "SUS-1"
+}

@@ -224,6 +224,12 @@ func (p journalPoster) resolveRule(kind string, part postingPart, day string) (c
 	if err != nil || kind != paymentKind {
 		return rule, err
 	}
+	// Never fall back to an ordinary payment rule for unidentified money.
+	if part.Component == suspenseComponent && !slices.ContainsFunc(p.pack.Accounting.Chart, func(a countrypack.ChartAccount) bool {
+		return a.Code == rule.Credit && a.Component == suspenseComponent && !a.TaxpayerLevel
+	}) {
+		return countrypack.PostingRule{}, countrypack.ErrMissingPolicy
+	}
 	// A wildcard payment rule may select a different bank's cash account.
 	if !slices.ContainsFunc(p.pack.Accounting.BankAccounts, func(bank countrypack.BankAccount) bool {
 		return bank.Code == part.BankAccount && bank.ChartAccount == rule.Debit

@@ -52,6 +52,8 @@ x-catalogue:
     - '#/channels/instructions/messages/plan_settled'
   plan_unwound:
     - '#/channels/instructions/messages/plan_unwound'
+  payment_held_in_suspense:
+    - '#/channels/instructions/messages/payment_held_in_suspense'
   instruction_refused:
     - '#/channels/instructions/messages/instruction_refused'
   liability_handoff_acknowledged:
@@ -167,6 +169,10 @@ channels:
         summary: Accounting reversed unpaid instalments and accelerated the remaining capital.
         x-actions: [plan_unwound]
         payload: {$ref: '#/components/schemas/PlanUnwound'}
+      payment_held_in_suspense:
+        summary: Accounting held unidentified funds. The subject is the payment reference.
+        x-actions: [payment_held_in_suspense]
+        payload: {$ref: '#/components/schemas/PaymentHeldInSuspense'}
       instruction_refused:
         summary: Accounting could not apply an instruction from a source other than Filing.
         x-actions: [instruction_refused]
@@ -235,6 +241,7 @@ components:
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
+            - {$ref: '#/components/schemas/PaymentHeldInSuspense'}
             - {$ref: '#/components/schemas/RefundReserved'}
             - {$ref: '#/components/schemas/RefundReady'}
             - {$ref: '#/components/schemas/RefundSettled'}
@@ -474,6 +481,14 @@ components:
         message: {type: string, minLength: 1}
         reference: {type: string, minLength: 1}
         reason: {type: string, minLength: 1}
+    PaymentHeldInSuspense:
+      type: object
+      required: [schema_id, schema_version, payment_reference, suspense_reference]
+      properties:
+        schema_id: {type: string, const: PaymentHeldInSuspense}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        suspense_reference: {type: string, minLength: 1}
     PaymentCleared:
       type: object
       required: [schema_id, schema_version, payment_reference, amount, currency, value_date, channel, bank_account]
@@ -486,6 +501,7 @@ components:
         value_date: {type: string, format: date}
         channel: {type: string, minLength: 1}
         bank_account: {type: string, minLength: 1}
+        payer_text: {type: string, description: Original remittance text supplied by Payments.}
         target: {$ref: '#/components/schemas/PaymentTarget'}
     PaymentTarget:
       type: object

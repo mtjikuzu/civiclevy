@@ -83,6 +83,7 @@ type ledgerRequest struct {
 	requestID  string
 	key        string
 	query      string
+	after      string
 	search     bool
 	period     string
 	subsidiary bool
@@ -151,6 +152,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return nil, err
 	}
 	switch s.kind {
+	case suspenseKind:
+		return readSuspense(ctx, tx, s.pack, r.key, r.after)
 	case budgetKind:
 		return readBudget(ctx, tx, s.pack, r.key, r.actor.Office)
 	case periodKind:

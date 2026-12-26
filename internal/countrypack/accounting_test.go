@@ -108,6 +108,7 @@ func TestAccountingRejectsInvalidSettings(t *testing.T) {
 		change func(*AccountingPolicy)
 		want   string
 	}{
+		{"missing suspense age", func(a *AccountingPolicy) { a.Suspense.AlertAfterDays = 0 }, "alertAfterDays"},
 		{"missing reasons", func(a *AccountingPolicy) { a.AdjustmentReasons = nil }, "adjustmentReasons"},
 		{"duplicate reasons", func(a *AccountingPolicy) { a.AdjustmentReasons = []string{"correction", "correction"} }, "adjustmentReasons"},
 		{"duplicate account", func(a *AccountingPolicy) { a.Chart[1].Code = a.Chart[0].Code }, chartSetting},

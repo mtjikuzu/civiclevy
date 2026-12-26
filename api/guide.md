@@ -655,6 +655,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/suspense-items` | `get_api_v1_suspense_items` |
+| GET | `/api/v1/suspense-items/{item}` | `get_api_v1_suspense_items_item` |
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
@@ -2520,6 +2522,23 @@ to that path. Downloads leave the queue unchanged. After printing, POST
 The letter leaves the pending list and the first batch stays on record even
 if another officer repeats the command. An out-of-office reference returns 404.
 
+## Suspense queue
+
+When cleared evidence identifies no account, Accounting debits the bank's cash
+account, credits suspense and publishes `payment_held_in_suspense` v1 with the
+payment and suspense references. The receipt and unallocated item retain the
+bank value date and any optional `payer_text`. Replaying the payment creates
+no second item.
+
+Officers with `read_account` and an assigned office can read the shared queue.
+`GET /api/v1/suspense-items` returns up to 100 unallocated items, oldest bank
+value date first. Pass the last `suspense_reference` as `?after=SUS-1` for the
+next page. Use `GET /api/v1/suspense-items/SUS-1` for one item.
+The daily `suspense_ageing` job sets `alerted_at` once when the pack-local
+date is more than `accounting.suspense.alertAfterDays` days after the value
+date. With the illustrative 30-day setting, a 1 March receipt first qualifies
+on 1 April. An alert leaves the item unallocated.
+
 ## Simulated Payments
 
 Only a `service` principal can `POST /api/v1/simulated-payments/messages`.
@@ -2535,7 +2554,8 @@ refund instructions and plan instructions. It does not capture or post money.
   "currency": "example",
   "value_date": "2026-12-12",
   "channel": "bank_transfer",
-  "bank_account": "BANK-1",
+  "bank_account": "collections",
+  "payer_text": "Example remittance",
   "target": {"registration_reference": "CLREG-0000000000000001", "tax_type": "vat"}
 }
 ```
