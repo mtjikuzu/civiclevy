@@ -24,9 +24,10 @@ const (
 // ScopeLookup returns current registry authority for a self-service read.
 type ScopeLookup func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error)
 
-// NewAccountHandler exposes the taxpayer subledger and officer journal drill-down.
+// NewAccountHandler exposes the taxpayer subledger, liability inquiry and officer journal drill-down.
 func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup) http.Handler {
 	accounts := accountReader{st, pack, c, lookup}
+	liabilities := liabilityReader{accounts}
 	journals := ledgerReader{store: st, pack: pack, writer: audit.NewWriter(c), kind: journalKind}
 	roles := pack.Permissions[readAccount]
 	access := httproute.GET(httproute.Access{
@@ -36,6 +37,8 @@ func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup 
 	mux := httproute.NewMux()
 	mux.Handle(RegistrationAccountsPath, accounts.serve, access)
 	mux.Handle(TaxpayerAccountPath, accounts.serve, access)
+	mux.Handle(AccountLiabilitiesPath, liabilities.serveAccount, access)
+	mux.Handle(LiabilityPath, liabilities.serve, access)
 	mux.Handle(JournalPath, journals.serve, httproute.GET(httproute.Access{
 		Roles: roles, Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Officers with read_account and an assigned office covering every taxpayer account in the journal.",

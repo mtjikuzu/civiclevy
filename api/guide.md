@@ -657,6 +657,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | --- | --- | --- |
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
+| GET | `/api/v1/taxpayer-accounts/{account}/liabilities` | `get_api_v1_taxpayer_accounts_account_liabilities` |
+| GET | `/api/v1/liabilities/{liability}` | `get_api_v1_liabilities_liability` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |

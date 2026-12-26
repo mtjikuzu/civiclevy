@@ -904,6 +904,60 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayer-accounts/{account}/liabilities:
+    get:
+      operationId: get_api_v1_taxpayer_accounts_account_liabilities
+      tags: [Accounting]
+      summary: Read an account's liabilities
+      description: Returns liabilities ordered by period, each with assessed, cleared, open, held and collectable amounts. A hold on a stated slice or the whole liability counts in held and is excluded from collectable. Another taxpayer's account returns 404.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+      responses:
+        '200':
+          description: Liabilities on a taxpayer account
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/LiabilitySummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/liabilities/{liability}:
+    get:
+      operationId: get_api_v1_liabilities_liability
+      tags: [Accounting]
+      summary: Read a liability with its components, due dates, charges and holds
+      description: Returns components with assessed, cleared and open amounts that match the posted lines, the due date history, posted charges, holds and the held amount beside the collectable amount. Another taxpayer's liability returns 404.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: liability, in: path, required: true, schema: { type: string }, example: LIAB-42 }
+      responses:
+        '200':
+          description: Read a liability
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiabilityDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/journals/{journal_reference}:
     get:
       operationId: get_api_v1_journals_journal_reference
@@ -13354,6 +13408,90 @@ components:
                   debit: { type: string, example: '123.45' }
                   credit: { type: string, example: '23.45' }
                   balance: { type: string, example: '100.00' }
+    LiabilityComponent:
+      type: object
+      required: [component, assessed, cleared, open]
+      properties:
+        component: { type: string, example: TAXLB }
+        assessed: { type: string, example: '1200.00' }
+        cleared: { type: string, example: '0.00' }
+        open: { type: string, example: '1200.00' }
+    LiabilitySummary:
+      type: object
+      required: [liability_reference, account_reference, origin, origin_reference, period_start, period_end, settlement, due_on, revision, assessed, cleared, open, held, collectable]
+      properties:
+        liability_reference: { type: string, example: LIAB-42 }
+        account_reference: { type: string, example: 'ACC-1' }
+        origin: { type: string, enum: [return, deemed, plan, penalty, fee] }
+        origin_reference: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        settlement: { type: string, enum: [open, part_settled, settled, void] }
+        notified_on: { type: string, format: date }
+        due_on: { type: string, format: date }
+        revision: { type: integer, minimum: 0 }
+        assessed: { type: string, example: '1200.00' }
+        cleared: { type: string, example: '0.00' }
+        open: { type: string, example: '1200.00' }
+        held: { type: string, example: '350.00' }
+        collectable: { type: string, example: '850.00' }
+    LiabilityDetail:
+      allOf:
+        - $ref: '#/components/schemas/LiabilitySummary'
+        - type: object
+          required: [registration_reference, taxpayer_reference, tax_type, currency, components, due_dates, charges, holds]
+          properties:
+            registration_reference: { type: string }
+            taxpayer_reference: { type: string }
+            tax_type: { type: string }
+            currency: { type: string }
+            components:
+              type: array
+              items: { $ref: '#/components/schemas/LiabilityComponent' }
+            due_dates:
+              type: array
+              items: { $ref: '#/components/schemas/LiabilityDueDate' }
+            charges:
+              type: array
+              items: { $ref: '#/components/schemas/LiabilityCharge' }
+            holds:
+              type: array
+              items: { $ref: '#/components/schemas/LiabilityHold' }
+    LiabilityDueDate:
+      type: object
+      required: [due_on, statutory_due_on, cause, recorded_at]
+      properties:
+        due_on: { type: string, format: date }
+        statutory_due_on: { type: string, format: date }
+        cause: { type: string }
+        recorded_at: { type: string, format: date-time }
+    LiabilityCharge:
+      type: object
+      required: [component, covers_from, covers_to, basis, due, posted, capped, journal_reference]
+      properties:
+        component: { type: string, example: INTRES }
+        covers_from: { type: string, format: date }
+        covers_to: { type: string, format: date }
+        basis: { type: string, example: '1000.00' }
+        due: { type: string, example: '80.00' }
+        posted: { type: string, example: '20.00' }
+        capped: { type: boolean }
+        journal_reference: { type: string, example: 'JRN-000001' }
+    LiabilityHold:
+      type: object
+      required: [source, hold_reference, kind, amount, stops_interest, stops_penalty, stops_collection, effective_from, state, revision]
+      properties:
+        source: { type: string }
+        hold_reference: { type: string, example: HOLD-1 }
+        kind: { type: string, enum: [dispute, relief, extension, plan, refund_verify] }
+        amount: { type: string, example: '350.00' }
+        stops_interest: { type: boolean }
+        stops_penalty: { type: boolean }
+        stops_collection: { type: boolean }
+        effective_from: { type: string, format: date }
+        effective_to: { type: string, format: date }
+        state: { type: string, enum: [active, lifted] }
+        revision: { type: integer, minimum: 0 }
     PostedJournal:
       type: object
       required: [journal_reference, recorded_at, posting_period, actor, pack_version, entries]
