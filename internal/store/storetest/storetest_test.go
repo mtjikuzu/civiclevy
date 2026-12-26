@@ -6,11 +6,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 func isHex8(s string) bool {
@@ -190,15 +193,27 @@ func TestURLBuildsFreshDatabase(t *testing.T) {
 	}
 }
 
-func TestMigratedURLStartsWithRegistryReady(t *testing.T) {
+func TestMigratedURLStartsWithAllModulesReady(t *testing.T) {
 	t.Parallel()
-	s, err := store.New(t.Context(), MigratedURL(t))
-	if err != nil {
-		t.Fatalf("open registry: %v", err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Ready(t.Context()); err != nil {
-		t.Fatalf("registry before Init: %v", err)
+	assertModulesReady(t, MigratedURL(t))
+}
+
+func assertModulesReady(t *testing.T, u string) {
+	t.Helper()
+	for name, open := range map[string]func(context.Context, string, ...store.Option) (*store.Store, error){
+		"registry":    store.New,
+		"filing":      wiring.OpenFilingStore,
+		"accounting":  wiring.OpenAccountingStore,
+		"enforcement": wiring.OpenEnforcementStore,
+	} {
+		s, err := open(t.Context(), u)
+		if err != nil {
+			t.Fatalf("open %s: %v", name, err)
+		}
+		t.Cleanup(s.Close)
+		if err := s.Ready(t.Context()); err != nil {
+			t.Errorf("%s before Init: %v", name, err)
+		}
 	}
 }
 
@@ -366,11 +381,40 @@ func TestTemplateNameIsDigestAddressed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationsDigest: %v", err)
 	}
-	if want := templatePrefix + digest[:16]; name != want {
-		t.Fatalf("TemplateName = %q, want %q", name, want)
+	if !strings.HasPrefix(name, templatePrefix) || len(name+"_staging") > 63 {
+		t.Fatalf("invalid PostgreSQL template name %q", name)
 	}
-	if len(name+"_staging") > 63 {
-		t.Fatalf("staging name for %q exceeds PostgreSQL's 63-byte identifier limit", name)
+	checkName := func(registry string, modules []module, wantSame bool) {
+		t.Helper()
+		got, err := templateName(registry, modules)
+		if err != nil || (got == name) != wantSame {
+			t.Fatalf("template name = %q, %v, want same as %q: %t", got, err, name, wantSame)
+		}
+	}
+	checkName(digest, templateModules(), true)
+	checkName("changed", templateModules(), false)
+	for i := range templateModules() {
+		modules := templateModules()
+		modules[i].files = fstest.MapFS{"99999_new.sql": {Data: []byte("-- +goose Up\nSELECT 1;")}}
+		checkName(digest, modules, false)
+	}
+}
+
+func TestBrokenModuleMigrationNamesSchemaAndFile(t *testing.T) {
+	t.Parallel()
+	const file = "00001_broken.sql"
+	files := fstest.MapFS{file: {Data: []byte("-- +goose Up\nSELECT missing_function();")}}
+	err := migrateModules(t.Context(), URL(t), []module{{"probe", files}})
+	if err == nil || !strings.Contains(err.Error(), "probe") || !strings.Contains(err.Error(), file) {
+		t.Fatalf("migrateModules = %v, want schema and failing migration file", err)
+	}
+}
+
+func TestTemplateNameReportsUnreadableModule(t *testing.T) {
+	t.Parallel()
+	modules := []module{{"unreadable", fstest.MapFS{".": {}}}}
+	if _, err := templateName("registry", modules); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Fatalf("templateName = %v, want error naming the module", err)
 	}
 }
 
@@ -382,14 +426,17 @@ func TestNewClonesMigratedTemplate(t *testing.T) {
 		t.Fatalf("TemplateName: %v", err)
 	}
 
-	var allowConn bool
-	if err := s.QueryRow(t.Context(),
-		"SELECT datallowconn FROM pg_database WHERE datname = $1", tmpl,
-	).Scan(&allowConn); err != nil {
-		t.Fatalf("look up template %s: %v", tmpl, err)
+	u, err := DatabaseURL(baseURL(t), tmpl)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if allowConn {
-		t.Fatalf("template %s accepts connections, want it sealed", tmpl)
+	conn, err := pgx.Connect(t.Context(), u)
+	if err == nil {
+		_ = conn.Close(context.Background())
+		t.Fatalf("sealed template %s accepted a connection", tmpl)
+	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "55000" {
+		t.Fatalf("connect to sealed template: %v, want connections disallowed", err)
 	}
 	if _, err := s.RecordWrite(t.Context(), "clone is writable"); err != nil {
 		t.Fatalf("RecordWrite on cloned database: %v", err)
@@ -470,27 +517,11 @@ func assertTemplatePublished(t *testing.T, base, staging, name string) {
 
 func assertCloneReady(t *testing.T, base, template string) {
 	t.Helper()
-	clone := DatabaseName("clone")
-	if err := createDatabase(t.Context(), base, clone, template); err != nil {
+	u, err := provision(t, base, template)
+	if err != nil {
 		t.Fatalf("clone template: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := dropDatabase(context.Background(), base, clone); err != nil {
-			t.Errorf("drop clone: %v", err)
-		}
-	})
-	u, err := DatabaseURL(base, clone)
-	if err != nil {
-		t.Fatalf("DatabaseURL: %v", err)
-	}
-	s, err := store.New(t.Context(), u)
-	if err != nil {
-		t.Fatalf("store.New: %v", err)
-	}
-	defer s.Close()
-	if err := s.Ready(t.Context()); err != nil {
-		t.Fatalf("Ready on clone = %v, want nil (fully migrated)", err)
-	}
+	assertModulesReady(t, u)
 }
 
 // TestEnsureTemplateConcurrentBuildersAgree races several sessions, as
@@ -509,17 +540,38 @@ func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
 	})
 
 	const builders = 4
-	errs := make(chan error, builders)
+	var clones [builders]string
+	var errs [builders]error
 	var wg sync.WaitGroup
-	for range builders {
-		wg.Go(func() { errs <- ensureTemplate(t.Context(), base, name) })
+	for i := range builders {
+		wg.Go(func() {
+			if err := ensureTemplate(t.Context(), base, name); err != nil {
+				errs[i] = err
+				return
+			}
+			clones[i], errs[i] = provision(t, base, name)
+		})
 	}
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent ensureTemplate = %v, want nil for every builder", err)
+	var first string
+	for i, u := range clones {
+		if errs[i] != nil {
+			t.Fatalf("concurrent build and clone: %v", errs[i])
 		}
+		assertModulesReady(t, u)
+		// File copies preserve the transaction ID that recorded the final
+		// migration. Replaying the migrations would give a different ID.
+		conn := connectBoundaryURL(t, u)
+		var xid string
+		if err := conn.QueryRow(t.Context(),
+			"SELECT xmin::text FROM enforcement.goose_db_version ORDER BY version_id DESC LIMIT 1",
+		).Scan(&xid); err != nil {
+			t.Fatal(err)
+		}
+		if first != "" && first != xid {
+			t.Fatalf("clones came from different migration transactions %s and %s", first, xid)
+		}
+		first = xid
 	}
 }
 
