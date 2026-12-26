@@ -64,9 +64,9 @@ var extensionRequestAccess = httproute.Access{
 
 var requestDecisionAccess = httproute.Access{
 	Roles: []string{
-		string(auth.RoleAuditor), string(auth.RoleChecker),
+		string(auth.RoleAuditor), "capture_officer", "capture_supervisor", string(auth.RoleChecker),
 		string(auth.RoleCommissioner), string(auth.RoleEnforcementManager),
-		string(auth.RoleEnforcementOfficer), string(auth.RoleMaker),
+		string(auth.RoleEnforcementOfficer), "intake_officer", string(auth.RoleMaker),
 		string(auth.RoleService), string(auth.RoleSupervisor),
 	},
 	Ownership:         accessNoneValue,
@@ -237,7 +237,7 @@ func (h requestHandler) handleDecision(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := requireDecisionActor(actor); err != nil {
+	if err := requireVoteActor(actor); err != nil {
 		writeRequestError(w, r, err)
 		return
 	}

@@ -58,16 +58,17 @@ func (ReturnVersionRejectedPayload) Schema() domain.PayloadSchema {
 // notice event. It carries identifiers and filing facts only; recipient contact
 // details are resolved by the shared notice receiver.
 type RejectionNoticePayload struct {
-	NoticeNumber          string `json:"notice_number"`
-	TaxpayerReference     string `json:"taxpayer_reference"`
-	RegistrationReference string `json:"registration_reference"`
-	Obligation            string `json:"obligation"`
-	ReturnType            string `json:"return_type"`
-	PeriodStart           string `json:"period_start"`
-	PeriodEnd             string `json:"period_end"`
-	Return                string `json:"return"`
-	Version               int    `json:"version"`
-	Reason                string `json:"reason"`
+	Issues                []AssessmentIssue `json:"issues,omitempty"`
+	NoticeNumber          string            `json:"notice_number"`
+	TaxpayerReference     string            `json:"taxpayer_reference"`
+	RegistrationReference string            `json:"registration_reference"`
+	Obligation            string            `json:"obligation"`
+	ReturnType            string            `json:"return_type"`
+	PeriodStart           string            `json:"period_start"`
+	PeriodEnd             string            `json:"period_end"`
+	Return                string            `json:"return"`
+	Version               int               `json:"version"`
+	Reason                string            `json:"reason"`
 }
 
 // Schema names the version 1 filing_rejection_notice payload.
@@ -274,7 +275,7 @@ func applyAmendmentReviewIfNeeded(ctx context.Context, tx pgx.Tx, pack *countryp
 		return false, err
 	}
 	payload.VersionRevision = revision
-	if err := openAmendmentReviewRequest(ctx, tx, pack, record, payload, at); err != nil {
+	if _, err := openVersionReviewRequest(ctx, tx, pack, record, RequestKindAmendmentReview, payload, at); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -302,7 +303,7 @@ func transitionAmendmentReviewVersion(ctx context.Context, tx pgx.Tx,
 		record.revision).Scan(&revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, domain.NewConflict(domain.ReasonRequestChanged, requestPointerRequest,
-			"the amendment version changed before the decision committed")
+			"the return version changed before the decision committed")
 	}
 	if err != nil {
 		return 0, fmt.Errorf("move return version %s/v%d to %s: %w",
@@ -318,38 +319,38 @@ func transitionAmendmentReviewVersion(ctx context.Context, tx pgx.Tx,
 	return revision, nil
 }
 
-func openAmendmentReviewRequest(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
-	record amendmentReviewVersionRecord, payload AmendmentReviewPayload, at time.Time,
-) error {
+func openVersionReviewRequest(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
+	record amendmentReviewVersionRecord, kind string, payload any, at time.Time,
+) (string, error) {
 	subjectRevision, office, err := loadAmendmentReviewSubject(ctx, tx, record.returnRef)
 	if err != nil {
-		return err
+		return "", err
 	}
-	schedule, err := pinFilingApproval(pack, RequestKindAmendmentReview)
+	schedule, err := pinFilingApproval(pack, kind)
 	if err != nil {
-		return fmt.Errorf("pin amendment review approval chain: %w", err)
+		return "", fmt.Errorf("pin version review approval chain: %w", err)
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("encode amendment review payload: %w", err)
+		return "", fmt.Errorf("encode version review payload: %w", err)
 	}
 	req := Request{
-		Reference: newRequestReference(), Kind: RequestKindAmendmentReview,
+		Reference: newRequestReference(), Kind: kind,
 		SubjectKind: RequestSubjectReturn, SubjectReference: record.returnRef,
 		SubjectRevision: subjectRevision, State: RequestStateProposed,
 		ProposedBy: record.submittedBy, Office: office,
 		Payload: encoded, Schedule: schedule, Reason: record.reason, Revision: 1,
 	}
 	if err := insertRequest(ctx, tx, req); err != nil {
-		return err
+		return "", err
 	}
 	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
 		request: req.Reference, sequence: 1, toState: RequestStateProposed,
 		cause: requestCauseProposed, actor: record.submittedBy, at: at,
 	}); err != nil {
-		return err
+		return "", err
 	}
-	return nil
+	return req.Reference, nil
 }
 
 func loadAmendmentReviewSubject(ctx context.Context, tx pgx.Tx, returnRef string,
@@ -410,7 +411,7 @@ func (s *RequestService) rejectAmendmentReviewVersion(ctx context.Context, tx pg
 	}); err != nil {
 		return err
 	}
-	if err := publishAmendmentRejection(ctx, tx, d, record, reason); err != nil {
+	if err := publishVersionRejection(ctx, tx, d, record, reason); err != nil {
 		return err
 	}
 	return s.releaseAfterAmendmentRejection(ctx, tx, d)
@@ -427,7 +428,7 @@ func (s *RequestService) releaseAfterAmendmentRejection(ctx context.Context, tx 
 	return assessReleasedVersion(ctx, tx, s.pack, d.req.SubjectReference, released, d.now)
 }
 
-func publishAmendmentRejection(ctx context.Context, tx pgx.Tx, d decisionContext,
+func publishVersionRejection(ctx context.Context, tx pgx.Tx, d decisionContext,
 	record amendmentReviewVersionRecord, reason string,
 ) error {
 	revision, err := registrationSubjectRevision(ctx, tx,
@@ -454,6 +455,9 @@ func publishAmendmentRejection(ctx context.Context, tx pgx.Tx, d decisionContext
 	if _, err := Append(ctx, tx, event); err != nil {
 		return fmt.Errorf("append return_version_rejected event for %s: %w",
 			record.returnRef, err)
+	}
+	if d.req.Kind == RequestKindRejectionReview && (record.kind == ReturnKindOfficerRevision || record.kind == ReturnKindDeemed) {
+		return nil
 	}
 	return publishFilingRejectionNotice(ctx, tx, d, record, reason, revision)
 }
@@ -494,6 +498,13 @@ func publishFilingRejectionNotice(ctx context.Context, tx pgx.Tx, d decisionCont
 		Return:                record.returnRef,
 		Version:               record.versionNo,
 		Reason:                reason,
+	}
+	if d.req.Kind == RequestKindRejectionReview {
+		payload.Issues, err = loadAssessmentIssues(ctx, tx, record.returnRef, record.versionNo)
+		if err != nil {
+			return err
+		}
+		payload.Reason = rejectionNoticeReason(reason, payload.Issues)
 	}
 	event, err := NewEvent(
 		fmt.Sprintf("filing-rejection-notice:%s:v%d", record.returnRef, record.versionNo),

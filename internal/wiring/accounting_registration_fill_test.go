@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -27,11 +28,24 @@ func TestAccountingFillFromRegistry(t *testing.T) {
 	RunAccountingRegistrationFill(ctx, &Stores{Registry: registry}, pack, c, slog.New(slog.DiscardHandler))
 	checkFillShutdown(t, ledger, pack, c)
 	seedSnapshotRegistrations(t, registry)
+	// The interrupted startup left buffering active. Replay must preserve
+	// activation's account opening even when its snapshot was already paged.
+	svc := registration.NewService(registry, pack, nil, nil, nil, c)
+	dest := accountingRegistrationView(ledger, svc, pack)
+	event := outbox.NewEvent(outbox.Transition{
+		Subject: "reg-1", Action: registration.ActionTypeRegistrationActivated,
+		PreviousState: "approved", NextState: "active", Revision: 1, Time: c.Now(),
+	}, 1)
+	if err := dest.Sender.Send(ctx, dest.ID, event); err != nil {
+		t.Fatal(err)
+	}
+	checkActivationAccounts(t, ledger, 0)
 	done, err := fillAccountingRegistrations(ctx, stores, pack, c)
 	if err != nil || !done {
 		t.Fatalf("fill completed = %t, %v", done, err)
 	}
 	RunAccountingRegistrationFill(ctx, stores, pack, c, slog.New(slog.DiscardHandler))
+	checkActivationAccounts(t, ledger, 1)
 	var count, matching int
 	err = ledger.QueryRow(ctx, `SELECT count(*), count(*) FILTER (
 		WHERE registration_reference='reg-' || registry_revision
@@ -40,6 +54,16 @@ func TestAccountingFillFromRegistry(t *testing.T) {
 		FROM registration_view`).Scan(&count, &matching)
 	if err != nil || count != 500 || matching != count {
 		t.Fatalf("registration rows / matching registry revisions = %d/%d, %v", count, matching, err)
+	}
+}
+
+func checkActivationAccounts(t *testing.T, ledger *store.Store, want int) {
+	t.Helper()
+	var count int
+	err := ledger.QueryRow(t.Context(), `SELECT count(*) FROM taxpayer_account
+        WHERE registration_reference='reg-1' AND taxpayer_reference='client-1' AND tax_type='vat'`).Scan(&count)
+	if err != nil || count != want {
+		t.Fatalf("activation accounts = %d, %v, want %d", count, err, want)
 	}
 }
 

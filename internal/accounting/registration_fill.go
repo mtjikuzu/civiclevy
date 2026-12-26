@@ -68,7 +68,7 @@ func (r RegistrationReceiver) loadPages(ctx context.Context, lease *jobs.Lease, 
 func (r RegistrationReceiver) installPage(ctx context.Context, lease *jobs.Lease, page []RegistrationView, after string) error {
 	return r.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		for _, row := range page {
-			if err := upsertRegistration(ctx, tx, row, row.RegistryRevision); err != nil {
+			if err := upsertRegistrationView(ctx, tx, row, row.RegistryRevision); err != nil {
 				return err
 			}
 		}

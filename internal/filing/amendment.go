@@ -93,6 +93,13 @@ func (s *ReturnService) startAmendmentInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return ReturnView{}, err
 	}
+	return createVersionDraft(ctx, tx, s.pack.Currency, record, standing, actor, reason)
+}
+
+func createVersionDraft(ctx context.Context, tx pgx.Tx, currency string,
+	record returnSubmissionRecord, standing ReturnVersionView, actor auth.Principal, reason string,
+) (ReturnView, error) {
+	ref := record.taxReturn.Reference
 	content, err := json.Marshal(ReturnDraftContent{
 		Fields: standing.Content.Fields, Schedules: standing.Content.Schedules,
 	})
@@ -112,13 +119,14 @@ func (s *ReturnService) startAmendmentInTx(ctx context.Context, tx pgx.Tx,
 		return ReturnView{}, fmt.Errorf("insert amendment draft %s: %w", ref, err)
 	}
 	return ReturnView{
+		Reason:                reason,
 		Reference:             ref,
 		Obligation:            record.taxReturn.Obligation,
 		RegistrationReference: record.taxReturn.RegistrationReference,
 		ReturnType:            record.taxReturn.ReturnType,
 		DefinitionVersion:     standing.DefinitionVersion,
 		State:                 ReturnStateDraft,
-		Currency:              s.pack.Currency,
+		Currency:              currency,
 		Revision:              1,
 		UpdatedBy:             actor.ID.String(),
 		Fields:                standing.Content.Fields,

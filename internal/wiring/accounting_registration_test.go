@@ -47,6 +47,13 @@ func TestAccountingRegistrationDelivery(t *testing.T) {
 		Subject: wiringRegistration, Action: registration.ActionTypeRegistrationActivated,
 		PreviousState: "approved", NextState: "active", Revision: 2,
 	})
+	var accountRevision int
+	err = ledger.QueryRow(ctx, `SELECT revision FROM taxpayer_account
+		WHERE registration_reference = $1 AND taxpayer_reference = $2 AND tax_type = 'vat' AND currency = $3`,
+		wiringRegistration, wiringTaxpayer, wiringCurrency).Scan(&accountRevision)
+	if err != nil || accountRevision != 0 {
+		t.Fatalf("account revision after activation = %d, %v, want 0", accountRevision, err)
+	}
 	deliver(outbox.Transition{
 		Subject: "transfer-1", Action: registration.ActionTransferAccepted,
 		TaxpayerReference: wiringTaxpayer, PreviousState: "transferred", NextState: "accepted", Office: "B", Revision: 4,
@@ -93,18 +100,19 @@ func TestAccountingRegistrationStatusChanges(t *testing.T) {
 
 func checkAccountingLookupFailures(t *testing.T, ledger *store.Store) {
 	t.Helper()
+	_, pack := wiringPack(t)
 	event := outbox.NewEvent(outbox.Transition{
 		Subject: wiringRegistration, Action: registration.ActionTypeRegistrationActivated,
 		PreviousState: "approved", NextState: "active", Revision: 2, Time: filingInboxInstant,
 	}, 1)
 	for _, svc := range []registrationSnapshotService{nil, &fakeSnapshotService{err: errors.New("unavailable")}, &fakeSnapshotService{}} {
-		dest := accountingRegistrationView(ledger, svc)
+		dest := accountingRegistrationView(ledger, svc, pack)
 		if err := dest.Sender.Send(t.Context(), dest.ID, event); err == nil {
 			t.Fatalf("accepted activation without registry evidence from %T", svc)
 		}
 	}
 	event.Data.SchemaVersion = 99
-	dest := accountingRegistrationView(ledger, nil)
+	dest := accountingRegistrationView(ledger, nil, pack)
 	if err := dest.Sender.Send(t.Context(), dest.ID, event); !errors.Is(err, domain.ErrUnknownVersion) {
 		t.Fatalf("unexpected activation schema error: %v", err)
 	}

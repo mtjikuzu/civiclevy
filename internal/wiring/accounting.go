@@ -4,7 +4,9 @@ import (
 	"context"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/server"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -14,6 +16,14 @@ import (
 // registry migrations first.
 func OpenAccountingStore(ctx context.Context, url string, opts ...store.Option) (*store.Store, error) {
 	return accounting.OpenStore(ctx, url, opts...)
+}
+
+func accountingJobRoutes(st *store.Store, c clock.Clock) []server.Option {
+	if st == nil {
+		return nil
+	}
+	h := accounting.NewJobHandler(st, c)
+	return []server.Option{server.WithRoute(accounting.JobsPath, h), server.WithRoute(accounting.JobsPath+"/", h)}
 }
 
 // accountingOutboxSource describes the accounting outbox to the shared

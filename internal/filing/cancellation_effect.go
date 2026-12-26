@@ -572,6 +572,10 @@ func revokeCancelledReceipt(ctx context.Context, tx pgx.Tx,
 func (s *RequestService) revertCancelledObligation(ctx context.Context, tx pgx.Tx,
 	d decisionContext,
 ) error {
+	return s.restoreFilingClock(ctx, tx, d, obligationCauseCancellation)
+}
+
+func (s *RequestService) restoreFilingClock(ctx context.Context, tx pgx.Tx, d decisionContext, cause string) error {
 	o := d.record.Obligation
 	baseState := obligationStateOpen
 	if o.EscalatedOn != "" {
@@ -587,7 +591,7 @@ func (s *RequestService) revertCancelledObligation(ctx context.Context, tx pgx.T
 		 WHERE reference = $1 AND revision = $3 AND state = $4`,
 		o.Reference, state, o.Revision, obligationStateFiled)
 	if err != nil {
-		return fmt.Errorf("restore obligation %s on cancellation: %w", o.Reference, err)
+		return fmt.Errorf("restore obligation %s to clock state: %w", o.Reference, err)
 	}
 	if tag.RowsAffected() != 1 {
 		return cancellationSubjectChanged()
@@ -599,7 +603,7 @@ func (s *RequestService) revertCancelledObligation(ctx context.Context, tx pgx.T
 	return appendObligationHistoryRow(ctx, tx, obligationHistoryRow{
 		reference: o.Reference, sequence: sequence,
 		fromState: obligationStateFiled, toState: state,
-		cause: obligationCauseCancellation, sourceEvent: d.req.Reference,
+		cause: cause, sourceEvent: d.req.Reference,
 		actor: d.actor.ID.String(), now: d.now,
 	})
 }

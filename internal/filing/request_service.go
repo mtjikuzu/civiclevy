@@ -784,6 +784,13 @@ func applyRequestPayload(view *RequestView, req Request) error {
 		return applyOfficerRevisionPayload(view, req)
 	case RequestKindAmendmentReview:
 		return applyAmendmentReviewPayload(view, req)
+	case RequestKindRejectionReview:
+		var payload rejectionReviewPayload
+		if err := json.Unmarshal(req.Payload, &payload); err != nil {
+			return fmt.Errorf("decode rejection review: %w", err)
+		}
+		view.Version, view.VersionRevision, view.Issues = payload.Version, payload.VersionRevision, payload.Issues
+		return nil
 	case RequestKindCancellation:
 		return applyCancellationPayload(view, req)
 	default:

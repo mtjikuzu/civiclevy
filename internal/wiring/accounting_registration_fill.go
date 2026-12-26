@@ -66,6 +66,6 @@ func fillAccountingRegistrations(ctx context.Context, stores *Stores, pack *coun
 		return false, err
 	}
 	svc := registration.NewService(registry, pack, nil, nil, nil, c)
-	receiver := accountingRegistrationReceiver(ledger, svc)
+	receiver := accountingRegistrationReceiver(ledger, svc, pack)
 	return receiver.Fill(ctx, c, accountingSnapshot{registry: svc})
 }
