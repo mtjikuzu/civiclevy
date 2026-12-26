@@ -201,11 +201,49 @@ func TestAccountBalanceChangedCatalogue(t *testing.T) {
 	t.Parallel()
 	const action = "account_balance_changed"
 	const schema = "AccountBalanceChanged"
-	const link = "#/channels/balances"
+	var payload accounting.AccountBalanceChanged
+	readPublishedFixture(t, "balances", action, schema, &payload)
+	checkBalanceEnvelope(t, action, payload.AccountReference, payload.Revision, payload)
+}
+
+func TestLiabilitySettlementChangedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "liability_settlement_changed"
+	var payload accounting.LiabilitySettlementChanged
+	readPublishedFixture(t, "balances", action, "LiabilitySettlementChanged", &payload)
+	checkBalanceEnvelope(t, action, payload.LiabilityReference, payload.Revision, payload)
+}
+
+func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, payload simulated.Payload) {
+	t.Helper()
+	event, err := simulated.NewEvent("balance", action, subject, revision, 1,
+		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, "balances", action, map[string]any{"outbox": event.Data})
+}
+
+func TestChargePostedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "charge_posted"
+	var payload accounting.ChargePosted
+	readPublishedFixture(t, "charges", action, "ChargePosted", &payload)
+	event, err := simulated.NewEvent("charge", action, payload.LiabilityReference, 2, 1,
+		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, "charges", action, map[string]any{"outbox": event.Data})
+}
+
+func readPublishedFixture[T any](t *testing.T, channel, action, schema string, payload *T) {
+	t.Helper()
+	link := "#/channels/" + channel
 	spec := readEventCatalogue(t, accountingCatalogue)
-	op := contractObject(t, spec, "#/operations/balances")
+	op := contractObject(t, spec, "#/operations/"+channel)
 	if op["action"] != "send" || asMap(t, op["channel"])["$ref"] != link || contractObject(t, spec, link)["x-source"] != simulated.Source {
-		t.Errorf("incorrect balances channel or operation %v", op)
+		t.Errorf("incorrect %s channel or operation %v", channel, op)
 	}
 	ref := link + "/messages/" + action
 	message := contractObject(t, spec, ref)
@@ -215,19 +253,12 @@ func TestAccountBalanceChangedCatalogue(t *testing.T) {
 		t.Errorf("incorrect catalogue entry for %s", action)
 	}
 	assertPaymentVariant(t, contractObject(t, spec, "#/components/schemas/Event/properties/data"), schema)
-	var payload accounting.AccountBalanceChanged
-	assertPaymentSchema(t, spec, schema, payload)
-	raw, err := os.ReadFile(filepath.Join("testdata", "balances", action+".json"))
+	assertPaymentSchema(t, spec, schema, *payload)
+	raw, err := os.ReadFile(filepath.Join("testdata", channel, action+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
+	if err := json.Unmarshal(raw, payload); err != nil {
 		t.Fatal(err)
 	}
-	event, err := simulated.NewEvent("balance", action, payload.AccountReference, payload.Revision, 1,
-		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkAccountingFixture(t, "balances", action, map[string]any{"outbox": event.Data})
 }

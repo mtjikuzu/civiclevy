@@ -19,6 +19,7 @@ type MovementInstruction struct {
 	Source     string
 	EventID    string
 	Payment    paymentcontract.Instruction
+	charge     *chargePosting
 	assessment *assessmentPosting
 	adjustment *adjustmentPosting
 	voucher    *voucherPosting

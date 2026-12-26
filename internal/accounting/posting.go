@@ -32,6 +32,7 @@ type journalRequest struct {
 	Correlation                   string
 	Entries                       []postingEntry
 	Voucher, ReasonCode, Evidence string
+	NewLiabilities                []initialDueDate
 }
 
 type postingEntry struct {
@@ -132,8 +133,15 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err != nil {
 		return postedJournal{}, err
 	}
+	created, err := recordInitialDueDates(ctx, tx, j.RecordedAt, req.NewLiabilities)
+	if err != nil {
+		return postedJournal{}, fmt.Errorf("record liability due dates: %w", err)
+	}
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
+	}
+	if err := publishSettlementChanges(ctx, tx, j, created, p.pack.FractionalDigits); err != nil {
+		return postedJournal{}, fmt.Errorf("publish liability settlements: %w", err)
 	}
 	return j, nil
 }

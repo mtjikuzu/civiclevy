@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -621,12 +622,18 @@ func TestExecAllStopsAtFirstFailure(t *testing.T) {
 	}
 }
 
-// TestCreateDatabaseQueuesForSlotThenBoundsStatement holds every creation slot
-// from another session: a creation must wait rather than run, and once a slot
-// frees it creates the database within its statement bound.
-func TestCreateDatabaseQueuesForSlotThenBoundsStatement(t *testing.T) {
-	t.Parallel()
-	base := baseURL(t)
+// Bound only the advisory lock wait. A client deadline can expire in the
+// shared connection pool before PostgreSQL even sees the lock request.
+func withOccupiedAdminSlots(t *testing.T, base string, operation func(string) error) {
+	t.Helper()
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := u.Query()
+	params.Set("lock_timeout", "300ms")
+	u.RawQuery = params.Encode()
+
 	holder, err := pgx.Connect(t.Context(), base)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
@@ -638,18 +645,24 @@ func TestCreateDatabaseQueuesForSlotThenBoundsStatement(t *testing.T) {
 		}
 	}
 
+	err = operation(u.String())
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok || pgErr.Code != "55P03" || !strings.Contains(err.Error(), "admin slot") {
+		t.Fatalf("with every slot held got %v, want an admin slot lock timeout", err)
+	}
+}
+
+// TestCreateDatabaseQueuesForSlotThenBoundsStatement holds every creation slot
+// from another session: a creation must wait rather than run, and once a slot
+// frees it creates the database within its statement bound.
+func TestCreateDatabaseQueuesForSlotThenBoundsStatement(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
 	name := DatabaseName(t.Name())
 	dropOnCleanup(t, base, name)
-	waitCtx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	err = CreateDatabase(waitCtx, base, name, "", 10*time.Second)
-	if err == nil || !strings.Contains(err.Error(), "admin slot") {
-		t.Fatalf("CreateDatabase with every slot held = %v, want slot wait error", err)
-	}
-
-	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()"); err != nil {
-		t.Fatalf("release slots: %v", err)
-	}
+	withOccupiedAdminSlots(t, base, func(lockedBase string) error {
+		return CreateDatabase(t.Context(), lockedBase, name, "", 10*time.Second)
+	})
 	if err := CreateDatabase(t.Context(), base, name, "", 10*time.Second); err != nil {
 		t.Fatalf("CreateDatabase after slots free = %v, want nil", err)
 	}
@@ -668,30 +681,13 @@ func TestDropDatabaseQueuesForAdminSlot(t *testing.T) {
 	}
 	dropOnCleanup(t, base, name)
 
-	holder, err := pgx.Connect(t.Context(), base)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	defer func() { _ = holder.Close(context.Background()) }()
-	for slot := range int32(adminSlots) {
-		if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1, $2)", adminSlotLockClass, slot); err != nil {
-			t.Fatalf("hold slot %d: %v", slot, err)
-		}
-	}
-
-	waitCtx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	err = DropDatabase(waitCtx, base, name, true, 10*time.Second)
-	cancel()
-	if err == nil || (!strings.Contains(err.Error(), "admin slot") && !errors.Is(err, context.DeadlineExceeded)) {
-		t.Fatalf("DropDatabase with every slot held = %v, want slot wait or deadline error", err)
-	}
+	withOccupiedAdminSlots(t, base, func(lockedBase string) error {
+		return DropDatabase(t.Context(), lockedBase, name, true, 10*time.Second)
+	})
 	if exists, err := databaseExists(t.Context(), base, name); err != nil || !exists {
 		t.Fatalf("database after queued drop: exists=%v err=%v", exists, err)
 	}
 
-	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_unlock_all()"); err != nil {
-		t.Fatalf("release slots: %v", err)
-	}
 	if err := DropDatabase(t.Context(), base, name, true, 10*time.Second); err != nil {
 		t.Fatalf("DropDatabase after slots free = %v", err)
 	}
