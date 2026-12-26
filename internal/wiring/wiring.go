@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
@@ -83,15 +84,20 @@ type buildOptions struct {
 	filingMode       FilingMode
 }
 
-func checkStartupFilingAuthority(ctx context.Context, config buildOptions) error {
-	if config.filingStore == nil || !filingStoreReady(ctx, config.filingStore) {
-		return nil
+// An unavailable database leaves readiness down. Once the stores are ready,
+// a rejected pack must stop startup before any workers run.
+func prepareModuleStores(ctx context.Context, config buildOptions, pack *countrypack.Pack) error {
+	if config.filingStore.Ready(ctx) == nil {
+		if err := filing.RequireFactAuthority(ctx, config.filingStore); err != nil {
+			return err
+		}
 	}
-	return filing.RequireFactAuthority(ctx, config.filingStore)
-}
-
-func filingStoreReady(ctx context.Context, st *store.Store) bool {
-	return st.Ready(ctx) == nil
+	if st := config.accountingStore; st != nil && st.Ready(ctx) == nil {
+		if err := accounting.LoadChart(ctx, st, pack.Accounting.Chart); err != nil {
+			return fmt.Errorf("load accounting chart: %w", err)
+		}
+	}
+	return nil
 }
 
 // WithFilingStore supplies the Filing schema store to the services Build
@@ -119,8 +125,8 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	return BuildContext(context.Background(), st, pack, c, getenv, logger, buildOpts...)
 }
 
-// BuildContext is Build with ctx used for the Filing derivation authority
-// startup check.
+// BuildContext is Build with ctx used for database-backed startup checks
+// and chart loading.
 func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
 	logger *slog.Logger, buildOpts ...BuildOption) (*Services, error) {
 	if err := validateFilingFinalReturn(pack); err != nil {
@@ -136,7 +142,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if config.filingStore == nil {
 		return nil, fmt.Errorf("configure Filing: Filing store is required")
 	}
-	if err := checkStartupFilingAuthority(ctx, config); err != nil {
+	if err := prepareModuleStores(ctx, config, pack); err != nil {
 		return nil, err
 	}
 	signer, err := credential.NewSigner(pack)
