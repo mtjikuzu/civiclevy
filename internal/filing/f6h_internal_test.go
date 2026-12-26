@@ -71,11 +71,58 @@ func TestF6hHandoffDeemedReplacementWritesReplacementAndMovesObligation(t *testi
 	}
 }
 
-func TestF6hEnsureObligationFiledOnReplacementCases(t *testing.T) {
-	t.Parallel()
-	now := f1sInternalNow
-	record := f6hInternalRecord()
-	cases := []struct {
+func f6hRowFunc(row f6hObligationRow) func(int) pgx.Row {
+	return func(int) pgx.Row { return row }
+}
+
+func f6hHistorySeqFailRow() func(int) pgx.Row {
+	return func(call int) pgx.Row {
+		if call == 2 {
+			return f3gStubRow{err: errors.New("sequence failed")}
+		}
+		return f6hObligationRow{state: obligationStateEscalated, revision: 1}
+	}
+}
+
+func f6hObligationThenIntRow() func(int) pgx.Row {
+	return func(call int) pgx.Row {
+		if call == 1 {
+			return f6hObligationRow{state: obligationStateEscalated, revision: 1}
+		}
+		return f3gStubRow{value: 1}
+	}
+}
+
+func f6hUpdateFailExec() func(int) (pgconn.CommandTag, error) {
+	return func(int) (pgconn.CommandTag, error) {
+		return pgconn.CommandTag{}, errors.New("update failed")
+	}
+}
+
+func f6hUpdateMissExec() func(int) (pgconn.CommandTag, error) {
+	return func(int) (pgconn.CommandTag, error) {
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}
+}
+
+func f6hHistoryInsertFailExec() func(int) (pgconn.CommandTag, error) {
+	return func(call int) (pgconn.CommandTag, error) {
+		if call == 2 {
+			return pgconn.CommandTag{}, errors.New("history failed")
+		}
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+	}
+}
+
+func f6hEnsureCases(escalated f6hObligationRow) []struct {
+	name      string
+	queryRow  func(int) pgx.Row
+	exec      func(int) (pgconn.CommandTag, error)
+	wantErr   bool
+	wantExecs int
+	wantRows  int
+} {
+	return []struct {
 		name      string
 		queryRow  func(int) pgx.Row
 		exec      func(int) (pgconn.CommandTag, error)
@@ -84,84 +131,57 @@ func TestF6hEnsureObligationFiledOnReplacementCases(t *testing.T) {
 		wantRows  int
 	}{
 		{
-			name: "missing obligation",
-			queryRow: func(int) pgx.Row {
-				return f6hObligationRow{err: pgx.ErrNoRows}
-			},
-			wantErr: true, wantRows: 1,
+			name:     "missing obligation",
+			queryRow: f6hRowFunc(f6hObligationRow{err: pgx.ErrNoRows}),
+			wantErr:  true, wantRows: 1,
 		},
 		{
-			name: "lock failure",
-			queryRow: func(int) pgx.Row {
-				return f6hObligationRow{err: errors.New("lock failed")}
-			},
-			wantErr: true, wantRows: 1,
+			name:     "lock failure",
+			queryRow: f6hRowFunc(f6hObligationRow{err: errors.New("lock failed")}),
+			wantErr:  true, wantRows: 1,
 		},
 		{
-			name: "already filed",
-			queryRow: func(int) pgx.Row {
-				return f6hObligationRow{state: obligationStateFiled, revision: 3}
-			},
+			name:     "already filed",
+			queryRow: f6hRowFunc(f6hObligationRow{state: obligationStateFiled, revision: 3}),
 			wantRows: 1,
 		},
 		{
-			name: "update failure",
-			queryRow: func(int) pgx.Row {
-				return f6hObligationRow{state: obligationStateEscalated, revision: 1}
-			},
-			exec: func(int) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, errors.New("update failed")
-			},
-			wantErr: true, wantExecs: 1, wantRows: 1,
+			name:     "update failure",
+			queryRow: f6hRowFunc(escalated),
+			exec:     f6hUpdateFailExec(),
+			wantErr:  true, wantExecs: 1, wantRows: 1,
 		},
 		{
-			name: "update misses",
-			queryRow: func(int) pgx.Row {
-				return f6hObligationRow{state: obligationStateEscalated, revision: 1}
-			},
-			exec: func(int) (pgconn.CommandTag, error) {
-				return pgconn.NewCommandTag("UPDATE 0"), nil
-			},
-			wantErr: true, wantExecs: 1, wantRows: 1,
+			name:     "update misses",
+			queryRow: f6hRowFunc(escalated),
+			exec:     f6hUpdateMissExec(),
+			wantErr:  true, wantExecs: 1, wantRows: 1,
 		},
 		{
-			name: "history sequence failure",
-			queryRow: func(call int) pgx.Row {
-				if call == 2 {
-					return f3gStubRow{err: errors.New("sequence failed")}
-				}
-				return f6hObligationRow{state: obligationStateEscalated, revision: 1}
-			},
-			wantErr: true, wantExecs: 1, wantRows: 2,
+			name:     "history sequence failure",
+			queryRow: f6hHistorySeqFailRow(),
+			wantErr:  true, wantExecs: 1, wantRows: 2,
 		},
 		{
-			name: "history insert failure",
-			queryRow: func(call int) pgx.Row {
-				if call == 1 {
-					return f6hObligationRow{state: obligationStateEscalated, revision: 1}
-				}
-				return f3gStubRow{value: 1}
-			},
-			exec: func(call int) (pgconn.CommandTag, error) {
-				if call == 2 {
-					return pgconn.CommandTag{}, errors.New("history failed")
-				}
-				return pgconn.NewCommandTag("UPDATE 1"), nil
-			},
-			wantErr: true, wantExecs: 2, wantRows: 2,
+			name:     "history insert failure",
+			queryRow: f6hObligationThenIntRow(),
+			exec:     f6hHistoryInsertFailExec(),
+			wantErr:  true, wantExecs: 2, wantRows: 2,
 		},
 		{
-			name: "success",
-			queryRow: func(call int) pgx.Row {
-				if call == 1 {
-					return f6hObligationRow{state: obligationStateEscalated, revision: 1}
-				}
-				return f3gStubRow{value: 1}
-			},
+			name:      "success",
+			queryRow:  f6hObligationThenIntRow(),
 			wantExecs: 2, wantRows: 2,
 		},
 	}
-	for _, tc := range cases {
+}
+
+func TestF6hEnsureObligationFiledOnReplacementCases(t *testing.T) {
+	t.Parallel()
+	now := f1sInternalNow
+	record := f6hInternalRecord()
+	escalated := f6hObligationRow{state: obligationStateEscalated, revision: 1}
+	for _, tc := range f6hEnsureCases(escalated) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			tx := &f1sStubTx{queryRow: tc.queryRow, exec: tc.exec}

@@ -26,9 +26,10 @@ const (
 
 	returnReferencePrefix = "return-"
 
-	pointerObligation        = "/obligation"
-	pointerReturn            = "/return"
-	staleDraftRevisionDetail = "revision does not match the current draft revision"
+	pointerObligation         = "/obligation"
+	pointerReturn             = "/return"
+	returnAlreadyExistsDetail = "a return already exists for this obligation"
+	staleDraftRevisionDetail  = "revision does not match the current draft revision"
 )
 
 // Return is one tax return opened for an obligation.
@@ -272,11 +273,11 @@ func checkObligationReturnable(ctx context.Context, tx pgx.Tx, o Obligation,
 			return existing, nil
 		}
 		return "", domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
-			"a return already exists for this obligation")
+			returnAlreadyExistsDetail)
 	}
 	if o.State == obligationStateFiled {
 		return "", domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
-			"a return already exists for this obligation")
+			returnAlreadyExistsDetail)
 	}
 	return "", nil
 }
@@ -399,7 +400,7 @@ func insertReturnDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	if err != nil {
 		if isUniqueReturnViolation(err) {
 			return "", domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
-				"a return already exists for this obligation")
+				returnAlreadyExistsDetail)
 		}
 		return "", fmt.Errorf("insert tax return for %s: %w", o.Reference, err)
 	}
