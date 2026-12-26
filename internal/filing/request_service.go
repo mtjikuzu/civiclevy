@@ -761,30 +761,32 @@ func buildRequestView(req Request, history []RequestHistoryEntry) (RequestView, 
 		ProposedBy: req.ProposedBy, Office: req.Office, Reason: req.Reason,
 		Revision: req.Revision, History: history,
 	}
-	if err := fillRequestPayload(&view, req); err != nil {
+	if err := applyRequestPayload(&view, req); err != nil {
 		return RequestView{}, err
 	}
 	return view, nil
 }
 
-func fillRequestPayload(view *RequestView, req Request) error {
+func applyRequestPayload(view *RequestView, req Request) error {
 	switch req.Kind {
 	case RequestKindExtension, RequestKindExtensionOverride:
-		return fillExtensionRequestPayload(view, req)
+		return applyExtensionPayload(view, req)
 	case RequestKindGroupExtension:
-		return fillGroupExtensionRequestPayload(view, req)
+		return applyGroupExtensionPayload(view, req)
 	case RequestKindElectronicFilingWaiver:
-		return fillElectronicFilingWaiverPayload(view, req)
+		return applyElectronicFilingWaiverPayload(view, req)
 	case RequestKindIntakeCorrection:
-		return fillIntakeCorrectionRequestPayload(view, req)
+		return applyIntakeCorrectionPayload(view, req)
 	case RequestKindOfficerRevision:
-		return fillOfficerRevisionRequestPayload(view, req)
+		return applyOfficerRevisionPayload(view, req)
+	case RequestKindAmendmentReview:
+		return applyAmendmentReviewPayload(view, req)
 	default:
 		return nil
 	}
 }
 
-func fillExtensionRequestPayload(view *RequestView, req Request) error {
+func applyExtensionPayload(view *RequestView, req Request) error {
 	var payload ExtensionPayload
 	if err := json.Unmarshal(req.Payload, &payload); err != nil {
 		return fmt.Errorf("decode extension payload for %s: %w", req.Reference, err)
@@ -799,7 +801,7 @@ func fillExtensionRequestPayload(view *RequestView, req Request) error {
 	return nil
 }
 
-func fillGroupExtensionRequestPayload(view *RequestView, req Request) error {
+func applyGroupExtensionPayload(view *RequestView, req Request) error {
 	var payload GroupExtensionPayload
 	if err := json.Unmarshal(req.Payload, &payload); err != nil {
 		return fmt.Errorf("decode group extension payload for %s: %w", req.Reference, err)
@@ -810,7 +812,7 @@ func fillGroupExtensionRequestPayload(view *RequestView, req Request) error {
 	return nil
 }
 
-func fillElectronicFilingWaiverPayload(view *RequestView, req Request) error {
+func applyElectronicFilingWaiverPayload(view *RequestView, req Request) error {
 	var payload ElectronicFilingWaiverPayload
 	if err := json.Unmarshal(req.Payload, &payload); err != nil {
 		return fmt.Errorf("decode electronic filing waiver payload for %s: %w", req.Reference, err)
@@ -820,7 +822,7 @@ func fillElectronicFilingWaiverPayload(view *RequestView, req Request) error {
 	return nil
 }
 
-func fillIntakeCorrectionRequestPayload(view *RequestView, req Request) error {
+func applyIntakeCorrectionPayload(view *RequestView, req Request) error {
 	payload, err := decodeIntakeCorrectionPayload(req)
 	if err != nil {
 		return err
@@ -836,14 +838,28 @@ func fillIntakeCorrectionRequestPayload(view *RequestView, req Request) error {
 	return nil
 }
 
-func fillOfficerRevisionRequestPayload(view *RequestView, req Request) error {
+func applyOfficerRevisionPayload(view *RequestView, req Request) error {
 	var payload OfficerRevisionPayload
 	if err := json.Unmarshal(req.Payload, &payload); err != nil {
-		return fmt.Errorf("decode officer revision payload for %s: %w", req.Reference, err)
+		return fmt.Errorf(
+			"decode officer revision payload for %s: %w", req.Reference, err)
 	}
 	view.Version = payload.Version
 	view.VersionRevision = payload.VersionRevision
 	view.Fields = payload.Content.Fields
 	view.Schedules = payload.Content.Schedules
+	return nil
+}
+
+func applyAmendmentReviewPayload(view *RequestView, req Request) error {
+	payload, err := decodeAmendmentReviewPayload(req)
+	if err != nil {
+		return err
+	}
+	view.Version = payload.Version
+	view.VersionRevision = payload.VersionRevision
+	view.PriorVersion = payload.PriorVersion
+	view.Changes = payload.Changes
+	view.TaxDueChange = payload.TaxDueChange
 	return nil
 }

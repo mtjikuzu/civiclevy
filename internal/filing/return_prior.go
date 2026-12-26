@@ -21,6 +21,9 @@ const (
 	// ReturnStateAwaitingApproval is the processing state of a version waiting
 	// for a second-person decision.
 	ReturnStateAwaitingApproval = "awaiting_approval"
+	// ReturnStateRejected is the terminal state of a version a checker
+	// rejected before posting.
+	ReturnStateRejected = "rejected"
 
 	returnVersionCauseAwaitingPrior = "prior_in_flight"
 	returnVersionCauseReleased      = "prior_finished"
