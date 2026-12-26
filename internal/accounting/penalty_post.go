@@ -49,16 +49,19 @@ func (s *Requests) applyPenalty(ctx context.Context, in MovementInstruction) err
 	req.CoversFrom, req.CoversTo = day, day
 	c := chargePosting{ChargeRequest: req, tx: post.tx, target: target.postingTarget, taxType: target.taxType,
 		penaltyKind: p.Kind, taxpayer: r.Taxpayer}
+	journal := journalRequest{Actor: action.Actor.ID, Office: string(action.Actor.Office), Correlation: action.Correlation,
+		Voucher: r.VoucherNumber, ReasonCode: p.Kind, Evidence: p.Evidence}
 	if p.Liability == "" {
-		if err := c.createPenaltyLiability(ctx, r.Reference, at); err != nil {
+		if err := c.createPenaltyLiability(ctx, r.Reference); err != nil {
 			return err
 		}
+		journal.NewLiabilities = []initialDueDate{{liabilityID: c.target.LiabilityID, dueOn: day, statutoryDueOn: day, cause: penaltyKind}}
 	}
 	entry := postingEntry{MovementInstruction: in, BusinessReference: r.Reference, EffectiveOn: day, Reason: p.Kind,
 		Parts: []postingPart{{Amount: c.Due, TaxType: c.taxType, Component: c.Component, Debit: c.target}}}
 	poster := journalPoster{service: post.service, pack: s.pack, clock: clock.NewFixedClock(at)}
-	j, err := poster.postJournal(ctx, post.tx, journalRequest{Actor: action.Actor.ID, Office: string(action.Actor.Office), Correlation: action.Correlation,
-		Entries: []postingEntry{entry}, Voucher: r.VoucherNumber, ReasonCode: p.Kind, Evidence: p.Evidence})
+	journal.Entries = []postingEntry{entry}
+	j, err := poster.postJournal(ctx, post.tx, journal)
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -64,13 +63,9 @@ func (s *Requests) penaltyDraft(ctx context.Context, tx pgx.Tx, c *requestChange
 }
 
 // A one-off account charge has its own one-day liability, due on imposition.
-func (c *chargePosting) createPenaltyLiability(ctx context.Context, ref string, at time.Time) error {
-	return c.tx.QueryRow(ctx, `WITH created AS (
-        INSERT INTO liability(account_id,origin,origin_reference,period_start,period_end,settlement)
+func (c *chargePosting) createPenaltyLiability(ctx context.Context, ref string) error {
+	return c.tx.QueryRow(ctx, `INSERT INTO liability(account_id,origin,origin_reference,period_start,period_end,settlement)
         VALUES ($1,'penalty',$2,$3::text::date,$3::text::date+1,'open')
-        RETURNING id, liability_reference, period_start
-    ), due AS (
-        INSERT INTO liability_due_date(liability_id,due_on,statutory_due_on,cause,recorded_at)
-        SELECT id,period_start,period_start,'penalty',$4 FROM created
-    ) SELECT id,liability_reference FROM created`, c.target.AccountID, ref, c.CoversFrom, at).Scan(&c.target.LiabilityID, &c.LiabilityReference)
+        RETURNING id,liability_reference`, c.target.AccountID, ref, c.CoversFrom).
+		Scan(&c.target.LiabilityID, &c.LiabilityReference)
 }

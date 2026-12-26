@@ -49,7 +49,7 @@ func TestLateRegistrationPenaltyPostsAccountChargeAndOwnerNotice(t *testing.T) {
 	if !strings.HasPrefix(submitted.VoucherNumber, "27P1") || submitted.Amount != "500.00" {
 		t.Fatal(submitted)
 	}
-	if n := countRows(t, ledger, "SELECT count(*) FROM liability"); n != 0 {
+	if countRows(t, ledger, "SELECT count(*) FROM liability") != 0 {
 		t.Fatal("draft created a liability")
 	}
 	completed := post(path+"/decision", "accounting-supervisor-a", `{"revision":2,"decision":"approve"}`)

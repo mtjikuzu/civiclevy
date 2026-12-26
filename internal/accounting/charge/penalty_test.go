@@ -149,6 +149,11 @@ func TestPenaltyCapRoundsWithoutEvaluatingRate(t *testing.T) {
 	if err != nil || got.MinorUnits() != 26 {
 		t.Fatalf("cap %v, %v", got, err)
 	}
+	noCurrency := p
+	noCurrency.Currency = ""
+	if _, err := noCurrency.Cap(102); err == nil {
+		t.Fatal("missing currency accepted")
+	}
 	p.Rule.CapAmount = "1"
 	if _, err := p.Cap(102); err == nil {
 		t.Fatal("ambiguous cap accepted")
