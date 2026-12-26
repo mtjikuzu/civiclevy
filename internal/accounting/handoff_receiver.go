@@ -89,12 +89,12 @@ func appendHandoffReply[T any](ctx context.Context, tx pgx.Tx, ref, action strin
 	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
 		return err
 	}
-	event := outboxEvent[T]{
+	event := accountingEvent[T]{
 		SpecVersion: "1.0", ID: fmt.Sprintf("handoff-reply:%d", sequence),
-		Source: "urn:civiclevy:accounting", Type: "io.civiclevy.accounting." + action,
+		Source: accountingSource, Type: "io.civiclevy.accounting." + action,
 		Subject: ref, Revision: 1, Sequence: sequence, Time: at, Data: payload,
 	}
 	var batch pgx.Batch
-	event.queue(&batch)
+	event.enqueue(&batch)
 	return tx.SendBatch(ctx, &batch).Close()
 }

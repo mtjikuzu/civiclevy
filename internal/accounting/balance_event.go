@@ -28,7 +28,7 @@ type AccountBalanceChanged struct {
 // Schema identifies the versioned balance payload for the Accounting outbox.
 func (b AccountBalanceChanged) Schema() domain.PayloadSchema { return b.PayloadSchema }
 
-type balanceEvent = outboxEvent[AccountBalanceChanged]
+type balanceEvent = accountingEvent[AccountBalanceChanged]
 
 func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scale int) error {
 	// The new links select each touched taxpayer once, excluding the general
@@ -60,7 +60,7 @@ func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scal
 	}
 	var batch pgx.Batch
 	for _, event := range events {
-		event.queue(&batch)
+		event.enqueue(&batch)
 	}
 	return tx.SendBatch(ctx, &batch).Close()
 }
@@ -85,7 +85,7 @@ func readBalanceEvent(row pgx.CollectableRow, j postedJournal, scale int) (balan
 		*amount.field = money.String()
 	}
 	return balanceEvent{
-		SpecVersion: "1.0", Source: "urn:civiclevy:accounting", Type: "io.civiclevy.accounting.account_balance_changed",
+		SpecVersion: "1.0", Source: accountingSource, Type: "io.civiclevy.accounting.account_balance_changed",
 		ID:      fmt.Sprintf("account-balance-changed:%s:%d", b.AccountReference, b.Revision),
 		Subject: b.AccountReference, Revision: b.Revision, Sequence: sequence, Time: j.RecordedAt, Data: b,
 	}, nil
