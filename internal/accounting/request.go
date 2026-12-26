@@ -21,6 +21,7 @@ const (
 	rejectedState  = "rejected"
 	makeRequest    = "make_accounting_request"
 	requestTarget  = "accounting_request"
+	amountPointer  = "/amount"
 	draftState     = "draft"
 	pendingState   = "pending_approval"
 	cancelledState = "cancelled"
@@ -93,6 +94,7 @@ type Requests struct {
 	kinds          map[string]requestRules
 	adjustments    *Drafts[adjustment]
 	penalties      *Drafts[penaltyImposition]
+	waivers        *Drafts[waiver]
 	ledgerVouchers *Drafts[ledgerVoucher]
 }
 
@@ -137,6 +139,7 @@ type requestChange struct {
 	next        string
 	kind        string
 	account     string
+	liability   string
 	taxpayer    string
 	amount      int64
 	payload     json.RawMessage

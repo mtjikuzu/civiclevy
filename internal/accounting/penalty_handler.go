@@ -25,7 +25,7 @@ func (s *Requests) penaltyHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := auth.PrincipalFrom(r.Context())
-	c := routeChange(r, actor, draftState)
+	c := routeChange(r, actor, penaltyKind)
 	c.reference, c.revision = body.Reference, body.Revision
 	minor, _ := s.pack.MoneyMinor(body.Amount) // Incomplete drafts are validated at submission.
 	result, err := s.penalties.save(r.Context(), c, Draft[penaltyImposition]{AmountMinor: minor, Payload: penaltyImposition{penaltyForm: body.penaltyForm}})

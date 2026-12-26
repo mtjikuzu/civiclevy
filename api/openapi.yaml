@@ -4094,6 +4094,52 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/liabilities/{liability}/waivers:
+    post:
+      operationId: post_api_v1_liabilities_liability_waivers
+      tags: [Accounting]
+      summary: Save a penalty or interest waiver draft
+      description: Create a private waiver or replace it on the same liability using request_reference and revision. Submission checks the component and open balance before assigning a P2 voucher. Final approval checks the balance again.
+      parameters:
+        - { name: liability, in: path, required: true, schema: { type: string }, example: LIAB-42 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WaiverDraft' }
+            example: { component: LPPEN, share: '0.8' }
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: waiver
+                maker: principal-accounting-a
+                amount: '4000.00'
+                state: draft
+                taxpayer_reference: TP-1
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/revenue-budgets:
     post:
       operationId: post_api_v1_revenue_budgets
@@ -13344,6 +13390,16 @@ components:
         basis: { type: string, description: Nonnegative tax basis at the pack scale. Use zero when no tax applies. }
         amount: { type: string, description: Positive amount at the pack scale within the cap for this kind and basis. }
         evidence_sha256: { type: string, description: SHA-256 of the evidence document in hexadecimal. }
+    WaiverDraft:
+      type: object
+      additionalProperties: false
+      description: Drafts may be incomplete. Submission requires a penalty or interest component and exactly one of amount and share. A share uses the open balance at draft save and rounds once under pack policy.
+      properties:
+        request_reference: { type: string, description: Supply with revision when replacing a draft. }
+        revision: { type: integer, minimum: 1 }
+        component: { type: string, description: 'LFPEN, LPPEN, LRPEN, INTRES or RPPIN.' }
+        amount: { type: string, description: Positive decimal in the ledger currency at pack scale. }
+        share: { type: string, description: Decimal greater than zero and at most one with up to nine fractional digits. }
     AdjustmentDraft:
       type: object
       additionalProperties: false

@@ -42,7 +42,7 @@ func (s *Requests) penaltyDraft(ctx context.Context, tx pgx.Tx, c *requestChange
 			return Request{}, err
 		}
 	}
-	target, err := s.penaltyTarget(ctx, tx, c.account, c.actor.Office)
+	target, err := s.penaltyTarget(ctx, tx, c.liability, c.actor.Office)
 	if err != nil {
 		return Request{}, err
 	}

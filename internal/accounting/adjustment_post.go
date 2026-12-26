@@ -26,6 +26,7 @@ func (s *Requests) officerService() (*Service, error) {
 		})
 	}, MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment},
 		MovementHandler{Kind: penaltyKind, Handle: s.applyPenalty},
+		MovementHandler{Kind: waiverKind, Handle: s.applyWaiver},
 		MovementHandler{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher})
 }
 

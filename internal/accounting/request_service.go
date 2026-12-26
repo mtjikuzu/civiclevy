@@ -155,8 +155,11 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	if c.kind == adjustmentKind && c.account != "" {
 		return s.adjustmentDraft(ctx, tx, *c)
 	}
-	if c.kind == penaltyKind && c.account != "" {
+	if c.kind == penaltyKind {
 		return s.penaltyDraft(ctx, tx, c)
+	}
+	if c.kind == waiverKind {
+		return s.waiverDraft(ctx, tx, c)
 	}
 	r := Request{Kind: c.kind}
 	if c.reference != "" {

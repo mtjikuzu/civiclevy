@@ -31,6 +31,7 @@
     "adjustmentReasons": ["correction"],
     "approvals": {
       "penalty": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
+      "waiver": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "revenue_budget": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "ledger_voucher": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "adjustment": {
@@ -154,6 +155,8 @@
       {"id": "reverse-penalty", "kind": "penalty_reversal", "debit": "4120", "credit": "1140"},
       {"id": "waiver", "kind": "waiver", "debit": "5100", "credit": "1140"},
       {"id": "reverse-waiver", "kind": "waiver_reversal", "debit": "1140", "credit": "5100"},
+      {"id": "waive-rppin", "kind": "waiver", "component": "RPPIN", "debit": "5100", "credit": "1170"},
+      {"id": "reverse-waive-rppin", "kind": "waiver_reversal", "component": "RPPIN", "debit": "1170", "credit": "5100"},
       {"id": "waive-intres", "kind": "waiver", "component": "INTRES", "debit": "5100", "credit": "1110"},
       {"id": "reverse-waive-intres", "kind": "waiver_reversal", "component": "INTRES", "debit": "1110", "credit": "5100"},
       {"id": "waive-lppen", "kind": "waiver", "component": "LPPEN", "debit": "5100", "credit": "1120"},

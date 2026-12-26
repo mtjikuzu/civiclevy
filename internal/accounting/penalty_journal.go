@@ -43,7 +43,7 @@ func (s *Requests) penaltyCharge(r Request, p penaltyImposition) (ChargeRequest,
 	}
 	amount, err := s.pack.Money(p.Amount)
 	if err != nil || amount.MinorUnits() <= 0 || !s.matchesAmount(amount.MinorUnits(), r.Amount) {
-		issues = append(issues, api.FieldError{Pointer: "/amount", Reason: string(domain.CodeInvalid), Detail: "Supply a positive penalty at the ledger scale."})
+		issues = append(issues, api.FieldError{Pointer: amountPointer, Reason: string(domain.CodeInvalid), Detail: "Supply a positive penalty at the ledger scale."})
 	}
 	basis, err := s.pack.Money(p.Basis)
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *Requests) penaltyCharge(r Request, p penaltyImposition) (ChargeRequest,
 		return req, err
 	}
 	if amount.MinorUnits() > capAmount.MinorUnits() {
-		return req, requestIssues{{Pointer: "/amount", Reason: "amount_above_cap", Detail: "The penalty exceeds the pack cap for this basis."}}
+		return req, requestIssues{{Pointer: amountPointer, Reason: "amount_above_cap", Detail: "The penalty exceeds the pack cap for this basis."}}
 	}
 	return ChargeRequest{LiabilityReference: p.Liability, Component: "LRPEN", Basis: basis, Due: amount, Capped: amount.MinorUnits() == capAmount.MinorUnits()}, nil
 }
