@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,7 +33,7 @@ type assessmentPosting struct {
 	journalID int64
 }
 
-// AssessmentHandler posts Filing's nonnegative assessments as one journal.
+// AssessmentHandler posts Filing's assessments as one journal.
 func AssessmentHandler(pack *countrypack.Pack, c clock.Clock) MovementHandler {
 	return MovementHandler{Kind: assessmentKind, Handle: func(ctx context.Context, in MovementInstruction) error {
 		post := in.assessment
@@ -63,8 +64,8 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if l.settlement != settlement && settlement == liabilityOpen {
 		return postedJournal{}, domain.NewConflict(domain.ReasonInvalidState, "/settlement", "A positive assessment requires an open liability.")
 	}
-	for i := range entries {
-		entries[i].Parts[0].Debit = postingTarget{AccountID: account.ID, LiabilityID: l.id}
+	if err := l.targetAssessments(ctx, tx, account.ID, r, entries); err != nil {
+		return postedJournal{}, err
 	}
 	j, err := p.postJournal(ctx, tx, journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries})
 	if err != nil {
@@ -82,6 +83,22 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 		})
 	}
 	return j, err
+}
+
+func (l assessedLiability) targetAssessments(ctx context.Context, tx pgx.Tx, accountID int64, r LiabilityHandoffRequested, entries []postingEntry) error {
+	for i, entry := range entries {
+		part := &entries[i].Parts[0]
+		if !part.CreditAssessment {
+			part.Debit = postingTarget{AccountID: accountID, LiabilityID: l.id}
+			continue
+		}
+		id, err := l.assessmentCredit(ctx, tx, accountID, r, entry.BusinessReference)
+		if err != nil {
+			return err
+		}
+		part.Credit = postingTarget{AccountID: accountID, CreditID: id}
+	}
+	return nil
 }
 
 // These facts also determine the business replay identity. Two deliveries of
@@ -104,17 +121,18 @@ func assessmentEntries(pack *countrypack.Pack, r LiabilityHandoffRequested) ([]p
 		if e.Kind != "post" {
 			return nil, "", ErrKindUnknown
 		}
-		amount, err := pack.Money(e.Amount)
+		magnitude, negative := strings.CutPrefix(e.Amount, "-")
+		amount, err := pack.Money(magnitude)
 		if err != nil {
 			return nil, "", err
 		}
-		if amount.MinorUnits() > 0 {
+		if !negative && amount.MinorUnits() > 0 {
 			settlement = liabilityOpen
 		}
 		entries[i] = postingEntry{
 			MovementInstruction: MovementInstruction{Kind: assessmentKind, Source: handoffSource},
 			BusinessReference:   e.BusinessReference, EffectiveOn: r.DueDate, Reason: r.Cause, Assessment: facts,
-			Parts: []postingPart{{Amount: amount, TaxType: r.TaxType, Component: "TAXLB"}},
+			Parts: []postingPart{{Amount: amount, TaxType: r.TaxType, Component: "TAXLB", CreditAssessment: negative && amount.MinorUnits() > 0}},
 		}
 	}
 	return entries, settlement, nil
