@@ -175,14 +175,20 @@ func (s *ReturnService) openInTx(ctx context.Context, tx pgx.Tx,
 	}); err != nil {
 		return ReturnView{}, err
 	}
-	if err := checkObligationReturnable(ctx, tx, record.obligation, s.clock, s.pack); err != nil {
+	existing, err := checkObligationReturnable(ctx, tx, record.obligation, s.clock, s.pack)
+	if err != nil {
 		return ReturnView{}, err
 	}
 	definition, err := s.definitionForObligation(record.obligation)
 	if err != nil {
 		return ReturnView{}, err
 	}
-	reference, err := insertReturnDraft(ctx, tx, actor, record.obligation, definition)
+	reference := existing
+	if existing == "" {
+		reference, err = insertReturnDraft(ctx, tx, actor, record.obligation, definition)
+	} else {
+		err = insertDraftOnExistingReturn(ctx, tx, existing, actor, definition)
+	}
 	if err != nil {
 		return ReturnView{}, err
 	}
@@ -238,30 +244,86 @@ func lockObligationForReturn(ctx context.Context, tx pgx.Tx,
 
 func checkObligationReturnable(ctx context.Context, tx pgx.Tx, o Obligation,
 	c clock.Clock, pack *countrypack.Pack,
-) error {
+) (string, error) {
 	day, err := packLocalDay(pack, c)
 	if err != nil {
-		return err
+		return "", err
 	}
 	live, err := ClockObligation(o, day)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := refusedObligationState(live.State); err != nil {
-		return err
+		return "", err
 	}
 	existing, err := returnReferenceForObligation(ctx, tx, o.Reference)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if existing != "" && (o.State == obligationStateFiled || o.FiledReturn != "") {
-		return returnAlreadyFiled(existing)
+		return "", returnAlreadyFiled(existing)
 	}
-	if existing != "" || o.State == obligationStateFiled {
-		return domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
+	if existing != "" {
+		reusable, err := returnAwaitingActualAfterDeemed(ctx, tx, existing)
+		if err != nil {
+			return "", err
+		}
+		if reusable {
+			return existing, nil
+		}
+		return "", domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
 			"a return already exists for this obligation")
 	}
-	return nil
+	if o.State == obligationStateFiled {
+		return "", domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerObligation,
+			"a return already exists for this obligation")
+	}
+	return "", nil
+}
+
+func returnAwaitingActualAfterDeemed(ctx context.Context, tx pgx.Tx,
+	returnRef string,
+) (bool, error) {
+	var latest int
+	err := tx.QueryRow(ctx,
+		`SELECT latest_version_no FROM tax_return WHERE reference = $1`, returnRef).
+		Scan(&latest)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read return %s for actual filing: %w", returnRef, err)
+	}
+	deemed, err := latestVersionIsDeemedOnly(ctx, tx, returnRef, latest)
+	if err != nil || !deemed {
+		return false, err
+	}
+	var draft bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM return_draft WHERE "return" = $1)`,
+		returnRef).Scan(&draft); err != nil {
+		return false, fmt.Errorf("check draft for return %s: %w", returnRef, err)
+	}
+	return !draft, nil
+}
+
+func latestVersionIsDeemedOnly(ctx context.Context, tx pgx.Tx,
+	returnRef string, latest int,
+) (bool, error) {
+	if latest != 1 {
+		return false, nil
+	}
+	var kind string
+	err := tx.QueryRow(ctx,
+		`SELECT kind FROM return_version WHERE "return" = $1 AND version_no = $2`,
+		returnRef, latest).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read latest version of return %s: %w", returnRef, err)
+	}
+	return kind == ReturnKindDeemed, nil
 }
 
 func returnAlreadyFiled(ref string) error {
@@ -341,9 +403,18 @@ func insertReturnDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 		}
 		return "", fmt.Errorf("insert tax return for %s: %w", o.Reference, err)
 	}
+	if err := insertDraftOnExistingReturn(ctx, tx, reference, actor, def); err != nil {
+		return "", err
+	}
+	return reference, nil
+}
+
+func insertDraftOnExistingReturn(ctx context.Context, tx pgx.Tx, reference string,
+	actor auth.Principal, def countrypack.ReturnDefinition,
+) error {
 	content, err := json.Marshal(ReturnDraftContent{Fields: map[string]json.RawMessage{}})
 	if err != nil {
-		return "", fmt.Errorf("encode empty return draft: %w", err)
+		return fmt.Errorf("encode empty return draft: %w", err)
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO return_draft
@@ -351,9 +422,13 @@ func insertReturnDraft(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 		 VALUES ($1, 0, $2, $3, 1, $4)`,
 		reference, def.Version, content, actor.ID.String())
 	if err != nil {
-		return "", fmt.Errorf("insert return draft for %s: %w", reference, err)
+		if isUniqueReturnViolation(err) {
+			return domain.NewConflict(domain.ReasonReturnAlreadyExists, pointerReturn,
+				"a draft is already open for this return")
+		}
+		return fmt.Errorf("insert return draft for %s: %w", reference, err)
 	}
-	return reference, nil
+	return nil
 }
 
 func isUniqueReturnViolation(err error) bool {

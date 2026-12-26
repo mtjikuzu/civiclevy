@@ -149,7 +149,9 @@ func assertF6gActualCounts(t *testing.T, st *store.Store, returnRef string) {
 	}
 }
 
-func assertF6gApprovedDeemedOnly(t *testing.T, st *store.Store, requestRef string) {
+func assertF6gApprovedDeemedWithActual(t *testing.T, st *store.Store, requestRef,
+	returnRef string,
+) {
 	t.Helper()
 	var state string
 	var revision int
@@ -162,28 +164,44 @@ func assertF6gApprovedDeemedOnly(t *testing.T, st *store.Store, requestRef strin
 		t.Fatalf("request after deemed approval = %s rev %d, want approved rev 3",
 			state, revision)
 	}
-	version := f6fReadVersion(t, st, "ob-jan")
-	if version.VersionNo != 1 || version.Kind != filing.ReturnKindDeemed ||
-		version.State != filing.ReturnStateHandedOver {
-		t.Fatalf("deemed version = %+v, want v1 deemed handed_over", version)
-	}
-	var obligationState, filedReturn, firstFiledOn string
-	var obligationRevision int
+	var kind, versionState string
+	var versionNo int
 	if err := st.QueryRow(t.Context(),
-		`SELECT state, filed_return, first_filed_on, revision FROM obligation
-		 WHERE reference = 'ob-jan'`).
-		Scan(&obligationState, &filedReturn, &firstFiledOn, &obligationRevision); err != nil {
-		t.Fatalf("read obligation after deemed approval: %v", err)
+		`SELECT version_no, kind, state FROM return_version
+		 WHERE "return" = $1 AND version_no = 1`, returnRef).
+		Scan(&versionNo, &kind, &versionState); err != nil {
+		t.Fatalf("read deemed version: %v", err)
 	}
-	if obligationState != filing.ObligationEscalated || filedReturn != "" ||
-		firstFiledOn != "" || obligationRevision != 1 {
-		t.Fatalf("obligation after deemed approval = %s filed=%q first=%q rev %d",
-			obligationState, filedReturn, firstFiledOn, obligationRevision)
+	if versionNo != 1 || kind != filing.ReturnKindDeemed ||
+		versionState != filing.ReturnStateHandedOver {
+		t.Fatalf("deemed version = v%d %s %s, want v1 deemed handed_over",
+			versionNo, kind, versionState)
+	}
+	if err := st.QueryRow(t.Context(),
+		`SELECT version_no, kind, state FROM return_version
+		 WHERE "return" = $1 AND version_no = 2`, returnRef).
+		Scan(&versionNo, &kind, &versionState); err != nil {
+		t.Fatalf("read actual version: %v", err)
+	}
+	if versionNo != 2 || kind != filing.ReturnKindOriginal ||
+		versionState != filing.ReturnStateAwaitingPrior {
+		t.Fatalf("actual version = v%d %s %s, want v2 original awaiting_prior",
+			versionNo, kind, versionState)
+	}
+	var obligationState, filedReturn string
+	if err := st.QueryRow(t.Context(),
+		`SELECT state, filed_return FROM obligation WHERE reference = 'ob-jan'`).
+		Scan(&obligationState, &filedReturn); err != nil {
+		t.Fatalf("read obligation after approved race: %v", err)
+	}
+	if obligationState != "filed" || filedReturn != returnRef {
+		t.Fatalf("obligation after approved race = %s filed=%q, want filed %s",
+			obligationState, filedReturn, returnRef)
 	}
 	if got := f2jCount(t, st,
 		`SELECT count(*) FROM return_version v JOIN tax_return tr
-		   ON tr.reference = v."return" WHERE tr.obligation = 'ob-jan'`); got != 1 {
-		t.Fatalf("versions for ob-jan = %d, want 1", got)
+		   ON tr.reference = v."return" WHERE tr.obligation = 'ob-jan'`); got != 2 {
+		t.Fatalf("versions for ob-jan = %d, want 2", got)
 	}
 }
 
@@ -270,11 +288,13 @@ func TestF6gApprovedDeemedAssessmentIsNotAutoRejected(t *testing.T) {
 	if approved.State != filing.RequestStateApproved {
 		t.Fatalf("approved state = %q, want approved", approved.State)
 	}
-	before := f6fSnapshot(t, f.st)
-	decodeF2fProblem(t, f.submitActual(actual.Reference, "f6g-approved"),
-		http.StatusConflict, "/return", string(domain.ReasonReturnAlreadyFiled))
-	assertF6fUnchanged(t, f.st, before)
-	assertF6gApprovedDeemedOnly(t, f.st, proposed.Reference)
+	submitted := f1lDecodeVersion(t, f.submitActual(actual.Reference, "f6g-approved"),
+		http.StatusCreated)
+	if submitted.Version != 2 || submitted.Kind != filing.ReturnKindOriginal ||
+		submitted.State != filing.ReturnStateAwaitingPrior {
+		t.Fatalf("actual version after approved deemed = %+v", submitted)
+	}
+	assertF6gApprovedDeemedWithActual(t, f.st, proposed.Reference, actual.Reference)
 }
 
 func TestF6gDeemedApprovalAndSubmissionRaceLeavesNoPendingRequest(t *testing.T) {
@@ -309,13 +329,14 @@ func TestF6gDeemedApprovalAndSubmissionRaceLeavesNoPendingRequest(t *testing.T) 
 			case filing.RequestStateAutoRejected:
 				assertF6gRaceAutoRejected(t, f, proposed.Reference, actual.Reference,
 					approval, submission)
+				assertF6gSingleOutcome(t, f.st, 1)
 			case filing.RequestStateApproved:
 				assertF6gRaceApproved(t, f, proposed.Reference, actual.Reference,
 					approval, submission)
+				assertF6gSingleOutcome(t, f.st, 2)
 			default:
 				t.Fatalf("race request state = %q, want auto_rejected or approved", state)
 			}
-			assertF6gSingleOutcome(t, f.st)
 		})
 	}
 }
@@ -331,17 +352,20 @@ func assertF6gRaceAutoRejected(t *testing.T, f *f6gFixture, requestRef, returnRe
 	assertF6gActualAssessed(t, f.st, returnRef)
 }
 
-func assertF6gRaceApproved(t *testing.T, f *f6gFixture, requestRef, _ string,
+func assertF6gRaceApproved(t *testing.T, f *f6gFixture, requestRef, returnRef string,
 	approval, submission *httptest.ResponseRecorder,
 ) {
 	t.Helper()
 	decodeF2fView(t, approval, http.StatusOK)
-	decodeF2fProblem(t, submission, http.StatusConflict, "/return",
-		string(domain.ReasonReturnAlreadyFiled))
-	assertF6gApprovedDeemedOnly(t, f.st, requestRef)
+	version := f1lDecodeVersion(t, submission, http.StatusCreated)
+	if version.Version != 2 || version.Kind != filing.ReturnKindOriginal ||
+		version.State != filing.ReturnStateAwaitingPrior {
+		t.Fatalf("race actual version = %+v", version)
+	}
+	assertF6gApprovedDeemedWithActual(t, f.st, requestRef, returnRef)
 }
 
-func assertF6gSingleOutcome(t *testing.T, st *store.Store) {
+func assertF6gSingleOutcome(t *testing.T, st *store.Store, wantVersions int64) {
 	t.Helper()
 	pending := f2jCount(t, st,
 		`SELECT count(*) FROM request WHERE kind = 'deemed_assessment'
@@ -351,8 +375,8 @@ func assertF6gSingleOutcome(t *testing.T, st *store.Store) {
 	}
 	if got := f2jCount(t, st,
 		`SELECT count(*) FROM return_version v JOIN tax_return tr
-		   ON tr.reference = v."return" WHERE tr.obligation = 'ob-jan'`); got != 1 {
-		t.Fatalf("versions for ob-jan after race = %d, want 1", got)
+		   ON tr.reference = v."return" WHERE tr.obligation = 'ob-jan'`); got != wantVersions {
+		t.Fatalf("versions for ob-jan after race = %d, want %d", got, wantVersions)
 	}
 }
 

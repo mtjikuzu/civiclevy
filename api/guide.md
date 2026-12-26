@@ -1688,9 +1688,13 @@ rejects. On approval a version of kind `deemed` is created on the obligation's
 return, assessed and handed over like any other, and the obligation stays
 overdue or escalated. The `deemed_assessment_approved` event is published, and
 `filing_deemed_assessment_notice` is released when Accounting acknowledges the
-handoff. A send back returns the request to the enforcement officer; the officer
-may change the estimate and resend, starting a fresh vote round so earlier votes
-no longer count.
+handoff. When an actual return is later assessed while that deemed version
+stands, one `deemed_replacement` handoff reverses the deemed posting and posts
+the actual one, the obligation moves to `filed`, lateness facts come from the
+actual filing day, and `deemed_assessment_replaced` is published; reading the
+replaced deemed version reports state `replaced`. A send back returns the
+request to the enforcement officer; the officer may change the estimate and
+resend, starting a fresh vote round so earlier votes no longer count.
 
 `POST /api/v1/group-extension-requests` lets an officer propose one extension
 for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`
@@ -1787,6 +1791,10 @@ A window that has not opened answers `409`
 `obligation_cancelled` and `obligation_waived`; an existing draft return
 answers `return_already_exists`; a filed obligation answers `return_already_filed`
 at `/return` naming the existing return so the client can offer an amendment.
+When the obligation has only a deemed version and no open draft, opening
+reuses that return and starts the draft for the actual return; submitting it
+replaces the deemed posting with the actual one in a `deemed_replacement`
+handoff and publishes `deemed_assessment_replaced`.
 
 `GET /api/v1/returns/{return}` returns the return revision, pinned definition
 version, currency, validated draft fields and, when present, schedule rows in
@@ -1850,7 +1858,8 @@ the standing version, issues its receipt, assesses it and publishes
 obligation's filed state or first filing day.
 
 `POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
-version (version 1 for an original). The `Idempotency-Key` header is required; a missing key answers `400`
+version (version 1 for an original; an actual return replacing a deemed version
+is version N+1 of kind `original`). The `Idempotency-Key` header is required; a missing key answers `400`
 `idempotency_key_required`, and repeating the same key with the same body
 returns the stored reply. Validation runs the same rules as the check route and
 blocking issues answer `422`; every warning whose code is sent back in
@@ -1869,7 +1878,8 @@ channels pass the channel to the same submission service; a counter filing for
 a segment named in `filing.paper.mandatoryElectronicSegments` answers `409`
 `electronic_filing_required` until a waiver exists. A return that already has
 a version answers `409` `return_already_filed` at `/return` naming the return
-so the client can offer an amendment; a missing draft answers `409`
+so the client can offer an amendment, except an actual return replacing a
+deemed-only return; a missing draft answers `409`
 `draft_missing` only when no version exists, an unusable draft `409`
 `draft_not_valid` and a missing or stale registration view `409`
 `registration_view_not_ready`.
