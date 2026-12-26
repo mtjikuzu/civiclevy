@@ -35,6 +35,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
@@ -81,6 +82,7 @@ type buildOptions struct {
 	filingStore      *store.Store
 	accountingStore  *store.Store
 	enforcementStore *store.Store
+	paymentsStore    *store.Store
 	filingMode       FilingMode
 }
 
@@ -171,6 +173,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithVerification(signer.VerificationHandler(st, c)),
 		server.RegistrationPage(pack),
 		server.WithRoute("/api/v1/parties/", party.NewHandler(svc)),
+		server.WithRoute(payments.Path, payments.NewHandler(config.paymentsStore, c, pack.FractionalDigits, getenv(payments.ModeEnv))),
 		server.WithRoute(statistics.Path, statistics.NewHandler(statistics.NewService(st, pack, c))),
 		server.WithRoute(quality.Path, quality.NewHandler(quality.NewService(st, pack, writer))),
 		server.WithRoute("/api/v1/migrations/", migration.NewHandler(migrationSvc)),
@@ -220,7 +223,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{
 			filing: config.filingStore, accounting: config.accountingStore,
-			enforcement: config.enforcementStore, registrations: regSvc,
+			enforcement: config.enforcementStore, payments: config.paymentsStore, registrations: regSvc,
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })

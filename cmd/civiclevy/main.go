@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
@@ -132,7 +133,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
 	services, err := wiring.BuildContext(ctx, stores.Registry, pack, c, getenv, logger,
 		wiring.WithFilingStore(stores.Filing), wiring.WithAccountingStore(stores.Accounting),
-		wiring.WithEnforcementStore(stores.Enforcement))
+		wiring.WithEnforcementStore(stores.Enforcement), wiring.WithPaymentsStore(stores.Payments))
 	if err != nil {
 		return nil, err
 	}
@@ -151,6 +152,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)
+	go wiring.RunAccountingRegistrationFill(ctx, stores, pack, c, logger)
 	return services.Routes, nil
 }
 
@@ -205,9 +207,8 @@ func ensureListener(ctx context.Context, getenv func(string) string, l net.Liste
 	return bound, nil
 }
 
-// buildReadiness opens the registry, Filing, simulated Accounting and
-// simulated Enforcement stores from DATABASE_URL, applies their migration
-// sets in order, and reports readiness only when every schema matches its
+// buildReadiness opens each module store from DATABASE_URL, applies migrations
+// in order and reports readiness only when every schema matches its
 // expected version. When the database is absent readiness stays unavailable;
 // the returned cleanup closes all stores.
 func buildReadiness(ctx context.Context, getenv func(string) string, logger *slog.Logger) (*wiring.Stores, server.ReadinessChecker, func(), error) {
@@ -238,33 +239,27 @@ func buildReadiness(ctx context.Context, getenv func(string) string, logger *slo
 func openConfiguredStores(ctx context.Context, dbURL string,
 	getenv func(string) string,
 ) (*wiring.Stores, error) {
-	registry, err := store.New(ctx, dbURL, store.WithProfileKey(
-		protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", "")))))
-	if err != nil {
-		return nil, fmt.Errorf("configure database: %w", err)
+	stores := &wiring.Stores{}
+	profile := store.WithProfileKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", ""))))
+	for _, module := range []struct {
+		dest    **store.Store
+		open    func(context.Context, string, ...store.Option) (*store.Store, error)
+		options []store.Option
+	}{
+		{&stores.Registry, store.New, []store.Option{profile}},
+		{&stores.Filing, wiring.OpenFilingStore, nil},
+		{&stores.Accounting, wiring.OpenAccountingStore, nil},
+		{&stores.Enforcement, wiring.OpenEnforcementStore, nil},
+		{&stores.Payments, payments.OpenStore, nil},
+	} {
+		st, err := module.open(ctx, dbURL, module.options...)
+		if err != nil {
+			stores.Close()
+			return nil, fmt.Errorf("configure database: %w", err)
+		}
+		*module.dest = st
 	}
-	filingStore, err := wiring.OpenFilingStore(ctx, dbURL)
-	if err != nil {
-		registry.Close()
-		return nil, fmt.Errorf("configure database: %w", err)
-	}
-	accountingStore, err := wiring.OpenAccountingStore(ctx, dbURL)
-	if err != nil {
-		registry.Close()
-		filingStore.Close()
-		return nil, fmt.Errorf("configure database: %w", err)
-	}
-	enforcementStore, err := wiring.OpenEnforcementStore(ctx, dbURL)
-	if err != nil {
-		registry.Close()
-		filingStore.Close()
-		accountingStore.Close()
-		return nil, fmt.Errorf("configure database: %w", err)
-	}
-	return &wiring.Stores{
-		Registry: registry, Filing: filingStore,
-		Accounting: accountingStore, Enforcement: enforcementStore,
-	}, nil
+	return stores, nil
 }
 
 func initModuleStores(ctx context.Context, stores *wiring.Stores, logger *slog.Logger) bool {
@@ -277,6 +272,7 @@ func initModuleStores(ctx context.Context, stores *wiring.Stores, logger *slog.L
 		{"filing", stores.Filing},
 		{"accounting", stores.Accounting},
 		{"enforcement", stores.Enforcement},
+		{"payments", stores.Payments},
 	}
 	for _, module := range modules {
 		if err := module.store.Init(ctx); err != nil {

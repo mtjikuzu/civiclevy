@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -91,6 +92,7 @@ type deliveryModuleStores struct {
 	filing        *store.Store
 	accounting    *store.Store
 	enforcement   *store.Store
+	payments      *store.Store
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -189,7 +191,7 @@ func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 	c clock.Clock, pack *countrypack.Pack, moduleStores deliveryModuleStores,
 ) error {
 	if moduleStores.accounting != nil {
-		if err := registry.Register(accountingRegistrationView(moduleStores.accounting, moduleStores.registrations)); err != nil {
+		if err := registry.Register(accountingRegistrationView(moduleStores.accounting, moduleStores.registrations, pack)); err != nil {
 			return fmt.Errorf("configure accounting registration view: %w", err)
 		}
 	}
@@ -206,6 +208,9 @@ func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
 	}
 	if moduleStores.enforcement != nil {
 		options = append(options, delivery.WithSource(enforcementOutboxSource(moduleStores.enforcement)))
+	}
+	if moduleStores.payments != nil {
+		options = append(options, delivery.WithSource(paymentsOutboxSource(moduleStores.payments)))
 	}
 	return options
 }
@@ -227,7 +232,8 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 		Source:    filing.SourceName,
 		EventType: filing.EventType(filing.ActionLiabilityHandoffRequested),
 	})
-	return subscriptions, receiver
+	subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType})
+	return subscriptions, accountingMessages(receiver)
 }
 
 // filingDestinationSender routes year end changes and filing resumptions to
