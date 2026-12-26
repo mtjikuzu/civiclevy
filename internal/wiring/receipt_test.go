@@ -40,7 +40,7 @@ func assertReceiptIntake(t *testing.T, h http.Handler, dispatcher *delivery.Disp
 	t.Run("suspended registration receives a cleared payment", func(t *testing.T) {
 		_, err := st.Exec(t.Context(), `INSERT INTO registration_view
 			(registration_reference,taxpayer_reference,tax_type,office,registration_status,tax_type_status,registry_revision)
-			VALUES ($1,'tp-1','vat','office','suspended','suspended',2)`, wiringRegistration)
+			VALUES ($1,'tp-1','vat','A','suspended','suspended',2)`, wiringRegistration)
 		if err != nil {
 			t.Fatal(err)
 		}

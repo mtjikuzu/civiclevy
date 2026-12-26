@@ -22,7 +22,7 @@ type Definition struct {
 	New    func() Instruction
 }
 
-// Instructions registers the ten refund and plan instructions. The three
+// Instructions registers the Payments instructions. The three
 // reference-only instructions share a shape but have distinct schema IDs.
 func Instructions() map[string]Definition {
 	return map[string]Definition{
@@ -34,6 +34,7 @@ func Instructions() map[string]Definition {
 		"refund_recalled":              {"RefundRecalled", func() Instruction { return &Refund{} }},
 		"refund_interest_due":          {"RefundInterestDue", func() Instruction { return &RefundInterestDue{} }},
 		"tourist_refund_paid":          {"TouristRefundPaid", func() Instruction { return &TouristRefundPaid{} }},
+		"payment_problem_reported":     {"PaymentProblemReported", func() Instruction { return &PaymentProblemReported{} }},
 		"plan_activated":               {"PlanActivated", func() Instruction { return &PlanActivated{} }},
 		"plan_terminated":              {"PlanTerminated", func() Instruction { return &PlanTerminated{} }},
 	}
@@ -45,7 +46,7 @@ type header struct {
 
 func (h *header) Marker() *domain.PayloadSchema { return &h.PayloadSchema }
 
-// Instruction is ordered by the reference of the refund, claim or plan.
+// Instruction is ordered by the business reference.
 type Instruction interface {
 	Subject() string
 	Marker() *domain.PayloadSchema
