@@ -202,24 +202,26 @@ func randomSuffix() string {
 	return hex.EncodeToString(buf)
 }
 
-// createSlots bounds how many CREATE DATABASE statements run at once on one
-// PostgreSQL server across every test process using it. go test runs packages
-// in parallel and each package runs its tests in parallel, so without a bound
-// a full local run starts hundreds of creations together and each one stalls
-// on the server's shared WAL and checkpoint I/O. A few slots keep the server
-// busy while giving every creation a predictable latency.
-const createSlots = 4
+// adminSlots bounds how many administrative database statements (CREATE
+// DATABASE and DROP DATABASE) run at once on one PostgreSQL server across every
+// test process using it. go test runs packages in parallel and each package
+// runs its tests in parallel, so without a bound a full local run starts
+// hundreds of creations and drops together. Both statements force a checkpoint
+// on the shared checkpointer, and a drop also emits a server-wide proc-signal
+// barrier, so they stall behind the server's shared WAL and checkpoint I/O. A
+// few shared slots keep the server busy while giving every administrative
+// statement a predictable latency.
+const adminSlots = 4
 
-// createSlotLockClass is the first key of the two-key advisory locks that
-// represent creation slots; the second key is the slot number.
-const createSlotLockClass int32 = 0x636c7663 // "clvc"
+// adminSlotLockClass is the first key of the two-key advisory locks that
+// represent administrative slots; the second key is the slot number.
+const adminSlotLockClass int32 = 0x636c7663 // "clvc"
 
-// CreateDatabase creates the database name on the server behind base, as a
-// copy of template when template is not empty and as an empty database
-// otherwise. It first waits, under ctx, for a server-wide creation slot.
-// When limit is positive it bounds the CREATE DATABASE statement itself,
-// once a slot is held, rather than the wait for a slot.
-func CreateDatabase(ctx context.Context, base, name, template string, limit time.Duration) error {
+// withAdminSlot takes a server-wide administrative slot on a pooled connection
+// to base, then runs statement with a context bounded by limit when limit is
+// positive. The wait for a slot is bound by ctx, not by limit, so callers queue
+// for their turn before the statement's own deadline applies.
+func withAdminSlot(ctx context.Context, base string, limit time.Duration, statement func(context.Context, *pgx.Conn) error) error {
 	pool, err := adminPool(ctx, base)
 	if err != nil {
 		return err
@@ -230,8 +232,8 @@ func CreateDatabase(ctx context.Context, base, name, template string, limit time
 	}
 	defer admin.Release()
 
-	if err := acquireCreateSlot(ctx, admin.Conn()); err != nil {
-		return fmt.Errorf("wait for database creation slot: %w", err)
+	if err := acquireAdminSlot(ctx, admin.Conn()); err != nil {
+		return fmt.Errorf("wait for database admin slot: %w", err)
 	}
 	// The pooled session stays open, so release the slot explicitly.
 	defer func() {
@@ -243,24 +245,35 @@ func CreateDatabase(ctx context.Context, base, name, template string, limit time
 		stmtCtx, cancel = context.WithTimeout(ctx, limit)
 		defer cancel()
 	}
-	// FILE_COPY copies the template files directly instead of replaying every
-	// block through WAL, which is several times faster for a disposable test
-	// database. A crash mid-copy cannot affect the source template, and the
-	// throwaway server needs no point-in-time recovery.
+	return statement(stmtCtx, admin.Conn())
+}
+
+// CreateDatabase creates the database name on the server behind base, as a
+// copy of template when template is not empty and as an empty database
+// otherwise. It first waits, under ctx, for a server-wide administrative slot.
+// When limit is positive it bounds the CREATE DATABASE statement itself, once a
+// slot is held, rather than the wait for a slot.
+func CreateDatabase(ctx context.Context, base, name, template string, limit time.Duration) error {
 	stmt := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
 	if template != "" {
 		stmt += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
 	}
+	// FILE_COPY copies the template files directly instead of replaying every
+	// block through WAL, which is several times faster for a disposable test
+	// database. A crash mid-copy cannot affect the source template, and the
+	// throwaway server needs no point-in-time recovery.
 	stmt += " STRATEGY = FILE_COPY"
-	_, err = admin.Exec(stmtCtx, stmt)
-	return err
+	return withAdminSlot(ctx, base, limit, func(stmtCtx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(stmtCtx, stmt)
+		return err
+	})
 }
 
 // CreateMigratedDatabase creates the database name on the server behind base
 // as a clone of the shared migrated template, building and sealing the
 // template first when no test binary has yet. Like CreateDatabase it waits,
-// under ctx, for a server-wide creation slot and bounds the CREATE DATABASE
-// statement itself by limit when limit is positive. Cloning copies the
+// under ctx, for a server-wide administrative slot and bounds the CREATE
+// DATABASE statement itself by limit when limit is positive. Cloning copies the
 // per-database schema and grants, while the roles themselves are cluster-wide
 // and already created by the template migration.
 func CreateMigratedDatabase(ctx context.Context, base, name string, limit time.Duration) error {
@@ -271,16 +284,32 @@ func CreateMigratedDatabase(ctx context.Context, base, name string, limit time.D
 	return CreateDatabase(ctx, base, name, template, limit)
 }
 
-// acquireCreateSlot takes a free creation slot for the session, or when all
-// are busy waits for one picked at random. The slot is a session advisory
+// DropDatabase drops the database name on the server behind base. Like
+// CreateDatabase it first waits, under ctx, for a server-wide administrative
+// slot, and when limit is positive it bounds the DROP DATABASE statement itself,
+// once a slot is held, rather than the wait for a slot. When force is true it
+// terminates other sessions still connected to name.
+func DropDatabase(ctx context.Context, base, name string, force bool, limit time.Duration) error {
+	stmt := "DROP DATABASE IF EXISTS " + pgx.Identifier{name}.Sanitize()
+	if force {
+		stmt += " WITH (FORCE)"
+	}
+	return withAdminSlot(ctx, base, limit, func(stmtCtx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(stmtCtx, stmt)
+		return err
+	})
+}
+
+// acquireAdminSlot takes a free administrative slot for the session, or when
+// all are busy waits for one picked at random. The slot is a session advisory
 // lock, so it is released when the session ends, even if the process dies.
-func acquireCreateSlot(ctx context.Context, conn *pgx.Conn) error {
+func acquireAdminSlot(ctx context.Context, conn *pgx.Conn) error {
 	start := randomSlot()
-	for i := range int32(createSlots) {
-		slot := (start + i) % createSlots
+	for i := range int32(adminSlots) {
+		slot := (start + i) % adminSlots
 		var got bool
 		if err := conn.QueryRow(ctx,
-			"SELECT pg_try_advisory_lock($1, $2)", createSlotLockClass, slot,
+			"SELECT pg_try_advisory_lock($1, $2)", adminSlotLockClass, slot,
 		).Scan(&got); err != nil {
 			return err
 		}
@@ -288,7 +317,7 @@ func acquireCreateSlot(ctx context.Context, conn *pgx.Conn) error {
 			return nil
 		}
 	}
-	_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", createSlotLockClass, start)
+	_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", adminSlotLockClass, start)
 	return err
 }
 
@@ -296,7 +325,7 @@ func acquireCreateSlot(ctx context.Context, conn *pgx.Conn) error {
 func randomSlot() int32 {
 	var b [1]byte
 	_, _ = rand.Read(b[:])
-	return int32(b[0]) % createSlots
+	return int32(b[0]) % adminSlots
 }
 
 // createDatabase creates name with no bound beyond ctx; see CreateDatabase.
@@ -304,19 +333,10 @@ func createDatabase(ctx context.Context, base, name, template string) error {
 	return CreateDatabase(ctx, base, name, template, 0)
 }
 
+// dropDatabase drops name without terminating other sessions and with no bound
+// beyond ctx; see DropDatabase.
 func dropDatabase(ctx context.Context, base, name string) error {
-	pool, err := adminPool(ctx, base)
-	if err != nil {
-		return err
-	}
-	admin, err := pool.Acquire(ctx)
-	if err != nil {
-		return err
-	}
-	defer admin.Release()
-
-	_, err = admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize())
-	return err
+	return DropDatabase(ctx, base, name, false, 0)
 }
 
 var adminPools = struct {
