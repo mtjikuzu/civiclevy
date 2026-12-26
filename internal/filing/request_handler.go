@@ -15,16 +15,18 @@ import (
 
 // Shared Filing request paths served by filing.NewRequestHandler.
 const (
-	ExtensionRequestsPath        = "/api/v1/obligations/{obligation}/extension-requests"
-	FilingRequestsPath           = "/api/v1/filing-requests/{request}"
-	FilingRequestDecisionPath    = "/api/v1/filing-requests/{request}/decision"
-	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
-	FilingWorkPath               = "/api/v1/filing-work"
-	CancellationRequestsPath     = "/api/v1/returns/{return}/cancellation-requests"
-	RevisionRequestsPath         = "/api/v1/returns/{return}/revision-requests"
-	WaiverRequestsPath           = "/api/v1/obligations/{obligation}/waiver-requests"
-	filingRequestAccessOwnerMode = "owner"
-	requestAccessOwnerOrStaff    = "owner_or_staff_scoped"
+	ExtensionRequestsPath              = "/api/v1/obligations/{obligation}/extension-requests"
+	FilingRequestsPath                 = "/api/v1/filing-requests/{request}"
+	FilingRequestDecisionPath          = "/api/v1/filing-requests/{request}/decision"
+	FilingRequestWithdrawalPath        = "/api/v1/filing-requests/{request}/withdrawal"
+	FilingWorkPath                     = "/api/v1/filing-work"
+	CancellationRequestsPath           = "/api/v1/returns/{return}/cancellation-requests"
+	RevisionRequestsPath               = "/api/v1/returns/{return}/revision-requests"
+	WaiverRequestsPath                 = "/api/v1/obligations/{obligation}/waiver-requests"
+	ElectronicFilingWaiverRequestsPath = "/api/v1/electronic-filing-waiver-requests"
+	filingRequestsLocationPrefix       = "/api/v1/filing-requests/"
+	filingRequestAccessOwnerMode       = "owner"
+	requestAccessOwnerOrStaff          = "owner_or_staff_scoped"
 )
 
 var requestAccess = httproute.Access{
@@ -61,8 +63,10 @@ var extensionRequestAccess = httproute.Access{
 
 var requestDecisionAccess = httproute.Access{
 	Roles: []string{
-		string(auth.RoleMaker), string(auth.RoleChecker), string(auth.RoleAuditor),
-		string(auth.RoleSupervisor), string(auth.RoleCommissioner), string(auth.RoleService),
+		string(auth.RoleAuditor), string(auth.RoleChecker),
+		string(auth.RoleCommissioner), string(auth.RoleEnforcementManager),
+		string(auth.RoleEnforcementOfficer), string(auth.RoleMaker),
+		string(auth.RoleService), string(auth.RoleSupervisor),
 	},
 	Ownership:         accessNoneValue,
 	Office:            accessStaffScopeValue,
@@ -100,6 +104,14 @@ var waiverRequestAccess = httproute.Access{
 	Description:       "A maker whose active office is in the obligation's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
 }
 
+var electronicFilingWaiverRequestAccess = httproute.Access{
+	Roles:             []string{string(auth.RoleMaker)},
+	Ownership:         accessNoneValue,
+	Office:            accessStaffScopeValue,
+	RequiresPrincipal: true,
+	Description:       "A maker whose active office is in the obligation's office and segment scope proposes a one-time electronic filing waiver for the taxpayer, return type and period. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.",
+}
+
 type requestHandler struct {
 	svc *RequestService
 }
@@ -121,6 +133,8 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(RevisionRequestsPath, h.handleCreateRevision, httproute.POST(returnMakerRequestAccess))
 	mux.Handle(GroupExtensionRequestsPath, h.handleCreateGroupExtension, httproute.POST(groupExtensionAccess))
 	mux.Handle(WaiverRequestsPath, h.handleCreateWaiver, httproute.POST(waiverRequestAccess))
+	mux.Handle(ElectronicFilingWaiverRequestsPath, h.handleCreateElectronicFilingWaiver,
+		httproute.POST(electronicFilingWaiverRequestAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -131,6 +145,28 @@ func (h requestHandler) handleCreateExtension(w http.ResponseWriter, r *http.Req
 
 func (h requestHandler) handleCreateWaiver(w http.ResponseWriter, r *http.Request) {
 	handleRequestCreation(w, r, h.svc.CreateWaiverRequest)
+}
+
+func (h requestHandler) handleCreateElectronicFilingWaiver(w http.ResponseWriter, r *http.Request) {
+	if !requireRequestMethod(w, r, http.MethodPost) {
+		return
+	}
+	actor, ok := requestPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var in ElectronicFilingWaiverRequestInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.svc.CreateElectronicFilingWaiverRequest(r.Context(), actor, in)
+	if err != nil {
+		writeRequestError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", filingRequestsLocationPrefix+view.Reference)
+	writeJSON(w, http.StatusCreated, view)
 }
 
 func handleRequestCreation[T any](w http.ResponseWriter, r *http.Request,
@@ -159,7 +195,7 @@ func handleSubjectRequestCreation[T any](w http.ResponseWriter, r *http.Request,
 		writeRequestError(w, r, err)
 		return
 	}
-	w.Header().Set("Location", "/api/v1/filing-requests/"+view.Reference)
+	w.Header().Set("Location", filingRequestsLocationPrefix+view.Reference)
 	writeJSON(w, http.StatusCreated, view)
 }
 

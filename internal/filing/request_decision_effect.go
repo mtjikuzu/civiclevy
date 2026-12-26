@@ -126,14 +126,20 @@ func checkExtensionSubjectChanged(ctx context.Context, tx pgx.Tx,
 func onlyClockRevisionChanges(ctx context.Context, tx pgx.Tx,
 	ref string, fromRevision, toRevision int,
 ) (bool, error) {
+	return onlyClockRevisionChangesAllow(ctx, tx, ref, fromRevision, toRevision,
+		obligationCauseOpened, obligationCauseOverdue)
+}
+
+func onlyClockRevisionChangesAllow(ctx context.Context, tx pgx.Tx,
+	ref string, fromRevision, toRevision int, allowed ...string,
+) (bool, error) {
 	var maxSequence, nonClock int
 	if err := tx.QueryRow(ctx,
 		`SELECT COALESCE(MAX(sequence), 0),
-		        COALESCE(SUM(CASE WHEN sequence > $2 AND cause NOT IN ($3, $4)
+		        COALESCE(SUM(CASE WHEN sequence > $2 AND cause <> ALL($3::text[])
 		                          THEN 1 ELSE 0 END), 0)
 		 FROM obligation_history WHERE obligation = $1`,
-		ref, fromRevision, obligationCauseOpened, obligationCauseOverdue).
-		Scan(&maxSequence, &nonClock); err != nil {
+		ref, fromRevision, allowed).Scan(&maxSequence, &nonClock); err != nil {
 		return false, fmt.Errorf("inspect obligation history for %s: %w", ref, err)
 	}
 	return maxSequence >= toRevision && nonClock == 0, nil

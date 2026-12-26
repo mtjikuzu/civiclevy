@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	requestColumns   = `reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, payload, schedule, reason, revision`
+	requestColumns   = `reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, payload, schedule, reason, revision, vote_round`
 	requestOpenQuery = `SELECT state FROM request
 		WHERE kind = $1 AND subject_kind = $2 AND subject_reference = $3
 		  AND state IN ('draft', 'proposed', 'sent_back')
@@ -645,14 +645,17 @@ func loadObligationForRequest(ctx context.Context, tx pgx.Tx,
 }
 
 func insertRequest(ctx context.Context, tx pgx.Tx, req Request) error {
+	if req.VoteRound < 1 {
+		req.VoteRound = 1
+	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO request
 		 (reference, kind, subject_kind, subject_reference, subject_revision, state,
-		  proposed_by, office, payload, schedule, reason, revision)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		  proposed_by, office, payload, schedule, reason, revision, vote_round)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		req.Reference, req.Kind, req.SubjectKind, req.SubjectReference,
 		req.SubjectRevision, req.State, req.ProposedBy, req.Office,
-		req.Payload, req.Schedule, req.Reason, req.Revision)
+		req.Payload, req.Schedule, req.Reason, req.Revision, req.VoteRound)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
@@ -686,7 +689,7 @@ func loadRequest(ctx context.Context, q requestQuerier, ref string, forUpdate bo
 	err := q.QueryRow(ctx, query, ref).Scan(
 		&req.Reference, &req.Kind, &req.SubjectKind, &req.SubjectReference,
 		&req.SubjectRevision, &req.State, &req.ProposedBy, &req.Office,
-		&req.Payload, &req.Schedule, &req.Reason, &req.Revision)
+		&req.Payload, &req.Schedule, &req.Reason, &req.Revision, &req.VoteRound)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, false, nil
 	}
@@ -773,6 +776,8 @@ func applyRequestPayload(view *RequestView, req Request) error {
 		return applyExtensionPayload(view, req)
 	case RequestKindGroupExtension:
 		return applyGroupExtensionPayload(view, req)
+	case RequestKindElectronicFilingWaiver:
+		return applyElectronicFilingWaiverPayload(view, req)
 	case RequestKindIntakeCorrection:
 		return applyIntakeCorrectionPayload(view, req)
 	case RequestKindOfficerRevision:
@@ -807,6 +812,16 @@ func applyGroupExtensionPayload(view *RequestView, req Request) error {
 	view.ReturnType = payload.ReturnType
 	view.PeriodStart = payload.PeriodStart
 	view.NewDueDate = payload.NewDueDate
+	return nil
+}
+
+func applyElectronicFilingWaiverPayload(view *RequestView, req Request) error {
+	var payload ElectronicFilingWaiverPayload
+	if err := json.Unmarshal(req.Payload, &payload); err != nil {
+		return fmt.Errorf("decode electronic filing waiver payload for %s: %w", req.Reference, err)
+	}
+	view.ReturnType = payload.ReturnType
+	view.PeriodStart = payload.PeriodStart
 	return nil
 }
 
