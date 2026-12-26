@@ -73,6 +73,7 @@ info:
     Conflict reason codes:
     - `conflict`
     - `stale_revision`
+    - `revision_conflict`
     - `profile_superseded`
     - `invalid_state`
     - `not_allowed`
@@ -3974,6 +3975,162 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accounting-requests/{request}:
+    get:
+      operationId: get_api_v1_accounting_requests_request
+      tags: [Accounting]
+      summary: Read an accounting request
+      description: Returns the saved payload. A private draft is invisible to other officers, including after cancellation.
+      parameters:
+        - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: private_draft
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff see submitted work in their office and their own drafts.
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: example
+                maker: principal-accounting-a
+                amount: '10.00'
+                state: draft
+                revision: 1
+                payload: { note: Example }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/accounting-requests/{request}/submission:
+    post:
+      operationId: post_api_v1_accounting_requests_request_submission
+      tags: [Accounting]
+      summary: Submit a draft for approval
+      description: Validates the saved payload and moves the draft to pending_approval. A stale revision returns 409 revision_conflict.
+      parameters:
+        - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountingRequestRevision' }
+            example: { revision: 1 }
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: example
+                maker: principal-accounting-a
+                amount: '10.00'
+                state: pending_approval
+                revision: 2
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/accounting-requests/{request}/cancellation:
+    post:
+      operationId: post_api_v1_accounting_requests_request_cancellation
+      tags: [Accounting]
+      summary: Cancel a draft
+      description: Removes the draft from work. A submitted request returns 409 invalid_state at its current revision.
+      parameters:
+        - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountingRequestRevision' }
+            example: { revision: 1 }
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: example
+                maker: principal-accounting-a
+                amount: '10.00'
+                state: cancelled
+                revision: 2
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/accounting-work:
+    get:
+      operationId: get_api_v1_accounting_work
+      tags: [Accounting]
+      summary: List accounting work
+      description: Lists private drafts and pending work in descending ID order. Use the last ID as before to continue.
+      parameters:
+        - { name: before, in: query, schema: { type: integer, format: int64, minimum: 1 }, example: 8 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: private_draft
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff see submitted work in their office and their own drafts.
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 100
+                items: { $ref: '#/components/schemas/AccountingRequest' }
+              example: []
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-jobs:
     get:
       operationId: get_api_v1_accounting_jobs
@@ -12648,6 +12805,25 @@ components:
             children:
               type: array
               items: { $ref: '#/components/schemas/LedgerAccountNode' }
+    AccountingRequestRevision:
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+    AccountingRequest:
+      type: object
+      required: [id, request_reference, kind, state, amount, maker, revision]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        request_reference: { type: string }
+        kind: { type: string }
+        state: { type: string, enum: [draft, pending_approval, cancelled] }
+        maker: { type: string }
+        amount: { type: string, description: Decimal amount at the pack scale. }
+        taxpayer_reference: { type: string }
+        payload: { type: object, description: Kind-specific fields included only on a detail read. }
+        revision: { type: integer, minimum: 1 }
     AccountingJob:
       type: object
       required: [id, kind, as_of, cutoff, pack_version, state, processed, failed, checkpoint, started_at, revision]
@@ -12670,6 +12846,7 @@ components:
       enum:
         - conflict
         - stale_revision
+        - revision_conflict
         - profile_superseded
         - invalid_state
         - not_allowed

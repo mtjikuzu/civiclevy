@@ -152,6 +152,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
+	accountingRequests := accounting.NewRequests(config.accountingStore, pack, writer).Handler()
 	chart := accounting.NewChartHandler(config.accountingStore, pack, writer)
 	svc := party.NewService(st, pack, writer, c)
 	if err := svc.SetFieldKeys(getenv("CIVICLEVY_FIELD_KEYS")); err != nil {
@@ -170,6 +171,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	svc.SetOwnershipKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", ""))))
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
+		server.WithRoute(accounting.RequestsPath, accountingRequests),
+		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithStatusList(signer.StatusHandler(st, c)),

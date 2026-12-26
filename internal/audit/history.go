@@ -91,6 +91,16 @@ func WithDelegation(ctx context.Context, client, party, mandate string) context.
 // transition also appends its CloudEvents 1.0 record to the outbox through the
 // same db handle so the history and event commit or roll back together.
 func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecord) error {
+	return w.writeHistory(ctx, db, r, true)
+}
+
+// WriteLocalHistory records a change and its mutation audit without publishing
+// a registry lifecycle event for a module-private state transition.
+func (w *Writer) WriteLocalHistory(ctx context.Context, db store.DBTX, r HistoryRecord) error {
+	return w.writeHistory(ctx, db, r, false)
+}
+
+func (w *Writer) writeHistory(ctx context.Context, db store.DBTX, r HistoryRecord, publish bool) error {
 	fields := r.ChangedFields
 	if fields == nil {
 		fields = []string{}
@@ -124,7 +134,7 @@ func (w *Writer) WriteHistory(ctx context.Context, db store.DBTX, r HistoryRecor
 	if err := w.writeHistoryMutation(ctx, db, r, now); err != nil {
 		return err
 	}
-	if !isLifecycleTransition(r) && !isFilingStatusFact(r) {
+	if !publish || (!isLifecycleTransition(r) && !isFilingStatusFact(r)) {
 		return nil
 	}
 	// Use the same reference classification as the timeline for writers
