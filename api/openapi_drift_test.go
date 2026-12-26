@@ -296,7 +296,8 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && item.Path == "/api/v1/return-submission-batches" {
 		return "202"
 	}
-	if item.Method == "POST" && (item.Path == "/api/v1/parties/drafts" ||
+	if item.Method == "POST" && (item.Path == "/api/v1/simulated-payments/messages" ||
+		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/nil-return" ||

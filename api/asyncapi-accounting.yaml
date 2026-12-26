@@ -10,6 +10,10 @@ info:
     a new version. Instants are in UTC and days follow the pack time zone.
 defaultContentType: application/json
 x-catalogue:
+  payment_cleared:
+    - '#/channels/payments/messages/payment_cleared'
+  instruction_refused:
+    - '#/channels/instructions/messages/instruction_refused'
   liability_handoff_acknowledged:
     - '#/channels/accounting/messages/liability_handoff_acknowledged'
   liability_handoff_refused:
@@ -17,6 +21,22 @@ x-catalogue:
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
 channels:
+  payments:
+    address: payments.clearances
+    x-source: urn:civiclevy:payments
+    messages:
+      payment_cleared:
+        summary: Payments supplies evidence of a cleared payment.
+        x-actions: [payment_cleared]
+        payload: {$ref: '#/components/schemas/PaymentCleared'}
+  instructions:
+    address: accounting.instructions
+    x-source: urn:civiclevy:accounting
+    messages:
+      instruction_refused:
+        summary: Accounting could not apply an instruction from a source other than Filing.
+        x-actions: [instruction_refused]
+        payload: {$ref: '#/components/schemas/InstructionRefused'}
   accounting:
     address: accounting.liability_handoffs
     x-source: urn:civiclevy:accounting
@@ -38,6 +58,12 @@ channels:
         x-actions: [liability_handoff_requested]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
 operations:
+  payments:
+    action: receive
+    channel: {$ref: '#/channels/payments'}
+  instructions:
+    action: send
+    channel: {$ref: '#/channels/instructions'}
   accounting:
     action: send
     channel: {$ref: '#/channels/accounting'}
@@ -62,6 +88,39 @@ components:
           oneOf:
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
+            - {$ref: '#/components/schemas/InstructionRefused'}
+    InstructionRefused:
+      type: object
+      required: [schema_id, schema_version, source, message, reference, reason]
+      properties:
+        schema_id: {type: string, const: InstructionRefused}
+        schema_version: {type: integer, const: 1}
+        source: {type: string, minLength: 1, description: CloudEvents source of the original instruction.}
+        message: {type: string, minLength: 1}
+        reference: {type: string, minLength: 1}
+        reason: {type: string, minLength: 1}
+    PaymentCleared:
+      type: object
+      required: [schema_id, schema_version, payment_reference, amount, currency, value_date, channel, bank_account]
+      properties:
+        schema_id: {type: string, const: PaymentCleared}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive decimal string at the pack scale.}
+        currency: {type: string, minLength: 1}
+        value_date: {type: string, format: date}
+        channel: {type: string, minLength: 1}
+        bank_account: {type: string, minLength: 1}
+        target: {$ref: '#/components/schemas/PaymentTarget'}
+    PaymentTarget:
+      type: object
+      description: Supply a registration and tax type together, a liability, a plan or a purpose. Omit target for unidentified evidence.
+      properties:
+        registration_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        liability_reference: {type: string, minLength: 1}
+        plan_reference: {type: string, minLength: 1}
+        purpose: {type: string, minLength: 1}
     LiabilityHandoffAcknowledged:
       type: object
       required: [schema_id, schema_version, handoff_reference, business_references, journal_reference, acknowledged_at]
