@@ -22,6 +22,7 @@ type PaymentCleared struct {
 	SchemaVersion    int            `json:"schema_version"`
 	PaymentReference string         `json:"payment_reference"`
 	Amount           string         `json:"amount"`
+	SettledAmount    *string        `json:"settled_amount,omitempty"`
 	Currency         string         `json:"currency"`
 	ValueDate        string         `json:"value_date"`
 	Channel          string         `json:"channel"`
@@ -66,6 +67,11 @@ func (p PaymentCleared) valid() bool {
 	}
 	if amount, err := domain.ParseDecimal(p.Amount, 9); err != nil || amount.IsZero() {
 		return false
+	}
+	if p.SettledAmount != nil {
+		if settled, err := domain.ParseDecimal(*p.SettledAmount, 9); err != nil || settled.IsZero() {
+			return false
+		}
 	}
 	return p.Target.valid()
 }

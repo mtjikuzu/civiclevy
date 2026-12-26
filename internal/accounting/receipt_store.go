@@ -61,15 +61,20 @@ func (r PaymentCleared) grantCredit(ctx context.Context, tx pgx.Tx, accountID in
 	return id, err
 }
 
-func (r PaymentCleared) insertReceipt(ctx context.Context, tx pgx.Tx, entryID, creditID, minor int64) (string, error) {
+func (r PaymentCleared) insertReceipt(ctx context.Context, tx pgx.Tx, entryID, creditID int64, v receiptValue) (string, error) {
 	var ref string
-	t := r.Target
+	var t PaymentTarget
+	if r.Target != nil {
+		t = *r.Target
+	}
 	err := tx.QueryRow(ctx, `INSERT INTO receipt
 		(source,payment_reference,entry_id,credit_id,amount_minor,value_on,channel,bank_account,
-		 purpose,registration_reference,tax_type,liability_reference,plan_reference,state)
-		VALUES ($1,$2,$3,$4,$5,$6::text::date,$7,$8,NULLIF($9,''),NULLIF($10,''),NULLIF($11,''),
-		        NULLIF($12,''),NULLIF($13,''),'applied') RETURNING receipt_reference`,
-		paymentcontract.Source, r.PaymentReference, entryID, creditID, minor, r.ValueDate, r.Channel, r.BankAccount,
-		t.Purpose, t.RegistrationReference, t.TaxType, t.LiabilityReference, t.PlanReference).Scan(&ref)
+		 purpose,registration_reference,tax_type,liability_reference,plan_reference,state,
+		 original_currency,original_amount,fx_rate,settled_minor)
+		VALUES ($1,$2,$3,NULLIF($4::bigint,0),$5,$6::text::date,$7,$8,NULLIF($9,''),NULLIF($10,''),NULLIF($11,''),
+		        NULLIF($12,''),NULLIF($13,''),$14,NULLIF($15,''),NULLIF($16,''),NULLIF($17,''),NULLIF($18::bigint,0)) RETURNING receipt_reference`,
+		paymentcontract.Source, r.PaymentReference, entryID, creditID, v.amount.MinorUnits(), r.ValueDate, r.Channel, r.BankAccount,
+		t.Purpose, t.RegistrationReference, t.TaxType, t.LiabilityReference, t.PlanReference, v.state(),
+		v.originalCurrency, v.originalAmount, v.rate, v.settled.MinorUnits()).Scan(&ref)
 	return ref, err
 }

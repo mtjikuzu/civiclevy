@@ -190,6 +190,7 @@ const (
 	ReasonJobRunning         Code = "job_running"
 	ReasonTotalsNotCurrent   Code = "totals_not_current"
 	ReasonAlreadyVoted       Code = "already_voted"
+	ReasonBudgetNotApproved  Code = "budget_not_approved"
 	ReasonBudgetVersionStale Code = "budget_version_stale"
 	ReasonCreditReserved     Code = "credit_reserved"
 
@@ -268,6 +269,7 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
+		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
 	}
 }
