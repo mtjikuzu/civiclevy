@@ -470,6 +470,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `profile_superseded`
 - `invalid_state`
 - `already_voted`
+- `budget_version_stale`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -736,6 +737,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
 | POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
+| POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
+| GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
 | POST | `/api/v1/accounting-requests/{request}/decision` | `post_api_v1_accounting_requests_request_decision` |
@@ -2585,3 +2588,36 @@ reason. The maker can cancel it or correct and resubmit the same request.
 Resubmission validates the corrected payload and pins a fresh schedule.
 Earlier votes stay on record and do not count toward the new approval.
 Each officer can vote only once on the request.
+
+### Revenue budgets
+
+An accounting officer can draft a budget with `POST /api/v1/revenue-budgets`.
+The illustrative pack starts its fiscal year in April. Fiscal year 2026 runs
+from April 2025 through March 2026. The request amount is the sum of the lines.
+
+```json
+{
+  "fiscal_year": 2026,
+  "lines": [
+    {"month":"2025-04","tax_type":"vat","ledger_account":"4100","office":"A","amount":"12.34"}
+  ]
+}
+```
+
+Use the returned `request_reference` and `revision` with the submission and
+decision routes above. To correct a draft or returned request, include both
+fields in a new POST with all lines. Use a fresh `Idempotency-Key` for each
+change. Each combination of month, tax type, account and office occurs once.
+Submission rejects an expense account with `422 account_not_revenue` at
+`/lines/0/ledger_account` and an out-of-year month with `422 month_outside_year`
+at `/lines/0/month` for the first line.
+
+After final approval, officers in the originating office can read
+`GET /api/v1/revenue-budgets/AR-8` using the approved request reference.
+The response includes the version, lines, voucher and approving officers.
+To revise version 1, submit a new draft with `"replaces_version": 1`, the
+same fiscal year and the full replacement lines. Omit the old request
+reference and revision. Approval makes version 2 current. Version 1 stays
+readable as `superseded` at its original URL. Submission and final approval
+return `409 budget_version_stale` if the base has changed. Review the current
+version before proposing another revision.

@@ -29,6 +29,7 @@
   "name": "Republic of Example",
   "accounting": {
     "approvals": {
+      "revenue_budget": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "adjustment": {
         "bands": [
           {"from": "0", "until": "10", "chain": [{"role": "accounting_supervisor", "minimum": 1}]},
@@ -39,7 +40,7 @@
     "vouchers": {
       "fiscalYearStartMonth": 4,
       "types": {
-        "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
+        "revenue_budget": "RB", "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
         "penalty": "P1", "waiver": "P2", "refund": "RP", "set_off": "NP",
         "write_off_w1": "W1", "write_off_w2": "W2", "write_off_w3": "W3", "write_off_w4": "W4"
       }

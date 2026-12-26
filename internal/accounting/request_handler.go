@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -21,7 +22,7 @@ const (
 )
 
 // Handler exposes the common operations for registered kinds.
-func (s *Requests) Handler() http.Handler {
+func (s *Requests) Handler() *httproute.Mux {
 	read := httproute.GET(httproute.Access{
 		Roles: s.pack.Permissions[readAccount], Ownership: "private_draft", Office: staffScope, RequiresPrincipal: true,
 		Description: "Accounting staff see submitted work in their office and their own drafts.",
@@ -54,6 +55,10 @@ func (s *Requests) route(next string) http.HandlerFunc {
 			s.changeHTTP(w, r, next)
 		}))
 	}
+	return s.protect(method, next, handler)
+}
+
+func (s *Requests) protect(method, next string, handler http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		switch p, ok := auth.PrincipalFrom(r.Context()); {
@@ -160,6 +165,14 @@ func invalidRequestNumber(w http.ResponseWriter, r *http.Request, pointer string
 }
 
 func writeRequestResult(w http.ResponseWriter, r *http.Request, result any, err error) {
+	if issues, ok := errors.AsType[requestIssues](err); ok {
+		fields := make([]api.FieldError, len(issues))
+		for i, issue := range issues {
+			fields[i] = api.FieldError{Pointer: issue.Pointer, Reason: string(issue.Reason), Detail: issue.Detail}
+		}
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()), Errors: fields})
+		return
+	}
 	if err != nil {
 		api.WriteErrorProblem(w, r, err)
 		return

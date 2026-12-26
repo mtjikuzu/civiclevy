@@ -132,6 +132,9 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 	}
 	event := requestEvent(c.actor, c.correlation, purpose)
 	event.Reason = string(de.Reason())
+	if issues, ok := errors.AsType[requestIssues](err); ok {
+		event.Reason = issues.Error()
+	}
 	auditErr := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return audit.NewWriter(s.clock).RecordActionFailed(ctx, tx, event)
 	})
@@ -171,7 +174,7 @@ func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestCha
 		return s.insertDraft(ctx, tx, c)
 	}
 	if c.next == pendingState && r.editable() {
-		if err := s.kinds[r.Kind].Validate(ctx, tx, r.Payload); err != nil {
+		if err := s.kinds[r.Kind].Validate(ctx, tx, r.ID, r.Payload); err != nil {
 			return Request{}, err
 		}
 		var err error

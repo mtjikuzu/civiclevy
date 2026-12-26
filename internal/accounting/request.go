@@ -41,14 +41,14 @@ type Request struct {
 	Revision      int                `json:"revision"`
 }
 
-// RequestKind binds both operations to the same payload type. Validation runs
-// against the saved draft in the submission transaction. Posting is reserved
-// for completion and is never invoked by submission.
+// RequestKind passes the saved request ID and typed payload to both hooks.
+// Validate runs on submission. Post runs only on the final approval, so a
+// kind can link its records to the request and its votes in the same commit.
 type RequestKind[T any] struct {
 	Name       string
 	Permission string
-	Validate   func(context.Context, pgx.Tx, T) error
-	Post       func(context.Context, pgx.Tx, T) error
+	Validate   func(context.Context, pgx.Tx, int64, T) error
+	Post       func(context.Context, pgx.Tx, int64, T) error
 }
 
 // Draft is supplied by the kind's own route. Its taxpayer is fixed at creation.
@@ -66,13 +66,13 @@ type Drafts[T any] struct {
 
 type requestRules = RequestKind[json.RawMessage]
 
-func withPayload[T any](handle func(context.Context, pgx.Tx, T) error) func(context.Context, pgx.Tx, json.RawMessage) error {
-	return func(ctx context.Context, tx pgx.Tx, raw json.RawMessage) error {
+func withPayload[T any](handle func(context.Context, pgx.Tx, int64, T) error) func(context.Context, pgx.Tx, int64, json.RawMessage) error {
+	return func(ctx context.Context, tx pgx.Tx, id int64, raw json.RawMessage) error {
 		var payload T
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return err
 		}
-		return handle(ctx, tx, payload)
+		return handle(ctx, tx, id, payload)
 	}
 }
 
@@ -180,3 +180,12 @@ func revisionConflict() error {
 }
 
 func (r Request) editable() bool { return r.State == draftState || r.State == sentBackState }
+
+type requestIssues []domain.ConflictInfo
+
+func (issues requestIssues) Error() string { return string(issues[0].Reason) }
+func (issues requestIssues) Unwrap() error { return domain.ErrInvalid }
+
+func (issues *requestIssues) add(pointer string, reason domain.Code, detail string) {
+	*issues = append(*issues, domain.ConflictInfo{Pointer: pointer, Reason: reason, Detail: detail})
+}
