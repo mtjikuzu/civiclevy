@@ -34,7 +34,7 @@ func TestExampleInputs(t *testing.T) {
 	}
 	p := f.ClearedPayment("PAY1", 405)
 	target := p["target"].(acctest.Payload)
-	if p["amount"] != "4.05" || p["currency"] != f.Pack.Currency || p["value_on"] != h.FiledOn ||
+	if p["amount"] != "4.05" || p["currency"] != f.Pack.Currency || p["value_date"] != h.FiledOn ||
 		target["registration_reference"] != h.RegistrationReference || target["tax_type"] != h.TaxType ||
 		!slices.ContainsFunc(f.Pack.Accounting.BankAccounts, func(b countrypack.BankAccount) bool {
 			return b.Purpose == "collection" && b.Code == p["bank_account"]

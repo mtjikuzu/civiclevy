@@ -92,6 +92,7 @@ type Requests struct {
 	clock          clock.Clock
 	kinds          map[string]requestRules
 	adjustments    *Drafts[adjustment]
+	waivers        *Drafts[waiver]
 	ledgerVouchers *Drafts[ledgerVoucher]
 }
 
@@ -136,6 +137,7 @@ type requestChange struct {
 	next        string
 	kind        string
 	account     string
+	liability   string
 	taxpayer    string
 	amount      int64
 	payload     json.RawMessage
