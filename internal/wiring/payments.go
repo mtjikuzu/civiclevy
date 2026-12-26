@@ -53,7 +53,7 @@ func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
 	return event, nil
 }
 
-func paymentMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack) (*accounting.Service, error) {
+func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack, realHandoffs bool) (*accounting.Service, error) {
 	hasRule := func(kind string) bool {
 		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
 			return rule.Kind == kind
@@ -62,7 +62,11 @@ func paymentMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack) (*
 	publish := func(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.InstructionRefused) error {
 		return simulated.AppendReply(ctx, tx, "instruction-refused-"+id, simulated.ActionInstructionRefused, r.Reference, at, r)
 	}
-	return accounting.NewService(hasRule, accounting.TouristRefundHandler(st, c, pack, publish))
+	handlers := []accounting.MovementHandler{accounting.TouristRefundHandler(st, c, pack, publish)}
+	if realHandoffs {
+		handlers = append(handlers, accounting.AssessmentHandler(pack, c))
+	}
+	return accounting.NewService(hasRule, handlers...)
 }
 
 // Check ownership before routing other sources to the Filing handoff receiver.

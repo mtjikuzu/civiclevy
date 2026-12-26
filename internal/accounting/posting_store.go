@@ -113,3 +113,22 @@ func matchJournal(rows pgx.Rows, digests []string) (postedJournal, error) {
 	j.RecordedAt = j.RecordedAt.UTC()
 	return j, nil
 }
+
+// A new liability needs a due date even if its first entry has no lines.
+type initialDueDate struct {
+	liabilityID                  int64
+	dueOn, statutoryDueOn, cause string
+}
+
+func recordInitialDueDates(ctx context.Context, tx pgx.Tx, at time.Time, dates []initialDueDate) ([]int64, error) {
+	ids := make([]int64, len(dates))
+	for i, d := range dates {
+		_, err := tx.Exec(ctx, `INSERT INTO liability_due_date (liability_id,due_on,statutory_due_on,cause,recorded_at)
+			VALUES ($1,$2::text::date,$3::text::date,$4,$5)`, d.liabilityID, d.dueOn, d.statutoryDueOn, d.cause, at)
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = d.liabilityID
+	}
+	return ids, nil
+}

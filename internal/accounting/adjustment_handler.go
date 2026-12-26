@@ -34,7 +34,11 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 		return nil, err
 	}
 	s.adjustments = drafts
-	return s.Handler(), nil
+	mux := s.Handler()
+	if err := s.mountBudgets(mux); err != nil {
+		return nil, err
+	}
+	return mux, nil
 }
 
 func (s *Requests) adjustmentHTTP(w http.ResponseWriter, r *http.Request) {

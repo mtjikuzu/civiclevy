@@ -77,6 +77,7 @@ info:
     - `profile_superseded`
     - `invalid_state`
     - `already_voted`
+    - `budget_version_stale`
     - `not_allowed`
     - `already_resolved`
     - `taxpayer_not_active`
@@ -4139,6 +4140,83 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/revenue-budgets:
+    post:
+      operationId: post_api_v1_revenue_budgets
+      tags: [Accounting]
+      summary: Draft a revenue budget or correct a proposal
+      description: Supply request_reference and revision together to replace a draft or returned proposal. Submit through the accounting request route. Submission checks the fiscal year, revenue accounts and current version.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting makers create or correct their own budget drafts in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RevenueBudgetDraft' }
+            example:
+              fiscal_year: 2026
+              lines:
+                - { month: '2025-04', tax_type: vat, ledger_account: '4100', office: A, amount: '12.34' }
+      responses:
+        '200':
+          description: Saved request with the annual total
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example: { id: 8, request_reference: AR-8, kind: revenue_budget, maker: principal-accounting-a, amount: '12.34', state: draft, revision: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/revenue-budgets/{budget}:
+    get:
+      operationId: get_api_v1_revenue_budgets_budget
+      tags: [Accounting]
+      summary: Read an approved revenue budget and its approvals
+      description: Use the request reference of any approved version, including a superseded version.
+      parameters:
+        - { name: budget, in: path, required: true, schema: { type: string }, example: AR-8 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff read approved budget versions in their office.
+      responses:
+        '200':
+          description: Budget version and the officers who approved it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RevenueBudget' }
+              example:
+                request_reference: AR-8
+                voucher_number: 26RB000001
+                maker: principal-accounting-a
+                fiscal_year: 2026
+                version: 1
+                state: current
+                lines:
+                  - { month: '2025-04', tax_type: vat, ledger_account: '4100', office: A, amount: '12.34' }
+                approvals:
+                  - { actor: principal-supervisor-a, level: accounting_supervisor }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/taxpayer-accounts/{account}/adjustments:
     post:
       operationId: post_api_v1_taxpayer_accounts_account_adjustments
@@ -4284,7 +4362,7 @@ paths:
       operationId: post_api_v1_accounting_requests_request_submission
       tags: [Accounting]
       summary: Submit a draft or corrected request for approval
-      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict.
+      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict. Revenue budgets reject account_not_revenue and month_outside_year at the affected line fields with 422, and budget_version_stale with 409.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -13203,6 +13281,46 @@ components:
       properties:
         taxpayer_balance: { type: string, description: Sum of the taxpayer account balances at the same cutoff }
         matches: { type: boolean, description: The sum equals the chart account balance }
+    RevenueBudgetLine:
+      type: object
+      additionalProperties: false
+      required: [month, tax_type, ledger_account, office, amount]
+      properties:
+        month: { type: string, description: Calendar month in YYYY-MM format within the fiscal year. }
+        tax_type: { type: string }
+        ledger_account: { type: string, description: Active revenue account code. }
+        office: { type: string, description: Revenue office code from the pack. }
+        amount: { type: string, description: Nonnegative decimal amount at the pack scale. }
+    RevenueBudgetDraft:
+      type: object
+      additionalProperties: false
+      required: [fiscal_year, lines]
+      properties:
+        fiscal_year: { type: integer, minimum: 1, maximum: 9999, description: Year in which the fiscal period ends. }
+        replaces_version: { type: integer, minimum: 1, description: Current version of the same year. Omit for the first budget. }
+        request_reference: { type: string, description: Only for edits to an existing proposal. }
+        revision: { type: integer, minimum: 1, description: Required for edits. }
+        lines: { type: array, items: { $ref: '#/components/schemas/RevenueBudgetLine' } }
+    RevenueBudget:
+      type: object
+      required: [request_reference, voucher_number, maker, fiscal_year, version, state, lines, approvals]
+      properties:
+        request_reference: { type: string }
+        voucher_number: { type: string }
+        maker: { type: string }
+        fiscal_year: { type: integer }
+        version: { type: integer, minimum: 1 }
+        replaces_version: { type: integer, minimum: 1 }
+        state: { type: string, enum: [current, superseded] }
+        lines: { type: array, items: { $ref: '#/components/schemas/RevenueBudgetLine' } }
+        approvals:
+          type: array
+          items:
+            type: object
+            required: [actor, level]
+            properties:
+              actor: { type: string }
+              level: { type: string }
     AccountingDecision:
       type: object
       additionalProperties: false
@@ -13311,6 +13429,7 @@ components:
         - profile_superseded
         - invalid_state
         - already_voted
+        - budget_version_stale
         - not_allowed
         - already_resolved
         - taxpayer_not_active
