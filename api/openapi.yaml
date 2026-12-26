@@ -261,6 +261,8 @@ servers:
   - url: http://localhost:8080
     description: Local service (set CIVICLEVY_ADDR to change the listen address)
 tags:
+  - name: Simulated Payments
+    description: Service-only test sender for cleared-payment evidence.
   - name: Pack
     description: Public self-service choices from the active country pack
   - name: Filing
@@ -620,6 +622,53 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/simulated-payments/messages:
+    post:
+      operationId: sendSimulatedPayment
+      tags: [Simulated Payments]
+      summary: Enqueue cleared-payment evidence
+      description: |
+        Returns the new outbox event ID. Requires CIVICLEVY_PAYMENTS_MODE=simulated.
+        Other modes return 403 simulated_sender_disabled. An unknown message
+        returns 422 message_unknown at /message. Excess precision returns
+        422 amount_scale_invalid at /amount. No payment is captured or posted.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [service]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only a service principal can send simulated Payments messages.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SimulatedPaymentMessage'}
+            example:
+              message: payment_cleared
+              payment_reference: PAY-12
+              amount: '125.25'
+              currency: example
+              value_date: '2026-12-12'
+              channel: bank_transfer
+              bank_account: BANK-1
+              target: {registration_reference: CLREG-0000000000000001, tax_type: vat}
+      responses:
+        '201':
+          description: Event committed to the Payments outbox
+          content:
+            application/json:
+              schema: {type: object, required: [event_id], properties: {event_id: {type: string, minLength: 1}}}
+              example: {event_id: payments-example}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '422': {$ref: '#/components/responses/Validation'}
+        '500': {$ref: '#/components/responses/Internal'}
   /api/v1/frequency-changes:
     get:
       operationId: listFrequencyChanges
@@ -11924,6 +11973,28 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
+    SimulatedPaymentMessage:
+      type: object
+      additionalProperties: false
+      required: [message, payment_reference, amount, currency, value_date, channel, bank_account]
+      properties:
+        message: {type: string, const: payment_cleared}
+        payment_reference: {type: string, minLength: 1}
+        amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive decimal string at the pack scale.}
+        currency: {type: string, minLength: 1}
+        value_date: {type: string, format: date}
+        channel: {type: string, minLength: 1}
+        bank_account: {type: string, minLength: 1}
+        target: {$ref: '#/components/schemas/PaymentTarget'}
+    PaymentTarget:
+      type: object
+      description: Supply a registration and tax type together, a liability, a plan or a purpose. Omit target for unidentified evidence.
+      properties:
+        registration_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        liability_reference: {type: string, minLength: 1}
+        plan_reference: {type: string, minLength: 1}
+        purpose: {type: string, minLength: 1}
     PrintItem:
       type: object
       required: [reference, family]
@@ -12471,6 +12542,7 @@ components:
         - mandate_scope_missing
         - office_scope
         - role_missing
+        - simulated_sender_disabled
         - separation_of_duties
     Choice:
       type: object

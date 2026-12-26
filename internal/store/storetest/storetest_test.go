@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
@@ -205,6 +206,7 @@ func assertModulesReady(t *testing.T, u string) {
 		"filing":      wiring.OpenFilingStore,
 		"accounting":  wiring.OpenAccountingStore,
 		"enforcement": wiring.OpenEnforcementStore,
+		"payments":    payments.OpenStore,
 	} {
 		s, err := open(t.Context(), u)
 		if err != nil {

@@ -69,30 +69,35 @@ type Stores struct {
 	Filing      *store.Store
 	Accounting  *store.Store
 	Enforcement *store.Store
+	Payments    *store.Store
 }
 
 // Ready checks the module stores and reports each schema version mismatch
 // with the module it belongs to.
 func (s *Stores) Ready(ctx context.Context) error {
 	var errs []error
-	if s == nil || s.Registry == nil {
-		errs = append(errs, errors.New("registry store is not configured"))
-	} else if err := s.Registry.Ready(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("registry: %w", err))
+	if s == nil {
+		s = &Stores{}
 	}
-	if s == nil || s.Filing == nil {
-		errs = append(errs, errors.New("filing store is not configured"))
-	} else if err := s.Filing.Ready(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("filing: %w", err))
-	}
-	if s != nil && s.Accounting != nil {
-		if err := s.Accounting.Ready(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("accounting: %w", err))
+	for _, module := range []struct {
+		name     string
+		db       *store.Store
+		required bool
+	}{
+		{"registry", s.Registry, true},
+		{"filing", s.Filing, true},
+		{"accounting", s.Accounting, false},
+		{"enforcement", s.Enforcement, false},
+		{"payments", s.Payments, false},
+	} {
+		if module.db == nil {
+			if module.required {
+				errs = append(errs, fmt.Errorf("%s store is not configured", module.name))
+			}
+			continue
 		}
-	}
-	if s != nil && s.Enforcement != nil {
-		if err := s.Enforcement.Ready(ctx); err != nil {
-			errs = append(errs, fmt.Errorf("enforcement: %w", err))
+		if err := module.db.Ready(ctx); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", module.name, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -103,16 +108,9 @@ func (s *Stores) Close() {
 	if s == nil {
 		return
 	}
-	if s.Registry != nil {
-		s.Registry.Close()
-	}
-	if s.Filing != nil {
-		s.Filing.Close()
-	}
-	if s.Accounting != nil {
-		s.Accounting.Close()
-	}
-	if s.Enforcement != nil {
-		s.Enforcement.Close()
+	for _, db := range []*store.Store{s.Registry, s.Filing, s.Accounting, s.Enforcement, s.Payments} {
+		if db != nil {
+			db.Close()
+		}
 	}
 }
