@@ -86,7 +86,7 @@ func TestReverseMustNamePostOnSameReturnVersion(t *testing.T) {
 
 // Supply the journal header only. Intake never posts entries.
 func stubHandoffJournal(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested) (int64, error) {
-	j, err := insertJournal(ctx, tx, "worker", r.FiledAt, r.FiledAt.Format("2006-01"), "test")
+	j, err := (journalRequest{Actor: "worker"}).insertJournal(ctx, tx, r.FiledAt, r.FiledAt.Format("2006-01"), "test")
 	return j.ID, err
 }
 

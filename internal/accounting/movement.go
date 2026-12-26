@@ -20,6 +20,7 @@ type MovementInstruction struct {
 	EventID    string
 	Payment    paymentcontract.Instruction
 	assessment *assessmentPosting
+	adjustment *adjustmentPosting
 	charge     *chargePosting
 }
 
@@ -35,6 +36,8 @@ type movementKind struct {
 	reversal string
 	handle   func(context.Context, MovementInstruction) error
 }
+
+const accountingSource = "urn:civiclevy:accounting"
 
 // movementKinds follows ledger roadmap section 4.3. A reversal belongs to
 // the same source as the original and has no reversal of its own.
@@ -58,7 +61,7 @@ func movementKinds() map[string]movementKind {
 	pair("late_filing_penalty", "late_filing_penalty_reversal", accounting)
 	pair("penalty", "penalty_reversal", accounting)
 	pair("waiver", "waiver_reversal", accounting)
-	pair("adjustment", "adjustment_reversal", accounting)
+	pair(adjustmentKind, "adjustment_reversal", accounting)
 	pair("write_off", "write_off_reinstatement", accounting)
 	pair("suspense_clearance", "suspense_clearance_reversal", accounting)
 	pair("dishonour_penalty", "dishonour_penalty_reversal", accounting)

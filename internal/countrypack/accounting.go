@@ -18,14 +18,15 @@ const (
 
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
-	Vouchers     VoucherPolicy    `json:"vouchers"`
-	SetOff       SetOffPolicy     `json:"setOff"`
-	Interest     InterestPolicy   `json:"interest"`
-	Penalties    []PenaltyPolicy  `json:"penalties"`
-	Chart        []ChartAccount   `json:"chart"`
-	BankAccounts []BankAccount    `json:"bankAccounts"`
-	PostingRules []PostingRule    `json:"postingRules"`
-	Allocation   AllocationPolicy `json:"allocation"`
+	AdjustmentReasons []string         `json:"adjustmentReasons"`
+	Vouchers          VoucherPolicy    `json:"vouchers"`
+	SetOff            SetOffPolicy     `json:"setOff"`
+	Interest          InterestPolicy   `json:"interest"`
+	Penalties         []PenaltyPolicy  `json:"penalties"`
+	Chart             []ChartAccount   `json:"chart"`
+	BankAccounts      []BankAccount    `json:"bankAccounts"`
+	PostingRules      []PostingRule    `json:"postingRules"`
+	Allocation        AllocationPolicy `json:"allocation"`
 
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
 }
@@ -81,6 +82,13 @@ type BankAccount struct {
 func (p *Pack) checkAccounting() error {
 	accounts, err := checkChart(p.Accounting.Chart)
 	if err != nil {
+		return err
+	}
+	const reasons = "accounting.adjustmentReasons"
+	if len(p.Accounting.AdjustmentReasons) == 0 {
+		return invalid(reasons, reasonMissingCode)
+	}
+	if err := unique(reasons, p.Accounting.AdjustmentReasons, strings.TrimSpace); err != nil {
 		return err
 	}
 	if err := p.Accounting.Vouchers.validate(); err != nil {

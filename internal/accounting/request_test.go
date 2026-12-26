@@ -54,13 +54,13 @@ func exampleRequests(t *testing.T, s *Requests, post func(context.Context, pgx.T
 	t.Helper()
 	kind := RequestKind[examplePayload]{
 		Name: exampleKind, Permission: makeRequest,
-		Validate: func(_ context.Context, _ pgx.Tx, p examplePayload) error {
+		Validate: func(_ context.Context, _ pgx.Tx, _ RequestAction, p examplePayload) error {
 			if p.Note == "" {
 				return domain.NewConflict(domain.ReasonInvalidState, "/note", "A note is required.")
 			}
 			return nil
 		},
-		Post: post,
+		Post: func(ctx context.Context, tx pgx.Tx, _ RequestAction, p examplePayload) error { return post(ctx, tx, p) },
 	}
 	drafts, err := RegisterRequestKind(s, kind)
 	if err != nil {
