@@ -128,9 +128,13 @@ func TestConcurrentChargeAndReplayPostOnce(t *testing.T) {
 	var ok bool
 	err := f.store.QueryRow(ctx, `SELECT (SELECT count(*) FROM ledger_entry)=1
 		AND (SELECT count(*) FROM charge)=1 AND (SELECT count(*) FROM ledger_journal)=1
-		AND (SELECT count(*) FROM accounting.outbox)=2 AND (SELECT count(*) FROM account_chain)=1`).Scan(&ok)
+		AND (SELECT count(*) FROM account_chain)=1
+		AND (SELECT count(*)=3 AND count(*) FILTER (WHERE event_type=$1)=1
+			AND count(*) FILTER (WHERE event_type='io.civiclevy.accounting.charge_posted')=1
+			AND count(*) FILTER (WHERE event_type='io.civiclevy.accounting.account_balance_changed')=1
+			FROM accounting.outbox)`, settlementEventType).Scan(&ok)
 	if err != nil || !ok {
-		t.Fatalf("single charge and balance change = %v, %v", ok, err)
+		t.Fatalf("single charge, balance and settlement change = %v, %v", ok, err)
 	}
 }
 
@@ -168,7 +172,10 @@ func TestChargeRestatementsPublishSignedAmounts(t *testing.T) {
 	}
 	var valid bool
 	err = f.store.QueryRow(ctx, `SELECT array_agg(posted_minor ORDER BY entry_id)=ARRAY[8000,-2000,-6000,8000,-2000]::bigint[]
-		AND (SELECT count(*) FROM accounting.outbox WHERE subject=$1)=5 FROM charge`, want.LiabilityReference).Scan(&valid)
+		AND (SELECT count(*)=10 AND count(*) FILTER (WHERE event_type='io.civiclevy.accounting.charge_posted')=5
+			AND array_agg(data->'open_by_component'->>'INTRES' ORDER BY revision) FILTER (WHERE event_type=$2)
+			    = ARRAY['80.00','60.00','0.00','80.00','60.00']
+			FROM accounting.outbox WHERE subject=$1) FROM charge`, want.LiabilityReference, settlementEventType).Scan(&valid)
 	if err != nil || !valid {
 		t.Fatalf("signed charge history = %v, %v", valid, err)
 	}
