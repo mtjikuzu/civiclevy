@@ -13,7 +13,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
-	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func wiringPack(t *testing.T) (clock.Clock, *countrypack.Pack) {
@@ -65,10 +64,11 @@ func serve(t *testing.T, h http.Handler, method, path, token, body string) *http
 // then drives requests through the router, auth and slice handlers.
 func TestBuildServesTheProductionHandlerSet(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	_, st, filingStore := openModuleStores(t)
 	c, pack := wiringPack(t)
 	env := fullEnvironment(t)
-	services, err := Build(st, pack, c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler))
+	services, err := Build(st, pack, c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler),
+		WithFilingStore(filingStore))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestBuildServesTheProductionHandlerSet(t *testing.T) {
 
 func TestBuildRefusesInvalidConfiguration(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	_, st, filingStore := openModuleStores(t)
 	c, pack := wiringPack(t)
 	cases := []struct {
 		name, key, value, wantErr string
@@ -124,7 +124,7 @@ func TestBuildRefusesInvalidConfiguration(t *testing.T) {
 				return tc.value
 			}
 			return ""
-		}, slog.New(slog.DiscardHandler))
+		}, slog.New(slog.DiscardHandler), WithFilingStore(filingStore))
 		if err == nil || services != nil || !strings.Contains(err.Error(), tc.wantErr) {
 			t.Fatalf("%s: Build = %v, %v; want error containing %q", tc.name, services, err, tc.wantErr)
 		}

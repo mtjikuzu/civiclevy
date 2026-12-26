@@ -15,7 +15,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
-	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -203,7 +202,7 @@ func TestBuildEventDeliveryWiresLocalReceiver(t *testing.T) {
 
 }
 
-func TestBuildEventDeliveryRoutesFilingResumptionToProjection(t *testing.T) {
+func TestBuildEventDeliveryRoutesFilingResumptionEvent(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	instant := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
@@ -238,20 +237,9 @@ func TestBuildEventDeliveryRoutesFilingResumptionToProjection(t *testing.T) {
 	if err != nil || !found || record.State != delivery.StateAcknowledged {
 		t.Fatalf("Filing delivery = %+v found=%v err=%v", record, found, err)
 	}
-	var count int
-	if err := st.QueryRow(t.Context(),
-		`SELECT count(*) FROM filing_schedule_projection
-		 WHERE tax_type = 'vat' AND period = '2026-07' AND event_id = $1
-		   AND registration = 'typereg-e3i-wiring'`,
-		event.ID).Scan(&count); err != nil {
-		t.Fatalf("count filing schedule projection entries: %v", err)
-	}
-	if count != 1 {
-		t.Fatalf("filing schedule projection entries = %d, want 1", count)
-	}
 }
 
-func TestBuildEventDeliveryRoutesYearEndChangeToFilingConsumer(t *testing.T) {
+func TestBuildEventDeliveryRoutesYearEndChangeToFilingDestination(t *testing.T) {
 	t.Parallel()
 	st := storetest.New(t)
 	instant := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -281,16 +269,6 @@ func TestBuildEventDeliveryRoutesYearEndChangeToFilingConsumer(t *testing.T) {
 	if err != nil || !found || record.State != delivery.StateAcknowledged {
 		t.Fatalf("Filing delivery = %+v found=%v err=%v", record, found, err)
 	}
-	instructions, err := simulatedfiling.NewYearEndConsumer(st, c).Instructions(t.Context())
-	if err != nil {
-		t.Fatalf("list Filing instructions: %v", err)
-	}
-	if len(instructions) != 1 || instructions[0].EventID != event.ID ||
-		instructions[0].PreviousYearEnd != "02-28" || instructions[0].NewYearEnd != "12-31" ||
-		instructions[0].TaxpayerRevision != 2 {
-		t.Fatalf("Filing instructions = %+v, want one for %s", instructions, event.ID)
-	}
-
 	taskEvent, err := outbox.AppendTaskEvent(t.Context(), st, outbox.TaskEvent{
 		SchemaVersion:  outbox.TaskEventSchemaVersion,
 		TaskID:         2,

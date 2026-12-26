@@ -1,103 +1,13 @@
 package registration
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/outbound"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 )
-
-func e6eDeliverFilingStart(t *testing.T, s *testServer, at time.Time, registration string) []FilingBackPeriod {
-	t.Helper()
-	startEvent := e6aLoadEvent(t, s, outbox.ActionFilingRegistrationStart)
-	if startEvent.Data.RegistrationReference != registration {
-		// Select the event for this registration explicitly when several exist.
-		var raw []byte
-		if err := s.store.QueryRow(t.Context(),
-			`SELECT envelope FROM domain_events_outbox
-			 WHERE event_type = $1 AND data->>'registration_reference' = $2
-			 ORDER BY id LIMIT 1`,
-			outbox.EventType(outbox.ActionFilingRegistrationStart), registration).Scan(&raw); err != nil {
-			t.Fatalf("load filing start event for %s: %v", registration, err)
-		}
-		startEvent = e6aDecodeEnvelope(t, raw)
-	}
-	consumer := NewFilingRegistrationConsumer(s.store, clock.NewFixedClock(at))
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := consumer.Receive(t.Context(), outbound.DestinationFiling, startEvent); err != nil {
-			t.Fatalf("filing start delivery %d: %v", attempt, err)
-		}
-	}
-	periods, err := consumer.BackPeriods(t.Context(), registration)
-	if err != nil {
-		t.Fatalf("list filing back periods: %v", err)
-	}
-	return periods
-}
-
-// Given a business liable from 1 April and approved on 1 June, when Filing
-// receives the order twice, then the first monthly period is April and none
-// precedes April.
-func TestE6eCase1BackPeriodsStartAtStatutoryAprilApprovedJune(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	mc := useMutableClock(t, s)
-	approvedAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	mc.Set(approvedAt)
-	app := e6aSubmittedCompulsoryApp(t, s, tokenMakerA, "000000002")
-	rec := s.request(t, tokenSupervisor, http.MethodPost, approvePath(app.Reference), approveBody(t, 1), "")
-	assertStatus(t, rec, http.StatusOK)
-	approved := decodeApp(t, rec)
-	registration := scalarString(t, s.store,
-		`SELECT reference FROM type_registration WHERE taxpayer = $1 AND type = 'vat'`, approved.TaxpayerRef)
-
-	periods := e6eDeliverFilingStart(t, s, approvedAt, registration)
-	if len(periods) == 0 {
-		t.Fatal("filing back periods = empty, want monthly periods from April")
-	}
-	if periods[0].Period != "2026-04" || periods[0].PeriodStart != "2026-04-01" ||
-		periods[0].EffectiveDate != e6aStatutoryDate || periods[0].TaxType != "vat" {
-		t.Fatalf("first filing back period = %+v, want April 2026 from statutory start", periods[0])
-	}
-	for _, period := range periods {
-		if period.Period < "2026-04" || period.PeriodStart < e6aStatutoryDate || period.EffectiveDate != e6aStatutoryDate {
-			t.Fatalf("back period precedes statutory April: %+v", period)
-		}
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM filing_back_period WHERE registration = $1 AND period < '2026-04'`,
-		registration); got != 0 {
-		t.Fatalf("back periods before April = %d, want 0", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM filing_registration_start WHERE registration = $1 AND tin = $2`,
-		registration, approved.Taxpayer.TIN); got != 1 {
-		t.Fatalf("stored filing start with TIN rows = %d, want 1", got)
-	}
-	if got := scalarInt(t, s.store,
-		`SELECT count(*) FROM filing_back_period WHERE registration = $1 AND period = '2026-04'`,
-		registration); got != 1 {
-		t.Fatalf("April back period rows after replay = %d, want 1", got)
-	}
-}
-
-func TestE6eFilingConsumerEmptyBackPeriods(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	consumer := NewFilingRegistrationConsumer(nil, nil)
-	if _, err := consumer.BackPeriods(context.Background(), "typereg-e6e"); err == nil {
-		t.Fatal("nil store back periods error = nil, want error")
-	}
-	consumer = NewFilingRegistrationConsumer(s.store, s.clock)
-	if _, err := consumer.BackPeriods(t.Context(), "missing-registration"); err != nil {
-		t.Fatalf("empty back period listing = %v, want nil", err)
-	}
-}
 
 // Given 1 existing TIN with audit proof and no consent, when an independent
 // supervisor adds VAT, then the authority source persists and 1 formal notice
@@ -150,14 +60,9 @@ func TestE6eCase2ExistingTINAuditProofNoConsentAddsVAT(t *testing.T) {
 	if startEvent.Data.TIN != existingTIN || startEvent.Data.EffectiveDate != "2026-04-01" {
 		t.Fatalf("filing start event = %+v, want existing TIN %s", startEvent, existingTIN)
 	}
-	periods := e6eDeliverFilingStart(t, s, approvedAt, ref)
-	if len(periods) == 0 || periods[0].Period != "2026-04" || periods[0].TIN != existingTIN ||
-		periods[0].Taxpayer != existing.TaxpayerRef {
-		t.Fatalf("filing back periods = %+v, want April on existing TIN %s", periods, existingTIN)
-	}
 }
 
-func TestE6eFilingConsumerStoreErrorPaths(t *testing.T) {
+func TestE6eCompulsoryApprovalStoreErrorPaths(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	ctx := t.Context()
@@ -176,13 +81,5 @@ func TestE6eFilingConsumerStoreErrorPaths(t *testing.T) {
 	}
 	if err := s.svc.applyCompulsoryTypeApprovalEffects(ctx, failingTx, data, "actor", "req", "2026-04-01", fixedInstant); err == nil {
 		t.Fatal("applyCompulsoryTypeApprovalEffects failing tx = nil, want error")
-	}
-	consumer := NewFilingRegistrationConsumer(s.store, s.clock)
-	s.store.Close()
-	if _, err := consumer.BackPeriods(ctx, "typereg-e6e"); err == nil {
-		t.Fatal("BackPeriods on closed store = nil, want error")
-	}
-	if _, err := consumer.Instructions(ctx); err == nil {
-		t.Fatal("Instructions on closed store = nil, want error")
 	}
 }

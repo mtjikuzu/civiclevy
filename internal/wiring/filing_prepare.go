@@ -12,12 +12,9 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-func withFilingPreparePort(opts []registration.Option, mode FilingMode,
+func withFilingPreparePort(opts []registration.Option,
 	st *store.Store, pack *countrypack.Pack, c clock.Clock,
 ) []registration.Option {
-	if mode != FilingModeReal {
-		return opts
-	}
 	return append(opts,
 		registration.WithPrepareReturnsPort(newFilingPreparePort(st, pack, c)))
 }
