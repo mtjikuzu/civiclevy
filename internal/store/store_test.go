@@ -264,8 +264,8 @@ DROP TABLE partial_probe;
 	t.Cleanup(s.Close)
 	ctx := t.Context()
 
-	if err := s.Init(ctx); err == nil {
-		t.Fatal("Init with broken migration = nil, want error")
+	if err := s.Init(ctx); err == nil || !strings.Contains(err.Error(), "00001_broken.sql") {
+		t.Fatalf("Init with broken migration = %v, want error naming the file", err)
 	}
 
 	var exists bool
