@@ -12,7 +12,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const allocationKind = "allocation"
+const (
+	allocationKind  = "allocation"
+	creditAllocated = "credit_allocated" // Local liability history only.
+)
 
 type allocationPosting struct {
 	poster         journalPoster
@@ -92,7 +95,7 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	for _, change := range changes {
 		err := writer.WriteLocalHistory(ctx, a.tx, audit.HistoryRecord{
 			Target: change.reference, TargetKind: "liability", TargetRevision: change.revision, PreviousRevision: change.revision - 1,
-			PreviousState: change.previous, NextState: change.next, Action: "credit_allocated",
+			PreviousState: change.previous, NextState: change.next, Action: creditAllocated,
 			Actor: accountingSource, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 			CorrelationReference: entry.BusinessReference, BasisReference: a.journal.Reference,
 		})

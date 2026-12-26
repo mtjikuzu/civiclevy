@@ -126,7 +126,7 @@ func TestAllocationSplitsComponentsInPackOrder(t *testing.T) {
 		JOIN ledger_line cr ON cr.entry_id=e.id AND cr.side='credit' AND cr.liability_id=a.liability_id
 		  AND cr.amount_minor=a.amount_minor AND cr.component=a.component
 		JOIN liability l ON l.id=a.liability_id JOIN core.history_record h ON h.target=l.liability_reference
-		  AND h.target_revision=l.revision`, accountingSource).Scan(&ok)
+		  AND h.target_revision=l.revision AND h.action=$2`, accountingSource, creditAllocated).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("allocation lines, policy and settlement history = %v, %v", ok, err)
 	}
