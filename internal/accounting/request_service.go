@@ -24,8 +24,15 @@ func (s *Requests) authorize(p auth.Principal, permission string) error {
 	return nil
 }
 
+func requestChannel(p auth.Principal) string {
+	if p.HasRole(auth.RoleApplicant) {
+		return audit.ChannelSelfService
+	}
+	return audit.ChannelStaff
+}
+
 func requestEvent(p auth.Principal, correlation, purpose string) audit.Event {
-	return audit.Event{Actor: p.ID, Office: string(p.Office), Correlation: correlation, Channel: audit.ChannelStaff,
+	return audit.Event{Actor: p.ID, Office: string(p.Office), Correlation: correlation, Channel: requestChannel(p),
 		Target: requestTarget, TargetKind: requestTarget, Purpose: purpose, Reason: purpose}
 }
 
@@ -149,6 +156,10 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c requestChange) (R
 	if c.next == approveRequest {
 		return s.forDecision(ctx, tx, c)
 	}
+	if c.next == extensionKind {
+		_, err := s.extensionAccess(ctx, tx, c)
+		return Request{}, err
+	}
 	if err := s.authorize(c.actor, makeRequest); err != nil {
 		return Request{}, err
 	}
@@ -216,7 +227,7 @@ func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c re
 		Target:   result.Reference, TargetKind: requestTarget, Action: action,
 		PreviousRevision: current.Revision, TargetRevision: result.Revision,
 		PreviousState: current.State, NextState: result.State,
-		Actor: c.actor.ID, Office: string(c.actor.Office), Channel: audit.ChannelStaff,
+		Actor: c.actor.ID, Office: string(c.actor.Office), Channel: requestChannel(c.actor),
 		CorrelationReference: c.correlation, Outcome: audit.OutcomeSuccess,
 	})
 }

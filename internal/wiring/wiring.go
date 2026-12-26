@@ -157,7 +157,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
-	accountingRequests, err := accounting.NewRequests(config.accountingStore, pack, c).OfficerHandler()
+	requests := accounting.NewRequests(config.accountingStore, pack, c)
+	accountingRequests, err := requests.OfficerHandler()
 	if err != nil {
 		return nil, err
 	}
@@ -182,6 +183,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
+		server.WithRoute(accounting.PaymentExtensionsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.LedgerVouchersPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
@@ -225,6 +227,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	regOpts = withFilingPreparePort(regOpts, config.filingStore, pack, c)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
+	requests.SetExtensionAuthority(regSvc)
 	regHandler := registration.NewHandler(regSvc)
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	taskSvc := BuildClearance(st, pack, c, logger)

@@ -37,6 +37,9 @@ func (s *Requests) Handler() http.Handler {
 	})
 	mux := httproute.NewMux()
 	const detail = RequestsPath + "{request}"
+	if _, ok := s.kinds[extensionKind]; ok {
+		mux.Handle(PaymentExtensionsPath, s.route(extensionKind), httproute.POST(s.extensionPolicy()))
+	}
 	if s.ledgerVouchers != nil {
 		mux.Handle(LedgerVouchersPath, s.route(ledgerVoucherKind), write)
 	}
@@ -89,6 +92,9 @@ func (s *Requests) route(next string) http.HandlerFunc {
 
 func routeChange(r *http.Request, p auth.Principal, next string) requestChange {
 	c := requestChange{actor: p, correlation: api.RequestID(r.Context()), reference: r.PathValue("request"), next: next}
+	if next == extensionKind {
+		c.kind, c.liability = extensionKind, r.PathValue("liability")
+	}
 	if next == draftState {
 		c.kind, c.account = adjustmentKind, r.PathValue("account")
 	}
@@ -113,6 +119,10 @@ func (s *Requests) readHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Requests) changeHTTP(w http.ResponseWriter, r *http.Request, next string) {
+	if next == extensionKind {
+		s.extensionHTTP(w, r)
+		return
+	}
 	if next == draftState {
 		s.adjustmentHTTP(w, r)
 		return

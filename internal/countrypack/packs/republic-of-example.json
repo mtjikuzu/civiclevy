@@ -29,7 +29,9 @@
   "name": "Republic of Example",
   "accounting": {
     "adjustmentReasons": ["correction"],
+    "extensions": {"maxPerLiability": 2, "multiplierPercent": [100, 50]},
     "approvals": {
+      "payment_extension": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "ledger_voucher": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "adjustment": {
         "bands": [
@@ -42,7 +44,7 @@
       "fiscalYearStartMonth": 4,
       "types": {
         "ledger_transfer": "TV", "ledger_receipt": "RV", "ledger_payment": "PV",
-        "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
+        "payment_extension": "PE", "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
         "penalty": "P1", "waiver": "P2", "refund": "RP", "set_off": "NP",
         "write_off_w1": "W1", "write_off_w2": "W2", "write_off_w3": "W3", "write_off_w4": "W4"
       }
