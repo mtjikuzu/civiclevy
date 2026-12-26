@@ -1828,7 +1828,7 @@ paths:
       operationId: post_api_v1_paper_receipts
       tags: [Filing]
       summary: Record a paper return at the counter
-      description: An intake officer records a paper return received at the counter with taxpayer TIN, return type, period, stamp date, office and any checklist attachments with their evidence references and SHA-256 digests. The stamp date cannot be later than today or older than the pack backdate limit, and becomes the obligation's legal filing day. In one transaction the document is created received, the obligation moves to filed, a fact-of-filing receipt is signed and numbered once, and filing_fact_of_filing_receipt is published. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing mandatory attachment answers 422 attachment_missing at /attachments/<code> when the pack refuses incomplete returns, or records the document incomplete with the missing codes on the receipt and document when the pack records them. A second return for a filed period answers 409 return_already_filed; a segment required to file electronically answers 409 electronic_filing_required; a window that has not opened answers 409 obligation_not_open.
+      description: An intake officer records a paper return received at the counter with taxpayer TIN, return type, period, stamp date, office and any checklist attachments with their evidence references and SHA-256 digests. The stamp date cannot be later than today or older than the pack backdate limit, and becomes the obligation's legal filing day. In one transaction the document is created and routed by the return type's capture mode: a front capture return type opens a capture attempt at once and the document is in_capture, while single, double and barcode documents stay received waiting for batch assembly or a decoded barcode payload; the obligation moves to filed, a fact-of-filing receipt is signed and numbered once, and filing_fact_of_filing_receipt is published. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing mandatory attachment answers 422 attachment_missing at /attachments/<code> when the pack refuses incomplete returns, or records the document incomplete with the missing codes on the receipt and document when the pack records them. A second return for a filed period answers 409 return_already_filed; a segment required to file electronically answers 409 electronic_filing_required; a window that has not opened answers 409 obligation_not_open.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -15061,7 +15061,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -15080,6 +15080,7 @@ components:
         resulting_document: { type: string, description: Replacement paper document reference after an approved intake correction. }
         version: { type: integer, minimum: 1, description: Standing return version number proposed for revision. }
         version_revision: { type: integer, minimum: 1, description: Standing return version revision when the revision was proposed. }
+        prior_version: { type: integer, minimum: 1, description: Standing return version the amendment replaces. }
         fields:
           type: object
           description: Proposed return content keyed by field id in wire form for officer_revision requests.
@@ -15090,11 +15091,11 @@ components:
           additionalProperties: true
         changes:
           type: array
-          description: Changed boxes and schedule cells shown to the approver for officer_revision requests; unchanged content is absent.
+          description: Changed boxes and schedule cells shown to the approver for officer_revision and amendment_review requests; unchanged content is absent.
           items: { $ref: '#/components/schemas/ReturnChange' }
         tax_due_change:
           type: string
-          description: Signed change in the tax due box (revised minus original) shown to the approver for officer_revision requests.
+          description: Signed change in the tax due box (revised minus original) for officer_revision and amendment_review requests.
         revision: { type: integer, minimum: 1 }
         history:
           type: array
@@ -15122,7 +15123,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
