@@ -472,6 +472,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `invalid_state`
 - `already_voted`
 - `budget_version_stale`
+- `credit_reserved`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
