@@ -166,11 +166,10 @@ func (s *Service) createReceiptInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return DocumentView{}, err
 	}
-	if s.pack.RequiresElectronicFiling(segment) {
-		return DocumentView{}, domain.NewConflict(domain.ReasonElectronicFilingRequired,
-			pointerChannel, "this taxpayer segment must file electronically")
-	}
-	return s.recordPaperReceipt(ctx, tx, actor, record, in, channel, now)
+	return s.recordPaperReceipt(ctx, tx, paperReceiptRecord{
+		actor: actor, record: record, in: in, channel: channel,
+		requiresWaiver: s.pack.RequiresElectronicFiling(segment), now: now,
+	})
 }
 
 func (s *Service) authorizeIntakeScope(ctx context.Context, tx pgx.Tx,
@@ -241,11 +240,33 @@ func (s *Service) checkPaperChannel(returnType, periodStart string,
 	return paperChannel{captureMode: rt.CaptureMode, definition: definition}, nil
 }
 
+type paperReceiptRecord struct {
+	actor          auth.Principal
+	record         paperObligation
+	in             ReceiptInput
+	channel        paperChannel
+	requiresWaiver bool
+	now            time.Time
+}
+
 func (s *Service) recordPaperReceipt(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, record paperObligation, in ReceiptInput,
-	channel paperChannel, now time.Time,
+	run paperReceiptRecord,
 ) (DocumentView, error) {
+	actor, record, in := run.actor, run.record, run.in
+	channel, requiresWaiver, now := run.channel, run.requiresWaiver, run.now
 	documentRef := documentReferencePrefix + strings.ToLower(rand.Text())
+	if requiresWaiver {
+		consumed, err := filing.ConsumeElectronicFilingWaiver(ctx, tx,
+			record.obligation.Reference, record.obligation.ReturnType,
+			record.obligation.PeriodStart, documentRef, now)
+		if err != nil {
+			return DocumentView{}, err
+		}
+		if !consumed {
+			return DocumentView{}, domain.NewConflict(domain.ReasonElectronicFilingRequired,
+				pointerChannel, "this taxpayer segment must file electronically")
+		}
+	}
 	digest, err := paperDocumentDigest(documentRef, record, in, actor)
 	if err != nil {
 		return DocumentView{}, err

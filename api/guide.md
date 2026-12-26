@@ -655,6 +655,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/obligations/{obligation}/extension-requests` | `post_api_v1_obligations_obligation_extension_requests` |
 | POST | `/api/v1/group-extension-requests` | `post_api_v1_group_extension_requests` |
 | POST | `/api/v1/obligations/{obligation}/waiver-requests` | `post_api_v1_obligations_obligation_waiver_requests` |
+| POST | `/api/v1/electronic-filing-waiver-requests` | `post_api_v1_electronic_filing_waiver_requests` |
 | POST | `/api/v1/deemed-assessments` | `post_api_v1_deemed_assessments` |
 | PUT | `/api/v1/deemed-assessments/{id}` | `put_api_v1_deemed_assessments_id` |
 | POST | `/api/v1/deemed-assessments/{id}/submission` | `post_api_v1_deemed_assessments_id_submission` |
@@ -1604,6 +1605,19 @@ and another open waiver request for the same obligation answers `409`
 `waived`, records the move and publishes `obligation_waived`; reminders and
 escalation stop.
 
+`POST /api/v1/electronic-filing-waiver-requests` lets a maker in the
+obligation's office and segment scope propose a one-time waiver of mandatory
+electronic filing for one taxpayer `tin`, `return_type` and `period_start`,
+with a non-blank `reason`. The request kind is `electronic_filing_waiver` and
+the pack's approval chain requires a supervisor. A missing obligation answers
+`404`; a filed obligation answers `409` `obligation_already_filed`; another open
+electronic filing waiver request for the same obligation answers `409`
+`request_already_open`; a missing or stale registration view answers `409`
+`registration_view_not_ready`. Approval records one approved waiver for the
+period without moving the obligation. An intake officer's counter receipt for
+that period consumes the waiver once, and the mandatory electronic filing gate
+refuses the counter again afterwards.
+
 `GET /api/v1/obligations/{obligation}/deemed-baseline` lets an enforcement
 officer or enforcement manager in the obligation's office and segment scope
 read deemed assessment eligibility and the baseline: the standing return
@@ -1926,9 +1940,10 @@ issues one signed fact-of-filing receipt numbered from the receipt sequence,
 and publishes `filing_fact_of_filing_receipt`. A second receipt for a filed
 period answers `409` `return_already_filed`; a segment named in
 `filing.paper.mandatoryElectronicSegments` answers `409`
-`electronic_filing_required`; a window that has not opened answers `409`
-`obligation_not_open`. Only an intake officer in the registration's office and
-segment scope may record it.
+`electronic_filing_required` unless an approved, unused electronic filing
+waiver matches the period, in which case the receipt succeeds and consumes the
+waiver; a window that has not opened answers `409` `obligation_not_open`. Only
+an intake officer in the registration's office and segment scope may record it.
 
 `GET /api/v1/paper-documents/{document}` returns the document and its receipt.
 An intake officer or in-scope staff in the document's office and segment may
