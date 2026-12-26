@@ -12,6 +12,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
+const noRouteScope = "none"
+
 // Chart routes expose only the pack-defined ledger accounts.
 const (
 	LedgerAccountsPath = "/api/v1/ledger-accounts"
@@ -22,7 +24,7 @@ const (
 func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) http.Handler {
 	reader := chartReader{store: st, roles: pack.Permissions[readAccount], writer: writer}
 	access := httproute.GET(httproute.Access{
-		Roles: reader.roles, Ownership: "none", Office: "assigned", RequiresPrincipal: true,
+		Roles: reader.roles, Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
 		Description: "Officers with read_account permission and an assigned office can read the shared chart.",
 	})
 	mux := httproute.NewMux()
