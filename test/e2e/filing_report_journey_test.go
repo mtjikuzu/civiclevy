@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -49,7 +50,8 @@ func j37ReportState(t *testing.T, a *app) string {
 	t.Helper()
 	return readJSONString(t, a.filingStore,
 		`SELECT (SELECT count(*)::text FROM filing.performance_snapshot) || ':' ||
-		        (SELECT count(*)::text FROM filing.performance_snapshot_row)`)
+		        (SELECT count(*)::text FROM filing.performance_snapshot_row) || ':' ||
+		        (SELECT count(*)::text FROM filing.performance_snapshot_channel)`)
 }
 
 func j37ReadReport(t *testing.T, a *app, token, query string) httpResult {
@@ -131,8 +133,29 @@ func j37SeedClosedQuarter(t *testing.T, a *app) time.Time {
 	}
 	j37FileVAT(t, a, january, "j37-january")
 
+	j37FilePaper(t, a, clk, vat.Reference, fx.TIN)
 	clk.toDay("2027-04-05")
 	return time.Date(2027, time.April, 5, 2, 0, 0, 0, time.UTC)
+}
+
+func j37FilePaper(t *testing.T, a *app, clk *filingClock, registration, tin string) {
+	t.Helper()
+	const stamp = "2027-03-05"
+	clk.toDay(stamp)
+	february := j37Obligation(t, a, testTokenApplicant1, registration, "2027-02-01")
+	doc := filingReceivePaperBatch(t, a, february, tin, stamp)
+	clk.atLocal("2027-03-09", "10:00:00")
+	for _, actor := range []string{filingJ40CaptureA, filingJ40CaptureB} {
+		resp := journeyStepRequest(t, a, "capture VAT", http.MethodPost,
+			"/api/v1/paper-documents/"+doc.Reference+"/capture-attempts", actor,
+			map[string]any{"fields": filingJ30Fields("6000.00")})
+		journeyStatus(t, "capture VAT", resp, http.StatusOK)
+	}
+	ref := j14CapturedReturn(t, a, doc.Reference)
+	clk.atLocal("2027-03-11", "09:00:00")
+	filingJ30DispatchUntil(t, a, "paper VAT posts", func() bool {
+		return filingJ30VersionState(t, a, ref, 1) == filing.ReturnStatePosted
+	})
 }
 
 func j37AssertClosedQuarter(t *testing.T, a *app, cutoff time.Time) httpResult {
@@ -154,9 +177,9 @@ func j37AssertClosedQuarter(t *testing.T, a *app, cutoff time.Time) httpResult {
 	}
 	vatSegment := j37AssertGroup(t, report, "vat", map[string][2]int64{
 		filing.PerformanceMeasureObligationsDue:          {3, 3},
-		filing.PerformanceMeasureFiledOnTime:             {1, 3},
+		filing.PerformanceMeasureFiledOnTime:             {2, 3},
 		filing.PerformanceMeasureFiledLate:               {1, 3},
-		filing.PerformanceMeasureUnfiled:                 {1, 3},
+		filing.PerformanceMeasureUnfiled:                 {0, 3},
 		filing.PerformanceMeasureFiledElectronically:     {2, 3},
 		filing.PerformanceMeasureNil:                     {0, 3},
 		filing.PerformanceMeasureChronicNilRegistrations: {0, 3},
@@ -176,8 +199,24 @@ func j37AssertClosedQuarter(t *testing.T, a *app, cutoff time.Time) httpResult {
 		filing.PerformanceMeasureDeemed:                  {0, 3},
 		filing.PerformanceMeasureDeemedReplaced:          {0, 3},
 	})
+	j37AssertChannels(t, report, vatSegment)
 	j37AssertFilteredReport(t, a, vatSegment, cutoff)
 	return reportResp
+}
+
+func j37AssertChannels(t *testing.T, report filing.PerformanceReport, segment string) {
+	t.Helper()
+	if len(report.ChannelRows) != 1 {
+		t.Fatalf("channel rows = %+v, want one VAT group", report.ChannelRows)
+	}
+	want := filing.PerformanceChannelRow{
+		TaxType: "vat", Segment: segment, Office: "A", ReturnType: "vat_monthly",
+		Electronic: 2, Filed: 3, ByChannel: map[string]int64{"api": 2, "counter": 1},
+		CaptureDays: 4, CaptureCount: 1, PostingDays: 6, PostingCount: 1,
+	}
+	if got := report.ChannelRows[0]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("VAT channels and turnaround = %+v, want %+v", got, want)
+	}
 }
 
 func j37AssertFilteredReport(t *testing.T, a *app, segment string, cutoff time.Time) {
@@ -186,6 +225,7 @@ func j37AssertFilteredReport(t *testing.T, a *app, segment string, cutoff time.T
 		"filter report by tax type and segment",
 		j37ReadReport(t, a, testTokenAuditorA,
 			"?period=2027-Q1&tax_type=vat&segment="+segment), http.StatusOK)
+	j37AssertChannels(t, filtered, segment)
 	if len(filtered.Rows) != 10 {
 		t.Fatalf("filtered report rows = %d, want 10", len(filtered.Rows))
 	}
@@ -226,7 +266,7 @@ func j37AssertRefusals(t *testing.T, a *app, reportResp httpResult) {
 	}
 }
 
-// TestFilingJ37PerformanceReportThroughHTTP proves F6j on the production
+// TestFilingJ37PerformanceReportThroughHTTP proves F6j and F7r on the production
 // build: an auditor reads the latest complete snapshot for a closed quarter
 // with exact numerators and denominators by tax type and segment, an open
 // quarter is marked provisional, a missing snapshot answers 409

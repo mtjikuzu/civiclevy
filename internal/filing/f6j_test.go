@@ -94,14 +94,15 @@ func f6jAssertProblem(t *testing.T, rec *httptest.ResponseRecorder, wantStatus i
 
 func f6jSnapshotState(t *testing.T, st *store.Store) string {
 	t.Helper()
-	var snapshots, rows int64
+	var snapshots, rows, channels int64
 	if err := st.QueryRow(t.Context(),
 		`SELECT (SELECT count(*) FROM performance_snapshot),
-		        (SELECT count(*) FROM performance_snapshot_row)`).
-		Scan(&snapshots, &rows); err != nil {
+		        (SELECT count(*) FROM performance_snapshot_row),
+		        (SELECT count(*) FROM performance_snapshot_channel)`).
+		Scan(&snapshots, &rows, &channels); err != nil {
 		t.Fatalf("count performance snapshots: %v", err)
 	}
-	return fmt.Sprintf("%d:%d", snapshots, rows)
+	return fmt.Sprintf("%d:%d:%d", snapshots, rows, channels)
 }
 
 func TestF6jServesLatestCompleteSnapshotRowsAndCutoff(t *testing.T) {
@@ -136,21 +137,24 @@ func TestF6jServesLatestCompleteSnapshotRowsAndCutoff(t *testing.T) {
 	if electronic.Numerator != 4 || electronic.Denominator != 8 {
 		t.Fatalf("vat large electronic = %+v, want 4/8", electronic)
 	}
-	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&tax_type=vat", 20, "vat", "")
-	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&segment=small", 10, "", "small")
-	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&tax_type=vat&segment=small", 10, "vat", "small")
-	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&tax_type=none", 0, "", "")
+	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&tax_type=vat", 20, 1, "vat", "")
+	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&segment=small", 10, 0, "", "small")
+	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&tax_type=vat&segment=small", 10, 0, "vat", "small")
+	f6jAssertFilter(t, handler, "?period="+f6iPeriod+"&tax_type=none", 0, 0, "", "")
 	if after := f6jSnapshotState(t, st); after != before {
 		t.Fatalf("report reads changed snapshot state: before=%s after=%s", before, after)
 	}
 }
 
-func f6jAssertFilter(t *testing.T, handler http.Handler, query string, want int,
+func f6jAssertFilter(t *testing.T, handler http.Handler, query string, want, wantChannels int,
 	taxType, segment string,
 ) {
 	t.Helper()
 	report := f6jDecodeReport(t, f6jRequest(t, handler, http.MethodGet,
 		filing.FilingPerformanceReportPath+query, f6jAuditor()))
+	if len(report.ChannelRows) != wantChannels {
+		t.Fatalf("filter %s returned %d channel groups, want %d", query, len(report.ChannelRows), wantChannels)
+	}
 	if len(report.Rows) != want {
 		t.Fatalf("filter %s rows = %d, want %d", query, len(report.Rows), want)
 	}
