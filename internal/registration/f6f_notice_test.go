@@ -76,18 +76,12 @@ func TestNoticeReceiverRendersDeemedAssessmentNoticeOnceWithMaskedContact(t *tes
 	if strings.Contains(body, "attacker@example.test") || strings.Contains(body, "+99999999") {
 		t.Fatalf("deemed notice used payload contact details: %q", body)
 	}
-}
-
-func TestNoticeReceiverRefusesMalformedDeemedAssessmentNotice(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	app := approveIndividual(t, s)
-	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
 	before := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`)
-	event := f6fDeemedNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
+	malformed := f6fDeemedNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
 		delete(payload, "assessed_tax_due")
 	})
-	if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err == nil ||
+	malformed.ID = "filing-deemed-assessment-notice:return-000001:v1:malformed"
+	if err := receiver.SendEvent(t.Context(), NoticeDestination, malformed); err == nil ||
 		!strings.Contains(err.Error(), "assessed_tax_due") {
 		t.Fatalf("malformed deemed notice error = %v, want missing assessed_tax_due", err)
 	}
