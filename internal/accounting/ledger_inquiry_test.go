@@ -56,7 +56,7 @@ func TestInquiryOfficeScopeAndJournalFilter(t *testing.T) {
 	f.inquire(t, receivableCode, "period=2026-00", http.StatusUnprocessableEntity)
 	f.inquire(t, "unknown", februaryInquiry, http.StatusNotFound)
 	other := f.entry("other")
-	other.Parts[0].Debit.AccountID = f.openSecondAccount(t)
+	other.Parts[0].Debit = postingTarget{AccountID: f.openSecondAccount(t), LiabilityID: 43}
 	_, err := f.store.Exec(ctx, `INSERT INTO registration_view VALUES
 		('reg-1','vat','tp-1','A','active','active',1), ('reg-2','vat','tp-2','B','active','active',1)`)
 	if err != nil {
