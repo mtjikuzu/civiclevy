@@ -96,12 +96,13 @@ func (s ledgerReader) readEntries(ctx context.Context, tx pgx.Tx, id int64, j *j
 	rows, err := tx.Query(ctx, `SELECT e.id, e.source, e.kind, e.business_reference, to_char(e.effective_on,'YYYY-MM-DD'),
 		e.currency, e.nil, e.reason, coalesce(original.business_reference,''),
 		coalesce(l.line_no,0),coalesce(l.ledger_account,''),coalesce(l.side,''),coalesce(l.amount_minor,0),
-		coalesce(a.account_reference,''),coalesce(b.liability_reference,''), coalesce('CRED-'||l.credit_id,''),
+		coalesce(a.account_reference,''),coalesce(b.liability_reference,''), coalesce(c.credit_reference,''),
 		coalesce(l.component,''),coalesce(l.tax_type,''),coalesce(l.bank_account,''),
 		coalesce(a.taxpayer_reference,''),coalesce(a.tax_type,'')
 		FROM ledger_entry e
 		LEFT JOIN ledger_entry original ON original.id=e.reverses_entry_id
 		LEFT JOIN ledger_line l ON l.entry_id=e.id
+		LEFT JOIN credit c ON c.id=l.credit_id
 		LEFT JOIN assessment n ON e.nil AND n.entry_id=e.id
 		LEFT JOIN liability b ON b.id=coalesce(l.liability_id, n.liability_id)
 		LEFT JOIN taxpayer_account a ON a.id=coalesce(l.account_id, b.account_id)

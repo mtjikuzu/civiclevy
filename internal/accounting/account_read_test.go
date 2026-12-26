@@ -87,7 +87,7 @@ func TestAccountComponentsAndMandate(t *testing.T) {
 	}
 	var j journalDetail
 	getLedgerResource(t, h, accountOfficer(), journalURL+payment.Reference, http.StatusOK, &j)
-	if len(j.Entries) != 1 || len(j.Entries[0].Lines) != 2 || j.Entries[0].Lines[1].Credit != "CRED-7" {
+	if len(j.Entries) != 1 || len(j.Entries[0].Lines) != 2 || j.Entries[0].Lines[1].Credit != "CR-7" {
 		t.Fatalf("payment journal = %+v", j)
 	}
 	actor.ID = accountOwner

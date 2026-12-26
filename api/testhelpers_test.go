@@ -128,6 +128,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.RegistrationAccountsPath, accounts),
 		server.WithRoute(accounting.TaxpayerAccountPath, accounts),
 		server.WithRoute(accounting.JournalPath, accounts),
+		server.WithRoute(accounting.LedgerVouchersPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithRoute(accounting.LedgerInquiryPath, chart),

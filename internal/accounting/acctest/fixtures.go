@@ -127,3 +127,8 @@ func (f Fixtures) OfficerRequest(liabilityRef string, minor int64) Payload {
 const InsertLiability = `INSERT INTO liability
 	(id,account_id,origin,origin_reference,period_start,period_end,settlement)
 	OVERRIDING SYSTEM VALUE VALUES ($1,$2,'return','vat_monthly','2026-01-01','2026-02-01','open')`
+
+// InsertCredit gives direct journal fixtures a known credit on an existing account.
+const InsertCredit = `INSERT INTO credit
+	(id,account_id,origin,origin_reference,effective_on)
+	OVERRIDING SYSTEM VALUE VALUES ($1,$2,'payment','payment-1','2026-02-16')`
