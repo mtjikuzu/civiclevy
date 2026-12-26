@@ -153,23 +153,22 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 }
 
 func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, error) {
-	if c.next == approveRequest {
+	switch c.next {
+	case approveRequest:
 		return s.forDecision(ctx, tx, *c)
-	}
-	if c.next == extensionKind {
+	case extensionKind:
 		_, err := s.extensionAccess(ctx, tx, *c)
 		return Request{}, err
 	}
 	if err := s.authorize(c.actor, makeRequest); err != nil {
 		return Request{}, err
 	}
-	if c.kind == adjustmentKind && c.account != "" {
+	switch {
+	case c.kind == adjustmentKind && c.account != "":
 		return s.adjustmentDraft(ctx, tx, *c)
-	}
-	if c.kind == penaltyKind && c.liability != "" {
+	case c.kind == penaltyKind && c.liability != "":
 		return s.penaltyDraft(ctx, tx, c)
-	}
-	if c.kind == waiverKind {
+	case c.kind == waiverKind:
 		return s.waiverDraft(ctx, tx, c)
 	}
 	r := Request{Kind: c.kind}
