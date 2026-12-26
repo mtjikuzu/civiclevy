@@ -35,6 +35,12 @@ func TestLocalScheduleProjectionOpenedThrough(t *testing.T) {
 	requireNoError(t, err, "nil projection")
 	requireThat(t, got.IsZero(), "nil projection = %v, want zero", got)
 
+	var zeroValue LocalScheduleProjection
+	requireNoError(t, zeroValue.SeedOpenedPeriod("reg-1", "2026-06-01"), "zero-value seed")
+	got, err = zeroValue.OpenedThrough(t.Context(), projectionTx{}, "reg-1")
+	requireNoError(t, err, "zero-value opened period")
+	requireThat(t, got.Equal(time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)), "zero-value opened = %v", got)
+
 	requireErrorContains(t, zero.SeedOpenedPeriod("reg-1", "2026-06-01"), "projection unavailable")
 	requireErrorContains(t, projection.SeedOpenedPeriod("", "2026-06-01"), "registration unavailable")
 	requireErrorContains(t, projection.SeedOpenedPeriod("reg-1", "bad-day"), "seed opened filing period")
