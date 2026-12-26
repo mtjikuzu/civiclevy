@@ -75,6 +75,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 		deliverInstruction(t, enabled, svc.Dispatcher, paymentBody)
 		assertSuspenseIntake(t, enabled, accounting)
 	})
+	assertFXReceipts(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)

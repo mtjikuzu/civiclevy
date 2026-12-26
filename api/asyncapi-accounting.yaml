@@ -502,6 +502,7 @@ components:
         channel: {type: string, minLength: 1}
         bank_account: {type: string, minLength: 1}
         payer_text: {type: string, description: Original remittance text supplied by Payments.}
+        settled_amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive bank settlement in the pack currency at pack scale for a foreign receipt.}
         target: {$ref: '#/components/schemas/PaymentTarget'}
     PaymentTarget:
       type: object

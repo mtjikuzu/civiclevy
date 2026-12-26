@@ -49,6 +49,7 @@ type postingEntry struct {
 // describe the optional subledger references on each side.
 type postingPart struct {
 	Amount           domain.Money
+	FXLoss           bool
 	CreditAssessment bool
 	TaxType          string
 	Component        string
@@ -219,9 +220,9 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 func (p journalPoster) resolveRule(kind string, part postingPart, day string) (countrypack.PostingRule, error) {
 	rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
 		Kind: kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
-		CreditAssessment: part.CreditAssessment,
+		CreditAssessment: part.CreditAssessment, FXLoss: part.FXLoss,
 	}, day)
-	if err != nil || kind != paymentKind {
+	if err != nil || (kind != paymentKind && kind != fxDifferenceKind) {
 		return rule, err
 	}
 	// Never fall back to an ordinary payment rule for unidentified money.
@@ -230,9 +231,13 @@ func (p journalPoster) resolveRule(kind string, part postingPart, day string) (c
 	}) {
 		return countrypack.PostingRule{}, countrypack.ErrMissingPolicy
 	}
-	// A wildcard payment rule may select a different bank's cash account.
+	// A wildcard rule may select a different bank's cash account.
+	cash := rule.Debit
+	if part.FXLoss {
+		cash = rule.Credit
+	}
 	if !slices.ContainsFunc(p.pack.Accounting.BankAccounts, func(bank countrypack.BankAccount) bool {
-		return bank.Code == part.BankAccount && bank.ChartAccount == rule.Debit
+		return bank.Code == part.BankAccount && bank.ChartAccount == cash
 	}) {
 		return countrypack.PostingRule{}, countrypack.ErrMissingPolicy
 	}
