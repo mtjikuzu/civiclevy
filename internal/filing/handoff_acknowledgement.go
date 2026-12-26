@@ -21,6 +21,8 @@ const (
 	// EventTypeLiabilityHandoffAcknowledged is Accounting's acknowledgement
 	// event type.
 	EventTypeLiabilityHandoffAcknowledged = accountingEventPrefix + EventLiabilityHandoffAcknowledged
+	// EventTypeLiabilityHandoffRefused is Accounting's refusal event type.
+	EventTypeLiabilityHandoffRefused = accountingEventPrefix + EventLiabilityHandoffRefused
 
 	// ActionLiabilityPosted is the Filing event published when Accounting
 	// acknowledges a handoff.
@@ -58,7 +60,8 @@ func (LiabilityPostedPayload) Schema() domain.PayloadSchema {
 // IsAccountingEventType reports whether eventType is one of the Accounting
 // events Filing consumes.
 func IsAccountingEventType(eventType string) bool {
-	return eventType == EventTypeLiabilityHandoffAcknowledged
+	return eventType == EventTypeLiabilityHandoffAcknowledged ||
+		eventType == EventTypeLiabilityHandoffRefused
 }
 
 func isAccountingDelivery(event Event) bool {
@@ -78,8 +81,16 @@ func validateAccountingDelivery(event Event) error {
 	if !IsAccountingEventType(event.Type) {
 		return malformed("unsupported event type %q", event.Type)
 	}
-	_, err := ReadLiabilityHandoffAcknowledged(event.Data)
-	return err
+	switch event.Type {
+	case EventTypeLiabilityHandoffAcknowledged:
+		_, err := ReadLiabilityHandoffAcknowledged(event.Data)
+		return err
+	case EventTypeLiabilityHandoffRefused:
+		_, err := ReadLiabilityHandoffRefused(event.Data)
+		return err
+	default:
+		return malformed("unsupported event type %q", event.Type)
+	}
 }
 
 // HandoffAcknowledgements applies Accounting's handoff acknowledgements in
