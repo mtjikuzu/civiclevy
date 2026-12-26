@@ -322,6 +322,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/electronic-filing-waiver-requests" ||
 		item.Path == "/api/v1/group-extension-requests" ||
 		item.Path == "/api/v1/paper-documents/{document}/intake-corrections" ||
+		item.Path == "/api/v1/paper-batches" ||
 		item.Path == "/api/v1/paper-receipts" ||
 		item.Path == "/api/v1/returns/{return}/submission" ||
 		item.Path == "/api/v1/deemed-assessments") {
@@ -562,6 +563,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"GroupExtensionMember":              reflect.TypeOf(filing.GroupExtensionMemberView{}),
 		"FilingWorkItem":                    reflect.TypeOf(filing.WorkItem{}),
 		"LiabilityHandoff":                  reflect.TypeOf(filing.LiabilityHandoffView{}),
+		"ReviewClearance":                   reflect.TypeOf(filing.ReviewClearanceView{}),
 		"FilingPerformanceReport":           reflect.TypeOf(filing.PerformanceReport{}),
 		"FilingPerformanceReportRow":        reflect.TypeOf(filing.PerformanceReportRow{}),
 		"ReturnAssessment":                  reflect.TypeOf(filing.AssessmentView{}),
@@ -583,6 +585,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReceiptVerification":               reflect.TypeOf(filing.ReceiptVerificationView{}),
 		"BarcodeDecoding":                   reflect.TypeOf(paper.BarcodeDecodingView{}),
 		"FilingReceiptPrint":                reflect.TypeOf(paper.PrintView{}),
+		"PaperBatch":                        reflect.TypeOf(paper.BatchView{}),
+		"PaperBatchAssembly":                reflect.TypeOf(paper.BatchAssemblyView{}),
+		"PaperBatchDocument":                reflect.TypeOf(paper.BatchDocumentView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
 		"PaperReceipt":                      reflect.TypeOf(paper.ReceiptView{}),
 		"PrepopulatedReturn":                reflect.TypeOf(paper.PrepopulatedReturnView{}),
@@ -656,6 +661,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"SubmissionBatchRequest":                {reflect.TypeOf(filing.SubmissionBatchInput{}), []string{"items"}},
 		"ReturnAmendmentRequest":                {reflect.TypeOf(filing.ReturnAmendmentInput{}), []string{"reason"}},
 		"OfficerRevisionRequest":                {reflect.TypeOf(filing.OfficerRevisionRequestInput{}), []string{"reason", "fields"}},
+		"ReviewClearanceRequest":                {reflect.TypeOf(filing.ReviewClearanceInput{}), []string{"reason"}},
+		"PaperBatchAssemblyRequest":             {reflect.TypeOf(paper.BatchAssemblyInput{}), nil},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"IntakeCorrectionRequest":               {reflect.TypeOf(paper.IntakeCorrectionInput{}), []string{"reason"}},
 		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},

@@ -1650,13 +1650,13 @@ paths:
     get:
       operationId: get_api_v1_filing_work
       tags: [Filing]
-      summary: List open filing requests for officers
-      description: Lists proposed filing requests visible in the caller's office and segment, ordered oldest first by proposal instant then reference. Each item carries its kind, subject, age in statutory local days, proposer, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. Optional kind narrows the list to one configured request kind.
+      summary: List filing work for officers
+      description: Lists proposed filing requests, refused and stalled liability handoffs, and obligations and returns carrying a review flag visible to the caller's office and segment, ordered oldest first by age then reference. Each item carries its kind, subject, age in statutory local days, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. A refused handoff carries its refusal reason and a handoff waiting longer than the pack threshold carries reason stalled; a flagged obligation or return carries its review flag as reason. Optional kind narrows the list to one configured request kind, handoff, or review_flag.
       parameters:
         - name: kind
           in: query
           required: false
-          description: Filter the work list to one configured filing request kind, for example extension.
+          description: Filter the work list to one configured filing request kind, handoff, or review_flag.
           schema: { type: string }
       x-access-policy:
         roles: [auditor, checker, commissioner, maker, service, supervisor]
@@ -1839,7 +1839,7 @@ paths:
       operationId: post_api_v1_obligations_obligation_returns
       tags: [Filing]
       summary: Open a return with an empty draft
-      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may open it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing draft return answers return_already_exists; a filed obligation answers return_already_filed at /return naming the existing return. A missing definition answers 422 definition_not_found at /return_type.
+      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. When the obligation already has a return holding only a deemed version and no open draft, it reuses that return and opens its draft for the actual return. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may open it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing draft return answers return_already_exists; a filed obligation answers return_already_filed at /return naming the existing return. A missing definition answers 422 definition_not_found at /return_type.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1898,6 +1898,196 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/review-clearances:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_review_clearances
+      tags: [Filing]
+      summary: Clear an obligation review flag
+      description: An officer in the obligation's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history in the same transaction, the obligation revision moves forward and the obligation leaves the work list. A missing or blank reason answers 422 reason_required at /reason; an obligation with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown obligation receives 404.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with an assigned active office may clear a review flag on an obligation or return in their office and segment with a reason and an optional linked return. A caller without an officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; an unknown subject receives 404; a subject with no review flag receives 409 invalid_state; a missing reason receives 422 reason_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClearanceRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClearanceRequestExample' }
+      responses:
+        '200':
+          description: Cleared review flag with its history row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewClearance' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewClearanceExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/review-clearances:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_review_clearances
+      tags: [Filing]
+      summary: Clear a return review flag
+      description: An officer in the return's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history, the return's linked return is recorded, its revision moves forward and the return leaves the work list. A new version of the return standing clears its flag and the obligation's flag without an officer. A missing or blank reason answers 422 reason_required at /reason; a return with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown return receives 404.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with an assigned active office may clear a review flag on an obligation or return in their office and segment with a reason and an optional linked return. A caller without an officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; an unknown subject receives 404; a subject with no review flag receives 409 invalid_state; a missing reason receives 422 reason_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClearanceRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClearanceRequestExample' }
+      responses:
+        '200':
+          description: Cleared review flag with its history row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewClearance' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewClearanceExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches:
+    post:
+      operationId: post_api_v1_paper_batches
+      tags: [Filing]
+      summary: Assemble paper batches for an office
+      description: A dispatch officer triggers the claimed filing_paper_batches job for their active office, grouping received single and double capture paper documents by office and return type into batches of at most the pack filing.paper.maxBatchSize, oldest first. Each document joins one batch and moves from received to batched, and no batch mixes offices or return types. Batches start in state created; a repeat run never places a document in a second batch. A caller without the dispatch_officer role receives 403 role_missing; an unassigned office or a requested office outside the caller's active office receives 403 office_scope.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [dispatch_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A dispatch officer whose active office is assigned and in scope may assemble paper batches for that office. A caller without the dispatch_officer role receives 403 role_missing; an unassigned office or a requested office outside the caller's active office receives 403 office_scope.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaperBatchAssemblyRequest' }
+            examples:
+              example: { $ref: '#/components/examples/PaperBatchAssemblyRequestExample' }
+      responses:
+        '201':
+          description: Paper batches assembled for the office
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatchAssembly' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchAssemblyExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches/{batch}:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Paper batch reference returned when the batch was assembled.
+        schema: { type: string }
+        example: paper-batch-example-1
+    get:
+      operationId: get_api_v1_paper_batches_batch
+      tags: [Filing]
+      summary: Read a paper batch and its contents
+      description: Returns one paper batch with its state, system count, sent and received counts, allocation, revision and its documents in oldest-first order. An officer or in-scope staff member whose active office matches the batch office may read it. A caller without an allowed role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      x-access-policy:
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, dispatch_officer, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer or in-scope staff in the paper batch's office may read it with its documents. A caller without an allowed role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      responses:
+        '200':
+          description: Paper batch with its documents
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatch' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches/{batch}/confirmation:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Paper batch reference returned when the batch was assembled.
+        schema: { type: string }
+        example: paper-batch-example-1
+    post:
+      operationId: post_api_v1_paper_batches_batch_confirmation
+      tags: [Filing]
+      summary: Confirm a paper batch's contents
+      description: A dispatch officer confirms the contents of a created paper batch, moving it to prepared and incrementing its revision without changing its documents. A batch not in state created answers 409 invalid_state at /state. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [dispatch_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A dispatch officer whose active office matches the paper batch office may confirm its contents. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in created answers 409 invalid_state.
+      responses:
+        '200':
+          description: Paper batch contents confirmed and prepared
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatch' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchPreparedExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/paper-receipts:
     post:
@@ -2609,7 +2799,7 @@ paths:
       operationId: post_api_v1_returns_return_submission
       tags: [Filing]
       summary: Submit a return draft as an immutable version
-      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. A submission by a mandated agent records the agent principal as submitted_by and the client taxpayer as on_behalf_of. The API route records channel api; a form that does not allow that channel answers 409 channel_not_allowed at /channel. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A return that already has a version answers 409 return_already_filed at /return naming the return; a missing draft answering draft_missing is refused only when no version exists; an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
+      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. A submission by a mandated agent records the agent principal as submitted_by and the client taxpayer as on_behalf_of. The API route records channel api; a form that does not allow that channel answers 409 channel_not_allowed at /channel. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A return that already has a version answers 409 return_already_filed at /return naming the return, except that an actual return may replace a return holding only a deemed version. A missing draft answering draft_missing is refused only when no version exists; an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -15262,15 +15452,33 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, reattribution, waiver] }
-        subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, handoff, intake_correction, officer_revision, reattribution, review_flag, waiver] }
+        subject_kind: { type: string, enum: [group_extension, liability_handoff, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
-        age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
+        age_days: { type: integer, minimum: 0, description: 'Whole statutory local days since the request was proposed, the handoff requested or the flag raised.' }
         proposed_by: { type: string }
         office: { type: string }
-        may_decide: { type: boolean, description: Whether this caller may decide the request now. }
-        reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
+        may_decide: { type: boolean, description: 'Whether this caller may decide the request, retry the refused handoff or clear the review flag now.' }
+        reason: { type: string, description: 'Why this caller may not decide it, or the reason the item is on the work list such as a handoff refusal reason, stalled or a review flag.' }
+    ReviewClearance:
+      type: object
+      required: [subject_kind, subject_reference, flag, reason, linked_return, actor, recorded_at]
+      properties:
+        subject_kind: { type: string, enum: [obligation, return] }
+        subject_reference: { type: string }
+        flag: { type: string }
+        reason: { type: string }
+        linked_return: { type: string }
+        actor: { type: string }
+        recorded_at: { type: string, format: date-time }
+    ReviewClearanceRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the review flag is cleared. }
+        linked_return: { type: string, description: Optional linked return reference recorded on the clearance. }
     LiabilityHandoff:
       type: object
       required: [reference, return, registration_reference, cause, state, refusal_reason, attempts, journal_reference, revision, requested_at, age_days, stalled]
@@ -15457,6 +15665,45 @@ components:
           type: array
           description: Mandatory checklist codes still missing from the document.
           items: { type: string }
+    PaperBatchAssemblyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        office: { type: string, description: Office to assemble batches for; defaults to the caller's active office. }
+    PaperBatchDocument:
+      type: object
+      required: [reference, receipt, obligation, stamp_date, state, revision]
+      properties:
+        reference: { type: string }
+        receipt: { type: string }
+        obligation: { type: string }
+        stamp_date: { type: string, format: date }
+        state: { type: string, enum: [received, in_capture, batched, missing, discarded, captured, corrected] }
+        revision: { type: integer, minimum: 1 }
+    PaperBatch:
+      type: object
+      required: [reference, office, return_type, state, system_count, sent_count, received_count, allocated_to, revision, documents]
+      properties:
+        reference: { type: string }
+        office: { type: string }
+        return_type: { type: string }
+        state: { type: string, enum: [created, prepared, sent, received, allocated, pending_reallocation, completed] }
+        system_count: { type: integer, minimum: 0 }
+        sent_count: { type: integer, minimum: 0 }
+        received_count: { type: integer, minimum: 0 }
+        allocated_to: { type: string }
+        revision: { type: integer, minimum: 1 }
+        documents:
+          type: array
+          items: { $ref: '#/components/schemas/PaperBatchDocument' }
+    PaperBatchAssembly:
+      type: object
+      required: [office, batches]
+      properties:
+        office: { type: string }
+        batches:
+          type: array
+          items: { $ref: '#/components/schemas/PaperBatch' }
     PaperDocument:
       type: object
       required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision, incomplete, missing_attachments, attachments]
@@ -17904,6 +18151,65 @@ components:
         document: ''
         content:
           fields: {}
+    PaperBatchAssemblyRequestExample:
+      value:
+        office: A
+    PaperBatchAssemblyExample:
+      value:
+        office: A
+        batches:
+          - reference: paper-batch-example-1
+            office: A
+            return_type: vat_monthly
+            state: created
+            system_count: 20
+            sent_count: 0
+            received_count: 0
+            allocated_to: ''
+            revision: 1
+            documents:
+              - reference: paper-example-1
+                receipt: receipt-000001
+                obligation: obligation-example-1
+                stamp_date: '2027-01-19'
+                state: batched
+                revision: 2
+    PaperBatchExample:
+      value:
+        reference: paper-batch-example-1
+        office: A
+        return_type: vat_monthly
+        state: created
+        system_count: 20
+        sent_count: 0
+        received_count: 0
+        allocated_to: ''
+        revision: 1
+        documents:
+          - reference: paper-example-1
+            receipt: receipt-000001
+            obligation: obligation-example-1
+            stamp_date: '2027-01-19'
+            state: batched
+            revision: 2
+    PaperBatchPreparedExample:
+      value:
+        reference: paper-batch-example-1
+        office: A
+        return_type: vat_monthly
+        state: prepared
+        system_count: 20
+        sent_count: 0
+        received_count: 0
+        allocated_to: ''
+        revision: 2
+        documents:
+          - reference: paper-example-1
+            receipt: receipt-000001
+            obligation: obligation-example-1
+            stamp_date: '2027-01-19'
+            state: batched
+            revision: 2
     PaperReceiptRequestExample:
       value:
         tin: '000000012'
@@ -18360,6 +18666,39 @@ components:
           proposed_by: principal-applicant-1
           office: A
           may_decide: true
+        - reference: handoff-example-1
+          kind: handoff
+          subject_kind: liability_handoff
+          subject_reference: handoff-example-1
+          subject_revision: 2
+          age_days: 4
+          proposed_by: ''
+          office: A
+          may_decide: true
+          reason: account_closed
+        - reference: obligation-example-1
+          kind: review_flag
+          subject_kind: obligation
+          subject_reference: obligation-example-1
+          subject_revision: 2
+          age_days: 1
+          proposed_by: ''
+          office: A
+          may_decide: true
+          reason: final_period_mismatch
+    ReviewClearanceRequestExample:
+      value:
+        reason: Checked against the restored period
+        linked_return: return-example-2
+    ReviewClearanceExample:
+      value:
+        subject_kind: obligation
+        subject_reference: obligation-example-1
+        flag: final_period_mismatch
+        reason: Checked against the restored period
+        linked_return: return-example-2
+        actor: principal-checker-a
+        recorded_at: '2027-01-07T09:00:00Z'
     LiabilityHandoffRefusedExample:
       value:
         reference: handoff-example-1

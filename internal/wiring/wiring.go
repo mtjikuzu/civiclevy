@@ -61,6 +61,8 @@ type Services struct {
 	Dispatcher *delivery.Dispatcher
 	// FilingStore is the Filing module's schema store when supplied.
 	FilingStore *store.Store
+	// FilingPaperBatches assembles counter paper batches daily and on request.
+	FilingPaperBatches *paper.Service
 	// FilingViewRepairer rebuilds stale registration views from snapshots.
 	FilingViewRepairer *filing.ViewRepairer
 	// Clock is the injected clock shared by the wired services.
@@ -225,6 +227,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	return &Services{
 		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
 		FilingStore:        config.filingStore,
+		FilingPaperBatches: newFilingPaperBatches(config.filingStore, pack, c),
 		FilingViewRepairer: newFilingViewRepairer(config.filingStore, snapshotReader, c),
 		Clock:              c,
 		Signer:             signer,
@@ -279,6 +282,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				paper.WithReceiptSigner(filingSigner))
 			deemed := filing.NewDeemedAssessmentHandler(services.FilingStore, pack, c)
 			handoffs := filing.NewHandoffHandler(services.FilingStore, pack, c)
+			clearances := filing.NewReviewClearanceHandler(services.FilingStore, pack, c)
 			opts = append(opts,
 				server.WithRoute(filing.DeemedAssessmentsPath, deemed),
 				server.WithRoute(filing.DeemedAssessmentPath, deemed),
@@ -299,11 +303,15 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.LiabilityHandoffRetryPath, handoffs),
 				server.WithRoute(filing.LiabilityHandoffsPath, handoffs),
 				server.WithRoute(filing.NilReturnPath, returns),
+				server.WithRoute(filing.ObligationReviewClearancesPath, clearances),
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(paper.BarcodeDecodingPath, paperReceipts),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 				server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
+				server.WithRoute(paper.PaperBatchConfirmationPath, paperReceipts),
+				server.WithRoute(paper.PaperBatchesPath, paperReceipts),
+				server.WithRoute(paper.PaperBatchPath, paperReceipts),
 				server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 				server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 				server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
@@ -317,6 +325,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.ReturnReceiptPath, returns),
+				server.WithRoute(filing.ReturnReviewClearancesPath, clearances),
 				server.WithRoute(filing.ReturnSubmissionBatchItemsPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchesPath, batches),

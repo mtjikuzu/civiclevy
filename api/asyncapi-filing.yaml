@@ -16,6 +16,8 @@ x-catalogue:
     - '#/channels/risk/messages/chronic_nil_detected'
   deemed_assessment_approved:
     - '#/channels/requests/messages/deemed_assessment_approved'
+  deemed_assessment_replaced:
+    - '#/channels/requests/messages/deemed_assessment_replaced'
   filing_assessment_notice:
     - '#/channels/notices/messages/filing_assessment_notice'
   filing_cancellation_notice:
@@ -195,6 +197,9 @@ channels:
       deemed_assessment_approved:
         x-actions: [deemed_assessment_approved]
         payload: {$ref: '#/components/schemas/DeemedAssessmentApproved'}
+      deemed_assessment_replaced:
+        x-actions: [deemed_assessment_replaced]
+        payload: {$ref: '#/components/schemas/DeemedAssessmentReplaced'}
       extension_decision:
         x-actions: [filing_extension_decision]
         payload: {$ref: '#/components/schemas/FilingExtensionDecision'}
@@ -255,6 +260,15 @@ components:
       required: [schema_id, schema_version, obligation, deemed_version]
       properties:
         schema_id: {type: string, const: DeemedAssessmentApproved}
+        schema_version: {type: integer, const: 1}
+        obligation: {type: string, minLength: 1}
+        deemed_version: {type: integer, minimum: 1}
+        actual_version: {type: integer, minimum: 1}
+    DeemedAssessmentReplaced:
+      type: object
+      required: [schema_id, schema_version, obligation, deemed_version, actual_version]
+      properties:
+        schema_id: {type: string, const: DeemedAssessmentReplaced}
         schema_version: {type: integer, const: 1}
         obligation: {type: string, minLength: 1}
         deemed_version: {type: integer, minimum: 1}

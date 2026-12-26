@@ -108,7 +108,7 @@ func assertF3cCessationDatabaseErrors(t *testing.T, st interface {
 			}(),
 			lockLaterObligationsCall(ctx, tx, view.RegistrationReference),
 			cancelLaterObligations(ctx, tx, view, final.periodStart, effect),
-			flagFinalPeriodMismatch(ctx, tx, final),
+			flagFinalPeriodMismatch(ctx, tx, final, now),
 			clipFinalObligation(ctx, tx, view, final, effect),
 			cancelCessationObligation(ctx, tx, view, cancellableObligation{
 				reference: final.reference, state: ObligationScheduled, revision: 1,
@@ -157,7 +157,7 @@ func assertF3cCessationGuards(t *testing.T, st interface {
 	}
 	if err := flagFinalPeriodMismatch(t.Context(), nil, cessationObligation{
 		reviewFlag: ReviewFlagFinalPeriodMismatch,
-	}); err != nil {
+	}, now); err != nil {
 		t.Fatalf("flagFinalPeriodMismatch already flagged = %v", err)
 	}
 	if !obligationFiled("return-1", "") || !obligationFiled("", obligationStateFiled) ||
@@ -175,7 +175,7 @@ func assertF3cCessationGuards(t *testing.T, st interface {
 		run  func(context.Context, pgx.Tx) error
 	}{
 		{"flag mismatch", func(ctx context.Context, tx pgx.Tx) error {
-			return flagFinalPeriodMismatch(ctx, tx, final)
+			return flagFinalPeriodMismatch(ctx, tx, final, now)
 		}},
 		{"clip final", func(ctx context.Context, tx pgx.Tx) error {
 			return clipFinalObligation(ctx, tx, view, final, effect)
