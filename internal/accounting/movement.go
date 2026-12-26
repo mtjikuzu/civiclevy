@@ -78,15 +78,22 @@ func (s *Service) ReversalKind(kind string) (string, bool) {
 // DispatchMovement refuses instructions without an active handler or from
 // another source before any posting code runs.
 func (s *Service) DispatchMovement(ctx context.Context, in MovementInstruction) error {
-	movement, ok := s.movements[in.Kind]
-	if !ok {
-		return ErrKindUnknown
-	}
-	if in.Source != movement.source {
-		return ErrSourceNotAuthorised
-	}
-	if movement.handle == nil {
-		return ErrKindUnknown
+	movement, err := s.authorisedMovement(in)
+	if err != nil {
+		return err
 	}
 	return movement.handle(ctx, in)
+}
+
+func (s *Service) authorisedMovement(in MovementInstruction) (movementKind, error) {
+	movement, ok := s.movements[in.Kind]
+	switch {
+	case !ok:
+		return movementKind{}, ErrKindUnknown
+	case in.Source != movement.source:
+		return movementKind{}, ErrSourceNotAuthorised
+	case movement.handle == nil:
+		return movementKind{}, ErrKindUnknown
+	}
+	return movement, nil
 }

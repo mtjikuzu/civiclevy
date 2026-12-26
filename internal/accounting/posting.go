@@ -1,0 +1,189 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// Only Accounting handlers can submit entries. Neither chart codes nor a
+// recording date are inputs to the journal.
+type journalPoster struct {
+	service *Service
+	pack    *countrypack.Pack
+	clock   clock.Clock
+}
+
+type journalRequest struct {
+	Actor       domain.PrincipalID
+	Office      string
+	Correlation string
+	Entries     []postingEntry
+}
+
+type postingEntry struct {
+	MovementInstruction
+	BusinessReference string
+	ContentSHA256     string
+	EffectiveOn       string
+	ReversesEntryID   *int64
+	Reason            string
+	Parts             []postingPart
+}
+
+// A part resolves to a debit and credit of the same size. The targets
+// describe the optional subledger references on each side.
+type postingPart struct {
+	Amount        domain.Money
+	TaxType       string
+	Component     string
+	BankAccount   string
+	Debit, Credit postingTarget
+}
+
+type postingTarget struct {
+	AccountID, LiabilityID, CreditID int64
+}
+
+type postedJournal struct {
+	ID         int64
+	Reference  string
+	RecordedAt time.Time
+	EntryIDs   []int64
+}
+
+// postJournal runs inside the handler's transaction. The handler must return
+// any error to WithTx and use the result only if the transaction commits.
+func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRequest) (postedJournal, error) {
+	accounts, err := p.postingAccounts(req.Entries)
+	if err != nil {
+		return postedJournal{}, err
+	}
+	if err := lockPostingAccounts(ctx, tx, accounts, p.pack.Currency); err != nil {
+		return postedJournal{}, fmt.Errorf("lock posting accounts: %w", err)
+	}
+	at := p.clock.Now().UTC().Truncate(time.Microsecond)
+	day, err := p.pack.LocalDay(at)
+	if err != nil {
+		return postedJournal{}, err
+	}
+	entries, rules, err := p.resolveEntries(req.Entries, day)
+	if err != nil {
+		return postedJournal{}, err
+	}
+	j, err := insertJournal(ctx, tx, req.Actor, at, day[:7], p.pack.Edition)
+	if err != nil {
+		return postedJournal{}, fmt.Errorf("insert journal: %w", err)
+	}
+	for _, entry := range entries {
+		id, err := insertPostingEntry(ctx, tx, j.ID, entry, p.pack.Currency)
+		if err != nil {
+			return postedJournal{}, fmt.Errorf("insert %s entry: %w", entry.Kind, err)
+		}
+		j.EntryIDs = append(j.EntryIDs, id)
+	}
+	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
+		return postedJournal{}, err
+	}
+	// WriteHistory also appends the mutation audit. Freeze both at the journal instant.
+	writer := audit.NewWriter(clock.NewFixedClock(at))
+	err = writer.WriteHistory(ctx, tx, audit.HistoryRecord{
+		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
+		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
+		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
+		Metadata: map[string]any{"posting_rules": rules, "pack_version": p.pack.Edition},
+	})
+	if err != nil {
+		return postedJournal{}, err
+	}
+	return j, nil
+}
+
+func (p journalPoster) postingAccounts(entries []postingEntry) ([]int64, error) {
+	if len(entries) == 0 {
+		return nil, errors.New("journal requires entries")
+	}
+	ids := make(map[int64]struct{})
+	for _, e := range entries {
+		if _, err := p.service.authorisedMovement(e.MovementInstruction); err != nil {
+			return nil, err
+		}
+		if len(e.Parts) == 0 {
+			return nil, errors.New("entry requires a posting amount")
+		}
+		for _, part := range e.Parts {
+			ids[part.Debit.AccountID] = struct{}{}
+			ids[part.Credit.AccountID] = struct{}{}
+		}
+	}
+	delete(ids, 0) // Chart-only side.
+	return slices.Collect(maps.Keys(ids)), nil
+}
+
+type resolvedEntry struct {
+	postingEntry
+	effective time.Time
+	lines     []postingLine
+}
+
+type postingLine struct {
+	postingTarget
+	code, side, component, bank string
+	minor                       int64
+}
+
+func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]resolvedEntry, []string, error) {
+	resolved := make([]resolvedEntry, 0, len(entries))
+	var rules []string
+	for _, e := range entries {
+		effective, err := time.Parse(time.DateOnly, e.EffectiveOn)
+		if err != nil {
+			return nil, nil, err
+		}
+		entry := resolvedEntry{postingEntry: e, effective: effective}
+		var credits []postingLine
+		for _, part := range e.Parts {
+			rule, err := p.resolvePart(e.Kind, part, day)
+			if err != nil {
+				return nil, nil, fmt.Errorf("resolve %s posting: %w", e.Kind, err)
+			}
+			rules = append(rules, rule.ID)
+			minor := part.Amount.MinorUnits()
+			if minor == 0 {
+				continue
+			}
+			entry.lines = append(entry.lines, postingLine{part.Debit, rule.Debit, "debit", part.Component, part.BankAccount, minor})
+			credits = append(credits, postingLine{part.Credit, rule.Credit, "credit", part.Component, part.BankAccount, minor})
+		}
+		entry.lines = append(entry.lines, credits...)
+		resolved = append(resolved, entry)
+	}
+	return resolved, rules, nil
+}
+
+func (p journalPoster) resolvePart(kind string, part postingPart, day string) (countrypack.PostingRule, error) {
+	zero, err := domain.NewMoney(p.pack.Currency, p.pack.FractionalDigits, 0)
+	if err != nil {
+		return countrypack.PostingRule{}, err
+	}
+	sign, err := part.Amount.Compare(zero)
+	if err != nil {
+		return countrypack.PostingRule{}, ErrCurrencyNotLedgerCurrency
+	}
+	if sign < 0 {
+		return countrypack.PostingRule{}, errors.New("negative posting amount")
+	}
+	return p.pack.ResolvePostingRule(countrypack.PostingKey{
+		Kind: kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
+	}, day)
+}
