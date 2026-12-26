@@ -1,0 +1,92 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+)
+
+// Movement refusal reasons are stable across handlers.
+var (
+	ErrKindUnknown         = errors.New("kind_unknown")
+	ErrSourceNotAuthorised = errors.New("source_not_authorised")
+)
+
+// MovementInstruction identifies the movement and the source of its instruction.
+type MovementInstruction struct {
+	Kind   string
+	Source string
+}
+
+// MovementHandler binds a posting handler to one kind at startup. The register
+// owns the authorised source, so a handler cannot choose its own authority.
+type MovementHandler struct {
+	Kind   string
+	Handle func(context.Context, MovementInstruction) error
+}
+
+type movementKind struct {
+	source   string
+	reversal string
+	handle   func(context.Context, MovementInstruction) error
+}
+
+// movementKinds follows ledger roadmap section 4.3. A reversal belongs to
+// the same source as the original and has no reversal of its own.
+func movementKinds() map[string]movementKind {
+	const (
+		filing     = "urn:civiclevy:filing"
+		payments   = "urn:civiclevy:payments"
+		accounting = "urn:civiclevy:accounting"
+	)
+	kinds := make(map[string]movementKind)
+	pair := func(kind, reversal, source string) {
+		kinds[kind] = movementKind{source: source, reversal: reversal}
+		kinds[reversal] = movementKind{source: source}
+	}
+	pair("assessment", "assessment_reversal", filing)
+	pair("payment", "payment_reversal", payments)
+	pair("allocation", "allocation_reversal", accounting)
+	pair("reallocation", "reallocation_reversal", accounting)
+	pair("interest", "interest_reversal", accounting)
+	pair("late_payment_penalty", "late_payment_penalty_reversal", accounting)
+	pair("late_filing_penalty", "late_filing_penalty_reversal", accounting)
+	pair("penalty", "penalty_reversal", accounting)
+	pair("waiver", "waiver_reversal", accounting)
+	pair("adjustment", "adjustment_reversal", accounting)
+	pair("write_off", "write_off_reinstatement", accounting)
+	pair("suspense_clearance", "suspense_clearance_reversal", accounting)
+	pair("dishonour_penalty", "dishonour_penalty_reversal", accounting)
+	pair("set_off", "set_off_reversal", accounting)
+	pair("refund", "refund_reversal", payments)
+	pair("refund_interest", "refund_interest_reversal", payments)
+	pair("tourist_refund", "tourist_refund_reversal", payments)
+	pair("plan_capital", "plan_capital_reversal", payments)
+	pair("plan_interest", "plan_interest_reversal", payments)
+	pair("ledger_voucher", "ledger_voucher_reversal", accounting)
+	pair("fx_difference", "fx_difference_reversal", accounting)
+	pair("impairment", "impairment_reversal", accounting)
+	kinds["closing"] = movementKind{source: accounting}
+	return kinds
+}
+
+// ReversalKind reports the inverse of a reversible forward movement.
+func (s *Service) ReversalKind(kind string) (string, bool) {
+	reversal := s.movements[kind].reversal
+	return reversal, reversal != ""
+}
+
+// DispatchMovement refuses instructions without an active handler or from
+// another source before any posting code runs.
+func (s *Service) DispatchMovement(ctx context.Context, in MovementInstruction) error {
+	movement, ok := s.movements[in.Kind]
+	if !ok {
+		return ErrKindUnknown
+	}
+	if in.Source != movement.source {
+		return ErrSourceNotAuthorised
+	}
+	if movement.handle == nil {
+		return ErrKindUnknown
+	}
+	return movement.handle(ctx, in)
+}
