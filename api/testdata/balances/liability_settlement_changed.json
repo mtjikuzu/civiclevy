@@ -1,0 +1,16 @@
+{
+  "schema_id": "LiabilitySettlementChanged",
+  "schema_version": 1,
+  "liability_reference": "LIAB-1",
+  "account_reference": "ACC-1",
+  "registration_reference": "CLREG-0000000000000001",
+  "tax_type": "vat",
+  "currency": "example",
+  "origin": "return",
+  "period_start": "2026-01-01",
+  "period_end": "2026-02-01",
+  "due_date": "2026-02-24",
+  "settlement": "open",
+  "open_by_component": {"TAXLB": "1200.00"},
+  "revision": 1
+}
