@@ -53,3 +53,11 @@ func (k instructionKey) recordApplied(ctx context.Context, tx pgx.Tx, digest str
 		VALUES ($1,$2,$3,$4,$5,$6)`, k.source, k.message, k.reference, digest, journalID, at)
 	return err
 }
+
+func (r HandoffResult) key() instructionKey {
+	return instructionKey{handoffSource, handoffMessage, r.Request.HandoffReference}
+}
+
+func (r HandoffResult) recordRefusal(ctx context.Context, tx pgx.Tx, at time.Time) error {
+	return r.key().recordRefusal(ctx, tx, r.Refusal, at)
+}

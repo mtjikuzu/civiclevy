@@ -33,8 +33,9 @@ type HandoffResult struct {
 }
 
 // Apply calls apply only for a new, valid handoff. It must return the journal
-// ID from the same transaction. Return any error to WithTx so delivery can
-// retry. A refusal is logged separately and never becomes a replay result.
+// ID from the same transaction. A posting error retains the request so the
+// receiver can refuse a conflict after rolling back to its savepoint. Other
+// errors abort delivery. Refusals never become replay results.
 func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
 	apply func(context.Context, pgx.Tx, LiabilityHandoffRequested) (int64, error),
 ) (HandoffResult, error) {
@@ -51,7 +52,7 @@ func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
 		return HandoffResult{}, err
 	}
 	result := HandoffResult{Request: request}
-	key := instructionKey{handoffSource, handoffMessage, request.HandoffReference}
+	key := result.key()
 	previous, err := key.lookup(ctx, tx)
 	if err != nil {
 		return HandoffResult{}, err
@@ -67,14 +68,14 @@ func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
 		result.Refusal = request.refusalReason(i.Pack)
 	}
 	if result.Refusal != "" {
-		return result, key.recordRefusal(ctx, tx, result.Refusal, i.Clock.Now())
+		return result, result.recordRefusal(ctx, tx, i.Clock.Now())
 	}
 	if apply == nil {
 		return HandoffResult{}, errors.New("missing handoff handler")
 	}
 	result.JournalID, err = apply(ctx, tx, request)
 	if err != nil {
-		return HandoffResult{}, err
+		return HandoffResult{Request: request}, err
 	}
 	result.AppliedAt = i.Clock.Now().UTC().Truncate(time.Microsecond)
 	return result, key.recordApplied(ctx, tx, digest, result.JournalID, result.AppliedAt)
