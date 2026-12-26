@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 const (
@@ -50,13 +51,7 @@ func f2jStores(t *testing.T) (string, *store.Store, *store.Store, http.Handler) 
 	if err := filingStore.Init(t.Context()); err != nil {
 		t.Fatalf("apply filing migrations: %v", err)
 	}
-	accountingStore, err := store.New(t.Context(), base,
-		store.WithSchema(accounting.Schema),
-		store.WithRuntimeRole(accounting.RuntimeRole),
-		store.WithVersionTable(accounting.VersionTable),
-		store.WithMigrations(accounting.Migrations()),
-		store.WithSchemaBootstrap(accounting.Schema),
-	)
+	accountingStore, err := wiring.OpenAccountingStore(t.Context(), base)
 	if err != nil {
 		t.Fatalf("open accounting store: %v", err)
 	}

@@ -83,6 +83,7 @@ type Store struct {
 	provider        *goose.Provider
 	expected        int64
 	bootstrapSchema string
+	runtimeGrants   string
 	versionTable    string
 }
 
@@ -111,6 +112,7 @@ type storeConfig struct {
 	versionTable    string
 	runtimeRole     string
 	bootstrapSchema string
+	runtimeGrants   string
 }
 
 // WithMigrations overrides the embedded migration set with fsys. The
@@ -144,6 +146,12 @@ func WithVersionTable(table string) Option {
 // sit inside it.
 func WithSchemaBootstrap(schema string) Option {
 	return func(c *storeConfig) { c.bootstrapSchema = schema }
+}
+
+// WithRuntimeGrants sets the module's idempotent privilege bootstrap SQL.
+// Init runs it on the migration connection after the runtime role exists.
+func WithRuntimeGrants(grants string) Option {
+	return func(c *storeConfig) { c.runtimeGrants = grants }
 }
 
 // WithFilingSchemaBootstrap makes Init ensure the Filing schema exists under
@@ -237,6 +245,7 @@ func New(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		db:              db,
 		provider:        provider,
 		bootstrapSchema: cfg.bootstrapSchema,
+		runtimeGrants:   cfg.runtimeGrants,
 		versionTable:    cfg.versionTable,
 	}
 	expected, err := s.expectedVersion()
@@ -262,6 +271,11 @@ func (s *Store) Init(ctx context.Context) error {
 			return fmt.Errorf("apply migration %s: %w", partial.Failed.Source.Path, err)
 		}
 		return fmt.Errorf("apply migrations: %w", err)
+	}
+	if s.runtimeGrants != "" {
+		if _, err := s.db.ExecContext(ctx, s.runtimeGrants); err != nil {
+			return fmt.Errorf("apply runtime grants: %w", err)
+		}
 	}
 	return nil
 }
