@@ -13,6 +13,7 @@ import (
 const (
 	PaperReceiptsPath                    = "/api/v1/paper-receipts"
 	PaperDocumentsPath                   = "/api/v1/paper-documents/{document}"
+	PaperDocumentDiscardPath             = "/api/v1/paper-documents/{document}/discard"
 	BarcodeDecodingPath                  = "/api/v1/paper-barcodes/decoding"
 	FilingReceiptPrintsPath              = "/api/v1/filing-receipts/{reference}/prints"
 	PrepopulatedReturnsForObligationPath = "/api/v1/obligations/{obligation}/prepopulated-returns"
@@ -61,13 +62,15 @@ const (
 
 // ReceiptInput is the body of POST /api/v1/paper-receipts. PeriodStart names
 // the obligation's period and StampDate is the statutory local day stamped at
-// the counter.
+// the counter. Document names a missing paper document being presented again;
+// empty records a new counter receipt.
 type ReceiptInput struct {
 	TIN         string         `json:"tin"`
 	ReturnType  string         `json:"return_type"`
 	PeriodStart string         `json:"period_start"`
 	StampDate   string         `json:"stamp_date"`
 	Office      string         `json:"office"`
+	Document    string         `json:"document,omitempty"`
 	Attachments AttachmentList `json:"attachments,omitempty"`
 }
 

@@ -149,6 +149,7 @@ var filingNoticeRequiredFields = map[string][]string{
 	"filing_receipt":                  {"receipt_reference"},
 	"filing_assessment_notice":        {"declared_tax_due", "assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
 	"filing_deemed_assessment_notice": {"assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
+	"filing_missing_return_notice":    {"receipt_reference"},
 	"filing_rejection_notice":         {noticeFieldVersion, balanceReasonField},
 	"filing_revision_notice":          {noticeFieldVersion, "prior_version", noticeFieldCurrency, "change_summary"},
 	"filing_cancellation_notice":      {noticeFieldVersion},

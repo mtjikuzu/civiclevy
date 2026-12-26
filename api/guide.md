@@ -615,6 +615,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `deemed_not_eligible`
 - `actual_return_exists`
 - `count_mismatch`
+- `discard_requires_other_version`
 - `replay_unavailable`
 - `report_not_ready`
 - `capture_started`
@@ -698,6 +699,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/paper-barcodes/decoding` | `post_api_v1_paper_barcodes_decoding` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
+| POST | `/api/v1/paper-documents/{document}/discard` | `post_api_v1_paper_documents_document_discard` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
 | POST | `/api/v1/paper-batches` | `post_api_v1_paper_batches` |
 | GET | `/api/v1/paper-batches/{batch}` | `get_api_v1_paper_batches_batch` |
@@ -2030,6 +2032,18 @@ waiver matches the period, in which case the receipt succeeds and consumes the
 waiver; a window that has not opened answers `409` `obligation_not_open`. Only
 an intake officer in the registration's office and segment scope may record it.
 
+When the optional `document` field names a missing paper document being
+presented again, the route reuses that document row instead of creating one.
+The body's `tin`, `return_type`, `period_start` and `office` must match the
+missing document or answer `422` `mismatch` at the differing field; an unknown
+document answers `404` and a document not in `missing` answers `409`
+`invalid_state` at `/state`. On success the document moves from `missing` back
+to `received` with the new `stamp_date` and a new signed fact-of-filing receipt
+numbered from the sequence, the obligation stays `filed` with the new stamp
+date as `first_filed_on`, and `filing_fact_of_filing_receipt` is published for
+the new receipt. Attachments recorded at this presentation replace those on the
+document.
+
 `GET /api/v1/paper-documents/{document}` returns the document and its receipt.
 An intake officer or in-scope staff in the document's office and segment may
 read it; another caller receives `403` `role_missing` or `403` `office_scope`.
@@ -2100,12 +2114,33 @@ count that differs answers `409` `count_mismatch`, leaving the batch unchanged.
 On success the batch moves to `sent`, records `sent_count` and `sent_by`, and
 increments its revision. `POST /api/v1/paper-batches/{batch}/receipt` records
 the physical count on arrival and moves a sent batch to `received`, recording
-`received_count` and `received_by`. The officer who dispatched the batch cannot
-receive it and answers `403` `separation_of_duties` at `/received_by`. A batch
-in the wrong state answers `409` `invalid_state` at `/state`; a missing batch
-answers `404`. An officer or in-scope staff member with an allowed role may
-read a batch; another caller receives `403` `role_missing` or `403`
-`office_scope`.
+`received_count` and `received_by`. When the count is lower than the system
+count, `missing_documents` must name exactly that many batched documents of the
+batch: each named document moves from `batched` to `missing`, leaves the batch,
+keeps its obligation `filed` on the original stamp date and publishes one
+`filing_missing_return_notice` for its owner while the remaining documents
+continue. A full count with `missing_documents` answers `422` `mismatch` at
+`/missing_documents`; a list that does not name exactly the shortfall, repeats
+or leaves a reference blank, or names a document not batched in this batch
+answers `422` `mismatch` at `/missing_documents` or `/missing_documents/{index}`;
+a lower count without missing documents or a count above the system count
+answers `409` `count_mismatch` at `/physical_count`. The officer who dispatched
+the batch cannot receive it and answers `403` `separation_of_duties` at
+`/received_by`. A batch in the wrong state answers `409` `invalid_state` at
+`/state`; a missing batch answers `404`. An officer or in-scope staff member
+with an allowed role may read a batch; another caller receives `403`
+`role_missing` or `403` `office_scope`.
+
+`POST /api/v1/paper-documents/{document}/discard` lets a dispatch officer in
+the document's office and segment discard a missing paper document once another
+return version stands for the period: the document moves from `missing` to
+`discarded` and increments its revision while its receipt and the filed
+obligation stay. A document not in `missing` answers `409` `invalid_state` at
+`/state`; when no other standing return version exists for the period the reply
+is `409` `discard_requires_other_version` at `/obligation`. A caller without the
+`dispatch_officer` role receives `403` `role_missing`; an unassigned or
+out-of-scope office or segment receives `403` `office_scope`; a missing document
+answers `404`.
 
 `POST /api/v1/paper-batches/{batch}/allocation-rejections` lets the capture
 officer holding an allocated batch reject it with a required `reason`. The

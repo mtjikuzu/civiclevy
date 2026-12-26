@@ -223,6 +223,7 @@ info:
     - `deemed_not_eligible`
     - `actual_return_exists`
     - `count_mismatch`
+    - `discard_requires_other_version`
     - `replay_unavailable`
     - `report_not_ready`
     - `capture_started`
@@ -2192,7 +2193,7 @@ paths:
       operationId: post_api_v1_paper_batches_batch_receipt
       tags: [Filing]
       summary: Record a paper batch receipt with its physical count
-      description: A dispatch officer records the physical count verified when receiving a sent paper batch, moving it to received, storing the received count and the receiving officer, and incrementing its revision. The count must equal the batch system count. The officer who dispatched the batch cannot receive it and answers 403 separation_of_duties at /received_by. A batch not in sent answers 409 invalid_state at /state; an absent physical count answers 422 count_required at /physical_count; a negative count answers 422 invalid_format at /physical_count; a count that differs from the system count answers 409 count_mismatch at /physical_count. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      description: A dispatch officer records the physical count verified when receiving a sent paper batch, moving it to received, storing the received count and the receiving officer, and incrementing its revision. The count must equal the batch system count, or be lower when missing_documents names that many batched documents of the batch. Each named missing document moves to missing, leaves the batch and publishes filing_missing_return_notice for its owner while the rest of the batch continues; the obligation stays filed on its original stamp date. The officer who dispatched the batch cannot receive it and answers 403 separation_of_duties at /received_by. A batch not in sent answers 409 invalid_state at /state; an absent physical count answers 422 count_required at /physical_count; a negative count answers 422 invalid_format at /physical_count; a count above the system count or a lower count without missing documents answers 409 count_mismatch at /physical_count; missing_documents that do not name exactly the shortfall, that repeat or leave a reference blank, or that name a document not batched in this batch answer 422 mismatch at /missing_documents or /missing_documents/{index}; missing_documents with a full count answer 422 mismatch at /missing_documents. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2201,14 +2202,14 @@ paths:
         office: staff_scope
         separation_of_duties: true
         requires_principal: true
-        description: A dispatch officer whose active office matches the paper batch office may record its receipt with a physical count equal to the system count. The officer who dispatched the batch receives 403 separation_of_duties. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in sent answers 409 invalid_state; an absent count answers 422 count_required; a count that differs from the system count answers 409 count_mismatch.
+        description: A dispatch officer whose active office matches the paper batch office may record its receipt with a physical count equal to the system count, or lower when missing_documents names the absent documents. The officer who dispatched the batch receives 403 separation_of_duties. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in sent answers 409 invalid_state; an absent count answers 422 count_required; a count above the system count or a lower count without missing documents answers 409 count_mismatch; missing_documents that do not reconcile the shortfall answer 422 mismatch.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/PaperBatchCountRequest' }
+            schema: { $ref: '#/components/schemas/PaperBatchReceiptRequest' }
             examples:
-              example: { $ref: '#/components/examples/PaperBatchCountRequestExample' }
+              example: { $ref: '#/components/examples/PaperBatchReceiptRequestExample' }
       responses:
         '200':
           description: Paper batch received with its recorded count and officer
@@ -2230,7 +2231,7 @@ paths:
       operationId: post_api_v1_paper_receipts
       tags: [Filing]
       summary: Record a paper return at the counter
-      description: An intake officer records a paper return received at the counter with taxpayer TIN, return type, period, stamp date, office and any checklist attachments with their evidence references and SHA-256 digests. The stamp date cannot be later than today or older than the pack backdate limit, and becomes the obligation's legal filing day. In one transaction the document is created and routed by the return type's capture mode: a front capture return type opens a capture attempt at once and the document is in_capture, while single, double and barcode documents stay received waiting for batch assembly or a decoded barcode payload; the obligation moves to filed, a fact-of-filing receipt is signed and numbered once, and filing_fact_of_filing_receipt is published. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing mandatory attachment answers 422 attachment_missing at /attachments/<code> when the pack refuses incomplete returns, or records the document incomplete with the missing codes on the receipt and document when the pack records them. A second return for a filed period answers 409 return_already_filed; a segment required to file electronically answers 409 electronic_filing_required; a window that has not opened answers 409 obligation_not_open.
+      description: An intake officer records a paper return received at the counter with taxpayer TIN, return type, period, stamp date, office and any checklist attachments with their evidence references and SHA-256 digests. The stamp date cannot be later than today or older than the pack backdate limit, and becomes the obligation's legal filing day. In one transaction the document is created and routed by the return type's capture mode: a front capture return type opens a capture attempt at once and the document is in_capture, while single, double and barcode documents stay received waiting for batch assembly or a decoded barcode payload; the obligation moves to filed, a fact-of-filing receipt is signed and numbered once, and filing_fact_of_filing_receipt is published. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing mandatory attachment answers 422 attachment_missing at /attachments/<code> when the pack refuses incomplete returns, or records the document incomplete with the missing codes on the receipt and document when the pack records them. A second return for a filed period answers 409 return_already_filed; a segment required to file electronically answers 409 electronic_filing_required; a window that has not opened answers 409 obligation_not_open. When the optional document names a missing paper document being presented again, the body's tax identification fields must match it or answer 422 mismatch at their pointers; the document moves from missing to received, a new fact-of-filing receipt is issued with the new stamp date, the obligation stays filed with the new stamp date as first_filed_on, and filing_fact_of_filing_receipt is published again. A referenced document not in missing answers 409 invalid_state at /state; an unknown document answers 404.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2293,6 +2294,41 @@ paths:
               schema: { $ref: '#/components/schemas/PaperDocument' }
               examples:
                 example: { $ref: '#/components/examples/PaperDocumentExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-documents/{document}/discard:
+    parameters:
+      - name: document
+        in: path
+        required: true
+        description: Paper document reference returned by the counter receipt route.
+        schema: { type: string }
+        example: paper-example-1
+    post:
+      operationId: post_api_v1_paper_documents_document_discard
+      tags: [Filing]
+      summary: Discard a missing paper document
+      description: A dispatch officer discards a missing paper document once another return version stands for the period. The document moves from missing to discarded, increments its revision, and keeps its fact-of-filing receipt and the filed obligation. A document not in state missing answers 409 invalid_state at /state; when no other standing return version exists for the period the reply is 409 discard_requires_other_version at /obligation. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office or segment receives 403 office_scope; a missing document receives 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [dispatch_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A dispatch officer whose active office and segment cover a missing paper document may discard it once another return version stands for the period. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing document receives 404; a document not in missing answers 409 invalid_state at /state; with no other standing version for the period the reply is 409 discard_requires_other_version at /obligation.
+      responses:
+        '200':
+          description: Missing paper document discarded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperDocument' }
+              examples:
+                example: { $ref: '#/components/examples/PaperDocumentDiscardedExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -12302,6 +12338,7 @@ components:
         - deemed_not_eligible
         - actual_return_exists
         - count_mismatch
+        - discard_requires_other_version
         - replay_unavailable
         - report_not_ready
         - capture_started
@@ -15764,6 +15801,7 @@ components:
         period_start: { type: string, format: date, description: First day of the obligation period. }
         stamp_date: { type: string, format: date, description: Statutory local day stamped at the counter; not later than today and no older than the pack backdate limit. }
         office: { type: string, description: Office recording the counter receipt. }
+        document: { type: string, description: Missing paper document reference being presented again; when present the counter records a new receipt and stamp date for that document instead of creating a new document. }
         attachments:
           type: array
           description: Attachments presented for the return form's mandatory checklist. An object keyed by checklist code is also accepted.
@@ -15821,6 +15859,16 @@ components:
       required: [reason]
       properties:
         reason: { type: string, maxLength: 500, description: Why the capture officer rejects the paper batch allocation. }
+    PaperBatchReceiptRequest:
+      type: object
+      additionalProperties: false
+      required: [physical_count]
+      properties:
+        physical_count: { type: integer, minimum: 0, description: 'Physical count of the documents the receiving officer verified on arrival. It equals the batch system count, or is lower when missing_documents names the absent documents.' }
+        missing_documents:
+          type: array
+          description: Paper document references batched in this batch that did not arrive. Required when physical_count is lower than the system count and must name exactly that many documents.
+          items: { type: string, minLength: 1 }
     PaperBatchDocument:
       type: object
       required: [reference, receipt, obligation, stamp_date, state, revision]
@@ -18313,6 +18361,9 @@ components:
     PaperBatchAllocationRejectionRequestExample:
       value:
         reason: Conflict of interest
+    PaperBatchReceiptRequestExample:
+      value:
+        physical_count: 20
     PaperBatchAssemblyExample:
       value:
         office: A
@@ -18471,6 +18522,38 @@ components:
         resulting_return: ''
         resulting_version: 0
         revision: 1
+        incomplete: false
+        missing_attachments: []
+        attachments: []
+    PaperDocumentDiscardedExample:
+      value:
+        reference: paper-example-1
+        receipt:
+          reference: receipt-000001
+          kind: fact_of_filing
+          serial: CLFACTOF-example-serial
+          digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
+          filed_at: '2027-01-19T09:00:00Z'
+          filed_on: '2027-01-19'
+          issued_at: '2027-01-19T09:00:00Z'
+          credential_reference: cred-CLFACTOF-example-serial
+          credential: signed-fact-of-filing-example-credential
+          print_count: 0
+          incomplete: false
+          missing_attachments: []
+        registration_reference: typereg-example
+        return_type: vat_monthly
+        obligation: obligation-example-1
+        stamp_date: '2027-01-19'
+        office: A
+        capture_mode: double
+        state: discarded
+        batch: ''
+        barcode_token: ''
+        received_by: principal-intake-a
+        resulting_return: ''
+        resulting_version: 0
+        revision: 4
         incomplete: false
         missing_attachments: []
         attachments: []

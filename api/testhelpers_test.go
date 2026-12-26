@@ -148,6 +148,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(paper.PaperBatchesPath, paperReceipts),
 		server.WithRoute(paper.PaperBatchPath, paperReceipts),
 		server.WithRoute(paper.PaperBatchReceiptPath, paperReceipts),
+		server.WithRoute(paper.PaperDocumentDiscardPath, paperReceipts),
 		server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 		server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 		server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
