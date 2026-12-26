@@ -13,6 +13,7 @@ import (
 const (
 	PaperReceiptsPath                    = "/api/v1/paper-receipts"
 	PaperDocumentsPath                   = "/api/v1/paper-documents/{document}"
+	BarcodeDecodingPath                  = "/api/v1/paper-barcodes/decoding"
 	FilingReceiptPrintsPath              = "/api/v1/filing-receipts/{reference}/prints"
 	PrepopulatedReturnsForObligationPath = "/api/v1/obligations/{obligation}/prepopulated-returns"
 	PrepopulatedReturnPrintsPath         = "/api/v1/prepopulated-returns/{id}/prints"

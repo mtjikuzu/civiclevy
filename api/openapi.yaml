@@ -1863,6 +1863,42 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-barcodes/decoding:
+    post:
+      operationId: post_api_v1_paper_barcodes_decoding
+      tags: [Filing]
+      summary: Decode a paper barcode at the counter
+      description: An intake officer decodes a scanned barcode payload at the counter. A token of an issued or filed pre-populated return resolves to its taxpayer, return type and period and fills the receipt details. A full cvf1 payload (cvf1 colon SHA-256 hex colon base64url JSON object with tin, return_type, period_start and fields) is accepted only for a return type in barcode capture mode; its checksum is verified, its content is checked with the draft-import shape rules, and it is stored as the document's single capture pass, moving a received barcode-mode paper document to in_capture and recording its barcode token. A bad checksum or malformed payload answers 422 barcode_unreadable at /payload; a well-formed token or payload that matches no issued pre-populated return or obligation, or a token whose pre-populated return is still created, answers 422 barcode_unknown at /payload; invalid return content answers 422 with the field issues. Scanning the same barcode payload twice answers 409 invalid_state. A caller without the intake_officer role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope; a bootstrapping or stale registration view answers 409 registration_view_not_ready.
+      x-access-policy:
+        roles: [intake_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An intake officer whose active office and segment cover the barcode's registration may decode it. A caller without the intake_officer role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BarcodeDecodingRequest' }
+            examples:
+              example: { $ref: '#/components/examples/BarcodeDecodingRequestExample' }
+      responses:
+        '200':
+          description: Barcode decoded to taxpayer, return type, period and any checked content
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BarcodeDecoding' }
+              examples:
+                example: { $ref: '#/components/examples/BarcodeDecodingExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/review-clearances:
     parameters:
       - name: obligation
@@ -15547,6 +15583,38 @@ components:
         copy_number: { type: integer, minimum: 0, description: Copy number of this reprint; 0 for the first print. }
         printed_by: { type: string }
         printed_at: { type: string, format: date-time }
+    BarcodeDecodingRequest:
+      type: object
+      additionalProperties: false
+      required: [payload]
+      properties:
+        payload: { type: string, description: Scanned barcode payload: a pre-populated return token or a full cvf1 payload. }
+        document: { type: string, description: Optional received barcode-mode paper document reference to bind the decoded capture pass to. }
+    BarcodeDecoding:
+      type: object
+      required: [reference, kind, taxpayer_reference, tin, registration_reference, obligation, return_type, period_start, period_end, office, capture_mode, prepopulated_return, document, content]
+      properties:
+        reference: { type: string }
+        kind: { type: string, enum: [token, payload] }
+        taxpayer_reference: { type: string }
+        tin: { type: string }
+        registration_reference: { type: string }
+        obligation: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        office: { type: string }
+        capture_mode: { type: string, enum: [front, single, double, barcode] }
+        prepopulated_return: { type: string }
+        document: { type: string }
+        content:
+          type: object
+          required: [fields]
+          properties:
+            fields:
+              type: object
+              description: Checked return content keyed by field id in wire form; empty for a token.
+              additionalProperties: true
     PaperReceiptRequest:
       type: object
       additionalProperties: false
@@ -18063,6 +18131,26 @@ components:
         revision: 1
         history:
           - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-intake-a, recorded_at: '2027-01-19T09:00:00Z' }
+    BarcodeDecodingRequestExample:
+      value:
+        payload: barcode-example-token
+    BarcodeDecodingExample:
+      value:
+        reference: barcode-decode-example-1
+        kind: token
+        taxpayer_reference: taxpayer-example
+        tin: '000000012'
+        registration_reference: typereg-example
+        obligation: obligation-example-1
+        return_type: vat_monthly
+        period_start: '2026-12-01'
+        period_end: '2027-01-01'
+        office: A
+        capture_mode: double
+        prepopulated_return: prepop-example-1
+        document: ''
+        content:
+          fields: {}
     PaperBatchAssemblyRequestExample:
       value:
         office: A

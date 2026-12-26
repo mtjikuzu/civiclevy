@@ -77,6 +77,15 @@ var prepopulatedPrintAccess = httproute.Access{
 	Description:       "An officer or in-scope staff in the pre-populated return's office and segment may print or reprint it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
 }
 
+var barcodeDecodingAccess = httproute.Access{
+	Roles:             []string{RoleIntakeOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An intake officer whose active office and segment cover the barcode's registration may decode it. A caller without the intake_officer role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+}
+
 type handler struct {
 	service *Service
 }
@@ -106,6 +115,8 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 		httproute.POST(prepopulatedCreateAccess))
 	mux.Handle(PrepopulatedReturnPrintsPath, printPrepopulated.ServeHTTP,
 		httproute.POST(prepopulatedPrintAccess))
+	mux.Handle(BarcodeDecodingPath, http.HandlerFunc(h.handleDecodeBarcode),
+		httproute.POST(barcodeDecodingAccess))
 	mux.HandleUnattended("/", h.handleNotFound)
 	return mux
 }
@@ -179,6 +190,23 @@ func (h handler) handlePrintPrepopulated(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	view, err := h.service.PrintPrepopulated(r.Context(), actor, r.PathValue("id"))
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func (h handler) handleDecodeBarcode(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var in BarcodeDecodingInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.service.DecodeBarcode(r.Context(), actor, in)
 	writePaperResult(w, r, http.StatusOK, view, err)
 }
 
