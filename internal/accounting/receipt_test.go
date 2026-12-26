@@ -151,12 +151,5 @@ func checkUnappliedEvidence(t *testing.T, f receiptFixture) {
 	if err := f.deliver(t, "scale", p); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("excess precision: %v", err)
 	}
-	p["amount"] = "1.00"
-	for _, target := range []acctest.Payload{nil, {"liability_reference": "unknown"}, {"registration_reference": "unknown", "tax_type": "vat"}} {
-		p["target"] = target
-		if err := f.deliver(t, "unknown", p); err != nil {
-			t.Fatal(err)
-		}
-	}
 	f.checkRows(t, 0)
 }

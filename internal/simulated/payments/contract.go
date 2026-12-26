@@ -39,6 +39,7 @@ type Evidence struct {
 	ValueDate        string  `json:"value_date"`
 	Channel          string  `json:"channel"`
 	BankAccount      string  `json:"bank_account"`
+	PayerText        string  `json:"payer_text,omitempty"`
 	Target           *Target `json:"target,omitempty"`
 }
 

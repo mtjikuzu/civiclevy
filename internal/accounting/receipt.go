@@ -40,7 +40,7 @@ func (s *Service) ReceivePayment(ctx context.Context, source, eventID string, ra
 	})
 }
 
-// ReceiptHandler applies one payment, including its credit and receipt, in the
+// ReceiptHandler applies one payment, including its credit or suspense item, in the
 // journal transaction. The instruction key is independent of the delivery ID.
 func ReceiptHandler(st *Store, c clock.Clock, pack *countrypack.Pack, publish publishRefusal) MovementHandler {
 	return MovementHandler{Kind: paymentKind, Handle: func(ctx context.Context, in MovementInstruction) error {
@@ -89,35 +89,47 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 		return domain.ErrMalformedPayload
 	}
 	account, err := receiptAccount(ctx, tx, p.pack, r.Target)
-	if err != nil || account.id == 0 {
-		// Unidentified evidence has no taxpayer posting. Do not reserve
-		// the reference or issue an account refusal.
-		return err
-	}
-	creditID, err := r.grantCredit(ctx, tx, account.id)
 	if err != nil {
 		return err
+	}
+	part := postingPart{Amount: amount, BankAccount: r.BankAccount}
+	if account.id == 0 {
+		part.Component = suspenseComponent
+	} else {
+		creditID, err := r.grantCredit(ctx, tx, account.id)
+		if err != nil {
+			return err
+		}
+		part.TaxType = account.taxType
+		part.Credit = postingTarget{AccountID: account.id, CreditID: creditID}
 	}
 	entry := postingEntry{
 		MovementInstruction: MovementInstruction{Kind: paymentKind, Source: key.source},
 		BusinessReference:   r.PaymentReference, EffectiveOn: r.ValueDate,
-		Parts: []postingPart{{Amount: amount, TaxType: account.taxType, BankAccount: r.BankAccount,
-			Credit: postingTarget{AccountID: account.id, CreditID: creditID}}},
+		Parts: []postingPart{part},
 	}
 	j, err := p.postJournal(ctx, tx, journalRequest{Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: []postingEntry{entry}})
 	if err != nil {
 		return err
 	}
-	ref, err := r.insertReceipt(ctx, tx, j.EntryIDs[0], creditID, amount.MinorUnits())
+	ref, err := r.insertReceipt(ctx, tx, j.EntryIDs[0], part.Credit.CreditID, amount.MinorUnits())
 	if err != nil {
 		return err
 	}
 	if err := key.recordApplied(ctx, tx, r.digest, j.ID, j.RecordedAt); err != nil {
 		return err
 	}
-	return audit.NewWriter(clock.NewFixedClock(j.RecordedAt)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
+	history := audit.HistoryRecord{
 		TargetKind: "receipt", Target: ref, TargetRevision: 1, NextState: "applied",
 		Action: "receipt_applied", Actor: paymentcontract.Source, Channel: audit.ChannelService,
 		CorrelationReference: r.PaymentReference, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
-	})
+	}
+	if account.id == 0 {
+		history.NextState, history.Action = "suspense", "receipt_held_in_suspense"
+		if err := openSuspense(ctx, tx, writer, history, j.RecordedAt); err != nil {
+			return err
+		}
+	}
+	return writer.WriteLocalHistory(ctx, tx, history)
 }

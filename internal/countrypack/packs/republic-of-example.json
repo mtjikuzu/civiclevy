@@ -28,6 +28,7 @@
   },
   "name": "Republic of Example",
   "accounting": {
+    "suspense": {"alertAfterDays": 30},
     "adjustmentReasons": ["correction"],
     "approvals": {
       "waiver": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},

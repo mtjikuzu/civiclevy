@@ -660,7 +660,8 @@ paths:
               currency: example
               value_date: '2026-12-12'
               channel: bank_transfer
-              bank_account: BANK-1
+              bank_account: collections
+              payer_text: Example remittance
               target: {registration_reference: CLREG-0000000000000001, tax_type: vat}
       responses:
         '201':
@@ -849,6 +850,59 @@ paths:
                 example: { $ref: '#/components/examples/RegisterStatisticsExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/suspense-items:
+    get:
+      operationId: get_api_v1_suspense_items
+      tags: [Accounting]
+      summary: List unallocated receipts by bank value date
+      description: Returns the shared queue oldest first. Pass the last suspense reference as after for the next page.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read the suspense queue.
+      parameters:
+        - { name: after, in: query, description: Resume after this suspense reference., schema: { type: string }, example: SUS-1 }
+      responses:
+        '200':
+          description: Up to 100 items, oldest first with ties in creation order
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SuspenseItem' } }
+              example: [ { suspense_reference: SUS-1, receipt_reference: RCT-1, payment_reference: PAY-12, amount: '125.25', currency: example, value_on: '2026-12-12', payer_text: Example remittance, state: unallocated, revision: 1 } ]
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/suspense-items/{item}:
+    get:
+      operationId: get_api_v1_suspense_items_item
+      tags: [Accounting]
+      summary: Read one suspense item
+      description: Returns receipt evidence and the first ageing alert time when present.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read the suspense queue.
+      parameters:
+        - { name: item, in: path, required: true, schema: { type: string }, example: SUS-1 }
+      responses:
+        '200':
+          description: A suspense item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuspenseItem' }
+              example: { suspense_reference: SUS-1, receipt_reference: RCT-1, payment_reference: PAY-12, amount: '125.25', currency: example, value_on: '2026-12-12', payer_text: Example remittance, state: unallocated, revision: 1 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/ledger-accounts:
@@ -12773,6 +12827,20 @@ components:
         message: {type: string, const: plan_terminated}
         plan_reference: {type: string, minLength: 1}
         penalty: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+    SuspenseItem:
+      type: object
+      required: [suspense_reference, receipt_reference, payment_reference, amount, currency, value_on, state, revision]
+      properties:
+        suspense_reference: {type: string}
+        receipt_reference: {type: string}
+        payment_reference: {type: string}
+        amount: {type: string, description: Decimal string at pack scale.}
+        currency: {type: string}
+        value_on: {type: string, format: date}
+        payer_text: {type: string}
+        state: {type: string, const: unallocated}
+        revision: {type: integer, minimum: 1}
+        alerted_at: {type: string, format: date-time}
     SimulatedPaymentMessage:
       type: object
       additionalProperties: false
@@ -12785,6 +12853,7 @@ components:
         value_date: {type: string, format: date}
         channel: {type: string, minLength: 1}
         bank_account: {type: string, minLength: 1}
+        payer_text: {type: string, description: Original remittance text supplied by Payments.}
         target: {$ref: '#/components/schemas/PaymentTarget'}
     PaymentTarget:
       type: object

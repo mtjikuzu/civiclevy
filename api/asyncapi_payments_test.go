@@ -162,13 +162,14 @@ func paymentReplies() map[string]simulated.Payload {
 		return accounting.PaymentReply{PayloadSchema: domain.VersionOne(id)}
 	}
 	return map[string]simulated.Payload{
-		"refund_reserved": accounting.RefundReserved{PaymentReply: header("RefundReserved"), RefundReference: refundRef, AccountReference: "ACC-1", Amount: "25.50"},
-		"refund_ready":    accounting.RefundReady{PaymentReply: header("RefundReady"), RefundReference: refundRef, SetOffs: []paymentcontract.LiabilityAmount{{LiabilityReference: "LIA-7", Amount: "10.00"}}, NetResidual: "15.50", VoucherNumber: "NP-1"},
-		"refund_settled":  accounting.RefundJournal{PaymentReply: header("RefundSettled"), RefundReference: refundRef, JournalReference: "JRN-2"},
-		"refund_returned": accounting.RefundJournal{PaymentReply: header("RefundReturned"), RefundReference: refundRef, JournalReference: "JRN-3"},
-		"plan_booked":     accounting.PlanBooked{PaymentReply: header("PlanBooked"), PlanReference: planRef, InstalmentLiabilityReferences: []string{"LIA-3", "LIA-4"}},
-		"plan_settled":    accounting.PlanJournal{PaymentReply: header("PlanSettled"), PlanReference: planRef, JournalReference: "JRN-4", AcceleratedAmount: "0.00"},
-		"plan_unwound":    accounting.PlanJournal{PaymentReply: header("PlanUnwound"), PlanReference: planRef, JournalReference: "JRN-5", AcceleratedAmount: "40.50"},
+		"payment_held_in_suspense": accounting.PaymentHeldInSuspense{PaymentReply: header("PaymentHeldInSuspense"), PaymentReference: "PAY-12", SuspenseReference: "SUS-1"},
+		"refund_reserved":          accounting.RefundReserved{PaymentReply: header("RefundReserved"), RefundReference: refundRef, AccountReference: "ACC-1", Amount: "25.50"},
+		"refund_ready":             accounting.RefundReady{PaymentReply: header("RefundReady"), RefundReference: refundRef, SetOffs: []paymentcontract.LiabilityAmount{{LiabilityReference: "LIA-7", Amount: "10.00"}}, NetResidual: "15.50", VoucherNumber: "NP-1"},
+		"refund_settled":           accounting.RefundJournal{PaymentReply: header("RefundSettled"), RefundReference: refundRef, JournalReference: "JRN-2"},
+		"refund_returned":          accounting.RefundJournal{PaymentReply: header("RefundReturned"), RefundReference: refundRef, JournalReference: "JRN-3"},
+		"plan_booked":              accounting.PlanBooked{PaymentReply: header("PlanBooked"), PlanReference: planRef, InstalmentLiabilityReferences: []string{"LIA-3", "LIA-4"}},
+		"plan_settled":             accounting.PlanJournal{PaymentReply: header("PlanSettled"), PlanReference: planRef, JournalReference: "JRN-4", AcceleratedAmount: "0.00"},
+		"plan_unwound":             accounting.PlanJournal{PaymentReply: header("PlanUnwound"), PlanReference: planRef, JournalReference: "JRN-5", AcceleratedAmount: "40.50"},
 	}
 }
 
