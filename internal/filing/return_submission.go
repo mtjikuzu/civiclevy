@@ -340,6 +340,10 @@ func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
 	if err := moveObligationAfterSubmission(ctx, tx, in.record, actor, in.command); err != nil {
 		return 0, "", "", err
 	}
+	if err := autoRejectOpenDeemedAssessment(ctx, tx, in.record.obligation.Reference,
+		actor, in.command.now); err != nil {
+		return 0, "", "", err
+	}
 	return versionNo, digest, kind, nil
 }
 
@@ -790,6 +794,9 @@ func publishReturnSubmitted(ctx context.Context, tx pgx.Tx, in submittedVersionE
 func lockReturnForSubmission(ctx context.Context, tx pgx.Tx,
 	ref string,
 ) (returnSubmissionRecord, error) {
+	if err := lockReturnObligationFirst(ctx, tx, ref); err != nil {
+		return returnSubmissionRecord{}, err
+	}
 	var record returnSubmissionRecord
 	tr, o := &record.taxReturn, &record.obligation
 	err := tx.QueryRow(ctx,

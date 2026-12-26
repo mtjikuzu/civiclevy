@@ -101,6 +101,9 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 ) (RequestView, decisionEffect, error) {
 	actor, ref, decision, reason := cmd.actor, cmd.ref, cmd.decision, cmd.reason
 	expected, day, now := cmd.expected, cmd.day, cmd.now
+	if err := lockDeemedObligationFirst(ctx, tx, ref); err != nil {
+		return RequestView{}, decisionEffect{}, err
+	}
 	req, found, err := loadRequest(ctx, tx, ref, true)
 	if err != nil {
 		return RequestView{}, decisionEffect{}, err
