@@ -19,9 +19,10 @@ type MovementInstruction struct {
 	Source     string
 	EventID    string
 	Payment    paymentcontract.Instruction
+	charge     *chargePosting
 	assessment *assessmentPosting
 	adjustment *adjustmentPosting
-	charge     *chargePosting
+	voucher    *voucherPosting
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register
