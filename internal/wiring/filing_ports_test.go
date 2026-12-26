@@ -135,7 +135,8 @@ func TestF2oOutstandingReturnsReadsRealFilingObligations(t *testing.T) {
 	t.Parallel()
 	_, _, filingStore := openModuleStores(t)
 	seedOutstandingFilingRows(t, filingStore)
-	ports := newFilingPorts(filingStore)
+	c, pack := wiringPack(t)
+	ports := newFilingPortsAt(filingStore, pack, c)
 
 	items, err := ports.OutstandingReturns(t.Context(), registration.FilingQuery{
 		Taxpayer: f2oTaxpayer, TaxType: f2oTaxType, Through: "2027-02-22",
@@ -195,7 +196,8 @@ func TestF2oUnpostedReturnsAndDraftsReadRealFiling(t *testing.T) {
 		seedFilingReturnVersion(t, filingStore, ref, state,
 			base.Add(time.Duration(10+i)*time.Minute))
 	}
-	ports := newFilingPorts(filingStore)
+	c, pack := wiringPack(t)
+	ports := newFilingPortsAt(filingStore, pack, c)
 
 	items, err := ports.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{
 		Taxpayer: f2oTaxpayer, TaxType: f2oTaxType,
