@@ -10,6 +10,8 @@ info:
     a new version. Instants are in UTC and days follow the pack time zone.
 defaultContentType: application/json
 x-catalogue:
+  account_balance_changed:
+    - '#/channels/balances/messages/account_balance_changed'
   payment_cleared:
     - '#/channels/payments/messages/payment_cleared'
   refund_reservation_requested:
@@ -55,6 +57,14 @@ x-catalogue:
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
 channels:
+  balances:
+    address: accounting.balances
+    x-source: urn:civiclevy:accounting
+    messages:
+      account_balance_changed:
+        summary: A journal advanced one taxpayer account revision. The subject is the account reference.
+        x-actions: [account_balance_changed]
+        payload: {$ref: '#/components/schemas/AccountBalanceChanged'}
   payments:
     address: payments.clearances
     x-source: urn:civiclevy:payments
@@ -164,6 +174,9 @@ channels:
         x-actions: [liability_handoff_requested]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
 operations:
+  balances:
+    action: send
+    channel: {$ref: '#/channels/balances'}
   payments:
     action: receive
     channel: {$ref: '#/channels/payments'}
@@ -195,6 +208,7 @@ components:
         sequence: {type: integer, minimum: 1}
         data:
           oneOf:
+            - {$ref: '#/components/schemas/AccountBalanceChanged'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
@@ -205,6 +219,28 @@ components:
             - {$ref: '#/components/schemas/PlanBooked'}
             - {$ref: '#/components/schemas/PlanSettled'}
             - {$ref: '#/components/schemas/PlanUnwound'}
+    AccountBalanceChanged:
+      type: object
+      description: Cumulative debit and credit through the new account revision, with available credit in the same currency.
+      required: [schema_id, schema_version, account_reference, registration_reference, taxpayer_reference, tax_type, currency, revision, debit, credit, available_credit, journal_reference, cause]
+      properties:
+        schema_id: {type: string, const: AccountBalanceChanged}
+        schema_version: {type: integer, const: 1}
+        account_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        currency: {type: string, minLength: 1}
+        revision: {type: integer, minimum: 1}
+        debit: {$ref: '#/components/schemas/BalanceAmount'}
+        credit: {$ref: '#/components/schemas/BalanceAmount'}
+        available_credit: {$ref: '#/components/schemas/BalanceAmount'}
+        journal_reference: {type: string, minLength: 1}
+        cause: {type: string, minLength: 1, description: Movement kind affecting this account or mixed for several kinds.}
+    BalanceAmount:
+      type: string
+      pattern: '^[0-9]{1,19}(\.[0-9]{1,9})?$'
+      description: A nonnegative decimal string at the pack scale.
     InstructionAmount:
       type: string
       pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$'

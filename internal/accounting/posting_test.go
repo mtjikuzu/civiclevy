@@ -92,6 +92,18 @@ func (f postingFixture) post(ctx context.Context, entries ...postingEntry) (post
 	return result, err
 }
 
+func (f postingFixture) openSecondAccount(t *testing.T) int64 {
+	t.Helper()
+	var other int64
+	err := f.store.QueryRow(t.Context(), `INSERT INTO taxpayer_account
+		(registration_reference, taxpayer_reference, tax_type, currency)
+		VALUES ('reg-2', 'tp-2', 'vat', $1) RETURNING id`, f.pack.Currency).Scan(&other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return other
+}
+
 func TestPostJournalUsesLocalPostingMonthAndOneSetOfLines(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
@@ -101,13 +113,7 @@ func TestPostJournalUsesLocalPostingMonthAndOneSetOfLines(t *testing.T) {
 	}
 	entry := f.entry("return")
 	entry.Parts = append(entry.Parts, entry.Parts[0])
-	var other int64
-	err := f.store.QueryRow(ctx, `INSERT INTO taxpayer_account
-		(registration_reference, taxpayer_reference, tax_type, currency)
-		VALUES ('reg-2', 'tp-2', 'vat', $1) RETURNING id`, f.pack.Currency).Scan(&other)
-	if err != nil {
-		t.Fatal(err)
-	}
+	other := f.openSecondAccount(t)
 	entry.Parts[1].Debit = postingTarget{AccountID: other, LiabilityID: 43}
 	payment := f.payment()
 	j, err := f.post(ctx, entry, payment)
@@ -285,7 +291,7 @@ func TestPostJournalRejectsInvalidEntries(t *testing.T) {
 	f.checkEmpty(t)
 }
 
-func TestPostJournalCallerRollbackIncludesAudit(t *testing.T) {
+func TestPostJournalCallerRollbackIncludesAuditAndBalanceEvent(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	abort := errors.New("caller failed")
@@ -293,6 +299,14 @@ func TestPostJournalCallerRollbackIncludesAudit(t *testing.T) {
 		_, err := f.postJournal(ctx, tx, journalRequest{Actor: "worker", Entries: []postingEntry{f.entry("return")}})
 		if err != nil {
 			return err
+		}
+		var events int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM accounting.outbox
+			WHERE event_type = 'io.civiclevy.accounting.account_balance_changed'`).Scan(&events); err != nil {
+			return err
+		}
+		if events != 1 {
+			t.Errorf("balance events before caller rollback = %d, want 1", events)
 		}
 		return abort
 	})
@@ -317,6 +331,7 @@ func TestPostJournalZeroAmountKeepsEntryWithoutLines(t *testing.T) {
 	}
 	var ok bool
 	err = f.store.QueryRow(t.Context(), `SELECT e.nil AND c.account_id=0 AND NOT EXISTS(SELECT FROM ledger_line)
+		AND NOT EXISTS(SELECT FROM accounting.outbox)
 		FROM ledger_entry e JOIN account_chain c USING (journal_id) WHERE e.id=$1`, j.EntryIDs[0]).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("nil entry on general chain = %t, %v", ok, err)
