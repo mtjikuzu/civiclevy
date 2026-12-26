@@ -88,7 +88,7 @@ type buildOptions struct {
 
 // An unavailable database leaves readiness down. Once the stores are ready,
 // a rejected pack must stop startup before any workers run.
-func prepareModuleStores(ctx context.Context, config buildOptions, pack *countrypack.Pack, requests *accounting.Requests) error {
+func prepareModuleStores(ctx context.Context, config buildOptions, pack *countrypack.Pack) error {
 	if config.filingStore.Ready(ctx) == nil {
 		if err := filing.RequireFactAuthority(ctx, config.filingStore); err != nil {
 			return err
@@ -99,7 +99,7 @@ func prepareModuleStores(ctx context.Context, config buildOptions, pack *country
 			return fmt.Errorf("load accounting chart: %w", err)
 		}
 	}
-	return requests.EnableLedgerVouchers()
+	return nil
 }
 
 // WithFilingStore supplies the Filing schema store to the services Build
@@ -127,6 +127,14 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	return BuildContext(context.Background(), st, pack, c, getenv, logger, buildOpts...)
 }
 
+func applyBuildOptions(buildOpts []BuildOption) buildOptions {
+	config := buildOptions{}
+	for _, opt := range buildOpts {
+		opt(&config)
+	}
+	return config
+}
+
 // BuildContext is Build with ctx used for database-backed startup checks
 // and chart loading.
 func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
@@ -134,18 +142,14 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if err := validateFilingFinalReturn(pack); err != nil {
 		return nil, err
 	}
-	config := buildOptions{}
-	for _, opt := range buildOpts {
-		opt(&config)
-	}
+	config := applyBuildOptions(buildOpts)
 	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
 		return nil, err
 	}
 	if config.filingStore == nil {
 		return nil, fmt.Errorf("configure Filing: Filing store is required")
 	}
-	requestsService := accounting.NewRequests(config.accountingStore, pack, c)
-	if err := prepareModuleStores(ctx, config, pack, requestsService); err != nil {
+	if err := prepareModuleStores(ctx, config, pack); err != nil {
 		return nil, err
 	}
 	signer, err := credential.NewSigner(pack)
@@ -153,7 +157,10 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
-	accountingRequests := requestsService.Handler()
+	accountingRequests, err := accounting.NewRequests(config.accountingStore, pack, c).OfficerHandler()
+	if err != nil {
+		return nil, err
+	}
 	chart := accounting.NewChartHandler(config.accountingStore, pack, writer)
 	periods := accounting.NewPeriodHandler(config.accountingStore, pack, writer)
 	svc := party.NewService(st, pack, writer, c)
@@ -174,6 +181,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
+		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.LedgerVouchersPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),

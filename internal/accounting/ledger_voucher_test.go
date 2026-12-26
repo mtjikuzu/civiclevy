@@ -25,15 +25,20 @@ const (
 
 func voucherSetup(t *testing.T) requestFixture {
 	t.Helper()
-	f := requestSetup(t)
-	if err := f.service.EnableLedgerVouchers(); err != nil {
+	fx := acctest.New(t)
+	st := accountStore(t)
+	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	f.handler = f.service.Handler()
-	if err := LoadChart(t.Context(), f.service.store, f.service.pack.Accounting.Chart); err != nil {
+	if err := LoadChart(t.Context(), st, fx.Pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
-	return f
+	s := NewRequests(st, fx.Pack, fx.Clock)
+	handler, err := s.OfficerHandler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return requestFixture{service: s, handler: handler, maker: checker("maker", officer), other: checker("other", officer)}
 }
 
 func voucherDraft(t *testing.T, f requestFixture, body string) Request {
@@ -189,15 +194,14 @@ func TestLedgerVoucherRefusesInvalidDraftFields(t *testing.T) {
 func TestLedgerVoucherSeriesRequiredAtStartup(t *testing.T) {
 	t.Parallel()
 	f := acctest.New(t)
-	s := NewRequests(nil, f.Pack, f.Clock)
 	types := f.Pack.Accounting.Vouchers.Types
 	types["ledger_payment"] = types["ledger_receipt"]
-	if err := s.EnableLedgerVouchers(); err == nil {
+	if _, err := NewRequests(nil, f.Pack, f.Clock).OfficerHandler(); err == nil {
 		t.Fatal("duplicate voucher letters accepted")
 	}
 	types["ledger_payment"] = "PV"
 	delete(f.Pack.Accounting.Approvals, ledgerVoucherKind)
-	if err := s.EnableLedgerVouchers(); err == nil {
+	if _, err := NewRequests(nil, f.Pack, f.Clock).OfficerHandler(); err == nil {
 		t.Fatal("missing approval schedule accepted")
 	}
 }

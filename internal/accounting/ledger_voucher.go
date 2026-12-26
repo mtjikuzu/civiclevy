@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -18,8 +18,6 @@ const (
 	transferVoucher   = "transfer"
 	receiptVoucher    = "receipt"
 	paymentVoucher    = "payment"
-	debitSide         = "debit"
-	creditSide        = "credit"
 )
 
 type ledgerVoucher struct {
@@ -33,22 +31,13 @@ type voucherLine struct {
 	Amount        string `json:"amount"`
 }
 
-type requestIssue struct {
-	pointer string
-	reason  domain.Code
-	detail  string
-}
-
-func (i *requestIssue) Error() string       { return i.detail }
-func (i *requestIssue) Reason() domain.Code { return i.reason }
-
 func voucherTypeMismatch() error {
-	return &requestIssue{"/type", "voucher_type_mismatch", "Choose the voucher type that matches the cash lines."}
+	return requestIssues{{Pointer: "/type", Reason: "voucher_type_mismatch", Detail: "Choose the voucher type that matches the cash lines."}}
 }
 
-// EnableLedgerVouchers registers a single request kind with three distinct
+// enableLedgerVouchers registers a single request kind with three distinct
 // numbering series. The pack determines their letters and approval schedule.
-func (s *Requests) EnableLedgerVouchers() error {
+func (s *Requests) enableLedgerVouchers(movements *Service) error {
 	seen := make(map[string]bool)
 	for _, typ := range []string{transferVoucher, receiptVoucher, paymentVoucher} {
 		code := s.pack.Accounting.Vouchers.Types["ledger_"+typ]
@@ -59,12 +48,12 @@ func (s *Requests) EnableLedgerVouchers() error {
 	}
 	drafts, err := RegisterRequestKind(s, RequestKind[ledgerVoucher]{
 		Name: ledgerVoucherKind, Permission: makeRequest,
-		Validate: func(ctx context.Context, tx pgx.Tx, v ledgerVoucher) error {
-			_, err := s.voucherLines(ctx, tx, v)
+		Validate: func(ctx context.Context, tx pgx.Tx, action RequestAction, v ledgerVoucher) error {
+			_, err := s.voucherLines(ctx, tx, action, v)
 			return err
 		},
 		VoucherType: func(v ledgerVoucher) (string, error) { return "ledger_" + v.Type, nil },
-		Post:        s.postLedgerVoucher,
+		Post:        movements.postLedgerVoucher,
 	})
 	if err != nil {
 		return err
@@ -73,23 +62,26 @@ func (s *Requests) EnableLedgerVouchers() error {
 	return nil
 }
 
-// Resolve amounts in minor units, preserving input order on each side.
-// A maker can save an imbalance for correction before submission.
-func (v ledgerVoucher) amounts(pack *countrypack.Pack) ([]postingLine, int64, int64, error) {
-	lines := make([]postingLine, len(v.Lines))
-	totals := map[string]int64{}
+// A maker may save an imbalance for correction before submission. Use the
+// same side, precision and overflow checks for drafts and approved lines.
+func (v ledgerVoucher) plan(pack *countrypack.Pack) (manualJournal, error) {
+	var plan manualJournal
+	var issues requestIssues
 	for i, l := range v.Lines {
-		if l.Side != debitSide && l.Side != creditSide {
-			return nil, 0, 0, &requestIssue{fmt.Sprintf("/lines/%d/side", i), domain.CodeInvalid, "Choose debit or credit."}
+		_, minor, err := domain.ParseMoneyInput(l.Amount, pack.FractionalDigits)
+		if err != nil {
+			minor = 0
 		}
-		minor, err := pack.MoneyMinor(l.Amount)
-		if err != nil || minor <= 0 || minor > math.MaxInt64-totals[l.Side] {
-			return nil, 0, 0, &requestIssue{fmt.Sprintf("/lines/%d/amount", i), domain.CodeInvalid, "Supply a positive amount within the ledger scale and range."}
+		line := postingLine{code: l.LedgerAccount, side: l.Side, minor: minor}
+		if issue := plan.add(line, fmt.Sprintf("/lines/%d", i)); issue != nil {
+			issues = append(issues, *issue)
 		}
-		totals[l.Side] += minor
-		lines[i] = postingLine{code: l.LedgerAccount, side: l.Side, minor: minor}
 	}
-	return lines, totals[debitSide], totals[creditSide], nil
+	if len(issues) > 0 {
+		return manualJournal{}, issues
+	}
+	plan.lines = append(plan.lines, plan.credits...)
+	return plan, nil
 }
 
 func (v ledgerVoucher) draft(pack *countrypack.Pack) (Draft[ledgerVoucher], error) {
@@ -99,9 +91,9 @@ func (v ledgerVoucher) draft(pack *countrypack.Pack) (Draft[ledgerVoucher], erro
 		return Draft[ledgerVoucher]{}, voucherTypeMismatch()
 	}
 	if v.Lines == nil {
-		return Draft[ledgerVoucher]{}, &requestIssue{"/lines", "journal_unbalanced", "Supply the voucher lines."}
+		return Draft[ledgerVoucher]{}, requestIssues{unbalancedJournal()}
 	}
-	_, debits, _, err := v.amounts(pack)
+	plan, err := v.plan(pack)
 	if err != nil {
 		return Draft[ledgerVoucher]{}, err
 	}
@@ -114,48 +106,52 @@ func (v ledgerVoucher) draft(pack *countrypack.Pack) (Draft[ledgerVoucher], erro
 		}
 		return 1
 	})
-	return Draft[ledgerVoucher]{Payload: v, AmountMinor: debits}, nil
+	return Draft[ledgerVoucher]{Payload: v, AmountMinor: plan.debit}, nil
 }
 
-func (s *Requests) voucherLines(ctx context.Context, tx pgx.Tx, v ledgerVoucher) ([]postingLine, error) {
-	lines, debits, credits, err := v.amounts(s.pack)
+func (s *Requests) voucherLines(ctx context.Context, tx pgx.Tx, action RequestAction, v ledgerVoucher) (manualJournal, error) {
+	plan, err := v.plan(s.pack)
 	if err != nil {
-		return nil, err
+		return manualJournal{}, err
 	}
-	if debits == 0 || debits != credits {
-		return nil, &requestIssue{"/lines", "journal_unbalanced", "Debits and credits must have equal positive totals."}
+	if plan.debit == 0 || plan.debit != plan.credit || !s.matchesAmount(plan.debit, action.Request.Amount) {
+		return manualJournal{}, requestIssues{unbalancedJournal()}
 	}
-	accounts, err := voucherAccounts(ctx, tx, lines)
+	accounts, err := voucherAccounts(ctx, tx, plan.lines)
 	if err != nil {
-		return nil, err
+		return manualJournal{}, err
 	}
 	banks := make(map[string]string)
 	for _, bank := range s.pack.Accounting.BankAccounts {
 		banks[bank.ChartAccount] = bank.Code
 	}
-	for i, l := range lines {
-		lines[i].bank = banks[l.code]
-		if err := checkVoucherAccount(i, accounts[l.code], lines[i].bank); err != nil {
-			return nil, err
+	var issues requestIssues
+	for i, l := range plan.lines {
+		plan.lines[i].bank = banks[l.code]
+		if issue := checkVoucherAccount(i, accounts[l.code], plan.lines[i].bank); issue != nil {
+			issues = append(issues, *issue)
 		}
 	}
-	if !v.matchesCash(lines) {
-		return nil, voucherTypeMismatch()
+	if len(issues) > 0 {
+		return manualJournal{}, issues
 	}
-	return lines, nil
+	if !v.matchesCash(plan.lines) {
+		return manualJournal{}, voucherTypeMismatch()
+	}
+	return plan, nil
 }
 
-func checkVoucherAccount(index int, account ledgerAccount, bank string) error {
+func checkVoucherAccount(index int, account ledgerAccount, bank string) *api.FieldError {
 	pointer := fmt.Sprintf("/lines/%d/ledger_account", index)
 	switch {
 	case !account.Active || !account.Leaf:
-		return &requestIssue{pointer, "account_not_leaf", "Choose an active leaf account."}
+		return &api.FieldError{Pointer: pointer, Reason: "account_not_leaf", Detail: "Choose an active leaf account."}
 	case account.TaxpayerLevel:
-		return &requestIssue{pointer, "account_is_taxpayer_level", "Choose a general ledger account."}
+		return &api.FieldError{Pointer: pointer, Reason: "account_is_taxpayer_level", Detail: "Choose a general ledger account."}
 	// The bank catalogue opens cash accounts to vouchers only. They remain
 	// closed to ordinary manual adjustments.
 	case !account.ManualAllowed && bank == "":
-		return &requestIssue{pointer, "account_not_manual", "Choose an account open to manual posting."}
+		return &api.FieldError{Pointer: pointer, Reason: "account_not_manual", Detail: "Choose an account open to manual posting."}
 	}
 	return nil
 }

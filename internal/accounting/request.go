@@ -41,22 +41,23 @@ type Request struct {
 	Revision      int                `json:"revision"`
 }
 
+// RequestAction carries trusted facts from the locked request and the current officer.
+type RequestAction struct {
+	Request     Request
+	Actor       auth.Principal
+	Correlation string
+}
+
 // RequestKind binds both operations to the same payload type. Validation runs
 // against the saved draft in the submission transaction. Posting is reserved
 // for completion and is never invoked by submission.
 type RequestKind[T any] struct {
 	Name       string
 	Permission string
-	Validate   func(context.Context, pgx.Tx, T) error
-	Post       func(context.Context, pgx.Tx, RequestPosting, T) error
+	Validate   func(context.Context, pgx.Tx, RequestAction, T) error
+	Post       func(context.Context, pgx.Tx, RequestAction, T) error
 	// VoucherType selects the pack key when a kind has several series.
 	VoucherType func(T) (string, error)
-}
-
-// RequestPosting identifies the approved request and the officer completing it.
-type RequestPosting struct {
-	Reference, VoucherNumber, Office, Correlation string
-	Actor                                         domain.PrincipalID
 }
 
 // Draft is supplied by the kind's own route. Its taxpayer is fixed at creation.
@@ -74,13 +75,13 @@ type Drafts[T any] struct {
 
 type requestRules = RequestKind[json.RawMessage]
 
-func withPayload[T any](handle func(context.Context, pgx.Tx, T) error) func(context.Context, pgx.Tx, json.RawMessage) error {
-	return func(ctx context.Context, tx pgx.Tx, raw json.RawMessage) error {
+func withPayload[T any](handle func(context.Context, pgx.Tx, RequestAction, T) error) func(context.Context, pgx.Tx, RequestAction, json.RawMessage) error {
+	return func(ctx context.Context, tx pgx.Tx, action RequestAction, raw json.RawMessage) error {
 		var payload T
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return err
 		}
-		return handle(ctx, tx, payload)
+		return handle(ctx, tx, action, payload)
 	}
 }
 
@@ -90,6 +91,7 @@ type Requests struct {
 	pack           *countrypack.Pack
 	clock          clock.Clock
 	kinds          map[string]requestRules
+	adjustments    *Drafts[adjustment]
 	ledgerVouchers *Drafts[ledgerVoucher]
 }
 
@@ -111,14 +113,7 @@ func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], erro
 	}
 	rules := requestRules{
 		Name: k.Name, Permission: k.Permission,
-		Validate: withPayload(k.Validate),
-		Post: func(ctx context.Context, tx pgx.Tx, posting RequestPosting, raw json.RawMessage) error {
-			var payload T
-			if err := json.Unmarshal(raw, &payload); err != nil {
-				return err
-			}
-			return k.Post(ctx, tx, posting, payload)
-		},
+		Validate: withPayload(k.Validate), Post: withPayload(k.Post),
 	}
 	if k.VoucherType != nil {
 		rules.VoucherType = func(raw json.RawMessage) (string, error) {
@@ -140,6 +135,7 @@ type requestChange struct {
 	revision    int
 	next        string
 	kind        string
+	account     string
 	taxpayer    string
 	amount      int64
 	payload     json.RawMessage

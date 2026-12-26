@@ -122,11 +122,12 @@ func (s *Requests) change(ctx context.Context, c requestChange) (Request, error)
 }
 
 func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error {
-	de, ok := errors.AsType[interface {
-		error
-		Reason() domain.Code
-	}](err)
-	if !ok {
+	var reason string
+	if issues, ok := errors.AsType[requestIssues](err); ok {
+		reason = issues[0].Reason
+	} else if de, ok := errors.AsType[*domain.Error](err); ok {
+		reason = string(de.Reason())
+	} else {
 		return err
 	}
 	purpose := makeRequest
@@ -134,7 +135,7 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 		purpose = approveRequest
 	}
 	event := requestEvent(c.actor, c.correlation, purpose)
-	event.Reason = string(de.Reason())
+	event.Reason = reason
 	auditErr := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return audit.NewWriter(s.clock).RecordActionFailed(ctx, tx, event)
 	})
@@ -150,6 +151,9 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c requestChange) (R
 	}
 	if err := s.authorize(c.actor, makeRequest); err != nil {
 		return Request{}, err
+	}
+	if c.kind == adjustmentKind && c.account != "" {
+		return s.adjustmentDraft(ctx, tx, c)
 	}
 	r := Request{Kind: c.kind}
 	if c.reference != "" {
@@ -171,10 +175,13 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c requestChange) (R
 
 func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestChange, at time.Time) (Request, error) {
 	if r.ID == 0 {
+		if r.Taxpayer != "" {
+			c.taxpayer = r.Taxpayer
+		}
 		return s.insertDraft(ctx, tx, c)
 	}
 	if c.next == pendingState && r.editable() {
-		if err := s.kinds[r.Kind].Validate(ctx, tx, r.Payload); err != nil {
+		if err := s.kinds[r.Kind].Validate(ctx, tx, RequestAction{r, c.actor, c.correlation}, r.Payload); err != nil {
 			return Request{}, err
 		}
 		var err error
