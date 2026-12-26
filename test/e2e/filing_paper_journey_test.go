@@ -269,13 +269,18 @@ func j14Snapshot(t *testing.T, a *app) string {
         (SELECT jsonb_agg(event_id ORDER BY event_id) FROM outbox))::text`)
 }
 
-func j14Refuse(t *testing.T, a *app, step, path, token, body string, status int, pointer, reason string) {
+type j14Problem struct {
+	status          int
+	pointer, reason string
+}
+
+func j14Refuse(t *testing.T, a *app, step, path, token, body string, want j14Problem) {
 	t.Helper()
 	before := j14Snapshot(t, a)
 	resp := journeyCall(t, a, step, http.MethodPost, path, token, body)
-	problem := journeyProblemResponse(t, step, resp, status)
-	if len(problem.Errors) != 1 || problem.Errors[0].Pointer != pointer ||
-		problem.Errors[0].Reason != reason || problem.Errors[0].Detail == "" {
+	problem := journeyProblemResponse(t, step, resp, want.status)
+	if len(problem.Errors) != 1 || problem.Errors[0].Pointer != want.pointer ||
+		problem.Errors[0].Reason != want.reason || problem.Errors[0].Detail == "" {
 		t.Fatalf("%s: refusal = %+v", step, problem)
 	}
 	if after := j14Snapshot(t, a); after != before {
@@ -322,7 +327,7 @@ func j14Batch(t *testing.T, a *app, document string) {
 	} {
 		path := filingJ40BatchPath(batch, move.action)
 		if move.state == paper.BatchStateSent {
-			j14Refuse(t, a, "wrong count", path, move.actor, `{"physical_count":2}`, 409, "/physical_count", "count_mismatch")
+			j14Refuse(t, a, "wrong count", path, move.actor, `{"physical_count":2}`, j14Problem{http.StatusConflict, "/physical_count", "count_mismatch"})
 		}
 		reply := journeyCall(t, a, move.action, http.MethodPost, path, move.actor, move.body)
 		if view := journeyDecodeResponse[paper.BatchView](t, move.action, reply, http.StatusOK); view.State != move.state {
@@ -331,6 +336,17 @@ func j14Batch(t *testing.T, a *app, document string) {
 	}
 	filingJ40Allocate(t, a, "allocate")
 	filingJ40AssertAllocated(t, a, "allocated", batch, filingJ40PrincipalCaptureA, 5)
+}
+
+func j14OpenSecondPass(t *testing.T, a *app, path, actor string) {
+	t.Helper()
+	j14Refuse(t, a, "repeat officer", path, filingJ40CaptureA, "", j14Problem{http.StatusForbidden, "/officer", "separation_of_duties"})
+	blank := journeyCall(t, a, "open second", http.MethodPost, path, actor, "")
+	view := journeyDecodeResponse[paper.CaptureAttemptView](t, "open second", blank, http.StatusOK)
+	if view.PassNo != 2 || view.Fields == nil || len(view.Fields) != 0 || bytes.Contains(blank.Body, []byte(j14First)) {
+		t.Fatalf("second workspace = %s", blank.Body)
+	}
+
 }
 
 func j14Capture(t *testing.T, a *app, path string) {
@@ -345,12 +361,7 @@ func j14Capture(t *testing.T, a *app, path string) {
 	}
 	for i, actor := range []string{filingJ40CaptureA, filingJ40CaptureB} {
 		if i == 1 {
-			j14Refuse(t, a, "repeat officer", path, filingJ40CaptureA, "", 403, "/officer", "separation_of_duties")
-			blank := journeyCall(t, a, "open second", http.MethodPost, path, actor, "")
-			view := journeyDecodeResponse[paper.CaptureAttemptView](t, "open second", blank, http.StatusOK)
-			if view.PassNo != 2 || view.Fields == nil || len(view.Fields) != 0 || bytes.Contains(blank.Body, []byte(j14First)) {
-				t.Fatalf("second workspace = %s", blank.Body)
-			}
+			j14OpenSecondPass(t, a, path, actor)
 		}
 		fields[j14Sales] = []string{j14First, j14Second}[i]
 		resp := journeyStepRequest(t, a, actor, http.MethodPost, path, actor, map[string]any{"fields": fields})
@@ -385,7 +396,7 @@ func TestFilingJ14PaperPathThroughHTTP(t *testing.T) {
 	resolve := fmt.Sprintf("/api/v1/capture-discrepancies/%s/resolution", list[0]["id"])
 	body := journeyBody(t, "choose second", map[string]any{"revision": 1, "resolved_value": j14Second})
 	for _, actor := range []string{filingJ40CaptureA, filingJ40CaptureB} {
-		j14Refuse(t, a, "contributor resolves", resolve, actor, body, 403, "/officer", "separation_of_duties")
+		j14Refuse(t, a, "contributor resolves", resolve, actor, body, j14Problem{http.StatusForbidden, "/officer", "separation_of_duties"})
 	}
 	answer := journeyCall(t, a, "resolve", http.MethodPost, resolve, j14Supervisor, body)
 	result := journeyDecodeResponse[paper.CaptureResolution](t, "resolve", answer, http.StatusOK)
