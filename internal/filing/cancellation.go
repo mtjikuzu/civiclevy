@@ -37,12 +37,16 @@ type CancellationPayload struct {
 }
 
 type cancellationReturnRecord struct {
-	reference       string
-	standingVersion int
-	revision        int
-	office          string
-	segment         string
-	viewState       string
+	reference             string
+	obligationRef         string
+	registrationReference string
+	returnType            string
+	taxpayerReference     string
+	standingVersion       int
+	revision              int
+	office                string
+	segment               string
+	viewState             string
 }
 
 type cancellationProposal struct {
@@ -153,14 +157,18 @@ func loadReturnForCancellation(ctx context.Context, tx pgx.Tx,
 ) (cancellationReturnRecord, bool, error) {
 	var record cancellationReturnRecord
 	err := tx.QueryRow(ctx,
-		`SELECT tr.reference, tr.standing_version, tr.revision,
+		`SELECT tr.reference, tr.obligation, tr.registration_reference,
+		        tr.return_type, COALESCE(rv.taxpayer_reference, ''),
+		        tr.standing_version, tr.revision,
 		        COALESCE(rv.office, ''), COALESCE(rv.segment, ''),
 		        COALESCE(rv.view_state, '')
 		 FROM tax_return tr LEFT JOIN registration_view rv
 		   ON rv.registration_reference = tr.registration_reference
 		 WHERE tr.reference = $1
 		 FOR UPDATE OF tr`, ref).Scan(
-		&record.reference, &record.standingVersion, &record.revision,
+		&record.reference, &record.obligationRef, &record.registrationReference,
+		&record.returnType, &record.taxpayerReference,
+		&record.standingVersion, &record.revision,
 		&record.office, &record.segment, &record.viewState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cancellationReturnRecord{}, false, nil

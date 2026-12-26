@@ -137,7 +137,7 @@ func applyCessationFinal(ctx context.Context, tx pgx.Tx, view RegistrationView,
 	final cessationObligation, effect cessationEffect,
 ) error {
 	if obligationFiled(final.filedReturn, final.state) {
-		return flagFinalPeriodMismatch(ctx, tx, final)
+		return flagFinalPeriodMismatch(ctx, tx, final, effect.now)
 	}
 	if final.finalPeriod || final.state == ObligationCancelled || final.state == obligationStateWaived {
 		return nil
@@ -149,14 +149,17 @@ func obligationFiled(filedReturn, state string) bool {
 	return filedReturn != "" || state == obligationStateFiled
 }
 
-func flagFinalPeriodMismatch(ctx context.Context, tx pgx.Tx, final cessationObligation) error {
+func flagFinalPeriodMismatch(ctx context.Context, tx pgx.Tx,
+	final cessationObligation, now time.Time,
+) error {
 	if final.reviewFlag == ReviewFlagFinalPeriodMismatch {
 		return nil
 	}
 	tag, err := tx.Exec(ctx,
-		`UPDATE obligation SET review_flag = $2, revision = revision + 1
+		`UPDATE obligation
+		 SET review_flag = $2, review_flagged_at = $4, revision = revision + 1
 		 WHERE reference = $1 AND revision = $3`,
-		final.reference, ReviewFlagFinalPeriodMismatch, final.revision)
+		final.reference, ReviewFlagFinalPeriodMismatch, final.revision, now.UTC())
 	if err != nil {
 		return fmt.Errorf("flag final period mismatch on %s: %w", final.reference, err)
 	}

@@ -126,6 +126,7 @@ type assessmentVersionRecord struct {
 	filedOn               string
 	filedAt               time.Time
 	standingVersion       int
+	standingKind          string
 	latestVersionNo       int
 	returnType            string
 	registrationReference string
@@ -138,6 +139,9 @@ type assessmentVersionRecord struct {
 	taxType               string
 	subjectRevision       int
 	lateness              LiabilityHandoffLateness
+	returnReviewFlag      string
+	returnLinkedReturn    string
+	obligationReviewFlag  string
 }
 
 type assessmentInput struct {
@@ -385,14 +389,17 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 		        v.definition_code, v.definition_version, v.content, v.nil,
 		        v.acknowledged_warnings, v.submitted_by, v.on_behalf_of,
 		        v.filed_on, v.filed_at,
-		        tr.return_type, tr.standing_version, tr.latest_version_no, tr.obligation,
-		        tr.registration_reference,
+		        tr.return_type, tr.standing_version, COALESCE(sv.kind, ''),
+		        tr.latest_version_no, tr.obligation, tr.registration_reference,
+		        tr.review_flag, tr.linked_return,
 		        o.period_start, o.period_end, o.effective_due_date,
-		        o.statutory_due_date, o.first_filed_on,
+		        o.statutory_due_date, o.first_filed_on, o.review_flag,
 		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, ''),
 		        COALESCE(rv.revision, 1)
 		 FROM return_version v
 		 JOIN tax_return tr ON tr.reference = v."return"
+		 LEFT JOIN return_version sv
+		   ON sv."return" = tr.reference AND sv.version_no = tr.standing_version
 		 JOIN obligation o ON o.reference = tr.obligation
 		 LEFT JOIN registration_view rv
 		   ON rv.registration_reference = tr.registration_reference
@@ -402,10 +409,13 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 			&record.channel, &record.definitionCode, &record.definitionVersion,
 			&record.content, &record.nil, &record.acknowledgedWarnings,
 			&record.submittedBy, &record.onBehalfOf, &record.filedOn, &record.filedAt,
-			&record.returnType, &record.standingVersion, &record.latestVersionNo,
-			&record.obligationRef, &record.registrationReference,
+			&record.returnType, &record.standingVersion, &record.standingKind,
+			&record.latestVersionNo, &record.obligationRef,
+			&record.registrationReference,
+			&record.returnReviewFlag, &record.returnLinkedReturn,
 			&record.periodStart, &record.periodEnd, &record.effectiveDueDate,
 			&record.statutoryDueDate, &record.firstFiledOn,
+			&record.obligationReviewFlag,
 			&record.taxpayerReference, &record.taxType, &record.subjectRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return assessmentVersionRecord{}, false, nil

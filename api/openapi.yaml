@@ -215,6 +215,8 @@ info:
     - `electronic_filing_required`
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
+    - `target_not_same_taxpayer`
+    - `target_obligation_missing`
     - `version_not_withdrawable`
     - `return_already_filed`
     - `nothing_changed`
@@ -1648,13 +1650,13 @@ paths:
     get:
       operationId: get_api_v1_filing_work
       tags: [Filing]
-      summary: List open filing requests for officers
-      description: Lists proposed filing requests visible in the caller's office and segment, ordered oldest first by proposal instant then reference. Each item carries its kind, subject, age in statutory local days, proposer, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. Optional kind narrows the list to one configured request kind.
+      summary: List filing work for officers
+      description: Lists proposed filing requests, refused and stalled liability handoffs, and obligations and returns carrying a review flag visible to the caller's office and segment, ordered oldest first by age then reference. Each item carries its kind, subject, age in statutory local days, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. A refused handoff carries its refusal reason and a handoff waiting longer than the pack threshold carries reason stalled; a flagged obligation or return carries its review flag as reason. Optional kind narrows the list to one configured request kind, handoff, or review_flag.
       parameters:
         - name: kind
           in: query
           required: false
-          description: Filter the work list to one configured filing request kind, for example extension.
+          description: Filter the work list to one configured filing request kind, handoff, or review_flag.
           schema: { type: string }
       x-access-policy:
         roles: [auditor, checker, commissioner, maker, service, supervisor]
@@ -1837,7 +1839,7 @@ paths:
       operationId: post_api_v1_obligations_obligation_returns
       tags: [Filing]
       summary: Open a return with an empty draft
-      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may open it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing draft return answers return_already_exists; a filed obligation answers return_already_filed at /return naming the existing return. A missing definition answers 422 definition_not_found at /return_type.
+      description: Creates one return for an open obligation with an empty draft pinned to the return definition version in force for the period start. When the obligation already has a return holding only a deemed version and no open draft, it reuses that return and opens its draft for the actual return. The applicant owner, or an agent whose mandate covers file_return for the registration's tax type today, may open it; an existing mandate missing the action or tax type answers 403 mandate_scope_missing. A window that has not opened answers 409 obligation_not_open; cancelled and waived obligations answer obligation_cancelled and obligation_waived; an existing draft return answers return_already_exists; a filed obligation answers return_already_filed at /return naming the existing return. A missing definition answers 422 definition_not_found at /return_type.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -1859,6 +1861,92 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/review-clearances:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_review_clearances
+      tags: [Filing]
+      summary: Clear an obligation review flag
+      description: An officer in the obligation's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history in the same transaction, the obligation revision moves forward and the obligation leaves the work list. A missing or blank reason answers 422 reason_required at /reason; an obligation with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown obligation receives 404.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with an assigned active office may clear a review flag on an obligation or return in their office and segment with a reason and an optional linked return. A caller without an officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; an unknown subject receives 404; a subject with no review flag receives 409 invalid_state; a missing reason receives 422 reason_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClearanceRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClearanceRequestExample' }
+      responses:
+        '200':
+          description: Cleared review flag with its history row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewClearance' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewClearanceExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/review-clearances:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_review_clearances
+      tags: [Filing]
+      summary: Clear a return review flag
+      description: An officer in the return's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history, the return's linked return is recorded, its revision moves forward and the return leaves the work list. A new version of the return standing clears its flag and the obligation's flag without an officer. A missing or blank reason answers 422 reason_required at /reason; a return with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown return receives 404.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with an assigned active office may clear a review flag on an obligation or return in their office and segment with a reason and an optional linked return. A caller without an officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; an unknown subject receives 404; a subject with no review flag receives 409 invalid_state; a missing reason receives 422 reason_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClearanceRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClearanceRequestExample' }
+      responses:
+        '200':
+          description: Cleared review flag with its history row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewClearance' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewClearanceExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/paper-batches:
@@ -2482,6 +2570,51 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/reattribution-requests:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_reattribution_requests
+      tags: [Filing]
+      summary: Ask to move a filing to another period of the same taxpayer
+      description: A maker in the return's office and segment scope asks to copy the standing version to another obligation of the same taxpayer and return type with a non-blank reason and a target_obligation, as a request of kind reattribution. A target obligation of another taxpayer answers 409 target_not_same_taxpayer, an unknown or unsuitable target obligation answers 409 target_obligation_missing, a target that already has a return answers 409 return_already_filed, a source version still being processed answers 409 version_in_flight, a source without a posted standing version answers 409 invalid_state and another open reattribution request for the return answers 409 request_already_open. Proposing the request changes nothing on either return or obligation. On approval, in one transaction, the source standing version is cancelled as a cancellation and a version of kind copy with the same content is created on the target obligation with the original filing day, assessed under the target period's form and rates, and handed to Accounting.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in the return's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReattributionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReattributionRequestExample' }
+      responses:
+        '201':
+          description: Proposed reattribution request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/ReattributionFilingRequestExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/returns/{return}/revision-requests:
     parameters:
       - name: return
@@ -2630,7 +2763,7 @@ paths:
       operationId: post_api_v1_returns_return_submission
       tags: [Filing]
       summary: Submit a return draft as an immutable version
-      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. A submission by a mandated agent records the agent principal as submitted_by and the client taxpayer as on_behalf_of. The API route records channel api; a form that does not allow that channel answers 409 channel_not_allowed at /channel. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A return that already has a version answers 409 return_already_filed at /return naming the return; a missing draft answering draft_missing is refused only when no version exists; an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
+      description: Validates the saved draft with the same rules as the validation route, requires every raised warning code in acknowledged_warnings, stores the canonical content and digest with the filing channel, submitter, UTC instant and statutory local day, moves the obligation to filed and publishes return_submitted. A submission by a mandated agent records the agent principal as submitted_by and the client taxpayer as on_behalf_of. The API route records channel api; a form that does not allow that channel answers 409 channel_not_allowed at /channel. The Idempotency-Key header is required and a repeat with the same key returns the stored reply. A missing key answers 400 idempotency_key_required; an unacknowledged warning answers 422 warning_not_acknowledged at /acknowledged_warnings, an unknown acknowledged code answers 422 unknown_code at /acknowledged_warnings/{index}, and blocking issues answer 422 with their field issues. A return that already has a version answers 409 return_already_filed at /return naming the return, except that an actual return may replace a return holding only a deemed version. A missing draft answering draft_missing is refused only when no version exists; an unusable draft 409 draft_not_valid and a missing or stale registration view 409 registration_view_not_ready.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -11989,6 +12122,8 @@ components:
         - electronic_filing_required
         - authority_initiated_not_cancellable
         - version_in_flight
+        - target_not_same_taxpayer
+        - target_obligation_missing
         - version_not_withdrawable
         - return_already_filed
         - nothing_changed
@@ -15117,6 +15252,13 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, maxLength: 500, description: Why the standing return version should be cancelled. }
+    ReattributionRequest:
+      type: object
+      required: [target_obligation, reason]
+      additionalProperties: false
+      properties:
+        target_obligation: { type: string, minLength: 1, description: Obligation of the same taxpayer and return type that receives the copy. }
+        reason: { type: string, maxLength: 500, description: Why the return belongs to the target period. }
     WaiverRequest:
       type: object
       required: [reason]
@@ -15212,7 +15354,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, reattribution, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -15274,15 +15416,33 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
-        subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, handoff, intake_correction, officer_revision, reattribution, review_flag, waiver] }
+        subject_kind: { type: string, enum: [group_extension, liability_handoff, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
-        age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
+        age_days: { type: integer, minimum: 0, description: 'Whole statutory local days since the request was proposed, the handoff requested or the flag raised.' }
         proposed_by: { type: string }
         office: { type: string }
-        may_decide: { type: boolean, description: Whether this caller may decide the request now. }
-        reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
+        may_decide: { type: boolean, description: 'Whether this caller may decide the request, retry the refused handoff or clear the review flag now.' }
+        reason: { type: string, description: 'Why this caller may not decide it, or the reason the item is on the work list such as a handoff refusal reason, stalled or a review flag.' }
+    ReviewClearance:
+      type: object
+      required: [subject_kind, subject_reference, flag, reason, linked_return, actor, recorded_at]
+      properties:
+        subject_kind: { type: string, enum: [obligation, return] }
+        subject_reference: { type: string }
+        flag: { type: string }
+        reason: { type: string }
+        linked_return: { type: string }
+        actor: { type: string }
+        recorded_at: { type: string, format: date-time }
+    ReviewClearanceRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the review flag is cleared. }
+        linked_return: { type: string, description: Optional linked return reference recorded on the clearance. }
     LiabilityHandoff:
       type: object
       required: [reference, return, registration_reference, cause, state, refusal_reason, attempts, journal_reference, revision, requested_at, age_days, stalled]
@@ -18295,6 +18455,22 @@ components:
     CancellationRequestExample:
       value:
         reason: The return was filed for the wrong period
+    ReattributionRequestExample:
+      value:
+        target_obligation: ob-example-june
+        reason: The return was filed for the wrong period
+    ReattributionFilingRequestExample:
+      value:
+        reference: request-example-reattribution
+        kind: reattribution
+        subject_kind: return
+        subject_reference: return-example-1
+        subject_revision: 3
+        state: proposed
+        proposed_by: principal-maker-1
+        office: A
+        reason: The return was filed for the wrong period
+        revision: 1
     WaiverRequestExample:
       value:
         reason: The registration did not carry this duty for the period
@@ -18402,6 +18578,39 @@ components:
           proposed_by: principal-applicant-1
           office: A
           may_decide: true
+        - reference: handoff-example-1
+          kind: handoff
+          subject_kind: liability_handoff
+          subject_reference: handoff-example-1
+          subject_revision: 2
+          age_days: 4
+          proposed_by: ''
+          office: A
+          may_decide: true
+          reason: account_closed
+        - reference: obligation-example-1
+          kind: review_flag
+          subject_kind: obligation
+          subject_reference: obligation-example-1
+          subject_revision: 2
+          age_days: 1
+          proposed_by: ''
+          office: A
+          may_decide: true
+          reason: final_period_mismatch
+    ReviewClearanceRequestExample:
+      value:
+        reason: Checked against the restored period
+        linked_return: return-example-2
+    ReviewClearanceExample:
+      value:
+        subject_kind: obligation
+        subject_reference: obligation-example-1
+        flag: final_period_mismatch
+        reason: Checked against the restored period
+        linked_return: return-example-2
+        actor: principal-checker-a
+        recorded_at: '2027-01-07T09:00:00Z'
     LiabilityHandoffRefusedExample:
       value:
         reference: handoff-example-1

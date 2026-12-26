@@ -81,6 +81,11 @@
           { "role": "checker", "minimum": 1 }
         ]
       },
+      "reattribution": {
+        "chain": [
+          { "role": "checker", "minimum": 1 }
+        ]
+      },
       "waiver": {
         "chain": [
           { "role": "checker", "minimum": 1 }

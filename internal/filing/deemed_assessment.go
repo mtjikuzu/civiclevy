@@ -1037,6 +1037,9 @@ func moveDeemedDraftToProposed(ctx context.Context, tx pgx.Tx, p deemedProposal,
 func lockDeemedRequest(ctx context.Context, tx pgx.Tx, ref string) (Request, deemedAssessmentRecord,
 	bool, error,
 ) {
+	if err := lockDeemedRequestObligation(ctx, tx, ref); err != nil {
+		return Request{}, deemedAssessmentRecord{}, false, err
+	}
 	req, found, err := loadRequest(ctx, tx, ref, true)
 	if err != nil {
 		return Request{}, deemedAssessmentRecord{}, false, err

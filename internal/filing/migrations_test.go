@@ -64,6 +64,7 @@ func TestFilingMigrationsEmbedSchemaConstants(t *testing.T) {
 		"00047_handoff_requested_at.sql",
 		"00048_electronic_filing_waiver.sql",
 		"00049_request_vote_round.sql",
+		"00050_review_clearance.sql",
 		"00051_paper_batch.sql",
 	}
 	if len(entries) != len(want) {

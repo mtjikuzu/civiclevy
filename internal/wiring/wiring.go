@@ -282,6 +282,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				paper.WithReceiptSigner(filingSigner))
 			deemed := filing.NewDeemedAssessmentHandler(services.FilingStore, pack, c)
 			handoffs := filing.NewHandoffHandler(services.FilingStore, pack, c)
+			clearances := filing.NewReviewClearanceHandler(services.FilingStore, pack, c)
 			opts = append(opts,
 				server.WithRoute(filing.DeemedAssessmentsPath, deemed),
 				server.WithRoute(filing.DeemedAssessmentPath, deemed),
@@ -302,6 +303,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.LiabilityHandoffRetryPath, handoffs),
 				server.WithRoute(filing.LiabilityHandoffsPath, handoffs),
 				server.WithRoute(filing.NilReturnPath, returns),
+				server.WithRoute(filing.ObligationReviewClearancesPath, clearances),
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
@@ -313,6 +315,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 				server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
 				server.WithRoute(paper.PrepopulatedReturnsForObligationPath, paperReceipts),
+				server.WithRoute(filing.ReattributionRequestsPath, requests),
 				server.WithRoute(filing.RegistrationObligationsPath, obligations),
 				server.WithRoute(filing.ReturnAmendmentsPath, returns),
 				server.WithRoute(filing.ReturnAssessmentPath, returns),
@@ -321,6 +324,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ReturnDraftPath, returns),
 				server.WithRoute(filing.ReturnPath, returns),
 				server.WithRoute(filing.ReturnReceiptPath, returns),
+				server.WithRoute(filing.ReturnReviewClearancesPath, clearances),
 				server.WithRoute(filing.ReturnSubmissionBatchItemsPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchPath, batches),
 				server.WithRoute(filing.ReturnSubmissionBatchesPath, batches),

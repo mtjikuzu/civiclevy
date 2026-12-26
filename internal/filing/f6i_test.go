@@ -86,7 +86,7 @@ func f6iSeedReturn(t *testing.T, st *store.Store,
 		`INSERT INTO tax_return
 		 (reference, obligation, registration_reference, return_type,
 		  standing_version, latest_version_no, review_flag, linked_return, revision)
-		 VALUES ($1, $2, $3, 'vat_monthly', 0, 1, false, '', 1)`,
+		 VALUES ($1, $2, $3, 'vat_monthly', 0, 1, '', '', 1)`,
 		returnRef, obligation, registration); err != nil {
 		t.Fatalf("insert tax return %s: %v", returnRef, err)
 	}
@@ -306,7 +306,7 @@ func f6iSeedHundredObligations(t *testing.T, st *store.Store) {
 		 (reference, obligation, registration_reference, return_type,
 		  standing_version, latest_version_no, review_flag, linked_return, revision)
 		SELECT 'return-perf-' || lpad(n::text, 3, '0'), 'ob-perf-' || lpad(n::text, 3, '0'),
-		       'typereg-perf-' || lpad(n::text, 3, '0'), 'vat_monthly', 1, 1, false, '', 1
+		       'typereg-perf-' || lpad(n::text, 3, '0'), 'vat_monthly', 1, 1, '', '', 1
 		FROM generate_series(1, 80) AS n`); err != nil {
 		t.Fatalf("seed hundred returns: %v", err)
 	}

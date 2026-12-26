@@ -36,7 +36,7 @@ type standingHandoffPosting struct {
 	currency          string
 }
 
-type supersedePlan struct {
+type replacementHandoffPlan struct {
 	prior      standingHandoffPosting
 	reverseRef string
 	postRef    string
@@ -50,38 +50,13 @@ type supersedePlan struct {
 func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 	record assessmentVersionRecord, input assessmentInput,
 ) error {
-	plan, err := a.planHandoffSupersede(ctx, tx, record, input)
+	plan, err := a.planReplacementHandoff(ctx, tx, record, input)
 	if err != nil {
 		return err
 	}
 	handoffRef := newHandoffReference()
-	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record,
-		HandoffCauseSupersede, input.now, input.refundHold); err != nil {
-		return err
-	}
-	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
-		handoff: handoffRef, sequence: 1, kind: HandoffEntryReverse,
-		businessRef: plan.reverseRef, versionNo: record.standingVersion,
-		amount: plan.prior.amount, currency: plan.prior.currency,
-		reverses: plan.prior.businessReference,
-	}); err != nil {
-		return err
-	}
-	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
-		handoff: handoffRef, sequence: 2, kind: HandoffEntryPost,
-		businessRef: plan.postRef, versionNo: record.versionNo,
-		amount: input.assessedMinor, currency: input.view.Currency,
-	}); err != nil {
-		return err
-	}
-	if err := appendReturnStanding(ctx, tx, record, handoffRef,
-		returnStandingCauseSupersede); err != nil {
-		return err
-	}
-	if err := moveReturnStandingVersion(ctx, tx, record, record.standingVersion); err != nil {
-		return err
-	}
-	if err := moveVersionToHandedOver(ctx, tx, record, input.now); err != nil {
+	if err := writeReplacementHandoff(ctx, tx, handoffRef, record, input,
+		HandoffCauseSupersede, plan); err != nil {
 		return err
 	}
 	if err := publishLiabilityHandoffRequested(ctx, tx, handoffRef, record, input,
@@ -94,34 +69,34 @@ func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 	return publishRefundClaimFlaggedIfNeeded(ctx, tx, record, input)
 }
 
-func (a *AssessmentService) planHandoffSupersede(ctx context.Context, tx pgx.Tx,
+func (a *AssessmentService) planReplacementHandoff(ctx context.Context, tx pgx.Tx,
 	record assessmentVersionRecord, input assessmentInput,
-) (supersedePlan, error) {
+) (replacementHandoffPlan, error) {
 	prior, err := loadOpenPosting(ctx, tx, record.returnRef, record.standingVersion)
 	if err != nil {
-		return supersedePlan{}, err
+		return replacementHandoffPlan{}, err
 	}
 	reverseRef, err := BusinessReference(record.returnRef, record.standingVersion,
 		HandoffEntryReverse, prior.sequence)
 	if err != nil {
-		return supersedePlan{}, fmt.Errorf("build reverse business reference for %s/v%d: %w",
+		return replacementHandoffPlan{}, fmt.Errorf("build reverse business reference for %s/v%d: %w",
 			record.returnRef, record.standingVersion, err)
 	}
 	postRef, err := BusinessReference(record.returnRef, record.versionNo,
 		HandoffEntryPost, 1)
 	if err != nil {
-		return supersedePlan{}, fmt.Errorf("build handoff business reference for %s/v%d: %w",
+		return replacementHandoffPlan{}, fmt.Errorf("build handoff business reference for %s/v%d: %w",
 			record.returnRef, record.versionNo, err)
 	}
 	if a.pack == nil {
-		return supersedePlan{}, errors.New("filing assessment pack unavailable")
+		return replacementHandoffPlan{}, errors.New("filing assessment pack unavailable")
 	}
 	priorMoney, err := domain.NewMoney(prior.currency, a.pack.FractionalDigits, prior.amount)
 	if err != nil {
-		return supersedePlan{}, fmt.Errorf("format standing posting amount for %s/v%d: %w",
+		return replacementHandoffPlan{}, fmt.Errorf("format standing posting amount for %s/v%d: %w",
 			record.returnRef, record.standingVersion, err)
 	}
-	return supersedePlan{
+	return replacementHandoffPlan{
 		prior:      prior,
 		reverseRef: reverseRef,
 		postRef:    postRef,
@@ -143,6 +118,39 @@ func (a *AssessmentService) planHandoffSupersede(ctx context.Context, tx pgx.Tx,
 			},
 		},
 	}, nil
+}
+
+func writeReplacementHandoff(ctx context.Context, tx pgx.Tx, handoffRef string,
+	record assessmentVersionRecord, input assessmentInput, cause string,
+	plan replacementHandoffPlan,
+) error {
+	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record,
+		cause, input.now, input.refundHold); err != nil {
+		return err
+	}
+	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
+		handoff: handoffRef, sequence: 1, kind: HandoffEntryReverse,
+		businessRef: plan.reverseRef, versionNo: record.standingVersion,
+		amount: plan.prior.amount, currency: plan.prior.currency,
+		reverses: plan.prior.businessReference,
+	}); err != nil {
+		return err
+	}
+	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
+		handoff: handoffRef, sequence: 2, kind: HandoffEntryPost,
+		businessRef: plan.postRef, versionNo: record.versionNo,
+		amount: input.assessedMinor, currency: input.view.Currency,
+	}); err != nil {
+		return err
+	}
+	if err := appendReturnStanding(ctx, tx, record, handoffRef,
+		returnStandingCauseSupersede); err != nil {
+		return err
+	}
+	if err := moveReturnStandingVersion(ctx, tx, record, record.standingVersion, input.now); err != nil {
+		return err
+	}
+	return moveVersionToHandedOver(ctx, tx, record, input.now)
 }
 
 func loadOpenPosting(ctx context.Context, tx pgx.Tx,

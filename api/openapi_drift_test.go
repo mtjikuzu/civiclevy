@@ -316,6 +316,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/obligations/{obligation}/extension-requests" ||
 		item.Path == "/api/v1/returns/{return}/amendments" ||
 		item.Path == "/api/v1/returns/{return}/cancellation-requests" ||
+		item.Path == "/api/v1/returns/{return}/reattribution-requests" ||
 		item.Path == "/api/v1/returns/{return}/revision-requests" ||
 		item.Path == "/api/v1/obligations/{obligation}/waiver-requests" ||
 		item.Path == "/api/v1/electronic-filing-waiver-requests" ||
@@ -562,6 +563,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"GroupExtensionMember":              reflect.TypeOf(filing.GroupExtensionMemberView{}),
 		"FilingWorkItem":                    reflect.TypeOf(filing.WorkItem{}),
 		"LiabilityHandoff":                  reflect.TypeOf(filing.LiabilityHandoffView{}),
+		"ReviewClearance":                   reflect.TypeOf(filing.ReviewClearanceView{}),
 		"FilingPerformanceReport":           reflect.TypeOf(filing.PerformanceReport{}),
 		"FilingPerformanceReportRow":        reflect.TypeOf(filing.PerformanceReportRow{}),
 		"ReturnAssessment":                  reflect.TypeOf(filing.AssessmentView{}),
@@ -647,6 +649,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ProfileInput":                          {profileInputType, nil},
 		"ExtensionRequest":                      {reflect.TypeOf(filing.ExtensionRequestInput{}), []string{"reason"}},
 		"CancellationRequest":                   {reflect.TypeOf(filing.CancellationRequestInput{}), []string{"reason"}},
+		"ReattributionRequest":                  {reflect.TypeOf(filing.ReattributionRequestInput{}), []string{"target_obligation", "reason"}},
 		"WaiverRequest":                         {reflect.TypeOf(filing.WaiverRequestInput{}), []string{"reason"}},
 		"ElectronicFilingWaiverRequest":         {reflect.TypeOf(filing.ElectronicFilingWaiverRequestInput{}), []string{"tin", "return_type", "period_start", "reason"}},
 		"GroupExtensionRequest":                 {reflect.TypeOf(filing.GroupExtensionRequestInput{}), []string{"return_type", "period_start", "new_due_date", "reason", "members"}},
@@ -656,6 +659,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"SubmissionBatchRequest":                {reflect.TypeOf(filing.SubmissionBatchInput{}), []string{"items"}},
 		"ReturnAmendmentRequest":                {reflect.TypeOf(filing.ReturnAmendmentInput{}), []string{"reason"}},
 		"OfficerRevisionRequest":                {reflect.TypeOf(filing.OfficerRevisionRequestInput{}), []string{"reason", "fields"}},
+		"ReviewClearanceRequest":                {reflect.TypeOf(filing.ReviewClearanceInput{}), []string{"reason"}},
 		"PaperBatchAssemblyRequest":             {reflect.TypeOf(paper.BatchAssemblyInput{}), nil},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"IntakeCorrectionRequest":               {reflect.TypeOf(paper.IntakeCorrectionInput{}), []string{"reason"}},

@@ -38,6 +38,9 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 	record assessmentVersionRecord, input assessmentInput,
 ) error {
 	if record.standingVersion != 0 {
+		if record.standingKind == ReturnKindDeemed && record.kind != ReturnKindDeemed {
+			return a.handoffDeemedReplacement(ctx, tx, record, input)
+		}
 		return a.handoffSupersede(ctx, tx, record, input)
 	}
 	handoffRef := newHandoffReference()
@@ -62,7 +65,7 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 		returnStandingCauseFirst); err != nil {
 		return err
 	}
-	if err := moveReturnStandingVersion(ctx, tx, record, 0); err != nil {
+	if err := moveReturnStandingVersion(ctx, tx, record, 0, input.now); err != nil {
 		return err
 	}
 	if err := moveVersionToHandedOver(ctx, tx, record, input.now); err != nil {
@@ -165,10 +168,13 @@ func nextReturnStandingSequence(ctx context.Context, tx pgx.Tx, returnRef string
 }
 
 func moveReturnStandingVersion(ctx context.Context, tx pgx.Tx,
-	record assessmentVersionRecord, expectedVersion int,
+	record assessmentVersionRecord, expectedVersion int, now time.Time,
 ) error {
-	return moveReturnStandingPointer(ctx, tx, record.returnRef, record.versionNo,
-		expectedVersion)
+	if err := moveReturnStandingPointer(ctx, tx, record.returnRef, record.versionNo,
+		expectedVersion); err != nil {
+		return err
+	}
+	return clearReviewFlagsOnNewVersion(ctx, tx, record, now)
 }
 
 func moveReturnStandingPointer(ctx context.Context, tx pgx.Tx,
