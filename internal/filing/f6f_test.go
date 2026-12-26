@@ -68,20 +68,7 @@ func f6fManagerB() auth.Principal {
 func newF6fFixture(t *testing.T) *f6fFixture {
 	t.Helper()
 	base, st := f1sOpenStore(t)
-	accountingStore, err := store.New(t.Context(), base,
-		store.WithSchema(accounting.Schema),
-		store.WithRuntimeRole(accounting.RuntimeRole),
-		store.WithVersionTable(accounting.VersionTable),
-		store.WithMigrations(accounting.Migrations()),
-		store.WithSchemaBootstrap(accounting.Schema),
-	)
-	if err != nil {
-		t.Fatalf("open accounting store: %v", err)
-	}
-	t.Cleanup(accountingStore.Close)
-	if err := accountingStore.Init(t.Context()); err != nil {
-		t.Fatalf("apply accounting migrations: %v", err)
-	}
+	accountingStore := openAccountingStoreForFiling(t, base)
 	c := newDailyTestClock(f6eDay)
 	pack, err := countrypack.Default(c)
 	if err != nil {

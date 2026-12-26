@@ -11,7 +11,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
-	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 const (
@@ -35,21 +34,15 @@ const (
 
 func f2jStores(t *testing.T) (string, *store.Store, *store.Store, http.Handler) {
 	t.Helper()
-	base := storetest.MigratedURL(t)
-	filingStore, err := store.New(t.Context(), base,
-		store.WithSchema(filing.Schema),
-		store.WithRuntimeRole(filing.RuntimeRole),
-		store.WithVersionTable(filing.VersionTable),
-		store.WithMigrations(filing.Migrations()),
-		store.WithFilingSchemaBootstrap(),
-	)
-	if err != nil {
-		t.Fatalf("open filing store: %v", err)
-	}
-	t.Cleanup(filingStore.Close)
-	if err := filingStore.Init(t.Context()); err != nil {
-		t.Fatalf("apply filing migrations: %v", err)
-	}
+	base, filingStore := openFilingTestStoreWithURL(t)
+	accountingStore := openAccountingStoreForFiling(t, base)
+	handler := filing.NewReturnHandler(filingStore, f1iPack(t), f1iClock(),
+		f1oTestOptions()...)
+	return base, accountingStore, filingStore, handler
+}
+
+func openAccountingStoreForFiling(t *testing.T, base string) *store.Store {
+	t.Helper()
 	accountingStore, err := store.New(t.Context(), base,
 		store.WithSchema(accounting.Schema),
 		store.WithRuntimeRole(accounting.RuntimeRole),
@@ -61,12 +54,7 @@ func f2jStores(t *testing.T) (string, *store.Store, *store.Store, http.Handler) 
 		t.Fatalf("open accounting store: %v", err)
 	}
 	t.Cleanup(accountingStore.Close)
-	if err := accountingStore.Init(t.Context()); err != nil {
-		t.Fatalf("apply accounting migrations: %v", err)
-	}
-	handler := filing.NewReturnHandler(filingStore, f1iPack(t), f1iClock(),
-		f1oTestOptions()...)
-	return base, accountingStore, filingStore, handler
+	return accountingStore
 }
 
 func f2jOutboxHandoff(t *testing.T, st *store.Store) (string, filing.LiabilityHandoffRequested, []byte) {

@@ -109,18 +109,29 @@ func (d *testDatabase) drop() error {
 	return storetest.DropDatabase(context.Background(), d.baseURL, d.name, true, dbStatementTimeout)
 }
 
-// reset drops and recreates only a database this harness created for the run.
-// It recreates an empty database so the reset regression test still exercises
-// applying the full migration set from a blank schema, distinct from
-// newTestDatabase which clones the migrated template.
+// reset leaves a genuinely blank database for the reset regression checks.
 func (d *testDatabase) reset() error {
+	return d.recreate(d.createBlank)
+}
+
+// cloneAfterReset restores the schema from the same sealed template as a
+// first start. Ordinary restarts keep their existing database and data.
+func (d *testDatabase) cloneAfterReset() string {
+	d.t.Helper()
+	if err := d.recreate(d.create); err != nil {
+		d.t.Fatalf("restore test database from template: %v", err)
+	}
+	return d.url
+}
+
+func (d *testDatabase) recreate(create func() error) error {
 	if !d.owned || !strings.HasPrefix(d.name, "civiclevy_test_") {
 		return fmt.Errorf("refusing to reset database %q not created by the test harness", d.name)
 	}
 	if err := storetest.DropDatabase(context.Background(), d.baseURL, d.name, true, dbStatementTimeout); err != nil {
 		return fmt.Errorf("drop database: %w", err)
 	}
-	if err := d.createBlank(); err != nil {
+	if err := create(); err != nil {
 		return fmt.Errorf("recreate database: %w", err)
 	}
 	return nil
@@ -206,7 +217,7 @@ const (
 )
 
 // app is one running CivicLevy instance: real router, middleware, handlers,
-// service layer, migration path and PostgreSQL pool behind a loopback listener.
+// service layer and PostgreSQL pool behind a loopback listener.
 type app struct {
 	t                *testing.T
 	dbURL            string
@@ -301,19 +312,10 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 	if err != nil {
 		t.Fatalf("configure store: %v", err)
 	}
-	if err := st.Init(t.Context()); err != nil {
-		st.Close()
-		t.Fatalf("apply migrations: %v", err)
-	}
 	filingStore, err := wiring.OpenFilingStore(t.Context(), dbURL)
 	if err != nil {
 		st.Close()
 		t.Fatalf("configure Filing store: %v", err)
-	}
-	if err := filingStore.Init(t.Context()); err != nil {
-		st.Close()
-		filingStore.Close()
-		t.Fatalf("apply Filing migrations: %v", err)
 	}
 	accountingStore, err := wiring.OpenAccountingStore(t.Context(), dbURL)
 	if err != nil {
@@ -321,25 +323,12 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		filingStore.Close()
 		t.Fatalf("configure Accounting store: %v", err)
 	}
-	if err := accountingStore.Init(t.Context()); err != nil {
-		st.Close()
-		filingStore.Close()
-		accountingStore.Close()
-		t.Fatalf("apply Accounting migrations: %v", err)
-	}
 	enforcementStore, err := wiring.OpenEnforcementStore(t.Context(), dbURL)
 	if err != nil {
 		st.Close()
 		filingStore.Close()
 		accountingStore.Close()
 		t.Fatalf("configure Enforcement store: %v", err)
-	}
-	if err := enforcementStore.Init(t.Context()); err != nil {
-		st.Close()
-		filingStore.Close()
-		accountingStore.Close()
-		enforcementStore.Close()
-		t.Fatalf("apply Enforcement migrations: %v", err)
 	}
 
 	// Build the handler set exactly as the binary does with synthetic
