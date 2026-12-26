@@ -54,6 +54,15 @@ var paperBatchReceiptAccess = httproute.Access{
 	Description:       "A dispatch officer whose active office matches the paper batch office may record its receipt with a physical count equal to the system count, or lower when missing_documents names the absent documents. The officer who dispatched the batch receives 403 separation_of_duties. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in sent answers 409 invalid_state; an absent count answers 422 count_required; a count above the system count or a lower count without missing documents answers 409 count_mismatch; missing_documents that do not reconcile the shortfall answer 422 mismatch.",
 }
 
+var paperBatchAllocationRejectionAccess = httproute.Access{
+	Roles:             []string{RoleCaptureOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "The capture officer holding the allocation rejects the paper batch with a reason, moving it to pending_reallocation and writing a permanent exclusion row for that officer and batch. A caller without the capture_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in allocated or held by another officer answers 409 invalid_state; a missing reason answers 422 reason_required and a reason above 500 characters answers 422 too_long.",
+}
+
 func (h handler) handleAssembleBatches(w http.ResponseWriter, r *http.Request) {
 	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
 		return
@@ -115,6 +124,31 @@ func (h handler) handleDispatchBatch(w http.ResponseWriter, r *http.Request) {
 
 func (h handler) handleReceiptBatch(w http.ResponseWriter, r *http.Request) {
 	handleBatchMove(w, r, decodeBatchMoveInput[BatchReceiptInput], h.service.ReceiptBatch)
+}
+
+func (h handler) handleAllocationRejection(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	in, ok := decodeAllocationRejectionInput(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.RejectAllocation(r.Context(), actor, r.PathValue("batch"), in)
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func decodeAllocationRejectionInput(w http.ResponseWriter, r *http.Request) (AllocationRejectionInput, bool) {
+	var in AllocationRejectionInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return AllocationRejectionInput{}, false
+	}
+	return in, true
 }
 
 func handleBatchMove[T any](w http.ResponseWriter, r *http.Request,

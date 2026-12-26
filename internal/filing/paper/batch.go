@@ -19,11 +19,12 @@ import (
 
 // Paper batch paths served by paper.NewHandler.
 const (
-	PaperBatchesPath           = "/api/v1/paper-batches"
-	PaperBatchPath             = "/api/v1/paper-batches/{batch}"
-	PaperBatchConfirmationPath = "/api/v1/paper-batches/{batch}/confirmation"
-	PaperBatchDispatchPath     = "/api/v1/paper-batches/{batch}/dispatch"
-	PaperBatchReceiptPath      = "/api/v1/paper-batches/{batch}/receipt"
+	PaperBatchesPath                   = "/api/v1/paper-batches"
+	PaperBatchPath                     = "/api/v1/paper-batches/{batch}"
+	PaperBatchConfirmationPath         = "/api/v1/paper-batches/{batch}/confirmation"
+	PaperBatchDispatchPath             = "/api/v1/paper-batches/{batch}/dispatch"
+	PaperBatchReceiptPath              = "/api/v1/paper-batches/{batch}/receipt"
+	PaperBatchAllocationRejectionsPath = "/api/v1/paper-batches/{batch}/allocation-rejections"
 )
 
 // PaperBatchJob is the claimed job that assembles paper batches per office.
@@ -31,10 +32,13 @@ const PaperBatchJob = "filing_paper_batches"
 
 // Paper batch states named by the batch transition table.
 const (
-	BatchStateCreated  = "created"
-	BatchStatePrepared = "prepared"
-	BatchStateSent     = "sent"
-	BatchStateReceived = "received"
+	BatchStateCreated             = "created"
+	BatchStatePrepared            = "prepared"
+	BatchStateSent                = "sent"
+	BatchStateReceived            = "received"
+	BatchStateAllocated           = "allocated"
+	BatchStatePendingReallocation = "pending_reallocation"
+	BatchStateCompleted           = "completed"
 )
 
 const (
@@ -157,6 +161,9 @@ func (s *Service) Assemble(ctx context.Context, actor auth.Principal,
 	err = lease.Run(ctx, func(ctx context.Context) error {
 		views, err := s.assembleOffice(ctx, lease, office, lease.Cutoff())
 		if err != nil {
+			return err
+		}
+		if err := s.allocateOffice(ctx, lease, office); err != nil {
 			return err
 		}
 		created = views
@@ -452,11 +459,17 @@ func batchOfficeScopeError() error {
 
 func (s *Service) pendingBatchOffices(ctx context.Context) ([]string, error) {
 	rows, err := s.store.Query(ctx,
-		`SELECT DISTINCT office FROM paper_document
-		 WHERE state = $1 AND batch = '' AND capture_mode IN ($2, $3)
+		`SELECT office FROM (
+		   SELECT DISTINCT office FROM paper_document
+		   WHERE state = $1 AND batch = '' AND capture_mode IN ($2, $3)
+		   UNION
+		   SELECT DISTINCT office FROM paper_batch
+		   WHERE state IN ($4, $5)
+		 ) offices
 		 ORDER BY office`,
 		DocumentStateReceived, countrypack.CaptureModeSingle,
-		countrypack.CaptureModeDouble)
+		countrypack.CaptureModeDouble, BatchStateReceived,
+		BatchStatePendingReallocation)
 	if err != nil {
 		return nil, fmt.Errorf("list paper batch offices: %w", err)
 	}
@@ -494,8 +507,10 @@ func (s *Service) runDailyOffice(ctx context.Context, office string) error {
 		return nil
 	}
 	return lease.Run(ctx, func(ctx context.Context) error {
-		_, err := s.assembleOffice(ctx, lease, office, lease.Cutoff())
-		return err
+		if _, err := s.assembleOffice(ctx, lease, office, lease.Cutoff()); err != nil {
+			return err
+		}
+		return s.allocateOffice(ctx, lease, office)
 	})
 }
 
