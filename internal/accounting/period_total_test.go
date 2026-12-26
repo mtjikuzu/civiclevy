@@ -162,7 +162,7 @@ func TestPeriodTotalsWaitForEarlierJournalAndStopAtCutoff(t *testing.T) {
 	// The lower ID commits last and has a later recording instant.
 	// The worker must not step past it to count the visible journal.
 	err := f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := insertJournal(ctx, tx, "worker", at.Add(time.Minute), february, f.pack.Edition)
+		_, err := (journalRequest{Actor: "worker"}).insertJournal(ctx, tx, at.Add(time.Minute), february, f.pack.Edition)
 		if err != nil {
 			return err
 		}

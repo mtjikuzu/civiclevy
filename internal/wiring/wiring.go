@@ -127,6 +127,14 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	return BuildContext(context.Background(), st, pack, c, getenv, logger, buildOpts...)
 }
 
+func applyBuildOptions(buildOpts []BuildOption) buildOptions {
+	config := buildOptions{}
+	for _, opt := range buildOpts {
+		opt(&config)
+	}
+	return config
+}
+
 // BuildContext is Build with ctx used for database-backed startup checks
 // and chart loading.
 func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(string) string,
@@ -134,10 +142,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if err := validateFilingFinalReturn(pack); err != nil {
 		return nil, err
 	}
-	config := buildOptions{}
-	for _, opt := range buildOpts {
-		opt(&config)
-	}
+	config := applyBuildOptions(buildOpts)
 	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
 		return nil, err
 	}
@@ -152,7 +157,10 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
-	accountingRequests := accounting.NewRequests(config.accountingStore, pack, c).Handler()
+	accountingRequests, err := accounting.NewRequests(config.accountingStore, pack, c).OfficerHandler()
+	if err != nil {
+		return nil, err
+	}
 	chart := accounting.NewChartHandler(config.accountingStore, pack, writer)
 	periods := accounting.NewPeriodHandler(config.accountingStore, pack, writer)
 	svc := party.NewService(st, pack, writer, c)
@@ -173,6 +181,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
+		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
