@@ -32,6 +32,7 @@ func validateReceiptInput(in ReceiptInput, pack *countrypack.Pack,
 	in.PeriodStart = strings.TrimSpace(in.PeriodStart)
 	in.StampDate = strings.TrimSpace(in.StampDate)
 	in.Office = strings.TrimSpace(in.Office)
+	in.Document = strings.TrimSpace(in.Document)
 	v := receiptValidator{pack: pack, today: todayDate}
 	v.checkTIN(in.TIN)
 	v.checkReturnType(in.ReturnType, in.PeriodStart)

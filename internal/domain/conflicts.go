@@ -179,6 +179,7 @@ const (
 	ReasonCaptureAlreadyComplete           Code = "capture_already_complete"
 	ReasonCaptureNotAllocated              Code = "capture_not_allocated"
 	ReasonCapturePassTaken                 Code = "capture_pass_taken"
+	ReasonDiscardRequiresOtherVersion      Code = "discard_requires_other_version"
 	ReasonReplayUnavailable                Code = "replay_unavailable"
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
@@ -252,7 +253,8 @@ func AllConflictReasons() []Code {
 		ReasonNothingChanged,
 		ReasonDeemedNotEligible, ReasonActualReturnExists, ReasonCountMismatch,
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
-		ReasonCapturePassTaken, ReasonReportNotReady, ReasonReplayUnavailable,
+		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
+		ReasonReplayUnavailable,
 		ReasonUploadInProgress, ReasonHandoffNotRefused,
 	}
 }

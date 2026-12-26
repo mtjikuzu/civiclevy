@@ -30,6 +30,8 @@ x-catalogue:
     - '#/channels/requests/messages/extension_decision'
   filing_fact_of_filing_receipt:
     - '#/channels/paper/messages/fact_of_filing_receipt'
+  filing_missing_return_notice:
+    - '#/channels/notices/messages/filing_missing_return_notice'
   filing_receipt:
     - '#/channels/notices/messages/filing_receipt'
   filing_rejection_notice:
@@ -146,6 +148,9 @@ channels:
       filing_deemed_assessment_notice:
         x-actions: [filing_deemed_assessment_notice]
         payload: {$ref: '#/components/schemas/FilingDeemedAssessmentNotice'}
+      filing_missing_return_notice:
+        x-actions: [filing_missing_return_notice]
+        payload: {$ref: '#/components/schemas/FilingMissingReturnNotice'}
       filing_receipt:
         x-actions: [filing_receipt]
         payload: {$ref: '#/components/schemas/FilingReceipt'}
@@ -393,6 +398,23 @@ components:
         issued_at: {type: string, format: date-time}
         incomplete: {type: boolean}
         missing_attachments: {type: array, items: {type: string}}
+    FilingMissingReturnNotice:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, document, receipt_reference, stamp_date, office]
+      properties:
+        schema_id: {type: string, const: FilingMissingReturnNotice}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        document: {type: string, minLength: 1}
+        receipt_reference: {type: string, minLength: 1}
+        stamp_date: {type: string, format: date}
+        office: {type: string, minLength: 1}
     FilingReceipt:
       type: object
       required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, receipt_reference, return, version, kind, digest, filed_at, filed_on]
