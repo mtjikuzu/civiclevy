@@ -203,7 +203,9 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		return record, nil, err
 	}
 	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
-		req.Kind != RequestKindWaiver) || req.SubjectKind != RequestSubjectObligation {
+		req.Kind != RequestKindWaiver &&
+		req.Kind != RequestKindElectronicFilingWaiver) ||
+		req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, nil,
 			fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
@@ -468,7 +470,7 @@ func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 			return completingSubject{}, err
 		}
 		return completingSubject{groupExtension: groupPayload}, nil
-	case RequestKindWaiver:
+	case RequestKindWaiver, RequestKindElectronicFilingWaiver:
 		return completingSubject{}, checkWaiverSubjectChanged(ctx, tx, d.req, d.record)
 	case RequestKindIntakeCorrection:
 		return completingSubject{}, checkIntakeCorrectionSubject(ctx, tx, d.req)
@@ -524,6 +526,12 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 		return s.applyGroupExtensionDecision(ctx, tx, d, subject.groupExtension, reason)
 	case RequestKindWaiver:
 		return applyWaiverDecision(ctx, tx, d)
+	case RequestKindElectronicFilingWaiver:
+		if err := applyElectronicFilingWaiverApproval(ctx, tx, *d); err != nil {
+			return decisionEffect{}, err
+		}
+		return decisionEffect{}, moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now)
 	case RequestKindIntakeCorrection:
 		return s.applyIntakeCorrectionDecision(ctx, tx, d)
 	case RequestKindAmendmentReview:
