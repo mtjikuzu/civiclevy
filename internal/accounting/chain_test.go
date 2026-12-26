@@ -50,6 +50,9 @@ func chainDB(t *testing.T) *pgx.Conn {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(t.Context(), acctest.InsertLiability, 42, 1); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 

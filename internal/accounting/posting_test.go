@@ -57,6 +57,9 @@ func newPostingFixture(t *testing.T) postingFixture {
 		key := AccountKey{Registration: "reg-1", TaxType: "vat", Currency: p.Currency}
 		var err error
 		f.account, err = FindOrOpenAccount(ctx, tx, p, key, "tp-1")
+		if err == nil {
+			_, err = tx.Exec(ctx, acctest.InsertLiability, 42, f.account.ID)
+		}
 		return err
 	})
 	if err != nil {
@@ -99,6 +102,9 @@ func (f postingFixture) openSecondAccount(t *testing.T) int64 {
 		(registration_reference, taxpayer_reference, tax_type, currency)
 		VALUES ('reg-2', 'tp-2', 'vat', $1) RETURNING id`, f.pack.Currency).Scan(&other)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Exec(t.Context(), acctest.InsertLiability, 43, other); err != nil {
 		t.Fatal(err)
 	}
 	return other

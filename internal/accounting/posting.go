@@ -41,6 +41,7 @@ type postingEntry struct {
 	ReversesEntryID   *int64
 	Reason            string
 	Parts             []postingPart
+	Assessment        *assessmentFacts
 }
 
 // A part resolves to a debit and credit of the same size. The targets
