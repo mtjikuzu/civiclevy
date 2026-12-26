@@ -40,10 +40,11 @@ var paperPrintRoles = []auth.Role{
 
 // Service records paper counter receipts in Filing's own schema.
 type Service struct {
-	store  *store.Store
-	pack   *countrypack.Pack
-	clock  clock.Clock
-	signer filing.ReceiptSigner
+	store    *store.Store
+	pack     *countrypack.Pack
+	clock    clock.Clock
+	signer   filing.ReceiptSigner
+	officers []auth.Principal
 }
 
 // ServiceOption configures a Service.
@@ -52,6 +53,13 @@ type ServiceOption func(*Service)
 // WithReceiptSigner supplies the shared signer for fact-of-filing receipts.
 func WithReceiptSigner(signer filing.ReceiptSigner) ServiceOption {
 	return func(s *Service) { s.signer = signer }
+}
+
+// WithCaptureOfficers supplies the capture officers eligible for automatic
+// paper batch allocation. Officers are matched to a batch by active office.
+func WithCaptureOfficers(officers []auth.Principal) ServiceOption {
+	copied := append([]auth.Principal(nil), officers...)
+	return func(s *Service) { s.officers = copied }
 }
 
 // NewService builds the counter receipt service over a Filing store.

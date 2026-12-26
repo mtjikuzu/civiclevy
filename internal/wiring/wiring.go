@@ -63,6 +63,8 @@ type Services struct {
 	FilingStore *store.Store
 	// FilingPaperBatches assembles counter paper batches daily and on request.
 	FilingPaperBatches *paper.Service
+	// FilingPaperOfficers are the capture officers eligible for paper batch allocation.
+	FilingPaperOfficers []auth.Principal
 	// FilingViewRepairer rebuilds stale registration views from snapshots.
 	FilingViewRepairer *filing.ViewRepairer
 	// Clock is the injected clock shared by the wired services.
@@ -224,13 +226,15 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute(delivery.Path, deliveryHandler),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
 	)
+	paperOfficers := filingPaperCaptureOfficers(getenv)
 	return &Services{
 		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
-		FilingStore:        config.filingStore,
-		FilingPaperBatches: newFilingPaperBatches(config.filingStore, pack, c),
-		FilingViewRepairer: newFilingViewRepairer(config.filingStore, snapshotReader, c),
-		Clock:              c,
-		Signer:             signer,
+		FilingStore:         config.filingStore,
+		FilingPaperBatches:  newFilingPaperBatches(config.filingStore, pack, c, paperOfficers),
+		FilingPaperOfficers: paperOfficers,
+		FilingViewRepairer:  newFilingViewRepairer(config.filingStore, snapshotReader, c),
+		Clock:               c,
+		Signer:              signer,
 	}, nil
 }
 
@@ -278,8 +282,12 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				filing.WithReceiptDocumentRenderer(FilingReceiptDocumentRenderer(receiptSigner)))
 			batches := filing.NewSubmissionBatchHandler(services.FilingStore, pack, c,
 				filing.WithReceiptSigner(filingSigner))
-			paperReceipts := paper.NewHandler(services.FilingStore, pack, c,
-				paper.WithReceiptSigner(filingSigner))
+			paperOptions := []paper.ServiceOption{paper.WithReceiptSigner(filingSigner)}
+			if len(services.FilingPaperOfficers) > 0 {
+				paperOptions = append(paperOptions,
+					paper.WithCaptureOfficers(services.FilingPaperOfficers))
+			}
+			paperReceipts := paper.NewHandler(services.FilingStore, pack, c, paperOptions...)
 			deemed := filing.NewDeemedAssessmentHandler(services.FilingStore, pack, c)
 			handoffs := filing.NewHandoffHandler(services.FilingStore, pack, c)
 			clearances := filing.NewReviewClearanceHandler(services.FilingStore, pack, c)
@@ -309,6 +317,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(paper.BarcodeDecodingPath, paperReceipts),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 				server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
+				server.WithRoute(paper.PaperBatchAllocationRejectionsPath, paperReceipts),
 				server.WithRoute(paper.PaperBatchConfirmationPath, paperReceipts),
 				server.WithRoute(paper.PaperBatchDispatchPath, paperReceipts),
 				server.WithRoute(paper.PaperBatchesPath, paperReceipts),
@@ -398,6 +407,36 @@ func DemoPrincipals() map[string]auth.Principal {
 			Roles:   []auth.Role{auth.RoleMaker},
 			Office:  auth.Office("B"),
 			Offices: []auth.Office{"B"},
+		},
+		"capture-a": {
+			ID:      domain.PrincipalID("principal-capture-a"),
+			Roles:   []auth.Role{auth.Role(paper.RoleCaptureOfficer)},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"capture-b": {
+			ID:      domain.PrincipalID("principal-capture-b"),
+			Roles:   []auth.Role{auth.Role(paper.RoleCaptureOfficer)},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"dispatch-a": {
+			ID:      domain.PrincipalID("principal-dispatch-a"),
+			Roles:   []auth.Role{auth.Role(paper.RoleDispatchOfficer)},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"dispatch-b": {
+			ID:      domain.PrincipalID("principal-dispatch-b"),
+			Roles:   []auth.Role{auth.Role(paper.RoleDispatchOfficer)},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
+		},
+		"intake-a": {
+			ID:      domain.PrincipalID("principal-intake-a"),
+			Roles:   []auth.Role{auth.Role(paper.RoleIntakeOfficer)},
+			Office:  auth.Office("A"),
+			Offices: []auth.Office{"A"},
 		},
 		"supervisor-a":   {ID: "principal-supervisor-a", Roles: []auth.Role{auth.RoleSupervisor}, Office: "A", Offices: []auth.Office{"A"}},
 		"supervisor-b":   {ID: "principal-supervisor-b", Roles: []auth.Role{auth.RoleSupervisor}, Office: "B", Offices: []auth.Office{"B"}},
