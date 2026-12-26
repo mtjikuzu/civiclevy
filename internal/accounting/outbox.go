@@ -6,6 +6,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const cloudEventsVersion = "1.0"
+
 type accountingEvent[T any] struct {
 	SpecVersion string    `json:"specversion"`
 	ID          string    `json:"id"`

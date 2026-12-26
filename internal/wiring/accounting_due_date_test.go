@@ -51,7 +51,7 @@ func TestAccountingReceivesFilingDueDateChange(t *testing.T) {
 func TestAccountingDueDateChangeRequiresFilingSource(t *testing.T) {
 	t.Parallel()
 	c, pack := wiringPack(t)
-	receiver, err := newAccountingReceiver(&accounting.Store{}, c, pack, func(string) string { return "" })
+	receiver, err := newAccountingReceiver(deliveryModuleStores{accounting: &accounting.Store{}}, c, pack, func(string) string { return "" })
 	if err != nil {
 		t.Fatal(err)
 	}
