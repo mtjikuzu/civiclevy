@@ -64,11 +64,11 @@ func serve(t *testing.T, h http.Handler, method, path, token, body string) *http
 // then drives requests through the router, auth and slice handlers.
 func TestBuildServesTheProductionHandlerSet(t *testing.T) {
 	t.Parallel()
-	_, st, filingStore := openModuleStores(t)
+	_, st, filingStore, accountingStore := openAccountingModuleStores(t)
 	c, pack := wiringPack(t)
 	env := fullEnvironment(t)
 	services, err := Build(st, pack, c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler),
-		WithFilingStore(filingStore))
+		WithFilingStore(filingStore), WithAccountingStore(accountingStore))
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -86,6 +86,8 @@ func TestBuildServesTheProductionHandlerSet(t *testing.T) {
 		token              string
 		want               int
 	}{
+		{"job requires accounting role", full, http.MethodGet, "/api/v1/accounting-jobs/1", "", "applicant-1", http.StatusForbidden},
+		{"list accounting runs", full, http.MethodGet, "/api/v1/accounting-jobs", "", "accounting-a", http.StatusOK},
 		{"pack route needs a principal", full, http.MethodGet, "/api/v1/pack", "", "", http.StatusUnauthorized},
 		{"pack route serves the pack", full, http.MethodGet, "/api/v1/pack", "", "applicant-1", http.StatusOK},
 		{"party route creates a draft", full, http.MethodPost, "/api/v1/parties/drafts", draft, "applicant-1", http.StatusCreated},

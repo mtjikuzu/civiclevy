@@ -184,6 +184,8 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
 
+	ReasonJobRunning Code = "job_running"
+
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMandateScopeMissing     Code = "mandate_scope_missing"
 	ReasonOfficeScope             Code = "office_scope"
@@ -256,7 +258,7 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
-		ReasonUploadInProgress, ReasonHandoffNotRefused,
+		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning,
 	}
 }
 

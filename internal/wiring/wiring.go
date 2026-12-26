@@ -230,6 +230,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if err != nil {
 		return nil, err
 	}
+	opts = append(opts, accountingJobRoutes(config.accountingStore, c)...)
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts,
 		server.WithRoute(delivery.Path, deliveryHandler),
@@ -411,6 +412,12 @@ func DemoPrincipals() map[string]auth.Principal {
 		"applicant-2": {
 			ID:    domain.PrincipalID("principal-applicant-2"),
 			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		"accounting-a": {
+			ID:      "principal-accounting-a",
+			Roles:   []auth.Role{"accounting_officer"},
+			Office:  "A",
+			Offices: []auth.Office{"A"},
 		},
 		"maker-a": {
 			ID:      domain.PrincipalID("principal-maker-a"),

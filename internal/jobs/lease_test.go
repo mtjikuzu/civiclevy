@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
@@ -122,6 +124,21 @@ func TestFailureCountSurvivesReclaimWithoutAdvancingProgress(t *testing.T) {
 	old := claim(now)
 	if err := old.RecordFailure(ctx, 7); err != nil {
 		t.Fatal(err)
+	}
+	if err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		ok, err := FenceExpired(ctx, tx, key, now.Add(leaseDuration))
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("expired generation still live")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WithTx(ctx, old.Guard); !errors.Is(err, ErrLost) {
+		t.Fatalf("expired guard = %v", err)
 	}
 	current := claim(now.Add(leaseDuration))
 	if err := old.RecordFailure(ctx, 7); !errors.Is(err, ErrLost) {

@@ -114,23 +114,32 @@ func (m Money) Sub(other Money) (Money, error) {
 
 // Multiply applies an exact decimal rate and rounds once to minor units.
 func (m Money) Multiply(rate Decimal, rounding string) (Money, error) {
-	if !SupportsMoneyRounding(rounding) {
-		return Money{}, errors.New("unsupported money rounding")
-	}
 	factor, ok := new(big.Rat).SetString(rate.String())
 	if !ok {
 		return Money{}, errors.New("invalid money multiplier")
 	}
 	product := factor.Mul(factor, new(big.Rat).SetInt64(m.minor))
+	return m.RoundMinorUnits(product, rounding)
+}
+
+// RoundMinorUnits rounds an exact total expressed in m's minor units and
+// returns it in the same currency and scale.
+func (m Money) RoundMinorUnits(total *big.Rat, rounding string) (Money, error) {
+	if !SupportsMoneyRounding(rounding) {
+		return Money{}, errors.New("unsupported money rounding")
+	}
+	if total == nil {
+		return Money{}, errors.New("missing minor units")
+	}
 	// QuoRem truncates toward zero. Compare twice the absolute remainder
-	// with the denominator before taking one more step in the product's direction.
+	// with the denominator before taking one more step in the total's direction.
 	remainder := new(big.Int)
-	whole, _ := new(big.Int).QuoRem(product.Num(), product.Denom(), remainder)
+	whole, _ := new(big.Int).QuoRem(total.Num(), total.Denom(), remainder)
 	remainder.Abs(remainder).Lsh(remainder, 1)
 	// Half-even breaks a tie away from zero only when the truncated result is odd.
 	tieAway := rounding == HalfUp || whole.Bit(0) == 1
-	if cmpHalf := remainder.Cmp(product.Denom()); cmpHalf > 0 || (cmpHalf == 0 && tieAway) {
-		whole.Add(whole, big.NewInt(int64(product.Sign())))
+	if cmpHalf := remainder.Cmp(total.Denom()); cmpHalf > 0 || (cmpHalf == 0 && tieAway) {
+		whole.Add(whole, big.NewInt(int64(total.Sign())))
 	}
 	return m.result(whole)
 }

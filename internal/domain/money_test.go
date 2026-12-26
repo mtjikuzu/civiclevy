@@ -76,6 +76,9 @@ func TestMoneyExactProduct(t *testing.T) {
 	if _, err := m.Multiply(Decimal{}, HalfUp); err == nil {
 		t.Error("accepted missing rate")
 	}
+	if _, err := m.RoundMinorUnits(nil, HalfEven); err == nil {
+		t.Error("accepted missing total")
+	}
 	rate, _ := ParseDecimal("1", 0)
 	if _, err := m.Multiply(rate, "unknown"); err == nil {
 		t.Error("accepted unknown policy")

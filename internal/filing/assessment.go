@@ -73,6 +73,7 @@ func (ReturnAssessedPayload) Schema() domain.PayloadSchema {
 // input needed to repeat it. Money values are decimal strings at the pack
 // scale.
 type AssessmentView struct {
+	Issues            []AssessmentIssue        `json:"issues,omitempty"`
 	Return            string                   `json:"return"`
 	Version           int                      `json:"version"`
 	Outcome           string                   `json:"outcome"`
@@ -84,8 +85,8 @@ type AssessmentView struct {
 	RuleRows          []formula.RuleRow        `json:"rule_rows"`
 	InputsDigest      string                   `json:"inputs_digest"`
 	Computed          map[string]any           `json:"computed"`
-	DeclaredTaxDue    string                   `json:"declared_tax_due"`
-	AssessedTaxDue    string                   `json:"assessed_tax_due"`
+	DeclaredTaxDue    string                   `json:"declared_tax_due,omitempty"`
+	AssessedTaxDue    string                   `json:"assessed_tax_due,omitempty"`
 	Currency          string                   `json:"currency"`
 	DueDate           string                   `json:"due_date"`
 	FiledOn           string                   `json:"filed_on"`
@@ -362,6 +363,9 @@ func (a *AssessmentService) assessLockedVersionTx(ctx context.Context, tx pgx.Tx
 	if err := insertAssessment(ctx, tx, input); err != nil {
 		return 0, err
 	}
+	if input.view.Outcome == AssessmentOutcomeFailed {
+		return 0, openRejectionReview(ctx, tx, a.pack, record, input)
+	}
 	if input.view.Outcome == AssessmentOutcomeCorrected {
 		return replaceWithAutoCorrection(ctx, tx, record, input, now)
 	}
@@ -449,18 +453,57 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 		return assessmentInput{}, fmt.Errorf("decode return version %s/v%d inputs for assessment: %w",
 			record.returnRef, record.versionNo, err)
 	}
-	if len(issues) > 0 {
-		return assessmentInput{}, fmt.Errorf("return version %s/v%d stored content has %d invalid field(s)",
-			record.returnRef, record.versionNo, len(issues))
-	}
-	formulaDef := FormulaDefinition(definition)
-	computed, rules, err := formula.EvaluatePinned(formulaDef, inputs,
-		record.periodStart, formulaPolicy(pack))
+	computed, rules, failures, err := assessmentValues(pack, definition, record, content, inputs, issues)
 	if err != nil {
-		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d: %w",
+		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d: %w", record.returnRef, record.versionNo, err)
+	}
+	storedComputed, err := canonicalComputedValues(definition, computed)
+	if err != nil {
+		return assessmentInput{}, fmt.Errorf("canonicalise assessment %s/v%d computed values: %w",
 			record.returnRef, record.versionNo, err)
 	}
-	corrections, err := formula.AutoCorrections(formulaDef, inputs, computed)
+	digest, err := assessmentInputsDigest(definition, inputs, record.nil, record.periodStart)
+	if err != nil {
+		return assessmentInput{}, fmt.Errorf("digest assessment %s/v%d inputs: %w",
+			record.returnRef, record.versionNo, err)
+	}
+	if rules == nil {
+		rules = []formula.RuleRow{}
+	}
+	view := AssessmentView{
+		Return:            record.returnRef,
+		Version:           record.versionNo,
+		Issues:            failures,
+		DefinitionCode:    record.definitionCode,
+		DefinitionVersion: record.definitionVersion,
+		PackEdition:       pack.Edition,
+		PackChecksum:      pack.Checksum(),
+		EngineVersion:     formula.EngineVersion,
+		RuleRows:          rules,
+		InputsDigest:      digest,
+		Computed:          wireComputedValues(definition, computed),
+		Currency:          pack.Currency,
+		DueDate:           record.effectiveDueDate,
+		FiledOn:           record.filedOn,
+		DaysLate:          record.lateness.DaysLate,
+		Lateness:          record.lateness,
+	}
+	in := assessmentInput{view: view, storedComputed: storedComputed, now: now}
+	if len(failures) > 0 {
+		in.view.Outcome = AssessmentOutcomeFailed
+		if declared, ok := inputs[definition.TaxDueField].(domain.Money); ok {
+			in.declaredMinor = declared.MinorUnits()
+			in.view.DeclaredTaxDue = declared.String()
+		}
+		return in, nil
+	}
+	return completeAssessment(pack, definition, record, content, inputs, computed, in)
+}
+
+func completeAssessment(pack *countrypack.Pack, definition countrypack.ReturnDefinition,
+	record assessmentVersionRecord, content ReturnVersionContent, inputs, computed map[string]any, in assessmentInput,
+) (assessmentInput, error) {
+	corrections, err := formula.AutoCorrections(FormulaDefinition(definition), inputs, computed)
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d auto corrections: %w",
 			record.returnRef, record.versionNo, err)
@@ -473,23 +516,10 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 	if err != nil {
 		return assessmentInput{}, err
 	}
-	storedComputed, err := canonicalComputedValues(definition, computed)
-	if err != nil {
-		return assessmentInput{}, fmt.Errorf("canonicalise assessment %s/v%d computed values: %w",
-			record.returnRef, record.versionNo, err)
-	}
 	refundHold, err := pack.FlagsRefundClaim(assessed.MinorUnits())
 	if err != nil {
 		return assessmentInput{}, fmt.Errorf("assess return version %s/v%d refund hold: %w",
 			record.returnRef, record.versionNo, err)
-	}
-	digest, err := assessmentInputsDigest(definition, inputs, record.nil, record.periodStart)
-	if err != nil {
-		return assessmentInput{}, fmt.Errorf("digest assessment %s/v%d inputs: %w",
-			record.returnRef, record.versionNo, err)
-	}
-	if rules == nil {
-		rules = []formula.RuleRow{}
 	}
 	corrected, err := assessmentCorrectionContent(definition, pack, content,
 		corrections, record)
@@ -500,41 +530,18 @@ func computeAssessmentWithPack(pack *countrypack.Pack,
 	if len(corrections) > 0 {
 		outcome = AssessmentOutcomeCorrected
 	}
-	view := AssessmentView{
-		Return:            record.returnRef,
-		Version:           record.versionNo,
-		Outcome:           outcome,
-		DefinitionCode:    record.definitionCode,
-		DefinitionVersion: record.definitionVersion,
-		PackEdition:       pack.Edition,
-		PackChecksum:      pack.Checksum(),
-		EngineVersion:     formula.EngineVersion,
-		RuleRows:          rules,
-		InputsDigest:      digest,
-		Computed:          wireComputedValues(definition, computed),
-		DeclaredTaxDue:    declared.String(),
-		AssessedTaxDue:    assessed.String(),
-		Currency:          pack.Currency,
-		DueDate:           record.effectiveDueDate,
-		FiledOn:           record.filedOn,
-		DaysLate:          record.lateness.DaysLate,
-		Lateness:          record.lateness,
+	in.view.Outcome = outcome
+	in.view.DeclaredTaxDue = declared.String()
+	in.view.AssessedTaxDue = assessed.String()
+	in.payload = ReturnAssessedPayload{
+		Return: record.returnRef, Version: record.versionNo, Outcome: outcome, TaxDue: assessed.String(), PackEdition: pack.Edition,
 	}
-	return assessmentInput{
-		view: view,
-		payload: ReturnAssessedPayload{
-			Return: record.returnRef, Version: record.versionNo,
-			Outcome: view.Outcome, TaxDue: assessed.String(),
-			PackEdition: pack.Edition,
-		},
-		declaredMinor:  declared.MinorUnits(),
-		assessedMinor:  assessed.MinorUnits(),
-		refundHold:     refundHold,
-		storedComputed: storedComputed,
-		corrections:    corrections,
-		corrected:      corrected,
-		now:            now,
-	}, nil
+	in.declaredMinor = declared.MinorUnits()
+	in.assessedMinor = assessed.MinorUnits()
+	in.refundHold = refundHold
+	in.corrections = corrections
+	in.corrected = corrected
+	return in, nil
 }
 
 func (a *AssessmentService) computeLateness(ctx context.Context, tx pgx.Tx,
@@ -942,6 +949,9 @@ func (a *AssessmentService) replayAssessment(ctx context.Context, returnRef stri
 		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
 			"the pinned return definition is missing from the archived pack edition")
 	}
+	if record.channel == ReturnChannelCounter && pack.RestoreReturnValidations(&definition) != nil {
+		return AssessmentView{}, replayUnavailable(replayPointerAssessment, "the archived validation rules could not be restored")
+	}
 	input, err := computeAssessmentWithPack(pack, definition, record, time.Time{})
 	if err != nil {
 		return AssessmentView{}, replayUnavailable(replayPointerAssessment,
@@ -1013,6 +1023,14 @@ func decodeStoredAssessment(row storedAssessmentRow, pack *countrypack.Pack) (As
 	}
 	view.DeclaredTaxDue = declared
 	view.AssessedTaxDue = assessed
+	if view.Outcome == AssessmentOutcomeFailed {
+		view.AssessedTaxDue = ""
+		for _, issue := range view.Issues {
+			if issue.Pointer == fieldPointer(definition.TaxDueField) && issue.Reason == reasonFieldRequired {
+				view.DeclaredTaxDue = ""
+			}
+		}
+	}
 	lateness, err := decodeAssessmentLateness(row.lateness)
 	if err != nil {
 		return AssessmentView{}, fmt.Errorf("decode assessment %s/v%d lateness: %w",
@@ -1049,6 +1067,12 @@ func loadAssessmentView(ctx context.Context, q ViewQueryer, pack *countrypack.Pa
 	row, err := loadStoredAssessmentRow(ctx, q, returnRef, versionNo)
 	if err != nil {
 		return AssessmentView{}, err
+	}
+	if row.view.Outcome == AssessmentOutcomeFailed {
+		row.view.Issues, err = loadAssessmentIssues(ctx, q, returnRef, versionNo)
+		if err != nil {
+			return AssessmentView{}, err
+		}
 	}
 	return decodeStoredAssessment(row, pack)
 }
@@ -1101,7 +1125,7 @@ func loadReplayVersionRecord(ctx context.Context, q ViewQueryer, returnRef strin
 	var record assessmentVersionRecord
 	err := q.QueryRow(ctx,
 		`SELECT v."return", v.version_no, v.kind, v.definition_code, v.definition_version,
-		        v.content, v.nil, v.filed_on, o.period_start, o.first_filed_on
+		        v.content, v.nil, v.filed_on, o.period_start, o.first_filed_on, v.channel
 		 FROM return_version v
 		 JOIN tax_return tr ON tr.reference = v."return"
 		 JOIN obligation o ON o.reference = tr.obligation
@@ -1109,7 +1133,7 @@ func loadReplayVersionRecord(ctx context.Context, q ViewQueryer, returnRef strin
 		returnRef, versionNo).
 		Scan(&record.returnRef, &record.versionNo, &record.kind, &record.definitionCode,
 			&record.definitionVersion, &record.content, &record.nil,
-			&record.filedOn, &record.periodStart, &record.firstFiledOn)
+			&record.filedOn, &record.periodStart, &record.firstFiledOn, &record.channel)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return assessmentVersionRecord{}, false, nil
 	}

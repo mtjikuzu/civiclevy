@@ -7,6 +7,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
@@ -18,9 +19,10 @@ import (
 const accountingRegistrationDestination = "accounting-registration"
 
 // Keep registration facts separate from clearance tasks and simulated handoffs.
-func accountingRegistrationView(st *store.Store, svc registrationSnapshotService) delivery.Destination {
+func accountingRegistrationView(st *store.Store, svc registrationSnapshotService, pack *countrypack.Pack) delivery.Destination {
 	receiver := accounting.RegistrationReceiver{
 		Store: st,
+		Pack:  pack,
 		Lookup: func(ctx context.Context, ref string) (accounting.RegistrationView, error) {
 			if svc == nil {
 				return accounting.RegistrationView{}, fmt.Errorf("registration service unavailable")
@@ -68,7 +70,8 @@ func accountingRegistrationChange(event outbox.Event) (accounting.RegistrationEv
 	}
 	switch event.Type {
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated:
-		change.Start = true
+		change.Start = event.Type == filing.EventTypeFilingRegistrationStart
+		change.Activated = event.Type == filing.EventTypeTypeRegistrationActivated
 		change.RegistrationReference = cmp.Or(data.RegistrationReference, data.Target)
 	case filing.EventTypeTaxpayerStatusProposed, filing.EventTypeTaxpayerStatusRejected,
 		filing.EventTypeTaxpayerStatusWithdrawn, filing.EventTypeTaxpayerSuspended,

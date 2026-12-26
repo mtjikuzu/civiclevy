@@ -62,9 +62,10 @@ const workListQuery = `SELECT r.reference, r.kind, r.subject_kind, r.subject_ref
                 WHERE c.request = r.reference AND c.principal = $3)
  FROM request r
  JOIN request_history h ON h.request = r.reference AND h.sequence = 1
- JOIN obligation o ON o.reference = r.subject_reference
+ LEFT JOIN tax_return tr ON r.subject_kind = $5 AND r.kind = $6 AND tr.reference = r.subject_reference
+ JOIN obligation o ON o.reference = COALESCE(tr.obligation, r.subject_reference)
  JOIN registration_view rv ON rv.registration_reference = o.registration_reference
- WHERE r.state = $1 AND r.subject_kind = $2 AND ($4 = '' OR r.kind = $4)
+ WHERE r.state = $1 AND (r.subject_kind = $2 OR tr.reference IS NOT NULL) AND ($4 = '' OR r.kind = $4)
  ORDER BY h.recorded_at ASC, r.reference ASC`
 
 // ListWork returns the open requests, refused or stalled handoffs and flagged
@@ -450,7 +451,7 @@ func paperReallocationVisible(actor auth.Principal, row workPaperReallocationRow
 func loadWorkRequestRows(ctx context.Context, q requestQuerier, actorID, kind string,
 ) ([]workRequestRow, error) {
 	rows, err := q.Query(ctx, workListQuery, workRequestStateOpen,
-		workSubjectObligation, actorID, kind)
+		workSubjectObligation, actorID, kind, RequestSubjectReturn, RequestKindRejectionReview)
 	if err != nil {
 		return nil, fmt.Errorf("list filing work requests: %w", err)
 	}

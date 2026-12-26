@@ -66,6 +66,7 @@ type ReturnDraftContent struct {
 
 // ReturnView is the served shape of one return and its current draft.
 type ReturnView struct {
+	Reason                string                                  `json:"reason,omitempty"`
 	Reference             string                                  `json:"reference"`
 	Obligation            string                                  `json:"obligation"`
 	RegistrationReference string                                  `json:"registration_reference"`
@@ -546,6 +547,7 @@ func viewForRecord(record returnRecord, state string,
 		fields = map[string]json.RawMessage{}
 	}
 	return ReturnView{
+		Reason:                record.draft.Reason,
 		Reference:             record.taxReturn.Reference,
 		Obligation:            record.taxReturn.Obligation,
 		RegistrationReference: record.taxReturn.RegistrationReference,
