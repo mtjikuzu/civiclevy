@@ -6,35 +6,11 @@ import (
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
-	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func migratedBoundaryDatabase(t *testing.T) string {
 	t.Helper()
-	base := URL(t)
-	registry, err := store.New(t.Context(), base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	t.Cleanup(registry.Close)
-	if err := registry.Init(t.Context()); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
-	filingStore, err := store.New(t.Context(), base,
-		store.WithSchema(filing.Schema),
-		store.WithRuntimeRole(filing.RuntimeRole),
-		store.WithVersionTable(filing.VersionTable),
-		store.WithMigrations(filing.Migrations()),
-		store.WithFilingSchemaBootstrap(),
-	)
-	if err != nil {
-		t.Fatalf("open Filing store: %v", err)
-	}
-	t.Cleanup(filingStore.Close)
-	if err := filingStore.Init(t.Context()); err != nil {
-		t.Fatalf("apply Filing migrations: %v", err)
-	}
-	return base
+	return FreshModuleURL(t, filing.Schema, filing.Migrations())
 }
 
 func TestAssertRuntimeRoleBoundaryOnMigratedDatabase(t *testing.T) {

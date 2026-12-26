@@ -13,9 +13,9 @@ func TestMigrationsDigestMatchesEmbeddedSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrationsDigest: %v", err)
 	}
-	want, err := digestMigrations(defaultMigrations)
+	want, err := DigestMigrations(defaultMigrations)
 	if err != nil {
-		t.Fatalf("digestMigrations: %v", err)
+		t.Fatalf("DigestMigrations: %v", err)
 	}
 	if got != want || len(got) != 64 {
 		t.Fatalf("MigrationsDigest = %q, want 64-hex %q", got, want)
@@ -30,9 +30,9 @@ func TestDigestMigrationsTracksNamesAndContents(t *testing.T) {
 	}
 	digest := func(fsys fs.FS) string {
 		t.Helper()
-		d, err := digestMigrations(fsys)
+		d, err := DigestMigrations(fsys)
 		if err != nil {
-			t.Fatalf("digestMigrations: %v", err)
+			t.Fatalf("DigestMigrations: %v", err)
 		}
 		return d
 	}
@@ -91,10 +91,10 @@ func (f failingFS) ReadFile(string) ([]byte, error) {
 func TestDigestMigrationsReportsReadErrors(t *testing.T) {
 	t.Parallel()
 	files := fstest.MapFS{"00001_a.sql": {Data: []byte("x")}}
-	if _, err := digestMigrations(failingFS{MapFS: files, readDirErr: true}); !errors.Is(err, errInjected) {
-		t.Fatalf("digestMigrations with failing ReadDir = %v, want injected error", err)
+	if _, err := DigestMigrations(failingFS{MapFS: files, readDirErr: true}); !errors.Is(err, errInjected) {
+		t.Fatalf("DigestMigrations with failing ReadDir = %v, want injected error", err)
 	}
-	if _, err := digestMigrations(failingFS{MapFS: files}); !errors.Is(err, errInjected) {
-		t.Fatalf("digestMigrations with failing ReadFile = %v, want injected error", err)
+	if _, err := DigestMigrations(failingFS{MapFS: files}); !errors.Is(err, errInjected) {
+		t.Fatalf("DigestMigrations with failing ReadFile = %v, want injected error", err)
 	}
 }

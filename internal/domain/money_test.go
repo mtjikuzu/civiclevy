@@ -82,6 +82,28 @@ func TestMoneyExactProduct(t *testing.T) {
 	}
 }
 
+func TestMoneyHalfEvenRoundsOnlyTiesToEven(t *testing.T) {
+	t.Parallel()
+	rate, err := ParseDecimal("0.1", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ minor, want int64 }{
+		{25, 2}, {35, 4}, {-25, -2}, {-35, -4},
+		{5, 0}, {-5, 0},
+		{26, 3}, {34, 3}, {-26, -3}, {-34, -3},
+	} {
+		m, err := NewMoney("ABC", 2, tc.minor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := m.Multiply(rate, HalfEven)
+		if err != nil || got.MinorUnits() != tc.want {
+			t.Errorf("%d minor units × %s = %d, %v, want %d", tc.minor, rate, got.MinorUnits(), err, tc.want)
+		}
+	}
+}
+
 func TestMoneyStringFormatsAtScale(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

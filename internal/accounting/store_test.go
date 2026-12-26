@@ -35,18 +35,17 @@ func TestAccountingMigrations(t *testing.T) {
 	}
 }
 
-// Start with the simulation's configuration, before Accounting has core access.
+// The shared template applies the three SQL migrations without runtime grants.
 func TestAccountingTakesOverVersionThreeWithoutReplayingMigrations(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	url := storetest.MigratedURL(t)
-	before := simulatedMigrationHistory(t, url)
-
 	st, err := accounting.OpenStore(ctx, url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
+	before := migrationHistory(t, st)
 	for range 2 {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
@@ -62,26 +61,6 @@ func TestAccountingTakesOverVersionThreeWithoutReplayingMigrations(t *testing.T)
 			t.Fatalf("Accounting core access = %t, %v", canRead, err)
 		}
 	}
-}
-
-func simulatedMigrationHistory(t *testing.T, url string) string {
-	t.Helper()
-	ctx := t.Context()
-	legacy, err := store.New(ctx, url,
-		store.WithSchema("accounting"),
-		store.WithRuntimeRole("civiclevy_accounting_runtime"),
-		store.WithVersionTable("accounting.goose_db_version"),
-		store.WithMigrations(accounting.Migrations()),
-		store.WithSchemaBootstrap("accounting"),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer legacy.Close()
-	if err := legacy.Init(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return migrationHistory(t, legacy)
 }
 
 func migrationHistory(t *testing.T, st *store.Store) string {

@@ -58,7 +58,7 @@ CI enforces the roadmap's 85% per-package minimum for `internal/filing/...`, `in
 
 The single CI job has a 10-minute limit. Aim for seven minutes or less by reducing setup costs while keeping the full test suite.
 
-`storetest.New(t)` clones a template with the registry migrations already applied. Use `storetest.MigratedURL(t)` when multiple stores need the same database. Use `storetest.URL(t)` when testing migrations from a blank database.
+`storetest.New(t)` clones a sealed template with the Registry, Filing, simulated Accounting and simulated Enforcement migrations already applied. Use `storetest.MigratedURL(t)` when multiple stores need the same database. Use `storetest.URL(t)` when testing migrations from a blank database.
 
 CI turns off durability on its throwaway PostgreSQL server. To do the same on a disposable local server, add `-c fsync=off -c synchronous_commit=off -c full_page_writes=off` to the `docker run` command above.
 
