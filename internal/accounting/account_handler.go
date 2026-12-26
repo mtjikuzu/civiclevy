@@ -36,6 +36,8 @@ func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup 
 	mux := httproute.NewMux()
 	mux.Handle(RegistrationAccountsPath, accounts.serve, access)
 	mux.Handle(TaxpayerAccountPath, accounts.serve, access)
+	access.Access.Description = "The owner, an agent with read_account for every tax type today, or an officer with read_account in every account's office."
+	mux.Handle(AccountBalancePath, accounts.serve, access)
 	mux.Handle(JournalPath, journals.serve, httproute.GET(httproute.Access{
 		Roles: roles, Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Officers with read_account and an assigned office covering every taxpayer account in the journal.",
@@ -53,6 +55,10 @@ func (s accountReader) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := auth.PrincipalFrom(ctx)
 	request := AccountRead{Actor: actor, RequestID: api.RequestID(ctx), Account: r.PathValue("account")}
+	if request.Taxpayer = r.PathValue("taxpayer_reference"); request.Taxpayer != "" {
+		s.serveBalance(w, r, request)
+		return
+	}
 	result, err := s.read(ctx, request, r.PathValue("registration_reference"))
 	if err != nil {
 		api.WriteErrorProblem(w, r, err)

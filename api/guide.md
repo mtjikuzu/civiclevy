@@ -751,6 +751,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accounting-requests/{request}/decision` | `post_api_v1_accounting_requests_request_decision` |
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
+| GET | `/api/v1/taxpayers/{taxpayer_reference}/account-balance` | `get_api_v1_taxpayers_taxpayer_reference_account_balance` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
@@ -1222,6 +1223,28 @@ Operation families:
   missing required fields, malformed TINs, invalid identifiers, repeated
   identifiers within the batch and conflicts with the register. No business
   record is written.
+
+## Consolidated account balance
+
+`GET /api/v1/taxpayers/TP-1/account-balance?recorded_at=2026-03-06T12:00:00Z`
+reads the taxpayer's accounts from the journal. Omit `recorded_at` for the
+current instant. Each account uses the same inclusive recording cutoff and
+its pack-local effective day. Access is checked today for every account.
+The owner, an agent with a covering `read_account` mandate or an officer
+with permission in the relevant office can read the total. Officer reads
+are audited.
+
+The signed `balance` is debits less credits. An unassigned credit can reduce
+that balance to zero while `collectable_arrears` still includes an unpaid
+period. Each account shows its revision, unsigned net amount and side,
+reserved and available credit, and any active plan reference. For an
+overdue open debit, `payment_notice_date` records when the oldest such
+debit was first raised.
+
+An empty account returns zero at revision 0. An unfinished import or queued
+recalculation returns 503 with `balance_incomplete`. Unreadable evidence
+returns 503 with `balance_unavailable`. Neither response supplies a partial
+total. An unknown or out-of-scope taxpayer returns 404.
 
 ## Accounting periods
 

@@ -4107,6 +4107,55 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{taxpayer_reference}/account-balance:
+    get:
+      operationId: get_api_v1_taxpayers_taxpayer_reference_account_balance
+      tags: [Accounting]
+      summary: Read a taxpayer's consolidated journal balance
+      description: Returns all accounts at one inclusive recording cutoff and its statutory day. Positive balances are debits. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for every tax type today, or an officer with read_account in every account's office.
+      parameters:
+        - { name: taxpayer_reference, in: path, required: true, schema: { type: string }, example: TP-1 }
+        - { $ref: '#/components/parameters/RecordedAtQuery' }
+      responses:
+        '200':
+          description: Account balances and collectable arrears in the pack currency
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsolidatedBalance' }
+              example:
+                taxpayer_reference: TP-1
+                currency: example
+                cutoff: '2026-03-06T12:00:00Z'
+                balance: '12.34'
+                collectable_arrears: '12.34'
+                accounts:
+                  - account_reference: ACC-1
+                    registration_reference: CLREG-0000000000000001
+                    tax_type: vat
+                    currency: example
+                    revision: 1
+                    cutoff: '2026-03-06T12:00:00Z'
+                    debit: '12.34'
+                    credit: '0.00'
+                    reserved_credit: '0.00'
+                    available_credit: '0.00'
+                    kind: debit
+                    amount: '12.34'
+                    unpaid: true
+                    payment_notice_date: '2026-01-20'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-periods/{period}:
     get:
       operationId: get_api_v1_accounting_periods_period
@@ -13400,6 +13449,35 @@ components:
         fiscal_year: { type: integer, description: Calendar year in which the fiscal year ends }
         state: { type: string, enum: [open, closing, closed] }
         revision: { type: integer, minimum: 1 }
+    ConsolidatedBalance:
+      type: object
+      required: [taxpayer_reference, currency, cutoff, accounts, balance, collectable_arrears]
+      properties:
+        taxpayer_reference: { type: string }
+        currency: { type: string }
+        cutoff: { type: string, format: date-time }
+        accounts: { type: array, items: { $ref: '#/components/schemas/BalanceSnapshot' } }
+        balance: { type: string, description: Signed debits less credits across all accounts. }
+        collectable_arrears: { type: string, description: Sum of positive collectable period balances. }
+    BalanceSnapshot:
+      type: object
+      required: [account_reference, registration_reference, tax_type, currency, revision, cutoff, debit, credit, reserved_credit, available_credit, kind, amount, unpaid]
+      properties:
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        revision: { type: integer, minimum: 0 }
+        cutoff: { type: string, format: date-time }
+        debit: { type: string }
+        credit: { type: string }
+        reserved_credit: { type: string }
+        available_credit: { type: string }
+        active_plan: { type: string, description: Reference of the active instalment plan. }
+        kind: { type: string, enum: [none, debit, credit] }
+        amount: { type: string, description: Unsigned net amount on the indicated side. }
+        unpaid: { type: boolean, description: An open debit is past its due date. }
+        payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
     TrialBalance:
       type: object
       required: [period, currency, complete_through_journal, totals_current, total_debit, total_credit, accounts]
