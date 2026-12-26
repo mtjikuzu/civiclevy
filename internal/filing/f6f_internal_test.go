@@ -28,35 +28,61 @@ func (r f6fScanRow) Scan(dest ...any) error {
 		if i >= len(r.values) {
 			return fmt.Errorf("missing stub value %d", i)
 		}
-		switch d := target.(type) {
-		case *string:
-			value, ok := r.values[i].(string)
-			if !ok {
-				return errors.New("stub value is not a string")
-			}
-			*d = value
-		case *int:
-			value, ok := r.values[i].(int)
-			if !ok {
-				return errors.New("stub value is not an int")
-			}
-			*d = value
-		case *int64:
-			value, ok := r.values[i].(int64)
-			if !ok {
-				return errors.New("stub value is not an int64")
-			}
-			*d = value
-		case *json.RawMessage:
-			value, ok := r.values[i].([]byte)
-			if !ok {
-				return errors.New("stub value is not raw json")
-			}
-			*d = append(json.RawMessage(nil), value...)
-		default:
-			return fmt.Errorf("unsupported stub destination %T", target)
+		if err := f6fAssignScanValue(target, r.values[i]); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func f6fAssignScanValue(target, value any) error {
+	switch d := target.(type) {
+	case *string:
+		return f6fAssignString(d, value)
+	case *int:
+		return f6fAssignInt(d, value)
+	case *int64:
+		return f6fAssignInt64(d, value)
+	case *json.RawMessage:
+		return f6fAssignRawJSON(d, value)
+	default:
+		return fmt.Errorf("unsupported stub destination %T", target)
+	}
+}
+
+func f6fAssignString(dest *string, value any) error {
+	typed, ok := value.(string)
+	if !ok {
+		return errors.New("stub value is not a string")
+	}
+	*dest = typed
+	return nil
+}
+
+func f6fAssignInt(dest *int, value any) error {
+	typed, ok := value.(int)
+	if !ok {
+		return errors.New("stub value is not an int")
+	}
+	*dest = typed
+	return nil
+}
+
+func f6fAssignInt64(dest *int64, value any) error {
+	typed, ok := value.(int64)
+	if !ok {
+		return errors.New("stub value is not an int64")
+	}
+	*dest = typed
+	return nil
+}
+
+func f6fAssignRawJSON(dest *json.RawMessage, value any) error {
+	typed, ok := value.([]byte)
+	if !ok {
+		return errors.New("stub value is not raw json")
+	}
+	*dest = append(json.RawMessage(nil), typed...)
 	return nil
 }
 

@@ -8,6 +8,15 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 )
 
+type f6fNoticeRow struct {
+	channel      string
+	recipient    string
+	body         string
+	state        string
+	noticeNumber string
+	version      int
+}
+
 func f6fDeemedNoticeEvent(t *testing.T, taxpayer string, mutate func(map[string]any)) delivery.Event {
 	t.Helper()
 	event := filingAssessmentNoticeEvent(t, taxpayer, func(payload map[string]any) {
@@ -36,35 +45,53 @@ func TestNoticeReceiverRendersDeemedAssessmentNoticeOnceWithMaskedContact(t *tes
 		payload["phone"] = "+99999999"
 	})
 	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	f6fDeliverDeemedNoticeTwice(t, receiver, event)
+	f6fAssertDeemedNoticeRendered(t, s, event.ID)
+	f6fAssertMalformedDeemedNoticeRefused(t, s, receiver, app.TaxpayerRef)
+}
+
+func f6fDeliverDeemedNoticeTwice(t *testing.T, receiver *NoticeReceiver, event delivery.Event) {
+	t.Helper()
 	for range 2 {
 		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err != nil {
 			t.Fatalf("SendEvent: %v", err)
 		}
 	}
-	var count int
-	if err := s.store.QueryRow(t.Context(),
+}
+
+func f6fAssertDeemedNoticeRendered(t *testing.T, s *testServer, eventID string) {
+	t.Helper()
+	if count := scalarInt(t, s.store,
 		`SELECT count(*) FROM owner_notice WHERE event_id = $1 AND family = $2`,
-		event.ID, "filing_deemed_assessment_notice").Scan(&count); err != nil {
-		t.Fatalf("count deemed notices: %v", err)
-	}
-	if count != 1 {
+		eventID, "filing_deemed_assessment_notice"); count != 1 {
 		t.Fatalf("deemed assessment notices = %d, want 1 after redelivery", count)
 	}
-	var channel, recipient, body, state, noticeNumber string
-	var version int
+	row := f6fReadDeemedNotice(t, s, eventID)
+	if row.channel != "email" || row.recipient != "ada@example.test" ||
+		row.state != "pending" || row.noticeNumber != "notice-000003" || row.version != 1 {
+		t.Fatalf("deemed notice = %s/%s state=%s number=%s version=%d",
+			row.channel, row.recipient, row.state, row.noticeNumber, row.version)
+	}
+	f6fAssertDeemedNoticeBody(t, row.body)
+}
+
+func f6fReadDeemedNotice(t *testing.T, s *testServer, eventID string) f6fNoticeRow {
+	t.Helper()
+	var row f6fNoticeRow
 	if err := s.store.QueryRow(t.Context(),
 		`SELECT COALESCE(channel,''), COALESCE(recipient,''), COALESCE(body,''), state,
 		        COALESCE(notice_number,''), COALESCE(template_version, 0)
 		 FROM owner_notice WHERE event_id = $1 AND family = $2`,
-		event.ID, "filing_deemed_assessment_notice").
-		Scan(&channel, &recipient, &body, &state, &noticeNumber, &version); err != nil {
+		eventID, "filing_deemed_assessment_notice").
+		Scan(&row.channel, &row.recipient, &row.body, &row.state,
+			&row.noticeNumber, &row.version); err != nil {
 		t.Fatalf("read deemed notice: %v", err)
 	}
-	if channel != "email" || recipient != "ada@example.test" || state != "pending" ||
-		noticeNumber != "notice-000003" || version != 1 {
-		t.Fatalf("deemed notice = %s/%s state=%s number=%s version=%d",
-			channel, recipient, state, noticeNumber, version)
-	}
+	return row
+}
+
+func f6fAssertDeemedNoticeBody(t *testing.T, body string) {
+	t.Helper()
 	for _, want := range []string{
 		"notice-000003", "2026-12-01", "2027-01-01", "version 1",
 		"assessed tax due 50000.00 example", "due 2027-02-20",
@@ -76,8 +103,14 @@ func TestNoticeReceiverRendersDeemedAssessmentNoticeOnceWithMaskedContact(t *tes
 	if strings.Contains(body, "attacker@example.test") || strings.Contains(body, "+99999999") {
 		t.Fatalf("deemed notice used payload contact details: %q", body)
 	}
+}
+
+func f6fAssertMalformedDeemedNoticeRefused(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
 	before := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`)
-	malformed := f6fDeemedNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
+	malformed := f6fDeemedNoticeEvent(t, taxpayer, func(payload map[string]any) {
 		delete(payload, "assessed_tax_due")
 	})
 	malformed.ID = "filing-deemed-assessment-notice:return-000001:v1:malformed"

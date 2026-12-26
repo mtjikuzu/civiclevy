@@ -710,85 +710,64 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 		ptr    string
 		reason string
 	}{
-		{"changed subject", func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE obligation SET state = 'filed', filed_return = 'return-actual',
-				 revision = revision + 1 WHERE reference = 'ob-jan'`); err != nil {
-				t.Fatalf("mark obligation filed: %v", err)
-			}
-		}, func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE obligation SET state = 'escalated', filed_return = '',
-				 revision = revision - 1 WHERE reference = 'ob-jan'`); err != nil {
-				t.Fatalf("restore obligation: %v", err)
-			}
-		}, http.StatusConflict, "/obligation", string(domain.ReasonRequestChanged)},
-		{"ineligible return type", func() {
-			for i := range f.pack.Filing.ReturnTypes {
-				if f.pack.Filing.ReturnTypes[i].Code == "vat_monthly" {
-					f.pack.Filing.ReturnTypes[i].DeemedEligible = false
-				}
-			}
-		}, func() {
-			for i := range f.pack.Filing.ReturnTypes {
-				if f.pack.Filing.ReturnTypes[i].Code == "vat_monthly" {
-					f.pack.Filing.ReturnTypes[i].DeemedEligible = true
-				}
-			}
-		}, http.StatusConflict, "/obligation", string(domain.ReasonDeemedNotEligible)},
-		{"estimate already turned into a version", func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE deemed_assessment SET resulting_version = 1 WHERE request = $1`,
-				proposed.Reference); err != nil {
-				t.Fatalf("mark deemed result: %v", err)
-			}
-		}, func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE deemed_assessment SET resulting_version = 0 WHERE request = $1`,
-				proposed.Reference); err != nil {
-				t.Fatalf("clear deemed result: %v", err)
-			}
-		}, http.StatusConflict, "/request", string(domain.ReasonInvalidState)},
-		{"stale registration view", func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE registration_view SET view_state = 'stale'
-				 WHERE registration_reference = 'typereg-a'`); err != nil {
-				t.Fatalf("mark view stale: %v", err)
-			}
-		}, func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE registration_view SET view_state = 'ready'
-				 WHERE registration_reference = 'typereg-a'`); err != nil {
-				t.Fatalf("restore view: %v", err)
-			}
-		}, http.StatusConflict, "/registration_reference",
+		{"changed subject",
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE obligation SET state = 'filed', filed_return = 'return-actual',
+					 revision = revision + 1 WHERE reference = 'ob-jan'`)
+			},
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE obligation SET state = 'escalated', filed_return = '',
+					 revision = revision - 1 WHERE reference = 'ob-jan'`)
+			},
+			http.StatusConflict, "/obligation", string(domain.ReasonRequestChanged)},
+		{"ineligible return type",
+			func() { f6fSetDeemedEligible(t, f, false) },
+			func() { f6fSetDeemedEligible(t, f, true) },
+			http.StatusConflict, "/obligation", string(domain.ReasonDeemedNotEligible)},
+		{"estimate already turned into a version",
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE deemed_assessment SET resulting_version = 1 WHERE request = $1`,
+					proposed.Reference)
+			},
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE deemed_assessment SET resulting_version = 0 WHERE request = $1`,
+					proposed.Reference)
+			},
+			http.StatusConflict, "/request", string(domain.ReasonInvalidState)},
+		{"stale registration view",
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE registration_view SET view_state = 'stale'
+					 WHERE registration_reference = 'typereg-a'`)
+			},
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE registration_view SET view_state = 'ready'
+					 WHERE registration_reference = 'typereg-a'`)
+			},
+			http.StatusConflict, "/registration_reference",
 			string(domain.ReasonRegistrationViewNotReady)},
-		{"non-clock revision change", func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE obligation SET revision = revision + 1
-				 WHERE reference = 'ob-jan'`); err != nil {
-				t.Fatalf("bump obligation revision: %v", err)
-			}
-		}, func() {
-			if _, err := f.st.Exec(t.Context(),
-				`UPDATE obligation SET revision = revision - 1
-				 WHERE reference = 'ob-jan'`); err != nil {
-				t.Fatalf("restore obligation revision: %v", err)
-			}
-		}, http.StatusConflict, "/obligation", string(domain.ReasonRequestChanged)},
-		{"missing return definition", func() {
-			filtered := make([]countrypack.ReturnDefinition, 0, len(originalDefinitions))
-			for _, definition := range originalDefinitions {
-				if definition.ReturnType != "vat_monthly" {
-					filtered = append(filtered, definition)
-				}
-			}
-			f.pack.Filing.Definitions = filtered
-		}, func() {
-			f.pack.Filing.Definitions = originalDefinitions
-		}, http.StatusInternalServerError, "", ""},
+		{"non-clock revision change",
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE obligation SET revision = revision + 1
+					 WHERE reference = 'ob-jan'`)
+			},
+			func() {
+				f6fExecSQL(t, f,
+					`UPDATE obligation SET revision = revision - 1
+					 WHERE reference = 'ob-jan'`)
+			},
+			http.StatusConflict, "/obligation", string(domain.ReasonRequestChanged)},
+		{"missing return definition",
+			func() { f.pack.Filing.Definitions = f6fWithoutVATDefinition(originalDefinitions) },
+			func() { f.pack.Filing.Definitions = originalDefinitions },
+			http.StatusInternalServerError, "", ""},
 	} {
-		t.Logf("case %s", tc.name)
 		tc.mutate()
 		before := f6fSnapshot(t, f.st)
 		decodeF2fProblem(t, f.decide(f6eManagerA(), proposed.Reference,
@@ -796,14 +775,44 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 		assertF6fUnchanged(t, f.st, before)
 		tc.revert()
 	}
-	rejected := decodeF2fView(t, f.decide(f6eManagerA(), proposed.Reference,
+	f6fAssertRejectedDeemedRequest(t, f, proposed.Reference)
+}
+
+func f6fExecSQL(t *testing.T, f *f6fFixture, query string, args ...any) {
+	t.Helper()
+	if _, err := f.st.Exec(t.Context(), query, args...); err != nil {
+		t.Fatalf("exec %q: %v", query, err)
+	}
+}
+
+func f6fSetDeemedEligible(t *testing.T, f *f6fFixture, eligible bool) {
+	t.Helper()
+	for i := range f.pack.Filing.ReturnTypes {
+		if f.pack.Filing.ReturnTypes[i].Code == "vat_monthly" {
+			f.pack.Filing.ReturnTypes[i].DeemedEligible = eligible
+		}
+	}
+}
+
+func f6fWithoutVATDefinition(definitions []countrypack.ReturnDefinition) []countrypack.ReturnDefinition {
+	filtered := make([]countrypack.ReturnDefinition, 0, len(definitions))
+	for _, definition := range definitions {
+		if definition.ReturnType != "vat_monthly" {
+			filtered = append(filtered, definition)
+		}
+	}
+	return filtered
+}
+
+func f6fAssertRejectedDeemedRequest(t *testing.T, f *f6fFixture, requestRef string) {
+	t.Helper()
+	rejected := decodeF2fView(t, f.decide(f6eManagerA(), requestRef,
 		`{"decision":"reject","reason":"Insufficient evidence"}`), http.StatusOK)
 	if rejected.State != filing.RequestStateRejected || rejected.Revision != 3 ||
 		len(rejected.History) != 3 || rejected.History[2].ToState != filing.RequestStateRejected {
 		t.Fatalf("rejected deemed assessment = %+v", rejected)
 	}
-	f6fAssertVote(t, f.st, proposed.Reference, 1, 1, "reject",
-		"Insufficient evidence")
+	f6fAssertVote(t, f.st, requestRef, 1, 1, "reject", "Insufficient evidence")
 	for query, want := range map[string]int64{
 		`SELECT count(*) FROM tax_return WHERE obligation = 'ob-jan'`: 0,
 		`SELECT count(*) FROM return_version v JOIN tax_return tr
@@ -817,7 +826,7 @@ func TestF6fRejectClosesWithoutEffectAndRefusesChangedSubject(t *testing.T) {
 	}
 	assertF6fObligationStillEscalated(t, f.st, 1)
 	before := f6fSnapshot(t, f.st)
-	decodeF2fProblem(t, f.decide(f6eManagerA(), proposed.Reference,
+	decodeF2fProblem(t, f.decide(f6eManagerA(), requestRef,
 		`{"decision":"approve"}`), http.StatusConflict, "/request",
 		string(domain.ReasonInvalidState))
 	assertF6fUnchanged(t, f.st, before)
