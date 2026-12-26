@@ -193,7 +193,7 @@ func TestF7cRecordPackMarksDocumentIncompleteAndReceiptNamesMissing(t *testing.T
 
 	rec := f7bPost(t, env.handler, f7bIntake(), f7cBody(t, tin, nil), "f7c-record")
 	view := f7bDecodeDocument(t, rec, http.StatusCreated)
-	if view.State != DocumentStateReceived || !view.Incomplete ||
+	if view.State != DocumentStateInCapture || !view.Incomplete ||
 		!reflect.DeepEqual(view.MissingAttachments, []string{f7cAuditedStatements}) ||
 		len(view.Attachments) != 0 {
 		t.Fatalf("incomplete document view = %+v", view)
