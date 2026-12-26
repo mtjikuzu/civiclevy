@@ -8,8 +8,17 @@ import (
 	"strings"
 )
 
-// HalfUp rounds nearest, with ties away from zero.
-const HalfUp = "half_up"
+const (
+	// HalfUp rounds to nearest, with ties away from zero.
+	HalfUp = "half_up"
+	// HalfEven rounds to nearest, with ties to the even minor unit.
+	HalfEven = "half_even"
+)
+
+// SupportsMoneyRounding reports whether Money.Multiply accepts the rounding rule.
+func SupportsMoneyRounding(rounding string) bool {
+	return rounding == HalfUp || rounding == HalfEven
+}
 
 // Money holds signed minor units. Its zero value has no currency and cannot
 // participate in a calculation.
@@ -105,7 +114,7 @@ func (m Money) Sub(other Money) (Money, error) {
 
 // Multiply applies an exact decimal rate and rounds once to minor units.
 func (m Money) Multiply(rate Decimal, rounding string) (Money, error) {
-	if rounding != HalfUp {
+	if !SupportsMoneyRounding(rounding) {
 		return Money{}, errors.New("unsupported money rounding")
 	}
 	factor, ok := new(big.Rat).SetString(rate.String())
@@ -118,7 +127,9 @@ func (m Money) Multiply(rate Decimal, rounding string) (Money, error) {
 	remainder := new(big.Int)
 	whole, _ := new(big.Int).QuoRem(product.Num(), product.Denom(), remainder)
 	remainder.Abs(remainder).Lsh(remainder, 1)
-	if remainder.Cmp(product.Denom()) >= 0 {
+	// Half-even breaks a tie away from zero only when the truncated result is odd.
+	tieAway := rounding == HalfUp || whole.Bit(0) == 1
+	if cmpHalf := remainder.Cmp(product.Denom()); cmpHalf > 0 || (cmpHalf == 0 && tieAway) {
 		whole.Add(whole, big.NewInt(int64(product.Sign())))
 	}
 	return m.result(whole)

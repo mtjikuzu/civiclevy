@@ -152,8 +152,8 @@ func (p *Pack) checkCalendarAndUnits() error {
 	if p.FractionalDigits < 0 || p.FractionalDigits > 8 {
 		return invalid("fractionalDigits", "unsupported fractional digits")
 	}
-	if p.Rounding != domain.HalfUp {
-		return invalid("rounding", "unsupported rounding rule")
+	if !domain.SupportsMoneyRounding(p.Rounding) {
+		return invalid("rounding", "must be "+domain.HalfUp+" or "+domain.HalfEven)
 	}
 	return nil
 }
