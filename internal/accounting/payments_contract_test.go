@@ -30,6 +30,7 @@ func TestReadPaymentClearedChecksContractBeforeReceiptIntake(t *testing.T) {
 		{`"schema_version":1`, `"schema_version":2`, domain.ErrUnknownVersion},
 		{"PAY-2", " ", domain.ErrMalformedPayload},
 		{"12.00", "0", domain.ErrMalformedPayload},
+		{"}", `,"settled_amount":"0"}`, domain.ErrMalformedPayload},
 		{"2026-12-24", "2026-02-31", domain.ErrMalformedPayload},
 		{"}", `,"target":{"tax_type":"vat"}}`, domain.ErrMalformedPayload},
 		{"}", `,"target":{"purpose":" "}}`, domain.ErrMalformedPayload},

@@ -40,30 +40,41 @@ func (s *Service) ReceivePayment(ctx context.Context, source, eventID string, ra
 	})
 }
 
-// ReceiptHandler applies one payment, including its credit and receipt, in the
-// journal transaction. The instruction key is independent of the delivery ID.
-func ReceiptHandler(st *Store, c clock.Clock, pack *countrypack.Pack, publish publishRefusal) MovementHandler {
-	return MovementHandler{Kind: paymentKind, Handle: func(ctx context.Context, in MovementInstruction) error {
+// ReceiptHandlers activates both legs of a receipt. Only cleared evidence
+// can initiate a journal, never a standalone exchange difference.
+func ReceiptHandlers(st *Store, c clock.Clock, pack *countrypack.Pack, publish publishRefusal) []MovementHandler {
+	handle := func(ctx context.Context, in MovementInstruction) error {
 		r := in.receipt
-		if r == nil || in.EventID == "" {
+		if in.Kind != paymentKind || r == nil || in.EventID == "" {
 			return domain.ErrMalformedPayload
 		}
-		key := instructionKey{in.Source, "payment_cleared", r.PaymentReference}
+		poster := journalPoster{service: r.service, pack: pack, clock: c}
 		return st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			prior, err := key.lookup(ctx, tx)
-			if err != nil || prior.digest == r.digest {
-				return err
-			}
-			switch {
-			case prior.digest != "":
-				return key.refusePayment(ctx, tx, in.EventID, "instruction_reference_conflict", c.Now(), publish)
-			case r.Currency != pack.Currency:
-				return key.refusePayment(ctx, tx, in.EventID, ErrCurrencyNotLedgerCurrency.Error(), c.Now(), publish)
-			}
-			poster := journalPoster{service: r.service, pack: pack, clock: c}
-			return poster.postReceipt(ctx, tx, key, r)
+			return poster.applyReceipt(ctx, tx, in, publish)
 		})
-	}}
+	}
+	return []MovementHandler{{Kind: paymentKind, Handle: handle}, {Kind: fxDifferenceKind, Handle: handle}}
+}
+
+// Check the reference before pricing so later pack changes cannot revalue a replay.
+func (p journalPoster) applyReceipt(ctx context.Context, tx pgx.Tx, in MovementInstruction, publish publishRefusal) error {
+	r := in.receipt
+	key := instructionKey{in.Source, "payment_cleared", r.PaymentReference}
+	prior, err := key.lookup(ctx, tx)
+	if err != nil || prior.digest == r.digest {
+		return err
+	}
+	if prior.digest != "" {
+		return key.refusePayment(ctx, tx, in.EventID, "instruction_reference_conflict", p.clock.Now(), publish)
+	}
+	v, err := r.value(p.pack)
+	if err != nil {
+		return err
+	}
+	if v.reason != "" && r.SettledAmount == nil {
+		return key.refusePayment(ctx, tx, in.EventID, v.reason, p.clock.Now(), publish)
+	}
+	return p.postReceipt(ctx, tx, key, r, v)
 }
 
 func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, reason string, at time.Time, publish publishRefusal) error {
@@ -83,32 +94,29 @@ func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, r
 	})
 }
 
-func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructionKey, r *receiptPosting) error {
-	amount, err := p.pack.Money(r.Amount)
-	if err != nil {
-		return domain.ErrMalformedPayload
+func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructionKey, r *receiptPosting, v receiptValue) error {
+	part := postingPart{Amount: v.amount, BankAccount: r.BankAccount}
+	if v.reason != "" {
+		part.Component = "SUSPS"
+	} else {
+		account, err := receiptAccount(ctx, tx, p.pack, r.Target)
+		if err != nil || account.id == 0 {
+			return err
+		}
+		creditID, err := r.grantCredit(ctx, tx, account.id)
+		if err != nil {
+			return err
+		}
+		part.TaxType = account.taxType
+		part.Credit = postingTarget{AccountID: account.id, CreditID: creditID}
 	}
-	account, err := receiptAccount(ctx, tx, p.pack, r.Target)
-	if err != nil || account.id == 0 {
-		// Unidentified evidence has no taxpayer posting. Do not reserve
-		// the reference or issue an account refusal.
-		return err
-	}
-	creditID, err := r.grantCredit(ctx, tx, account.id)
-	if err != nil {
-		return err
-	}
-	entry := postingEntry{
-		MovementInstruction: MovementInstruction{Kind: paymentKind, Source: key.source},
-		BusinessReference:   r.PaymentReference, EffectiveOn: r.ValueDate,
-		Parts: []postingPart{{Amount: amount, TaxType: account.taxType, BankAccount: r.BankAccount,
-			Credit: postingTarget{AccountID: account.id, CreditID: creditID}}},
-	}
-	j, err := p.postJournal(ctx, tx, journalRequest{Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: []postingEntry{entry}})
+	j, err := p.postJournal(ctx, tx, journalRequest{
+		Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: r.entries(v, part),
+	})
 	if err != nil {
 		return err
 	}
-	ref, err := r.insertReceipt(ctx, tx, j.EntryIDs[0], creditID, amount.MinorUnits())
+	ref, err := r.insertReceipt(ctx, tx, j.EntryIDs[0], part.Credit.CreditID, v)
 	if err != nil {
 		return err
 	}
@@ -116,8 +124,8 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 		return err
 	}
 	return audit.NewWriter(clock.NewFixedClock(j.RecordedAt)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		TargetKind: "receipt", Target: ref, TargetRevision: 1, NextState: "applied",
-		Action: "receipt_applied", Actor: paymentcontract.Source, Channel: audit.ChannelService,
+		TargetKind: "receipt", Target: ref, TargetRevision: 1, NextState: v.state(),
+		Action: "receipt_" + v.state(), Actor: paymentcontract.Source, Channel: audit.ChannelService,
 		CorrelationReference: r.PaymentReference, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
 	})
 }

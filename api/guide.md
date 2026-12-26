@@ -2520,6 +2520,17 @@ Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.
 
+For a foreign receipt, supply the original `currency` and `amount`. The optional
+`settled_amount` is a positive decimal in the pack currency. Both amounts use
+pack precision. Accounting looks up only the rate for `value_date` in
+`accounting.fx.rates` and rounds the translation once using pack rounding.
+It posts a separate `fx_difference` when the absolute difference exceeds
+`accounting.fx.tolerance`. The credit stays at the translated amount.
+Without a quote, Accounting holds the settled amount in suspense. If the
+settlement is also absent, it publishes `instruction_refused` with
+`fx_rate_missing`. Excess settlement precision returns
+`422 amount_scale_invalid` at `/settled_amount`.
+
 For refund and plan instructions, use the fields below alongside `message`.
 The sender supplies the source and v1 schema markers shown in the
 [Accounting catalogue](asyncapi-accounting.yaml). Use decimal strings for
