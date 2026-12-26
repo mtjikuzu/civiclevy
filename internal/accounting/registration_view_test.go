@@ -5,7 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
@@ -17,8 +21,8 @@ const (
 	viewSuspended    = "suspended"
 )
 
-func TestRegistrationView(t *testing.T) {
-	t.Parallel()
+func registrationStore(t *testing.T) *accounting.Store {
+	t.Helper()
 	ctx := t.Context()
 	st, err := accounting.OpenStore(ctx, storetest.MigratedURL(t))
 	if err != nil {
@@ -28,14 +32,21 @@ func TestRegistrationView(t *testing.T) {
 	if err := st.ApplyRuntimeGrants(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return st
+}
 
+func TestRegistrationView(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := registrationStore(t)
 	lookupErr := errors.New("registry unavailable")
 	calls := 0
 	row := accounting.RegistrationView{
 		RegistrationReference: viewRegistration, TaxpayerReference: viewTaxpayer,
 		TaxType: "vat", Office: "A", RegistrationStatus: viewActive, TaxTypeStatus: viewActive, RegistryRevision: 2,
 	}
-	receiver := accounting.RegistrationReceiver{Store: st, Lookup: func(context.Context, string) (accounting.RegistrationView, error) {
+	pack := &countrypack.Pack{Currency: "local"}
+	receiver := accounting.RegistrationReceiver{Store: st, Pack: pack, Lookup: func(context.Context, string) (accounting.RegistrationView, error) {
 		calls++
 		return row, lookupErr
 	}}
@@ -46,7 +57,7 @@ func TestRegistrationView(t *testing.T) {
 		}
 	}
 
-	start := accounting.RegistrationEvent{ID: "activation", RegistrationReference: viewRegistration, Revision: 2, Start: true}
+	start := accounting.RegistrationEvent{ID: "filing-start", RegistrationReference: viewRegistration, Revision: 2, Start: true}
 	if err := receiver.Receive(ctx, start); !errors.Is(err, lookupErr) {
 		t.Fatalf("failed lookup = %v, want rollback", err)
 	}
@@ -58,7 +69,7 @@ func TestRegistrationView(t *testing.T) {
 		t.Fatalf("snapshot lookups = %d, want one failed and one successful", calls)
 	}
 	var rows, events int
-	err = st.QueryRow(ctx, `SELECT count(*), (SELECT count(*) FROM inbox_event) FROM registration_view`).Scan(&rows, &events)
+	err := st.QueryRow(ctx, `SELECT count(*), (SELECT count(*) FROM inbox_event) FROM registration_view`).Scan(&rows, &events)
 	if err != nil || rows != 1 || events != 1 {
 		t.Fatalf("view/inbox rows after replay = %d/%d, %v", rows, events, err)
 	}
@@ -77,8 +88,16 @@ func TestRegistrationView(t *testing.T) {
 	assertRegistrationView(t, st, want)
 	receive(accounting.RegistrationEvent{ID: "old", RegistrationReference: viewRegistration, Revision: 3, Office: "C"})
 	lookupErr = errors.New("unexpected lookup for stale activation")
-	start.ID = "late-activation"
-	receive(start)
+	activation := accounting.RegistrationEvent{ID: "late-activation", RegistrationReference: viewRegistration, Revision: 2, Activated: true}
+	mismatch := activation
+	mismatch.TaxpayerReference = other.TaxpayerReference
+	if err := receiver.Receive(ctx, mismatch); !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("late activation with mismatched identity = %v", err)
+	}
+	assertAccountCount(t, st, 0)
+	receive(activation)
+	receive(activation)
+	assertAccountCount(t, st, 1)
 	assertRegistrationView(t, st, want)
 
 	receive(accounting.RegistrationEvent{ID: "parent", TaxpayerReference: viewTaxpayer, Revision: 5, RegistrationStatus: viewSuspended})
@@ -94,6 +113,58 @@ func TestRegistrationView(t *testing.T) {
 	unscoped := accounting.RegistrationEvent{ID: "unscoped", Revision: 6, Office: "C"}
 	if err := receiver.Receive(ctx, unscoped); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("unscoped transfer = %v, want malformed payload", err)
+	}
+}
+
+func TestActivationReusesAccountOpenedByFirstPosting(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := registrationStore(t)
+	pack := &countrypack.Pack{Currency: "local"}
+	key := accounting.AccountKey{Registration: viewRegistration, TaxType: "vat", Currency: pack.Currency}
+	var first accounting.TaxpayerAccount
+	if err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		account, err := accounting.FindOrOpenAccount(ctx, tx, pack, key, viewTaxpayer)
+		first = account
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	row := accounting.RegistrationView{
+		RegistrationReference: key.Registration, TaxpayerReference: "wrong-owner",
+		TaxType: key.TaxType, Office: "A", RegistrationStatus: viewActive, TaxTypeStatus: viewActive, RegistryRevision: 2,
+	}
+	receiver := accounting.RegistrationReceiver{Store: st, Pack: pack, Lookup: func(context.Context, string) (accounting.RegistrationView, error) {
+		return row, nil
+	}}
+	event := accounting.RegistrationEvent{ID: "activation", RegistrationReference: key.Registration, Revision: 2, Activated: true}
+	if err := receiver.Receive(ctx, event); !errors.Is(err, accounting.ErrAccountTaxpayerMismatch) {
+		t.Fatalf("activation for a different taxpayer returned %v", err)
+	}
+	row.TaxpayerReference = viewTaxpayer
+	row.Office = ""
+	var constraint *pgconn.PgError
+	if err := receiver.Receive(ctx, event); !errors.As(err, &constraint) || constraint.Code != "23514" {
+		t.Fatalf("activation without a required office returned %v, want a check violation", err)
+	}
+	row.Office = "A"
+	if err := receiver.Receive(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	assertRegistrationView(t, st, row)
+	assertAccountCount(t, st, 1)
+	var got accounting.TaxpayerAccount
+	err := st.QueryRow(ctx, "SELECT id, account_reference, revision FROM taxpayer_account").Scan(&got.ID, &got.Reference, &got.Revision)
+	if err != nil || got != first {
+		t.Fatalf("account after activation = %+v, %v, want %+v", got, err, first)
+	}
+}
+
+func assertAccountCount(t *testing.T, st *accounting.Store, want int) {
+	t.Helper()
+	var got int
+	if err := st.QueryRow(t.Context(), "SELECT count(*) FROM taxpayer_account").Scan(&got); err != nil || got != want {
+		t.Fatalf("taxpayer accounts = %d, %v, want %d", got, err, want)
 	}
 }
 

@@ -561,3 +561,9 @@ func parseValidationValue(fieldType, raw string, p *Pack) error {
 		return nil
 	}
 }
+
+// RestoreReturnValidations rechecks an archived form's rules and recompiles
+// the CEL guards omitted from the pack's JSON representation.
+func (p *Pack) RestoreReturnValidations(def *ReturnDefinition) error {
+	return p.checkDefinitionValidations(def, def.ReturnType)
+}

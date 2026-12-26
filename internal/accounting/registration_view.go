@@ -2,10 +2,12 @@ package accounting
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -26,7 +28,8 @@ type RegistrationView struct {
 type RegistrationEvent struct {
 	ID                    string
 	Revision              int
-	Start                 bool
+	Start                 bool // Filing registration start only updates the view.
+	Activated             bool // Tax type activation also opens the account.
 	RegistrationReference string
 	TaxpayerReference     string
 	TaxType               string
@@ -39,11 +42,12 @@ type RegistrationEvent struct {
 // the transition itself may carry only the registration reference.
 type RegistrationReceiver struct {
 	Store  *Store
+	Pack   *countrypack.Pack
 	Lookup func(context.Context, string) (RegistrationView, error)
 }
 
-// Receive commits the inbox claim and the projection together, so a failed
-// lookup or write can be retried under the same event ID.
+// Receive commits the inbox claim, projection and any account opening together
+// so a failed lookup or write can be retried under the same event ID.
 func (r RegistrationReceiver) Receive(ctx context.Context, event RegistrationEvent) error {
 	if event.ID == "" || event.Revision < 1 || (event.RegistrationReference == "" && event.TaxpayerReference == "") {
 		return domain.ErrMalformedPayload
@@ -53,7 +57,7 @@ func (r RegistrationReceiver) Receive(ctx context.Context, event RegistrationEve
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		if event.Start {
+		if event.Start || event.Activated {
 			return r.start(ctx, tx, event)
 		}
 		// Distinct transitions can share a revision. Only the fields named
@@ -74,26 +78,43 @@ func (r RegistrationReceiver) Receive(ctx context.Context, event RegistrationEve
 }
 
 func (r RegistrationReceiver) start(ctx context.Context, tx pgx.Tx, event RegistrationEvent) error {
-	// A late start must not depend on registry availability. The upsert
-	// checks again in case a transfer commits during the lookup.
-	var stale bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM registration_view
+	// A late activation still opens the account. Use the newer local identity
+	// without depending on registry availability or overwriting a transfer.
+	var view RegistrationView
+	err := tx.QueryRow(ctx, `SELECT registration_reference, tax_type, taxpayer_reference FROM registration_view
 		WHERE registration_reference = $1 AND ($2 = '' OR tax_type = $2)
-		  AND registry_revision > $3)`,
-		event.RegistrationReference, event.TaxType, event.Revision).Scan(&stale)
-	if err != nil || stale {
+		  AND registry_revision > $3`,
+		event.RegistrationReference, event.TaxType, event.Revision).
+		Scan(&view.RegistrationReference, &view.TaxType, &view.TaxpayerReference)
+	refresh := errors.Is(err, pgx.ErrNoRows)
+	if refresh {
+		view, err = r.Lookup(ctx, event.RegistrationReference)
+		if err != nil {
+			return fmt.Errorf("read registration for accounting: %w", err)
+		}
+	} else if err != nil {
 		return err
-	}
-	view, err := r.Lookup(ctx, event.RegistrationReference)
-	if err != nil {
-		return fmt.Errorf("read registration for accounting: %w", err)
 	}
 	if view.RegistrationReference != event.RegistrationReference ||
 		(event.TaxType != "" && view.TaxType != event.TaxType) ||
 		(event.TaxpayerReference != "" && view.TaxpayerReference != event.TaxpayerReference) {
 		return domain.ErrMalformedPayload
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO registration_view
+	if refresh {
+		if err := upsertRegistrationView(ctx, tx, view, event.Revision); err != nil {
+			return err
+		}
+	}
+	if !event.Activated {
+		return nil
+	}
+	key := AccountKey{Registration: view.RegistrationReference, TaxType: view.TaxType, Currency: r.Pack.Currency}
+	_, err = FindOrOpenAccount(ctx, tx, r.Pack, key, view.TaxpayerReference)
+	return err
+}
+
+func upsertRegistrationView(ctx context.Context, tx pgx.Tx, view RegistrationView, revision int) error {
+	_, err := tx.Exec(ctx, `INSERT INTO registration_view
 		(registration_reference, tax_type, taxpayer_reference, office, registration_status, tax_type_status, registry_revision)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (registration_reference, tax_type) DO UPDATE SET
@@ -102,6 +123,6 @@ func (r RegistrationReceiver) start(ctx context.Context, tx pgx.Tx, event Regist
 			registry_revision = EXCLUDED.registry_revision
 		WHERE registration_view.registry_revision < $8`,
 		view.RegistrationReference, view.TaxType, view.TaxpayerReference, view.Office,
-		view.RegistrationStatus, view.TaxTypeStatus, max(view.RegistryRevision, event.Revision), event.Revision)
+		view.RegistrationStatus, view.TaxTypeStatus, max(view.RegistryRevision, revision), revision)
 	return err
 }

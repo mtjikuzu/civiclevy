@@ -626,6 +626,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `already_issued`
 - `obligation_filed`
 - `upload_in_progress`
+- `job_running`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -728,6 +729,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
 | POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
+| GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
+| GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
@@ -1194,6 +1197,22 @@ Operation families:
   missing required fields, malformed TINs, invalid identifiers, repeated
   identifiers within the batch and conflicts with the register. No business
   record is written.
+
+## Accounting job progress
+
+Use `GET /api/v1/accounting-jobs?kind=example` to list runs of one kind.
+Omit `kind` for all kinds. The response is an array of up to 100 runs in
+descending ID order. To continue, pass the last ID as `before`.
+Use `GET /api/v1/accounting-jobs/7` to inspect a single run. An unknown
+ID returns `404`. Both reads require `accounting_officer`,
+`accounting_supervisor`, `chief_accountant` or `treasury_officer`.
+Other authenticated callers receive `403` with `role_missing`.
+
+A `claimed` or `running` run prevents another start of that kind
+(`409` with `job_running`). A `stopped` run resumes after its last
+committed checkpoint with the same as-of day, cutoff and pack version.
+`processed` counts committed items and `failed` counts failed attempts.
+Only a `finished` run has a finish time.
 
 ## Import a historical batch
 
@@ -1710,6 +1729,22 @@ officer revision creates a version of kind `officer_revision`, sends it through
 assessment and supersession, and publishes `filing_revision_notice` with the
 changed boxes when Accounting acknowledges the new version; if the standing
 version changed since the proposal, the approval answers `409` `request_changed`.
+
+A captured version that fails a blocking rule waits in `awaiting_approval`.
+Its assessment has outcome `failed`, lists each rule, pointer and reason in
+`issues`, and has no assessed amount or Accounting handoff. A checker finds it
+through `GET /api/v1/filing-work?kind=rejection_review`. The capturing officers
+and anyone who resolved a discrepancy cannot decide the request.
+
+For a `rejection_review`, use `reject` with a reason to confirm rejection.
+The owner receives one rejection notice listing the issues. An authority
+revision ends without an owner notice. If no version stands, the obligation
+returns to its state for the current statutory day. Use `send_back` with a
+reason to open a draft based on the failed version. The filer reads the
+comments in the draft's `reason`, edits the draft
+and submits it with `confirm_supersede` set to true. A valid submission
+withdraws the review and replaces the failed version with a linked version
+for assessment. The original content and failed assessment remain readable.
 
 For a deemed assessment request, an enforcement manager approves, sends back or
 rejects. On approval a version of kind `deemed` is created on the obligation's

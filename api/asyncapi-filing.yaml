@@ -451,6 +451,16 @@ components:
         return: {type: string, minLength: 1}
         version: {type: integer, minimum: 1}
         reason: {type: string, minLength: 1}
+        issues:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [rule, pointer, reason]
+            properties:
+              rule: {type: string, minLength: 1}
+              pointer: {type: string, minLength: 1}
+              reason: {type: string, minLength: 1}
     FilingReminder:
       type: object
       required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, due_date, offset_days, step]
