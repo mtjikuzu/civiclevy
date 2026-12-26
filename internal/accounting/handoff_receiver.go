@@ -1,0 +1,100 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const (
+	handoffRequestedType = "io.civiclevy.filing." + handoffMessage
+	handoffDestination   = "accounting"
+)
+
+// HandoffReceiver commits Filing's instruction and its reply together.
+type HandoffReceiver struct {
+	Store   *Store
+	Intake  HandoffIntake
+	Service *Service
+}
+
+// SendEvent returns delivery errors to the dispatcher. A business refusal is
+// a successful delivery once both its evidence and reply have committed.
+func (r HandoffReceiver) SendEvent(ctx context.Context, destination string, event delivery.Event) error {
+	if event.Source != handoffSource {
+		return ErrSourceNotAuthorised
+	}
+	if destination != handoffDestination || event.Type != handoffRequestedType {
+		return domain.ErrMalformedPayload
+	}
+	return r.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		result, err := r.Intake.Apply(ctx, tx, event.Data, r.post)
+		if errors.Is(err, ErrBusinessReferenceConflict) {
+			result.Refusal = ErrBusinessReferenceConflict.Error()
+			err = result.recordRefusal(ctx, tx, r.Intake.Clock.Now())
+		}
+		if err != nil {
+			return err
+		}
+		return result.publishReply(ctx, tx, r.Intake.Clock.Now().UTC())
+	})
+}
+
+// A conflicting entry can be discovered after opening an account or a
+// liability. Keep the instruction lock, but undo these writes before refusing.
+func (r HandoffReceiver) post(ctx context.Context, tx pgx.Tx, request LiabilityHandoffRequested) (int64, error) {
+	var id int64
+	err := pgx.BeginFunc(ctx, tx, func(savepoint pgx.Tx) error {
+		var err error
+		id, err = r.Service.PostAssessment(ctx, savepoint, request)
+		return err
+	})
+	return id, err
+}
+
+func (r HandoffResult) publishReply(ctx context.Context, tx pgx.Tx, at time.Time) error {
+	ref := r.Request.HandoffReference
+	if r.Refusal != "" {
+		refusal, err := BuildLiabilityHandoffRefused(ref, r.Refusal)
+		if err != nil {
+			return err
+		}
+		return appendHandoffReply(ctx, tx, ref, "liability_handoff_refused", at, refusal)
+	}
+	var journal string
+	if err := tx.QueryRow(ctx, `SELECT journal_reference FROM ledger_journal WHERE id=$1`, r.JournalID).Scan(&journal); err != nil {
+		return err
+	}
+	refs := make([]string, len(r.Request.Entries))
+	for i, e := range r.Request.Entries {
+		refs[i] = e.BusinessReference
+	}
+	ack, err := BuildLiabilityHandoffAcknowledged(ref, refs, journal, r.AppliedAt)
+	if err != nil {
+		return err
+	}
+	return appendHandoffReply(ctx, tx, ref, "liability_handoff_acknowledged", at, ack)
+}
+
+func appendHandoffReply[T any](ctx context.Context, tx pgx.Tx, ref, action string, at time.Time, payload T) error {
+	// Every delivery needs a fresh outbox ID, including a replay of the
+	// original acknowledgement with its original application time.
+	var sequence int
+	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
+		return err
+	}
+	event := accountingEvent[T]{
+		SpecVersion: cloudEventsVersion, ID: fmt.Sprintf("handoff-reply:%d", sequence),
+		Source: accountingSource, Type: "io.civiclevy.accounting." + action,
+		Subject: ref, Revision: 1, Sequence: sequence, Time: at, Data: payload,
+	}
+	var batch pgx.Batch
+	event.enqueue(&batch)
+	return tx.SendBatch(ctx, &batch).Close()
+}

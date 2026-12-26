@@ -57,8 +57,15 @@ func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scal
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (balanceEvent, error) {
 		return readBalanceEvent(row, j, scale)
 	})
-	if err != nil || len(events) == 0 {
+	if err != nil {
 		return err
+	}
+	return appendPostingEvents(ctx, tx, events)
+}
+
+func appendPostingEvents[T any](ctx context.Context, tx pgx.Tx, events []accountingEvent[T]) error {
+	if len(events) == 0 {
+		return nil
 	}
 	var batch pgx.Batch
 	for _, event := range events {
@@ -87,7 +94,7 @@ func readBalanceEvent(row pgx.CollectableRow, j postedJournal, scale int) (balan
 		*amount.field = money.String()
 	}
 	return balanceEvent{
-		SpecVersion: "1.0", Source: accountingSource, Type: "io.civiclevy.accounting.account_balance_changed",
+		SpecVersion: cloudEventsVersion, Source: accountingSource, Type: "io.civiclevy.accounting.account_balance_changed",
 		ID:      fmt.Sprintf("account-balance-changed:%s:%d", b.AccountReference, b.Revision),
 		Subject: b.AccountReference, Revision: b.Revision, Sequence: sequence, Time: j.RecordedAt, Data: b,
 	}, nil

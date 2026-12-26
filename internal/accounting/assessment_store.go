@@ -59,10 +59,6 @@ func (l assessedLiability) assessmentCredit(ctx context.Context, tx pgx.Tx, acco
 
 func (l assessedLiability) recordAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested, j postedJournal, entries []postingEntry) error {
 	var batch pgx.Batch
-	if l.created {
-		batch.Queue(`INSERT INTO liability_due_date (liability_id,due_on,statutory_due_on,cause,recorded_at)
-			VALUES ($1,$2::text::date,$3::text::date,$4,$5)`, l.id, r.DueDate, r.StatutoryDueDate, r.Cause, j.RecordedAt)
-	}
 	// The same business entry can be redelivered under another handoff key.
 	for i, e := range r.Entries {
 		part := entries[i].Parts[0]
