@@ -149,4 +149,5 @@ var filingNoticeRequiredFields = map[string][]string{
 	"filing_assessment_notice":   {"declared_tax_due", "assessed_tax_due", "due_date", noticeFieldVersion},
 	"filing_revision_notice":     {noticeFieldVersion, "prior_version", noticeFieldCurrency, "change_summary"},
 	"filing_cancellation_notice": {noticeFieldVersion},
+	"filing_correction_appendix": {"assessment_notice_number", "corrections", noticeFieldVersion},
 }
