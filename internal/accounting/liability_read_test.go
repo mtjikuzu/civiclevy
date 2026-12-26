@@ -117,16 +117,25 @@ func (f liabilityReadFixture) showOffice(t *testing.T) {
 	}
 }
 
-func seedHold(t *testing.T, st *Store, accountID int64, source, reference, kind string, amount *int64,
-	stopsInterest, stopsPenalty, stopsCollection bool, from string, to *string, state string) {
+type holdSeed struct {
+	source, reference, kind     string
+	amount                      *int64
+	stopsInterest, stopsPenalty bool
+	stopsCollection             bool
+	from                        string
+	to                          *string
+	state                       string
+}
+
+func seedHold(t *testing.T, st *Store, accountID int64, seed holdSeed) {
 	t.Helper()
 	var amountValue any
-	if amount != nil {
-		amountValue = *amount
+	if seed.amount != nil {
+		amountValue = *seed.amount
 	}
 	toValue := ""
-	if to != nil {
-		toValue = *to
+	if seed.to != nil {
+		toValue = *seed.to
 	}
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
@@ -136,8 +145,9 @@ func seedHold(t *testing.T, st *Store, accountID int64, source, reference, kind 
 			(source, hold_reference, kind, account_id, liability_id, amount_minor,
 			 stops_interest, stops_penalty, stops_collection, effective_from, effective_to, state, revision)
 			VALUES ($1,$2,$3,$4,42,$5,$6,$7,$8,$9::text::date,NULLIF($10,'')::date,$11,1)`,
-			source, reference, kind, accountID, amountValue, stopsInterest, stopsPenalty,
-			stopsCollection, from, toValue, state); err != nil {
+			seed.source, seed.reference, seed.kind, accountID, amountValue,
+			seed.stopsInterest, seed.stopsPenalty, seed.stopsCollection,
+			seed.from, toValue, seed.state); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
@@ -235,12 +245,18 @@ func TestLiabilityReadShowsDisputeHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	disputed := int64(3500)
-	seedHold(t, f.store, f.account.ID, "urn:civiclevy:audit", "DISPUTE-1", "dispute", &disputed,
-		true, true, true, "2026-02-01", nil, "active")
+	seedHold(t, f.store, f.account.ID, holdSeed{
+		source: "urn:civiclevy:audit", reference: "DISPUTE-1", kind: "dispute", amount: &disputed,
+		stopsInterest: true, stopsPenalty: true, stopsCollection: true,
+		from: "2026-02-01", state: "active",
+	})
 	lifted := int64(5000)
 	liftedEnd := "2026-02-05"
-	seedHold(t, f.store, f.account.ID, "urn:civiclevy:enforcement", "RELIEF-1", "relief", &lifted,
-		true, true, false, "2026-01-10", &liftedEnd, "lifted")
+	seedHold(t, f.store, f.account.ID, holdSeed{
+		source: "urn:civiclevy:enforcement", reference: "RELIEF-1", kind: "relief", amount: &lifted,
+		stopsInterest: true, stopsPenalty: true, stopsCollection: false,
+		from: "2026-01-10", to: &liftedEnd, state: "lifted",
+	})
 	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
 	detailPath := liabilityURL + "LIAB-42"
 	var detail liabilityDetail
@@ -265,8 +281,11 @@ func TestLiabilityReadShowsDisputeHold(t *testing.T) {
 		!detail.DueDates[1].RecordedAt.Equal(time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)) {
 		t.Fatalf("due date history = %+v, due %s", detail.DueDates, detail.DueOn)
 	}
-	seedHold(t, f.store, f.account.ID, "urn:civiclevy:enforcement", "RELIEF-2", "relief", nil,
-		true, true, true, "2026-02-02", nil, "active")
+	seedHold(t, f.store, f.account.ID, holdSeed{
+		source: "urn:civiclevy:enforcement", reference: "RELIEF-2", kind: "relief",
+		stopsInterest: true, stopsPenalty: true, stopsCollection: true,
+		from: "2026-02-02", state: "active",
+	})
 	getLedgerResource(t, h, accountOfficer(), detailPath, http.StatusOK, &detail)
 	if detail.Held != "115.00" || detail.Collectable != "0.00" ||
 		len(detail.Holds) != 3 || detail.Holds[2].Amount != "115.00" {
@@ -306,14 +325,66 @@ func TestHeldFromHoldsCoversWholeAndCapsAtOpen(t *testing.T) {
 	}
 }
 
+func expectLiabilityReads(t *testing.T, h http.Handler, actor auth.Principal, paths []string, status int) {
+	t.Helper()
+	for _, path := range paths {
+		getLedgerResource(t, h, actor, path, status, nil)
+	}
+}
+
+func expectLiabilityRefusal(t *testing.T, h http.Handler, actor auth.Principal, paths []string, status int, reason string) {
+	t.Helper()
+	for _, path := range paths {
+		var problem api.Problem
+		getLedgerResource(t, h, actor, path, status, &problem)
+		if len(problem.Errors) != 1 || problem.Errors[0].Reason != reason {
+			t.Fatalf("%s refusal = %+v, want %q", path, problem, reason)
+		}
+	}
+}
+
+func expectProtectedReadAudits(t *testing.T, h http.Handler, st *Store, account string, actor auth.Principal, paths []string) {
+	t.Helper()
+	for _, path := range paths {
+		getLedgerResource(t, h, actor, path, http.StatusOK, nil)
+		checkReadAudit(t, st, path, audit.ActionProtectedRead, account, audit.OutcomeSuccess)
+	}
+}
+
+func checkDeniedReadAudit(t *testing.T, st *Store, path, actor, office string) {
+	t.Helper()
+	var count int
+	err := st.QueryRow(t.Context(), `SELECT count(*) FROM core.audit_record
+		WHERE request_id=$1 AND action=$2 AND target='account' AND outcome=$3
+		AND actor=$4 AND office=$5 AND channel='staff' AND target_kind='account'`,
+		path, audit.ActionRefusal, audit.OutcomeDenied, actor, office).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("refusal audit for %s = %d, %v", path, count, err)
+	}
+}
+
+func expectDeniedReadAudits(t *testing.T, h http.Handler, st *Store, actor auth.Principal, paths []string) {
+	t.Helper()
+	for _, path := range paths {
+		getLedgerResource(t, h, actor, path, http.StatusNotFound, nil)
+		checkDeniedReadAudit(t, st, path, string(actor.ID), string(actor.Office))
+	}
+}
+
+func expectMethodNotAllowedReads(t *testing.T, h http.Handler, paths []string) {
+	t.Helper()
+	for _, path := range paths {
+		assertMethodNotAllowed(t, h, path)
+	}
+}
+
 func TestLiabilityReadScopeAndAudit(t *testing.T) {
 	t.Parallel()
 	f := newLiabilityReadFixture(t)
 	f.postTax(t, "120.00")
 	f.showOffice(t)
-	ctx := t.Context()
-	detailURL := liabilityURL + "LIAB-42"
-	listURL := accountURL + f.account.Reference + accountLiabilities
+	detailPath := liabilityURL + "LIAB-42"
+	paths := []string{accountURL + f.account.Reference + accountLiabilities, detailPath}
 	mandate := AccountMandate{Representative: "agent", Client: "tp-1", State: "accepted",
 		ValidFrom: "2026-01-01", ValidUntil: "2027-01-01"}
 	var scopeErr error
@@ -322,71 +393,32 @@ func TestLiabilityReadScopeAndAudit(t *testing.T) {
 	}
 	h := NewAccountHandler(f.store, f.pack, f.clock, lookup)
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, owner, path, http.StatusOK, nil)
-	}
+	expectLiabilityReads(t, h, owner, paths, http.StatusOK)
 	other := owner
 	other.ID = "other"
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, other, path, http.StatusNotFound, nil)
-	}
+	expectLiabilityReads(t, h, other, paths, http.StatusNotFound)
 	agent := auth.Principal{ID: "agent", Roles: []auth.Role{auth.RoleApplicant}}
-	for _, path := range []string{listURL, detailURL} {
-		var problem api.Problem
-		getLedgerResource(t, h, agent, path, http.StatusForbidden, &problem)
-		if len(problem.Errors) != 1 || problem.Errors[0].Reason != "mandate_action_missing" {
-			t.Fatalf("agent refusal = %+v", problem)
-		}
-	}
+	expectLiabilityRefusal(t, h, agent, paths, http.StatusForbidden, "mandate_action_missing")
 	mandate.Actions = []string{readAccount}
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, agent, path, http.StatusOK, nil)
-	}
+	expectLiabilityReads(t, h, agent, paths, http.StatusOK)
 	officer := accountOfficer()
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, officer, path, http.StatusOK, nil)
-		checkReadAudit(t, f.store, path, audit.ActionProtectedRead, f.account.Reference, audit.OutcomeSuccess)
-	}
+	expectProtectedReadAudits(t, h, f.store, f.account.Reference, officer, paths)
 	outOfOffice := auth.Principal{ID: "staff2", Roles: []auth.Role{"accounting_officer"},
 		Office: "B", Offices: []auth.Office{"B"}}
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, outOfOffice, path, http.StatusNotFound, nil)
-	}
-	var denials int
-	err := f.store.QueryRow(ctx, `SELECT count(*) FROM core.audit_record
-		WHERE request_id=$1 AND action=$2 AND target='account' AND outcome=$3
-		AND actor='staff2' AND office='B' AND channel='staff' AND target_kind='account'`,
-		listURL, audit.ActionRefusal, audit.OutcomeDenied).Scan(&denials)
-	if err != nil || denials != 1 {
-		t.Fatalf("out-of-office refusal audit = %d, %v", denials, err)
-	}
+	expectDeniedReadAudits(t, h, f.store, outOfOffice, paths)
 	maker := auth.Principal{ID: "maker", Roles: []auth.Role{auth.RoleMaker}}
-	for _, path := range []string{listURL, detailURL} {
-		var problem api.Problem
-		getLedgerResource(t, h, maker, path, http.StatusForbidden, &problem)
-		if len(problem.Errors) != 1 || problem.Errors[0].Reason != string(domain.ReasonRoleMissing) {
-			t.Fatalf("missing role refusal = %+v", problem)
-		}
-	}
+	expectLiabilityRefusal(t, h, maker, paths, http.StatusForbidden, string(domain.ReasonRoleMissing))
 	getLedgerResource(t, h, owner, accountURL+"unknown"+accountLiabilities, http.StatusNotFound, nil)
 	getLedgerResource(t, h, owner, liabilityURL+"LIAB-999", http.StatusNotFound, nil)
-	for _, path := range []string{listURL, detailURL} {
-		assertMethodNotAllowed(t, h, path)
-	}
+	expectMethodNotAllowedReads(t, h, paths)
 	h = NewAccountHandler(nil, f.pack, f.clock, nil)
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, owner, path, http.StatusServiceUnavailable, nil)
-	}
+	expectLiabilityReads(t, h, owner, paths, http.StatusServiceUnavailable)
 	h = NewAccountHandler(f.store, f.pack, f.clock, nil)
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, owner, path, http.StatusServiceUnavailable, nil)
-	}
+	expectLiabilityReads(t, h, owner, paths, http.StatusServiceUnavailable)
 	h = NewAccountHandler(f.store, f.pack, f.clock, lookup)
 	f.pack.FractionalDigits = -1
-	for _, path := range []string{listURL, detailURL} {
-		getLedgerResource(t, h, officer, path, http.StatusInternalServerError, nil)
-	}
+	expectLiabilityReads(t, h, officer, paths, http.StatusInternalServerError)
 	f.pack.FractionalDigits = 2
 	scopeErr = domain.ErrUnavailable
-	getLedgerResource(t, h, owner, detailURL, http.StatusServiceUnavailable, nil)
+	getLedgerResource(t, h, owner, detailPath, http.StatusServiceUnavailable, nil)
 }
