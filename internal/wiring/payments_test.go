@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 const paymentBody = `{"message":"payment_cleared","payment_reference":"PAY-12","amount":"125.25","currency":"example","value_date":"2026-12-12","channel":"bank_transfer","bank_account":"BANK-1","target":{"registration_reference":"CLREG-0000000000000001","tax_type":"vat"}}`
@@ -68,6 +69,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertAccountingDispatch(t, svc.Dispatcher, 0, 0)
 	assertAccountingDelivery(t, svc.Dispatcher, id, delivery.StateAcknowledged, 1, "")
 	assertInstructionDelivery(t, enabled, svc.Dispatcher)
+	assertTouristRefund(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -84,8 +86,23 @@ func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 		t.Fatalf("invalid envelope: %v, %v", event.PayloadError, err)
 	}
 	future := delivery.Event{Source: payments.Source, Type: payments.PaymentClearedType, Data: []byte(`{"schema_id":"PaymentCleared","schema_version":2}`)}
-	if err := accountingMessages(nil).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
+	if err := accountingMessages(nil, nil).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
 		t.Fatalf("unsupported evidence version = %v", err)
+	}
+	incomplete := delivery.Event{Source: payments.Source, Type: "io.civiclevy.payments.tourist_refund_paid",
+		Data: []byte(`{"schema_id":"TouristRefundPaid","schema_version":1,"claim_reference":"CLM-1"}`)}
+	if err := accountingMessages(nil, nil).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("incomplete paid claim = %v", err)
+	}
+}
+
+func TestAccountingReceiverRequiresTouristRefundRule(t *testing.T) {
+	t.Parallel()
+	c, pack := wiringPack(t)
+	pack.Accounting.PostingRules = nil
+	_, err := newAccountingReceiver(&store.Store{}, c, pack, func(string) string { return "" })
+	if err == nil || !strings.Contains(err.Error(), accounting.TouristRefundKind) {
+		t.Fatalf("missing tourist refund rule = %v", err)
 	}
 }
 
@@ -114,19 +131,77 @@ func assertInstructionDelivery(t *testing.T, h http.Handler, dispatcher *deliver
 		`{"message":"refund_failed","refund_reference":"REF-3"}`,
 		`{"message":"refund_recalled","refund_reference":"REF-2"}`,
 		`{"message":"refund_interest_due","refund_reference":"REF-4","days_of_delay":30}`,
-		`{"message":"tourist_refund_paid","claim_reference":"CLM-1","amount":"24","bank_account":"BANK-2"}`,
 		`{"message":"plan_activated","plan_reference":"PLAN-1","account_reference":"ACC-1","covered_liabilities":[{"liability_reference":"LIA-1","amount":"10"}],"instalments":[{"number":1,"due_date":"2027-01-01","capital":"10","interest":"0"}]}`,
 		`{"message":"plan_terminated","plan_reference":"PLAN-1"}`,
 	} {
-		rec := postPaymentsMessage(t, h, body, "")
-		var response struct {
-			ID string `json:"event_id"`
-		}
-		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
-			t.Fatalf("intake of %s = %d %s", body, rec.Code, rec.Body)
-		}
-		assertAccountingDispatch(t, dispatcher, 1, 0)
-		assertAccountingDelivery(t, dispatcher, response.ID, delivery.StateAcknowledged, 1, "")
+		deliverInstruction(t, h, dispatcher, body)
+	}
+}
+
+func deliverInstruction(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, body string) {
+	t.Helper()
+	rec := postPaymentsMessage(t, h, body, "")
+	var response struct {
+		ID string `json:"event_id"`
+	}
+	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
+		t.Fatalf("intake of %s = %d %s", body, rec.Code, rec.Body)
+	}
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	assertAccountingDelivery(t, dispatcher, response.ID, delivery.StateAcknowledged, 1, "")
+}
+
+// JL43 exercises distinct Payments deliveries for one paid claim.
+func assertTouristRefund(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, st *store.Store) {
+	t.Helper()
+	const paid = `{"message":"tourist_refund_paid","claim_reference":"CLM-1","amount":"240.00","bank_account":"refunds"}`
+	deliverInstruction(t, h, dispatcher, paid)
+	assertTouristJournal(t, st)
+	t.Run("paid tourist claim posts once on the general chain", func(t *testing.T) {
+		deliverInstruction(t, h, dispatcher, paid)
+		assertTouristJournal(t, st)
+		assertAccountingOutboxRows(t, st, "instruction_refused", 0)
+	})
+	t.Run("changed tourist claim amount is refused without posting", func(t *testing.T) {
+		deliverInstruction(t, h, dispatcher, strings.Replace(paid, "240.00", "241.00", 1))
+		assertTouristJournal(t, st)
+		assertAccountingOutboxRows(t, st, "instruction_refused", 1)
+		assertClaimRefusal(t, st)
+	})
+}
+
+func assertClaimRefusal(t *testing.T, st *store.Store) {
+	t.Helper()
+	var envelope []byte
+	if err := st.QueryRow(t.Context(), `SELECT envelope FROM accounting.outbox`).Scan(&envelope); err != nil {
+		t.Fatal(err)
+	}
+	event, err := accountingOutboxSource(st).Decode(envelope)
+	if err != nil || event.PayloadError != nil {
+		t.Fatalf("refusal envelope = %v, %v", err, event.PayloadError)
+	}
+	var refusal accounting.InstructionRefused
+	if err := json.Unmarshal(event.Data, &refusal); err != nil || refusal.Source != payments.Source ||
+		refusal.Message != "tourist_refund_paid" || refusal.Reference != "CLM-1" || refusal.Reason != "instruction_reference_conflict" {
+		t.Fatalf("refusal = %+v, %v", refusal, err)
+	}
+}
+
+func assertTouristJournal(t *testing.T, st *store.Store) {
+	t.Helper()
+	var journals, entries, lines, accounts, matched int
+	err := st.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM ledger_journal), (SELECT count(*) FROM ledger_entry),
+		(SELECT count(*) FROM ledger_line), (SELECT count(*) FROM taxpayer_account), count(*)
+		FROM ledger_entry e JOIN ledger_line l ON l.entry_id=e.id
+		JOIN account_chain c ON c.journal_id=e.journal_id AND c.account_id=0 AND c.revision=1
+		WHERE e.source=$1 AND e.kind='tourist_refund' AND e.business_reference='CLM-1'
+		  AND e.currency='example' AND l.amount_minor=24000 AND l.account_id IS NULL
+		  AND ((l.line_no=1 AND l.side='debit' AND l.ledger_account='5130' AND l.bank_account='')
+		    OR (l.line_no=2 AND l.side='credit' AND l.ledger_account='1020' AND l.bank_account='refunds'))`,
+		payments.Source).Scan(&journals, &entries, &lines, &accounts, &matched)
+	if err != nil || journals != 1 || entries != 1 || lines != 2 || accounts != 0 || matched != 2 {
+		t.Fatalf("journals=%d entries=%d lines=%d accounts=%d matching lines=%d, %v", journals, entries, lines, accounts, matched, err)
 	}
 }
 
@@ -140,7 +215,7 @@ func TestAccountingRejectsRefundApprovedFromAnotherSource(t *testing.T) {
 		t.Fatal("refund routed to Filing handoffs")
 		return nil
 	})
-	if err := accountingMessages(handoffs).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
+	if err := accountingMessages(handoffs, nil).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
 		t.Fatalf("wrong source = %v, want source_not_authorised", err)
 	}
 }

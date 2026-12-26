@@ -483,6 +483,7 @@ func TestAccountingReceiverSendEventAndValidation(t *testing.T) {
 	t.Parallel()
 	st := openAccountingTestStore(t)
 	receiver := accounting.NewReceiver(st, clock.NewFixedClock(accountingInstant))
+	checkInvalidRefusal(t, st)
 	raw := firstPostingPayload(t, testHandoffReference, testAmount)
 	event := delivery.Event{
 		ID: "evt-handoff-1", Source: accounting.FilingSource,
@@ -512,6 +513,25 @@ func TestAccountingReceiverSendEventAndValidation(t *testing.T) {
 	}
 	if _, err := receiver.Apply(t.Context(), "", raw); err == nil {
 		t.Fatal("empty source Apply error = nil, want error")
+	}
+}
+
+func checkInvalidRefusal(t *testing.T, st *store.Store) {
+	t.Helper()
+	appendRefusal := func(ctx context.Context, tx pgx.Tx) error {
+		return accounting.AppendReply(ctx, tx, "refusal-1", accounting.ActionInstructionRefused,
+			"CLM-1", accountingInstant, accounting.LiabilityHandoffRefused{})
+	}
+	if err := st.WithTx(t.Context(), appendRefusal); err == nil {
+		t.Fatal("accepted a handoff refusal as an instruction refusal")
+	}
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		return appendRefusal(cancelled, tx)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled outbox write = %v", err)
 	}
 }
 

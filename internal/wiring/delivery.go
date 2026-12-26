@@ -113,7 +113,6 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	if err != nil {
 		return nil, fmt.Errorf("configure task router: %w", err)
 	}
-	accountingReceiver := newAccountingReceiver(moduleStores.accounting, c, getenv)
 	enforcementReceiver := newEnforcementReceiver(moduleStores.enforcement, c)
 	registry := delivery.NewRegistry()
 	grant := auth.Principal{Fields: []string{"*"}}
@@ -128,6 +127,10 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	pack, signer, err := deliveryDependencies(c, loaders...)
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
+	}
+	accountingReceiver, err := newAccountingReceiver(moduleStores.accounting, c, pack, getenv)
+	if err != nil {
+		return nil, fmt.Errorf("configure accounting receiver: %w", err)
 	}
 	if err := registerModuleDestinations(registry, st, c, pack, moduleStores); err != nil {
 		return nil, err
@@ -154,18 +157,17 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 			EventType: outbox.TaskEventType, Destination: destination,
 		}}
 		var eventSender delivery.EventSender
-		if destination == outbox.TaskDestinationAccounting {
+		destinationGrant := grant
+		var sender delivery.Sender = router
+		switch destination {
+		case outbox.TaskDestinationAccounting:
 			subscriptions = append(subscriptions, delivery.Subscription{
 				EventType: outbox.RefundClearanceEventType, Destination: destination,
 			})
 			subscriptions, eventSender = accountingDestinationSetup(subscriptions, accountingReceiver)
-		}
-		if destination == outbox.TaskDestinationEnforcement {
+		case outbox.TaskDestinationEnforcement:
 			subscriptions, eventSender = enforcementDestinationSetup(subscriptions, enforcementReceiver)
-		}
-		destinationGrant := grant
-		var sender delivery.Sender = router
-		if destination == outbox.TaskDestinationFiling {
+		case outbox.TaskDestinationFiling:
 			subscriptions, sender, destinationGrant = filingDestinationSetup(subscriptions, router,
 				inbox, instructions)
 			eventSender = filingEventSender{inbox: inbox}
@@ -216,15 +218,20 @@ func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
 	return options
 }
 
-func newAccountingReceiver(st *store.Store, c clock.Clock, getenv func(string) string) *accounting.Receiver {
+func newAccountingReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack, getenv func(string) string) (delivery.EventSender, error) {
 	if st == nil {
-		return nil
+		return nil, nil
 	}
-	return accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
+	service, err := paymentMovements(st, c, pack)
+	if err != nil {
+		return nil, err
+	}
+	handoffs := accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
+	return accountingMessages(handoffs, service), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,
-	receiver *accounting.Receiver,
+	receiver delivery.EventSender,
 ) ([]delivery.Subscription, delivery.EventSender) {
 	if receiver == nil {
 		return subscriptions, nil
@@ -237,7 +244,7 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 	for action := range paymentcontract.Instructions() {
 		subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: paymentcontract.TypePrefix + action})
 	}
-	return subscriptions, accountingMessages(receiver)
+	return subscriptions, receiver
 }
 
 // filingDestinationSender routes year end changes and filing resumptions to
