@@ -378,6 +378,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
 		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period",
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
+		"post_api_v1_accounting_requests_request_decision",
 		"post_api_v1_accounting_requests_request_submission", "post_api_v1_accounting_requests_request_cancellation":
 		want = true
 	}

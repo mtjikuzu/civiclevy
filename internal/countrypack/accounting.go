@@ -25,6 +25,8 @@ type AccountingPolicy struct {
 	BankAccounts []BankAccount    `json:"bankAccounts"`
 	PostingRules []PostingRule    `json:"postingRules"`
 	Allocation   AllocationPolicy `json:"allocation"`
+
+	Approvals map[string]ApprovalSchedule `json:"approvals"`
 }
 
 // VoucherPolicy defines the fiscal calendar shared by all posting periods.
@@ -77,6 +79,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := p.checkPenalties(); err != nil {
+		return err
+	}
+	if err := p.checkAccountingApprovals(); err != nil {
 		return err
 	}
 	return p.Accounting.Interest.validate(p)

@@ -185,9 +185,12 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
 
-	ReasonJobRunning Code = "job_running"
+	ReasonAlreadyVoted Code = "already_voted"
+	ReasonJobRunning   Code = "job_running"
 
 	// Forbidden reasons carried by 403 problem issues.
+	ReasonMakerIsApprover         Code = "maker_is_approver"
+	ReasonApprovalLevelMissing    Code = "approval_level_missing"
 	ReasonMandateScopeMissing     Code = "mandate_scope_missing"
 	ReasonOfficeScope             Code = "office_scope"
 	ReasonRoleMissing             Code = "role_missing"
@@ -259,7 +262,7 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
-		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning,
+		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonAlreadyVoted,
 	}
 }
 
@@ -267,5 +270,5 @@ func AllConflictReasons() []Code {
 // the OpenAPI contract.
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
-		ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled}
+		ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled, ReasonMakerIsApprover, ReasonApprovalLevelMissing}
 }

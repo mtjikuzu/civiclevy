@@ -76,6 +76,7 @@ info:
     - `revision_conflict`
     - `profile_superseded`
     - `invalid_state`
+    - `already_voted`
     - `not_allowed`
     - `already_resolved`
     - `taxpayer_not_active`
@@ -4041,8 +4042,8 @@ paths:
     post:
       operationId: post_api_v1_accounting_requests_request_submission
       tags: [Accounting]
-      summary: Submit a draft for approval
-      description: Validates the saved payload and moves the draft to pending_approval. A stale revision returns 409 revision_conflict.
+      summary: Submit a draft or corrected request for approval
+      description: Validates the saved payload and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -4082,12 +4083,58 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/accounting-requests/{request}/decision:
+    post:
+      operationId: post_api_v1_accounting_requests_request_decision
+      tags: [Accounting]
+      summary: Approve, reject or send back an accounting request
+      description: Each signer votes once. The final approval posts and completes the request atomically. Rejection and send-back require a nonblank reason.
+      parameters:
+        - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_supervisor, chief_accountant]
+        ownership: checker
+        office: staff_scope
+        separation_of_duties: true
+        requires_principal: true
+        description: A different officer in scope must hold the next approval role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountingDecision' }
+            example: { revision: 2, decision: send_back, reason: Correct the amount. }
+      responses:
+        '200':
+          description: Request summary after the vote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: example
+                maker: principal-accounting-a
+                amount: '10.00'
+                state: sent_back
+                reason: Correct the amount.
+                revision: 3
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-requests/{request}/cancellation:
     post:
       operationId: post_api_v1_accounting_requests_request_cancellation
       tags: [Accounting]
-      summary: Cancel a draft
-      description: Removes the draft from work. A submitted request returns 409 invalid_state at its current revision.
+      summary: Cancel a draft or returned request
+      description: Removes the item from work. A pending request returns 409 invalid_state at its current revision.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -4132,7 +4179,7 @@ paths:
       operationId: get_api_v1_accounting_work
       tags: [Accounting]
       summary: List accounting work
-      description: Lists private drafts and pending work in descending ID order. Use the last ID as before to continue.
+      description: Lists private drafts, returned requests and pending work in descending ID order. Use the last ID as before to continue.
       parameters:
         - { name: before, in: query, schema: { type: integer, format: int64, minimum: 1 }, example: 8 }
       x-access-policy:
@@ -12840,6 +12887,14 @@ components:
         fiscal_year: { type: integer, description: Calendar year in which the fiscal year ends }
         state: { type: string, enum: [open, closing, closed] }
         revision: { type: integer, minimum: 1 }
+    AccountingDecision:
+      type: object
+      additionalProperties: false
+      required: [revision, decision]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        decision: { type: string, enum: [approve, reject, send_back] }
+        reason: { type: string, description: Required for reject and send_back. }
     AccountingRequestRevision:
       type: object
       additionalProperties: false
@@ -12853,7 +12908,8 @@ components:
         id: { type: integer, format: int64, minimum: 1 }
         request_reference: { type: string }
         kind: { type: string }
-        state: { type: string, enum: [draft, pending_approval, cancelled] }
+        state: { type: string, enum: [draft, pending_approval, sent_back, approved, completed, rejected, cancelled] }
+        reason: { type: string, description: Explanation for a returned or rejected request. }
         maker: { type: string }
         amount: { type: string, description: Decimal amount at the pack scale. }
         taxpayer_reference: { type: string }
@@ -12884,6 +12940,7 @@ components:
         - revision_conflict
         - profile_superseded
         - invalid_state
+        - already_voted
         - not_allowed
         - already_resolved
         - taxpayer_not_active
@@ -13051,6 +13108,8 @@ components:
         - mandate_scope_missing
         - office_scope
         - role_missing
+        - maker_is_approver
+        - approval_level_missing
         - simulated_sender_disabled
         - separation_of_duties
     Choice:

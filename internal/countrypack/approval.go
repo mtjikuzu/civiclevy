@@ -110,3 +110,35 @@ func (p *Pack) approvalRoles() []string {
 	}
 	return roles
 }
+
+const accountingApprovals = "accounting.approvals"
+
+func (p *Pack) checkAccountingApprovals() error {
+	if len(p.Accounting.Approvals) == 0 {
+		return invalid(accountingApprovals, reasonMissingCode)
+	}
+	for kind := range p.Accounting.Approvals {
+		if _, err := p.AccountingApproval(kind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// AccountingApproval validates a kind's entire schedule against the roles
+// allowed to decide accounting requests, including levels in other bands.
+func (p *Pack) AccountingApproval(kind string) (approval.Review, error) {
+	raw, ok := p.Accounting.Approvals[kind]
+	if !ok || strings.TrimSpace(kind) == "" {
+		return approval.Review{}, invalid(accountingApprovals, reasonMissingCode)
+	}
+	setting := accountingApprovals + "." + kind
+	r, err := p.reviewFromSchedule(raw, setting)
+	if err != nil {
+		return approval.Review{}, err
+	}
+	if err := r.Schedule.Validate(p.Permissions["approve_accounting_request"]); err != nil {
+		return approval.Review{}, invalid(setting, err.Error())
+	}
+	return r, nil
+}

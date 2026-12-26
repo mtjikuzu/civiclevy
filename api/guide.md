@@ -469,6 +469,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `revision_conflict`
 - `profile_superseded`
 - `invalid_state`
+- `already_voted`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -636,6 +637,8 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `mandate_scope_missing`
 - `office_scope`
 - `role_missing`
+- `maker_is_approver`
+- `approval_level_missing`
 - `simulated_sender_disabled`
 - `separation_of_duties`
 
@@ -733,6 +736,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
+| POST | `/api/v1/accounting-requests/{request}/decision` | `post_api_v1_accounting_requests_request_decision` |
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
@@ -2509,4 +2513,22 @@ to `POST /api/v1/accounting-requests/AR-7/submission` or
 `Idempotency-Key` to replay the response. Submission validates the saved
 draft. Success returns the updated summary and increments the revision.
 After `409 revision_conflict`, read the current revision before retrying.
-A submitted request cannot be cancelled and returns `409 invalid_state`.
+Cancelling a pending request returns `409 invalid_state`.
+
+Submission pins the amount and approval levels from `accounting.approvals`.
+An officer with `approve_accounting_request` and the next required role sends
+`{"revision":2,"decision":"approve"}` to
+`POST /api/v1/accounting-requests/AR-7/decision`. The maker receives
+`403 maker_is_approver`, a missing level returns `403 approval_level_missing`
+and a repeat signer receives `409 already_voted`. Use the same
+`Idempotency-Key` for retries. A partial approval leaves the request
+`pending_approval`. The last approval and posting commit together as
+`completed`. If posting fails, the revision and votes remain unchanged.
+
+For `reject` or `send_back`, include a nonblank `reason`. Otherwise the
+response is `422 reason_required` at `/reason`. Rejection ends the request.
+A returned request appears as `sent_back` in the maker's queue with the
+reason. The maker can cancel it or correct and resubmit the same request.
+Resubmission validates the corrected payload and pins a fresh schedule.
+Earlier votes stay on record and do not count toward the new approval.
+Each officer can vote only once on the request.
