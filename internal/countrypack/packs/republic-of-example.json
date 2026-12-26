@@ -28,6 +28,12 @@
   },
   "name": "Republic of Example",
   "accounting": {
+    "allocation": {
+      "tiers": ["due_date", "liability_type", "tax_type", "period"],
+      "componentOrder": ["INTRES", "RPPIN", "LPPEN", "LFPEN", "LRPEN", "TAXLB", "RPPISTL", "SUSPS"],
+      "earmarking": true,
+      "sweep": {"crossTax": false, "excludeGenerated": true}
+    },
     "chart": [
       {"code": "0", "name": "Net position", "level": 1, "class": "net_assets", "normalSide": "credit", "gfsCode": "6", "active": true},
       {"code": "1000", "name": "Assets", "parent": "0", "level": 2, "class": "asset", "normalSide": "debit", "gfsCode": "6", "active": true},
