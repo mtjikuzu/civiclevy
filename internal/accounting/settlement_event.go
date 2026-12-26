@@ -91,7 +91,7 @@ func readSettlementEvent(row pgx.CollectableRow, j postedJournal, scale int) (se
 		s.OpenByComponent[component] = amount.String()
 	}
 	return settlementEvent{
-		SpecVersion: "1.0", Source: accountingSource, Type: "io.civiclevy.accounting.liability_settlement_changed",
+		SpecVersion: cloudEventsVersion, Source: accountingSource, Type: "io.civiclevy.accounting.liability_settlement_changed",
 		ID:      fmt.Sprintf("liability-settlement-changed:%s:%d", s.LiabilityReference, s.Revision),
 		Subject: s.LiabilityReference, Revision: s.Revision, Sequence: sequence, Time: j.RecordedAt, Data: s,
 	}, nil
