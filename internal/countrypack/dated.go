@@ -45,13 +45,16 @@ func (rows DatedTable[T]) validate(p *Pack, setting string) error {
 		if !row.validInterval() {
 			return invalid(setting, "invalid date interval")
 		}
-		if row.From != next || row.From > p.ValidUntil {
-			return invalid(setting, "rows must cover the edition without gaps or overlap")
+		if next == "" || row.From < next || next > p.ValidUntil {
+			return invalid(setting, "overlapping rows or row outside edition")
+		}
+		if row.From > next {
+			return invalid(setting, "missing coverage on "+next)
 		}
 		next = row.Until
 	}
-	if len(rows) == 0 || next != "" && next <= p.ValidUntil {
-		return invalid(setting, "missing coverage through final edition day")
+	if next != "" && next <= p.ValidUntil {
+		return invalid(setting, "missing coverage on "+next)
 	}
 	return nil
 }
