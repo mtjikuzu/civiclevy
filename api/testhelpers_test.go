@@ -136,6 +136,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.LiabilityHandoffRetryPath, handoffs),
 		server.WithRoute(filing.LiabilityHandoffsPath, handoffs),
 		server.WithRoute(filing.ObligationReturnsPath, returns),
+		server.WithRoute(paper.BarcodeDecodingPath, paperReceipts),
 		server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 		server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
 		server.WithRoute(paper.PaperDocumentsPath, paperReceipts),

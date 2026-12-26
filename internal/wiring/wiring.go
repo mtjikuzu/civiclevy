@@ -316,6 +316,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.NilReturnPath, returns),
 				server.WithRoute(filing.ObligationReturnsPath, returns),
 				server.WithRoute(filing.ObligationsPath, obligations),
+				server.WithRoute(paper.BarcodeDecodingPath, paperReceipts),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 				server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
 				server.WithRoute(paper.PaperDocumentsPath, paperReceipts),

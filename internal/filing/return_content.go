@@ -164,6 +164,18 @@ func parseDraftCurrency(raw map[string]json.RawMessage, packCurrency string, in 
 	}
 }
 
+// NormalizeImportedFields checks return content with the same shape rules as a
+// draft import: every present field is validated against the pinned form
+// definition and normalized into wire form. Unknown fields, wrong JSON types,
+// out-of-range values, unknown choices and excess decimal precision are
+// reported together, never only the first. Missing fields stay allowed because
+// an import may be an incomplete return.
+func NormalizeImportedFields(def countrypack.ReturnDefinition, pack *countrypack.Pack,
+	fields map[string]json.RawMessage,
+) (map[string]json.RawMessage, []api.FieldError) {
+	return validateReturnFields(def, pack, fields)
+}
+
 // validateReturnFields checks every present field against the pinned form
 // definition. Unknown fields, wrong JSON types, out-of-range values, unknown
 // choices and excess decimal precision are reported together, never only the
