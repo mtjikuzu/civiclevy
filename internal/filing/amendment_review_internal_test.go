@@ -14,7 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func f2mAssign(dest any, value any) error {
+func f2mAssign(dest, value any) error {
 	switch pointer := dest.(type) {
 	case *string:
 		text, ok := value.(string)
@@ -138,12 +138,6 @@ func TestF2mAmendmentReviewLoadersPropagateErrors(t *testing.T) {
 	if err != nil || revision != 1 || office != "A" {
 		t.Fatalf("loadAmendmentReviewSubject = rev %d office %q err %v", revision, office, err)
 	}
-	if _, err := obligationReferenceForReturn(t.Context(), failing(), "return-1"); !errors.Is(err, queryErr) {
-		t.Fatalf("obligationReferenceForReturn error = %v, want %v", err, queryErr)
-	}
-	if _, err := obligationReferenceForReturn(t.Context(), missing(), "return-1"); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("obligationReferenceForReturn missing error = %v, want not found", err)
-	}
 	if _, err := decodeAmendmentReviewPayload(Request{Reference: "r", Payload: []byte("{")}); err == nil {
 		t.Fatal("decodeAmendmentReviewPayload invalid json succeeded")
 	}
@@ -263,17 +257,21 @@ func TestF2mAmendmentReviewTransitionAndApplyErrors(t *testing.T) {
 		submittedBy: "owner", reason: "reason",
 	}
 	now := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	transition := amendmentVersionTransition{
+		record: record, fromState: ReturnStateSubmitted,
+		toState: ReturnStateAwaitingApproval, cause: "cause", actor: "owner", at: now,
+	}
 	if _, err := transitionAmendmentReviewVersion(t.Context(),
-		f2mInternalTx(f2mInternalRowFunc(f2mInternalRow{err: pgx.ErrNoRows})), record,
-		ReturnStateSubmitted, ReturnStateAwaitingApproval, "cause", "owner", now); err == nil {
+		f2mInternalTx(f2mInternalRowFunc(f2mInternalRow{err: pgx.ErrNoRows})),
+		transition); err == nil {
 		t.Fatal("transition no rows succeeded")
 	}
 	queryErr := errors.New("transition failed")
 	failing := func() *f1sStubTx {
 		return f2mInternalTx(f2mInternalErrorRow(queryErr))
 	}
-	if _, err := transitionAmendmentReviewVersion(t.Context(), failing(), record,
-		ReturnStateSubmitted, ReturnStateAwaitingApproval, "cause", "owner", now); !errors.Is(err, queryErr) {
+	if _, err := transitionAmendmentReviewVersion(t.Context(), failing(),
+		transition); !errors.Is(err, queryErr) {
 		t.Fatalf("transition query error = %v, want %v", err, queryErr)
 	}
 	historyErr := errors.New("history failed")
@@ -281,8 +279,8 @@ func TestF2mAmendmentReviewTransitionAndApplyErrors(t *testing.T) {
 		f2mInternalRowFunc(f2mInternalRow{values: []any{2}}),
 		f2mInternalErrorRow(historyErr),
 	)
-	if _, err := transitionAmendmentReviewVersion(t.Context(), history, record,
-		ReturnStateSubmitted, ReturnStateAwaitingApproval, "cause", "owner", now); !errors.Is(err, historyErr) {
+	if _, err := transitionAmendmentReviewVersion(t.Context(), history,
+		transition); !errors.Is(err, historyErr) {
 		t.Fatalf("transition history error = %v, want %v", err, historyErr)
 	}
 
@@ -421,24 +419,24 @@ func TestF2mAmendmentReviewDecisionHelperErrors(t *testing.T) {
 		t.Fatalf("reject publish error = %v, want %v", err, queryErr)
 	}
 
-	if err := service.approveAmendmentReviewVersion(t.Context(), &f1sStubTx{}, &badPayload); err == nil {
+	if _, err := service.approveAmendmentReviewVersion(t.Context(), &f1sStubTx{}, &badPayload); err == nil {
 		t.Fatal("approve bad payload succeeded")
 	}
-	if err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
+	if _, err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
 		f2mInternalErrorRow(queryErr)), &d); !errors.Is(err, queryErr) {
 		t.Fatalf("approve load error = %v, want %v", err, queryErr)
 	}
-	if err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
+	if _, err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
 		f2mInternalRowFunc(f2mInternalVersionRow(posted))), &d); err == nil {
 		t.Fatal("approve posted version succeeded")
 	}
-	if err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
+	if _, err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
 		f2mInternalRowFunc(f2mInternalVersionRow(record)),
 		f2mInternalErrorRow(queryErr),
 	), &d); !errors.Is(err, queryErr) {
 		t.Fatalf("approve transition error = %v, want %v", err, queryErr)
 	}
-	if err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
+	if _, err := service.approveAmendmentReviewVersion(t.Context(), f2mInternalTx(
 		f2mInternalRowFunc(f2mInternalVersionRow(record)),
 		f2mInternalRowFunc(f2mInternalRow{values: []any{3}}),
 		f2mInternalErrorRow(queryErr),

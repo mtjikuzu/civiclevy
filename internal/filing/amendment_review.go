@@ -264,9 +264,12 @@ func applyAmendmentReviewIfNeeded(ctx context.Context, tx pgx.Tx, pack *countryp
 	if !needed {
 		return false, nil
 	}
-	revision, err := transitionAmendmentReviewVersion(ctx, tx, record,
-		ReturnStateSubmitted, ReturnStateAwaitingApproval,
-		returnVersionCauseAmendmentReview, record.submittedBy, at)
+	revision, err := transitionAmendmentReviewVersion(ctx, tx,
+		amendmentVersionTransition{
+			record: record, fromState: ReturnStateSubmitted,
+			toState: ReturnStateAwaitingApproval,
+			cause:   returnVersionCauseAmendmentReview, actor: record.submittedBy, at: at,
+		})
 	if err != nil {
 		return false, err
 	}
@@ -277,29 +280,38 @@ func applyAmendmentReviewIfNeeded(ctx context.Context, tx pgx.Tx, pack *countryp
 	return true, nil
 }
 
+type amendmentVersionTransition struct {
+	record    amendmentReviewVersionRecord
+	fromState string
+	toState   string
+	cause     string
+	actor     string
+	at        time.Time
+}
+
 func transitionAmendmentReviewVersion(ctx context.Context, tx pgx.Tx,
-	record amendmentReviewVersionRecord, fromState, toState, cause, actor string,
-	at time.Time,
+	transition amendmentVersionTransition,
 ) (int, error) {
+	record := transition.record
 	var revision int
 	err := tx.QueryRow(ctx,
 		`UPDATE return_version SET state = $4, revision = revision + 1
 		 WHERE "return" = $1 AND version_no = $2 AND state = $3 AND revision = $5
 		 RETURNING revision`,
-		record.returnRef, record.versionNo, fromState, toState, record.revision).
-		Scan(&revision)
+		record.returnRef, record.versionNo, transition.fromState, transition.toState,
+		record.revision).Scan(&revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, domain.NewConflict(domain.ReasonRequestChanged, requestPointerRequest,
 			"the amendment version changed before the decision committed")
 	}
 	if err != nil {
 		return 0, fmt.Errorf("move return version %s/v%d to %s: %w",
-			record.returnRef, record.versionNo, toState, err)
+			record.returnRef, record.versionNo, transition.toState, err)
 	}
 	if err := appendReturnVersionHistoryRow(ctx, tx, versionHistoryRow{
 		returnRef: record.returnRef, versionNo: record.versionNo,
-		fromState: fromState, toState: toState, cause: cause,
-		actor: actor, now: at,
+		fromState: transition.fromState, toState: transition.toState,
+		cause: transition.cause, actor: transition.actor, now: transition.at,
 	}); err != nil {
 		return 0, err
 	}
@@ -372,22 +384,6 @@ func decodeAmendmentReviewPayload(req Request) (AmendmentReviewPayload, error) {
 	return payload, nil
 }
 
-func obligationReferenceForReturn(ctx context.Context, q requestQuerier,
-	returnRef string,
-) (string, error) {
-	var obligation string
-	err := q.QueryRow(ctx,
-		`SELECT obligation FROM tax_return WHERE reference = $1`, returnRef).
-		Scan(&obligation)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", domain.ErrNotFound
-	}
-	if err != nil {
-		return "", fmt.Errorf("load obligation for return %s: %w", returnRef, err)
-	}
-	return obligation, nil
-}
-
 // rejectAmendmentReviewVersion moves the amendment to rejected, records its
 // history and publishes the rejection event and owner notice. The standing
 // version is not touched.
@@ -407,9 +403,11 @@ func (s *RequestService) rejectAmendmentReviewVersion(ctx context.Context, tx pg
 		record.revision != payload.VersionRevision {
 		return requestChanged()
 	}
-	if _, err := transitionAmendmentReviewVersion(ctx, tx, record,
-		ReturnStateAwaitingApproval, ReturnStateRejected,
-		returnVersionCauseAmendmentRejected, string(d.actor.ID), d.now); err != nil {
+	if _, err := transitionAmendmentReviewVersion(ctx, tx, amendmentVersionTransition{
+		record: record, fromState: ReturnStateAwaitingApproval,
+		toState: ReturnStateRejected, cause: returnVersionCauseAmendmentRejected,
+		actor: string(d.actor.ID), at: d.now,
+	}); err != nil {
 		return err
 	}
 	if err := publishAmendmentRejection(ctx, tx, d, record, reason); err != nil {
@@ -517,30 +515,32 @@ func publishFilingRejectionNotice(ctx context.Context, tx pgx.Tx, d decisionCont
 // and the normal handoff path replaces the standing version.
 func (s *RequestService) approveAmendmentReviewVersion(ctx context.Context, tx pgx.Tx,
 	d *decisionContext,
-) error {
+) (decisionEffect, error) {
 	payload, err := decodeAmendmentReviewPayload(d.req)
 	if err != nil {
-		return err
+		return decisionEffect{}, err
 	}
 	record, found, err := loadAmendmentReviewVersion(ctx, tx, d.req.SubjectReference,
 		payload.Version)
 	if err != nil {
-		return err
+		return decisionEffect{}, err
 	}
 	if !found || record.state != ReturnStateAwaitingApproval ||
 		record.revision != payload.VersionRevision {
-		return requestChanged()
+		return decisionEffect{}, requestChanged()
 	}
-	if _, err := transitionAmendmentReviewVersion(ctx, tx, record,
-		ReturnStateAwaitingApproval, ReturnStateSubmitted,
-		returnVersionCauseAmendmentApproved, string(d.actor.ID), d.now); err != nil {
-		return err
+	if _, err := transitionAmendmentReviewVersion(ctx, tx, amendmentVersionTransition{
+		record: record, fromState: ReturnStateAwaitingApproval,
+		toState: ReturnStateSubmitted, cause: returnVersionCauseAmendmentApproved,
+		actor: string(d.actor.ID), at: d.now,
+	}); err != nil {
+		return decisionEffect{}, err
 	}
 	if err := assessReleasedVersion(ctx, tx, s.pack, d.req.SubjectReference,
 		payload.Version, d.now); err != nil {
-		return err
+		return decisionEffect{}, err
 	}
-	return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+	return decisionEffect{}, moveRequestState(ctx, tx, &d.req, RequestStateApproved,
 		requestCauseApproved, d.actor, d.now)
 }
 

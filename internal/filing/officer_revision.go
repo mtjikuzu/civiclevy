@@ -18,6 +18,7 @@ import (
 // Officer revision request kind, pointers and payload fixed by F5c.
 const (
 	RequestKindOfficerRevision = "officer_revision"
+	ReturnKindOfficerRevision  = "officer_revision"
 
 	revisionPointerFields  = "/fields"
 	revisionPointerVersion = "/version"
@@ -43,6 +44,7 @@ type OfficerRevisionPayload struct {
 type revisionReturnRecord struct {
 	reference       string
 	standingVersion int
+	latestVersionNo int
 	revision        int
 	office          string
 	segment         string
@@ -52,10 +54,12 @@ type revisionReturnRecord struct {
 type revisionStandingVersion struct {
 	revision          int
 	state             string
+	channel           string
 	definitionCode    string
 	definitionVersion int
 	content           json.RawMessage
 	contentDigest     string
+	nilReturn         bool
 }
 
 type officerRevisionProposal struct {
@@ -197,14 +201,14 @@ func loadReturnForRevision(ctx context.Context, tx pgx.Tx,
 ) (revisionReturnRecord, bool, error) {
 	var record revisionReturnRecord
 	err := tx.QueryRow(ctx,
-		`SELECT tr.reference, tr.standing_version, tr.revision,
+		`SELECT tr.reference, tr.standing_version, tr.latest_version_no, tr.revision,
 		        COALESCE(rv.office, ''), COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
 		 FROM tax_return tr LEFT JOIN registration_view rv
 		   ON rv.registration_reference = tr.registration_reference
 		 WHERE tr.reference = $1
 		 FOR UPDATE OF tr`, ref).Scan(
-		&record.reference, &record.standingVersion, &record.revision,
-		&record.office, &record.segment, &record.viewState)
+		&record.reference, &record.standingVersion, &record.latestVersionNo,
+		&record.revision, &record.office, &record.segment, &record.viewState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return revisionReturnRecord{}, false, nil
 	}
@@ -272,11 +276,12 @@ func loadStandingVersionForRevision(ctx context.Context, tx pgx.Tx,
 ) (revisionStandingVersion, error) {
 	var standing revisionStandingVersion
 	err := tx.QueryRow(ctx,
-		`SELECT state, revision, definition_code, definition_version, content, content_digest
+		`SELECT state, revision, channel, definition_code, definition_version,
+		        content, content_digest, nil
 		 FROM return_version WHERE "return" = $1 AND version_no = $2`,
 		returnRef, version).Scan(&standing.state, &standing.revision,
-		&standing.definitionCode, &standing.definitionVersion,
-		&standing.content, &standing.contentDigest)
+		&standing.channel, &standing.definitionCode, &standing.definitionVersion,
+		&standing.content, &standing.contentDigest, &standing.nilReturn)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return revisionStandingVersion{}, domain.NewConflict(domain.ReasonInvalidState,
 			revisionPointerVersion, "the return has no standing version to revise")

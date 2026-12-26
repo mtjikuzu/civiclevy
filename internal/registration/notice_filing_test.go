@@ -405,15 +405,34 @@ func TestNoticeReceiverRendersFilingRejectionNoticeOnceWithMaskedContact(t *test
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	assertRejectionNoticeRejectsMissingFields(t, s, receiver, app.TaxpayerRef)
+	assertRejectionNoticeRenderedOnce(t, s, receiver, app.TaxpayerRef)
+}
+
+func assertRejectionNoticeRejectsMissingFields(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
+	before := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`)
 	for _, field := range []string{"version", "reason"} {
-		event := filingRejectionNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
+		event := filingRejectionNoticeEvent(t, taxpayer, func(payload map[string]any) {
 			delete(payload, field)
 		})
 		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err == nil {
 			t.Errorf("missing %s rejection notice was accepted", field)
 		}
+		if got := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`); got != before {
+			t.Errorf("missing %s changed owner_notice rows: before=%d after=%d",
+				field, before, got)
+		}
 	}
-	event := filingRejectionNoticeEvent(t, app.TaxpayerRef, func(payload map[string]any) {
+}
+
+func assertRejectionNoticeRenderedOnce(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
+	event := filingRejectionNoticeEvent(t, taxpayer, func(payload map[string]any) {
 		payload["email"] = "attacker@example.test"
 		payload["phone"] = "+99999999"
 	})
