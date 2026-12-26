@@ -89,6 +89,21 @@ func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 	if err := accountingMessages(nil, nil).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
 		t.Fatalf("unsupported evidence version = %v", err)
 	}
+	incomplete := delivery.Event{Source: payments.Source, Type: "io.civiclevy.payments.tourist_refund_paid",
+		Data: []byte(`{"schema_id":"TouristRefundPaid","schema_version":1,"claim_reference":"CLM-1"}`)}
+	if err := accountingMessages(nil, nil).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("incomplete paid claim = %v", err)
+	}
+}
+
+func TestAccountingReceiverRequiresTouristRefundRule(t *testing.T) {
+	t.Parallel()
+	c, pack := wiringPack(t)
+	pack.Accounting.PostingRules = nil
+	_, err := newAccountingReceiver(&store.Store{}, c, pack, func(string) string { return "" })
+	if err == nil || !strings.Contains(err.Error(), accounting.TouristRefundKind) {
+		t.Fatalf("missing tourist refund rule = %v", err)
+	}
 }
 
 func postPayment(t *testing.T, h http.Handler) *httptest.ResponseRecorder {

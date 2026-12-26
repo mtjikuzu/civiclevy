@@ -41,8 +41,12 @@ func TestTouristRefundConcurrentReplayAndConflict(t *testing.T) {
 		VALUES ('reg-1','tp-1','vat',$1,7)`, pack.Currency); err != nil {
 		t.Fatal(err)
 	}
+	unavailable := errors.New("outbox unavailable")
 	refused := make(chan InstructionRefused, 3)
-	handler := TouristRefundHandler(st, c, pack, func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, r InstructionRefused) error {
+	handler := TouristRefundHandler(st, c, pack, func(_ context.Context, _ pgx.Tx, id string, _ time.Time, r InstructionRefused) error {
+		if id == "outage" {
+			return unavailable
+		}
 		refused <- r
 		return nil
 	})
@@ -60,13 +64,22 @@ func TestTouristRefundConcurrentReplayAndConflict(t *testing.T) {
 	if len(refused) != 0 {
 		t.Fatal("identical amount refused")
 	}
+	checkTouristConflict(t, handler, refused, unavailable)
+	assertSingleGeneralPosting(t, st)
+}
+
+func checkTouristConflict(t *testing.T, handler MovementHandler, refused <-chan InstructionRefused, unavailable error) {
+	t.Helper()
+	ctx := t.Context()
+	if err := handler.Handle(ctx, paidClaim("outage", "241", refundBank)); !errors.Is(err, unavailable) {
+		t.Fatalf("delivery acknowledged without a refusal: %v", err)
+	}
 	if err := handler.Handle(ctx, paidClaim("changed", claimAmount, "collections")); err != nil {
 		t.Fatal(err)
 	}
 	if len(refused) != 1 || (<-refused).Reason != "instruction_reference_conflict" {
 		t.Fatal("changed bank did not conflict")
 	}
-	assertSingleGeneralPosting(t, st)
 }
 
 func assertSingleGeneralPosting(t *testing.T, st *Store) {
