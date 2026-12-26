@@ -471,6 +471,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `profile_superseded`
 - `invalid_state`
 - `already_voted`
+- `budget_not_approved`
 - `budget_version_stale`
 - `credit_reserved`
 - `not_allowed`
@@ -657,6 +658,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | --- | --- | --- |
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
+| GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
@@ -744,6 +746,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
+| GET | `/api/v1/budget-execution` | `get_api_v1_budget_execution` |
 | POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
 | POST | `/api/v1/receipts/{receipt}/problem-reports` | `post_api_v1_receipts_receipt_problem_reports` |
 | GET | `/api/v1/problem-payments/{problem}` | `get_api_v1_problem_payments_problem` |
@@ -2411,6 +2414,18 @@ that revision. For example, a TAXLB debit of `123.45` and credit of `23.45`
 give a balance of `100.00`. A negative balance indicates a net credit.
 An account with no lines has an empty component list.
 
+Use `GET /api/v1/taxpayer-accounts/ACC-1/statement?from=2026-01-01&to=2026-12-31&as_of=2026-06-30&recorded_before=2026-06-30T00:00:00Z`
+for an interim statement. The inclusive effective-day range is `from` to `to`.
+`as_of` optionally caps effective days, and `recorded_before` omits journals
+recorded after that RFC 3339 instant, so the same request shows what was known
+earlier. The reply gives the signed debit-less-credit `opening_balance`, the
+account lines in effective order with `debit` and `credit`, and the
+`closing_balance`, where opening plus the lines equals closing. A `from` after
+`to` or an invalid date returns 422 `range_invalid` at `/from`, a future
+recording cutoff returns 422 `cutoff_in_future` at `/recorded_before`, and an
+unrelated taxpayer receives 404. Officer reads are protected reads and leave a
+record.
+
 Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
 posting order, with debits before credits and an empty line list for a nil
 entry. Officer reads require `read_account` and leave a protected-read
@@ -2548,6 +2563,17 @@ and tax type together, `liability_reference`, `plan_reference` or `purpose`.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.
+
+For a foreign receipt, supply the original `currency` and `amount`. The optional
+`settled_amount` is a positive decimal in the pack currency. Both amounts use
+pack precision. Accounting looks up only the rate for `value_date` in
+`accounting.fx.rates` and rounds the translation once using pack rounding.
+It posts a separate `fx_difference` when the absolute difference exceeds
+`accounting.fx.tolerance`. The credit stays at the translated amount.
+Without a quote, Accounting holds the settled amount in suspense. If the
+settlement is also absent, it publishes `instruction_refused` with
+`fx_rate_missing`. Excess settlement precision returns
+`422 amount_scale_invalid` at `/settled_amount`.
 
 Supply the fields for each message alongside `message`.
 The sender supplies the source and v1 schema markers shown in the
@@ -2813,3 +2839,27 @@ reference and revision. Approval makes version 2 current. Version 1 stays
 readable as `superseded` at its original URL. Submission and final approval
 return `409 budget_version_stale` if the base has changed. Review the current
 version before proposing another revision.
+
+### Budget execution
+
+Officers in the originating office can read
+`GET /api/v1/budget-execution?fiscal_year=2026&through_month=2026-02`.
+Use the fiscal ending year and an inclusive calendar month. The report names
+the current approved `budget_version`. A year without approval returns
+`409 budget_not_approved` at `/fiscal_year`. A month outside that year returns
+`422 month_outside_year` at `/through_month`.
+
+Each line compares the approved monthly amount with net accrued revenue and
+cash allocated to that tax and account in the posting month. The current
+registration supplies the revenue office. Parent accounts include their
+descendants. Unallocated receipts and noncash credits do not count as cash.
+Both figures stop at `complete_through_journal`, the last journal counted
+through the chosen month. The reference is empty before the first such journal.
+
+Subtract each actual from the budget. For a budget of 100,000.00, accrual of
+90,000.00 and cash of 70,000.00, the variances are 10,000.00 and 30,000.00.
+If all that cash settled the reported revenue, `recognised_not_collected` is
+20,000.00. The reconciliation counts each underlying account only once.
+Subtract `recognised_not_collected` from accrued revenue and add
+`cash_for_earlier_periods` to get cash collected. This last figure covers
+collections for revenue recognised before the months covered by the lines.

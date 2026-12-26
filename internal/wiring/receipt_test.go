@@ -34,7 +34,7 @@ func assertReceiptIntake(t *testing.T, h http.Handler, dispatcher *delivery.Disp
 	next := strings.Replace(body, "PAY-33", "PAY-34", 1)
 	t.Run("foreign currency does not consume the payment reference", func(t *testing.T) {
 		deliverInstruction(t, h, dispatcher, strings.Replace(next, "example", "other", 1))
-		assertPaymentRefusal(t, st, "PAY-34", "currency_not_ledger_currency")
+		assertPaymentRefusal(t, st, "PAY-34", "fx_rate_missing")
 		assertAppliedPayment(t, st)
 	})
 	t.Run("suspended registration receives a cleared payment", func(t *testing.T) {
