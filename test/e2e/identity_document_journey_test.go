@@ -164,7 +164,7 @@ func TestJ40IdentityAndSpouseJourneyThroughProductionRoutes(t *testing.T) {
 func j40Start(t *testing.T) *j40Journey {
 	t.Helper()
 	dir := t.TempDir()
-	claims := eidClaims(j40SpouseDocument, "Grace", "Hopper", "1985-05-05", "female")
+	claims := eidClaims(j40SpouseDocument, "Grace", "Hopper", "1985-05-05")
 	writeEIDAssertion(t, dir, "spouse", claims)
 	a := startAppWithEnvironment(t, newTestDatabase(t, "j40identity").url, nil, false,
 		map[string]string{"CIVICLEVY_EID_DIR": dir})

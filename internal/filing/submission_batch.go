@@ -38,6 +38,9 @@ const (
 	submissionBatchReferencePrefix = "submission-batch-"
 	submissionBatchItemsPointer    = "/items"
 	submissionBatchPageSize        = 100
+	submissionBatchCompletePointer = "/complete"
+	submissionBatchCompleteDetail  = "batch items are still being processed"
+	submissionBatchRolePointer     = "/roles"
 )
 
 // SubmissionBatchInput is the body of POST /api/v1/return-submission-batches.
@@ -63,6 +66,21 @@ type SubmissionBatchView struct {
 	RefusedCount  int    `json:"refused_count"`
 	Revision      int    `json:"revision"`
 	StatusLink    string `json:"status_link"`
+}
+
+// SubmissionBatchItemView is the served shape of one bulk submission batch
+// item and its outcome.
+type SubmissionBatchItemView struct {
+	Position         int              `json:"position"`
+	TIN              string           `json:"tin"`
+	ReturnType       string           `json:"return_type"`
+	PeriodStart      string           `json:"period_start"`
+	Outcome          string           `json:"outcome"`
+	Reason           string           `json:"reason,omitempty"`
+	Issues           []api.FieldError `json:"issues,omitempty"`
+	ResultingReturn  string           `json:"resulting_return,omitempty"`
+	ResultingVersion int              `json:"resulting_version,omitempty"`
+	ResultingReceipt string           `json:"resulting_receipt,omitempty"`
 }
 
 // SubmissionBatchService accepts agent batches and runs the claimed job that
@@ -167,7 +185,7 @@ func (b *SubmissionBatchService) SubmitBatch(ctx context.Context, actor auth.Pri
 	}
 	if !applicantPrincipal(actor) {
 		return SubmissionBatchView{}, domain.NewForbidden(domain.ReasonRoleMissing,
-			"/roles", "caller lacks a role that may submit return batches")
+			submissionBatchRolePointer, "caller lacks a role that may submit return batches")
 	}
 	if err := b.validateBatchInput(input); err != nil {
 		return SubmissionBatchView{}, err
@@ -260,7 +278,7 @@ func (b *SubmissionBatchService) GetBatch(ctx context.Context, actor auth.Princi
 	}
 	if !applicantPrincipal(actor) {
 		return SubmissionBatchView{}, domain.NewForbidden(domain.ReasonRoleMissing,
-			"/roles", "caller lacks a role that may read return batches")
+			submissionBatchRolePointer, "caller lacks a role that may read return batches")
 	}
 	record, found, err := loadSubmissionBatch(ctx, b.store, reference)
 	if err != nil {
@@ -270,6 +288,103 @@ func (b *SubmissionBatchService) GetBatch(ctx context.Context, actor auth.Princi
 		return SubmissionBatchView{}, domain.ErrNotFound
 	}
 	return record.view(), nil
+}
+
+// ListItems returns one batch's items in position order to its submitter.
+// When a complete result is required, any pending item answers a conflict.
+func (b *SubmissionBatchService) ListItems(ctx context.Context, actor auth.Principal,
+	reference string, completeRequired bool,
+) ([]SubmissionBatchItemView, error) {
+	if err := b.requireAvailable(); err != nil {
+		return nil, err
+	}
+	if !applicantPrincipal(actor) {
+		return nil, domain.NewForbidden(domain.ReasonRoleMissing,
+			submissionBatchRolePointer, "caller lacks a role that may read return batches")
+	}
+	record, found, err := loadSubmissionBatch(ctx, b.store, reference)
+	if err != nil {
+		return nil, err
+	}
+	if !found || record.submitter != actor.ID.String() {
+		return nil, domain.ErrNotFound
+	}
+	if completeRequired {
+		pending, err := hasPendingSubmissionBatchItem(ctx, b.store, reference)
+		if err != nil {
+			return nil, err
+		}
+		if pending {
+			return nil, domain.NewConflict(domain.ReasonBatchNotComplete,
+				submissionBatchItemsPointer, submissionBatchCompleteDetail)
+		}
+	}
+	return loadSubmissionBatchItems(ctx, b.store, reference)
+}
+
+func hasPendingSubmissionBatchItem(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, reference string,
+) (bool, error) {
+	var pending bool
+	err := q.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM submission_batch_item
+		 WHERE batch = $1 AND outcome = $2)`,
+		reference, SubmissionBatchItemPending).Scan(&pending)
+	if err != nil {
+		return false, fmt.Errorf("check pending submission batch items %s: %w", reference, err)
+	}
+	return pending, nil
+}
+
+func loadSubmissionBatchItems(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}, reference string,
+) ([]SubmissionBatchItemView, error) {
+	rows, err := q.Query(ctx,
+		`SELECT position, client_tin, return_type, period_start, outcome, reason,
+		        issues, resulting_return, resulting_version, resulting_receipt
+		 FROM submission_batch_item WHERE batch = $1 ORDER BY position`, reference)
+	if err != nil {
+		return nil, fmt.Errorf("list submission batch items %s: %w", reference, err)
+	}
+	defer rows.Close()
+	items := make([]SubmissionBatchItemView, 0)
+	for rows.Next() {
+		var item SubmissionBatchItemView
+		var rawIssues []byte
+		if err := rows.Scan(&item.Position, &item.TIN, &item.ReturnType,
+			&item.PeriodStart, &item.Outcome, &item.Reason, &rawIssues,
+			&item.ResultingReturn, &item.ResultingVersion,
+			&item.ResultingReceipt); err != nil {
+			return nil, fmt.Errorf("scan submission batch item %s: %w", reference, err)
+		}
+		issues, err := decodeSubmissionBatchItemIssues(rawIssues)
+		if err != nil {
+			return nil, fmt.Errorf("decode submission batch item %s/position %d issues: %w",
+				reference, item.Position, err)
+		}
+		item.Issues = issues
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate submission batch items %s: %w", reference, err)
+	}
+	return items, nil
+}
+
+func decodeSubmissionBatchItemIssues(raw []byte) ([]api.FieldError, error) {
+	if len(raw) == 0 {
+		return []api.FieldError{}, nil
+	}
+	var issues []api.FieldError
+	if err := json.Unmarshal(raw, &issues); err != nil {
+		return nil, err
+	}
+	if issues == nil {
+		issues = []api.FieldError{}
+	}
+	return issues, nil
 }
 
 func loadSubmissionBatch(ctx context.Context, q interface {
