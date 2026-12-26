@@ -14,10 +14,11 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
-// Revenue budget routes use the accounting request reference.
+// Revenue budget routes for officers.
 const (
-	RevenueBudgetsPath = "/api/v1/revenue-budgets"
-	RevenueBudgetPath  = RevenueBudgetsPath + "/{budget}"
+	BudgetExecutionPath = "/api/v1/budget-execution"
+	RevenueBudgetsPath  = "/api/v1/revenue-budgets"
+	RevenueBudgetPath   = RevenueBudgetsPath + "/{budget}"
 )
 
 func (s *Requests) mountBudgets(mux *httproute.Mux) error {
@@ -48,16 +49,26 @@ func (s *Requests) mountBudgets(mux *httproute.Mux) error {
 		Description: "Accounting makers create or correct their own budget drafts in scope.",
 	}))
 	reader := ledgerReader{store: s.store, pack: s.pack, writer: audit.NewWriter(s.clock), kind: budgetKind}
-	mux.Handle(RevenueBudgetPath, s.protect(http.MethodGet, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		actor, _ := auth.PrincipalFrom(ctx)
-		result, err := reader.read(ctx, ledgerRequest{actor: actor, requestID: api.RequestID(ctx), key: r.PathValue("budget")})
-		writeRequestResult(w, r, result, err)
-	})), httproute.GET(httproute.Access{
+	access := httproute.GET(httproute.Access{
 		Roles: s.pack.Permissions[readAccount], Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Accounting staff read approved budget versions in their office.",
-	}))
+	})
+	mux.Handle(RevenueBudgetPath, s.protect(http.MethodGet, "", http.HandlerFunc(reader.budgetHTTP)), access)
+	reader.kind = executionKind
+	mux.Handle(BudgetExecutionPath, s.protect(http.MethodGet, "", http.HandlerFunc(reader.budgetHTTP)), access)
 	return nil
+}
+
+func (s ledgerReader) budgetHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	actor, _ := auth.PrincipalFrom(ctx)
+	req := ledgerRequest{actor: actor, requestID: api.RequestID(ctx), key: r.PathValue("budget")}
+	if s.kind == executionKind {
+		params := r.URL.Query()
+		req.key, req.period = params.Get("fiscal_year"), params.Get("through_month")
+	}
+	result, err := s.read(ctx, req)
+	writeRequestResult(w, r, result, err)
 }
 
 func (s *Requests) replayBudget(ctx context.Context, body []byte) ([]byte, error) {

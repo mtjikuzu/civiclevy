@@ -188,6 +188,7 @@ const (
 	ReasonJobRunning         Code = "job_running"
 	ReasonTotalsNotCurrent   Code = "totals_not_current"
 	ReasonAlreadyVoted       Code = "already_voted"
+	ReasonBudgetNotApproved  Code = "budget_not_approved"
 	ReasonBudgetVersionStale Code = "budget_version_stale"
 
 	// Forbidden reasons carried by 403 problem issues.
@@ -264,7 +265,8 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
-		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale,
+		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted,
+		ReasonBudgetNotApproved, ReasonBudgetVersionStale,
 	}
 }
 

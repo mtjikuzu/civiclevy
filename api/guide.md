@@ -471,6 +471,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `profile_superseded`
 - `invalid_state`
 - `already_voted`
+- `budget_not_approved`
 - `budget_version_stale`
 - `not_allowed`
 - `already_resolved`
@@ -740,6 +741,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
+| GET | `/api/v1/budget-execution` | `get_api_v1_budget_execution` |
 | POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
@@ -2698,3 +2700,27 @@ reference and revision. Approval makes version 2 current. Version 1 stays
 readable as `superseded` at its original URL. Submission and final approval
 return `409 budget_version_stale` if the base has changed. Review the current
 version before proposing another revision.
+
+### Budget execution
+
+Officers in the originating office can read
+`GET /api/v1/budget-execution?fiscal_year=2026&through_month=2026-02`.
+Use the fiscal ending year and an inclusive calendar month. The report names
+the current approved `budget_version`. A year without approval returns
+`409 budget_not_approved` at `/fiscal_year`. A month outside that year returns
+`422 month_outside_year` at `/through_month`.
+
+Each line compares the approved monthly amount with net accrued revenue and
+cash allocated to that tax and account in the posting month. The current
+registration supplies the revenue office. Parent accounts include their
+descendants. Unallocated receipts and noncash credits do not count as cash.
+Both figures stop at `complete_through_journal`, the last journal counted
+through the chosen month. The reference is empty before the first such journal.
+
+Subtract each actual from the budget. For a budget of 100,000.00, accrual of
+90,000.00 and cash of 70,000.00, the variances are 10,000.00 and 30,000.00.
+If all that cash settled the reported revenue, `recognised_not_collected` is
+20,000.00. The reconciliation counts each underlying account only once.
+Subtract `recognised_not_collected` from accrued revenue and add
+`cash_for_earlier_periods` to get cash collected. This last figure covers
+collections for revenue recognised before the months covered by the lines.

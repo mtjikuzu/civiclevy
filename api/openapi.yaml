@@ -77,6 +77,7 @@ info:
     - `profile_superseded`
     - `invalid_state`
     - `already_voted`
+    - `budget_not_approved`
     - `budget_version_stale`
     - `not_allowed`
     - `already_resolved`
@@ -4169,6 +4170,44 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/budget-execution:
+    get:
+      operationId: get_api_v1_budget_execution
+      tags: [Accounting]
+      summary: Compare the current approved budget with accrual and cash through a month
+      description: Figures share the last counted journal through the month. A year without approval returns 409 budget_not_approved. A month outside the fiscal year returns 422 month_outside_year.
+      parameters:
+        - { name: fiscal_year, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 9999 }, example: 2026 }
+        - { name: through_month, in: query, required: true, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }, example: '2026-02' }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff read approved budget versions in their office.
+      responses:
+        '200':
+          description: Monthly budget lines and a reconciliation in the pack currency
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BudgetExecution' }
+              example:
+                fiscal_year: 2026
+                through_month: '2026-02'
+                budget_version: 1
+                currency: example
+                complete_through_journal: JRN-000002
+                lines:
+                  - { month: '2026-02', tax_type: vat, ledger_account: '4100', office: A, amount: '100000.00', accrued_revenue: '90000.00', cash_collected: '70000.00', accrual_variance: '10000.00', cash_variance: '30000.00' }
+                reconciliation: { recognised_not_collected: '20000.00', cash_for_earlier_periods: '0.00' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/taxpayer-accounts/{account}/adjustments:
@@ -13235,6 +13274,36 @@ components:
       properties:
         taxpayer_balance: { type: string, description: Sum of the taxpayer account balances at the same cutoff }
         matches: { type: boolean, description: The sum equals the chart account balance }
+    BudgetExecution:
+      type: object
+      required: [fiscal_year, through_month, budget_version, currency, complete_through_journal, lines, reconciliation]
+      properties:
+        fiscal_year: { type: integer }
+        through_month: { type: string }
+        budget_version: { type: integer, minimum: 1 }
+        currency: { type: string }
+        complete_through_journal: { type: string, description: Last counted journal through the requested month or an empty string if none. }
+        lines: { type: array, items: { $ref: '#/components/schemas/BudgetExecutionLine' } }
+        reconciliation: { $ref: '#/components/schemas/BudgetReconciliation' }
+    BudgetExecutionLine:
+      type: object
+      required: [month, tax_type, ledger_account, office, amount, accrued_revenue, cash_collected, accrual_variance, cash_variance]
+      properties:
+        month: { type: string }
+        tax_type: { type: string }
+        ledger_account: { type: string }
+        office: { type: string }
+        amount: { type: string, description: Approved monthly budget. }
+        accrued_revenue: { type: string, description: Net revenue recognised in the posting month. }
+        cash_collected: { type: string, description: Cash allocated in the posting month net of reversals. }
+        accrual_variance: { type: string, description: Budget less accrued revenue. }
+        cash_variance: { type: string, description: Budget less cash collected. }
+    BudgetReconciliation:
+      type: object
+      required: [recognised_not_collected, cash_for_earlier_periods]
+      properties:
+        recognised_not_collected: { type: string, description: Reported accrual less cash applied to that revenue. }
+        cash_for_earlier_periods: { type: string, description: Collections for revenue recognised in earlier periods outside the reported lines. }
     RevenueBudgetLine:
       type: object
       additionalProperties: false
@@ -13373,6 +13442,7 @@ components:
         - profile_superseded
         - invalid_state
         - already_voted
+        - budget_not_approved
         - budget_version_stale
         - not_allowed
         - already_resolved
