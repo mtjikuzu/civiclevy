@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	ledger "github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -227,7 +228,17 @@ func newAccountingReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pac
 		return nil, err
 	}
 	handoffs := accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
-	return accountingMessages(handoffs, service), nil
+	dates := ledger.DueDateReceiver{Store: st, Clock: c, ObligationReference: filing.ObligationReference}
+	filingMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
+		if event.Type != filing.EventType(filing.ActionObligationDueDateChanged) {
+			return handoffs.SendEvent(ctx, dest, event)
+		}
+		if event.Source != filing.Source {
+			return ledger.ErrSourceNotAuthorised
+		}
+		return dates.Receive(ctx, event.ID, event.Subject, event.Data)
+	})
+	return accountingMessages(filingMessages, service), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,
@@ -239,6 +250,9 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 	subscriptions = append(subscriptions, delivery.Subscription{
 		Source:    filing.SourceName,
 		EventType: filing.EventType(filing.ActionLiabilityHandoffRequested),
+	}, delivery.Subscription{
+		Source:    filing.SourceName,
+		EventType: filing.EventType(filing.ActionObligationDueDateChanged),
 	})
 	subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType})
 	for action := range paymentcontract.Instructions() {

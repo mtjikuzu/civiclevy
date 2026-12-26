@@ -37,6 +37,9 @@ func (s *Requests) Handler() *httproute.Mux {
 	})
 	mux := httproute.NewMux()
 	const detail = RequestsPath + "{request}"
+	if s.ledgerVouchers != nil {
+		mux.Handle(LedgerVouchersPath, s.route(ledgerVoucherKind), write)
+	}
 	if s.adjustments != nil {
 		mux.Handle(AdjustmentsPath, s.route(draftState), write)
 	}
@@ -52,7 +55,10 @@ func (s *Requests) Handler() *httproute.Mux {
 func (s *Requests) route(next string) http.HandlerFunc {
 	method := http.MethodGet
 	var handler http.Handler = http.HandlerFunc(s.readHTTP)
-	if next != "" {
+	if next == ledgerVoucherKind {
+		method = http.MethodPost
+		handler = idempotency.New(s.store).WithReplayRefresh(s.replayVoucher).Handler(http.HandlerFunc(s.voucherHTTP))
+	} else if next != "" {
 		method = http.MethodPost
 		handler = idempotency.New(s.store).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.changeHTTP(w, r, next)
@@ -73,7 +79,7 @@ func (s *Requests) protect(method, next string, handler http.Handler) http.Handl
 		case s.store == nil:
 			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		default:
-			if next != "" && r.Header.Get(idempotency.HeaderKey) != "" {
+			if next != "" && next != ledgerVoucherKind && r.Header.Get(idempotency.HeaderKey) != "" {
 				err := s.checkReplayAccess(r.Context(), routeChange(r, p, next))
 				if err != nil {
 					api.WriteErrorProblem(w, r, err)
