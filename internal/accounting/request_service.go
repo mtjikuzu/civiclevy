@@ -129,6 +129,15 @@ func (s *Requests) change(ctx context.Context, c requestChange) (Request, error)
 }
 
 func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error {
+	purpose := makeRequest
+	if c.next == approveRequest {
+		purpose = approveRequest
+	}
+	event := requestEvent(c.actor, c.correlation, purpose)
+	return s.recordRefusal(ctx, event, err)
+}
+
+func (s *Requests) recordRefusal(ctx context.Context, event audit.Event, err error) error {
 	var reason string
 	if issues, ok := errors.AsType[requestIssues](err); ok {
 		reason = issues[0].Reason
@@ -137,11 +146,6 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 	} else {
 		return err
 	}
-	purpose := makeRequest
-	if c.next == approveRequest {
-		purpose = approveRequest
-	}
-	event := requestEvent(c.actor, c.correlation, purpose)
 	event.Reason = reason
 	auditErr := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return audit.NewWriter(s.clock).RecordActionFailed(ctx, tx, event)
