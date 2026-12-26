@@ -3,6 +3,8 @@ package accounting
 import (
 	"context"
 	"errors"
+
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 // Movement refusal reasons are stable across handlers.
@@ -13,8 +15,10 @@ var (
 
 // MovementInstruction identifies the movement and the source of its instruction.
 type MovementInstruction struct {
-	Kind   string
-	Source string
+	Kind    string
+	Source  string
+	EventID string
+	Payment paymentcontract.Instruction
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register

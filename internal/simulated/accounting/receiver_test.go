@@ -483,6 +483,13 @@ func TestAccountingReceiverSendEventAndValidation(t *testing.T) {
 	t.Parallel()
 	st := openAccountingTestStore(t)
 	receiver := accounting.NewReceiver(st, clock.NewFixedClock(accountingInstant))
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return accounting.AppendReply(ctx, tx, "refusal-1", accounting.ActionInstructionRefused,
+			"CLM-1", accountingInstant, accounting.LiabilityHandoffRefused{})
+	})
+	if err == nil {
+		t.Fatal("accepted a handoff refusal as an instruction refusal")
+	}
 	raw := firstPostingPayload(t, testHandoffReference, testAmount)
 	event := delivery.Event{
 		ID: "evt-handoff-1", Source: accounting.FilingSource,

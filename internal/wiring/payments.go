@@ -3,12 +3,19 @@ package wiring
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -46,9 +53,21 @@ func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
 	return event, nil
 }
 
-// Payments deliveries acknowledge the wire contract only. Check instruction
-// ownership before routing any other source to the Filing handoff receiver.
-func accountingMessages(handoffs delivery.EventSender) delivery.EventSender {
+func paymentMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack) (*accounting.Service, error) {
+	hasRule := func(kind string) bool {
+		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
+			return rule.Kind == kind
+		})
+	}
+	publish := func(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.InstructionRefused) error {
+		return simulated.AppendReply(ctx, tx, "instruction-refused-"+id, simulated.ActionInstructionRefused, r.Reference, at, r)
+	}
+	return accounting.NewService(hasRule, accounting.TouristRefundHandler(st, c, pack, publish))
+}
+
+// Check ownership before routing other sources to the Filing handoff receiver.
+// Payments messages without an active movement still only acknowledge the contract.
+func accountingMessages(handoffs delivery.EventSender, service *accounting.Service) delivery.EventSender {
 	return delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		action, prefixed := strings.CutPrefix(event.Type, paymentcontract.TypePrefix)
 		if _, ok := paymentcontract.Instructions()[event.Action]; ok && event.Source != payments.Source {
@@ -64,7 +83,15 @@ func accountingMessages(handoffs delivery.EventSender) delivery.EventSender {
 			_, err := accounting.ReadPaymentCleared(event.Data)
 			return err
 		}
-		_, err := accounting.ReadPaymentInstruction(event.Source, action, event.Data)
-		return err
+		in, err := accounting.ReadPaymentInstruction(event.Source, action, event.Data)
+		if err != nil {
+			return err
+		}
+		if _, ok := in.(*paymentcontract.TouristRefundPaid); ok {
+			return service.DispatchMovement(ctx, accounting.MovementInstruction{
+				Source: event.Source, Kind: accounting.TouristRefundKind, EventID: event.ID, Payment: in,
+			})
+		}
+		return nil
 	})
 }

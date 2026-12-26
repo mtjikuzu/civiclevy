@@ -188,13 +188,10 @@ func (r *Receiver) applyHandoffTx(ctx context.Context, tx pgx.Tx, reply *Reply,
 		return err
 	}
 	ack := buildAcknowledged(handoff.HandoffReference, refs, journalReference, now)
-	event, err := newOutboxEvent(ctx, tx,
+	err = AppendReply(ctx, tx,
 		deterministicID("accounting-ack", handoff.HandoffReference+"|"+digest),
 		ActionLiabilityHandoffAcknowledged, handoff.HandoffReference, now, ack)
 	if err != nil {
-		return err
-	}
-	if err := appendOutbox(ctx, tx, event); err != nil {
 		return err
 	}
 	acknowledgedAt := now
@@ -211,25 +208,25 @@ func (r *Receiver) applyHandoffTx(ctx context.Context, tx pgx.Tx, reply *Reply,
 func (r *Receiver) recordRefusal(ctx context.Context, handoffReference, digest, reason string) error {
 	return r.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		now := r.clock.Now().UTC()
-		event, err := newOutboxEvent(ctx, tx,
+		return AppendReply(ctx, tx,
 			deterministicID("accounting-refused", handoffReference+"|"+digest+"|"+reason),
 			ActionLiabilityHandoffRefused, handoffReference, now,
 			buildRefused(handoffReference, reason))
-		if err != nil {
-			return err
-		}
-		return appendOutbox(ctx, tx, event)
 	})
 }
 
-func newOutboxEvent(ctx context.Context, tx pgx.Tx, id, action, subject string,
-	at time.Time, payload Payload,
-) (OutboxEvent, error) {
+// AppendReply shares the Accounting outbox and sequence between handoff
+// replies and refusals of Payments instructions in the caller's transaction.
+func AppendReply(ctx context.Context, tx pgx.Tx, id, action, subject string, at time.Time, payload Payload) error {
 	var sequence int
 	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
-		return OutboxEvent{}, fmt.Errorf("next accounting outbox sequence: %w", err)
+		return fmt.Errorf("next accounting outbox sequence: %w", err)
 	}
-	return NewEvent(id, action, subject, 1, sequence, at, payload)
+	event, err := NewEvent(id, action, subject, 1, sequence, at, payload)
+	if err != nil {
+		return err
+	}
+	return appendOutbox(ctx, tx, event)
 }
 
 func appendOutbox(ctx context.Context, tx pgx.Tx, event OutboxEvent) error {
