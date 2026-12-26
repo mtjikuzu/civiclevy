@@ -47,21 +47,23 @@ func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
 	if err != nil {
 		return HandoffResult{}, domain.ErrMalformedPayload
 	}
-	digest, err := handoffDigest(raw)
+	digest, err := instructionDigest(raw)
 	if err != nil {
 		return HandoffResult{}, err
 	}
 	result := HandoffResult{Request: request}
-	previous, err := result.lookup(ctx, tx)
+	key := result.key()
+	previous, err := key.lookup(ctx, tx)
 	if err != nil {
 		return HandoffResult{}, err
 	}
 	switch {
-	case previous == digest:
+	case previous.digest == digest:
+		result.JournalID, result.AppliedAt = previous.journalID, previous.appliedAt
 		result.Replayed = true
 		return result, nil
-	case previous != "":
-		result = HandoffResult{Request: request, Refusal: "handoff_reference_conflict"}
+	case previous.digest != "":
+		result.Refusal = "handoff_reference_conflict"
 	default:
 		result.Refusal = request.refusalReason(i.Pack)
 	}
@@ -76,7 +78,7 @@ func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
 		return HandoffResult{Request: request}, err
 	}
 	result.AppliedAt = i.Clock.Now().UTC().Truncate(time.Microsecond)
-	return result, result.recordApplied(ctx, tx, digest)
+	return result, key.recordApplied(ctx, tx, digest, result.JournalID, result.AppliedAt)
 }
 
 func (r LiabilityHandoffRequested) refusalReason(pack *countrypack.Pack) string {
@@ -102,7 +104,7 @@ func (r LiabilityHandoffRequested) refusalReason(pack *countrypack.Pack) string 
 
 // Match the simulation's digest over the full payload, including additive
 // fields. JSON object order and whitespace may change in the outbox.
-func handoffDigest(raw []byte) (string, error) {
+func instructionDigest(raw []byte) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var fields map[string]any

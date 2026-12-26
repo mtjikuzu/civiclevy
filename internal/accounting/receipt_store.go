@@ -1,0 +1,75 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+)
+
+type paymentAccount struct {
+	id      int64
+	taxType string
+}
+
+// Use an explicit account first. A liability alone also identifies its owner,
+// but never overrides an explicit registration. Neither status gates receipt.
+func receiptAccount(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, target *PaymentTarget) (paymentAccount, error) {
+	var account paymentAccount
+	if target == nil {
+		return account, nil
+	}
+	if target.RegistrationReference == "" {
+		err := tx.QueryRow(ctx, `SELECT a.id, a.tax_type FROM taxpayer_account a
+			JOIN liability l ON l.account_id=a.id WHERE l.liability_reference=$1 AND a.currency=$2`,
+			target.LiabilityReference, pack.Currency).Scan(&account.id, &account.taxType)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return account, nil
+		}
+		return account, err
+	}
+	account.taxType = target.TaxType
+	err := tx.QueryRow(ctx, `SELECT id FROM taxpayer_account
+		WHERE registration_reference=$1 AND tax_type=$2 AND currency=$3`,
+		target.RegistrationReference, target.TaxType, pack.Currency).Scan(&account.id)
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return account, err
+	}
+	// A registration can be known before its activation message opens the account.
+	var taxpayer string
+	err = tx.QueryRow(ctx, `SELECT taxpayer_reference FROM registration_view
+		WHERE registration_reference=$1 AND tax_type=$2`, target.RegistrationReference, target.TaxType).Scan(&taxpayer)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return account, nil
+	}
+	if err != nil {
+		return account, err
+	}
+	key := AccountKey{Registration: target.RegistrationReference, TaxType: target.TaxType, Currency: pack.Currency}
+	opened, err := FindOrOpenAccount(ctx, tx, pack, key, taxpayer)
+	account.id = opened.ID
+	return account, err
+}
+
+func (r PaymentCleared) grantCredit(ctx context.Context, tx pgx.Tx, accountID int64) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO credit (account_id,origin,origin_reference,effective_on)
+		VALUES ($1,'payment',$2,$3::text::date) RETURNING id`, accountID, r.PaymentReference, r.ValueDate).Scan(&id)
+	return id, err
+}
+
+func (r PaymentCleared) insertReceipt(ctx context.Context, tx pgx.Tx, entryID, creditID, minor int64) (string, error) {
+	var ref string
+	t := r.Target
+	err := tx.QueryRow(ctx, `INSERT INTO receipt
+		(source,payment_reference,entry_id,credit_id,amount_minor,value_on,channel,bank_account,
+		 purpose,registration_reference,tax_type,liability_reference,plan_reference,state)
+		VALUES ($1,$2,$3,$4,$5,$6::text::date,$7,$8,NULLIF($9,''),NULLIF($10,''),NULLIF($11,''),
+		        NULLIF($12,''),NULLIF($13,''),'applied') RETURNING receipt_reference`,
+		paymentcontract.Source, r.PaymentReference, entryID, creditID, minor, r.ValueDate, r.Channel, r.BankAccount,
+		t.Purpose, t.RegistrationReference, t.TaxType, t.LiabilityReference, t.PlanReference).Scan(&ref)
+	return ref, err
+}
