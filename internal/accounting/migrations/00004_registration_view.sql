@@ -1,16 +1,16 @@
 -- +goose Up
 CREATE TABLE accounting.inbox_event (
-    event_id text PRIMARY KEY CHECK (event_id <> '')
+    event_id text PRIMARY KEY CHECK (length(event_id) > 0)
 );
 
 -- A local copy of registry facts for account identity and officer scope.
 CREATE TABLE accounting.registration_view (
-    registration_reference text NOT NULL CHECK (registration_reference <> ''),
-    tax_type                text NOT NULL CHECK (tax_type <> ''),
-    taxpayer_reference      text NOT NULL CHECK (taxpayer_reference <> ''),
-    office                  text NOT NULL CHECK (office <> ''),
-    registration_status     text NOT NULL CHECK (registration_status <> ''),
-    tax_type_status         text NOT NULL CHECK (tax_type_status <> ''),
+    registration_reference text NOT NULL CHECK (length(registration_reference) > 0),
+    tax_type                text NOT NULL CHECK (length(tax_type) > 0),
+    taxpayer_reference      text NOT NULL CHECK (length(taxpayer_reference) > 0),
+    office                  text NOT NULL CHECK (length(office) > 0),
+    registration_status     text NOT NULL CHECK (length(registration_status) > 0),
+    tax_type_status         text NOT NULL CHECK (length(tax_type_status) > 0),
     registry_revision       integer NOT NULL CHECK (registry_revision > 0),
     PRIMARY KEY (registration_reference, tax_type)
 );

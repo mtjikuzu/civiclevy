@@ -25,7 +25,7 @@ func TestRegistrationView(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Init(ctx); err != nil {
+	if err := st.ApplyRuntimeGrants(ctx); err != nil {
 		t.Fatal(err)
 	}
 
