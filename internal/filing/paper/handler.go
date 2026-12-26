@@ -92,8 +92,14 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	receipts := idempotent.Handler(http.HandlerFunc(h.handleCreate))
 	createPrepopulated := idempotent.Handler(http.HandlerFunc(h.handleCreatePrepopulated))
 	printPrepopulated := idempotent.Handler(http.HandlerFunc(h.handlePrintPrepopulated))
+	assembleBatches := idempotent.Handler(http.HandlerFunc(h.handleAssembleBatches))
+	confirmBatch := idempotent.Handler(http.HandlerFunc(h.handleConfirmBatch))
 	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
+	mux.Handle(PaperBatchesPath, assembleBatches.ServeHTTP, httproute.POST(paperBatchAssemblyAccess))
+	mux.Handle(PaperBatchPath, h.handleGetBatch, httproute.GET(paperBatchReadAccess))
+	mux.Handle(PaperBatchConfirmationPath, confirmBatch.ServeHTTP,
+		httproute.POST(paperBatchConfirmationAccess))
 	mux.Handle(FilingReceiptPrintsPath, h.handlePrint, httproute.POST(filingReceiptPrintAccess))
 	mux.Handle(IntakeCorrectionsPath, h.handleIntakeCorrection, httproute.POST(intakeCorrectionAccess))
 	mux.Handle(PrepopulatedReturnsForObligationPath, createPrepopulated.ServeHTTP,

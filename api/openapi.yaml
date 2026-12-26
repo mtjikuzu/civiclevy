@@ -1949,6 +1949,110 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches:
+    post:
+      operationId: post_api_v1_paper_batches
+      tags: [Filing]
+      summary: Assemble paper batches for an office
+      description: A dispatch officer triggers the claimed filing_paper_batches job for their active office, grouping received single and double capture paper documents by office and return type into batches of at most the pack filing.paper.maxBatchSize, oldest first. Each document joins one batch and moves from received to batched, and no batch mixes offices or return types. Batches start in state created; a repeat run never places a document in a second batch. A caller without the dispatch_officer role receives 403 role_missing; an unassigned office or a requested office outside the caller's active office receives 403 office_scope.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [dispatch_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A dispatch officer whose active office is assigned and in scope may assemble paper batches for that office. A caller without the dispatch_officer role receives 403 role_missing; an unassigned office or a requested office outside the caller's active office receives 403 office_scope.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaperBatchAssemblyRequest' }
+            examples:
+              example: { $ref: '#/components/examples/PaperBatchAssemblyRequestExample' }
+      responses:
+        '201':
+          description: Paper batches assembled for the office
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatchAssembly' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchAssemblyExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches/{batch}:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Paper batch reference returned when the batch was assembled.
+        schema: { type: string }
+        example: paper-batch-example-1
+    get:
+      operationId: get_api_v1_paper_batches_batch
+      tags: [Filing]
+      summary: Read a paper batch and its contents
+      description: Returns one paper batch with its state, system count, sent and received counts, allocation, revision and its documents in oldest-first order. An officer or in-scope staff member whose active office matches the batch office may read it. A caller without an allowed role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      x-access-policy:
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, dispatch_officer, intake_officer, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer or in-scope staff in the paper batch's office may read it with its documents. A caller without an allowed role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      responses:
+        '200':
+          description: Paper batch with its documents
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatch' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches/{batch}/confirmation:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Paper batch reference returned when the batch was assembled.
+        schema: { type: string }
+        example: paper-batch-example-1
+    post:
+      operationId: post_api_v1_paper_batches_batch_confirmation
+      tags: [Filing]
+      summary: Confirm a paper batch's contents
+      description: A dispatch officer confirms the contents of a created paper batch, moving it to prepared and incrementing its revision without changing its documents. A batch not in state created answers 409 invalid_state at /state. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [dispatch_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A dispatch officer whose active office matches the paper batch office may confirm its contents. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in created answers 409 invalid_state.
+      responses:
+        '200':
+          description: Paper batch contents confirmed and prepared
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatch' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchPreparedExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/paper-receipts:
     post:
       operationId: post_api_v1_paper_receipts
@@ -15493,6 +15597,45 @@ components:
           type: array
           description: Mandatory checklist codes still missing from the document.
           items: { type: string }
+    PaperBatchAssemblyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        office: { type: string, description: Office to assemble batches for; defaults to the caller's active office. }
+    PaperBatchDocument:
+      type: object
+      required: [reference, receipt, obligation, stamp_date, state, revision]
+      properties:
+        reference: { type: string }
+        receipt: { type: string }
+        obligation: { type: string }
+        stamp_date: { type: string, format: date }
+        state: { type: string, enum: [received, in_capture, batched, missing, discarded, captured, corrected] }
+        revision: { type: integer, minimum: 1 }
+    PaperBatch:
+      type: object
+      required: [reference, office, return_type, state, system_count, sent_count, received_count, allocated_to, revision, documents]
+      properties:
+        reference: { type: string }
+        office: { type: string }
+        return_type: { type: string }
+        state: { type: string, enum: [created, prepared, sent, received, allocated, pending_reallocation, completed] }
+        system_count: { type: integer, minimum: 0 }
+        sent_count: { type: integer, minimum: 0 }
+        received_count: { type: integer, minimum: 0 }
+        allocated_to: { type: string }
+        revision: { type: integer, minimum: 1 }
+        documents:
+          type: array
+          items: { $ref: '#/components/schemas/PaperBatchDocument' }
+    PaperBatchAssembly:
+      type: object
+      required: [office, batches]
+      properties:
+        office: { type: string }
+        batches:
+          type: array
+          items: { $ref: '#/components/schemas/PaperBatch' }
     PaperDocument:
       type: object
       required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision, incomplete, missing_attachments, attachments]
@@ -17920,6 +18063,65 @@ components:
         revision: 1
         history:
           - { sequence: 1, from_state: '', to_state: proposed, cause: proposed, actor: principal-intake-a, recorded_at: '2027-01-19T09:00:00Z' }
+    PaperBatchAssemblyRequestExample:
+      value:
+        office: A
+    PaperBatchAssemblyExample:
+      value:
+        office: A
+        batches:
+          - reference: paper-batch-example-1
+            office: A
+            return_type: vat_monthly
+            state: created
+            system_count: 20
+            sent_count: 0
+            received_count: 0
+            allocated_to: ''
+            revision: 1
+            documents:
+              - reference: paper-example-1
+                receipt: receipt-000001
+                obligation: obligation-example-1
+                stamp_date: '2027-01-19'
+                state: batched
+                revision: 2
+    PaperBatchExample:
+      value:
+        reference: paper-batch-example-1
+        office: A
+        return_type: vat_monthly
+        state: created
+        system_count: 20
+        sent_count: 0
+        received_count: 0
+        allocated_to: ''
+        revision: 1
+        documents:
+          - reference: paper-example-1
+            receipt: receipt-000001
+            obligation: obligation-example-1
+            stamp_date: '2027-01-19'
+            state: batched
+            revision: 2
+    PaperBatchPreparedExample:
+      value:
+        reference: paper-batch-example-1
+        office: A
+        return_type: vat_monthly
+        state: prepared
+        system_count: 20
+        sent_count: 0
+        received_count: 0
+        allocated_to: ''
+        revision: 2
+        documents:
+          - reference: paper-example-1
+            receipt: receipt-000001
+            obligation: obligation-example-1
+            stamp_date: '2027-01-19'
+            state: batched
+            revision: 2
     PaperReceiptRequestExample:
       value:
         tin: '000000012'
