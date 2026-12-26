@@ -53,7 +53,7 @@ func requestSetupWithPost(t *testing.T, post func(context.Context, pgx.Tx, examp
 func exampleRequests(t *testing.T, s *Requests, post func(context.Context, pgx.Tx, examplePayload) error) requestFixture {
 	t.Helper()
 	kind := RequestKind[examplePayload]{
-		Name: "example", Permission: makeRequest,
+		Name: exampleKind, Permission: makeRequest,
 		Validate: func(_ context.Context, _ pgx.Tx, p examplePayload) error {
 			if p.Note == "" {
 				return domain.NewConflict(domain.ReasonInvalidState, "/note", "A note is required.")

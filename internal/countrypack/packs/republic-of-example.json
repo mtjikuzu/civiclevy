@@ -29,7 +29,7 @@
   "name": "Republic of Example",
   "accounting": {
     "approvals": {
-      "example": {
+      "adjustment": {
         "bands": [
           {"from": "0", "until": "10", "chain": [{"role": "accounting_supervisor", "minimum": 1}]},
           {"from": "10", "chain": [{"role": "accounting_supervisor", "minimum": 1}, {"role": "chief_accountant", "minimum": 1}]}

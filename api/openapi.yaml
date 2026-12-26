@@ -4066,7 +4066,7 @@ paths:
               example:
                 id: 7
                 request_reference: AR-7
-                kind: example
+                kind: adjustment
                 maker: principal-accounting-a
                 amount: '10.00'
                 state: draft
@@ -4108,7 +4108,7 @@ paths:
               example:
                 id: 7
                 request_reference: AR-7
-                kind: example
+                kind: adjustment
                 maker: principal-accounting-a
                 amount: '10.00'
                 state: pending_approval
@@ -4153,7 +4153,7 @@ paths:
               example:
                 id: 7
                 request_reference: AR-7
-                kind: example
+                kind: adjustment
                 maker: principal-accounting-a
                 amount: '10.00'
                 state: sent_back
@@ -4199,7 +4199,7 @@ paths:
               example:
                 id: 7
                 request_reference: AR-7
-                kind: example
+                kind: adjustment
                 maker: principal-accounting-a
                 amount: '10.00'
                 state: cancelled

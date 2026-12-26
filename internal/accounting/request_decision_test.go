@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	exampleKind    = "example"
+	exampleKind    = "adjustment"
 	decisionPath   = "/decision"
 	approveTwo     = `{"revision":2,"decision":"approve"}`
 	approveThree   = `{"revision":3,"decision":"approve"}`
