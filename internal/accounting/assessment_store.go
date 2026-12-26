@@ -3,12 +3,17 @@ package accounting
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 type assessedLiability struct {
 	id                    int64
+	revision              int
 	reference, settlement string
 	created               bool
 }
@@ -22,15 +27,15 @@ func findOrCreateLiability(ctx context.Context, tx pgx.Tx, accountID int64, r Li
 	err := tx.QueryRow(ctx, `INSERT INTO liability
 		(account_id, origin, origin_reference, period_start, period_end, settlement)
 		VALUES ($1,$2,$3,$4::text::date,$5::text::date,$6)
-		ON CONFLICT DO NOTHING RETURNING id, liability_reference, settlement`,
-		accountID, origin, r.ReturnType, r.PeriodStart, r.PeriodEnd, settlement).Scan(&l.id, &l.reference, &l.settlement)
+		ON CONFLICT DO NOTHING RETURNING id, liability_reference, settlement, revision`,
+		accountID, origin, r.ReturnType, r.PeriodStart, r.PeriodEnd, settlement).Scan(&l.id, &l.reference, &l.settlement, &l.revision)
 	l.created = err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Read in a fresh snapshot after waiting on a competing first post.
-		err = tx.QueryRow(ctx, `SELECT id, liability_reference, settlement FROM liability
+		err = tx.QueryRow(ctx, `SELECT id, liability_reference, settlement, revision FROM liability
 			WHERE account_id=$1 AND origin IN ('return','deemed') AND origin_reference=$2
-			AND period_start=$3::text::date AND period_end=$4::text::date`,
-			accountID, r.ReturnType, r.PeriodStart, r.PeriodEnd).Scan(&l.id, &l.reference, &l.settlement)
+			AND period_start=$3::text::date AND period_end=$4::text::date FOR NO KEY UPDATE`,
+			accountID, r.ReturnType, r.PeriodStart, r.PeriodEnd).Scan(&l.id, &l.reference, &l.settlement, &l.revision)
 	}
 	return l, err
 }
@@ -65,11 +70,10 @@ func (l assessedLiability) recordAssessment(ctx context.Context, tx pgx.Tx, r Li
 	}
 	// The same business entry can be redelivered under another handoff key.
 	for i, e := range r.Entries {
-		part := entries[i].Parts[0]
-		minor := part.Amount.MinorUnits()
-		if part.CreditAssessment {
-			minor = -minor
+		if entries[i].ReversesEntryID != nil {
+			continue
 		}
+		minor := entries[i].Parts[0].assessmentMinor()
 		batch.Queue(`INSERT INTO assessment
 			(entry_id,liability_id,return_reference,version_no,amount_minor,filed_on,first_filed_on,filed_at,
 			 days_late,late_filings_in_lookback,nil,deemed,cause)
@@ -78,4 +82,65 @@ func (l assessedLiability) recordAssessment(ctx context.Context, tx pgx.Tx, r Li
 			r.FiledOn, r.FirstFiledOn, r.FiledAt, r.Lateness.DaysLate, r.Lateness.LateFilingsInLookback, r.Lateness.Nil, r.Lateness.Deemed, r.Cause)
 	}
 	return tx.SendBatch(ctx, &batch).Close()
+}
+
+// Each nonzero assessment posts one debit and one credit.
+type assessmentAccounts struct {
+	debit, credit string
+}
+
+func (l assessedLiability) reverseAssessment(ctx context.Context, tx pgx.Tx, accountID int64, ref string, entry *postingEntry) error {
+	var id, minor, creditID int64
+	var effective time.Time
+	var original assessmentAccounts
+	err := tx.QueryRow(ctx, `SELECT e.id,e.effective_on,a.amount_minor,
+		coalesce(d.ledger_account,''),coalesce(c.ledger_account,''),coalesce(c.credit_id,0)
+		FROM ledger_entry e JOIN assessment a ON a.entry_id=e.id
+		LEFT JOIN ledger_line d ON d.entry_id=e.id AND d.side='debit'
+		LEFT JOIN ledger_line c ON c.entry_id=e.id AND c.side='credit'
+		WHERE e.source=$1 AND e.kind=$2 AND e.business_reference=$3 AND a.liability_id=$4`,
+		handoffSource, assessmentKind, ref, l.id).Scan(&id, &effective, &minor, &original.debit, &original.credit, &creditID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errReversalTargetNotPosted
+	}
+	if err != nil {
+		return err
+	}
+	part := &entry.Parts[0]
+	if minor != part.assessmentMinor() {
+		return ErrBusinessReferenceConflict
+	}
+	entry.ReversesEntryID, entry.EffectiveOn = &id, effective.Format(time.DateOnly)
+	part.original, part.CreditAssessment = &original, false
+	if minor < 0 {
+		part.Debit = postingTarget{AccountID: accountID, CreditID: creditID}
+	} else {
+		part.Credit = postingTarget{AccountID: accountID, LiabilityID: l.id}
+	}
+	return nil
+}
+
+// Let business-key replays return their original journal before the unique
+// reversal link arbitrates competing attempts under different keys.
+func assessmentPostingError(err error) error {
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.ConstraintName == "ledger_reversed_once" {
+		return errReversalAlreadyApplied
+	}
+	return err
+}
+
+func (l assessedLiability) hasOpenTax(ctx context.Context, tx pgx.Tx) (bool, error) {
+	var open bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM liability_balance
+		WHERE liability_id=$1 AND component='TAXLB' AND debit_minor>credit_minor)`, l.id).Scan(&open)
+	return open, err
+}
+
+func (l assessedLiability) updateSettlement(ctx context.Context, tx pgx.Tx, previous string) error {
+	tag, err := tx.Exec(ctx, `UPDATE liability SET settlement=$1, revision=revision+1
+		WHERE id=$2 AND revision=$3 AND settlement=$4`, l.settlement, l.id, l.revision, previous)
+	if err == nil && tag.RowsAffected() == 0 {
+		return domain.NewConflict(domain.ReasonRevisionConflict, "/revision", "The liability changed while posting.")
+	}
+	return err
 }
