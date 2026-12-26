@@ -19,7 +19,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
-	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -144,8 +143,6 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	}); err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	yearEndFiling := simulatedfiling.NewYearEndConsumer(st, c)
-	resumptionFiling := simulatedfiling.NewResumptionConsumer(st, c)
 	inbox := newFilingInbox(moduleStores.filing, c, pack, reader)
 	instructions := newFilingInstructionReceiver(moduleStores.filing, c, pack)
 	for _, destination := range outbox.TaskDestinationNames() {
@@ -166,7 +163,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 		var sender delivery.Sender = router
 		if destination == outbox.TaskDestinationFiling {
 			subscriptions, sender, destinationGrant = filingDestinationSetup(subscriptions, router,
-				yearEndFiling, resumptionFiling, inbox, instructions)
+				inbox, instructions)
 			eventSender = filingEventSender{inbox: inbox}
 		}
 		if err := registry.Register(delivery.Destination{
@@ -222,12 +219,10 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 }
 
 // filingDestinationSender routes year end changes and filing resumptions to
-// the local Filing consumers while keeping clearance task events on the task
-// router.
+// the Filing inbox and instruction comparison receiver while keeping clearance
+// task events on the task router.
 type filingDestinationSender struct {
 	router       delivery.Sender
-	yearEnd      delivery.Receiver
-	resumption   delivery.Receiver
 	inbox        *filing.ViewReceiver
 	instructions *filing.InstructionReceiver
 }
@@ -249,9 +244,6 @@ func (s filingDestinationSender) Send(ctx context.Context, destination string, e
 	case outbox.EventType(outbox.ActionYearEndChange):
 		return s.deliverYearEndChange(ctx, destination, event)
 	case outbox.EventType(outbox.ActionFilingResumption):
-		if err := s.resumption.Receive(ctx, destination, event); err != nil {
-			return err
-		}
 		return s.deliverInstruction(ctx, destination, event)
 	case filing.EventTypeFilingRegistrationStart, filing.EventTypeTypeRegistrationActivated,
 		filing.EventTypeTypeRegistrationSuspended, filing.EventTypeTypeRegistrationReactivated,
@@ -297,9 +289,6 @@ func (s filingDestinationSender) deliverYearEndChange(ctx context.Context, desti
 		if err := s.inbox.Receive(ctx, destination, converted); err != nil {
 			return err
 		}
-	}
-	if err := s.yearEnd.Receive(ctx, destination, event); err != nil {
-		return err
 	}
 	return s.deliverInstruction(ctx, destination, event)
 }

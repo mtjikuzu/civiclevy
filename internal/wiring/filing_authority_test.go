@@ -26,8 +26,8 @@ func TestBuildRefusesInstructionAuthorityWhenRealFilingSelected(t *testing.T) {
 		t.Fatalf("restore pause authority to fact: %v", err)
 	}
 	services, err = Build(registry, pack, c, func(key string) string { return env[key] },
-		slog.New(slog.DiscardHandler))
+		slog.New(slog.DiscardHandler), WithFilingStore(filingStore))
 	if err != nil || services == nil {
-		t.Fatalf("Build without real Filing = %v, %v; want simulated Filing to start", services, err)
+		t.Fatalf("Build with fact authority = %v, %v; want services to start", services, err)
 	}
 }
