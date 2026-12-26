@@ -190,10 +190,7 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 		entry := resolvedEntry{postingEntry: e, effective: effective}
 		var credits []postingLine
 		for _, part := range e.Parts {
-			rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
-				Kind: e.Kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
-				CreditAssessment: part.CreditAssessment,
-			}, day)
+			rule, err := p.resolveRule(e.Kind, part, day)
 			if err != nil {
 				return nil, nil, fmt.Errorf("resolve %s posting: %w", e.Kind, err)
 			}
@@ -209,4 +206,21 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 		resolved = append(resolved, entry)
 	}
 	return resolved, rules, nil
+}
+
+func (p journalPoster) resolveRule(kind string, part postingPart, day string) (countrypack.PostingRule, error) {
+	rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
+		Kind: kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
+		CreditAssessment: part.CreditAssessment,
+	}, day)
+	if err != nil || kind != paymentKind {
+		return rule, err
+	}
+	// A wildcard payment rule may select a different bank's cash account.
+	if !slices.ContainsFunc(p.pack.Accounting.BankAccounts, func(bank countrypack.BankAccount) bool {
+		return bank.Code == part.BankAccount && bank.ChartAccount == rule.Debit
+	}) {
+		return countrypack.PostingRule{}, countrypack.ErrMissingPolicy
+	}
+	return rule, nil
 }

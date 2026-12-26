@@ -104,8 +104,8 @@ func (f Fixtures) ClearedPayment(paymentRef string, minor int64) Payload {
 	return Payload{
 		"schema_id": "PaymentCleared", "schema_version": 1,
 		"payment_reference": paymentRef, amountField: f.amount(minor), "currency": f.Pack.Currency,
-		"value_on": countrypack.StatutoryDay(f.Pack, f.Clock.Now()),
-		"channel":  "bank_transfer", "bank_account": "collections",
+		"value_date": countrypack.StatutoryDay(f.Pack, f.Clock.Now()),
+		"channel":    "bank_transfer", "bank_account": "collections",
 		"target": Payload{"registration_reference": f.Registration, "tax_type": f.vat.TaxType},
 	}
 }
