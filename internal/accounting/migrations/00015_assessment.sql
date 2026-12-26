@@ -4,7 +4,7 @@ CREATE TABLE accounting.liability (
     liability_reference text GENERATED ALWAYS AS ('LIAB-' || id::text) STORED UNIQUE,
     account_id bigint NOT NULL REFERENCES accounting.taxpayer_account(id),
     origin text NOT NULL CHECK (origin IN ('return', 'deemed', 'plan', 'penalty', 'fee')),
-    origin_reference text NOT NULL CHECK (btrim(origin_reference) <> ''),
+    origin_reference text NOT NULL CHECK (length(btrim(origin_reference)) > 0),
     period_start date NOT NULL,
     period_end date NOT NULL CHECK (period_end > period_start),
     settlement text NOT NULL CHECK (settlement IN ('open', 'part_settled', 'settled', 'void')),
@@ -30,7 +30,7 @@ CREATE TABLE accounting.liability_due_date (
     liability_id bigint NOT NULL REFERENCES accounting.liability(id),
     due_on date NOT NULL,
     statutory_due_on date NOT NULL,
-    cause text NOT NULL CHECK (btrim(cause) <> ''),
+    cause text NOT NULL CHECK (length(btrim(cause)) > 0),
     recorded_at timestamptz NOT NULL
 );
 CREATE INDEX liability_due_history ON accounting.liability_due_date (liability_id, recorded_at, id);
@@ -38,7 +38,7 @@ CREATE INDEX liability_due_history ON accounting.liability_due_date (liability_i
 CREATE TABLE accounting.assessment (
     entry_id bigint PRIMARY KEY REFERENCES accounting.ledger_entry(id),
     liability_id bigint NOT NULL REFERENCES accounting.liability(id),
-    return_reference text NOT NULL CHECK (btrim(return_reference) <> ''),
+    return_reference text NOT NULL CHECK (length(btrim(return_reference)) > 0),
     version_no integer NOT NULL CHECK (version_no > 0),
     amount_minor bigint NOT NULL,
     filed_on date NOT NULL,
@@ -48,7 +48,7 @@ CREATE TABLE accounting.assessment (
     late_filings_in_lookback integer NOT NULL CHECK (late_filings_in_lookback >= 0),
     nil boolean NOT NULL,
     deemed boolean NOT NULL,
-    cause text NOT NULL CHECK (btrim(cause) <> '')
+    cause text NOT NULL CHECK (length(btrim(cause)) > 0)
 );
 CREATE INDEX assessment_liability ON accounting.assessment (liability_id, entry_id);
 
@@ -59,7 +59,7 @@ CREATE TRIGGER liability_due_date_append_only BEFORE UPDATE OR DELETE ON account
 
 CREATE TABLE accounting.liability_balance (
     liability_id bigint NOT NULL REFERENCES accounting.liability(id),
-    component text NOT NULL CHECK (btrim(component) <> ''),
+    component text NOT NULL CHECK (length(btrim(component)) > 0),
     debit_minor bigint NOT NULL CHECK (debit_minor >= 0),
     credit_minor bigint NOT NULL CHECK (credit_minor >= 0),
     PRIMARY KEY (liability_id, component)
