@@ -337,6 +337,8 @@ func assertSuccessStatus(t *testing.T, item specOperation, statuses map[string]b
 	}
 }
 
+const trialBalanceOperation = "get_api_v1_accounting_periods_period_trial_balance"
+
 func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
 	t.Helper()
 	_, hasBody := item.Op["requestBody"]
@@ -348,8 +350,13 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 		}
 		return
 	}
-	// A keyed write can conflict even without a request body.
-	if statuses["409"] {
+	// Final trial balances require current totals. Other bodyless conflicts
+	// come from keyed writes.
+	if item.OpID == trialBalanceOperation {
+		if !statuses["409"] {
+			t.Error("trial balance must document the final read conflict")
+		}
+	} else if statuses["409"] {
 		assertIdempotencyHeader(t, item)
 	}
 	for _, forbidden := range []string{"400", "413"} {
@@ -376,7 +383,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	case "post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
-		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period",
+		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period", trialBalanceOperation,
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
 		"post_api_v1_accounting_requests_request_decision",
 		"post_api_v1_accounting_requests_request_submission", "post_api_v1_accounting_requests_request_cancellation":
@@ -467,6 +474,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	responses := map[string]reflect.Type{
 		"AccountingRequest":                 reflect.TypeOf(accounting.Request{}),
 		"AccountingPeriod":                  reflect.TypeOf(accounting.Period{}),
+		"TrialBalance":                      reflect.TypeOf(accounting.TrialBalance{}),
+		"TrialBalanceAccount":               reflect.TypeOf(accounting.TrialBalanceAccount{}),
+		"TrialBalanceControl":               reflect.TypeOf(accounting.TrialBalanceControl{}),
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
 		"TaskNotice":                        reflect.TypeOf(clearance.TaskNotice{}),
 		"Profile":                           reflect.TypeOf(party.Profile{}),

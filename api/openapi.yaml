@@ -236,6 +236,7 @@ info:
     - `obligation_filed`
     - `upload_in_progress`
     - `job_running`
+    - `totals_not_current`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -4001,6 +4002,44 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/accounting-periods/{period}/trial-balance:
+    get:
+      operationId: get_api_v1_accounting_periods_period_trial_balance
+      tags: [Accounting]
+      summary: Read the cumulative trial balance through a posting month
+      description: Includes every chart leaf and the taxpayer controls at the same journal cutoff. A final read returns 409 with totals_not_current if any journal through the month remains uncounted.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read trial balances.
+      parameters:
+        - { name: period, in: path, required: true, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }, example: '2026-03' }
+        - { name: final, in: query, schema: { type: boolean, default: false }, description: Require current totals without closing the period. }
+      responses:
+        '200':
+          description: Cumulative leaf totals and taxpayer controls in the pack currency
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrialBalance' }
+              example:
+                period: '2026-03'
+                currency: example
+                complete_through_journal: JRN-000001
+                totals_current: true
+                total_debit: '12.34'
+                total_credit: '12.34'
+                accounts:
+                  - { code: '1100', debit: '12.34', credit: '0.00', balance: '12.34', control: { taxpayer_balance: '12.34', matches: true } }
+                  - { code: '4100', debit: '0.00', credit: '12.34', balance: '12.34' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-requests/{request}:
@@ -12887,6 +12926,35 @@ components:
         fiscal_year: { type: integer, description: Calendar year in which the fiscal year ends }
         state: { type: string, enum: [open, closing, closed] }
         revision: { type: integer, minimum: 1 }
+    TrialBalance:
+      type: object
+      required: [period, currency, complete_through_journal, totals_current, total_debit, total_credit, accounts]
+      properties:
+        period: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        currency: { type: string }
+        complete_through_journal: { type: string, description: Last counted journal reference through the month or empty before the first journal }
+        totals_current: { type: boolean, description: All journals through the selected month have been counted }
+        total_debit: { type: string }
+        total_credit: { type: string }
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/TrialBalanceAccount' }
+    TrialBalanceAccount:
+      type: object
+      required: [code, debit, credit, balance]
+      properties:
+        code: { type: string }
+        debit: { type: string }
+        credit: { type: string }
+        balance: { type: string, description: Net amount on the normal side of the account }
+        control: { $ref: '#/components/schemas/TrialBalanceControl' }
+    TrialBalanceControl:
+      type: object
+      description: Present only for taxpayer-level accounts
+      required: [taxpayer_balance, matches]
+      properties:
+        taxpayer_balance: { type: string, description: Sum of the taxpayer account balances at the same cutoff }
+        matches: { type: boolean, description: The sum equals the chart account balance }
     AccountingDecision:
       type: object
       additionalProperties: false
@@ -13100,6 +13168,7 @@ components:
         - obligation_filed
         - upload_in_progress
         - job_running
+        - totals_not_current
 
     ForbiddenReason:
       type: string

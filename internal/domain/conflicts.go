@@ -185,8 +185,9 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
 
-	ReasonAlreadyVoted Code = "already_voted"
-	ReasonJobRunning   Code = "job_running"
+	ReasonJobRunning       Code = "job_running"
+	ReasonTotalsNotCurrent Code = "totals_not_current"
+	ReasonAlreadyVoted     Code = "already_voted"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
@@ -262,7 +263,7 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
-		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonAlreadyVoted,
+		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted,
 	}
 }
 

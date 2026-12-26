@@ -17,21 +17,25 @@ const noRouteScope = "none"
 // Shared ledger reads for officers.
 const (
 	PeriodPath         = "/api/v1/accounting-periods/{period}"
+	TrialBalancePath   = PeriodPath + "/trial-balance"
 	LedgerAccountsPath = "/api/v1/ledger-accounts"
 	LedgerAccountPath  = LedgerAccountsPath + "/{code}"
 )
 
 // NewPeriodHandler reads an existing posting month without opening one.
 func NewPeriodHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) http.Handler {
-	reader := ledgerReader{store: st, roles: pack.Permissions[readAccount], writer: writer, kind: periodKind}
+	reader := ledgerReader{store: st, pack: pack, writer: writer, kind: periodKind}
 	mux := httproute.NewMux()
 	mux.Handle(PeriodPath, reader.serve, reader.access("accounting periods"))
+	trial := reader
+	trial.kind = trialBalanceKind
+	mux.Handle(TrialBalancePath, trial.serve, trial.access("trial balances"))
 	return mux
 }
 
 // NewChartHandler serves the chart for officers with account read permission.
 func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) http.Handler {
-	reader := ledgerReader{store: st, roles: pack.Permissions[readAccount], writer: writer, kind: "ledger_account"}
+	reader := ledgerReader{store: st, pack: pack, writer: writer, kind: "ledger_account"}
 	access := reader.access("the shared chart")
 	mux := httproute.NewMux()
 	mux.Handle(LedgerAccountsPath, reader.serve, access)
@@ -41,7 +45,7 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 
 func (s ledgerReader) access(resource string) httproute.MethodAccess {
 	return httproute.GET(httproute.Access{
-		Roles: s.roles, Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
+		Roles: s.pack.Permissions[readAccount], Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
 		Description: "Officers with read_account permission and an assigned office can read " + resource + ".",
 	})
 }
@@ -55,12 +59,13 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := auth.PrincipalFrom(r.Context())
 	key := r.PathValue("code")
-	if s.kind == periodKind {
+	if s.kind == periodKind || s.kind == trialBalanceKind {
 		key = r.PathValue("period")
 	}
 	params := r.URL.Query()
 	result, err := s.read(r.Context(), ledgerRequest{
-		actor: actor, requestID: id, key: key, query: params.Get("q"), search: key == "" && params.Has("q"),
+		actor: actor, requestID: id, key: key, final: params.Get("final") == "true",
+		query: params.Get("q"), search: key == "" && params.Has("q"),
 	})
 	switch {
 	case errors.Is(err, errShortQuery):
