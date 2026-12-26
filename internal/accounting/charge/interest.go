@@ -46,27 +46,69 @@ func SimpleInterest(principal []PrincipalPeriod, rates []InterestRate, count Day
 	if len(principal) == 0 {
 		return domain.Money{}, ErrPrincipal
 	}
+	unit := principal[0].Unpaid
+	zero, err := unit.Sub(unit)
+	if err != nil {
+		return domain.Money{}, err
+	}
+	policy := InterestPolicy{DayCount: count, Rounding: rounding, Compounding: Simple}
+	return Interest(principal, rates, policy, zero)
+}
+
+// Interest returns total interest due, including alreadyDue from outside this
+// timeline. Pass zero for a full replay from the due date. Only interest earned
+// on this timeline compounds. The first From is the due date and the last
+// unpaid period ends at settlement or the calculation cutoff.
+func Interest(principal []PrincipalPeriod, rates []InterestRate, policy InterestPolicy, alreadyDue domain.Money) (domain.Money, error) {
+	if err := policy.validate(); err != nil {
+		return domain.Money{}, err
+	}
 	if err := validateInterestRates(rates); err != nil {
 		return domain.Money{}, err
 	}
-	unit := principal[0].Unpaid
-	total := new(big.Rat)
+	if err := validatePrincipal(principal, alreadyDue); err != nil {
+		return domain.Money{}, err
+	}
+	// Trailing settled days cannot extend grace or erase a pre-payment cap.
+	for len(principal) > 1 && principal[len(principal)-1].Unpaid.MinorUnits() == 0 {
+		principal = principal[:len(principal)-1]
+	}
+	last := principal[len(principal)-1]
+	due, _ := time.Parse(time.DateOnly, principal[0].From)
+	end, _ := time.Parse(time.DateOnly, last.Until)
+	start := policy.start(due, end).Format(time.DateOnly)
+	a := accrual{rates: rates, policy: policy}
+	for _, period := range principal {
+		period.From = max(period.From, start)
+		if err := a.accruePeriod(period); err != nil {
+			return domain.Money{}, err
+		}
+	}
+	total := new(big.Rat).SetInt64(alreadyDue.MinorUnits())
+	return policy.cappedTotal(total.Add(total, &a.earned), last.Unpaid)
+}
+
+func validatePrincipal(principal []PrincipalPeriod, alreadyDue domain.Money) error {
+	if len(principal) == 0 || alreadyDue.MinorUnits() < 0 {
+		return ErrPrincipal
+	}
 	next := principal[0].From
+	if _, err := time.Parse(time.DateOnly, next); err != nil {
+		return ErrPrincipal
+	}
 	for _, period := range principal {
 		if period.From != next || period.Unpaid.MinorUnits() < 0 || period.Until <= period.From {
-			return domain.Money{}, ErrPrincipal
+			return ErrPrincipal
 		}
-		if _, err := unit.Compare(period.Unpaid); err != nil {
-			return domain.Money{}, err
+		if _, err := time.Parse(time.DateOnly, period.Until); err != nil {
+			return ErrPrincipal
 		}
-		var err error
-		rates, err = accruePeriod(total, period, rates, count)
-		if err != nil {
-			return domain.Money{}, err
+		if _, err := alreadyDue.Compare(period.Unpaid); err != nil {
+			return err
 		}
 		next = period.Until
 	}
-	return unit.RoundMinorUnits(total, rounding)
+	return nil
 }
 
 func validateInterestRates(rates []InterestRate) error {
@@ -86,59 +128,75 @@ func validateInterestRates(rates []InterestRate) error {
 	return nil
 }
 
-// Keep the current rate for the next principal period if it straddles the
-// boundary. Each iteration consumes a rate or finishes the period.
-func accruePeriod(total *big.Rat, period PrincipalPeriod, rates []InterestRate, count DayCount) ([]InterestRate, error) {
+type accrual struct {
+	rates               []InterestRate
+	policy              InterestPolicy
+	earned, capitalized big.Rat
+}
+
+// Each slice ends at a payment, rate change or (when compounding) month end.
+// The capitalized balance stays fixed through every slice of the same month.
+func (a *accrual) accruePeriod(period PrincipalPeriod) error {
 	from := period.From
 	for from < period.Until {
-		if len(rates) == 0 || rates[0].From > from {
-			return nil, ErrInterestRate
+		if len(a.rates) == 0 || a.rates[0].From > from {
+			return ErrInterestRate
 		}
-		rate := rates[0]
+		rate := a.rates[0]
 		if rate.Until != "" && rate.Until <= from {
-			rates = rates[1:]
+			a.rates = a.rates[1:]
 			continue
 		}
 		until := period.Until
 		if rate.Until != "" {
 			until = min(until, rate.Until)
 		}
-		fraction, err := count.yearFraction(from, until)
-		if err != nil {
-			return nil, err
-		}
 		annual, ok := new(big.Rat).SetString(rate.Annual.String())
 		if !ok {
-			return nil, ErrInterestRate
+			return ErrInterestRate
 		}
-		interest := new(big.Rat).SetInt64(period.Unpaid.MinorUnits())
-		interest.Mul(interest, annual).Mul(interest, fraction)
-		total.Add(total, interest)
+		// Timeline and rate boundaries have already been validated.
+		start, _ := time.Parse(time.DateOnly, from)
+		end, _ := time.Parse(time.DateOnly, until)
+		a.accrueRate(period.Unpaid, annual, start, end)
 		from = until
 	}
-	return rates, nil
+	return nil
 }
 
-func (count DayCount) yearFraction(from, until string) (*big.Rat, error) {
-	start, err := time.Parse(time.DateOnly, from)
-	if err != nil {
-		return nil, ErrPrincipal
+func (a *accrual) accrueRate(unpaid domain.Money, annual *big.Rat, start, end time.Time) {
+	if a.policy.Compounding == Monthly {
+		// Move to the first of the next month even when starting on the 31st.
+		boundary := start.AddDate(0, 1, 1-start.Day())
+		for !boundary.After(end) {
+			a.addInterest(unpaid, annual, start, boundary)
+			a.capitalized.Set(&a.earned)
+			start = boundary
+			boundary = boundary.AddDate(0, 1, 0)
+		}
 	}
-	end, err := time.Parse(time.DateOnly, until)
-	if err != nil {
-		return nil, ErrPrincipal
+	if start.Before(end) {
+		a.addInterest(unpaid, annual, start, end)
 	}
-	// Parse date labels at UTC midnight so clock changes cannot alter the count.
+}
+
+func (a *accrual) addInterest(unpaid domain.Money, annual *big.Rat, start, end time.Time) {
+	interest := new(big.Rat).SetInt64(unpaid.MinorUnits())
+	interest.Add(interest, &a.capitalized)
+	interest.Mul(interest, annual).Mul(interest, a.policy.DayCount.yearFraction(start, end))
+	a.earned.Add(&a.earned, interest)
+}
+
+func (count DayCount) yearFraction(start, end time.Time) *big.Rat {
+	// Dates are UTC midnights so clock changes cannot alter the count.
 	days := (end.Unix() - start.Unix()) / 86400
 	switch count {
 	case Act365:
-		return big.NewRat(days, 365), nil
+		return big.NewRat(days, 365)
 	case Act360:
-		return big.NewRat(days, 360), nil
-	case Thirty360:
-		return big.NewRat(day360(end)-day360(start), 360), nil
-	default:
-		return nil, ErrDayCount
+		return big.NewRat(days, 360)
+	default: // Thirty360
+		return big.NewRat(day360(end)-day360(start), 360)
 	}
 }
 
