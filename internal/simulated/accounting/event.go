@@ -142,6 +142,20 @@ func expectedSchema(action string) string {
 		return SchemaInstructionRefused
 	case ActionLiabilityHandoffRefused:
 		return SchemaLiabilityHandoffRefused
+	case "refund_reserved":
+		return "RefundReserved"
+	case "refund_ready":
+		return "RefundReady"
+	case "refund_settled":
+		return "RefundSettled"
+	case "refund_returned":
+		return "RefundReturned"
+	case "plan_booked":
+		return "PlanBooked"
+	case "plan_settled":
+		return "PlanSettled"
+	case "plan_unwound":
+		return "PlanUnwound"
 	default:
 		return ""
 	}

@@ -2,6 +2,7 @@ package payments
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
@@ -120,5 +122,30 @@ func TestPaymentTargetsAndRequiredFields(t *testing.T) {
 	}
 	if _, issues := BuildPaymentCleared(Message{Message: ActionPaymentCleared}, 2); len(issues) != 6 {
 		t.Errorf("missing fields = %v", issues)
+	}
+}
+
+func TestBuildInstructionEnforcesFieldsAndOwnsMarkers(t *testing.T) {
+	t.Parallel()
+	const base = `{"message":"refund_approved","refund_reference":"REF-2"`
+	for _, raw := range []string{
+		`[]`, `{"message":7}`, base + `,"schema_id":"RefundApproved"}`,
+		base + `,"schema_version":1}`, base + `,"amount":null}`,
+		base + `,"amount":"25","bank_account":"BANK-1"}`,
+	} {
+		if _, _, err := BuildMessage([]byte(raw), 2); !errors.Is(err, api.ErrBadJSON) {
+			t.Errorf("accepted invalid request %s: %v", raw, err)
+		}
+	}
+	if _, issues, err := BuildMessage([]byte(base+`,"amount":"12.301"}`), 2); err != nil || len(issues) != 1 || issues[0].Pointer != "/amount" {
+		t.Fatalf("excess precision: %v, %v", issues, err)
+	}
+	got, issues, err := BuildMessage([]byte(base+`,"amount":"25.5"}`), 3)
+	if err != nil || len(issues) > 0 || got.Subject != "REF-2" {
+		t.Fatalf("approval: %+v, %v, %v", got, issues, err)
+	}
+	in := got.Payload.(*paymentcontract.RefundAmount)
+	if in.Amount != "25.500" || in.SchemaID != "RefundApproved" || in.SchemaVersion != 1 {
+		t.Errorf("approval payload: %+v", in)
 	}
 }

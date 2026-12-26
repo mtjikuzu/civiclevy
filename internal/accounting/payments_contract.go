@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 // Versioned schema names for settlement evidence and refusals.
@@ -113,4 +114,27 @@ func BuildInstructionRefused(source, message, reference, reason string) (Instruc
 	marker := domain.VersionOne(SchemaInstructionRefused)
 	return InstructionRefused{SchemaID: marker.SchemaID, SchemaVersion: marker.SchemaVersion,
 		Source: source, Message: message, Reference: reference, Reason: reason}, nil
+}
+
+// ReadPaymentInstruction checks authority before interpreting the data. It
+// neither applies the instruction nor infers a business outcome from delivery.
+func ReadPaymentInstruction(source, action string, raw []byte) (paymentcontract.Instruction, error) {
+	def, ok := paymentcontract.Instructions()[action]
+	if !ok {
+		return nil, ErrKindUnknown
+	}
+	if source != paymentcontract.Source {
+		return nil, ErrSourceNotAuthorised
+	}
+	in := def.New()
+	if err := json.Unmarshal(raw, in); err != nil || in.Marker().SchemaID == "" {
+		return nil, domain.ErrMalformedPayload
+	}
+	if err := in.Marker().CheckSchema(def.Schema); err != nil {
+		return nil, err
+	}
+	if !paymentcontract.Valid(in) {
+		return nil, domain.ErrMalformedPayload
+	}
+	return in, nil
 }

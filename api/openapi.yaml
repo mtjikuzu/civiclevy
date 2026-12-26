@@ -629,7 +629,7 @@ paths:
     post:
       operationId: sendSimulatedPayment
       tags: [Simulated Payments]
-      summary: Enqueue cleared-payment evidence
+      summary: Enqueue cleared-payment evidence or a refund or plan instruction
       description: |
         Returns the new outbox event ID. Requires CIVICLEVY_PAYMENTS_MODE=simulated.
         Other modes return 403 simulated_sender_disabled. An unknown message
@@ -648,7 +648,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/SimulatedPaymentMessage'}
+            schema: {$ref: '#/components/schemas/SimulatedPaymentsRequest'}
             example:
               message: payment_cleared
               payment_reference: PAY-12
@@ -12107,6 +12107,121 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
+    SimulatedPaymentsRequest:
+      oneOf:
+        - {$ref: '#/components/schemas/SimulatedPaymentMessage'}
+        - {$ref: '#/components/schemas/SimulatedRefundReservationRequested'}
+        - {$ref: '#/components/schemas/SimulatedRefundCancelled'}
+        - {$ref: '#/components/schemas/SimulatedRefundApproved'}
+        - {$ref: '#/components/schemas/SimulatedRefundDisbursed'}
+        - {$ref: '#/components/schemas/SimulatedRefundFailed'}
+        - {$ref: '#/components/schemas/SimulatedRefundRecalled'}
+        - {$ref: '#/components/schemas/SimulatedRefundInterestDue'}
+        - {$ref: '#/components/schemas/SimulatedTouristRefundPaid'}
+        - {$ref: '#/components/schemas/SimulatedPlanActivated'}
+        - {$ref: '#/components/schemas/SimulatedPlanTerminated'}
+    SimulatedInstructionAmount:
+      type: string
+      pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$'
+      description: Decimal at the pack scale. Amounts and capital must be positive. Interest, penalty, residual and accelerated amount may be zero.
+    SimulatedLiabilityAmount:
+      type: object
+      additionalProperties: false
+      required: [liability_reference, amount]
+      properties:
+        liability_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+    SimulatedPlanInstalment:
+      type: object
+      additionalProperties: false
+      required: [number, due_date, capital, interest]
+      properties:
+        number: {type: integer, minimum: 1}
+        due_date: {type: string, format: date}
+        capital: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+        interest: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+    SimulatedRefundReservationRequested:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference, account_reference, amount]
+      properties:
+        message: {type: string, const: refund_reservation_requested}
+        refund_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+    SimulatedRefundCancelled:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference]
+      properties:
+        message: {type: string, const: refund_cancelled}
+        refund_reference: {type: string, minLength: 1}
+    SimulatedRefundApproved:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference, amount]
+      properties:
+        message: {type: string, const: refund_approved}
+        refund_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+    SimulatedRefundDisbursed:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference, amount, bank_account]
+      properties:
+        message: {type: string, const: refund_disbursed}
+        refund_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+        bank_account: {type: string, minLength: 1}
+    SimulatedRefundFailed:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference]
+      properties:
+        message: {type: string, const: refund_failed}
+        refund_reference: {type: string, minLength: 1}
+    SimulatedRefundRecalled:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference]
+      properties:
+        message: {type: string, const: refund_recalled}
+        refund_reference: {type: string, minLength: 1}
+    SimulatedRefundInterestDue:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference, days_of_delay]
+      properties:
+        message: {type: string, const: refund_interest_due}
+        refund_reference: {type: string, minLength: 1}
+        days_of_delay: {type: integer, minimum: 1}
+    SimulatedTouristRefundPaid:
+      type: object
+      additionalProperties: false
+      required: [message, claim_reference, amount, bank_account]
+      properties:
+        message: {type: string, const: tourist_refund_paid}
+        claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+        bank_account: {type: string, minLength: 1}
+    SimulatedPlanActivated:
+      type: object
+      additionalProperties: false
+      required: [message, plan_reference, account_reference, covered_liabilities, instalments]
+      properties:
+        message: {type: string, const: plan_activated}
+        plan_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        covered_liabilities: {type: array, minItems: 1, items: {$ref: '#/components/schemas/SimulatedLiabilityAmount'}}
+        instalments: {type: array, minItems: 1, items: {$ref: '#/components/schemas/SimulatedPlanInstalment'}}
+    SimulatedPlanTerminated:
+      type: object
+      additionalProperties: false
+      required: [message, plan_reference]
+      properties:
+        message: {type: string, const: plan_terminated}
+        plan_reference: {type: string, minLength: 1}
+        penalty: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
     SimulatedPaymentMessage:
       type: object
       additionalProperties: false

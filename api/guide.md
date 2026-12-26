@@ -2407,8 +2407,8 @@ if another officer repeats the command. An out-of-office reference returns 404.
 
 Only a `service` principal can `POST /api/v1/simulated-payments/messages`.
 Enable it with `CIVICLEVY_PAYMENTS_MODE=simulated`. An unset or different
-mode returns `403 simulated_sender_disabled`. The sender accepts evidence
-of clearance and creates an outbox event. It does not capture or post money.
+mode returns `403 simulated_sender_disabled`. The sender accepts clearance evidence,
+refund instructions and plan instructions. It does not capture or post money.
 
 ```json
 {
@@ -2428,6 +2428,32 @@ and tax type together, `liability_reference`, `plan_reference` or `purpose`.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.
+
+For refund and plan instructions, use the fields below alongside `message`.
+The sender supplies the source and v1 schema markers shown in the
+[Accounting catalogue](asyncapi-accounting.yaml). Use decimal strings for
+all amounts and ISO calendar dates for instalments.
+
+| Message | Fields |
+| --- | --- |
+| `refund_reservation_requested` | `refund_reference`, `account_reference`, `amount` |
+| `refund_cancelled`, `refund_failed`, `refund_recalled` | `refund_reference` |
+| `refund_approved` | `refund_reference`, `amount` |
+| `refund_disbursed` | `refund_reference`, `amount`, `bank_account` |
+| `refund_interest_due` | `refund_reference`, `days_of_delay` |
+| `tourist_refund_paid` | `claim_reference`, `amount`, `bank_account` |
+| `plan_activated` | `plan_reference`, `account_reference`, `covered_liabilities`, `instalments` |
+| `plan_terminated` | `plan_reference` and optional `penalty` |
+
+```json
+{
+  "message": "plan_activated",
+  "plan_reference": "PLAN-1",
+  "account_reference": "ACC-1",
+  "covered_liabilities": [{"liability_reference": "LIA-1", "amount": "10.00"}],
+  "instalments": [{"number": 1, "due_date": "2027-01-01", "capital": "10.00", "interest": "0.00"}]
+}
+```
 
 A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
