@@ -161,5 +161,8 @@ func publishFilingAssessmentNotice(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("append filing_assessment_notice event for %s/v%d: %w",
 			handoff.returnRef, versionNo, err)
 	}
-	return nil
+	return publishFilingCorrectionAppendix(ctx, tx, correctionAppendixPublication{
+		pack: pack, handoff: handoff, record: record,
+		assessmentNoticeNumber: noticeNumber, versionNo: versionNo, at: at,
+	})
 }
