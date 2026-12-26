@@ -33,10 +33,10 @@ func jobError(err error) error {
 	return err
 }
 
-func insertJob(ctx context.Context, tx pgx.Tx, kind, day, version string, at time.Time) (JobRun, error) {
+func insertJob(ctx context.Context, tx pgx.Tx, kind, day, version string, at time.Time, through *int64) (JobRun, error) {
 	r, err := scanJob(tx.QueryRow(ctx, `INSERT INTO accounting.job_run
-		(kind,as_of,pack_version,cutoff,started_at,state)
-		VALUES ($1,$2,$3,$4,$4,'claimed') RETURNING `+jobColumns, kind, day, version, at))
+		(kind,as_of,pack_version,cutoff,started_at,state,through_journal_id)
+		VALUES ($1,$2,$3,$4,$4,'claimed',$5) RETURNING `+jobColumns, kind, day, version, at, through))
 	if err != nil {
 		return r, err
 	}

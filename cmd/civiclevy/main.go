@@ -15,6 +15,7 @@ import (
 	"time"
 
 	apidocs "github.com/mtjikuzu/civiclevy/api"
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -150,8 +151,13 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	if services.FilingViewRepairer != nil {
 		dailyJobs = append(dailyJobs, services.FilingViewRepairer)
 	}
+	totals, err := accounting.NewJobWorker(ctx, stores.Accounting, c)
+	if err != nil {
+		return nil, err
+	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)
+	go totals.RunPeriodTotals(ctx, pack, logger)
 	go wiring.RunAccountingRegistrationFill(ctx, stores, pack, c, logger)
 	return services.Routes, nil
 }
