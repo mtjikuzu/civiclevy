@@ -23,9 +23,14 @@ const (
 	WorkKindHandoff = "handoff"
 	// WorkKindReviewFlag is the work list kind for flagged subjects.
 	WorkKindReviewFlag = "review_flag"
+	// WorkKindPaperReallocation is the work list kind for paper batches
+	// awaiting reallocation after every eligible officer was excluded.
+	WorkKindPaperReallocation = "paper_reallocation"
 
 	workSubjectLiabilityHandoff = "liability_handoff"
+	workSubjectPaperBatch       = "paper_batch"
 	workHandoffReasonStalled    = "stalled"
+	workPaperReasonReallocation = "pending_reallocation"
 )
 
 // WorkItem is one open filing request on an officer's work list.
@@ -112,6 +117,12 @@ func (s *RequestService) collectWork(ctx context.Context, actor auth.Principal,
 		}
 		items = append(items, requests...)
 	}
+	return s.appendOptionalWork(ctx, actor, kind, now, items)
+}
+
+func (s *RequestService) appendOptionalWork(ctx context.Context, actor auth.Principal,
+	kind string, now time.Time, items []WorkItem,
+) ([]WorkItem, error) {
 	if kind == "" || kind == WorkKindHandoff {
 		handoffs, err := s.listHandoffWork(ctx, actor, now)
 		if err != nil {
@@ -125,6 +136,13 @@ func (s *RequestService) collectWork(ctx context.Context, actor auth.Principal,
 			return nil, err
 		}
 		items = append(items, flagged...)
+	}
+	if kind == "" || kind == WorkKindPaperReallocation {
+		papers, err := s.listPaperReallocationWork(ctx, actor)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, papers...)
 	}
 	return items, nil
 }
@@ -169,7 +187,8 @@ func (s *RequestService) listRequestWork(ctx context.Context,
 }
 
 func validateWorkKind(pack *countrypack.Pack, kind string) error {
-	if kind == "" || kind == WorkKindHandoff || kind == WorkKindReviewFlag {
+	if kind == "" || kind == WorkKindHandoff || kind == WorkKindReviewFlag ||
+		kind == WorkKindPaperReallocation {
 		return nil
 	}
 	if configuredWorkKind(pack, kind) {
@@ -357,6 +376,75 @@ func buildFlagWorkItem(actor auth.Principal, row workFlagRow, subjectKind string
 		SubjectRevision: row.revision, AgeDays: age, Office: row.office,
 		MayDecide: true, Reason: row.flag,
 	}, true, nil
+}
+
+type workPaperReallocationRow struct {
+	reference string
+	office    string
+	revision  int
+	segments  []string
+}
+
+const workPaperReallocationQuery = `SELECT b.reference, b.office, b.revision,
+        COALESCE(array_agg(DISTINCT rv.segment) FILTER (WHERE rv.segment IS NOT NULL),
+                 '{}'::text[])
+ FROM paper_batch b
+ LEFT JOIN paper_document d ON d.batch = b.reference
+ LEFT JOIN registration_view rv
+   ON rv.registration_reference = d.registration_reference
+ WHERE b.state = $1
+ GROUP BY b.reference, b.office, b.revision
+ ORDER BY b.reference ASC`
+
+func (s *RequestService) listPaperReallocationWork(ctx context.Context,
+	actor auth.Principal,
+) ([]WorkItem, error) {
+	if !actor.HasRole(auth.RoleSupervisor) {
+		return []WorkItem{}, nil
+	}
+	rows, err := s.store.Query(ctx, workPaperReallocationQuery, "pending_reallocation")
+	if err != nil {
+		return nil, fmt.Errorf("list filing work paper reallocations: %w", err)
+	}
+	defer rows.Close()
+	items := make([]WorkItem, 0)
+	for rows.Next() {
+		var row workPaperReallocationRow
+		if err := rows.Scan(&row.reference, &row.office, &row.revision,
+			&row.segments); err != nil {
+			return nil, fmt.Errorf("scan filing work paper reallocation: %w", err)
+		}
+		if paperReallocationVisible(actor, row, s.pack) {
+			items = append(items, WorkItem{
+				Reference: row.reference, Kind: WorkKindPaperReallocation,
+				SubjectKind: workSubjectPaperBatch, SubjectReference: row.reference,
+				SubjectRevision: row.revision, Office: row.office,
+				MayDecide: false, Reason: workPaperReasonReallocation,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filing work paper reallocations: %w", err)
+	}
+	return items, nil
+}
+
+func paperReallocationVisible(actor auth.Principal, row workPaperReallocationRow,
+	pack *countrypack.Pack,
+) bool {
+	if actor.Office == "" || string(actor.Office) != row.office ||
+		!actor.OfficeScoped(actor.Office) {
+		return false
+	}
+	if len(row.segments) == 0 {
+		return StaffScopeAllows(actor, Assignment{Office: row.office}, pack)
+	}
+	for _, segment := range row.segments {
+		if !StaffScopeAllows(actor, Assignment{Office: row.office, Segment: segment}, pack) {
+			return false
+		}
+	}
+	return true
 }
 
 func loadWorkRequestRows(ctx context.Context, q requestQuerier, actorID, kind string,

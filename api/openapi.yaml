@@ -1652,12 +1652,12 @@ paths:
       operationId: get_api_v1_filing_work
       tags: [Filing]
       summary: List filing work for officers
-      description: Lists proposed filing requests, refused and stalled liability handoffs, and obligations and returns carrying a review flag visible to the caller's office and segment, ordered oldest first by age then reference. Each item carries its kind, subject, age in statutory local days, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. A refused handoff carries its refusal reason and a handoff waiting longer than the pack threshold carries reason stalled; a flagged obligation or return carries its review flag as reason. Optional kind narrows the list to one configured request kind, handoff, or review_flag.
+      description: Lists proposed filing requests, refused and stalled liability handoffs, obligations and returns carrying a review flag, and paper batches stuck in pending_reallocation for supervisors, visible to the caller's office and segment, ordered oldest first by age then reference. Each item carries its kind, subject, age in statutory local days, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. A refused handoff carries its refusal reason and a handoff waiting longer than the pack threshold carries reason stalled; a flagged obligation or return carries its review flag as reason; a pending_reallocation paper batch appears only for a supervisor with reason pending_reallocation and may_decide false. Optional kind narrows the list to one configured request kind, handoff, review_flag, or paper_reallocation.
       parameters:
         - name: kind
           in: query
           required: false
-          description: Filter the work list to one configured filing request kind, handoff, or review_flag.
+          description: Filter the work list to one configured filing request kind, handoff, review_flag, or paper_reallocation.
           schema: { type: string }
       x-access-policy:
         roles: [auditor, checker, commissioner, maker, service, supervisor]
@@ -1991,7 +1991,7 @@ paths:
       operationId: post_api_v1_paper_batches
       tags: [Filing]
       summary: Assemble paper batches for an office
-      description: A dispatch officer triggers the claimed filing_paper_batches job for their active office, grouping received single and double capture paper documents by office and return type into batches of at most the pack filing.paper.maxBatchSize, oldest first. Each document joins one batch and moves from received to batched, and no batch mixes offices or return types. Batches start in state created; a repeat run never places a document in a second batch. A caller without the dispatch_officer role receives 403 role_missing; an unassigned office or a requested office outside the caller's active office receives 403 office_scope.
+      description: A dispatch officer triggers the claimed filing_paper_batches job for their active office, grouping received single and double capture paper documents by office and return type into batches of at most the pack filing.paper.maxBatchSize, oldest first. Each document joins one batch and moves from received to batched, and no batch mixes offices or return types. Batches start in state created; a repeat run never places a document in a second batch. The run also allocates received and pending_reallocation paper batches in that office to the eligible capture officer with the fewest open documents, ties broken by officer id, skipping officers excluded from that batch. A caller without the dispatch_officer role receives 403 role_missing; an unassigned office or a requested office outside the caller's active office receives 403 office_scope.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -2089,6 +2089,51 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches/{batch}/allocation-rejections:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Paper batch reference returned when the batch was assembled.
+        schema: { type: string }
+        example: paper-batch-example-1
+    post:
+      operationId: post_api_v1_paper_batches_batch_allocation_rejections
+      tags: [Filing]
+      summary: Reject a paper batch allocation
+      description: The capture officer holding an allocated paper batch rejects it with a required reason. The batch moves to pending_reallocation with allocated_to cleared, its revision moves forward, and a permanent exclusion row records the officer and reason so that officer is never chosen again for that batch. A missing or blank reason answers 422 reason_required at /reason and a reason above 500 characters answers 422 too_long at /reason. A caller without the capture_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in allocated or held by another officer answers 409 invalid_state.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [capture_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The capture officer holding the allocation rejects the paper batch with a reason, moving it to pending_reallocation and writing a permanent exclusion row for that officer and batch. A caller without the capture_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in allocated or held by another officer answers 409 invalid_state; a missing reason answers 422 reason_required and a reason above 500 characters answers 422 too_long.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaperBatchAllocationRejectionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/PaperBatchAllocationRejectionRequestExample' }
+      responses:
+        '200':
+          description: Paper batch moved to pending reallocation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatch' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchPendingReallocationExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/paper-batches/{batch}/dispatch:
     parameters:
@@ -15546,8 +15591,8 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, handoff, intake_correction, officer_revision, reattribution, review_flag, waiver] }
-        subject_kind: { type: string, enum: [group_extension, liability_handoff, obligation, paper_document, return] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, handoff, intake_correction, officer_revision, paper_reallocation, reattribution, review_flag, waiver] }
+        subject_kind: { type: string, enum: [group_extension, liability_handoff, obligation, paper_batch, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
         age_days: { type: integer, minimum: 0, description: 'Whole statutory local days since the request was proposed, the handoff requested or the flag raised.' }
@@ -15770,6 +15815,12 @@ components:
       required: [physical_count]
       properties:
         physical_count: { type: integer, minimum: 0, description: Physical count of the documents the counting officer verified for the batch move. It must equal the batch system count. }
+    PaperBatchAllocationRejectionRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the capture officer rejects the paper batch allocation. }
     PaperBatchDocument:
       type: object
       required: [reference, receipt, obligation, stamp_date, state, revision]
@@ -18259,6 +18310,9 @@ components:
     PaperBatchCountRequestExample:
       value:
         physical_count: 20
+    PaperBatchAllocationRejectionRequestExample:
+      value:
+        reason: Conflict of interest
     PaperBatchAssemblyExample:
       value:
         office: A
@@ -18354,6 +18408,26 @@ components:
         received_by: principal-dispatch-b
         allocated_to: ''
         revision: 4
+        documents:
+          - reference: paper-example-1
+            receipt: receipt-000001
+            obligation: obligation-example-1
+            stamp_date: '2027-01-19'
+            state: batched
+            revision: 2
+    PaperBatchPendingReallocationExample:
+      value:
+        reference: paper-batch-example-1
+        office: A
+        return_type: vat_monthly
+        state: pending_reallocation
+        system_count: 20
+        sent_count: 20
+        sent_by: principal-dispatch-a
+        received_count: 20
+        received_by: principal-dispatch-b
+        allocated_to: ''
+        revision: 6
         documents:
           - reference: paper-example-1
             receipt: receipt-000001
@@ -18837,6 +18911,16 @@ components:
           office: A
           may_decide: true
           reason: final_period_mismatch
+        - reference: paper-batch-example-1
+          kind: paper_reallocation
+          subject_kind: paper_batch
+          subject_reference: paper-batch-example-1
+          subject_revision: 6
+          age_days: 0
+          proposed_by: ''
+          office: A
+          may_decide: false
+          reason: pending_reallocation
     ReviewClearanceRequestExample:
       value:
         reason: Checked against the restored period

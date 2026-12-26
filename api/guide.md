@@ -701,6 +701,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
 | POST | `/api/v1/paper-batches` | `post_api_v1_paper_batches` |
 | GET | `/api/v1/paper-batches/{batch}` | `get_api_v1_paper_batches_batch` |
+| POST | `/api/v1/paper-batches/{batch}/allocation-rejections` | `post_api_v1_paper_batches_batch_allocation_rejections` |
 | POST | `/api/v1/paper-batches/{batch}/confirmation` | `post_api_v1_paper_batches_batch_confirmation` |
 | POST | `/api/v1/paper-batches/{batch}/dispatch` | `post_api_v1_paper_batches_batch_dispatch` |
 | POST | `/api/v1/paper-batches/{batch}/receipt` | `post_api_v1_paper_batches_batch_receipt` |
@@ -1745,13 +1746,14 @@ separate requests.
 ## Officer work list
 
 `GET /api/v1/filing-work` lists proposed filing requests, refused and stalled
-liability handoffs, and obligations and returns carrying a review flag visible
-to the caller's office and segment, ordered oldest first by age then reference.
-An officer sees requests proposed in the office where the request was made and,
+liability handoffs, obligations and returns carrying a review flag, and paper
+batches stuck in `pending_reallocation` for supervisors, visible to the
+caller's office and segment, ordered oldest first by age then reference. An
+officer sees requests proposed in the office where the request was made and,
 while it stays open, requests for registrations now in the caller's office after
 a transfer. Optional `kind` narrows the list to one configured filing request
-kind, `handoff` or `review_flag`; an unknown kind answers `422` `not_a_choice`
-at `/kind`.
+kind, `handoff`, `review_flag` or `paper_reallocation`; an unknown kind answers
+`422` `not_a_choice` at `/kind`.
 
 Each item carries its `reference`, `kind`, `subject_kind`,
 `subject_reference`, `subject_revision`, `age_days` in whole statutory local
@@ -1766,8 +1768,10 @@ pack's `filing.handoffs.stalledAfterDays`. It carries the refusal reason as
 `reason`, or `stalled` when it has waited too long, with its `age_days`. A
 supervisor may decide a refused handoff; a stalled handoff has `may_decide:
 false`. A `review_flag` item names a flagged obligation or return with the flag
-value as `reason` and the days since it was raised as `age_days`. A caller
-without an officer role receives `403` `role_missing`.
+value as `reason` and the days since it was raised as `age_days`. A
+`paper_reallocation` item names a paper batch in `pending_reallocation` with
+reason `pending_reallocation` and `may_decide: false`; only a supervisor sees
+it. A caller without an officer role receives `403` `role_missing`.
 
 ## Review clearances
 
@@ -2074,7 +2078,11 @@ return type into batches of at most the pack's `filing.paper.maxBatchSize`,
 oldest received first. Each document joins one batch and moves from `received`
 to `batched`; no batch mixes offices or return types, and running assembly
 again never places a document in a second batch. Every batch starts in state
-`created` and the reply lists the batches created by this run. A caller without
+`created` and the reply lists the batches created by this run. The same run
+allocates every `received` or `pending_reallocation` batch in the office to the
+eligible capture officer with the fewest open documents, breaking ties by
+officer id and skipping officers excluded from that batch; the allocated batch
+moves to `allocated` with `allocated_to` naming the officer. A caller without
 the `dispatch_officer` role receives `403` `role_missing`; an unassigned
 office receives `403` `office_scope`.
 
@@ -2098,6 +2106,19 @@ in the wrong state answers `409` `invalid_state` at `/state`; a missing batch
 answers `404`. An officer or in-scope staff member with an allowed role may
 read a batch; another caller receives `403` `role_missing` or `403`
 `office_scope`.
+
+`POST /api/v1/paper-batches/{batch}/allocation-rejections` lets the capture
+officer holding an allocated batch reject it with a required `reason`. The
+batch moves to `pending_reallocation`, `allocated_to` is cleared, its revision
+moves forward and a permanent exclusion row records the officer and reason.
+The officer is never chosen again for that batch. A missing or blank reason
+answers `422` `reason_required` at `/reason`; a reason above 500 characters
+answers `422` `too_long` at `/reason`. A batch not in `allocated` or held by
+another officer answers `409` `invalid_state`; a missing batch answers `404`;
+a caller without the `capture_officer` role receives `403` `role_missing`; an
+unassigned or out-of-scope office receives `403` `office_scope`. When every
+eligible officer is excluded the batch stays in `pending_reallocation` and a
+`paper_reallocation` item appears on the supervisor's work list.
 
 
 ## Pre-populated returns
