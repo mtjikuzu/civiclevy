@@ -7,8 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -23,15 +23,16 @@ const (
 
 // Request is an officer journal. Only a detail read includes the kind's payload.
 type Request struct {
-	ID        int64              `json:"id"`
-	Reference string             `json:"request_reference"`
-	Kind      string             `json:"kind"`
-	State     string             `json:"state"`
-	Taxpayer  string             `json:"taxpayer_reference,omitempty"`
-	Payload   json.RawMessage    `json:"payload,omitempty"`
-	Amount    string             `json:"amount"`
-	Maker     domain.PrincipalID `json:"maker"`
-	Revision  int                `json:"revision"`
+	ID            int64              `json:"id"`
+	Reference     string             `json:"request_reference"`
+	VoucherNumber string             `json:"voucher_number,omitempty"`
+	Kind          string             `json:"kind"`
+	State         string             `json:"state"`
+	Taxpayer      string             `json:"taxpayer_reference,omitempty"`
+	Payload       json.RawMessage    `json:"payload,omitempty"`
+	Amount        string             `json:"amount"`
+	Maker         domain.PrincipalID `json:"maker"`
+	Revision      int                `json:"revision"`
 }
 
 // RequestKind binds both operations to the same payload type. Validation runs
@@ -71,21 +72,24 @@ func withPayload[T any](handle func(context.Context, pgx.Tx, T) error) func(cont
 
 // Requests owns the shared work queue and lifecycle, with no generic draft route.
 type Requests struct {
-	store  *Store
-	pack   *countrypack.Pack
-	writer *audit.Writer
-	kinds  map[string]requestRules
+	store *Store
+	pack  *countrypack.Pack
+	clock clock.Clock
+	kinds map[string]requestRules
 }
 
 // NewRequests starts with no enabled kinds.
-func NewRequests(st *Store, pack *countrypack.Pack, writer *audit.Writer) *Requests {
-	return &Requests{store: st, pack: pack, writer: writer, kinds: make(map[string]requestRules)}
+func NewRequests(st *Store, pack *countrypack.Pack, c clock.Clock) *Requests {
+	return &Requests{store: st, pack: pack, clock: c, kinds: make(map[string]requestRules)}
 }
 
 // RegisterRequestKind is called once per kind at startup.
 func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], error) {
 	if _, exists := s.kinds[k.Name]; exists || k.Name == "" || len(s.pack.Permissions[k.Permission]) == 0 || k.Validate == nil || k.Post == nil {
 		return nil, errors.New("invalid or duplicate accounting request kind")
+	}
+	if s.pack.Accounting.Vouchers.Types[k.Name] == "" {
+		return nil, errors.New("missing voucher type for accounting request kind")
 	}
 	s.kinds[k.Name] = requestRules{
 		Name: k.Name, Permission: k.Permission,

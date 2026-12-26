@@ -29,6 +29,7 @@ func TestAccountingMigrations(t *testing.T) {
 		"00011_period_total.sql",
 		"00012_request.sql",
 		"00013_instruction.sql",
+		"00014_voucher_counter.sql",
 		"00015_assessment.sql",
 	}
 	if len(entries) != len(want) {

@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
@@ -10,7 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const requestFields = `id, request_reference, kind, state, coalesce(taxpayer_reference, ''), amount_minor, maker, revision`
+const requestFields = `id, request_reference, kind, state, coalesce(taxpayer_reference, ''), amount_minor, maker, revision, coalesce(voucher_number, '')`
 
 // Taxpayer work follows the registration view on transfer. General ledger
 // work stays with its originating office. A cancelled draft stays private.
@@ -21,7 +22,7 @@ const visibleRequest = `(maker = $1 OR state = 'pending_approval')
 func (s *Requests) scanRequest(row pgx.Row) (Request, error) {
 	var r Request
 	var minor int64
-	err := row.Scan(&r.ID, &r.Reference, &r.Kind, &r.State, &r.Taxpayer, &minor, &r.Maker, &r.Revision, &r.Payload)
+	err := row.Scan(&r.ID, &r.Reference, &r.Kind, &r.State, &r.Taxpayer, &minor, &r.Maker, &r.Revision, &r.VoucherNumber, &r.Payload)
 	if err != nil {
 		return Request{}, err
 	}
@@ -67,15 +68,30 @@ func (s *Requests) insertDraft(ctx context.Context, tx pgx.Tx, c requestChange) 
 	return r, err
 }
 
-func (s *Requests) updateDraft(ctx context.Context, tx pgx.Tx, id int64, c requestChange) (Request, error) {
+func (s *Requests) updateDraft(ctx context.Context, tx pgx.Tx, current Request, c requestChange) (Request, error) {
 	row := tx.QueryRow(ctx, `UPDATE request SET state=$3, revision=revision+1,
 		payload=coalesce($4::jsonb,payload),
+		voucher_number=coalesce(voucher_number, NULLIF($6,'')),
 		amount_minor=CASE WHEN $4::jsonb IS NULL THEN amount_minor ELSE $5 END
 		WHERE id=$1 AND revision=$2 AND state='draft' RETURNING `+requestFields+`,payload`,
-		id, c.revision, c.next, c.payload, c.amount)
+		current.ID, c.revision, c.next, c.payload, c.amount, current.VoucherNumber)
 	r, err := s.scanRequest(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, revisionConflict()
 	}
 	return r, err
+}
+
+// The upsert holds the series row until submission commits. A rollback
+// undoes the increment, including the first insert for a new fiscal year.
+func nextVoucher(ctx context.Context, tx pgx.Tx, year int, code string) (string, error) {
+	var number int
+	err := tx.QueryRow(ctx, `INSERT INTO voucher_counter (fiscal_year, type, last_number)
+		VALUES ($1, $2, 1)
+		ON CONFLICT (fiscal_year, type) DO UPDATE SET last_number=voucher_counter.last_number+1
+		RETURNING last_number`, year, code).Scan(&number)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%02d%s%06d", year%100, code, number), nil
 }

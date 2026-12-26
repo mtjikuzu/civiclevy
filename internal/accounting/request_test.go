@@ -38,9 +38,9 @@ func requestSetup(t *testing.T) requestFixture {
 		t.Fatal(err)
 	}
 	f := acctest.New(t)
-	s := NewRequests(st, f.Pack, audit.NewWriter(f.Clock))
+	s := NewRequests(st, f.Pack, f.Clock)
 	kind := RequestKind[examplePayload]{
-		Name: "example", Permission: makeRequest,
+		Name: "adjustment", Permission: makeRequest,
 		Validate: func(_ context.Context, _ pgx.Tx, p examplePayload) error {
 			if p.Note == "" {
 				return domain.NewConflict(domain.ReasonInvalidState, "/note", "A note is required.")
@@ -65,7 +65,7 @@ func requestSetup(t *testing.T) requestFixture {
 	return requestFixture{service: s, drafts: drafts, handler: s.Handler(), maker: maker, other: other}
 }
 
-func (f requestFixture) call(t *testing.T, p auth.Principal, path, body string, status int, reason string) string {
+func (f requestFixture) serve(t *testing.T, p auth.Principal, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	method := http.MethodGet
 	if body != "" {
@@ -78,8 +78,14 @@ func (f requestFixture) call(t *testing.T, p auth.Principal, path, body string, 
 	}
 	w := httptest.NewRecorder()
 	f.handler.ServeHTTP(w, r)
+	return w
+}
+
+func (f requestFixture) call(t *testing.T, p auth.Principal, path, body string, status int, reason string) string {
+	t.Helper()
+	w := f.serve(t, p, path, body)
 	if w.Code != status || (status >= 400 && w.Header().Get("Content-Type") != api.ProblemMediaType) {
-		t.Fatalf("%s %s = %d %s, want %d", method, path, w.Code, w.Body, status)
+		t.Fatalf("%s = %d %s, want %d", path, w.Code, w.Body, status)
 	}
 	if reason != "" {
 		var problem api.Problem
@@ -144,6 +150,9 @@ func TestRequestSubmissionChecksRevisionAndRejectsCancellation(t *testing.T) {
 	history, err := audit.ReadHistory(t.Context(), f.service.store, d.Reference)
 	if err != nil || len(history) != 3 || history[2].PreviousState != "draft" || history[2].NextState != "pending_approval" {
 		t.Fatalf("history = %+v, %v", history, err)
+	}
+	if got := history[2].Metadata["voucher_number"]; got != firstVoucher {
+		t.Fatalf("submission history voucher = %v", got)
 	}
 }
 
