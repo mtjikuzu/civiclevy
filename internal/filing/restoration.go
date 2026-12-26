@@ -36,6 +36,7 @@ type restorationObligation struct {
 	originalDueDate   string
 	filedReturn       string
 	reviewFlag        string
+	reviewFlaggedAt   *time.Time
 	revision          int
 }
 
@@ -97,7 +98,7 @@ func lockClippedObligations(ctx context.Context, tx pgx.Tx,
 	rows, err := tx.Query(ctx,
 		`SELECT reference, return_type, period_start, effective_due_date,
 		        state, original_period_end, original_due_date, filed_return,
-		        review_flag, revision
+		        review_flag, review_flagged_at, revision
 		 FROM obligation
 		 WHERE registration_reference = $1 AND final_period = true
 		   AND original_period_end <> ''
@@ -124,7 +125,7 @@ func scanRestorationObligation(row pgx.Row) (restorationObligation, error) {
 	var o restorationObligation
 	err := row.Scan(&o.reference, &o.returnType, &o.periodStart,
 		&o.effectiveDueDate, &o.state, &o.originalPeriodEnd, &o.originalDueDate,
-		&o.filedReturn, &o.reviewFlag, &o.revision)
+		&o.filedReturn, &o.reviewFlag, &o.reviewFlaggedAt, &o.revision)
 	return o, err
 }
 
@@ -141,17 +142,18 @@ func (p *ViewProjector) restoreClippedObligation(ctx context.Context, tx pgx.Tx,
 		effectiveDue = dates.effectiveDueDate
 	}
 	state, reviewFlag := restoredPeriodOutcome(obligation, dates.opensOn, effectiveDue, action.day)
+	flaggedAt := restoredReviewFlaggedAt(obligation, reviewFlag, action.now)
 	revision := obligation.revision + 1
 	tag, err := tx.Exec(ctx,
 		`UPDATE obligation
 		 SET period_end = $2, opens_on = $3, statutory_due_date = $4,
 		     effective_due_date = $5, extended_due_date = '', state = $6,
 		     final_period = false, original_period_end = '', original_due_date = '',
-		     review_flag = $7, revision = $8
+		     review_flag = $7, revision = $8, review_flagged_at = $10
 		 WHERE reference = $1 AND revision = $9 AND final_period = true`,
 		obligation.reference, obligation.originalPeriodEnd, dates.opensOn,
 		dates.statutoryDueDate, effectiveDue, state, reviewFlag, revision,
-		obligation.revision)
+		obligation.revision, flaggedAt)
 	if err != nil {
 		return fmt.Errorf("restore clipped obligation %s: %w", obligation.reference, err)
 	}
@@ -188,6 +190,18 @@ func restoredPeriodOutcome(obligation restorationObligation, opensOn, effectiveD
 		OpensOn: opensOn, EffectiveDueDate: effectiveDue, State: obligation.state,
 	}, day)
 	return state, obligation.reviewFlag
+}
+
+func restoredReviewFlaggedAt(obligation restorationObligation, flag string,
+	now time.Time,
+) any {
+	if flag == "" {
+		return nil
+	}
+	if flag == obligation.reviewFlag && obligation.reviewFlaggedAt != nil {
+		return obligation.reviewFlaggedAt.UTC()
+	}
+	return now.UTC()
 }
 
 func restorationDates(pack *countrypack.Pack, returnType, periodStart, periodEnd string) (restoredDates, error) {

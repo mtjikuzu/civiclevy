@@ -672,6 +672,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
 | POST | `/api/v1/obligations/{obligation}/nil-return` | `post_api_v1_obligations_obligation_nil_return` |
+| POST | `/api/v1/obligations/{obligation}/review-clearances` | `post_api_v1_obligations_obligation_review_clearances` |
 | POST | `/api/v1/obligations/{obligation}/returns` | `post_api_v1_obligations_obligation_returns` |
 | GET | `/api/v1/returns/{return}` | `get_api_v1_returns_return` |
 | POST | `/api/v1/returns/{return}/amendments` | `post_api_v1_returns_return_amendments` |
@@ -680,6 +681,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/returns/{return}/draft-imports` | `post_api_v1_returns_return_draft_imports` |
 | POST | `/api/v1/returns/{return}/reattribution-requests` | `post_api_v1_returns_return_reattribution_requests` |
+| POST | `/api/v1/returns/{return}/review-clearances` | `post_api_v1_returns_return_review_clearances` |
 | POST | `/api/v1/returns/{return}/revision-requests` | `post_api_v1_returns_return_revision_requests` |
 | POST | `/api/v1/returns/{return}/schedule-uploads` | `post_api_v1_returns_return_schedule_uploads` |
 | GET | `/api/v1/schedule-uploads/{upload}` | `get_api_v1_schedule_uploads_upload` |
@@ -1728,12 +1730,14 @@ separate requests.
 
 ## Officer work list
 
-`GET /api/v1/filing-work` lists proposed filing requests visible to the caller's
-office and segment, ordered oldest first by proposal instant then reference. An
-officer sees requests proposed in the office where the request was made and,
+`GET /api/v1/filing-work` lists proposed filing requests, refused and stalled
+liability handoffs, and obligations and returns carrying a review flag visible
+to the caller's office and segment, ordered oldest first by age then reference.
+An officer sees requests proposed in the office where the request was made and,
 while it stays open, requests for registrations now in the caller's office after
 a transfer. Optional `kind` narrows the list to one configured filing request
-kind; an unknown kind answers `422` `not_a_choice` at `/kind`.
+kind, `handoff` or `review_flag`; an unknown kind answers `422` `not_a_choice`
+at `/kind`.
 
 Each item carries its `reference`, `kind`, `subject_kind`,
 `subject_reference`, `subject_revision`, `age_days` in whole statutory local
@@ -1741,8 +1745,31 @@ days, `proposed_by`, `office` and `may_decide`. A request the caller proposed or
 contributed to stays on the list with `may_decide: false` and `reason:
 separation_of_duties`. A caller whose role does not satisfy the request's next
 approval level sees `may_decide: false` with `reason: role_missing`; an
-out-of-scope office or segment is omitted from the list. A caller without an
-officer role receives `403` `role_missing`.
+out-of-scope office or segment is omitted from the list.
+
+A `handoff` item names a refused handoff or a requested handoff older than the
+pack's `filing.handoffs.stalledAfterDays`. It carries the refusal reason as
+`reason`, or `stalled` when it has waited too long, with its `age_days`. A
+supervisor may decide a refused handoff; a stalled handoff has `may_decide:
+false`. A `review_flag` item names a flagged obligation or return with the flag
+value as `reason` and the days since it was raised as `age_days`. A caller
+without an officer role receives `403` `role_missing`.
+
+## Review clearances
+
+`POST /api/v1/obligations/{obligation}/review-clearances` and
+`POST /api/v1/returns/{return}/review-clearances` clear a review flag with a
+non-blank `reason` and an optional `linked_return`. The reply carries the flag
+value, reason, linked return, officer and instant, which are appended to the
+review clearance history in the same transaction. A return clearance also
+records the linked return on the return. The subject leaves the work list, and
+the obligation or return revision moves forward. A missing or blank reason
+answers `422` `reason_required` at `/reason`; a subject with no flag answers
+`409` `invalid_state` at `/review_flag`. A new version of a return standing
+clears the return's flag and the obligation's flag without an officer, recording
+each automatic clearance in the same history. A caller without an officer role
+receives `403` `role_missing`; an out-of-scope or unassigned office receives
+`403` `office_scope`; an unknown subject receives `404`.
 
 ## Liability handoffs
 

@@ -147,7 +147,7 @@ func writeReplacementHandoff(ctx context.Context, tx pgx.Tx, handoffRef string,
 		returnStandingCauseSupersede); err != nil {
 		return err
 	}
-	if err := moveReturnStandingVersion(ctx, tx, record, record.standingVersion); err != nil {
+	if err := moveReturnStandingVersion(ctx, tx, record, record.standingVersion, input.now); err != nil {
 		return err
 	}
 	return moveVersionToHandedOver(ctx, tx, record, input.now)

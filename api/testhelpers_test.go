@@ -106,6 +106,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		paper.WithReceiptSigner(filingSigner))
 	deemed := filing.NewDeemedAssessmentHandler(st, pack, c)
 	handoffs := filing.NewHandoffHandler(st, pack, c)
+	clearances := filing.NewReviewClearanceHandler(st, pack, c)
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
@@ -137,6 +138,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.GroupExtensionRequestsPath, requests),
 		server.WithRoute(filing.LiabilityHandoffRetryPath, handoffs),
 		server.WithRoute(filing.LiabilityHandoffsPath, handoffs),
+		server.WithRoute(filing.ObligationReviewClearancesPath, clearances),
 		server.WithRoute(filing.ObligationReturnsPath, returns),
 		server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 		server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
@@ -155,6 +157,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.ReturnValidationPath, returns),
 		server.WithRoute(filing.ReturnVersionPath, returns),
 		server.WithRoute(filing.ReturnReceiptPath, returns),
+		server.WithRoute(filing.ReturnReviewClearancesPath, clearances),
 		server.WithRoute(filing.ReturnVersionWithdrawalPath, returns),
 		server.WithRoute(filing.ReturnVersionsPath, returns),
 		server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(nil)),

@@ -135,6 +135,7 @@ Everything below is in schema `filing`. Identifiers from the registry (TIN, taxp
 | Returns | `filing_receipt` | `reference` (from a sequence), `return`, `version_no`, `kind` (`electronic`, `fact_of_filing`), `serial`, `digest`, `issued_at`, `credential_reference`, `print_count`, `revoked_at` | F1o |
 | Returns | `submission_batch`, `submission_batch_item` | Batch reference, submitter, state, counts. Item: position, client TIN, return type, period, outcome, reason, resulting return | F4d |
 | Returns | `schedule_upload`, `schedule_upload_row` | Upload reference, return, schedule code, state, counts. Staged rows with row number and issues | F4j |
+| Reviews | `review_clearance` | Append-only: `subject_kind` (`obligation`, `return`), `subject_reference`, `flag`, `reason`, `linked_return`, `actor`, `recorded_at` | F5b |
 | Assessment | `assessment` | (`return`, `version_no`) key, `outcome` (`passed`, `corrected`, `failed`), `definition_code`, `definition_version`, `pack_edition`, `pack_checksum`, `engine_version`, `rule_rows`, `inputs_digest`, `computed`, `declared_tax_due`, `assessed_tax_due`, `currency`, `due_date`, `filed_on`, `days_late`, `lateness`, `refund_flag`. Immutable | F1p |
 | Assessment | `assessment_issue` | Failed rules for a failed assessment: `rule`, `pointer`, `reason` | F7l |
 | Assessment | `correction_item` | `return`, `version_no`, `pointer`, `schedule_ref`, `original`, `corrected`, `difference` | F5g |
