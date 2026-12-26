@@ -460,6 +460,17 @@ func TestClonesAreIsolated(t *testing.T) {
 	}
 }
 
+func dropOnCleanup(t *testing.T, base string, names ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		for _, name := range names {
+			if err := dropDatabase(context.Background(), base, name); err != nil {
+				t.Errorf("drop %s: %v", name, err)
+			}
+		}
+	})
+}
+
 // TestEnsureTemplateRebuildsFromStaleStaging covers a build interrupted after
 // creating its staging database: the next build drops the leftover, migrates
 // afresh, publishes the template sealed, and a repeat call is a no-op.
@@ -469,13 +480,7 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 	// A short private name keeps name+"_staging" inside the 63-byte limit.
 	name := "civiclevy_test_" + randomSuffix() + "_tmplbuild"
 	staging := name + "_staging"
-	t.Cleanup(func() {
-		for _, db := range []string{name, staging} {
-			if err := dropDatabase(context.Background(), base, db); err != nil {
-				t.Errorf("drop %s: %v", db, err)
-			}
-		}
-	})
+	dropOnCleanup(t, base, name, staging)
 	if err := createDatabase(t.Context(), base, staging, ""); err != nil {
 		t.Fatalf("create stale staging database: %v", err)
 	}
@@ -533,13 +538,7 @@ func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
 	t.Parallel()
 	base := baseURL(t)
 	name := "civiclevy_test_" + randomSuffix() + "_tmplrace"
-	t.Cleanup(func() {
-		for _, db := range []string{name, name + "_staging"} {
-			if err := dropDatabase(context.Background(), base, db); err != nil {
-				t.Errorf("drop %s: %v", db, err)
-			}
-		}
-	})
+	dropOnCleanup(t, base, name, name+"_staging")
 
 	const builders = 4
 	var clones [builders]string
@@ -640,11 +639,7 @@ func TestCreateDatabaseQueuesForSlotThenBoundsStatement(t *testing.T) {
 	}
 
 	name := DatabaseName(t.Name())
-	t.Cleanup(func() {
-		if err := dropDatabase(context.Background(), base, name); err != nil {
-			t.Errorf("drop %s: %v", name, err)
-		}
-	})
+	dropOnCleanup(t, base, name)
 	waitCtx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	err = CreateDatabase(waitCtx, base, name, "", 10*time.Second)
@@ -671,11 +666,7 @@ func TestDropDatabaseQueuesForAdminSlot(t *testing.T) {
 	if err := CreateDatabase(t.Context(), base, name, "", 10*time.Second); err != nil {
 		t.Fatalf("create database to drop: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := dropDatabase(context.Background(), base, name); err != nil {
-			t.Errorf("drop %s: %v", name, err)
-		}
-	})
+	dropOnCleanup(t, base, name)
 
 	holder, err := pgx.Connect(t.Context(), base)
 	if err != nil {

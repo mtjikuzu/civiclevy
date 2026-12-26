@@ -3,14 +3,16 @@
 -- commit the same role and membership while this transaction is waiting.
 -- +goose StatementBegin
 DO $$
+DECLARE
+    runtime_role CONSTANT text := 'civiclevy_payments_runtime';
 BEGIN
     FOR attempt IN 1..100 LOOP
         BEGIN
-            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'civiclevy_payments_runtime') THEN
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = runtime_role) THEN
                 CREATE ROLE civiclevy_payments_runtime LOGIN NOINHERIT;
                 ALTER ROLE civiclevy_payments_runtime SET search_path = payments, core;
             END IF;
-            IF NOT pg_has_role('civiclevy_owner', 'civiclevy_payments_runtime', 'MEMBER') THEN
+            IF NOT pg_has_role('civiclevy_owner', runtime_role, 'MEMBER') THEN
                 GRANT civiclevy_payments_runtime TO civiclevy_owner;
             END IF;
             EXIT;
@@ -22,7 +24,7 @@ BEGIN
             PERFORM pg_sleep(0.01);
         END;
     END LOOP;
-    IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'civiclevy_payments_runtime'
+    IF EXISTS (SELECT FROM pg_roles WHERE rolname = runtime_role
                AND (rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit OR rolreplication OR rolbypassrls)) THEN
         RAISE EXCEPTION 'unsafe Payments runtime role';
     END IF;
