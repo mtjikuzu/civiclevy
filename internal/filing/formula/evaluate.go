@@ -30,8 +30,13 @@ func EvaluatePinned(def Definition, inputs map[string]any, day string, policy Po
 // incomplete draft can still be checked; a present input or a missing dated
 // rule is still refused. It never returns a partial map on a refusal.
 func EvaluateAvailable(def Definition, inputs map[string]any, day string, policy Policy) (map[string]any, error) {
-	computed, _, err := evaluate(def, inputs, day, policy, true)
+	computed, _, err := EvaluateAvailablePinned(def, inputs, day, policy)
 	return computed, err
+}
+
+// EvaluateAvailablePinned preserves the rows used to check incomplete captures.
+func EvaluateAvailablePinned(def Definition, inputs map[string]any, day string, policy Policy) (map[string]any, []RuleRow, error) {
+	return evaluate(def, inputs, day, policy, true)
 }
 
 func evaluate(def Definition, inputs map[string]any, day string, policy Policy, allowMissing bool) (map[string]any, []RuleRow, error) {

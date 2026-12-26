@@ -103,6 +103,16 @@ func validateDraftContentForPeriod(definition countrypack.ReturnDefinition,
 	if err != nil {
 		return ReturnValidation{}, err
 	}
+	computed, err := formula.EvaluateAvailable(FormulaDefinition(definition), inputs, day, formulaPolicy(pack))
+	if err != nil {
+		return ReturnValidation{}, formulaError(err)
+	}
+	return validateAvailableContent(definition, pack, content, inputs, computed, issues)
+}
+
+func validateAvailableContent(definition countrypack.ReturnDefinition, pack *countrypack.Pack,
+	content ReturnDraftContent, inputs, computed map[string]any, issues []api.FieldError,
+) (ReturnValidation, error) {
 	scheduleIssues, schedules, err := scheduleValidation(definition, pack, content.Schedules)
 	if err != nil {
 		return ReturnValidation{}, err
@@ -110,10 +120,6 @@ func validateDraftContentForPeriod(definition countrypack.ReturnDefinition,
 	issues = append(issues, scheduleIssues...)
 	policy := formulaPolicy(pack)
 	formulaDef := FormulaDefinition(definition)
-	computed, err := formula.EvaluateAvailable(formulaDef, inputs, day, policy)
-	if err != nil {
-		return ReturnValidation{}, formulaError(err)
-	}
 	ruleIssues, err := formula.ValidateAvailable(formulaDef, inputs, computed, schedules, policy)
 	if err != nil {
 		return ReturnValidation{}, formulaError(err)

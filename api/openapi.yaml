@@ -1616,11 +1616,11 @@ paths:
       operationId: post_api_v1_filing_requests_request_decision
       tags: [Filing]
       summary: Decide a filing request
-      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. For a deemed assessment, an enforcement manager's completing approval creates, assesses and hands over a version of kind deemed on the obligation's return while the obligation stays overdue or escalated, and publishes deemed_assessment_approved. A completing approval of an officer revision creates a version of kind officer_revision, sends it through assessment and supersession, and answers with the request's differences; the taxpayer receives a filing_revision_notice when Accounting acknowledges the new version. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state, a changed obligation or a standing version that changed since an officer revision was proposed answers 409 request_changed.
+      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. For a deemed assessment, an enforcement manager's completing approval creates, assesses and hands over a version of kind deemed on the obligation's return while the obligation stays overdue or escalated, and publishes deemed_assessment_approved. A completing approval of an officer revision creates a version of kind officer_revision, sends it through assessment and supersession, and answers with the request's differences; the taxpayer receives a filing_revision_notice when Accounting acknowledges the new version. For rejection_review, reject confirms rejection with a reason and send_back requires comments and opens a correction draft. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state, a changed obligation or a standing version that changed since an officer revision was proposed answers 409 request_changed.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [auditor, checker, commissioner, enforcement_manager, enforcement_officer, maker, service, supervisor]
+        roles: [auditor, capture_officer, capture_supervisor, checker, commissioner, enforcement_manager, enforcement_officer, intake_officer, maker, service, supervisor]
         ownership: none
         office: staff_scope
         separation_of_duties: true
@@ -15771,7 +15771,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, reattribution, waiver] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, reattribution, rejection_review, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -15788,8 +15788,12 @@ components:
         new_due_date: { type: string, format: date }
         branch_reference: { type: string }
         resulting_document: { type: string, description: Replacement paper document reference after an approved intake correction. }
-        version: { type: integer, minimum: 1, description: Standing return version number proposed for revision. }
-        version_revision: { type: integer, minimum: 1, description: Standing return version revision when the revision was proposed. }
+        issues:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AssessmentIssue' }
+        version: { type: integer, minimum: 1, description: Return version under review. }
+        version_revision: { type: integer, minimum: 1, description: Revision of the version when the request was proposed. }
         prior_version: { type: integer, minimum: 1, description: Standing return version the amendment replaces. }
         fields:
           type: object
@@ -15833,7 +15837,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, handoff, intake_correction, officer_revision, paper_reallocation, reattribution, review_flag, waiver] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, handoff, intake_correction, officer_revision, paper_reallocation, reattribution, rejection_review, review_flag, waiver] }
         subject_kind: { type: string, enum: [group_extension, liability_handoff, obligation, paper_batch, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -16395,6 +16399,7 @@ components:
         currency: { type: string }
         revision: { type: integer, minimum: 1 }
         updated_by: { type: string }
+        reason: { type: string, description: Amendment reason or checker comments on a returned capture. }
         fields:
           type: object
           description: Validated return content keyed by field id.
@@ -16428,6 +16433,13 @@ components:
           type: object
           description: Computed values keyed by field id; money values are decimal strings at the pack scale.
           additionalProperties: true
+    AssessmentIssue:
+      type: object
+      required: [rule, pointer, reason]
+      properties:
+        rule: { type: string }
+        pointer: { type: string }
+        reason: { type: string }
     ReturnAssessmentRuleRow:
       type: object
       required: [table, kind, target, from]
@@ -16448,11 +16460,16 @@ components:
               rate: { type: string }
     ReturnAssessment:
       type: object
-      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, declared_tax_due, assessed_tax_due, currency, due_date, filed_on, days_late, lateness]
+      required: [return, version, outcome, definition_code, definition_version, pack_edition, pack_checksum, engine_version, rule_rows, inputs_digest, computed, currency, due_date, filed_on, days_late, lateness]
+      description: Passed and corrected assessments contain both tax amounts. Failed captures contain issues, omit assessed_tax_due and include declared_tax_due only when supplied.
       properties:
         return: { type: string }
         version: { type: integer, minimum: 1 }
         outcome: { type: string, enum: [passed, corrected, failed] }
+        issues:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/AssessmentIssue' }
         definition_code: { type: string }
         definition_version: { type: integer, minimum: 1 }
         pack_edition: { type: string }
