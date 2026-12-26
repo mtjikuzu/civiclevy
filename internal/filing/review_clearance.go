@@ -18,6 +18,11 @@ import (
 
 // Review clearance subject kinds and automatic clearance vocabulary.
 const (
+	// ReviewFlagRecapturePending marks a wrong-taxpayer return whose version
+	// was cancelled and whose content must be captured again under the right
+	// taxpayer.
+	ReviewFlagRecapturePending = "recapture_pending"
+
 	ReviewClearanceSubjectObligation = "obligation"
 	ReviewClearanceSubjectReturn     = "return"
 	ReviewClearanceReasonNewVersion  = "new_version_stands"
@@ -228,7 +233,50 @@ func (s *ReviewClearanceService) clearReturnTx(ctx context.Context,
 	if err := insertReviewClearance(ctx, tx, view); err != nil {
 		return ReviewClearanceView{}, err
 	}
+	if subject.flag == ReviewFlagRecapturePending {
+		if err := linkRecapturedReturn(ctx, tx, view); err != nil {
+			return ReviewClearanceView{}, err
+		}
+	}
 	return view, nil
+}
+
+func linkRecapturedReturn(ctx context.Context, tx pgx.Tx,
+	cleared ReviewClearanceView,
+) error {
+	if cleared.LinkedReturn == "" || cleared.LinkedReturn == cleared.SubjectReference {
+		return nil
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM tax_return WHERE reference = $1)`,
+		cleared.LinkedReturn).Scan(&exists); err != nil {
+		return fmt.Errorf("check linked return %s for recapture clearance: %w",
+			cleared.LinkedReturn, err)
+	}
+	if !exists {
+		return nil
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE tax_return SET linked_return = $2, revision = revision + 1
+		 WHERE reference = $1`, cleared.LinkedReturn, cleared.SubjectReference)
+	if err != nil {
+		return fmt.Errorf("record recapture source on return %s: %w",
+			cleared.LinkedReturn, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("record recapture source on return %s: return not found",
+			cleared.LinkedReturn)
+	}
+	return insertReviewClearance(ctx, tx, ReviewClearanceView{
+		SubjectKind:      ReviewClearanceSubjectReturn,
+		SubjectReference: cleared.LinkedReturn,
+		Flag:             cleared.Flag,
+		Reason:           cleared.Reason,
+		LinkedReturn:     cleared.SubjectReference,
+		Actor:            cleared.Actor,
+		RecordedAt:       cleared.RecordedAt,
+	})
 }
 
 func lockObligationForReviewClearance(ctx context.Context, tx pgx.Tx,
