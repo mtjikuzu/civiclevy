@@ -123,6 +123,10 @@ func TestPeriodTotalsRestartCountsEachJournalOnce(t *testing.T) {
 	if !errors.Is(err, ErrStopJob) {
 		t.Fatal(err)
 	}
+	partial := trialRead(t, f, february)
+	if partial.TotalsCurrent || partial.CompleteThroughJournal != first.Reference {
+		t.Fatalf("trial balance at stopped checkpoint = %+v", partial)
+	}
 	checkAccountTotal(t, f.store, february, "1000", "vat", 2468, 0)
 	checkAccountTotal(t, f.store, february, "4100", "vat", 0, 1234)
 	checkPartialInquiry(t, f, first)

@@ -74,9 +74,8 @@ func chartTree(accounts []ledgerAccount, code string) (*chartNode, error) {
 type ledgerReader struct {
 	kind   string
 	store  *Store
-	roles  []string
-	writer *audit.Writer
 	pack   *countrypack.Pack
+	writer *audit.Writer
 }
 
 type ledgerRequest struct {
@@ -90,12 +89,13 @@ type ledgerRequest struct {
 	journals   bool
 	voucher    string
 	reference  string
+	final      bool
 }
 
 var errShortQuery = errors.New("query_too_short")
 
 func (s ledgerReader) check(r ledgerRequest) error {
-	if r.actor.ID == "" || !hasAccountRole(r.actor, s.roles) {
+	if r.actor.ID == "" || !hasAccountRole(r.actor, s.pack.Permissions[readAccount]) {
 		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles", "caller lacks an account read role")
 	}
 	if r.actor.Office == "" || !r.actor.OfficeScoped(r.actor.Office) {
@@ -155,6 +155,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return readPeriod(ctx, tx, r.key)
 	case inquiryKind:
 		return s.inquiry(ctx, tx, r)
+	case trialBalanceKind:
+		return readTrialBalance(ctx, tx, s.pack, r.key, r.final)
 	}
 	accounts, err := chartAccounts(ctx, tx)
 	if err != nil {
