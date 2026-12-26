@@ -154,6 +154,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 	switch s.kind {
 	case suspenseKind:
 		return readSuspense(ctx, tx, s.pack, r.key, r.after)
+	case problemKind:
+		return readProblem(ctx, tx, r.key, r.actor.Office)
 	case executionKind:
 		return s.budgetExecution(ctx, tx, r)
 	case budgetKind:
