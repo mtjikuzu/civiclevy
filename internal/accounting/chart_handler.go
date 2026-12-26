@@ -20,6 +20,7 @@ const (
 	TrialBalancePath   = PeriodPath + "/trial-balance"
 	LedgerAccountsPath = "/api/v1/ledger-accounts"
 	LedgerAccountPath  = LedgerAccountsPath + "/{code}"
+	LedgerInquiryPath  = LedgerAccountPath + "/ledger"
 )
 
 // NewPeriodHandler reads an existing posting month without opening one.
@@ -40,6 +41,9 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 	mux := httproute.NewMux()
 	mux.Handle(LedgerAccountsPath, reader.serve, access)
 	mux.Handle(LedgerAccountPath, reader.serve, access)
+	inquiry := reader
+	inquiry.kind = inquiryKind
+	mux.Handle(LedgerInquiryPath, inquiry.serve, inquiry.access("the ledger"))
 	return mux
 }
 
@@ -63,9 +67,12 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 		key = r.PathValue("period")
 	}
 	params := r.URL.Query()
+	enabled := func(name string) bool { return params.Get(name) == "true" }
 	result, err := s.read(r.Context(), ledgerRequest{
-		actor: actor, requestID: id, key: key, final: params.Get("final") == "true",
+		actor: actor, requestID: id, key: key, final: enabled("final"),
 		query: params.Get("q"), search: key == "" && params.Has("q"),
+		period: params.Get("period"), subsidiary: enabled("subsidiary"), journals: enabled("journals"),
+		voucher: params.Get("voucher_number"), reference: params.Get("journal_reference"),
 	})
 	switch {
 	case errors.Is(err, errShortQuery):
@@ -73,10 +80,16 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 			Status: http.StatusUnprocessableEntity, Instance: id, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
 			Errors: []api.FieldError{{Pointer: "/q", Reason: errShortQuery.Error(), Detail: "enter at least two characters"}},
 		})
+	case errors.Is(err, errInvalidPeriod):
+		api.WriteProblem(w, r, api.Problem{
+			Status: http.StatusUnprocessableEntity, Instance: id, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
+			Errors: []api.FieldError{{Pointer: "/period", Reason: errInvalidPeriod.Error(), Detail: "enter a posting month as YYYY-MM"}},
+		})
 	case err != nil:
 		api.WriteErrorProblem(w, r, err)
 	default:
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(result)
 	}
 }
