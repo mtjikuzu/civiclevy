@@ -24,6 +24,8 @@ x-catalogue:
     - '#/channels/notices/messages/filing_receipt'
   filing_reminder:
     - '#/channels/notices/messages/filing_reminder'
+  filing_revision_notice:
+    - '#/channels/notices/messages/filing_revision_notice'
   liability_handoff_acknowledged:
     - '#/channels/accounting/messages/liability_handoff_acknowledged'
   liability_handoff_refused:
@@ -125,6 +127,9 @@ channels:
       filing_reminder:
         x-actions: [filing_reminder]
         payload: {$ref: '#/components/schemas/FilingReminder'}
+      filing_revision_notice:
+        x-actions: [filing_revision_notice]
+        payload: {$ref: '#/components/schemas/FilingRevisionNotice'}
   obligations:
     address: filing.obligations
     description: Filing's obligation lifecycle events, ordered by registration reference.
@@ -316,6 +321,49 @@ components:
         due_date: {type: string, format: date}
         offset_days: {type: integer}
         step: {type: string, pattern: '^(before_[0-9]+|after_[0-9]+|due)$'}
+    FilingRevisionChange:
+      type: object
+      required: [pointer, original, revised]
+      properties:
+        pointer: {type: string, minLength: 1}
+        original:
+          description: Value in the prior version, or null when that box or cell is absent.
+          anyOf:
+            - {type: string}
+            - {type: integer}
+            - {type: boolean}
+            - {type: 'null'}
+        revised:
+          description: Value in the officer revision version, or null when that box or cell is absent.
+          anyOf:
+            - {type: string}
+            - {type: integer}
+            - {type: boolean}
+            - {type: 'null'}
+        difference: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+    FilingRevisionNotice:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, return, version, prior_version, currency, change_summary, changes]
+      properties:
+        schema_id: {type: string, const: FilingRevisionNotice}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        prior_version: {type: integer, minimum: 1}
+        currency: {type: string, minLength: 1}
+        tax_due_change: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
+        change_summary: {type: string, minLength: 1}
+        changes:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/FilingRevisionChange'}
     LiabilityHandoffAcknowledged:
       type: object
       required: [schema_id, schema_version, handoff_reference, business_references, journal_reference, acknowledged_at]
