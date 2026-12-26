@@ -194,20 +194,12 @@ func separationForbidden() error {
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, *cancellationDecisionRecord, error) {
-	if req.Kind == RequestKindReattribution && req.SubjectKind == RequestSubjectReturn {
-		return loadReattributionDecisionRecord(ctx, tx, req)
-	}
-	if req.Kind == RequestKindCancellation && req.SubjectKind == RequestSubjectReturn {
-		return loadCancellationDecisionRecord(ctx, tx, req)
+	if req.SubjectKind == RequestSubjectReturn {
+		return loadReturnSubjectDecisionRecord(ctx, tx, req)
 	}
 	if req.Kind == RequestKindIntakeCorrection &&
 		req.SubjectKind == RequestSubjectPaperDocument {
 		record, err := loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
-		return record, nil, err
-	}
-	if (req.Kind == RequestKindOfficerRevision || req.Kind == RequestKindAmendmentReview) &&
-		req.SubjectKind == RequestSubjectReturn {
-		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	}
 	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
@@ -223,6 +215,23 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		return obligationRecord{}, nil, domain.ErrNotFound
 	}
 	return record, nil, nil
+}
+
+func loadReturnSubjectDecisionRecord(ctx context.Context, tx pgx.Tx,
+	req Request,
+) (obligationRecord, *cancellationDecisionRecord, error) {
+	switch req.Kind {
+	case RequestKindReattribution:
+		return loadReattributionDecisionRecord(ctx, tx, req)
+	case RequestKindCancellation:
+		return loadCancellationDecisionRecord(ctx, tx, req)
+	case RequestKindOfficerRevision, RequestKindAmendmentReview:
+		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
+		return record, nil, err
+	default:
+		return obligationRecord{}, nil,
+			fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
+	}
 }
 
 func checkDecisionScope(actor auth.Principal, req Request,
