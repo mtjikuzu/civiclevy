@@ -16,6 +16,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const packVersionKey = "pack_version"
+
 // Only Accounting handlers can submit entries. Neither chart codes nor a
 // recording date are inputs to the journal.
 type journalPoster struct {
@@ -108,7 +110,7 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
 		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
 		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
-		Metadata: map[string]any{"posting_rules": rules, "pack_version": p.pack.Edition},
+		Metadata: map[string]any{"posting_rules": rules, packVersionKey: p.pack.Edition},
 	})
 	if err != nil {
 		return postedJournal{}, err
