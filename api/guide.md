@@ -619,6 +619,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `replay_unavailable`
 - `report_not_ready`
 - `capture_started`
+- `capture_already_complete`
+- `capture_not_allocated`
+- `capture_pass_taken`
 - `already_issued`
 - `obligation_filed`
 - `upload_in_progress`
@@ -699,6 +702,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/paper-barcodes/decoding` | `post_api_v1_paper_barcodes_decoding` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
+| POST | `/api/v1/paper-documents/{document}/capture-attempts` | `post_api_v1_paper_documents_document_capture_attempts` |
 | POST | `/api/v1/paper-documents/{document}/discard` | `post_api_v1_paper_documents_document_discard` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
 | POST | `/api/v1/paper-batches` | `post_api_v1_paper_batches` |
@@ -2045,8 +2049,12 @@ the new receipt. Attachments recorded at this presentation replace those on the
 document.
 
 `GET /api/v1/paper-documents/{document}` returns the document and its receipt.
-An intake officer or in-scope staff in the document's office and segment may
-read it; another caller receives `403` `role_missing` or `403` `office_scope`.
+While the document is in capture, the reply also carries a blank `capture`
+workspace naming the caller's next `pass_no` with empty `fields`; no prior
+pass's values are ever returned. An intake officer or in-scope staff member in
+the document's office and segment may read it; another caller receives `403`
+`role_missing` or `403` `office_scope`, and the officer who keyed the first
+pass receives `403` `separation_of_duties` when opening the second.
 
 `POST /api/v1/filing-receipts/{reference}/prints` records one print of a
 fact-of-filing receipt with the printing officer and instant, and returns the
@@ -2154,6 +2162,35 @@ a caller without the `capture_officer` role receives `403` `role_missing`; an
 unassigned or out-of-scope office receives `403` `office_scope`. When every
 eligible officer is excluded the batch stays in `pending_reallocation` and a
 `paper_reallocation` item appears on the supervisor's work list.
+
+
+## Paper capture attempts
+
+`POST /api/v1/paper-documents/{document}/capture-attempts` opens or saves the
+next capture pass of a paper document. A capture officer in the document's
+office and segment may act, and an intake officer may do so only for a
+front-capture document. An empty body or an object without `fields` or
+`schedules` opens the next pass, moves an allocated batched document to
+`in_capture` and returns the pass number with blank `fields` and `completed`
+false. Supplying `fields` (and optional `schedules`) validates the return
+content with the return definition's shape rules, stores the pass as an
+append-only capture attempt and returns only that caller's content with
+`completed` true. Single capture and front capture finish in one pass and move
+the document to `captured`; double capture needs two different officers and
+moves to `captured` only when both passes agree on every field, otherwise the
+document stays `in_capture` for discrepancy handling. Reading the document
+during capture returns only a blank workspace and never another pass's values.
+
+The first pass's officer cannot open or save the second pass and receives `403`
+`separation_of_duties` at `/officer`; the database also refuses a capture row
+with the same officer on both passes. A caller without a permitted role
+receives `403` `role_missing`, and an out-of-scope office or segment receives
+`403` `office_scope`. A missing document receives `404`; a captured document or
+a document whose passes are exhausted answers `409` `capture_already_complete`
+at `/state`; a document not in an allocated paper batch answers `409`
+`capture_not_allocated` at `/batch`; a concurrent pass for the same document
+answers `409` `capture_pass_taken` at `/pass`. Capture attempts are append-only
+at the database, so update and delete are refused.
 
 
 ## Pre-populated returns

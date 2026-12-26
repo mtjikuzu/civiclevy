@@ -28,8 +28,9 @@ const (
 )
 
 var paperReadRoles = []auth.Role{
-	auth.Role(RoleIntakeOfficer), auth.RoleMaker, auth.RoleChecker,
-	auth.RoleAuditor, auth.RoleSupervisor, auth.RoleCommissioner, auth.RoleService,
+	auth.Role(RoleCaptureOfficer), auth.Role(RoleIntakeOfficer),
+	auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor, auth.RoleSupervisor,
+	auth.RoleCommissioner, auth.RoleService,
 }
 
 var paperPrintRoles = []auth.Role{
@@ -795,6 +796,11 @@ func (s *Service) GetDocument(ctx context.Context, actor auth.Principal,
 		return DocumentView{}, domain.NewForbidden(domain.ReasonOfficeScope, pointerOffice,
 			"caller office or segment scope does not cover this paper document")
 	}
+	workspace, err := s.captureWorkspace(ctx, actor, record)
+	if err != nil {
+		return DocumentView{}, err
+	}
+	record.view.Capture = workspace
 	return record.view, nil
 }
 

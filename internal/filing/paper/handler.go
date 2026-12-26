@@ -32,15 +32,24 @@ var paperReceiptAccess = httproute.Access{
 
 var paperDocumentReadAccess = httproute.Access{
 	Roles: []string{
-		string(auth.RoleAuditor), string(auth.RoleChecker), string(auth.RoleCommissioner),
-		RoleIntakeOfficer, string(auth.RoleMaker), string(auth.RoleService),
-		string(auth.RoleSupervisor),
+		string(auth.RoleAuditor), RoleCaptureOfficer, string(auth.RoleChecker),
+		string(auth.RoleCommissioner), RoleIntakeOfficer, string(auth.RoleMaker),
+		string(auth.RoleService), string(auth.RoleSupervisor),
 	},
 	Ownership:         accessNone,
 	Office:            accessStaffScope,
 	SeparationOfDuty:  false,
 	RequiresPrincipal: true,
-	Description:       "An intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+	Description:       "A capture officer, intake officer or in-scope staff in the document's office and segment may read it. A caller without an allowed role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope.",
+}
+
+var captureAttemptAccess = httproute.Access{
+	Roles:             []string{RoleCaptureOfficer, RoleIntakeOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  true,
+	RequiresPrincipal: true,
+	Description:       "A capture officer in the document's office and segment may open or save a capture pass; an intake officer may do so only for a front-capture document. The officer who keyed the first pass cannot key the second and receives 403 separation_of_duties; a caller without a permitted role receives 403 role_missing; an out-of-scope office or segment receives 403 office_scope. A missing document receives 404; a completed document or exhausted passes answers 409 capture_already_complete; a document not in an allocated batch answers 409 capture_not_allocated; a concurrent pass answers 409 capture_pass_taken.",
 }
 
 var paperStaffRoles = []string{
@@ -109,6 +118,8 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	rejectAllocation := idempotent.Handler(http.HandlerFunc(h.handleAllocationRejection))
 	mux.Handle(PaperReceiptsPath, receipts.ServeHTTP, httproute.POST(paperReceiptAccess))
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
+	mux.Handle(CaptureAttemptsPath, h.handleCaptureAttempt,
+		httproute.POST(captureAttemptAccess))
 	mux.Handle(PaperDocumentDiscardPath, discardDocument.ServeHTTP,
 		httproute.POST(paperDocumentDiscardAccess))
 	mux.Handle(PaperBatchesPath, assembleBatches.ServeHTTP, httproute.POST(paperBatchAssemblyAccess))
@@ -163,6 +174,34 @@ func (h handler) handleRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.service.GetDocument(r.Context(), actor, r.PathValue("document"))
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func (h handler) handleCaptureAttempt(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	documentRef := r.PathValue("document")
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		view, err := h.service.OpenCaptureAttempt(r.Context(), actor, documentRef)
+		writePaperResult(w, r, http.StatusOK, view, err)
+		return
+	}
+	var in CaptureAttemptInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	if in.Fields == nil && in.Schedules == nil {
+		view, err := h.service.OpenCaptureAttempt(r.Context(), actor, documentRef)
+		writePaperResult(w, r, http.StatusOK, view, err)
+		return
+	}
+	view, err := h.service.RecordCaptureAttempt(r.Context(), actor, documentRef, in)
 	writePaperResult(w, r, http.StatusOK, view, err)
 }
 

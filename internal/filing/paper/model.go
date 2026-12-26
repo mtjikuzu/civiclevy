@@ -193,24 +193,25 @@ type ReceiptView struct {
 
 // DocumentView is the served shape of one counter paper document.
 type DocumentView struct {
-	Reference             string           `json:"reference"`
-	Receipt               ReceiptView      `json:"receipt"`
-	RegistrationReference string           `json:"registration_reference"`
-	ReturnType            string           `json:"return_type"`
-	Obligation            string           `json:"obligation"`
-	StampDate             string           `json:"stamp_date"`
-	Office                string           `json:"office"`
-	CaptureMode           string           `json:"capture_mode"`
-	State                 string           `json:"state"`
-	Batch                 string           `json:"batch"`
-	BarcodeToken          string           `json:"barcode_token"`
-	ReceivedBy            string           `json:"received_by"`
-	ResultingReturn       string           `json:"resulting_return"`
-	ResultingVersion      int              `json:"resulting_version"`
-	Revision              int              `json:"revision"`
-	Incomplete            bool             `json:"incomplete"`
-	MissingAttachments    []string         `json:"missing_attachments"`
-	Attachments           []AttachmentView `json:"attachments"`
+	Reference             string            `json:"reference"`
+	Receipt               ReceiptView       `json:"receipt"`
+	RegistrationReference string            `json:"registration_reference"`
+	ReturnType            string            `json:"return_type"`
+	Obligation            string            `json:"obligation"`
+	StampDate             string            `json:"stamp_date"`
+	Office                string            `json:"office"`
+	CaptureMode           string            `json:"capture_mode"`
+	State                 string            `json:"state"`
+	Batch                 string            `json:"batch"`
+	BarcodeToken          string            `json:"barcode_token"`
+	ReceivedBy            string            `json:"received_by"`
+	ResultingReturn       string            `json:"resulting_return"`
+	ResultingVersion      int               `json:"resulting_version"`
+	Revision              int               `json:"revision"`
+	Incomplete            bool              `json:"incomplete"`
+	MissingAttachments    []string          `json:"missing_attachments"`
+	Attachments           []AttachmentView  `json:"attachments"`
+	Capture               *CaptureWorkspace `json:"capture,omitempty"`
 }
 
 // PrintView is the paper document returned by a print or reprint. The first
