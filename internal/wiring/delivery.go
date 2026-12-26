@@ -189,7 +189,7 @@ func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 	c clock.Clock, pack *countrypack.Pack, moduleStores deliveryModuleStores,
 ) error {
 	if moduleStores.accounting != nil {
-		if err := registry.Register(accountingRegistrationView(moduleStores.accounting, moduleStores.registrations)); err != nil {
+		if err := registry.Register(accountingRegistrationView(moduleStores.accounting, moduleStores.registrations, pack)); err != nil {
 			return fmt.Errorf("configure accounting registration view: %w", err)
 		}
 	}
