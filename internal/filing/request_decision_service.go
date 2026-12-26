@@ -205,7 +205,8 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		record, err := loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	}
-	if req.Kind == RequestKindOfficerRevision && req.SubjectKind == RequestSubjectReturn {
+	if (req.Kind == RequestKindOfficerRevision || req.Kind == RequestKindAmendmentReview) &&
+		req.SubjectKind == RequestSubjectReturn {
 		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	}
@@ -459,15 +460,11 @@ func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 		}
 		return completingSubject{groupExtension: groupPayload}, nil
 	case RequestKindWaiver:
-		if err := checkWaiverSubjectChanged(ctx, tx, d.req, d.record); err != nil {
-			return completingSubject{}, err
-		}
-		return completingSubject{}, nil
+		return completingSubject{}, checkWaiverSubjectChanged(ctx, tx, d.req, d.record)
 	case RequestKindIntakeCorrection:
-		if err := checkIntakeCorrectionSubject(ctx, tx, d.req); err != nil {
-			return completingSubject{}, err
-		}
-		return completingSubject{}, nil
+		return completingSubject{}, checkIntakeCorrectionSubject(ctx, tx, d.req)
+	case RequestKindAmendmentReview:
+		return completingSubject{}, checkAmendmentReviewSubject(ctx, tx, &d)
 	case RequestKindOfficerRevision:
 		return officerRevisionCompletingSubject(ctx, tx, d.req)
 	case RequestKindCancellation, RequestKindReattribution:
@@ -520,6 +517,8 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 		return applyWaiverDecision(ctx, tx, d)
 	case RequestKindIntakeCorrection:
 		return s.applyIntakeCorrectionDecision(ctx, tx, d)
+	case RequestKindAmendmentReview:
+		return s.approveAmendmentReviewVersion(ctx, tx, d)
 	case RequestKindOfficerRevision:
 		return s.applyOfficerRevisionDecision(ctx, tx, d, subject.officerRevision)
 	case RequestKindCancellation:
@@ -636,6 +635,12 @@ func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
 	case RequestKindExtension, RequestKindExtensionOverride:
 		if err := publishExtensionDecision(ctx, tx, d, ev); err != nil {
 			return RequestView{}, err
+		}
+	case RequestKindAmendmentReview:
+		if decision == RequestDecisionReject {
+			if err := s.rejectAmendmentReviewVersion(ctx, tx, d, reason); err != nil {
+				return RequestView{}, err
+			}
 		}
 	}
 	return s.requestViewAfter(ctx, tx, d.req)

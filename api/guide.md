@@ -688,6 +688,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions/{n}` | `get_api_v1_returns_return_versions_n` |
 | GET | `/api/v1/returns/{return}/versions/{n}/assessment` | `get_api_v1_returns_return_versions_n_assessment` |
 | GET | `/api/v1/returns/{return}/versions/{n}/comparison` | `get_api_v1_returns_return_versions_n_comparison` |
+| GET | `/api/v1/returns/{return}/versions/{n}/corrections` | `get_api_v1_returns_return_versions_n_corrections` |
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
 | POST | `/api/v1/returns/{return}/versions/{n}/withdrawal` | `post_api_v1_returns_return_versions_n_withdrawal` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
@@ -1874,6 +1875,16 @@ the `revised` value from the path version and, for money values, the signed
 in the tax due box. Unchanged content is omitted. A missing or non-positive
 `with` answers `422` at `/with` (`required` or `invalid_format`); an unknown
 return or version answers `404`.
+
+`GET /api/v1/returns/{return}/versions/{n}/corrections` returns each arithmetic
+line an auto-correction changed on that version in pointer order, with its
+`pointer`, `original` submitted value, `corrected` value and signed
+`difference` (`original` minus `corrected`). A version with no corrections
+answers an empty list. The owner, an agent whose mandate covers `file_return`
+for the registration's tax type today, and in-scope staff may read it; another
+applicant without a mandate or an unknown version receives `404`. When an
+auto-corrected version is acknowledged, the assessment notice is released with a
+`filing_correction_appendix` notice listing each corrected line.
 
 Acceptance also issues one signed receipt for the version from a sequence in
 the submission transaction. It appears as `receipt` in the submission reply and
