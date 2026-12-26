@@ -20,6 +20,12 @@ func TestStartupRefusesChangedLedgerClassAndNamesCode(t *testing.T) {
 	if err := start(); err != nil {
 		t.Fatal(err)
 	}
+	schedule := pack.Accounting.Approvals["adjustment"]
+	delete(pack.Accounting.Approvals, "adjustment")
+	if err := start(); err == nil || !strings.Contains(err.Error(), "accounting.approvals") {
+		t.Fatalf("missing adjustment schedule: %v", err)
+	}
+	pack.Accounting.Approvals["adjustment"] = schedule
 	for i, account := range pack.Accounting.Chart {
 		if account.Class == "revenue" && account.Leaf {
 			pack.Accounting.Chart[i].Class = "expense"

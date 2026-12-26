@@ -25,15 +25,16 @@ func lockPostingAccounts(ctx context.Context, tx pgx.Tx, ids []int64, currency s
 	return err
 }
 
-func insertJournal(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID, at time.Time, period, edition string) (postedJournal, error) {
+func (req journalRequest) insertJournal(ctx context.Context, tx pgx.Tx, at time.Time, period, edition string) (postedJournal, error) {
 	var next int64
 	if err := tx.QueryRow(ctx, `SELECT nextval('journal_reference_seq')`).Scan(&next); err != nil {
 		return postedJournal{}, err
 	}
 	j := postedJournal{Reference: fmt.Sprintf("JRN-%06d", next), RecordedAt: at}
 	err := tx.QueryRow(ctx, `INSERT INTO ledger_journal
-		(journal_reference,recorded_at,posting_period,actor,pack_version)
-		VALUES ($1,$2,$3,$4,$5) RETURNING id`, j.Reference, at, period, actor, edition).Scan(&j.ID)
+		(journal_reference,recorded_at,posting_period,actor,pack_version,voucher_number,reason_code,evidence_sha256)
+		VALUES ($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),NULLIF($8,'')) RETURNING id`,
+		j.Reference, at, period, req.Actor, edition, req.Voucher, req.ReasonCode, req.Evidence).Scan(&j.ID)
 	return j, err
 }
 
