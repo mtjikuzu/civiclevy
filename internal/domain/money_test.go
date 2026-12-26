@@ -128,3 +128,10 @@ func TestMoneyStringFormatsAtScale(t *testing.T) {
 		}
 	}
 }
+
+func TestNewRoundedMoneyRejectsMissingFraction(t *testing.T) {
+	t.Parallel()
+	if _, err := NewRoundedMoney("ABC", 2, nil, HalfUp); err == nil {
+		t.Fatal("accepted missing fraction")
+	}
+}

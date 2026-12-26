@@ -14,11 +14,12 @@ const (
 	rulesSetting = "accounting.postingRules"
 )
 
-// AccountingPolicy is the edition's chart, cash accounts and posting policy.
+// AccountingPolicy is the edition's chart, cash accounts, posting rules and penalties.
 type AccountingPolicy struct {
-	Chart        []ChartAccount `json:"chart"`
-	BankAccounts []BankAccount  `json:"bankAccounts"`
-	PostingRules []PostingRule  `json:"postingRules"`
+	Penalties    []PenaltyPolicy `json:"penalties"`
+	Chart        []ChartAccount  `json:"chart"`
+	BankAccounts []BankAccount   `json:"bankAccounts"`
+	PostingRules []PostingRule   `json:"postingRules"`
 }
 
 // ChartAccount is a node in the chart. The loader derives Leaf from parent links.
@@ -53,7 +54,10 @@ func (p *Pack) checkAccounting() error {
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
 		return err
 	}
-	return p.checkPostingRules(accounts)
+	if err := p.checkPostingRules(accounts); err != nil {
+		return err
+	}
+	return p.checkPenalties()
 }
 
 func checkChart(chart []ChartAccount) (map[string]*ChartAccount, error) {

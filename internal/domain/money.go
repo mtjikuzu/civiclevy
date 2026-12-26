@@ -114,14 +114,23 @@ func (m Money) Sub(other Money) (Money, error) {
 
 // Multiply applies an exact decimal rate and rounds once to minor units.
 func (m Money) Multiply(rate Decimal, rounding string) (Money, error) {
-	if !SupportsMoneyRounding(rounding) {
-		return Money{}, errors.New("unsupported money rounding")
-	}
 	factor, ok := new(big.Rat).SetString(rate.String())
 	if !ok {
 		return Money{}, errors.New("invalid money multiplier")
 	}
 	product := factor.Mul(factor, new(big.Rat).SetInt64(m.minor))
+	return NewRoundedMoney(m.currency, m.scale, product, rounding)
+}
+
+// NewRoundedMoney rounds an exact number of minor units once at the output
+// boundary. It leaves the input fraction unchanged.
+func NewRoundedMoney(currency string, scale int, product *big.Rat, rounding string) (Money, error) {
+	if !SupportsMoneyRounding(rounding) {
+		return Money{}, errors.New("unsupported money rounding")
+	}
+	if product == nil {
+		return Money{}, errors.New("missing money value")
+	}
 	// QuoRem truncates toward zero. Compare twice the absolute remainder
 	// with the denominator before taking one more step in the product's direction.
 	remainder := new(big.Int)
@@ -132,5 +141,5 @@ func (m Money) Multiply(rate Decimal, rounding string) (Money, error) {
 	if cmpHalf := remainder.Cmp(product.Denom()); cmpHalf > 0 || (cmpHalf == 0 && tieAway) {
 		whole.Add(whole, big.NewInt(int64(product.Sign())))
 	}
-	return m.result(whole)
+	return Money{currency: currency, scale: scale}.result(whole)
 }
