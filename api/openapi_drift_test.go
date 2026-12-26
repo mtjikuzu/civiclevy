@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -150,7 +151,7 @@ func productionWiringInventory(t *testing.T) []httproute.Route {
 	}
 	logger := slog.New(slog.DiscardHandler)
 	services, err := wiring.Build(st, pack, c, func(string) string { return "" }, logger,
-		wiring.WithFilingStore(filingStore))
+		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingDB(t, base)))
 	if err != nil {
 		t.Fatalf("build production services: %v", err)
 	}
@@ -472,6 +473,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	profileInputType := createFields["profile"].Type.Elem()
 
 	responses := map[string]reflect.Type{
+		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
 		"TaskNotice":                        reflect.TypeOf(clearance.TaskNotice{}),
 		"Profile":                           reflect.TypeOf(party.Profile{}),
 		"Identity":                          reflect.TypeOf(party.Identity{}),
