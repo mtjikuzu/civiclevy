@@ -82,7 +82,7 @@ func TestDecisionRefusesMakerAndWrongLevel(t *testing.T) {
 func TestLastDecisionPostsOnceWithPinnedLevelsOrRollsBack(t *testing.T) {
 	t.Parallel()
 	p := newPostingFixture(t)
-	s := NewRequests(p.store, p.pack, audit.NewWriter(p.clock))
+	s := NewRequests(p.store, p.pack, p.clock)
 	blocked := true
 	f := exampleRequests(t, s, func(ctx context.Context, tx pgx.Tx, payload examplePayload) error {
 		_, err := p.postJournal(ctx, tx, journalRequest{Actor: lastSigner, Correlation: "post", Entries: []postingEntry{p.entry(payload.Note)}})
@@ -136,6 +136,10 @@ func TestCorrectionReturnsToMakerAndStartsFreshReview(t *testing.T) {
 	})
 	path := f.submitted(t, 1000)
 	ref := strings.TrimPrefix(path, RequestsPath)
+	original := readVoucher(t, f.call(t, f.maker, path, "", 200, ""))
+	if original != firstVoucher {
+		t.Fatalf("submission voucher = %q", original)
+	}
 	vote := path + decisionPath
 	f.call(t, checker(firstSigner, supervisorRole), vote, approveTwo, 200, "")
 	f.call(t, checker(lastSigner, chiefRole), vote, `{"revision":3,"decision":"send_back","reason":"fix note"}`, 200, "")
@@ -151,7 +155,10 @@ func TestCorrectionReturnsToMakerAndStartsFreshReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.call(t, f.maker, path+submitPath, `{"revision":5}`, 200, "")
-	f.call(t, checker("second", supervisorRole), vote, `{"revision":6,"decision":"approve"}`, 200, "")
+	completion := f.call(t, checker("second", supervisorRole), vote, `{"revision":6,"decision":"approve"}`, 200, "")
+	if got := readVoucher(t, completion); got != original {
+		t.Fatalf("completion voucher = %q, want %q", got, original)
+	}
 	f.assertRequest(t, f.maker, path, "completed", 8, "9.99")
 }
 

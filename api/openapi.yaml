@@ -4082,7 +4082,7 @@ paths:
       operationId: post_api_v1_accounting_requests_request_submission
       tags: [Accounting]
       summary: Submit a draft or corrected request for approval
-      description: Validates the saved payload and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict.
+      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -4112,6 +4112,7 @@ paths:
                 maker: principal-accounting-a
                 amount: '10.00'
                 state: pending_approval
+                voucher_number: 26AD000001
                 revision: 2
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -12978,6 +12979,10 @@ components:
         kind: { type: string }
         state: { type: string, enum: [draft, pending_approval, sent_back, approved, completed, rejected, cancelled] }
         reason: { type: string, description: Explanation for a returned or rejected request. }
+        voucher_number:
+          type: string
+          pattern: '^[0-9]{2}[A-Z0-9]{2}[0-9]{6}$'
+          description: Assigned on first submission and retained on resubmission.
         maker: { type: string }
         amount: { type: string, description: Decimal amount at the pack scale. }
         taxpayer_reference: { type: string }

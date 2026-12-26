@@ -152,7 +152,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
-	accountingRequests := accounting.NewRequests(config.accountingStore, pack, writer).Handler()
+	accountingRequests := accounting.NewRequests(config.accountingStore, pack, c).Handler()
 	chart := accounting.NewChartHandler(config.accountingStore, pack, writer)
 	periods := accounting.NewPeriodHandler(config.accountingStore, pack, writer)
 	svc := party.NewService(st, pack, writer, c)

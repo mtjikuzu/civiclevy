@@ -36,7 +36,14 @@
         ]
       }
     },
-    "vouchers": {"fiscalYearStartMonth": 4},
+    "vouchers": {
+      "fiscalYearStartMonth": 4,
+      "types": {
+        "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
+        "penalty": "P1", "waiver": "P2", "refund": "RP", "set_off": "NP",
+        "write_off_w1": "W1", "write_off_w2": "W2", "write_off_w3": "W3", "write_off_w4": "W4"
+      }
+    },
     "setOff": {
       "mandatoryBeforeRefund": true,
       "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],

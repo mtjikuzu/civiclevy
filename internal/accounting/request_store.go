@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
@@ -10,7 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const requestFields = `id, request_reference, kind, state, coalesce(taxpayer_reference, ''), amount_minor, maker, revision,
+const requestFields = `id, request_reference, kind, state, coalesce(taxpayer_reference, ''), amount_minor, maker, revision, coalesce(voucher_number, ''),
 	coalesce((SELECT reason FROM request_vote WHERE request_id=request.id
 		AND request.state IN ('sent_back','rejected') ORDER BY id DESC LIMIT 1),'')`
 
@@ -23,7 +24,7 @@ const requestOffice = `((taxpayer_reference IS NULL AND office = $2) OR EXISTS (
 func (s *Requests) scanRequest(row pgx.Row) (Request, error) {
 	var r Request
 	var minor int64
-	err := row.Scan(&r.ID, &r.Reference, &r.Kind, &r.State, &r.Taxpayer, &minor, &r.Maker, &r.Revision, &r.Reason, &r.Payload)
+	err := row.Scan(&r.ID, &r.Reference, &r.Kind, &r.State, &r.Taxpayer, &minor, &r.Maker, &r.Revision, &r.VoucherNumber, &r.Reason, &r.Payload)
 	if err != nil {
 		return Request{}, err
 	}
@@ -78,9 +79,10 @@ func (s *Requests) updateRequest(ctx context.Context, tx pgx.Tx, r Request, c re
 	row := tx.QueryRow(ctx, `UPDATE request SET state=$3, revision=revision+1,
 		payload=coalesce($4::jsonb,payload),
 		amount_minor=CASE WHEN $4::jsonb IS NULL THEN amount_minor ELSE $5 END,
-		pinned_schedule=coalesce($6::jsonb,pinned_schedule)
-		WHERE id=$1 AND revision=$2 AND state=$7 RETURNING `+requestFields+`,payload`,
-		r.ID, c.revision, c.next, c.payload, c.amount, c.schedule, r.State)
+		voucher_number=coalesce(voucher_number, NULLIF($6,'')),
+		pinned_schedule=coalesce($7::jsonb,pinned_schedule)
+		WHERE id=$1 AND revision=$2 AND state=$8 RETURNING `+requestFields+`,payload`,
+		r.ID, c.revision, c.next, c.payload, c.amount, r.VoucherNumber, c.schedule, r.State)
 	updated, err := s.scanRequest(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, revisionConflict()
@@ -111,4 +113,18 @@ func loadApproval(ctx context.Context, tx pgx.Tx, id int64) (pinnedApproval, err
 func insertVote(ctx context.Context, tx pgx.Tx, id int64, level string, c requestChange) error {
 	_, err := tx.Exec(ctx, `INSERT INTO request_vote(request_id,level,actor,decision,reason) VALUES($1,$2,$3,$4,$5)`, id, level, c.actor.ID, c.decision, c.reason)
 	return err
+}
+
+// The upsert holds the series row until submission commits. A rollback
+// undoes the increment, including the first insert for a new fiscal year.
+func nextVoucher(ctx context.Context, tx pgx.Tx, year int, code string) (string, error) {
+	var number int
+	err := tx.QueryRow(ctx, `INSERT INTO voucher_counter (fiscal_year, type, last_number)
+		VALUES ($1, $2, 1)
+		ON CONFLICT (fiscal_year, type) DO UPDATE SET last_number=voucher_counter.last_number+1
+		RETURNING last_number`, year, code).Scan(&number)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%02d%s%06d", year%100, code, number), nil
 }

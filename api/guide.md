@@ -2533,6 +2533,12 @@ to `POST /api/v1/accounting-requests/AR-7/submission` or
 `POST /api/v1/accounting-requests/AR-7/cancellation`. Use the optional
 `Idempotency-Key` to replay the response. Submission validates the saved
 draft. Success returns the updated summary and increments the revision.
+The first successful submission assigns a `voucher_number`, also shown on
+detail and work queue reads. For example, `26AD000001` is the first AD voucher
+in the fiscal year ending in 2026. The pack sets the type by request kind and
+the fiscal year start month. The submission date uses the pack's time zone.
+Failed submissions consume no number. Resubmission keeps the original number.
+
 After `409 revision_conflict`, read the current revision before retrying.
 Cancelling a pending request returns `409 invalid_state`.
 

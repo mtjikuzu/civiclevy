@@ -3,11 +3,14 @@ package accounting
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -42,12 +45,12 @@ func (s *Requests) read(ctx context.Context, p auth.Principal, correlation, ref 
 				return denied
 			}
 			event.Reason = string(de.Reason())
-			return s.writer.RecordReadDenied(ctx, tx, event)
+			return audit.NewWriter(s.clock).RecordReadDenied(ctx, tx, event)
 		}
 		if ref != "" {
 			event.Target = ref
 		}
-		return s.writer.RecordRead(ctx, tx, event)
+		return audit.NewWriter(s.clock).RecordRead(ctx, tx, event)
 	})
 	if err != nil {
 		return nil, err
@@ -130,7 +133,7 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 	event := requestEvent(c.actor, c.correlation, purpose)
 	event.Reason = string(de.Reason())
 	auditErr := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return s.writer.RecordActionFailed(ctx, tx, event)
+		return audit.NewWriter(s.clock).RecordActionFailed(ctx, tx, event)
 	})
 	if auditErr != nil {
 		return auditErr
@@ -163,7 +166,7 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c requestChange) (R
 	return r, s.authorize(c.actor, kind.Permission)
 }
 
-func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestChange) (Request, error) {
+func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestChange, at time.Time) (Request, error) {
 	if r.ID == 0 {
 		return s.insertDraft(ctx, tx, c)
 	}
@@ -176,6 +179,10 @@ func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestCha
 		if err != nil {
 			return Request{}, err
 		}
+		r.VoucherNumber, err = s.submissionVoucher(ctx, tx, r, at)
+		if err != nil {
+			return Request{}, err
+		}
 	}
 	return s.updateRequest(ctx, tx, r, c)
 }
@@ -185,15 +192,33 @@ func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c re
 	if err != nil {
 		return Request{}, err
 	}
-	result, err := s.apply(ctx, tx, current, c)
+	at := s.clock.Now()
+	result, err := s.apply(ctx, tx, current, c, at)
 	if err != nil {
 		return Request{}, err
 	}
-	return result, s.writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: result.Reference, TargetKind: requestTarget, Action: action,
+	var metadata map[string]any
+	if current.VoucherNumber == "" && result.VoucherNumber != "" {
+		metadata = map[string]any{"voucher_number": result.VoucherNumber, packVersionKey: s.pack.Edition}
+	}
+	return result, audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+		Metadata: metadata,
+		Target:   result.Reference, TargetKind: requestTarget, Action: action,
 		PreviousRevision: current.Revision, TargetRevision: result.Revision,
 		PreviousState: current.State, NextState: result.State,
 		Actor: c.actor.ID, Office: string(c.actor.Office), Channel: audit.ChannelStaff,
 		CorrelationReference: c.correlation, Outcome: audit.OutcomeSuccess,
 	})
+}
+
+func (s *Requests) submissionVoucher(ctx context.Context, tx pgx.Tx, r Request, at time.Time) (string, error) {
+	if r.VoucherNumber != "" {
+		return r.VoucherNumber, nil
+	}
+	day, err := time.Parse(time.DateOnly, countrypack.StatutoryDay(s.pack, at))
+	if err != nil {
+		return "", err
+	}
+	policy := s.pack.Accounting.Vouchers
+	return nextVoucher(ctx, tx, fiscalYear(day, policy.FiscalYearStartMonth), policy.Types[r.Kind])
 }
