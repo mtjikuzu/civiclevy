@@ -148,6 +148,7 @@ type Request struct {
 	Schedule         []byte
 	Reason           string
 	Revision         int
+	VoteRound        int
 }
 
 func newRequestReference() string {

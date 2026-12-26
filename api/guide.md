@@ -1641,12 +1641,14 @@ answers `409` `request_already_open`. Missing or malformed amounts answer `422`
 at `/amount`, missing or unknown basis at `/basis`, and unknown content fields
 at their pointer.
 
-`PUT /api/v1/deemed-assessments/{id}` updates a draft under its `revision`, and
-`POST /api/v1/deemed-assessments/{id}/submission` sends it, moving it from
-`draft` to `proposed` and pinning the pack's deemed assessment approval chain
-and the obligation revision. Sending a `prior_period` basis without a prior
-standing return or a `manual_estimate` basis without a reason answers `422`
-`estimate_basis_required` at `/basis`. A request that is not draft answers `409`
+`PUT /api/v1/deemed-assessments/{id}` updates a draft or sent back deemed
+assessment under its `revision`, and
+`POST /api/v1/deemed-assessments/{id}/submission` sends or resends it, moving it
+from `draft` or `sent_back` to `proposed`, starting a fresh vote round, and
+pinning the pack's deemed assessment approval chain and the obligation revision.
+Sending a `prior_period` basis without a prior standing return or a
+`manual_estimate` basis without a reason answers `422` `estimate_basis_required`
+at `/basis`. A request that is not draft or sent back answers `409`
 `invalid_state`; a stale draft revision answers `409` `stale_revision`.
 
 `POST /api/v1/filing-requests/{request}/decision` records an officer vote of
@@ -1666,6 +1668,15 @@ officer revision creates a version of kind `officer_revision`, sends it through
 assessment and supersession, and publishes `filing_revision_notice` with the
 changed boxes when Accounting acknowledges the new version; if the standing
 version changed since the proposal, the approval answers `409` `request_changed`.
+
+For a deemed assessment request, an enforcement manager approves, sends back or
+rejects. On approval a version of kind `deemed` is created on the obligation's
+return, assessed and handed over like any other, and the obligation stays
+overdue or escalated. The `deemed_assessment_approved` event is published, and
+`filing_deemed_assessment_notice` is released when Accounting acknowledges the
+handoff. A send back returns the request to the enforcement officer; the officer
+may change the estimate and resend, starting a fresh vote round so earlier votes
+no longer count.
 
 `POST /api/v1/group-extension-requests` lets an officer propose one extension
 for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`
