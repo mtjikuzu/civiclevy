@@ -330,45 +330,55 @@ func TestF7iAllExcludedStaysPendingAndAppearsOnSupervisorWorkList(t *testing.T) 
 	}
 }
 
+type f7iRejectionCase struct {
+	actor           auth.Principal
+	method          string
+	path            string
+	body            string
+	status          int
+	pointer, reason string
+}
+
 func TestF7iAllocationRejectionRefusalsLeaveStateUnchanged(t *testing.T) {
 	t.Parallel()
 	env := f7iNewEnv(t, f7iOfficers())
 	batch := f7iReceivedBatch(t, env, 1)
 	beforeAllocated := f7iSnapshot(t, env)
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7bApplicant(),
-		http.MethodPost, f7iRejectionPath(batch.Reference), `{"reason":"`+f7iReason+`"}`,
-		http.StatusForbidden, "/roles", "role_missing")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7fDispatch("A"),
-		http.MethodPost, f7iRejectionPath(batch.Reference), `{"reason":"`+f7iReason+`"}`,
-		http.StatusForbidden, "/roles", "role_missing")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7iOfficer("principal-capture-c", "B"),
-		http.MethodPost, f7iRejectionPath(batch.Reference), `{"reason":"`+f7iReason+`"}`,
-		http.StatusForbidden, "/office", "office_scope")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7iOfficer(f7iCaptureA, "A"),
-		http.MethodPost, f7iRejectionPath("paper-batch-missing"),
-		`{"reason":"`+f7iReason+`"}`, http.StatusNotFound, "", "")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7iOfficer(f7iCaptureA, "A"),
-		http.MethodPost, f7iRejectionPath(batch.Reference), `{"reason":"   "}`,
-		http.StatusUnprocessableEntity, "/reason", "reason_required")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7iOfficer(f7iCaptureA, "A"),
-		http.MethodPost, f7iRejectionPath(batch.Reference),
-		`{"reason":"`+strings.Repeat("x", 501)+`"}`,
-		http.StatusUnprocessableEntity, "/reason", "too_long")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7iOfficer(f7iCaptureA, "A"),
-		http.MethodPost, f7iRejectionPath(batch.Reference), `{"reason":`,
-		http.StatusBadRequest, "", "")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7iOfficer(f7iCaptureA, "A"),
-		http.MethodGet, f7iRejectionPath(batch.Reference), "",
-		http.StatusMethodNotAllowed, "", "")
+	rejectionPath := f7iRejectionPath(batch.Reference)
+	validReason := `{"reason":"` + f7iReason + `"}`
+	captureA := f7iOfficer(f7iCaptureA, "A")
+	for _, tc := range []f7iRejectionCase{
+		{actor: f7bApplicant(), method: http.MethodPost, path: rejectionPath, body: validReason,
+			status: http.StatusForbidden, pointer: "/roles", reason: "role_missing"},
+		{actor: f7fDispatch("A"), method: http.MethodPost, path: rejectionPath, body: validReason,
+			status: http.StatusForbidden, pointer: "/roles", reason: "role_missing"},
+		{actor: f7iOfficer("principal-capture-c", "B"), method: http.MethodPost,
+			path: rejectionPath, body: validReason,
+			status: http.StatusForbidden, pointer: "/office", reason: "office_scope"},
+		{actor: captureA, method: http.MethodPost,
+			path: f7iRejectionPath("paper-batch-missing"), body: validReason,
+			status: http.StatusNotFound},
+		{actor: captureA, method: http.MethodPost, path: rejectionPath,
+			body: `{"reason":"   "}`, status: http.StatusUnprocessableEntity,
+			pointer: "/reason", reason: "reason_required"},
+		{actor: captureA, method: http.MethodPost, path: rejectionPath,
+			body:   `{"reason":"` + strings.Repeat("x", 501) + `"}`,
+			status: http.StatusUnprocessableEntity, pointer: "/reason", reason: "too_long"},
+		{actor: captureA, method: http.MethodPost, path: rejectionPath,
+			body: `{"reason":`, status: http.StatusBadRequest},
+		{actor: captureA, method: http.MethodGet, path: rejectionPath,
+			status: http.StatusMethodNotAllowed},
+		{actor: captureA, method: http.MethodPost, path: rejectionPath, body: validReason,
+			status: http.StatusConflict, pointer: "/state", reason: "invalid_state"},
+	} {
+		f7iAssertRejectionRefusal(t, env, beforeAllocated, tc)
+	}
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		f7iRejectionPath(batch.Reference), strings.NewReader(`{"reason":"`+f7iReason+`"}`))
+		rejectionPath, strings.NewReader(validReason))
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, req)
 	f7iAssertUnchanged(t, env, beforeAllocated, rec,
 		http.StatusUnauthorized, "", "")
-	f7iAssertRejectionRefusal(t, env, beforeAllocated, f7iOfficer(f7iCaptureA, "A"),
-		http.MethodPost, f7iRejectionPath(batch.Reference), `{"reason":"`+f7iReason+`"}`,
-		http.StatusConflict, "/state", "invalid_state")
 
 	f7iAllocate(t, env)
 	allocated := f7iReadBatch(t, env, batch.Reference)
@@ -376,17 +386,19 @@ func TestF7iAllocationRejectionRefusalsLeaveStateUnchanged(t *testing.T) {
 		t.Fatalf("tie allocation = %+v, want %s", allocated, f7iCaptureA)
 	}
 	beforeReject := f7iSnapshot(t, env)
-	f7iAssertRejectionRefusal(t, env, beforeReject, f7iOfficer(f7iCaptureB, "A"),
-		http.MethodPost, f7iRejectionPath(batch.Reference), `{"reason":"`+f7iReason+`"}`,
-		http.StatusConflict, "/allocated_to", "invalid_state")
+	f7iAssertRejectionRefusal(t, env, beforeReject, f7iRejectionCase{
+		actor: f7iOfficer(f7iCaptureB, "A"), method: http.MethodPost,
+		path: rejectionPath, body: validReason, status: http.StatusConflict,
+		pointer: "/allocated_to", reason: "invalid_state",
+	})
 }
 
 func f7iAssertRejectionRefusal(t *testing.T, env *f7bEnv, before string,
-	actor auth.Principal, method, path, body string, status int, pointer, reason string,
+	tc f7iRejectionCase,
 ) {
 	t.Helper()
-	rec := f7fRequest(t, env.handler, actor, method, path, body)
-	f7iAssertUnchanged(t, env, before, rec, status, pointer, reason)
+	rec := f7fRequest(t, env.handler, tc.actor, tc.method, tc.path, tc.body)
+	f7iAssertUnchanged(t, env, before, rec, tc.status, tc.pointer, tc.reason)
 }
 
 func f7iAssertUnchanged(t *testing.T, env *f7bEnv, before string,

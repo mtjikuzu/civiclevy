@@ -93,8 +93,8 @@ func filingJ40AssertAllocated(t *testing.T, a *app, step, batch, officer string,
 	}
 }
 
-func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
-	t.Parallel()
+func filingJ40Setup(t *testing.T) (*app, []paper.BatchView) {
+	t.Helper()
 	a := startAppWithDelivery(t, newTestDatabase(t, "filingj40").url,
 		filingJ40Pack, deliveryStepped, nil)
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
@@ -103,16 +103,21 @@ func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
 	clk := newFilingClock(t, a)
 	clk.atLocal("2027-04-05", "09:00:00")
 	clk.runDailyWork()
-	if vat.Reference == "" {
-		t.Fatal("VAT activation returned no reference")
+	periods := filingJ40OpenPeriods(t, a, vat.Reference)
+	for i, period := range periods {
+		filingJ40Receipt(t, a, fmt.Sprintf("receipt %d", i), fx.TIN, period, i)
 	}
+	return a, filingJ40AssemblyBatches(t, a)
+}
 
+func filingJ40OpenPeriods(t *testing.T, a *app, registration string) []string {
+	t.Helper()
 	listed := journeyCall(t, a, "owner lists obligations", http.MethodGet,
-		"/api/v1/registrations/"+vat.Reference+"/obligations",
+		"/api/v1/registrations/"+registration+"/obligations",
 		testTokenApplicant1, "")
 	page := journeyDecodeResponse[filing.ObligationPage](t,
 		"owner lists obligations", listed, http.StatusOK)
-	var periods []string
+	periods := make([]string, 0, 4)
 	for _, obligation := range page.Obligations {
 		if obligation.PeriodStart >= "2026-12-01" && obligation.PeriodStart <= "2027-03-01" {
 			periods = append(periods, obligation.PeriodStart)
@@ -121,9 +126,11 @@ func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
 	if len(periods) != 4 {
 		t.Fatalf("obligation periods Dec-Mar = %v from %+v, want 4", periods, page.Obligations)
 	}
-	for i, period := range periods {
-		filingJ40Receipt(t, a, fmt.Sprintf("receipt %d", i), fx.TIN, period, i)
-	}
+	return periods
+}
+
+func filingJ40AssemblyBatches(t *testing.T, a *app) []paper.BatchView {
+	t.Helper()
 	assembled := journeyCall(t, a, "assemble paper batches", http.MethodPost,
 		"/api/v1/paper-batches", filingJ40DispatchA, "")
 	assembly := journeyDecodeResponse[paper.BatchAssemblyView](t,
@@ -132,9 +139,12 @@ func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
 		t.Fatalf("assembled batches = %+v, want four one-document batches",
 			assembly.Batches)
 	}
-	batches := assembly.Batches
+	return assembly.Batches
+}
 
-	for i := range batches[:3] {
+func filingJ40RunLoadBatches(t *testing.T, a *app, batches []paper.BatchView) {
+	t.Helper()
+	for i := range batches {
 		filingJ40Receive(t, a, fmt.Sprintf("receive load batch %d", i),
 			batches[i].Reference)
 		filingJ40Allocate(t, a, fmt.Sprintf("allocate load batch %d", i))
@@ -145,47 +155,37 @@ func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
 		filingJ40AssertAllocated(t, a, fmt.Sprintf("load batch %d", i),
 			batches[i].Reference, officer, 5)
 	}
+}
 
-	target := batches[3].Reference
-	filingJ40Receive(t, a, "receive target batch", target)
-	filingJ40Allocate(t, a, "allocate target batch")
-	filingJ40AssertAllocated(t, a, "target allocation", target,
-		filingJ40PrincipalCaptureB, 5)
+func filingJ40Reject(t *testing.T, a *app, step, batch, token string) paper.BatchView {
+	t.Helper()
+	rejected := journeyCall(t, a, step, http.MethodPost,
+		filingJ40BatchPath(batch, "allocation-rejections"), token,
+		`{"reason":"Conflict of interest"}`)
+	return journeyDecodeResponse[paper.BatchView](t, step, rejected, http.StatusOK)
+}
 
-	rejected := journeyCall(t, a, "capture B rejects target batch",
-		http.MethodPost, filingJ40BatchPath(target, "allocation-rejections"),
-		filingJ40CaptureB, `{"reason":"Conflict of interest"}`)
-	rejectedView := journeyDecodeResponse[paper.BatchView](t,
-		"capture B rejects target batch", rejected, http.StatusOK)
-	if rejectedView.State != paper.BatchStatePendingReallocation ||
-		rejectedView.AllocatedTo != "" || rejectedView.Revision != 6 {
-		t.Fatalf("rejected batch = %+v, want pending_reallocation revision 6",
-			rejectedView)
+func filingJ40AssertPending(t *testing.T, step string, view paper.BatchView, revision int) {
+	t.Helper()
+	if view.State != paper.BatchStatePendingReallocation ||
+		view.AllocatedTo != "" || view.Revision != revision {
+		t.Fatalf("%s = %+v, want pending_reallocation at revision %d",
+			step, view, revision)
 	}
+}
+
+func filingJ40AssertExclusion(t *testing.T, a *app, batch, officer string) {
+	t.Helper()
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.paper_batch_exclusion
 		 WHERE batch = $1 AND officer = $2 AND reason = $3`,
-		target, filingJ40PrincipalCaptureB, "Conflict of interest"); got != 1 {
-		t.Fatalf("exclusion rows for %s = %d, want 1", target, got)
+		batch, officer, "Conflict of interest"); got != 1 {
+		t.Fatalf("exclusion rows for %s/%s = %d, want 1", batch, officer, got)
 	}
+}
 
-	filingJ40Allocate(t, a, "reallocate target batch")
-	filingJ40AssertAllocated(t, a, "target reallocation", target,
-		filingJ40PrincipalCaptureA, 7)
-
-	secondReject := journeyCall(t, a, "capture A rejects target batch",
-		http.MethodPost, filingJ40BatchPath(target, "allocation-rejections"),
-		filingJ40CaptureA, `{"reason":"Conflict of interest"}`)
-	journeyDecodeResponse[paper.BatchView](t, "capture A rejects target batch",
-		secondReject, http.StatusOK)
-	filingJ40Allocate(t, a, "allocate with every officer excluded")
-	exhausted := filingJ40ReadBatch(t, a, "read exhausted batch", target)
-	if exhausted.State != paper.BatchStatePendingReallocation ||
-		exhausted.AllocatedTo != "" || exhausted.Revision != 8 {
-		t.Fatalf("exhausted batch = %+v, want pending_reallocation revision 8",
-			exhausted)
-	}
-
+func filingJ40AssertWorkList(t *testing.T, a *app, target string) {
+	t.Helper()
 	work := journeyCall(t, a, "supervisor reads paper work list", http.MethodGet,
 		filing.FilingWorkPath+"?kind="+filing.WorkKindPaperReallocation,
 		filingJ40Supervisor, "")
@@ -203,4 +203,32 @@ func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
 		t.Fatalf("supervisor paper work list = %+v, want pending batch %s",
 			items, target)
 	}
+}
+
+func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
+	t.Parallel()
+	a, batches := filingJ40Setup(t)
+	filingJ40RunLoadBatches(t, a, batches[:3])
+	target := batches[3].Reference
+	filingJ40Receive(t, a, "receive target batch", target)
+	filingJ40Allocate(t, a, "allocate target batch")
+	filingJ40AssertAllocated(t, a, "target allocation", target,
+		filingJ40PrincipalCaptureB, 5)
+
+	rejected := filingJ40Reject(t, a, "capture B rejects target batch",
+		target, filingJ40CaptureB)
+	filingJ40AssertPending(t, "rejected batch", rejected, 6)
+	filingJ40AssertExclusion(t, a, target, filingJ40PrincipalCaptureB)
+
+	filingJ40Allocate(t, a, "reallocate target batch")
+	filingJ40AssertAllocated(t, a, "target reallocation", target,
+		filingJ40PrincipalCaptureA, 7)
+
+	secondRejected := filingJ40Reject(t, a, "capture A rejects target batch",
+		target, filingJ40CaptureA)
+	filingJ40AssertPending(t, "second rejected batch", secondRejected, 8)
+	filingJ40Allocate(t, a, "allocate with every officer excluded")
+	exhausted := filingJ40ReadBatch(t, a, "read exhausted batch", target)
+	filingJ40AssertPending(t, "exhausted batch", exhausted, 8)
+	filingJ40AssertWorkList(t, a, target)
 }
