@@ -661,6 +661,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
+| GET | `/api/v1/cash-journals/{bank_account}` | `get_api_v1_cash_journals_bank_account` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -2461,6 +2462,22 @@ or unknown offices in one row without an `account_reference`.
 All figures and lists are complete through `through_journal_reference`.
 It is `null` until the totals worker commits its first batch. A missing or
 invalid `YYYY-MM` returns `422` with `period_invalid` at `/period`.
+
+## Cash journals
+
+Officers with `read_account` permission and an assigned office can call
+`GET /api/v1/cash-journals/collections` for the example pack's collection
+deposits or `GET /api/v1/cash-journals/cash` for cash on hand. Use the pack's
+bank code. An unknown code returns `422` with `bank_account_unknown` at
+`/bank_account`.
+
+The response identifies the bank, linked ledger account and currency.
+The `lines` array lists every posting to that account in recording order,
+oldest first. An unused account returns an empty array. Each line gives its
+reference, journal reference, recording time, side and amount. For a receipt
+that debits cash and credits three accounts, `opposite_accounts` lists all
+three credits in entry order, each with its ledger account, side and amount.
+Repeated postings to the same account stay separate.
 
 ## Register data quality
 

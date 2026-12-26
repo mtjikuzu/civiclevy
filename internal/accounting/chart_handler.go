@@ -21,6 +21,7 @@ const (
 	LedgerAccountsPath = "/api/v1/ledger-accounts"
 	LedgerAccountPath  = LedgerAccountsPath + "/{code}"
 	LedgerInquiryPath  = LedgerAccountPath + "/ledger"
+	CashJournalPath    = "/api/v1/cash-journals/{bank_account}"
 )
 
 // NewPeriodHandler reads an existing posting month without opening one.
@@ -44,6 +45,9 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 	inquiry := reader
 	inquiry.kind = inquiryKind
 	mux.Handle(LedgerInquiryPath, inquiry.serve, inquiry.access("the ledger"))
+	cash := reader
+	cash.kind = cashJournalKind
+	mux.Handle(CashJournalPath, cash.serve, cash.access("cash journals"))
 	return mux
 }
 
@@ -63,10 +67,12 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := auth.PrincipalFrom(r.Context())
 	key := r.PathValue("code")
-	if s.kind == journalKind {
+	switch s.kind {
+	case cashJournalKind:
+		key = r.PathValue("bank_account")
+	case journalKind:
 		key = r.PathValue("journal_reference")
-	}
-	if s.kind == periodKind || s.kind == trialBalanceKind {
+	case periodKind, trialBalanceKind:
 		key = r.PathValue("period")
 	}
 	params := r.URL.Query()
@@ -79,15 +85,11 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, errShortQuery):
-		api.WriteProblem(w, r, api.Problem{
-			Status: http.StatusUnprocessableEntity, Instance: id, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
-			Errors: []api.FieldError{{Pointer: "/q", Reason: errShortQuery.Error(), Detail: "enter at least two characters"}},
-		})
+		writeLedgerIssue(w, r, "/q", errShortQuery, "enter at least two characters")
 	case errors.Is(err, errInvalidPeriod):
-		api.WriteProblem(w, r, api.Problem{
-			Status: http.StatusUnprocessableEntity, Instance: id, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
-			Errors: []api.FieldError{{Pointer: "/period", Reason: errInvalidPeriod.Error(), Detail: "enter a posting month as YYYY-MM"}},
-		})
+		writeLedgerIssue(w, r, "/period", errInvalidPeriod, "enter a posting month as YYYY-MM")
+	case errors.Is(err, errUnknownBank):
+		writeLedgerIssue(w, r, "/bank_account", errUnknownBank, "choose a bank account from the pack")
 	case err != nil:
 		api.WriteErrorProblem(w, r, err)
 	default:
@@ -95,4 +97,11 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(result)
 	}
+}
+
+func writeLedgerIssue(w http.ResponseWriter, r *http.Request, pointer string, reason error, detail string) {
+	api.WriteProblem(w, r, api.Problem{
+		Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()), Detail: api.SafeDetail(http.StatusUnprocessableEntity),
+		Errors: []api.FieldError{{Pointer: pointer, Reason: reason.Error(), Detail: detail}},
+	})
 }
