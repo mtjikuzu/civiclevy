@@ -1,9 +1,11 @@
 package paper
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
@@ -32,6 +34,24 @@ var paperBatchConfirmationAccess = httproute.Access{
 	SeparationOfDuty:  false,
 	RequiresPrincipal: true,
 	Description:       "A dispatch officer whose active office matches the paper batch office may confirm its contents. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in created answers 409 invalid_state.",
+}
+
+var paperBatchDispatchAccess = httproute.Access{
+	Roles:             []string{RoleDispatchOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "A dispatch officer whose active office matches the paper batch office may record its dispatch with a physical count equal to the system count. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in prepared answers 409 invalid_state; an absent count answers 422 count_required; a count that differs from the system count answers 409 count_mismatch.",
+}
+
+var paperBatchReceiptAccess = httproute.Access{
+	Roles:             []string{RoleDispatchOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  true,
+	RequiresPrincipal: true,
+	Description:       "A dispatch officer whose active office matches the paper batch office may record its receipt with a physical count equal to the system count. The officer who dispatched the batch receives 403 separation_of_duties. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in sent answers 409 invalid_state; an absent count answers 422 count_required; a count that differs from the system count answers 409 count_mismatch.",
 }
 
 func (h handler) handleAssembleBatches(w http.ResponseWriter, r *http.Request) {
@@ -87,4 +107,42 @@ func (h handler) handleConfirmBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := h.service.PrepareBatch(r.Context(), actor, r.PathValue("batch"))
 	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func (h handler) handleDispatchBatch(w http.ResponseWriter, r *http.Request) {
+	h.handleBatchCountMove(w, r, h.service.DispatchBatch)
+}
+
+func (h handler) handleReceiptBatch(w http.ResponseWriter, r *http.Request) {
+	h.handleBatchCountMove(w, r, h.service.ReceiptBatch)
+}
+
+func (h handler) handleBatchCountMove(w http.ResponseWriter, r *http.Request,
+	move func(context.Context, auth.Principal, string, BatchCountInput) (BatchView, error),
+) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	in, ok := decodeBatchCountInput(w, r)
+	if !ok {
+		return
+	}
+	view, err := move(r.Context(), actor, r.PathValue("batch"), in)
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func decodeBatchCountInput(w http.ResponseWriter, r *http.Request) (BatchCountInput, bool) {
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return BatchCountInput{}, true
+	}
+	var in BatchCountInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return BatchCountInput{}, false
+	}
+	return in, true
 }
