@@ -218,7 +218,7 @@ func TestRequestWorkFollowsTaxpayerOffice(t *testing.T) {
 	path := RequestsPath + d.Reference
 	f.key = "submit-example"
 	first := f.call(t, f.maker, path+submitPath, revOne, 200, "")
-	if replay := f.call(t, f.maker, path+submitPath, revOne, 200, ""); first != replay {
+	if first != f.call(t, f.maker, path+submitPath, revOne, 200, "") {
 		t.Fatal("retry returned different work")
 	}
 	f.call(t, f.maker, path+submitPath, revTwo, 409, "idempotency_key_conflict")
