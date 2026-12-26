@@ -29,7 +29,7 @@ type LiabilitySettlementChanged struct {
 // Schema identifies the versioned settlement payload for the Accounting outbox.
 func (s LiabilitySettlementChanged) Schema() domain.PayloadSchema { return s.PayloadSchema }
 
-type settlementEvent = postingEvent[LiabilitySettlementChanged]
+type settlementEvent = accountingEvent[LiabilitySettlementChanged]
 
 func publishSettlementChanges(ctx context.Context, tx pgx.Tx, j postedJournal, created []int64, scale int) error {
 	// The projection already includes every line. Subtract this journal's
@@ -91,7 +91,7 @@ func readSettlementEvent(row pgx.CollectableRow, j postedJournal, scale int) (se
 		s.OpenByComponent[component] = amount.String()
 	}
 	return settlementEvent{
-		SpecVersion: "1.0", Source: "urn:civiclevy:accounting", Type: "io.civiclevy.accounting.liability_settlement_changed",
+		SpecVersion: "1.0", Source: accountingSource, Type: "io.civiclevy.accounting.liability_settlement_changed",
 		ID:      fmt.Sprintf("liability-settlement-changed:%s:%d", s.LiabilityReference, s.Revision),
 		Subject: s.LiabilityReference, Revision: s.Revision, Sequence: sequence, Time: j.RecordedAt, Data: s,
 	}, nil

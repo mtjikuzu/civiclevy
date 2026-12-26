@@ -144,6 +144,8 @@ func expectedSchema(action string) string {
 		return SchemaLiabilityHandoffRefused
 	case "liability_settlement_changed":
 		return "LiabilitySettlementChanged"
+	case "charge_posted":
+		return "ChargePosted"
 	case "account_balance_changed":
 		return "AccountBalanceChanged"
 	case "refund_reserved":

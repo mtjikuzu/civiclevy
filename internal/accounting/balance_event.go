@@ -3,7 +3,6 @@ package accounting
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -29,19 +28,7 @@ type AccountBalanceChanged struct {
 // Schema identifies the versioned balance payload for the Accounting outbox.
 func (b AccountBalanceChanged) Schema() domain.PayloadSchema { return b.PayloadSchema }
 
-type balanceEvent = postingEvent[AccountBalanceChanged]
-
-type postingEvent[T any] struct {
-	SpecVersion string    `json:"specversion"`
-	ID          string    `json:"id"`
-	Source      string    `json:"source"`
-	Type        string    `json:"type"`
-	Subject     string    `json:"subject"`
-	Time        time.Time `json:"time"`
-	Sequence    int       `json:"sequence"`
-	Revision    int       `json:"revision"`
-	Data        T         `json:"data"`
-}
+type balanceEvent = accountingEvent[AccountBalanceChanged]
 
 func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scale int) error {
 	// The new links select each touched taxpayer once, excluding the general
@@ -74,16 +61,13 @@ func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scal
 	return appendPostingEvents(ctx, tx, events)
 }
 
-func appendPostingEvents[T any](ctx context.Context, tx pgx.Tx, events []postingEvent[T]) error {
+func appendPostingEvents[T any](ctx context.Context, tx pgx.Tx, events []accountingEvent[T]) error {
 	if len(events) == 0 {
 		return nil
 	}
 	var batch pgx.Batch
 	for _, event := range events {
-		batch.Queue(`INSERT INTO accounting.outbox
-			(event_id, specversion, event_type, source, subject, revision, sequence, event_time, data, envelope)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, event.ID, event.SpecVersion, event.Type, event.Source,
-			event.Subject, event.Revision, event.Sequence, event.Time, event.Data, event)
+		event.enqueue(&batch)
 	}
 	return tx.SendBatch(ctx, &batch).Close()
 }
@@ -108,7 +92,7 @@ func readBalanceEvent(row pgx.CollectableRow, j postedJournal, scale int) (balan
 		*amount.field = money.String()
 	}
 	return balanceEvent{
-		SpecVersion: "1.0", Source: "urn:civiclevy:accounting", Type: "io.civiclevy.accounting.account_balance_changed",
+		SpecVersion: "1.0", Source: accountingSource, Type: "io.civiclevy.accounting.account_balance_changed",
 		ID:      fmt.Sprintf("account-balance-changed:%s:%d", b.AccountReference, b.Revision),
 		Subject: b.AccountReference, Revision: b.Revision, Sequence: sequence, Time: j.RecordedAt, Data: b,
 	}, nil

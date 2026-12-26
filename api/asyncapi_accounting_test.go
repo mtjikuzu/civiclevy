@@ -200,43 +200,18 @@ func checkAccountingFixture(t *testing.T, directory, action string, stages map[s
 func TestAccountBalanceChangedCatalogue(t *testing.T) {
 	t.Parallel()
 	const action = "account_balance_changed"
-	payload := checkBalanceCatalogue[accounting.AccountBalanceChanged](t, action, "AccountBalanceChanged")
+	const schema = "AccountBalanceChanged"
+	var payload accounting.AccountBalanceChanged
+	readPublishedFixture(t, "balances", action, schema, &payload)
 	checkBalanceEnvelope(t, action, payload.AccountReference, payload.Revision, payload)
 }
 
 func TestLiabilitySettlementChangedCatalogue(t *testing.T) {
 	t.Parallel()
 	const action = "liability_settlement_changed"
-	payload := checkBalanceCatalogue[accounting.LiabilitySettlementChanged](t, action, "LiabilitySettlementChanged")
+	var payload accounting.LiabilitySettlementChanged
+	readPublishedFixture(t, "balances", action, "LiabilitySettlementChanged", &payload)
 	checkBalanceEnvelope(t, action, payload.LiabilityReference, payload.Revision, payload)
-}
-
-func checkBalanceCatalogue[T simulated.Payload](t *testing.T, action, schema string) T {
-	t.Helper()
-	const link = "#/channels/balances"
-	spec := readEventCatalogue(t, accountingCatalogue)
-	op := contractObject(t, spec, "#/operations/balances")
-	if op["action"] != "send" || asMap(t, op["channel"])["$ref"] != link || contractObject(t, spec, link)["x-source"] != simulated.Source {
-		t.Errorf("incorrect balances channel or operation %v", op)
-	}
-	ref := link + "/messages/" + action
-	message := contractObject(t, spec, ref)
-	if !slices.Equal(stringList(t, asMap(t, spec["x-catalogue"])[action]), []string{ref}) ||
-		!slices.Equal(stringList(t, message["x-actions"]), []string{action}) ||
-		asMap(t, message["payload"])["$ref"] != "#/components/schemas/"+schema {
-		t.Errorf("incorrect catalogue entry for %s", action)
-	}
-	assertPaymentVariant(t, contractObject(t, spec, "#/components/schemas/Event/properties/data"), schema)
-	var payload T
-	assertPaymentSchema(t, spec, schema, payload)
-	raw, err := os.ReadFile(filepath.Join("testdata", "balances", action+".json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		t.Fatal(err)
-	}
-	return payload
 }
 
 func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, payload simulated.Payload) {
@@ -247,4 +222,43 @@ func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, pa
 		t.Fatal(err)
 	}
 	checkAccountingFixture(t, "balances", action, map[string]any{"outbox": event.Data})
+}
+
+func TestChargePostedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "charge_posted"
+	var payload accounting.ChargePosted
+	readPublishedFixture(t, "charges", action, "ChargePosted", &payload)
+	event, err := simulated.NewEvent("charge", action, payload.LiabilityReference, 2, 1,
+		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, "charges", action, map[string]any{"outbox": event.Data})
+}
+
+func readPublishedFixture[T any](t *testing.T, channel, action, schema string, payload *T) {
+	t.Helper()
+	link := "#/channels/" + channel
+	spec := readEventCatalogue(t, accountingCatalogue)
+	op := contractObject(t, spec, "#/operations/"+channel)
+	if op["action"] != "send" || asMap(t, op["channel"])["$ref"] != link || contractObject(t, spec, link)["x-source"] != simulated.Source {
+		t.Errorf("incorrect %s channel or operation %v", channel, op)
+	}
+	ref := link + "/messages/" + action
+	message := contractObject(t, spec, ref)
+	if !slices.Equal(stringList(t, asMap(t, spec["x-catalogue"])[action]), []string{ref}) ||
+		!slices.Equal(stringList(t, message["x-actions"]), []string{action}) ||
+		asMap(t, message["payload"])["$ref"] != "#/components/schemas/"+schema {
+		t.Errorf("incorrect catalogue entry for %s", action)
+	}
+	assertPaymentVariant(t, contractObject(t, spec, "#/components/schemas/Event/properties/data"), schema)
+	assertPaymentSchema(t, spec, schema, *payload)
+	raw, err := os.ReadFile(filepath.Join("testdata", channel, action+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, payload); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -10,6 +10,8 @@ info:
     a new version. Instants are in UTC and days follow the pack time zone.
 defaultContentType: application/json
 x-catalogue:
+  charge_posted:
+    - '#/channels/charges/messages/charge_posted'
   account_balance_changed:
     - '#/channels/balances/messages/account_balance_changed'
   liability_settlement_changed:
@@ -59,6 +61,14 @@ x-catalogue:
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
 channels:
+  charges:
+    address: accounting.charges
+    x-source: urn:civiclevy:accounting
+    messages:
+      charge_posted:
+        summary: A charge changed the amount due. The subject is the liability reference.
+        x-actions: [charge_posted]
+        payload: {$ref: '#/components/schemas/ChargePosted'}
   balances:
     address: accounting.balances
     x-source: urn:civiclevy:accounting
@@ -180,6 +190,9 @@ channels:
         x-actions: [liability_handoff_requested]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
 operations:
+  charges:
+    action: send
+    channel: {$ref: '#/channels/charges'}
   balances:
     action: send
     channel: {$ref: '#/channels/balances'}
@@ -216,6 +229,7 @@ components:
           oneOf:
             - {$ref: '#/components/schemas/AccountBalanceChanged'}
             - {$ref: '#/components/schemas/LiabilitySettlementChanged'}
+            - {$ref: '#/components/schemas/ChargePosted'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
@@ -226,6 +240,19 @@ components:
             - {$ref: '#/components/schemas/PlanBooked'}
             - {$ref: '#/components/schemas/PlanSettled'}
             - {$ref: '#/components/schemas/PlanUnwound'}
+    ChargePosted:
+      type: object
+      description: Signed remainder posted for an inclusive range of pack days. Negative amounts reduce previous charges.
+      required: [schema_id, schema_version, liability_reference, component, amount, covers_from, covers_to, capped]
+      properties:
+        schema_id: {type: string, const: ChargePosted}
+        schema_version: {type: integer, const: 1}
+        liability_reference: {type: string, minLength: 1}
+        component: {type: string, minLength: 1}
+        amount: {type: string, pattern: '^-?[0-9]{1,19}(\.[0-9]{1,9})?$', description: Signed amount at the pack currency scale.}
+        covers_from: {type: string, format: date}
+        covers_to: {type: string, format: date}
+        capped: {type: boolean}
     AccountBalanceChanged:
       type: object
       description: Cumulative debit and credit through the new account revision, with available credit in the same currency.
