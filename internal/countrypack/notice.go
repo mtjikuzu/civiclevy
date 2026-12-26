@@ -27,7 +27,7 @@ type NoticeTemplate struct {
 const noticeSetting = "notices"
 
 var noticeAction = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|receipt_reference|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on)\}`)
+var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on)\}`)
 
 func noticeIdentifier(name string) bool {
 	return name == "tin" || name == "phone" || name == "email"
@@ -41,7 +41,8 @@ func (p *Pack) checkNotices(now time.Time) error {
 		return invalid(noticeSetting, "missing notice families")
 	}
 	for _, required := range []string{
-		"filing_receipt", "filing_assessment_notice", "filing_deemed_assessment_notice",
+		"filing_receipt", "filing_assessment_notice",
+		"filing_deemed_assessment_notice", "filing_rejection_notice",
 	} {
 		if _, ok := p.Notices[required]; !ok {
 			return invalid(noticeSetting+"."+required, "missing notice family")

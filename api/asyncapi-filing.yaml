@@ -30,6 +30,8 @@ x-catalogue:
     - '#/channels/paper/messages/fact_of_filing_receipt'
   filing_receipt:
     - '#/channels/notices/messages/filing_receipt'
+  filing_rejection_notice:
+    - '#/channels/notices/messages/filing_rejection_notice'
   filing_reminder:
     - '#/channels/notices/messages/filing_reminder'
   filing_revision_notice:
@@ -72,6 +74,8 @@ x-catalogue:
     - '#/channels/returns/messages/finding_recorded'
   return_submitted:
     - '#/channels/returns/messages/submitted'
+  return_version_rejected:
+    - '#/channels/returns/messages/version_rejected'
   return_version_superseded:
     - '#/channels/returns/messages/version_superseded'
   return_version_withdrawn:
@@ -143,6 +147,9 @@ channels:
       filing_receipt:
         x-actions: [filing_receipt]
         payload: {$ref: '#/components/schemas/FilingReceipt'}
+      filing_rejection_notice:
+        x-actions: [filing_rejection_notice]
+        payload: {$ref: '#/components/schemas/FilingRejectionNotice'}
       filing_reminder:
         x-actions: [filing_reminder]
         payload: {$ref: '#/components/schemas/FilingReminder'}
@@ -210,6 +217,9 @@ channels:
       submitted:
         x-actions: [return_submitted]
         payload: {$ref: '#/components/schemas/ReturnSubmitted'}
+      version_rejected:
+        x-actions: [return_version_rejected]
+        payload: {$ref: '#/components/schemas/ReturnVersionRejected'}
       version_superseded:
         x-actions: [return_version_superseded]
         payload: {$ref: '#/components/schemas/ReturnVersionSuperseded'}
@@ -389,6 +399,22 @@ components:
         digest: {type: string, pattern: '^[0-9a-f]{64}$'}
         filed_at: {type: string, format: date-time}
         filed_on: {type: string, format: date}
+    FilingRejectionNotice:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, return, version, reason]
+      properties:
+        schema_id: {type: string, const: FilingRejectionNotice}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        reason: {type: string, minLength: 1}
     FilingReminder:
       type: object
       required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, due_date, offset_days, step]
@@ -687,6 +713,15 @@ components:
         nil: {type: boolean}
         taxpayer_reference: {type: string, minLength: 1}
         registration_reference: {type: string, minLength: 1}
+    ReturnVersionRejected:
+      type: object
+      required: [schema_id, schema_version, return, version, reason]
+      properties:
+        schema_id: {type: string, const: ReturnVersionRejected}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
+        reason: {type: string}
     ReturnVersionSuperseded:
       type: object
       required: [schema_id, schema_version, return, old_version, new_version]
