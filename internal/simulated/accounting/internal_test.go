@@ -18,16 +18,17 @@ func TestInternalRefusalAndDigestErrors(t *testing.T) {
 	}
 }
 
-func TestRefundAndPlanRepliesRequireTheirOwnVersionedSchema(t *testing.T) {
+func TestAccountingActionsRequireTheirOwnVersionedSchema(t *testing.T) {
 	t.Parallel()
 	for action, schema := range map[string]string{
-		"refund_reserved": "RefundReserved",
-		"refund_ready":    "RefundReady",
-		"refund_settled":  "RefundSettled",
-		"refund_returned": "RefundReturned",
-		"plan_booked":     "PlanBooked",
-		"plan_settled":    "PlanSettled",
-		"plan_unwound":    "PlanUnwound",
+		"account_balance_changed": "AccountBalanceChanged",
+		"refund_reserved":         "RefundReserved",
+		"refund_ready":            "RefundReady",
+		"refund_settled":          "RefundSettled",
+		"refund_returned":         "RefundReturned",
+		"plan_booked":             "PlanBooked",
+		"plan_settled":            "PlanSettled",
+		"plan_unwound":            "PlanUnwound",
 	} {
 		if got := expectedSchema(action); got != schema {
 			t.Errorf("%s schema = %s, want %s", action, got, schema)

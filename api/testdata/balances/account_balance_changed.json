@@ -1,0 +1,15 @@
+{
+  "schema_id": "AccountBalanceChanged",
+  "schema_version": 1,
+  "account_reference": "ACC-1",
+  "registration_reference": "reg-1",
+  "taxpayer_reference": "tp-1",
+  "tax_type": "vat",
+  "currency": "example",
+  "revision": 2,
+  "debit": "12.34",
+  "credit": "24.68",
+  "available_credit": "12.34",
+  "journal_reference": "JRN-000002",
+  "cause": "mixed"
+}
