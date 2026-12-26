@@ -171,7 +171,7 @@ func assertFilingOwnership(t *testing.T, conn *pgx.Conn) {
 		t.Fatalf("Filing relations not owned by owner: %d", got)
 	}
 	wantTables := []string{
-		"assessment", "correction_item", "deemed_assessment", "derivation_authority",
+		"assessment", "capture_attempt", "correction_item", "deemed_assessment", "derivation_authority",
 		"derivation_comparison", "electronic_filing_waiver",
 		"event_dead_letter", "event_delivery", "event_delivery_attempt", "filing_receipt",
 		"goose_db_version", "group_extension_member", "inbox_event",
