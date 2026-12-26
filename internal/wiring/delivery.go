@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
@@ -233,6 +234,9 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 		EventType: filing.EventType(filing.ActionLiabilityHandoffRequested),
 	})
 	subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType})
+	for action := range paymentcontract.Instructions() {
+		subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: paymentcontract.TypePrefix + action})
+	}
 	return subscriptions, accountingMessages(receiver)
 }
 

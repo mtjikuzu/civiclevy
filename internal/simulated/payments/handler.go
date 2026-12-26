@@ -48,12 +48,16 @@ func NewHandler(st *store.Store, c clock.Clock, scale int, mode string) http.Han
 }
 
 func (s sender) post(w http.ResponseWriter, r *http.Request) {
-	var in Message
+	var in json.RawMessage
 	if err := api.DecodeJSON(r, &in); err != nil {
 		api.WriteErrorProblem(w, r, err)
 		return
 	}
-	payment, issues := BuildPaymentCleared(in, s.scale)
+	message, issues, err := BuildMessage(in, s.scale)
+	if err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
 	if len(issues) > 0 {
 		api.WriteProblem(w, r, api.Problem{
 			Status: http.StatusUnprocessableEntity, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
@@ -61,7 +65,7 @@ func (s sender) post(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	id, err := s.enqueue(r.Context(), payment)
+	id, err := s.enqueue(r.Context(), message)
 	if err != nil {
 		api.WriteErrorProblem(w, r, err)
 		return

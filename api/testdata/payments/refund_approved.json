@@ -1,0 +1,6 @@
+{
+  "schema_id": "RefundApproved",
+  "schema_version": 1,
+  "refund_reference": "REF-2",
+  "amount": "25.50"
+}

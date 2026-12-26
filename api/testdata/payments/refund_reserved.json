@@ -1,0 +1,7 @@
+{
+  "schema_id": "RefundReserved",
+  "schema_version": 1,
+  "refund_reference": "REF-2",
+  "account_reference": "ACC-1",
+  "amount": "25.50"
+}

@@ -41,13 +41,13 @@ type sender struct {
 	scale int
 }
 
-func (s sender) enqueue(ctx context.Context, payment PaymentCleared) (string, error) {
-	data, err := json.Marshal(payment)
+func (s sender) enqueue(ctx context.Context, message Outgoing) (string, error) {
+	data, err := json.Marshal(message.Payload)
 	if err != nil {
 		return "", err
 	}
 	event := Event{SpecVersion: "1.0", ID: "payments-" + rand.Text(), Source: Source,
-		Type: PaymentClearedType, Subject: payment.subject(), Time: s.clock.Now().UTC(), Data: data}
+		Type: message.EventType, Subject: message.Subject, Time: s.clock.Now().UTC(), Data: data}
 	err = s.st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `SELECT nextval('payments.outbox_sequence_seq')`).Scan(&event.Sequence); err != nil {
 			return err

@@ -1,0 +1,30 @@
+{
+  "schema_id": "PlanActivated",
+  "schema_version": 1,
+  "plan_reference": "PLAN-1",
+  "account_reference": "ACC-1",
+  "covered_liabilities": [
+    {
+      "liability_reference": "LIA-1",
+      "amount": "20.00"
+    },
+    {
+      "liability_reference": "LIA-2",
+      "amount": "30.50"
+    }
+  ],
+  "instalments": [
+    {
+      "number": 1,
+      "due_date": "2027-01-01",
+      "capital": "10.00",
+      "interest": "0.00"
+    },
+    {
+      "number": 2,
+      "due_date": "2027-02-01",
+      "capital": "40.50",
+      "interest": "1.23"
+    }
+  ]
+}

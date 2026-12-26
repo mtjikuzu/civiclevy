@@ -1,6 +1,8 @@
 package wiring
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -8,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -64,6 +67,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertAccountingDispatch(t, svc.Dispatcher, 1, 0)
 	assertAccountingDispatch(t, svc.Dispatcher, 0, 0)
 	assertAccountingDelivery(t, svc.Dispatcher, id, delivery.StateAcknowledged, 1, "")
+	assertInstructionDelivery(t, enabled, svc.Dispatcher)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -87,10 +91,66 @@ func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 
 func postPayment(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/simulated-payments/messages", strings.NewReader(paymentBody))
+	return postPaymentsMessage(t, h, paymentBody, "test-cleared")
+}
+
+func postPaymentsMessage(t *testing.T, h http.Handler, body, key string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, payments.Path, strings.NewReader(body))
 	req.Header.Set("X-Synthetic-Principal", "service")
-	req.Header.Set("Idempotency-Key", "test-cleared")
+	req.Header.Set("Idempotency-Key", key)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func assertInstructionDelivery(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher) {
+	t.Helper()
+	for _, body := range []string{
+		`{"message":"refund_reservation_requested","refund_reference":"REF-1","account_reference":"ACC-1","amount":"50"}`,
+		`{"message":"refund_cancelled","refund_reference":"REF-1"}`,
+		`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.5"}`,
+		`{"message":"refund_disbursed","refund_reference":"REF-2","amount":"25.50","bank_account":"BANK-2"}`,
+		`{"message":"refund_failed","refund_reference":"REF-3"}`,
+		`{"message":"refund_recalled","refund_reference":"REF-2"}`,
+		`{"message":"refund_interest_due","refund_reference":"REF-4","days_of_delay":30}`,
+		`{"message":"tourist_refund_paid","claim_reference":"CLM-1","amount":"24","bank_account":"BANK-2"}`,
+		`{"message":"plan_activated","plan_reference":"PLAN-1","account_reference":"ACC-1","covered_liabilities":[{"liability_reference":"LIA-1","amount":"10"}],"instalments":[{"number":1,"due_date":"2027-01-01","capital":"10","interest":"0"}]}`,
+		`{"message":"plan_terminated","plan_reference":"PLAN-1"}`,
+	} {
+		rec := postPaymentsMessage(t, h, body, "")
+		var response struct {
+			ID string `json:"event_id"`
+		}
+		if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
+			t.Fatalf("intake of %s = %d %s", body, rec.Code, rec.Body)
+		}
+		assertAccountingDispatch(t, dispatcher, 1, 0)
+		assertAccountingDelivery(t, dispatcher, response.ID, delivery.StateAcknowledged, 1, "")
+	}
+}
+
+func TestAccountingRejectsRefundApprovedFromAnotherSource(t *testing.T) {
+	t.Parallel()
+	event := delivery.Event{
+		Source: "urn:civiclevy:filing", Type: "io.civiclevy.payments.refund_approved", Action: "refund_approved",
+		Data: []byte(`{"schema_id":"RefundApproved","schema_version":1,"refund_reference":"REF-2","amount":"25.50"}`),
+	}
+	handoffs := delivery.EventSenderFunc(func(context.Context, string, delivery.Event) error {
+		t.Fatal("refund routed to Filing handoffs")
+		return nil
+	})
+	if err := accountingMessages(handoffs).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
+		t.Fatalf("wrong source = %v, want source_not_authorised", err)
+	}
+}
+
+func TestPaymentsEnvelopeRejectsWrongSourceBeforeDelivery(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{"specversion":"1.0","id":"evt-1","source":"urn:civiclevy:filing",
+		"type":"io.civiclevy.payments.refund_approved","subject":"REF-2","sequence":1,"time":"2027-02-01T00:00:00Z"}`)
+	got, err := decodePaymentEnvelope(raw)
+	if err != nil || !errors.Is(got.PayloadError, accounting.ErrSourceNotAuthorised) {
+		t.Fatalf("decode = %+v, err=%v", got, err)
+	}
 }
