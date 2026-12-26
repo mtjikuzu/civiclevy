@@ -913,6 +913,57 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/ledger-accounts/{code}/ledger:
+    get:
+      operationId: get_api_v1_ledger_accounts_code_ledger
+      tags: [Accounting]
+      summary: Read monthly ledger balances and expand a posting month
+      description: Returns the requested month and twelve preceding months, including descendant accounts. The optional detail views use the same journal cutoff as the monthly totals.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read the ledger.
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string }, example: '1100' }
+        - name: period
+          in: query
+          required: true
+          description: Posting month. A missing or invalid month gives period_invalid at /period.
+          schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+          example: '2026-02'
+        - name: journals
+          in: query
+          description: Include journals touching this account in the requested month.
+          schema: { type: boolean, default: false }
+        - name: voucher_number
+          in: query
+          description: Include journals matching this exact voucher number.
+          schema: { type: string }
+          example: '26TR000001'
+        - name: journal_reference
+          in: query
+          description: Include journals matching this exact journal reference.
+          schema: { type: string }
+          example: JRN-000001
+        - name: subsidiary
+          in: query
+          description: Include shares of the closing balance for a taxpayer-level account.
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Ledger inquiry with decimal amounts in the pack currency
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LedgerInquiry' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/pack:
     parameters: []
     get:
@@ -12872,6 +12923,49 @@ components:
             children:
               type: array
               items: { $ref: '#/components/schemas/LedgerAccountNode' }
+    LedgerInquiry:
+      type: object
+      required: [code, period, currency, normal_side, through_journal_reference, months]
+      properties:
+        code: { type: string }
+        period: { type: string }
+        currency: { type: string }
+        normal_side: { type: string, enum: [debit, credit] }
+        through_journal_reference:
+          type: [string, 'null']
+          description: Last journal counted by the totals worker, or null before its first committed batch.
+        months:
+          type: array
+          description: Oldest first. Balances are signed relative to the normal side.
+          minItems: 13
+          maxItems: 13
+          items:
+            type: object
+            required: [period, opening, debits, credits, closing]
+            properties:
+              period: { type: string }
+              opening: { type: string }
+              debits: { type: string }
+              credits: { type: string }
+              closing: { type: string }
+            example: { period: '2026-02', opening: '15.00', debits: '3.00', credits: '1.25', closing: '16.75' }
+        journals:
+          type: array
+          items:
+            type: object
+            required: [journal_reference]
+            properties:
+              journal_reference: { type: string }
+              voucher_number: { type: string }
+        subsidiary:
+          type: array
+          description: One share per visible taxpayer account. A single row without an account reference combines all other shares.
+          items:
+            type: object
+            required: [balance]
+            properties:
+              account_reference: { type: string }
+              balance: { type: string }
     AccountingPeriod:
       type: object
       required: [period, fiscal_year, state, revision]

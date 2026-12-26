@@ -79,12 +79,17 @@ type ledgerReader struct {
 }
 
 type ledgerRequest struct {
-	actor     auth.Principal
-	requestID string
-	key       string
-	query     string
-	search    bool
-	final     bool
+	actor      auth.Principal
+	requestID  string
+	key        string
+	query      string
+	search     bool
+	period     string
+	subsidiary bool
+	journals   bool
+	voucher    string
+	reference  string
+	final      bool
 }
 
 var errShortQuery = errors.New("query_too_short")
@@ -124,8 +129,8 @@ func (s ledgerReader) read(ctx context.Context, r ledgerRequest) (any, error) {
 				event.Target = r.key
 			}
 			return s.writer.RecordRead(ctx, tx, event)
-		case errors.Is(denied, errShortQuery):
-			event.Reason = errShortQuery.Error()
+		case errors.Is(denied, errShortQuery), errors.Is(denied, errInvalidPeriod):
+			event.Reason = denied.Error()
 		default:
 			de, ok := errors.AsType[*domain.Error](denied)
 			if !ok {
@@ -148,6 +153,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 	switch s.kind {
 	case periodKind:
 		return readPeriod(ctx, tx, r.key)
+	case inquiryKind:
+		return s.inquiry(ctx, tx, r)
 	case trialBalanceKind:
 		return readTrialBalance(ctx, tx, s.pack, r.key, r.final)
 	}

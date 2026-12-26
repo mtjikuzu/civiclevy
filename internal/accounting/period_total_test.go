@@ -129,6 +129,7 @@ func TestPeriodTotalsRestartCountsEachJournalOnce(t *testing.T) {
 	}
 	checkAccountTotal(t, f.store, february, "1000", "vat", 2468, 0)
 	checkAccountTotal(t, f.store, february, "4100", "vat", 0, 1234)
+	checkPartialInquiry(t, f, first)
 	f.clock = clock.NewFixedClock(first.RecordedAt.Add(31 * 24 * time.Hour))
 	if _, err := f.post(ctx, f.entry("third")); err != nil {
 		t.Fatal(err)
