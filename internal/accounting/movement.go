@@ -20,6 +20,7 @@ type MovementInstruction struct {
 	EventID    string
 	Payment    paymentcontract.Instruction
 	charge     *chargePosting
+	waiver     *waiverPosting
 	assessment *assessmentPosting
 	adjustment *adjustmentPosting
 	voucher    *voucherPosting
@@ -61,7 +62,7 @@ func movementKinds() map[string]movementKind {
 	pair("late_payment_penalty", "late_payment_penalty_reversal", accounting)
 	pair("late_filing_penalty", "late_filing_penalty_reversal", accounting)
 	pair("penalty", "penalty_reversal", accounting)
-	pair("waiver", "waiver_reversal", accounting)
+	pair(waiverKind, "waiver_reversal", accounting)
 	pair(adjustmentKind, "adjustment_reversal", accounting)
 	pair("write_off", "write_off_reinstatement", accounting)
 	pair("suspense_clearance", "suspense_clearance_reversal", accounting)

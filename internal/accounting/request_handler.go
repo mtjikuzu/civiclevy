@@ -40,6 +40,9 @@ func (s *Requests) Handler() http.Handler {
 	if s.ledgerVouchers != nil {
 		mux.Handle(LedgerVouchersPath, s.route(ledgerVoucherKind), write)
 	}
+	if s.waivers != nil {
+		mux.Handle(WaiversPath, s.route(waiverKind), write)
+	}
 	if s.adjustments != nil {
 		mux.Handle(AdjustmentsPath, s.route(draftState), write)
 	}
@@ -89,6 +92,9 @@ func (s *Requests) route(next string) http.HandlerFunc {
 
 func routeChange(r *http.Request, p auth.Principal, next string) requestChange {
 	c := requestChange{actor: p, correlation: api.RequestID(r.Context()), reference: r.PathValue("request"), next: next}
+	if next == waiverKind {
+		c.kind, c.liability = waiverKind, r.PathValue("liability")
+	}
 	if next == draftState {
 		c.kind, c.account = adjustmentKind, r.PathValue("account")
 	}
@@ -113,6 +119,10 @@ func (s *Requests) readHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Requests) changeHTTP(w http.ResponseWriter, r *http.Request, next string) {
+	if next == waiverKind {
+		s.waiverHTTP(w, r)
+		return
+	}
 	if next == draftState {
 		s.adjustmentHTTP(w, r)
 		return
