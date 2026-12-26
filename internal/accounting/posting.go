@@ -81,7 +81,7 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	if err != nil {
 		return postedJournal{}, err
 	}
-	j, err := insertJournal(ctx, tx, req.Actor, at, day[:7], p.pack.Edition)
+	j, err := startJournal(ctx, tx, p.pack, req.Actor, at, day)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("insert journal: %w", err)
 	}
@@ -110,6 +110,14 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
 	}
 	return j, nil
+}
+
+func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, actor domain.PrincipalID, at time.Time, day string) (postedJournal, error) {
+	period, err := openPeriod(ctx, tx, pack, day, at)
+	if err != nil {
+		return postedJournal{}, fmt.Errorf("open posting period: %w", err)
+	}
+	return insertJournal(ctx, tx, actor, at, period, pack.Edition)
 }
 
 func (p journalPoster) postingAccounts(entries []postingEntry) ([]int64, error) {

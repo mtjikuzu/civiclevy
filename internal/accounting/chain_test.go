@@ -39,6 +39,7 @@ func chainDB(t *testing.T) *pgx.Conn {
 	_, err := db.Exec(t.Context(), `
 		SET ROLE civiclevy_accounting_runtime;
 		SET search_path = accounting;
+		INSERT INTO accounting_period (period, fiscal_year) VALUES ('2026-02', 2026);
 		INSERT INTO taxpayer_account (registration_reference, taxpayer_reference, tax_type, currency)
 		VALUES ('reg-1','tp-1','vat','local'), ('reg-2','tp-2','vat','local');
 		INSERT INTO ledger_account

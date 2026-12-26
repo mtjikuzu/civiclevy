@@ -203,7 +203,7 @@ func (f postingFixture) checkEmpty(t *testing.T) {
 	var empty bool
 	err := f.store.QueryRow(t.Context(), `SELECT NOT EXISTS (SELECT FROM ledger_journal)
 		AND NOT EXISTS (SELECT FROM ledger_entry) AND NOT EXISTS (SELECT FROM ledger_line)
-		AND NOT EXISTS (SELECT FROM account_chain) AND NOT EXISTS (SELECT FROM accounting.outbox)
+		AND NOT EXISTS (SELECT FROM accounting_period) AND NOT EXISTS (SELECT FROM account_chain) AND NOT EXISTS (SELECT FROM accounting.outbox)
 		AND NOT EXISTS (SELECT FROM core.history_record WHERE target_kind='ledger_journal')
 		AND NOT EXISTS (SELECT FROM core.mutation_audit WHERE target_kind='ledger_journal')`).Scan(&empty)
 	if err != nil || !empty {
