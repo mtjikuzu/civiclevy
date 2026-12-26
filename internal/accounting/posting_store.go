@@ -2,10 +2,12 @@ package accounting
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -54,7 +56,11 @@ func insertPostingEntry(ctx context.Context, tx pgx.Tx, journalID int64, e resol
 			VALUES ($1,$2,$3,$4,$5,NULLIF($6::bigint,0),NULLIF($7::bigint,0),NULLIF($8::bigint,0),$9,$10,$11)`,
 			id, i+1, l.code, l.side, l.minor, l.AccountID, l.LiabilityID, l.CreditID, l.component, l.bank, l.taxType)
 	}
-	return id, tx.SendBatch(ctx, &batch).Close()
+	err = tx.SendBatch(ctx, &batch).Close()
+	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.ConstraintName == string(domain.ReasonCreditReserved) {
+		return 0, domain.NewConflict(domain.ReasonCreditReserved, "/amount", "The requested credit is reserved.")
+	}
+	return id, err
 }
 
 // Lock even absent keys, including postings without a taxpayer account. Lock

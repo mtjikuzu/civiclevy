@@ -49,6 +49,8 @@ func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scal
 		       a.tax_type, a.currency, current_link.revision,
 		       coalesce(sum(l.amount_minor) FILTER (WHERE l.side = 'debit'), 0)::bigint,
 		       coalesce(sum(l.amount_minor) FILTER (WHERE l.side = 'credit'), 0)::bigint,
+		       (SELECT coalesce(sum(b.reserved_minor),0)::bigint FROM credit c
+		          JOIN credit_balance b ON b.credit_id=c.id WHERE c.account_id=a.id),
 		       CASE WHEN count(DISTINCT e.kind) FILTER (WHERE e.journal_id = $1) = 1
 		            THEN min(e.kind) FILTER (WHERE e.journal_id = $1) ELSE 'mixed' END,
 		       nextval('outbox_sequence_seq')
@@ -81,17 +83,17 @@ func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scal
 
 func readBalanceEvent(row pgx.CollectableRow, j postedJournal, scale int) (balanceEvent, error) {
 	b := AccountBalanceChanged{PayloadSchema: domain.VersionOne("AccountBalanceChanged"), JournalReference: j.Reference}
-	var debit, credit int64
+	var debit, credit, reserved int64
 	var sequence int
 	if err := row.Scan(&b.AccountReference, &b.RegistrationReference, &b.TaxpayerReference,
-		&b.TaxType, &b.Currency, &b.Revision, &debit, &credit, &b.Cause, &sequence); err != nil {
+		&b.TaxType, &b.Currency, &b.Revision, &debit, &credit, &reserved, &b.Cause, &sequence); err != nil {
 		return balanceEvent{}, err
 	}
-	// Until credit reservations exist, the entire net credit is available.
+	balance := creditBalance(debit, credit, reserved)
 	for _, amount := range []struct {
 		minor int64
 		field *string
-	}{{debit, &b.Debit}, {credit, &b.Credit}, {max(credit-debit, 0), &b.AvailableCredit}} {
+	}{{debit, &b.Debit}, {credit, &b.Credit}, {balance.AvailableMinor, &b.AvailableCredit}} {
 		money, err := domain.NewMoney(b.Currency, scale, amount.minor)
 		if err != nil {
 			return balanceEvent{}, err

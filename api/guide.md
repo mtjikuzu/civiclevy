@@ -471,6 +471,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `profile_superseded`
 - `invalid_state`
 - `already_voted`
+- `credit_reserved`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
