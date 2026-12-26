@@ -95,7 +95,7 @@ func (r LiabilityHandoffRequested) checkFields(lateness json.RawMessage) error {
 	for _, field := range []string{r.HandoffReference, r.Cause, r.TaxpayerReference, r.RegistrationReference,
 		r.TaxType, r.ReturnReference, r.ReturnType, r.PeriodStart, r.PeriodEnd, r.DueDate,
 		r.StatutoryDueDate, r.FiledOn, r.FirstFiledOn} {
-		if field == "" {
+		if strings.TrimSpace(field) == "" {
 			return fmt.Errorf("%w: incomplete handoff", domain.ErrMalformedPayload)
 		}
 	}
@@ -103,11 +103,26 @@ func (r LiabilityHandoffRequested) checkFields(lateness json.RawMessage) error {
 		return fmt.Errorf("%w: handoff requires filed_at and entries", domain.ErrMalformedPayload)
 	}
 	for i, entry := range r.Entries {
-		if entry.BusinessReference == "" || entry.Kind == "" || entry.VersionNo < 1 || entry.Amount == "" || entry.Currency == "" {
-			return fmt.Errorf("%w: incomplete handoff entry %d", domain.ErrMalformedPayload, i)
+		if !entry.validFor(r.ReturnReference) {
+			return fmt.Errorf("%w: invalid handoff entry %d", domain.ErrMalformedPayload, i)
 		}
 	}
 	return checkLateness(lateness)
+}
+
+func (e LiabilityHandoffEntry) validFor(returnRef string) bool {
+	const maxWireScale = 9
+	if _, err := domain.ParseDecimal(strings.TrimPrefix(e.Amount, "-"), maxWireScale); err != nil || strings.TrimSpace(e.Currency) == "" {
+		return false
+	}
+	prefix := fmt.Sprintf("%s/v%d/", returnRef, e.VersionNo)
+	if !validBusinessReference(e.BusinessReference) || !strings.HasPrefix(e.BusinessReference, prefix+e.Kind+"/") {
+		return false
+	}
+	if e.Kind == "post" {
+		return e.Reverses == ""
+	}
+	return validBusinessReference(e.Reverses) && strings.HasPrefix(e.Reverses, prefix+"post/")
 }
 
 func checkLateness(raw json.RawMessage) error {

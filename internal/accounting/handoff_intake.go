@@ -1,0 +1,116 @@
+package accounting
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// HandoffIntake checks Filing's instructions in the caller's transaction.
+type HandoffIntake struct {
+	Pack  *countrypack.Pack
+	Clock clock.Clock
+}
+
+// HandoffResult carries either the applied journal or a business refusal.
+type HandoffResult struct {
+	Request   LiabilityHandoffRequested
+	JournalID int64
+	AppliedAt time.Time
+	Replayed  bool
+	Refusal   string
+}
+
+// Apply calls apply only for a new, valid handoff. It must return the journal
+// ID from the same transaction. Return any error to WithTx so delivery can
+// retry. A refusal is logged separately and never becomes a replay result.
+func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
+	apply func(context.Context, pgx.Tx, LiabilityHandoffRequested) (int64, error),
+) (HandoffResult, error) {
+	request, err := ReadLiabilityHandoffRequested(raw)
+	if errors.Is(err, domain.ErrUnknownVersion) {
+		// The dispatcher persists the literal error string in dead letters.
+		return HandoffResult{}, domain.ErrUnknownVersion
+	}
+	if err != nil {
+		return HandoffResult{}, domain.ErrMalformedPayload
+	}
+	digest, err := handoffDigest(raw)
+	if err != nil {
+		return HandoffResult{}, err
+	}
+	result := HandoffResult{Request: request}
+	previous, err := result.lookup(ctx, tx)
+	if err != nil {
+		return HandoffResult{}, err
+	}
+	switch {
+	case previous == digest:
+		result.Replayed = true
+		return result, nil
+	case previous != "":
+		result = HandoffResult{Request: request, Refusal: "handoff_reference_conflict"}
+	default:
+		result.Refusal = request.refusalReason(i.Pack)
+	}
+	if result.Refusal != "" {
+		return result, result.recordRefusal(ctx, tx, i.Clock.Now())
+	}
+	if apply == nil {
+		return HandoffResult{}, errors.New("missing handoff handler")
+	}
+	result.JournalID, err = apply(ctx, tx, request)
+	if err != nil {
+		return HandoffResult{}, err
+	}
+	result.AppliedAt = i.Clock.Now().UTC().Truncate(time.Microsecond)
+	return result, result.recordApplied(ctx, tx, digest)
+}
+
+func (r LiabilityHandoffRequested) refusalReason(pack *countrypack.Pack) string {
+	if !pack.HasTaxType(r.TaxType) {
+		return "tax_type_unknown"
+	}
+	start, startErr := time.Parse(time.DateOnly, r.PeriodStart)
+	end, endErr := time.Parse(time.DateOnly, r.PeriodEnd)
+	if startErr != nil || endErr != nil || !start.Before(end) {
+		return "period_invalid"
+	}
+	for _, e := range r.Entries {
+		if e.Currency != pack.Currency {
+			return ErrCurrencyNotLedgerCurrency.Error()
+		}
+		_, fraction, _ := strings.Cut(e.Amount, ".")
+		if len(fraction) > pack.FractionalDigits {
+			return "amount_scale_invalid"
+		}
+	}
+	return ""
+}
+
+// Match the simulation's digest over the full payload, including additive
+// fields. JSON object order and whitespace may change in the outbox.
+func handoffDigest(raw []byte) (string, error) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var fields map[string]any
+	if err := decoder.Decode(&fields); err != nil {
+		return "", err
+	}
+	canonical, err := json.Marshal(fields)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(canonical)), nil
+}
