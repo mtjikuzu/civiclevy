@@ -21,6 +21,7 @@ const (
 	handoffReferencePrefix       = "handoff-"
 	returnStandingCauseFirst     = "first"
 	returnStandingCauseSupersede = "supersede"
+	returnStandingCauseCancel    = "cancel"
 	returnVersionCauseHandedOver = "handed_over"
 )
 
@@ -127,17 +128,28 @@ func insertLiabilityHandoffEntry(ctx context.Context, tx pgx.Tx,
 func appendReturnStanding(ctx context.Context, tx pgx.Tx,
 	record assessmentVersionRecord, handoffRef, cause string,
 ) error {
-	sequence, err := nextReturnStandingSequence(ctx, tx, record.returnRef)
+	return appendReturnStandingVersion(ctx, tx, record.returnRef, record.versionNo,
+		handoffRef, cause)
+}
+
+func appendReturnStandingVersion(ctx context.Context, tx pgx.Tx,
+	returnRef string, versionNo int, handoffRef, cause string,
+) error {
+	sequence, err := nextReturnStandingSequence(ctx, tx, returnRef)
 	if err != nil {
 		return err
+	}
+	var storedVersion any
+	if versionNo > 0 {
+		storedVersion = versionNo
 	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO return_standing
 		 ("return", sequence, version_no, cause, handoff)
 		 VALUES ($1, $2, $3, $4, $5)`,
-		record.returnRef, sequence, record.versionNo, cause, handoffRef); err != nil {
+		returnRef, sequence, storedVersion, cause, handoffRef); err != nil {
 		return fmt.Errorf("insert return standing %s/%d: %w",
-			record.returnRef, sequence, err)
+			returnRef, sequence, err)
 	}
 	return nil
 }
@@ -155,17 +167,24 @@ func nextReturnStandingSequence(ctx context.Context, tx pgx.Tx, returnRef string
 func moveReturnStandingVersion(ctx context.Context, tx pgx.Tx,
 	record assessmentVersionRecord, expectedVersion int,
 ) error {
+	return moveReturnStandingPointer(ctx, tx, record.returnRef, record.versionNo,
+		expectedVersion)
+}
+
+func moveReturnStandingPointer(ctx context.Context, tx pgx.Tx,
+	returnRef string, standingVersion, expectedVersion int,
+) error {
 	tag, err := tx.Exec(ctx,
 		`UPDATE tax_return
 		 SET standing_version = $2, revision = revision + 1
 		 WHERE reference = $1 AND standing_version = $3`,
-		record.returnRef, record.versionNo, expectedVersion)
+		returnRef, standingVersion, expectedVersion)
 	if err != nil {
-		return fmt.Errorf("set standing version for return %s: %w", record.returnRef, err)
+		return fmt.Errorf("set standing version for return %s: %w", returnRef, err)
 	}
 	if tag.RowsAffected() != 1 {
 		return fmt.Errorf("set standing version for return %s: standing pointer changed concurrently",
-			record.returnRef)
+			returnRef)
 	}
 	return nil
 }

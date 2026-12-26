@@ -228,6 +228,11 @@
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Assessment notice {notice_number} for period {period_start} to {period_end}, version {version}: declared tax due {declared_tax_due}, assessed tax due {assessed_tax_due} {currency}, due {due_date}. Contact {email} {phone}."}
       ]
     },
+    "filing_cancellation_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Cancellation notice {notice_number}: return {return} version {version} for period {period_start} to {period_end} was cancelled."}
+      ]
+    },
     "filing_reminder": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing reminder for {return_type} {obligation}, period {period_start} to {period_end}, notice {notice_number}."}
