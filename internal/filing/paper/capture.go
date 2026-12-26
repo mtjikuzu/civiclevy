@@ -222,6 +222,10 @@ func (s *Service) authorizeCaptureAttempt(actor auth.Principal, doc captureDocum
 		return domain.NewForbidden(domain.ReasonRoleMissing, pointerRoles,
 			"caller lacks a role that may capture this paper document")
 	}
+	return s.authorizeCaptureScope(actor, doc)
+}
+
+func (s *Service) authorizeCaptureScope(actor auth.Principal, doc captureDocument) error {
 	if doc.viewState != filing.ViewReady {
 		return registrationViewNotReady()
 	}
@@ -332,6 +336,9 @@ func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
 			"return type %s has no definition for %s", doc.returnType, doc.periodStart)
 	}
 	normalized, issues := filing.NormalizeImportedFields(definition, s.pack, in.Fields)
+	if doc.captureMode == countrypack.CaptureModeDouble {
+		issues = append(issues, filing.ValidateImportedSchedules(definition, s.pack, in.Schedules)...)
+	}
 	if len(issues) > 0 {
 		return CaptureAttemptView{}, &ValidationError{Issues: issues}
 	}
@@ -364,23 +371,13 @@ func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
 	}, nil
 }
 
-// Compare both JSONB objects in the database. Only the agreement flag leaves
-// PostgreSQL, and object key order cannot affect the comparison.
 func insertCaptureAttempt(ctx context.Context, tx pgx.Tx, attempt captureAttemptRecord,
 	documentRef string,
 ) (bool, error) {
-	var matches bool
-	err := tx.QueryRow(ctx,
-		`INSERT INTO capture_attempt
-		 (document, pass_no, officer, content, completed_at)
-		 VALUES ($1, $2, $3, $4, $5)
-		 RETURNING pass_no = 2 AND EXISTS (
-		     SELECT 1 FROM capture_attempt first_pass
-		     WHERE first_pass.document = $1 AND first_pass.pass_no = 1
-		       AND first_pass.content = $4
-		 )`,
-		documentRef, attempt.passNo, attempt.officer, attempt.content,
-		attempt.completedAt).Scan(&matches)
+	_, err := tx.Exec(ctx,
+		`INSERT INTO capture_attempt (document, pass_no, officer, content, completed_at)
+         VALUES ($1, $2, $3, $4, $5)`,
+		documentRef, attempt.passNo, attempt.officer, attempt.content, attempt.completedAt)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -390,7 +387,17 @@ func insertCaptureAttempt(ctx context.Context, tx pgx.Tx, attempt captureAttempt
 		return false, fmt.Errorf("insert capture attempt %d for %s: %w",
 			attempt.passNo, documentRef, err)
 	}
-	return matches, nil
+	if attempt.passNo != 2 {
+		return false, nil
+	}
+	// Compare inside PostgreSQL so neither pass can see the other's values.
+	tag, err := tx.Exec(ctx,
+		`INSERT INTO capture_discrepancy (document, pointer, pass1_value, pass2_value)
+         SELECT $1, diff.* FROM capture_differences($1) diff`, documentRef)
+	if err != nil {
+		return false, fmt.Errorf("record capture differences: %w", err)
+	}
+	return tag.RowsAffected() == 0, nil
 }
 
 func moveCaptureDocument(ctx context.Context, tx pgx.Tx, doc captureDocument,
