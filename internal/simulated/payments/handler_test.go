@@ -47,6 +47,7 @@ func TestPaymentsIntakeRejectsBeforeEnqueue(t *testing.T) {
 		{"untrusted source", ModeSimulated, http.MethodPost, auth.RoleService, `{"source":"other"}`, 400, "", ""},
 		{"unknown", ModeSimulated, http.MethodPost, auth.RoleService, `{"message":"other"}`, 422, "message_unknown", "/message"},
 		{"precision", ModeSimulated, http.MethodPost, auth.RoleService, strings.Replace(clearedBody, "12.3", "12.301", 1), 422, "amount_scale_invalid", "/amount"},
+		{"settlement precision", ModeSimulated, http.MethodPost, auth.RoleService, strings.Replace(clearedBody, "}", `,"settled_amount":"1.001"}`, 1), 422, "amount_scale_invalid", "/settled_amount"},
 	} {
 		rec := send(t, NewHandler(st, clock.NewFixedClock(time.Unix(1, 0)), 2, tc.mode), tc.method, tc.role, tc.body)
 		var problem api.Problem
