@@ -663,6 +663,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/group-extension-requests` | `post_api_v1_group_extension_requests` |
 | POST | `/api/v1/obligations/{obligation}/waiver-requests` | `post_api_v1_obligations_obligation_waiver_requests` |
 | POST | `/api/v1/electronic-filing-waiver-requests` | `post_api_v1_electronic_filing_waiver_requests` |
+| POST | `/api/v1/capture-discrepancies/{id}/resolution` | `post_api_v1_capture_discrepancies_id_resolution` |
 | POST | `/api/v1/deemed-assessments` | `post_api_v1_deemed_assessments` |
 | PUT | `/api/v1/deemed-assessments/{id}` | `put_api_v1_deemed_assessments_id` |
 | POST | `/api/v1/deemed-assessments/{id}/submission` | `post_api_v1_deemed_assessments_id_submission` |
@@ -703,6 +704,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
 | POST | `/api/v1/paper-documents/{document}/capture-attempts` | `post_api_v1_paper_documents_document_capture_attempts` |
+| GET | `/api/v1/paper-documents/{document}/discrepancies` | `get_api_v1_paper_documents_document_discrepancies` |
 | POST | `/api/v1/paper-documents/{document}/discard` | `post_api_v1_paper_documents_document_discard` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
 | POST | `/api/v1/paper-batches` | `post_api_v1_paper_batches` |
@@ -2192,6 +2194,25 @@ at `/state`; a document not in an allocated paper batch answers `409`
 answers `409` `capture_pass_taken` at `/pass`. Capture attempts are append-only
 at the database, so update and delete are refused.
 
+### Resolve differences between capture passes
+
+An in-scope `capture_supervisor` who keyed neither pass can use
+`GET /api/v1/paper-documents/{document}/discrepancies`. It lists only open
+differences in pointer order. Each entry gives the discrepancy `id`, its
+`revision`, the box or schedule cell `pointer`, and `pass1_value` and
+`pass2_value`. For both review routes either contributor receives
+`403 separation_of_duties` at `/officer`, other roles receive `403 role_missing`
+and an out-of-scope supervisor receives `403 office_scope`.
+
+For each entry, send its revision and either displayed value or a corrected
+value to `POST /api/v1/capture-discrepancies/{id}/resolution`. For example,
+`{"revision":1,"resolved_value":"1250.00"}` selects the second value when
+the first is `"1200.00"` and the second is `"1250.00"`. Use `null` to select
+a blank side. The form checks corrections using the original field type.
+An invalid value receives `422` at the field pointer. A stale decision
+receives `409 stale_revision`. The last decision changes `document_state`
+from `in_capture` to `captured`. Further decisions receive
+`409 capture_already_complete`. Both original attempts remain unchanged.
 
 ## Pre-populated returns
 

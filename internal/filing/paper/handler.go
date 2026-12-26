@@ -120,6 +120,9 @@ func NewHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(PaperDocumentsPath, h.handleRead, httproute.GET(paperDocumentReadAccess))
 	mux.Handle(CaptureAttemptsPath, h.handleCaptureAttempt,
 		httproute.POST(captureAttemptAccess))
+	mux.Handle(CaptureDiscrepanciesPath, h.handleDiscrepancies, httproute.GET(discrepancyAccess))
+	resolve := idempotent.Handler(http.HandlerFunc(h.handleResolution))
+	mux.Handle(CaptureResolutionPath, resolve.ServeHTTP, httproute.POST(discrepancyAccess))
 	mux.Handle(PaperDocumentDiscardPath, discardDocument.ServeHTTP,
 		httproute.POST(paperDocumentDiscardAccess))
 	mux.Handle(PaperBatchesPath, assembleBatches.ServeHTTP, httproute.POST(paperBatchAssemblyAccess))

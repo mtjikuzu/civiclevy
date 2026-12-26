@@ -41,11 +41,12 @@ var paperPrintRoles = []auth.Role{
 
 // Service records paper counter receipts in Filing's own schema.
 type Service struct {
-	store    *store.Store
-	pack     *countrypack.Pack
-	clock    clock.Clock
-	signer   filing.ReceiptSigner
-	officers []auth.Principal
+	store       *store.Store
+	pack        *countrypack.Pack
+	clock       clock.Clock
+	signer      filing.ReceiptSigner
+	officers    []auth.Principal
+	reviewAudit CaptureReviewAudit
 }
 
 // ServiceOption configures a Service.

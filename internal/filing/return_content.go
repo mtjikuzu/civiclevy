@@ -409,3 +409,37 @@ func sortedJSONKeys(raw map[string]json.RawMessage) []string {
 	sort.Strings(keys)
 	return keys
 }
+
+// ValidateImportedSchedules checks that each supplied schedule can be
+// addressed by row and column, using the same shape rules as a draft.
+func ValidateImportedSchedules(def countrypack.ReturnDefinition, pack *countrypack.Pack,
+	raw map[string]json.RawMessage,
+) []api.FieldError {
+	_, issues := validateDraftSchedules(def, pack, raw)
+	return issues
+}
+
+// NormalizeImportedValue checks a replacement for one box or schedule cell
+// against the return definition. The pointer comes from the stored difference.
+func NormalizeImportedValue(def countrypack.ReturnDefinition, pack *countrypack.Pack,
+	pointer string, raw json.RawMessage,
+) (json.RawMessage, *api.FieldError) {
+	for _, field := range def.Fields {
+		if fieldPointer(field.ID) == pointer {
+			return normalizeCell(field, pack, raw, pointer)
+		}
+	}
+	for _, schedule := range def.Schedules {
+		suffix, ok := strings.CutPrefix(pointer, schedulePointer(schedule.Code)+scheduleRowsPointerPart)
+		if !ok {
+			continue
+		}
+		_, id, _ := strings.Cut(suffix, "/")
+		for _, column := range schedule.Columns {
+			if escapePointerToken(column.ID) == id {
+				return normalizeCell(columnField(column), pack, raw, pointer)
+			}
+		}
+	}
+	return nil, newFieldIssue(pointer, reasonFieldUnknown, "field is not defined by the return definition")
+}
