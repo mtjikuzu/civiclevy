@@ -187,10 +187,11 @@ const (
 	ReasonJobRunning Code = "job_running"
 
 	// Forbidden reasons carried by 403 problem issues.
-	ReasonMandateScopeMissing Code = "mandate_scope_missing"
-	ReasonOfficeScope         Code = "office_scope"
-	ReasonRoleMissing         Code = "role_missing"
-	ReasonSeparationOfDuties  Code = "separation_of_duties"
+	ReasonMandateScopeMissing     Code = "mandate_scope_missing"
+	ReasonOfficeScope             Code = "office_scope"
+	ReasonRoleMissing             Code = "role_missing"
+	ReasonSimulatedSenderDisabled Code = "simulated_sender_disabled"
+	ReasonSeparationOfDuties      Code = "separation_of_duties"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -265,5 +266,5 @@ func AllConflictReasons() []Code {
 // the OpenAPI contract.
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
-		ReasonMandateScopeMissing}
+		ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled}
 }

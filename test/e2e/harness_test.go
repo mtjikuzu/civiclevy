@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
@@ -308,6 +309,14 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 	if adjust != nil {
 		adjust(pack)
 	}
+	var paymentsStore *store.Store
+	if environment[payments.ModeEnv] == payments.ModeSimulated {
+		paymentsStore, err = payments.OpenStore(t.Context(), dbURL)
+		if err != nil {
+			t.Fatalf("configure Payments store: %v", err)
+		}
+		t.Cleanup(paymentsStore.Close)
+	}
 	st, err := store.New(t.Context(), dbURL)
 	if err != nil {
 		t.Fatalf("configure store: %v", err)
@@ -355,7 +364,7 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 	logger := slog.New(slog.DiscardHandler)
 	services, err := wiring.Build(st, pack, c, getenv, logger,
 		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingStore),
-		wiring.WithEnforcementStore(enforcementStore))
+		wiring.WithEnforcementStore(enforcementStore), wiring.WithPaymentsStore(paymentsStore))
 	if err != nil {
 		st.Close()
 		filingStore.Close()
@@ -375,7 +384,7 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 	}
 	srv := wiring.NewHTTPServer(c, &wiring.Stores{
 		Registry: st, Filing: filingStore, Accounting: accountingStore,
-		Enforcement: enforcementStore,
+		Enforcement: enforcementStore, Payments: paymentsStore,
 	}, logger, resolver, wiring.Routes(pack, services))
 	a := &app{
 		t:                t,

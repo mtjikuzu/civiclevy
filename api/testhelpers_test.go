@@ -33,6 +33,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	simulatedfiling "github.com/mtjikuzu/civiclevy/internal/simulated/filing"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
@@ -120,6 +121,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.JobsPath, jobHandler),
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
 		server.WithRoute(delivery.Path, deliveryHandler),
+		server.WithRoute(payments.Path, payments.NewHandler(nil, c, pack.FractionalDigits, "")),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
 		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
 		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),

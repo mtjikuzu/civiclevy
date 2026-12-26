@@ -165,7 +165,16 @@ func TestAccountingRepliesReachFiling(t *testing.T) {
 // default nor an envelope that adds schema markers can mask a dropped field.
 func checkHandoffFixture[T any](t *testing.T, action string, built any, data json.RawMessage, read func([]byte) (T, error)) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("testdata", "handoff", action+".json"))
+	parsed, err := read(data)
+	if err != nil {
+		t.Fatalf("%s parser: %v", action, err)
+	}
+	checkAccountingFixture(t, "handoff", action, map[string]any{"builder": built, "outbox": data, "parser": parsed})
+}
+
+func checkAccountingFixture(t *testing.T, directory, action string, stages map[string]any) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", directory, action+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,11 +190,7 @@ func checkHandoffFixture[T any](t *testing.T, action string, built any, data jso
 	for _, failure := range validateValueAgainstSchema(spec, schema, want, action, 0) {
 		t.Error(failure)
 	}
-	parsed, err := read(data)
-	if err != nil {
-		t.Fatalf("%s parser: %v", action, err)
-	}
-	for stage, got := range map[string]any{"builder": built, "outbox": data, "parser": parsed} {
+	for stage, got := range stages {
 		if !jsonEqual(t, got, want) {
 			t.Errorf("%s %s = %v, want %v", action, stage, normalizeJSON(t, got), want)
 		}

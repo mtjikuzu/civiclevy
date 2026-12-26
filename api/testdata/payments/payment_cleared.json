@@ -1,0 +1,17 @@
+{
+  "schema_id": "PaymentCleared",
+  "schema_version": 1,
+  "payment_reference": "PAY-12",
+  "amount": "125.20",
+  "currency": "example",
+  "value_date": "2026-12-12",
+  "channel": "bank_transfer",
+  "bank_account": "BANK-1",
+  "target": {
+    "registration_reference": "CLREG-0000000000000001",
+    "tax_type": "vat",
+    "liability_reference": "LIA-1",
+    "plan_reference": "PLAN-2",
+    "purpose": "instalment"
+  }
+}
