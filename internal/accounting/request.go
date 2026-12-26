@@ -21,6 +21,7 @@ const (
 	rejectedState  = "rejected"
 	makeRequest    = "make_accounting_request"
 	requestTarget  = "accounting_request"
+	amountPointer  = "/amount"
 	draftState     = "draft"
 	pendingState   = "pending_approval"
 	cancelledState = "cancelled"
@@ -92,6 +93,7 @@ type Requests struct {
 	clock          clock.Clock
 	kinds          map[string]requestRules
 	adjustments    *Drafts[adjustment]
+	penalties      *Drafts[penaltyImposition]
 	waivers        *Drafts[waiver]
 	ledgerVouchers *Drafts[ledgerVoucher]
 

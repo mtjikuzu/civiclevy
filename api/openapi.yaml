@@ -4346,6 +4346,56 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/liabilities/{liability}/penalties:
+    post:
+      operationId: post_api_v1_liabilities_liability_penalties
+      tags: [Accounting]
+      summary: Save a penalty imposition draft
+      description: Create a private penalty request or replace it on the same target with request_reference and revision. Submission checks the pack kind, cap, basis and evidence before assigning a P1 voucher. Final approval posts the charge and queues the owner notice.
+      parameters:
+        - { name: liability, description: Existing liability reference or an account reference for a new penalty liability., in: path, required: true, schema: { type: string }, example: ACC-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PenaltyDraft' }
+            example:
+              penalty_kind: late_registration
+              basis: '0.00'
+              amount: '500.00'
+              evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: penalty
+                maker: principal-accounting-a
+                amount: '500.00'
+                state: draft
+                taxpayer_reference: TP-1
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/taxpayer-accounts/{account}/adjustments:
     post:
       operationId: post_api_v1_taxpayer_accounts_account_adjustments
@@ -4491,7 +4541,7 @@ paths:
       operationId: post_api_v1_accounting_requests_request_submission
       tags: [Accounting]
       summary: Submit a draft or corrected request for approval
-      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict. Revenue budgets reject account_not_revenue and month_outside_year at the affected line fields with 422, and budget_version_stale with 409.
+      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict. Penalty validation returns 422 for penalty_kind_unknown at /penalty_kind, amount_above_cap at /amount or evidence_required at /evidence_sha256. Revenue budgets reject account_not_revenue and month_outside_year at the affected line fields with 422, and budget_version_stale with 409.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -13528,6 +13578,17 @@ components:
         revision: { type: integer, minimum: 1 }
         decision: { type: string, enum: [approve, reject, send_back] }
         reason: { type: string, description: Required for reject and send_back. }
+    PenaltyDraft:
+      type: object
+      additionalProperties: false
+      description: Drafts may be incomplete. Submission requires all four penalty fields.
+      properties:
+        request_reference: { type: string, description: Supply with revision to replace this draft. }
+        revision: { type: integer, minimum: 1 }
+        penalty_kind: { type: string, description: A kind from accounting.penalties. }
+        basis: { type: string, description: Nonnegative tax basis at the pack scale. Use zero when no tax applies. }
+        amount: { type: string, description: Positive amount at the pack scale within the cap for this kind and basis. }
+        evidence_sha256: { type: string, description: SHA-256 of the evidence document in hexadecimal. }
     WaiverDraft:
       type: object
       additionalProperties: false

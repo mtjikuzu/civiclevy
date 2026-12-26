@@ -166,6 +166,9 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	if c.kind == adjustmentKind && c.account != "" {
 		return s.adjustmentDraft(ctx, tx, *c)
 	}
+	if c.kind == penaltyKind && c.liability != "" {
+		return s.penaltyDraft(ctx, tx, c)
+	}
 	if c.kind == waiverKind {
 		return s.waiverDraft(ctx, tx, c)
 	}
