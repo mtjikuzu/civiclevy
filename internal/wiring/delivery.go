@@ -373,6 +373,10 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 	sort.Strings(actions)
 	subscriptions := make([]delivery.Subscription, 0, len(actions))
 	for _, action := range actions {
+		if action == registration.PenaltyNoticeFamily {
+			subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("charge_posted")})
+			continue
+		}
 		if strings.HasPrefix(action, "filing_") {
 			subscriptions = append(subscriptions, delivery.Subscription{
 				Source: filing.SourceName, EventType: filing.EventType(action),
@@ -385,6 +389,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		ID:            registration.NoticeDestination,
 		Subscriptions: subscriptions,
 		Grant: auth.Principal{Fields: []string{
+			"/amount", "/component", "/covers_from", "/covers_to", "/liability_reference", "/penalty_kind",
 			"/action", "/assessed_tax_due", "/assessment_notice_number", "/change_summary",
 			"/changed_fields", "/changes", "/corrections", "/currency", "/declared_tax_due",
 			"/digest", "/due_date", "/effective_date", "/filed_at", "/filed_on", "/kind",
@@ -394,8 +399,13 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 			"/schema_version", "/step", "/target", "/target_kind", "/tax_due_change", "/tax_type",
 			"/taxpayer_reference", "/version",
 		}},
-		Sender:      delivery.NewReceiverSender(receiver),
-		EventSender: receiver,
+		Sender: delivery.NewReceiverSender(receiver),
+		EventSender: delivery.EventSenderFunc(func(ctx context.Context, destination string, event delivery.Event) error {
+			if event.Source == accounting.Source {
+				return receiver.ReceivePenaltyNotice(ctx, destination, event)
+			}
+			return receiver.SendEvent(ctx, destination, event)
+		}),
 	}
 }
 

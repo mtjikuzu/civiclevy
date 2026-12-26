@@ -25,6 +25,7 @@ func (s *Requests) officerService() (*Service, error) {
 			return rule.Kind == kind
 		})
 	}, MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment},
+		MovementHandler{Kind: penaltyKind, Handle: s.applyPenalty},
 		MovementHandler{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher})
 }
 
@@ -48,8 +49,7 @@ func (s *Requests) applyAdjustment(ctx context.Context, in MovementInstruction) 
 	return s.recordOfficerJournal(ctx, tx, in, action, plan)
 }
 
-// Both officer journals use the locked request as the business reference.
-// Only adjustments can hold a taxpayer account or carry adjustment evidence.
+// Adjustments and general vouchers post the lines reviewed by the officers.
 func (s *Requests) recordOfficerJournal(ctx context.Context, tx pgx.Tx, in MovementInstruction, action RequestAction, plan manualJournal) error {
 	r := action.Request
 	entry := postingEntry{

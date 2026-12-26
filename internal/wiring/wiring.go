@@ -182,6 +182,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
+		server.WithRoute(accounting.PenaltiesPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.LedgerVouchersPath, accountingRequests),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),

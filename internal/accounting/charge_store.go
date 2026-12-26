@@ -42,6 +42,7 @@ func (c *chargePosting) record(ctx context.Context, j postedJournal, delta domai
 		SpecVersion: "1.0", Source: accountingSource, Type: "io.civiclevy.accounting.charge_posted",
 		ID: "charge-posted:" + j.Reference, Subject: c.LiabilityReference, Revision: revision, Sequence: sequence, Time: j.RecordedAt,
 		Data: ChargePosted{
+			PenaltyKind: c.penaltyKind, Taxpayer: c.taxpayer,
 			PayloadSchema: domain.VersionOne("ChargePosted"), LiabilityReference: c.LiabilityReference,
 			Component: c.Component, Amount: delta.String(), CoversFrom: c.CoversFrom, CoversTo: c.CoversTo, Capped: c.Capped,
 		},
