@@ -647,6 +647,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
+| GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -2320,6 +2322,28 @@ reporting period ended. Reads never build or recompute a snapshot. A missing
 period uses the current quarter; an invalid period answers `422`
 `invalid_format` at `/period`. When no complete snapshot exists for the period
 the reply is `409` `report_not_ready` at `/period`.
+
+## Ledger chart
+
+Officers with the pack's `read_account` permission and an assigned office can
+browse the shared chart. Use the synthetic principal `accounting-a` in the demo.
+The chart contains no taxpayer balances. Reads and refusals are audited.
+
+- `GET /api/v1/ledger-accounts` returns the roots with nested `children`.
+- `GET /api/v1/ledger-accounts/1000` returns the Assets subtree. Each node has
+  a `path` of codes from the root through itself, here `["0", "1000"]`.
+  Levels run from 1 to 9. A missing code returns `404`.
+- `GET /api/v1/ledger-accounts?q=11` searches by code prefix.
+  `?q=tax+receivble` finds Tax receivable (`1100`). Each query word must match
+  a name word, allowing one insertion, deletion or substitution per word.
+  Matching ignores case and word order. The flat results rank exact codes,
+  code prefixes, exact words and then spelling variants, with ties sorted by
+  code. No matches returns `[]`. A supplied `q` with fewer than two characters
+  after trimming returns `422` with `query_too_short` at `/q`.
+
+Both views include the statistics code (`gfs_code`), `active`, `leaf` and
+`manual_allowed`. Only active leaves that the pack opens for manual posting
+report `manual_allowed: true`. Retired codes remain visible for reference.
 
 ## Register data quality
 
