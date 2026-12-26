@@ -129,7 +129,7 @@ func (s ledgerReader) read(ctx context.Context, r ledgerRequest) (any, error) {
 				event.Target = r.key
 			}
 			return s.writer.RecordRead(ctx, tx, event)
-		case errors.Is(denied, errShortQuery), errors.Is(denied, errInvalidPeriod):
+		case errors.Is(denied, errShortQuery), errors.Is(denied, errInvalidPeriod), errors.Is(denied, errUnknownBank):
 			event.Reason = denied.Error()
 		default:
 			de, ok := errors.AsType[*domain.Error](denied)
@@ -155,6 +155,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return readBudget(ctx, tx, s.pack, r.key, r.actor.Office)
 	case periodKind:
 		return readPeriod(ctx, tx, r.key)
+	case cashJournalKind:
+		return readCashJournal(ctx, tx, s.pack, r.key)
 	case inquiryKind:
 		return s.inquiry(ctx, tx, r)
 	case trialBalanceKind:

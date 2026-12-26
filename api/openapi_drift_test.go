@@ -384,7 +384,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
 		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period", trialBalanceOperation,
-		"get_api_v1_ledger_accounts_code_ledger",
+		"get_api_v1_ledger_accounts_code_ledger", "get_api_v1_cash_journals_bank_account",
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
 		"post_api_v1_taxpayer_accounts_account_adjustments", "post_api_v1_liabilities_liability_waivers",
 		"post_api_v1_revenue_budgets", "get_api_v1_revenue_budgets_budget",

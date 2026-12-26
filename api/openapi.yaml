@@ -966,6 +966,37 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/cash-journals/{bank_account}:
+    get:
+      operationId: get_api_v1_cash_journals_bank_account
+      tags: [Accounting]
+      summary: Read the cash journal for a bank account or cash on hand
+      description: Returns every line on the linked chart account in recording order. Each line includes all opposite-side lines of its entry in posting order.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read cash journals.
+      parameters:
+        - name: bank_account
+          in: path
+          required: true
+          description: Bank code from the pack. An unknown code gives bank_account_unknown at /bank_account.
+          schema: { type: string }
+          example: collections
+      responses:
+        '200':
+          description: Cash journal with decimal amounts at the pack scale
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashJournal' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/pack:
     parameters: []
     get:
@@ -13199,6 +13230,28 @@ components:
             children:
               type: array
               items: { $ref: '#/components/schemas/LedgerAccountNode' }
+    CashJournal:
+      type: object
+      required: [bank_account, ledger_account, currency, lines]
+      properties:
+        bank_account: { type: string, example: collections }
+        ledger_account: { type: string, example: '1010' }
+        currency: { type: string }
+        lines:
+          type: array
+          items:
+            type: object
+            required: [line_reference, journal_reference, recorded_at, side, amount, opposite_accounts]
+            properties:
+              line_reference: { type: string }
+              journal_reference: { type: string }
+              recorded_at: { type: string, format: date-time }
+              side: { type: string, enum: [debit, credit] }
+              amount: { type: string }
+              opposite_accounts:
+                type: array
+                minItems: 1
+                items: { $ref: '#/components/schemas/LedgerVoucherLine' }
     LedgerInquiry:
       type: object
       required: [code, period, currency, normal_side, through_journal_reference, months]
@@ -13371,14 +13424,15 @@ components:
         lines:
           type: array
           description: Debits precede credits on read. Submission requires equal positive totals on active general ledger leaves.
-          items:
-            type: object
-            additionalProperties: false
-            required: [ledger_account, side, amount]
-            properties:
-              ledger_account: { type: string }
-              side: { type: string, enum: [debit, credit] }
-              amount: { type: string, description: Positive decimal amount at the pack scale. }
+          items: { $ref: '#/components/schemas/LedgerVoucherLine' }
+    LedgerVoucherLine:
+      type: object
+      additionalProperties: false
+      required: [ledger_account, side, amount]
+      properties:
+        ledger_account: { type: string }
+        side: { type: string, enum: [debit, credit] }
+        amount: { type: string, description: Positive decimal amount at the pack scale. }
     AccountingRequestRevision:
       type: object
       additionalProperties: false
