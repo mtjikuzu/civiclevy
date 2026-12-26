@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -141,6 +142,12 @@ func TestActivationReusesAccountOpenedByFirstPosting(t *testing.T) {
 		t.Fatalf("activation for a different taxpayer returned %v", err)
 	}
 	row.TaxpayerReference = viewTaxpayer
+	row.Office = ""
+	var constraint *pgconn.PgError
+	if err := receiver.Receive(ctx, event); !errors.As(err, &constraint) || constraint.Code != "23514" {
+		t.Fatalf("activation without a required office returned %v, want a check violation", err)
+	}
+	row.Office = "A"
 	if err := receiver.Receive(ctx, event); err != nil {
 		t.Fatal(err)
 	}
