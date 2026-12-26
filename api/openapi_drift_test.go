@@ -376,8 +376,10 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	case "post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
-		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code",
-		"get_api_v1_ledger_accounts_code_ledger", "get_api_v1_accounting_periods_period":
+		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period",
+		"get_api_v1_ledger_accounts_code_ledger",
+		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
+		"post_api_v1_accounting_requests_request_submission", "post_api_v1_accounting_requests_request_cancellation":
 		want = true
 	}
 	if statuses["503"] != want {
@@ -463,6 +465,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	profileInputType := createFields["profile"].Type.Elem()
 
 	responses := map[string]reflect.Type{
+		"AccountingRequest":                 reflect.TypeOf(accounting.Request{}),
 		"AccountingPeriod":                  reflect.TypeOf(accounting.Period{}),
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
 		"TaskNotice":                        reflect.TypeOf(clearance.TaskNotice{}),
