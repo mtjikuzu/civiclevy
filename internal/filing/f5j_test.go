@@ -56,12 +56,10 @@ func f5jReturnLink(t *testing.T, st *store.Store, ref string) (string, string) {
 	return flag, linked
 }
 
-func TestF5jWrongTaxpayerCancellationFlagsForRecaptureAndClearNamesReplacement(t *testing.T) {
-	t.Parallel()
-	f := newF5fFixture(t)
-	wrongRef := f5fPostedReturn(t, f)
-	f5jSeedRightTaxpayer(t, f.filing)
-
+func f5jProposeWrongTaxpayer(t *testing.T, f f5fFixture,
+	wrongRef string,
+) filing.RequestView {
+	t.Helper()
 	proposed := decodeF2fView(t, f2fCall(t, f.requests, f2gMakerA(),
 		http.MethodPost, f5eCancellationPath(wrongRef),
 		`{"reason":"`+f5jReason+`","category":"wrong_taxpayer"}`), http.StatusCreated)
@@ -85,14 +83,22 @@ func TestF5jWrongTaxpayerCancellationFlagsForRecaptureAndClearNamesReplacement(t
 		`SELECT count(*) FROM tax_return WHERE registration_reference = 'typereg-right'`); got != 0 {
 		t.Fatalf("right taxpayer returns before approval = %d, want 0", got)
 	}
+	return proposed
+}
 
+func f5jApproveWrongTaxpayer(t *testing.T, f f5fFixture, requestRef string) {
+	t.Helper()
 	approved := decodeF2fView(t, f2fCall(t, f.requests, f1eCheckerA(),
-		http.MethodPost, "/api/v1/filing-requests/"+proposed.Reference+"/decision",
+		http.MethodPost, "/api/v1/filing-requests/"+requestRef+"/decision",
 		`{"decision":"approve","revision":1}`), http.StatusOK)
 	if approved.State != filing.RequestStateApproved ||
 		approved.ReasonCategory != filing.CancellationReasonCategoryWrongTaxpayer {
 		t.Fatalf("approved wrong-taxpayer cancellation = %+v", approved)
 	}
+}
+
+func f5jAssertWrongReturnCancelled(t *testing.T, f f5fFixture, wrongRef string) {
+	t.Helper()
 	if got := f5fStandingPointer(t, f.filing, wrongRef); got != 0 {
 		t.Fatalf("wrong return standing pointer = %d, want 0", got)
 	}
@@ -106,6 +112,12 @@ func TestF5jWrongTaxpayerCancellationFlagsForRecaptureAndClearNamesReplacement(t
 		t.Fatalf("wrong obligation after cancellation = %s/%q/%q, want open//",
 			wrongState, filedReturn, firstFiledOn)
 	}
+}
+
+func f5jAssertFlaggedWorkItem(t *testing.T, f f5fFixture,
+	wrongRef string,
+) int {
+	t.Helper()
 	flag, linked := f5jReturnLink(t, f.filing, wrongRef)
 	if flag != filing.ReviewFlagRecapturePending || linked != "" {
 		t.Fatalf("wrong return flag/link = %q/%q, want recapture_pending/empty", flag, linked)
@@ -135,28 +147,40 @@ func TestF5jWrongTaxpayerCancellationFlagsForRecaptureAndClearNamesReplacement(t
 		`SELECT count(*) FROM tax_return WHERE registration_reference = 'typereg-right'`); got != 0 {
 		t.Fatalf("system copied a return across taxpayers: right returns = %d", got)
 	}
+	return revision
+}
 
-	rightRef := f5jCaptureRightReturn(t, f)
+func f5jContentNet(t *testing.T, st *store.Store, ref string) string {
+	t.Helper()
+	var net string
+	if err := st.QueryRow(t.Context(),
+		`SELECT content->'fields'->>'box_05_net_tax_due' FROM return_version
+		 WHERE "return" = $1 AND version_no = 1`, ref).Scan(&net); err != nil {
+		t.Fatalf("read content for %s: %v", ref, err)
+	}
+	return net
+}
+
+func f5jAssertCapturedUnderRightTaxpayer(t *testing.T, f f5fFixture,
+	wrongRef, rightRef string,
+) {
+	t.Helper()
 	if got := f2jCount(t, f.filing,
 		`SELECT count(*) FROM return_version WHERE "return" = $1 AND version_no = 1`,
 		rightRef); got != 1 {
 		t.Fatalf("right taxpayer version rows = %d, want 1", got)
 	}
-	var rightNet, wrongNet string
-	if err := f.filing.QueryRow(t.Context(),
-		`SELECT content->'fields'->>'box_05_net_tax_due' FROM return_version
-		 WHERE "return" = $1 AND version_no = 1`, rightRef).Scan(&rightNet); err != nil {
-		t.Fatalf("read right content: %v", err)
-	}
-	if err := f.filing.QueryRow(t.Context(),
-		`SELECT content->'fields'->>'box_05_net_tax_due' FROM return_version
-		 WHERE "return" = $1 AND version_no = 1`, wrongRef).Scan(&wrongNet); err != nil {
-		t.Fatalf("read wrong content: %v", err)
-	}
+	rightNet := f5jContentNet(t, f.filing, rightRef)
+	wrongNet := f5jContentNet(t, f.filing, wrongRef)
 	if rightNet != "3800000" || wrongNet != "4250000" {
 		t.Fatalf("content across taxpayers = right %q wrong %q", rightNet, wrongNet)
 	}
+}
 
+func f5jClearRecaptureFlag(t *testing.T, f f5fFixture,
+	wrongRef, rightRef string,
+) filing.ReviewClearanceView {
+	t.Helper()
 	clearance := filing.NewReviewClearanceHandler(f.filing, f1iPack(t), f1iClock())
 	const clearanceReason = "Captured under the right TIN"
 	cleared := f5bDecodeClearance(t, f2fCall(t, clearance, f1eCheckerA(),
@@ -170,6 +194,13 @@ func TestF5jWrongTaxpayerCancellationFlagsForRecaptureAndClearNamesReplacement(t
 	if cleared != wantClear {
 		t.Fatalf("clearance = %+v, want %+v", cleared, wantClear)
 	}
+	return cleared
+}
+
+func f5jAssertMutualLinksAndHistory(t *testing.T, f f5fFixture,
+	wrongRef, rightRef string, cleared filing.ReviewClearanceView,
+) {
+	t.Helper()
 	if flag, linked := f5jReturnLink(t, f.filing, wrongRef); flag != "" || linked != rightRef {
 		t.Fatalf("wrong return after clearance = flag %q link %q, want empty/%s",
 			flag, linked, rightRef)
@@ -183,13 +214,28 @@ func TestF5jWrongTaxpayerCancellationFlagsForRecaptureAndClearNamesReplacement(t
 	}
 	wantRows := []filing.ReviewClearanceView{cleared, {
 		SubjectKind: filing.ReviewClearanceSubjectReturn, SubjectReference: rightRef,
-		Flag: filing.ReviewFlagRecapturePending, Reason: clearanceReason,
-		LinkedReturn: wrongRef, Actor: "principal-checker-a", RecordedAt: f1iInstant,
+		Flag: filing.ReviewFlagRecapturePending, Reason: cleared.Reason,
+		LinkedReturn: wrongRef, Actor: cleared.Actor, RecordedAt: cleared.RecordedAt,
 	}}
-	if rows := f5bClearanceRows(t, f.filing); len(rows) != 2 ||
-		rows[0] != wantRows[0] || rows[1] != wantRows[1] {
+	rows := f5bClearanceRows(t, f.filing)
+	if len(rows) != 2 || rows[0] != wantRows[0] || rows[1] != wantRows[1] {
 		t.Fatalf("recapture clearance histories = %+v, want %+v", rows, wantRows)
 	}
+}
+
+func TestF5jWrongTaxpayerCancellationFlagsForRecaptureAndClearNamesReplacement(t *testing.T) {
+	t.Parallel()
+	f := newF5fFixture(t)
+	wrongRef := f5fPostedReturn(t, f)
+	f5jSeedRightTaxpayer(t, f.filing)
+	proposed := f5jProposeWrongTaxpayer(t, f, wrongRef)
+	f5jApproveWrongTaxpayer(t, f, proposed.Reference)
+	f5jAssertWrongReturnCancelled(t, f, wrongRef)
+	f5jAssertFlaggedWorkItem(t, f, wrongRef)
+	rightRef := f5jCaptureRightReturn(t, f)
+	f5jAssertCapturedUnderRightTaxpayer(t, f, wrongRef, rightRef)
+	cleared := f5jClearRecaptureFlag(t, f, wrongRef, rightRef)
+	f5jAssertMutualLinksAndHistory(t, f, wrongRef, rightRef, cleared)
 }
 
 func TestF5jCancellationRejectsUnknownCategoryWithoutWriting(t *testing.T) {
