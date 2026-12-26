@@ -1,0 +1,7 @@
+{
+  "schema_id": "PaymentProblemReported",
+  "schema_version": 1,
+  "payment_reference": "PAY-12",
+  "class": "dishonoured",
+  "source_party": "taxpayer"
+}
