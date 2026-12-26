@@ -232,11 +232,12 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 	if err != nil {
 		return nil, err
 	}
+	var handoffs delivery.EventSender
 	if realHandoffs {
-		handoffs := ledger.HandoffReceiver{Store: st, Service: service, Intake: ledger.HandoffIntake{Pack: pack, Clock: c}}
-		return accountingMessages(handoffs, service), nil
+		handoffs = ledger.HandoffReceiver{Store: st, Service: service, Intake: ledger.HandoffIntake{Pack: pack, Clock: c}}
+	} else {
+		handoffs = accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
 	}
-	handoffs := accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
 	dates := ledger.DueDateReceiver{Store: st, Clock: c, ObligationReference: filing.ObligationReference}
 	filingMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		if event.Type != filing.EventType(filing.ActionObligationDueDateChanged) {

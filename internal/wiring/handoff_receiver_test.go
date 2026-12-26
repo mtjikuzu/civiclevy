@@ -7,6 +7,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 )
 
@@ -51,5 +52,21 @@ func TestRealAccountingRepublishesAcknowledgementThroughDispatcher(t *testing.T)
 		AND (data->>'acknowledged_at')::timestamptz=$3`, wiringHandoffReference, wiringPostReference, instant).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("original acknowledgement and single journal = %t, %v", ok, err)
+	}
+
+	// The same destination must still route due-date changes to this liability.
+	request := accountingHandoffRequest(t)
+	change := filing.ObligationDueDateChangedPayload{
+		Obligation:      filing.ObligationReference(wiringRegistration, request.ReturnType, request.PeriodStart),
+		PreviousDueDate: request.DueDate, NewDueDate: "2027-01-31", Cause: filing.ObligationDueDateCauseExtension,
+	}
+	event, err := filing.NewEvent("extension", filing.ActionObligationDueDateChanged, wiringRegistration, 1, 101, c.Now(), change)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendFilingTestEvent(t, filingStore, event)
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	if got := countRows(t, ledger, `SELECT count(*) FROM liability_due_date WHERE due_on=$1::text::date AND cause='extension'`, change.NewDueDate); got != 1 {
+		t.Fatalf("recorded extensions = %d, want 1", got)
 	}
 }
