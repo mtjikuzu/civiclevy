@@ -20,6 +20,7 @@ type MovementInstruction struct {
 	EventID    string
 	Payment    paymentcontract.Instruction
 	assessment *assessmentPosting
+	charge     *chargePosting
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register
@@ -41,7 +42,7 @@ func movementKinds() map[string]movementKind {
 	const (
 		filing     = "urn:civiclevy:filing"
 		payments   = "urn:civiclevy:payments"
-		accounting = "urn:civiclevy:accounting"
+		accounting = accountingSource
 	)
 	kinds := make(map[string]movementKind)
 	pair := func(kind, reversal, source string) {
