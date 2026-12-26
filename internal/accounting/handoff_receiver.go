@@ -90,7 +90,7 @@ func appendHandoffReply[T any](ctx context.Context, tx pgx.Tx, ref, action strin
 		return err
 	}
 	event := accountingEvent[T]{
-		SpecVersion: "1.0", ID: fmt.Sprintf("handoff-reply:%d", sequence),
+		SpecVersion: cloudEventsVersion, ID: fmt.Sprintf("handoff-reply:%d", sequence),
 		Source: accountingSource, Type: "io.civiclevy.accounting." + action,
 		Subject: ref, Revision: 1, Sequence: sequence, Time: at, Data: payload,
 	}

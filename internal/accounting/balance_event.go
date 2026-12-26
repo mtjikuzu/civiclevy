@@ -85,7 +85,7 @@ func readBalanceEvent(row pgx.CollectableRow, j postedJournal, scale int) (balan
 		*amount.field = money.String()
 	}
 	return balanceEvent{
-		SpecVersion: "1.0", Source: accountingSource, Type: "io.civiclevy.accounting.account_balance_changed",
+		SpecVersion: cloudEventsVersion, Source: accountingSource, Type: "io.civiclevy.accounting.account_balance_changed",
 		ID:      fmt.Sprintf("account-balance-changed:%s:%d", b.AccountReference, b.Revision),
 		Subject: b.AccountReference, Revision: b.Revision, Sequence: sequence, Time: j.RecordedAt, Data: b,
 	}, nil
