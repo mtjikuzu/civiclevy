@@ -16,6 +16,8 @@ x-catalogue:
     - '#/channels/risk/messages/chronic_nil_detected'
   filing_assessment_notice:
     - '#/channels/notices/messages/filing_assessment_notice'
+  filing_cancellation_notice:
+    - '#/channels/notices/messages/filing_cancellation_notice'
   filing_extension_decision:
     - '#/channels/requests/messages/extension_decision'
   filing_fact_of_filing_receipt:
@@ -58,6 +60,8 @@ x-catalogue:
     - '#/channels/enforcement/messages/relief_hold_placed'
   return_assessed:
     - '#/channels/returns/messages/assessed'
+  return_cancelled:
+    - '#/channels/returns/messages/cancelled'
   return_finding_recorded:
     - '#/channels/returns/messages/finding_recorded'
   return_submitted:
@@ -121,6 +125,9 @@ channels:
       filing_assessment_notice:
         x-actions: [filing_assessment_notice]
         payload: {$ref: '#/components/schemas/FilingAssessmentNotice'}
+      filing_cancellation_notice:
+        x-actions: [filing_cancellation_notice]
+        payload: {$ref: '#/components/schemas/FilingCancellationNotice'}
       filing_receipt:
         x-actions: [filing_receipt]
         payload: {$ref: '#/components/schemas/FilingReceipt'}
@@ -176,6 +183,9 @@ channels:
       assessed:
         x-actions: [return_assessed]
         payload: {$ref: '#/components/schemas/ReturnAssessed'}
+      cancelled:
+        x-actions: [return_cancelled]
+        payload: {$ref: '#/components/schemas/ReturnCancelled'}
       finding_recorded:
         x-actions: [return_finding_recorded]
         payload: {$ref: '#/components/schemas/ReturnFindingRecorded'}
@@ -247,6 +257,21 @@ components:
         assessed_tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
         currency: {type: string, minLength: 1}
         due_date: {type: string, format: date}
+    FilingCancellationNotice:
+      type: object
+      required: [schema_id, schema_version, notice_number, taxpayer_reference, registration_reference, obligation, return_type, period_start, period_end, return, version]
+      properties:
+        schema_id: {type: string, const: FilingCancellationNotice}
+        schema_version: {type: integer, const: 1}
+        notice_number: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        obligation: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        return: {type: string, minLength: 1}
+        version: {type: integer, minimum: 1}
     FilingExtensionDecision:
       type: object
       required: [schema_id, schema_version, request, obligation, registration_reference, taxpayer_reference, return_type, period_start, period_end, decision]
@@ -568,6 +593,15 @@ components:
         outcome: {type: string, enum: [passed, corrected, failed]}
         tax_due: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$'}
         pack_edition: {type: string, minLength: 1}
+    ReturnCancelled:
+      type: object
+      required: [schema_id, schema_version, return, cancelled_version]
+      properties:
+        schema_id: {type: string, const: ReturnCancelled}
+        schema_version: {type: integer, const: 1}
+        return: {type: string, minLength: 1}
+        cancelled_version: {type: integer, minimum: 1}
+        restored_version: {type: integer, minimum: 1}
     ReturnFindingRecorded:
       type: object
       required: [schema_id, schema_version, return, version, rule, visibility]
