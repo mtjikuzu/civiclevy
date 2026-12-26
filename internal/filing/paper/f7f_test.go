@@ -121,9 +121,12 @@ func f7fSnapshot(t *testing.T, st *store.Store) string {
 	return f7bSnapshot(t, st) + "|" + batches
 }
 
-func f7fSeedRawDocument(t *testing.T, env *f7bEnv, label, reg, obligation,
-	returnType, office, captureMode, state string, issuedAt time.Time,
-) (string, string) {
+type f7fRawDoc struct {
+	label, reg, obligation, returnType, office, captureMode, state string
+	issuedAt                                                       time.Time
+}
+
+func f7fSeedRawDocument(t *testing.T, env *f7bEnv, doc f7fRawDoc) (string, string) {
 	t.Helper()
 	var receipt string
 	if err := env.st.QueryRow(t.Context(),
@@ -131,18 +134,18 @@ func f7fSeedRawDocument(t *testing.T, env *f7bEnv, label, reg, obligation,
 		 (kind, serial, digest, issued_at, credential_reference, credential)
 		 VALUES ('fact_of_filing', $1, $2, $3, $4, $5)
 		 RETURNING reference`,
-		"F7F-"+label, f7fDigest, issuedAt.UTC(), "cred-F7F-"+label,
-		"credential-F7F-"+label).Scan(&receipt); err != nil {
-		t.Fatalf("insert fact receipt %s: %v", label, err)
+		"F7F-"+doc.label, f7fDigest, doc.issuedAt.UTC(), "cred-F7F-"+doc.label,
+		"credential-F7F-"+doc.label).Scan(&receipt); err != nil {
+		t.Fatalf("insert fact receipt %s: %v", doc.label, err)
 	}
-	reference := "paper-f7f-" + label
+	reference := "paper-f7f-" + doc.label
 	if _, err := env.st.Exec(t.Context(),
 		`INSERT INTO paper_document
 		 (reference, receipt, registration_reference, return_type, obligation,
 		  stamp_date, office, capture_mode, state, received_by, revision)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'principal-intake-a', 1)`,
-		reference, receipt, reg, returnType, obligation, f7bStampDate,
-		office, captureMode, state); err != nil {
+		reference, receipt, doc.reg, doc.returnType, doc.obligation, f7bStampDate,
+		doc.office, doc.captureMode, doc.state); err != nil {
 		t.Fatalf("insert paper document %s: %v", reference, err)
 	}
 	return reference, receipt
@@ -209,7 +212,7 @@ func TestF7fAssemblesOldestFirstUpToPackSize(t *testing.T) {
 	}
 	f7fAssertBatch(t, assembly.Batches[0], "vat_monthly", 20, docs[0:20])
 	f7fAssertBatch(t, assembly.Batches[1], "vat_monthly", 5, docs[20:25])
-	if got := f7fSnapshot(t, env.st); got == before {
+	if f7fSnapshot(t, env.st) == before {
 		t.Fatal("assembly did not change the paper state")
 	}
 	f7fAssertStoredMembership(t, env, 2)
@@ -279,26 +282,40 @@ func TestF7fBatchesStaySplitByReturnTypeAndOffice(t *testing.T) {
 		f7fSeedObligation(t, env.st, spec.ref, spec.reg, spec.returnType, periodStart)
 	}
 	issued := f7bInstant
-	vatA1, _ := f7fSeedRawDocument(t, env, "a-vat-1", "typereg-a", "ob-a-vat-1",
-		"vat_monthly", "A", "double", DocumentStateReceived, issued)
+	vatA1, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-vat-1",
+		reg: "typereg-a", obligation: "ob-a-vat-1", returnType: "vat_monthly",
+		office: "A", captureMode: "double", state: DocumentStateReceived,
+		issuedAt: issued})
 	issued = issued.Add(time.Minute)
-	vatA2, _ := f7fSeedRawDocument(t, env, "a-vat-2", "typereg-a", "ob-a-vat-2",
-		"vat_monthly", "A", "double", DocumentStateReceived, issued)
+	vatA2, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-vat-2",
+		reg: "typereg-a", obligation: "ob-a-vat-2", returnType: "vat_monthly",
+		office: "A", captureMode: "double", state: DocumentStateReceived,
+		issuedAt: issued})
 	issued = issued.Add(time.Minute)
-	paye1, _ := f7fSeedRawDocument(t, env, "a-paye-1", "typereg-a", "ob-a-paye-1",
-		"paye_monthly", "A", "single", DocumentStateReceived, issued)
+	paye1, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-paye-1",
+		reg: "typereg-a", obligation: "ob-a-paye-1", returnType: "paye_monthly",
+		office: "A", captureMode: "single", state: DocumentStateReceived,
+		issuedAt: issued})
 	issued = issued.Add(time.Minute)
-	paye2, _ := f7fSeedRawDocument(t, env, "a-paye-2", "typereg-a", "ob-a-paye-2",
-		"paye_monthly", "A", "single", DocumentStateReceived, issued)
+	paye2, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-paye-2",
+		reg: "typereg-a", obligation: "ob-a-paye-2", returnType: "paye_monthly",
+		office: "A", captureMode: "single", state: DocumentStateReceived,
+		issuedAt: issued})
 	issued = issued.Add(time.Minute)
-	barcode, _ := f7fSeedRawDocument(t, env, "a-barcode", "typereg-a",
-		"ob-a-vat-barcode", "vat_monthly", "A", "barcode", DocumentStateReceived, issued)
+	barcode, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-barcode",
+		reg: "typereg-a", obligation: "ob-a-vat-barcode", returnType: "vat_monthly",
+		office: "A", captureMode: "barcode", state: DocumentStateReceived,
+		issuedAt: issued})
 	issued = issued.Add(time.Minute)
-	front, _ := f7fSeedRawDocument(t, env, "a-front", "typereg-a",
-		"ob-a-income-front", "income_annual", "A", "front", DocumentStateInCapture, issued)
+	front, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-front",
+		reg: "typereg-a", obligation: "ob-a-income-front", returnType: "income_annual",
+		office: "A", captureMode: "front", state: DocumentStateInCapture,
+		issuedAt: issued})
 	issued = issued.Add(time.Minute)
-	officeB, _ := f7fSeedRawDocument(t, env, "b-vat-1", "typereg-b", "ob-b-vat-1",
-		"vat_monthly", "B", "double", DocumentStateReceived, issued)
+	officeB, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "b-vat-1",
+		reg: "typereg-b", obligation: "ob-b-vat-1", returnType: "vat_monthly",
+		office: "B", captureMode: "double", state: DocumentStateReceived,
+		issuedAt: issued})
 	env.clock.at = issued.Add(time.Minute)
 
 	assembly := f7fDecodeAssembly(t, f7fRequest(t, env.handler, f7fDispatch("A"),
@@ -346,12 +363,16 @@ func TestF7fDailyJobClaimsPerOfficeAndOnRequestRunsAgain(t *testing.T) {
 	f7fSeedObligation(t, env.st, "ob-a-2", "typereg-a", "vat_monthly", "2026-11-01")
 	f7fSeedObligation(t, env.st, "ob-a-3", "typereg-a", "vat_monthly", "2026-10-01")
 	f7fSeedObligation(t, env.st, "ob-b-1", "typereg-b", "vat_monthly", "2026-12-01")
-	a1, _ := f7fSeedRawDocument(t, env, "a-1", "typereg-a", "ob-a-1",
-		"vat_monthly", "A", "double", DocumentStateReceived, f7bInstant)
-	a2, _ := f7fSeedRawDocument(t, env, "a-2", "typereg-a", "ob-a-2",
-		"vat_monthly", "A", "double", DocumentStateReceived, f7bInstant.Add(time.Minute))
-	b1, _ := f7fSeedRawDocument(t, env, "b-1", "typereg-b", "ob-b-1",
-		"vat_monthly", "B", "double", DocumentStateReceived, f7bInstant)
+	a1, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-1", reg: "typereg-a",
+		obligation: "ob-a-1", returnType: "vat_monthly", office: "A",
+		captureMode: "double", state: DocumentStateReceived, issuedAt: f7bInstant})
+	a2, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-2", reg: "typereg-a",
+		obligation: "ob-a-2", returnType: "vat_monthly", office: "A",
+		captureMode: "double", state: DocumentStateReceived,
+		issuedAt: f7bInstant.Add(time.Minute)})
+	b1, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "b-1", reg: "typereg-b",
+		obligation: "ob-b-1", returnType: "vat_monthly", office: "B",
+		captureMode: "double", state: DocumentStateReceived, issuedAt: f7bInstant})
 	env.clock.at = f7bInstant.Add(3 * time.Minute)
 	svc := NewService(env.st, env.pack, env.clock)
 	if svc.Name() != PaperBatchJob {
@@ -376,8 +397,10 @@ func TestF7fDailyJobClaimsPerOfficeAndOnRequestRunsAgain(t *testing.T) {
 			afterDaily, got)
 	}
 
-	a3, _ := f7fSeedRawDocument(t, env, "a-3", "typereg-a", "ob-a-3",
-		"vat_monthly", "A", "double", DocumentStateReceived, f7bInstant.Add(2*time.Minute))
+	a3, _ := f7fSeedRawDocument(t, env, f7fRawDoc{label: "a-3", reg: "typereg-a",
+		obligation: "ob-a-3", returnType: "vat_monthly", office: "A",
+		captureMode: "double", state: DocumentStateReceived,
+		issuedAt: f7bInstant.Add(2 * time.Minute)})
 	if err := svc.RunDaily(t.Context(), "f7f-daily-3"); err != nil {
 		t.Fatalf("same-day daily paper batch job: %v", err)
 	}
@@ -405,12 +428,20 @@ func TestF7fConcurrentAssemblyAssignsEachDocumentOnce(t *testing.T) {
 		obligation := fmt.Sprintf("ob-race-%02d", i)
 		f7fSeedObligation(t, env.st, obligation, "typereg-f7f", "vat_monthly",
 			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, i, 0).Format(time.DateOnly))
-		ref, _ := f7fSeedRawDocument(t, env, fmt.Sprintf("race-%02d", i),
-			"typereg-f7f", obligation, "vat_monthly", "A", "double",
-			DocumentStateReceived, f7bInstant.Add(time.Duration(i)*time.Minute))
+		ref, _ := f7fSeedRawDocument(t, env, f7fRawDoc{
+			label: fmt.Sprintf("race-%02d", i), reg: "typereg-f7f",
+			obligation: obligation, returnType: "vat_monthly", office: "A",
+			captureMode: "double", state: DocumentStateReceived,
+			issuedAt: f7bInstant.Add(time.Duration(i) * time.Minute)})
 		seeded = append(seeded, ref)
 	}
 	env.clock.at = f7bInstant.Add(10 * time.Minute)
+	recs := f7fConcurrentAssemble(t, env)
+	f7fAssertConcurrentAssembled(t, env, recs, seeded)
+}
+
+func f7fConcurrentAssemble(t *testing.T, env *f7bEnv) []*httptest.ResponseRecorder {
+	t.Helper()
 	ctx := auth.WithPrincipal(t.Context(), f7fDispatch("A"))
 	start := make(chan struct{})
 	recs := make([]*httptest.ResponseRecorder, 2)
@@ -429,9 +460,15 @@ func TestF7fConcurrentAssemblyAssignsEachDocumentOnce(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
+	return recs
+}
 
+func f7fAssertConcurrentAssembled(t *testing.T, env *f7bEnv,
+	recs []*httptest.ResponseRecorder, seeded []string,
+) {
+	t.Helper()
 	totalBatches := 0
-	var batchRef string
+	batchRef := ""
 	for _, rec := range recs {
 		view := f7fDecodeAssembly(t, rec)
 		if view.Office != "A" {
@@ -470,8 +507,10 @@ func TestF7fConfirmsBatchContentsToPrepared(t *testing.T) {
 	tin := f7bValidTIN(t, env.pack)
 	f7bSeedRegistration(t, env.st, "typereg-conf", tin, "principal-owner", "A", "small")
 	f7fSeedObligation(t, env.st, "ob-conf", "typereg-conf", "vat_monthly", "2026-12-01")
-	doc, receipt := f7fSeedRawDocument(t, env, "conf-1", "typereg-conf",
-		"ob-conf", "vat_monthly", "A", "double", DocumentStateReceived, f7bInstant)
+	doc, receipt := f7fSeedRawDocument(t, env, f7fRawDoc{label: "conf-1",
+		reg: "typereg-conf", obligation: "ob-conf", returnType: "vat_monthly",
+		office: "A", captureMode: "double", state: DocumentStateReceived,
+		issuedAt: f7bInstant})
 	assembly := f7fDecodeAssembly(t, f7fRequest(t, env.handler, f7fDispatch("A"),
 		http.MethodPost, PaperBatchesPath, ""))
 	if len(assembly.Batches) != 1 {
