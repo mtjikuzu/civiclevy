@@ -71,6 +71,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertInstructionDelivery(t, enabled, svc.Dispatcher)
 	assertTouristRefund(t, enabled, svc.Dispatcher, accounting)
 	assertReceiptIntake(t, enabled, svc.Dispatcher, accounting)
+	t.Run("JL40 problem payments", func(t *testing.T) { assertProblemPayments(t, enabled, svc.Dispatcher, accounting) })
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -87,12 +88,12 @@ func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 		t.Fatalf("invalid envelope: %v, %v", event.PayloadError, err)
 	}
 	future := delivery.Event{Source: payments.Source, Type: payments.PaymentClearedType, Data: []byte(`{"schema_id":"PaymentCleared","schema_version":2}`)}
-	if err := accountingMessages(nil, nil).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
+	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
 		t.Fatalf("unsupported evidence version = %v", err)
 	}
 	incomplete := delivery.Event{Source: payments.Source, Type: "io.civiclevy.payments.tourist_refund_paid",
 		Data: []byte(`{"schema_id":"TouristRefundPaid","schema_version":1,"claim_reference":"CLM-1"}`)}
-	if err := accountingMessages(nil, nil).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
+	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("incomplete paid claim = %v", err)
 	}
 }
@@ -216,7 +217,7 @@ func TestAccountingRejectsRefundApprovedFromAnotherSource(t *testing.T) {
 		t.Fatal("refund routed to Filing handoffs")
 		return nil
 	})
-	if err := accountingMessages(handoffs, nil).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
+	if err := accountingMessages(handoffs, nil, accounting.ProblemReceiver{}).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
 		t.Fatalf("wrong source = %v, want source_not_authorised", err)
 	}
 }

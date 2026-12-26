@@ -44,7 +44,7 @@ func (s *Requests) mountBudgets(mux *httproute.Mux) error {
 		writeRequestResult(w, r, result, err)
 	}))
 	mux.Handle(RevenueBudgetsPath, s.protect(http.MethodPost, "", save), httproute.POST(httproute.Access{
-		Roles: s.pack.Permissions[makeRequest], Ownership: "maker", Office: staffScope, RequiresPrincipal: true,
+		Roles: s.pack.Permissions[makeRequest], Ownership: makerScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Accounting makers create or correct their own budget drafts in scope.",
 	}))
 	reader := ledgerReader{store: s.store, pack: s.pack, writer: audit.NewWriter(s.clock), kind: budgetKind}

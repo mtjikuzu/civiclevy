@@ -73,8 +73,8 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 }
 
 // Check ownership before routing other sources to the Filing handoff receiver.
-// Payments messages without an active movement still only acknowledge the contract.
-func accountingMessages(handoffs delivery.EventSender, service *accounting.Service) delivery.EventSender {
+// Problem reports have no posting rule. Route them separately from movements.
+func accountingMessages(handoffs delivery.EventSender, service *accounting.Service, problems accounting.ProblemReceiver) delivery.EventSender {
 	return delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		action, prefixed := strings.CutPrefix(event.Type, paymentcontract.TypePrefix)
 		if _, ok := paymentcontract.Instructions()[event.Action]; ok && event.Source != payments.Source {
@@ -90,7 +90,10 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 		if err != nil {
 			return err
 		}
-		if _, ok := in.(*paymentcontract.TouristRefundPaid); ok {
+		switch msg := in.(type) {
+		case *paymentcontract.PaymentProblemReported:
+			return problems.Receive(ctx, event.ID, msg)
+		case *paymentcontract.TouristRefundPaid:
 			return service.DispatchMovement(ctx, accounting.MovementInstruction{
 				Source: event.Source, Kind: accounting.TouristRefundKind, EventID: event.ID, Payment: in,
 			})

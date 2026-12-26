@@ -57,3 +57,20 @@ func TestPlanWireChecksPrecedeBusinessRules(t *testing.T) {
 		t.Fatalf("invalid schedule: got %v, want %v", got, want)
 	}
 }
+
+func TestProblemAttribution(t *testing.T) {
+	t.Parallel()
+	for _, class := range []string{"dishonoured", "unclaimed", "written_back", "fraudulent"} {
+		for _, party := range []string{"taxpayer", "authority"} {
+			p := Problem{class, party}
+			if issues := p.Issues(); len(issues) != 0 {
+				t.Errorf("%+v: %v", p, issues)
+			}
+		}
+	}
+	p := &PaymentProblemReported{Problem: Problem{"other", " "}}
+	want := []Issue{{"/payment_reference", "required"}, {"/class", "class_unknown"}, {"/source_party", "source_party_required"}}
+	if issues := Normalise(p, 2); !slices.Equal(issues, want) {
+		t.Fatalf("issues = %v", issues)
+	}
+}
