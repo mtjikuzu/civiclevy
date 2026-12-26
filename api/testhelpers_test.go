@@ -75,13 +75,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	base := storetest.MigratedURL(t)
-	st, err := store.New(t.Context(), base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	jobHandler := accounting.NewJobHandler(accountingDB(t, base), c)
+	_, st, accountingStore := apiStores(t)
+	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
@@ -819,15 +814,21 @@ func validateDocument(t *testing.T) (map[string]any, map[string]specOperation) {
 	return spec, ops
 }
 
-func accountingDB(t *testing.T, base string) *store.Store {
+func apiStores(t *testing.T) (string, *store.Store, *store.Store) {
 	t.Helper()
+	base := storetest.MigratedURL(t)
+	st, err := store.New(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
 	db, err := accounting.OpenStore(t.Context(), base)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if err := db.Init(t.Context()); err != nil {
+	if err := db.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return db
+	return base, st, db
 }

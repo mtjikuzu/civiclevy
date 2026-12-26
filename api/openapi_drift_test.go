@@ -24,8 +24,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
-	"github.com/mtjikuzu/civiclevy/internal/store"
-	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
@@ -132,26 +130,15 @@ func productionWiringInventory(t *testing.T) []httproute.Route {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	base := storetest.URL(t)
-	st, err := store.New(t.Context(), base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.Init(t.Context()); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
+	base, st, accountingStore := apiStores(t)
 	filingStore, err := wiring.OpenFilingStore(t.Context(), base)
 	if err != nil {
 		t.Fatalf("open Filing store: %v", err)
 	}
 	t.Cleanup(filingStore.Close)
-	if err := filingStore.Init(t.Context()); err != nil {
-		t.Fatalf("apply Filing migrations: %v", err)
-	}
 	logger := slog.New(slog.DiscardHandler)
 	services, err := wiring.Build(st, pack, c, func(string) string { return "" }, logger,
-		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingDB(t, base)))
+		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingStore))
 	if err != nil {
 		t.Fatalf("build production services: %v", err)
 	}

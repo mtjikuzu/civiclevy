@@ -30,7 +30,7 @@ func jobFixture(t *testing.T) (*Store, *JobWorker, JobRun) {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	if err := db.Init(ctx); err != nil {
+	if err := db.ApplyRuntimeGrants(ctx); err != nil {
 		t.Fatal(err)
 	}
 	admin, err := pgx.Connect(ctx, url)
