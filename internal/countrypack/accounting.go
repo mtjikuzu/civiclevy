@@ -1,0 +1,132 @@
+package countrypack
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+const (
+	normalDebit  = "debit"
+	normalCredit = "credit"
+	chartSetting = "accounting.chart"
+	banksSetting = "accounting.bankAccounts"
+	rulesSetting = "accounting.postingRules"
+)
+
+// AccountingPolicy is the edition's chart, cash accounts and posting policy.
+type AccountingPolicy struct {
+	Chart        []ChartAccount `json:"chart"`
+	BankAccounts []BankAccount  `json:"bankAccounts"`
+	PostingRules []PostingRule  `json:"postingRules"`
+}
+
+// ChartAccount is a node in the chart. The loader derives Leaf from parent links.
+type ChartAccount struct {
+	Code          string `json:"code"`
+	Name          string `json:"name"`
+	Parent        string `json:"parent,omitempty"`
+	Level         int    `json:"level"`
+	Class         string `json:"class"`
+	NormalSide    string `json:"normalSide"`
+	GFSCode       string `json:"gfsCode"`
+	TaxpayerLevel bool   `json:"taxpayerLevel,omitempty"`
+	Component     string `json:"component,omitempty"`
+	ManualAllowed bool   `json:"manualAllowed,omitempty"`
+	Active        bool   `json:"active"`
+	Leaf          bool   `json:"-"`
+}
+
+// BankAccount links a pack bank code to its cash account.
+type BankAccount struct {
+	Code            string `json:"code"`
+	ChartAccount    string `json:"chartAccount"`
+	Purpose         string `json:"purpose"`
+	StatementFormat string `json:"statementFormat"`
+}
+
+func (p *Pack) checkAccounting() error {
+	accounts, err := checkChart(p.Accounting.Chart)
+	if err != nil {
+		return err
+	}
+	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
+		return err
+	}
+	return p.checkPostingRules(accounts)
+}
+
+func checkChart(chart []ChartAccount) (map[string]*ChartAccount, error) {
+	if err := unique(chartSetting, chart, func(a ChartAccount) string { return a.Code }); err != nil {
+		return nil, err
+	}
+	accounts := make(map[string]*ChartAccount, len(chart))
+	roots := 0
+	for i := range chart {
+		a := &chart[i]
+		if !a.valid() {
+			return nil, invalid(chartSetting, fmt.Sprintf("invalid account %q", a.Code))
+		}
+		a.Leaf = true
+		accounts[a.Code] = a
+		if a.Level == 1 {
+			roots++
+		}
+	}
+	if roots != 1 {
+		return nil, invalid(chartSetting, "expected one root account")
+	}
+	// Every edge must decrease the level by one, ruling out cycles and gaps.
+	for _, a := range chart {
+		if a.Level == 1 {
+			continue
+		}
+		parent := accounts[a.Parent]
+		if parent == nil || parent.Level != a.Level-1 {
+			return nil, invalid(chartSetting, fmt.Sprintf("invalid parent for account %q", a.Code))
+		}
+		parent.Leaf = false
+	}
+	return accounts, nil
+}
+
+func (a ChartAccount) valid() bool {
+	return validDetailCode(a.Code) && strings.TrimSpace(a.Name) != "" &&
+		a.Level >= 1 && a.Level <= 9 && (a.Level == 1) == (a.Parent == "") &&
+		slices.Contains([]string{"asset", "liability", "net_assets", "revenue", "expense"}, a.Class) &&
+		(a.NormalSide == normalDebit || a.NormalSide == normalCredit) &&
+		strings.TrimSpace(a.GFSCode) != "" && validComponent(a.Component)
+}
+
+// ACC-006 components. DUTIES is deferred until ad hoc duty returns are supported.
+func validComponent(code string) bool {
+	switch code {
+	case "", "TAXLB", "INTRES", "LPPEN", "LRPEN", "LFPEN", "RPPISTL", "RPPIN", "PROPA", "PROASS", "SUSPS":
+		return true
+	}
+	return false
+}
+
+func checkBankAccounts(banks []BankAccount, accounts map[string]*ChartAccount) error {
+	if len(banks) == 0 {
+		return invalid(banksSetting, "missing bank accounts")
+	}
+	if err := unique(banksSetting, banks, func(b BankAccount) string { return b.Code }); err != nil {
+		return err
+	}
+	for _, b := range banks {
+		if !validDetailCode(b.Code) || strings.TrimSpace(b.StatementFormat) == "" ||
+			!slices.Contains([]string{"collection", "refund", "cash_on_hand"}, b.Purpose) {
+			return invalid(banksSetting, "invalid bank account")
+		}
+		a := accounts[b.ChartAccount]
+		if !a.postable() || a.Class != "asset" || a.TaxpayerLevel {
+			return invalid(banksSetting, "cash account must be an active asset leaf outside taxpayer accounts")
+		}
+	}
+	return nil
+}
+
+func (a *ChartAccount) postable() bool {
+	return a != nil && a.Active && a.Leaf
+}
