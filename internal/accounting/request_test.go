@@ -33,24 +33,34 @@ type requestFixture struct {
 
 func requestSetup(t *testing.T) requestFixture {
 	t.Helper()
+	return requestSetupWithPost(t, func(context.Context, pgx.Tx, examplePayload) error {
+		t.Error("a draft must never post")
+		return nil
+	})
+}
+
+func requestSetupWithPost(t *testing.T, post func(context.Context, pgx.Tx, examplePayload) error) requestFixture {
+	t.Helper()
 	st := accountStore(t)
 	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	f := acctest.New(t)
 	s := NewRequests(st, f.Pack, f.Clock)
+	return exampleRequests(t, s, post)
+}
+
+func exampleRequests(t *testing.T, s *Requests, post func(context.Context, pgx.Tx, examplePayload) error) requestFixture {
+	t.Helper()
 	kind := RequestKind[examplePayload]{
-		Name: "adjustment", Permission: makeRequest,
+		Name: exampleKind, Permission: makeRequest,
 		Validate: func(_ context.Context, _ pgx.Tx, p examplePayload) error {
 			if p.Note == "" {
 				return domain.NewConflict(domain.ReasonInvalidState, "/note", "A note is required.")
 			}
 			return nil
 		},
-		Post: func(context.Context, pgx.Tx, examplePayload) error {
-			t.Error("a draft must never post")
-			return nil
-		},
+		Post: post,
 	}
 	drafts, err := RegisterRequestKind(s, kind)
 	if err != nil {

@@ -65,15 +65,27 @@ func (s *Requests) lookup(ctx context.Context, tx pgx.Tx, p auth.Principal, ref 
 	if ref == "" {
 		return s.work(ctx, tx, p, before)
 	}
-	return s.getRequest(ctx, tx, p, ref, false)
+	return s.getRequest(ctx, tx, p, ref, readAccount)
 }
 
-// A keyed response can be returned without running change. Check the maker's
+// A keyed response can be returned without running change. Check the actor's
 // current role and office before allowing the middleware to replay it.
 func (s *Requests) checkReplayAccess(ctx context.Context, c requestChange) error {
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := s.forChange(ctx, tx, c)
-		return err
+		r, err := s.forChange(ctx, tx, c)
+		if err != nil || c.next != approveRequest {
+			return err
+		}
+		votes, err := requestVotes(ctx, tx, r.ID)
+		if err != nil {
+			return err
+		}
+		for _, v := range votes {
+			if v.Actor == c.actor.ID && !s.canSign(c.actor, v.Level) {
+				return missingLevel()
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return s.refuse(ctx, c, err)
@@ -90,27 +102,18 @@ func (s *Requests) change(ctx context.Context, c requestChange) (Request, error)
 		if err != nil {
 			return err
 		}
-		action, err := current.transition(c.next, c.revision)
-		if err != nil {
+		if c.next == approveRequest {
+			result, err = s.decide(ctx, tx, current, c)
 			return err
 		}
-		at := s.clock.Now()
-		result, err = s.apply(ctx, tx, current, c, at)
-		if err != nil {
-			return err
+		if current.ID != 0 && !current.editable() {
+			return domain.NewConflict(domain.ReasonInvalidState, "/state", "Only a draft or returned request can be changed.")
 		}
-		var metadata map[string]any
-		if current.VoucherNumber == "" && result.VoucherNumber != "" {
-			metadata = map[string]any{"voucher_number": result.VoucherNumber, packVersionKey: s.pack.Edition}
+		if current.State == sentBackState && c.next == draftState {
+			c.next = sentBackState
 		}
-		return audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-			Metadata: metadata,
-			Target:   result.Reference, TargetKind: requestTarget, Action: action,
-			PreviousRevision: current.Revision, TargetRevision: result.Revision,
-			PreviousState: current.State, NextState: result.State,
-			Actor: c.actor.ID, Office: string(c.actor.Office), Channel: audit.ChannelStaff,
-			CorrelationReference: c.correlation, Outcome: audit.OutcomeSuccess,
-		})
+		result, err = s.advance(ctx, tx, current, c)
+		return err
 	})
 	if err != nil {
 		return Request{}, s.refuse(ctx, c, err)
@@ -123,7 +126,11 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 	if !ok {
 		return err
 	}
-	event := requestEvent(c.actor, c.correlation, makeRequest)
+	purpose := makeRequest
+	if c.next == approveRequest {
+		purpose = approveRequest
+	}
+	event := requestEvent(c.actor, c.correlation, purpose)
 	event.Reason = string(de.Reason())
 	auditErr := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		return audit.NewWriter(s.clock).RecordActionFailed(ctx, tx, event)
@@ -135,13 +142,16 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 }
 
 func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c requestChange) (Request, error) {
+	if c.next == approveRequest {
+		return s.forDecision(ctx, tx, c)
+	}
 	if err := s.authorize(c.actor, makeRequest); err != nil {
 		return Request{}, err
 	}
 	r := Request{Kind: c.kind}
 	if c.reference != "" {
 		var err error
-		r, err = s.getRequest(ctx, tx, c.actor, c.reference, true)
+		r, err = s.getRequest(ctx, tx, c.actor, c.reference, makeRequest)
 		if err != nil {
 			return Request{}, err
 		}
@@ -160,17 +170,45 @@ func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestCha
 	if r.ID == 0 {
 		return s.insertDraft(ctx, tx, c)
 	}
-	if c.next == pendingState {
+	if c.next == pendingState && r.editable() {
 		if err := s.kinds[r.Kind].Validate(ctx, tx, r.Payload); err != nil {
 			return Request{}, err
 		}
 		var err error
+		c.schedule, err = s.pinApproval(r)
+		if err != nil {
+			return Request{}, err
+		}
 		r.VoucherNumber, err = s.submissionVoucher(ctx, tx, r, at)
 		if err != nil {
 			return Request{}, err
 		}
 	}
-	return s.updateDraft(ctx, tx, r, c)
+	return s.updateRequest(ctx, tx, r, c)
+}
+
+func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c requestChange) (Request, error) {
+	action, err := current.transition(c.next, c.revision)
+	if err != nil {
+		return Request{}, err
+	}
+	at := s.clock.Now()
+	result, err := s.apply(ctx, tx, current, c, at)
+	if err != nil {
+		return Request{}, err
+	}
+	var metadata map[string]any
+	if current.VoucherNumber == "" && result.VoucherNumber != "" {
+		metadata = map[string]any{"voucher_number": result.VoucherNumber, packVersionKey: s.pack.Edition}
+	}
+	return result, audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+		Metadata: metadata,
+		Target:   result.Reference, TargetKind: requestTarget, Action: action,
+		PreviousRevision: current.Revision, TargetRevision: result.Revision,
+		PreviousState: current.State, NextState: result.State,
+		Actor: c.actor.ID, Office: string(c.actor.Office), Channel: audit.ChannelStaff,
+		CorrelationReference: c.correlation, Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Requests) submissionVoucher(ctx context.Context, tx pgx.Tx, r Request, at time.Time) (string, error) {

@@ -14,6 +14,11 @@ import (
 )
 
 const (
+	approveRequest = "approve_accounting_request"
+	sentBackState  = "sent_back"
+	approvedState  = "approved"
+	completedState = "completed"
+	rejectedState  = "rejected"
 	makeRequest    = "make_accounting_request"
 	requestTarget  = "accounting_request"
 	draftState     = "draft"
@@ -29,6 +34,7 @@ type Request struct {
 	Kind          string             `json:"kind"`
 	State         string             `json:"state"`
 	Taxpayer      string             `json:"taxpayer_reference,omitempty"`
+	Reason        string             `json:"reason,omitempty"`
 	Payload       json.RawMessage    `json:"payload,omitempty"`
 	Amount        string             `json:"amount"`
 	Maker         domain.PrincipalID `json:"maker"`
@@ -91,6 +97,9 @@ func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], erro
 	if s.pack.Accounting.Vouchers.Types[k.Name] == "" {
 		return nil, errors.New("missing voucher type for accounting request kind")
 	}
+	if _, err := s.pack.AccountingApproval(k.Name); err != nil {
+		return nil, err
+	}
 	s.kinds[k.Name] = requestRules{
 		Name: k.Name, Permission: k.Permission,
 		Validate: withPayload(k.Validate), Post: withPayload(k.Post),
@@ -108,6 +117,9 @@ type requestChange struct {
 	taxpayer    string
 	amount      int64
 	payload     json.RawMessage
+	schedule    *pinnedApproval
+	decision    string
+	reason      string
 }
 
 // Create saves an incomplete draft without requiring submission validation.
@@ -139,19 +151,32 @@ func (r Request) transition(next string, revision int) (string, error) {
 	if r.Revision != revision {
 		return "", revisionConflict()
 	}
-	switch {
-	case r.State == "" && next == draftState:
+	type move struct{ from, to string }
+	switch (move{r.State, next}) {
+	case move{"", draftState}:
 		return "request_created", nil
-	case r.State == draftState && next == draftState:
+	case move{draftState, draftState}, move{sentBackState, sentBackState}:
 		return "request_edited", nil
-	case r.State == draftState && next == pendingState:
+	case move{draftState, pendingState}, move{sentBackState, pendingState}:
 		return "request_submitted", nil
-	case r.State == draftState && next == cancelledState:
+	case move{draftState, cancelledState}, move{sentBackState, cancelledState}:
 		return "request_cancelled", nil
+	case move{pendingState, pendingState}:
+		return "request_vote_recorded", nil
+	case move{pendingState, sentBackState}:
+		return "request_sent_back", nil
+	case move{pendingState, rejectedState}:
+		return "request_rejected", nil
+	case move{pendingState, approvedState}:
+		return "request_approved", nil
+	case move{approvedState, completedState}:
+		return "request_completed", nil
 	}
-	return "", domain.NewConflict(domain.ReasonInvalidState, "/state", "Only a draft can be changed.")
+	return "", domain.NewConflict(domain.ReasonInvalidState, "/state", "The request cannot be changed in this state.")
 }
 
 func revisionConflict() error {
 	return domain.NewConflict(domain.ReasonRevisionConflict, "/revision", "Read the current request before retrying.")
 }
+
+func (r Request) editable() bool { return r.State == draftState || r.State == sentBackState }

@@ -26,6 +26,8 @@ type AccountingPolicy struct {
 	BankAccounts []BankAccount    `json:"bankAccounts"`
 	PostingRules []PostingRule    `json:"postingRules"`
 	Allocation   AllocationPolicy `json:"allocation"`
+
+	Approvals map[string]ApprovalSchedule `json:"approvals"`
 }
 
 // VoucherPolicy sets the fiscal calendar and the voucher type for each request kind.
@@ -97,6 +99,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := p.checkPenalties(); err != nil {
+		return err
+	}
+	if err := p.checkAccountingApprovals(); err != nil {
 		return err
 	}
 	return p.Accounting.Interest.validate(p)
