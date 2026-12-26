@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -49,12 +52,12 @@ func normalizeFilingMode(mode FilingMode) (FilingMode, error) {
 }
 
 func withFilingReadPorts(opts []registration.Option, mode FilingMode,
-	st *store.Store,
+	st *store.Store, pack *countrypack.Pack, c clock.Clock,
 ) []registration.Option {
 	if mode != FilingModeReal {
 		return opts
 	}
-	ports := newFilingPorts(st)
+	ports := newFilingPortsAt(st, pack, c)
 	return append(opts,
 		registration.WithFilingReadsPort(ports),
 		registration.WithUnpostedReturnsPort(ports))
@@ -65,10 +68,19 @@ func withFilingReadPorts(opts []registration.Option, mode FilingMode,
 // caller, never turned into an empty answer.
 type filingPorts struct {
 	store *store.Store
+	pack  *countrypack.Pack
+	clock clock.Clock
 }
 
 func newFilingPorts(st *store.Store) *filingPorts {
-	return &filingPorts{store: st}
+	return newFilingPortsAt(st, nil, clock.RealClock{})
+}
+
+func newFilingPortsAt(st *store.Store, pack *countrypack.Pack, c clock.Clock) *filingPorts {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	return &filingPorts{store: st, pack: pack, clock: c}
 }
 
 func (p *filingPorts) requireStore(operation string) error {
@@ -136,8 +148,10 @@ func (p *filingPorts) OutstandingReturns(ctx context.Context,
 }
 
 // UnpostedReturns lists accepted return versions for one taxpayer and tax type
-// that have not reached posted, rejected, replaced or withdrawn. The unposted
-// timestamp is the version's filing instant.
+// that have not reached posted, rejected, replaced or withdrawn, plus overdue
+// obligations with no accepted return. For an accepted version the unposted
+// timestamp is its filing instant; an overdue unfiled period has a zero
+// timestamp, matching the File-without-posting state the registry clears.
 func (p *filingPorts) UnpostedReturns(ctx context.Context,
 	query registration.UnpostedReturnsQuery,
 ) ([]registration.UnpostedReturn, error) {
@@ -147,6 +161,24 @@ func (p *filingPorts) UnpostedReturns(ctx context.Context,
 	if strings.TrimSpace(query.Taxpayer) == "" || strings.TrimSpace(query.TaxType) == "" {
 		return nil, fmt.Errorf("filing unposted returns query requires a taxpayer and tax type")
 	}
+	items, err := p.unpostedReturnVersions(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	day, err := p.overdueUnfiledDay()
+	if err != nil {
+		return nil, err
+	}
+	unfiled, err := p.overdueUnfiledReturns(ctx, query, day)
+	if err != nil {
+		return nil, err
+	}
+	return append(items, unfiled...), nil
+}
+
+func (p *filingPorts) unpostedReturnVersions(ctx context.Context,
+	query registration.UnpostedReturnsQuery,
+) ([]registration.UnpostedReturn, error) {
 	rows, err := p.store.Query(ctx,
 		`SELECT o.reference, rv.tax_type, v.filed_at
 		 FROM return_version v
@@ -175,6 +207,58 @@ func (p *filingPorts) UnpostedReturns(ctx context.Context,
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate filing unposted returns: %w", err)
+	}
+	return items, nil
+}
+
+func (p *filingPorts) overdueUnfiledDay() (string, error) {
+	now := clock.RealClock{}.Now().UTC()
+	if p.clock != nil {
+		now = p.clock.Now().UTC()
+	}
+	if p.pack == nil {
+		return now.Format(time.DateOnly), nil
+	}
+	day, err := p.pack.LocalDay(now)
+	if err != nil {
+		return "", fmt.Errorf("resolve filing local day for unposted returns: %w", err)
+	}
+	return day, nil
+}
+
+func (p *filingPorts) overdueUnfiledReturns(ctx context.Context,
+	query registration.UnpostedReturnsQuery, day string,
+) ([]registration.UnpostedReturn, error) {
+	rows, err := p.store.Query(ctx,
+		`SELECT o.reference, rv.tax_type
+		 FROM obligation o
+		 JOIN registration_view rv
+		   ON rv.registration_reference = o.registration_reference
+		 WHERE rv.taxpayer_reference = $1
+		   AND rv.tax_type = $2
+		   AND o.state NOT IN ('filed', 'cancelled', 'waived')
+		   AND o.filed_return = ''
+		   AND (CASE WHEN o.extended_due_date <> '' THEN o.extended_due_date
+		             ELSE o.effective_due_date END) < $3
+		 ORDER BY (CASE WHEN o.extended_due_date <> '' THEN o.extended_due_date
+		                ELSE o.effective_due_date END),
+		          o.period_start, o.period_end, o.reference`,
+		query.Taxpayer, query.TaxType, day)
+	if err != nil {
+		return nil, fmt.Errorf("read filing overdue unfiled returns for %s/%s: %w",
+			query.Taxpayer, query.TaxType, err)
+	}
+	defer rows.Close()
+	items := make([]registration.UnpostedReturn, 0)
+	for rows.Next() {
+		var item registration.UnpostedReturn
+		if err := rows.Scan(&item.Obligation, &item.TaxType); err != nil {
+			return nil, fmt.Errorf("scan filing overdue unfiled return: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filing overdue unfiled returns: %w", err)
 	}
 	return items, nil
 }
