@@ -627,6 +627,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `obligation_filed`
 - `upload_in_progress`
 - `job_running`
+- `totals_not_current`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -731,6 +732,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
+| GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
@@ -1213,6 +1215,25 @@ Use `YYYY-MM` in the pack time zone. A missing month returns `404`.
 The `period_opening` job or the first journal opens the month.
 Only `open` and `closing` periods accept entries. A journal uses its
 recording day even when an entry has an earlier effective day.
+
+### Trial balance
+
+The same officers can read
+`GET /api/v1/accounting-periods/2026-03/trial-balance`. The report includes
+every chart leaf, even retired and unused accounts. It adds debits and credits
+across all tax types and posting months through March. Compare `total_debit`
+with `total_credit`. Amounts are decimal strings in the pack currency.
+
+Each account shows its code, debit, credit and balance on its normal side.
+For each taxpayer-level leaf, `control.taxpayer_balance` sums the individual
+taxpayer balances from the journal. `control.matches` compares that sum with
+the leaf balance. No individual taxpayer details appear in the report.
+
+`complete_through_journal` names the last counted journal through the selected
+month, or is empty if none has been counted. A provisional read can return
+`totals_current: false`. Add `?final=true` to require all journals through the
+month to have been counted. A lag returns `409` with `totals_not_current` at
+`/period`. A final read leaves the period open if it was open.
 
 ## Accounting job progress
 
