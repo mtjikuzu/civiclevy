@@ -67,11 +67,12 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 		key = r.PathValue("period")
 	}
 	params := r.URL.Query()
+	enabled := func(name string) bool { return params.Get(name) == "true" }
 	result, err := s.read(r.Context(), ledgerRequest{
-		period: params.Get("period"), subsidiary: params.Get("subsidiary") == "true",
-		journals: params.Get("journals") == "true", voucher: params.Get("voucher_number"), reference: params.Get("journal_reference"),
-		actor: actor, requestID: id, key: key, final: params.Get("final") == "true",
+		actor: actor, requestID: id, key: key, final: enabled("final"),
 		query: params.Get("q"), search: key == "" && params.Has("q"),
+		period: params.Get("period"), subsidiary: enabled("subsidiary"), journals: enabled("journals"),
+		voucher: params.Get("voucher_number"), reference: params.Get("journal_reference"),
 	})
 	switch {
 	case errors.Is(err, errShortQuery):
