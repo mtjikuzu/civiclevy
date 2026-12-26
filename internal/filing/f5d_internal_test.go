@@ -288,7 +288,7 @@ func TestF5dRevisionNoticeHelpersCoverEdgeCases(t *testing.T) {
 	}
 	for _, raw := range []json.RawMessage{nil, json.RawMessage(`"text"`),
 		json.RawMessage(`true`)} {
-		if got := revisionWireText(raw); got == "" {
+		if revisionWireText(raw) == "" {
 			t.Fatalf("revisionWireText(%s) returned empty", raw)
 		}
 	}

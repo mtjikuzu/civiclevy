@@ -311,7 +311,7 @@ func checkWaiverScope(actor auth.Principal, record obligationRecord,
 	pack *countrypack.Pack,
 ) error {
 	if !StaffScopeAllows(actor, Assignment{Office: record.Office, Segment: record.Segment}, pack) {
-		return domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+		return domain.NewForbidden(domain.ReasonOfficeScope, requestPointerOffice,
 			"the obligation is outside the caller's office or segment scope")
 	}
 	return nil
@@ -361,7 +361,7 @@ func (s *RequestService) loadExtensionObligation(ctx context.Context, tx pgx.Tx,
 	}
 	if string(actor.Office) == "" || !actor.OfficeScoped(actor.Office) ||
 		!StaffScopeAllows(actor, Assignment{Office: record.Office, Segment: record.Segment}, s.pack) {
-		return obligationRecord{}, domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+		return obligationRecord{}, domain.NewForbidden(domain.ReasonOfficeScope, requestPointerOffice,
 			"the obligation is outside the caller's office or segment scope")
 	}
 	return record, nil
@@ -483,7 +483,7 @@ func requestReadActor(actor auth.Principal) (bool, bool, error) {
 			"caller lacks a role that may read filing requests")
 	}
 	if staff && !applicant && (actor.Office == "" || !actor.OfficeScoped(actor.Office)) {
-		return false, false, domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+		return false, false, domain.NewForbidden(domain.ReasonOfficeScope, requestPointerOffice,
 			"principal has no assigned active office")
 	}
 	return applicant, staff, nil

@@ -145,7 +145,7 @@ func (s *RequestService) applyOfficerRevisionApproval(ctx context.Context, tx pg
 			subject.returnRef, err)
 	}
 	versionNo := subject.latestVersionNo + 1
-	if err := insertOfficerRevisionVersion(ctx, tx, d, subject, definition.Version,
+	if err := insertOfficerRevisionVersion(ctx, tx, d, subject,
 		versionNo, canonical, digest); err != nil {
 		return 0, err
 	}
@@ -174,7 +174,7 @@ func (s *RequestService) applyOfficerRevisionApproval(ctx context.Context, tx pg
 }
 
 func insertOfficerRevisionVersion(ctx context.Context, tx pgx.Tx,
-	d *decisionContext, subject officerRevisionSubject, definitionVersion, versionNo int,
+	d *decisionContext, subject officerRevisionSubject, versionNo int,
 	canonical []byte, digest string,
 ) error {
 	_, err := tx.Exec(ctx,
@@ -186,8 +186,8 @@ func insertOfficerRevisionVersion(ctx context.Context, tx pgx.Tx,
 		         $13, $14, $15, $16, 1)`,
 		subject.returnRef, versionNo, ReturnKindOfficerRevision,
 		subject.standingVersion, ReturnStateSubmitted, subject.standing.channel,
-		subject.standing.definitionCode, definitionVersion, canonical, digest,
-		subject.standing.nilReturn, d.req.Reason, string(d.actor.ID),
+		subject.standing.definitionCode, subject.standing.definitionVersion,
+		canonical, digest, subject.standing.nilReturn, d.req.Reason, string(d.actor.ID),
 		subject.taxpayerReference, d.now.UTC(), d.day)
 	if err != nil {
 		return fmt.Errorf("insert officer revision version %s/v%d: %w",
