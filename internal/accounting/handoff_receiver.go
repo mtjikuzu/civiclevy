@@ -35,9 +35,12 @@ func (r HandoffReceiver) SendEvent(ctx context.Context, destination string, even
 	}
 	return r.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		result, err := r.Intake.Apply(ctx, tx, event.Data, r.post)
-		if errors.Is(err, ErrBusinessReferenceConflict) {
-			result.Refusal = ErrBusinessReferenceConflict.Error()
-			err = result.recordRefusal(ctx, tx, r.Intake.Clock.Now())
+		for _, reason := range []error{ErrBusinessReferenceConflict, errReversalTargetNotPosted, errReversalAlreadyApplied} {
+			if errors.Is(err, reason) {
+				result.Refusal = reason.Error()
+				err = result.recordRefusal(ctx, tx, r.Intake.Clock.Now())
+				break
+			}
 		}
 		if err != nil {
 			return err

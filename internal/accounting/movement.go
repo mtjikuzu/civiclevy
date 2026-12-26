@@ -56,7 +56,7 @@ func movementKinds() map[string]movementKind {
 		kinds[kind] = movementKind{source: source, reversal: reversal}
 		kinds[reversal] = movementKind{source: source}
 	}
-	pair("assessment", "assessment_reversal", filing)
+	pair(assessmentKind, assessmentReversalKind, filing)
 	pair(paymentKind, "payment_reversal", payments)
 	pair("allocation", "allocation_reversal", accounting)
 	pair("reallocation", "reallocation_reversal", accounting)

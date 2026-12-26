@@ -56,7 +56,9 @@ func postReturnForAccountRead(t *testing.T, a *app, fx approvedTaxpayer) string 
 	t.Helper()
 	f := acctest.New(t)
 	f.Registration, f.Taxpayer = fx.VAT.Reference, mandatesTaxpayerByTIN(t, a, fx.TIN)
-	service, err := accounting.NewService(func(kind string) bool { return kind == "assessment" }, accounting.AssessmentHandler(a.pack, a.clock))
+	service, err := accounting.NewService(func(kind string) bool {
+		return kind == "assessment" || kind == "assessment_reversal"
+	}, accounting.AssessmentHandlers(a.pack, a.clock)...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -33,6 +33,7 @@ type journalRequest struct {
 	Entries                       []postingEntry
 	Voucher, ReasonCode, Evidence string
 	NewLiabilities                []initialDueDate
+	AssessmentLiability           *assessedLiability
 }
 
 type postingEntry struct {
@@ -54,6 +55,7 @@ type postingPart struct {
 	Component        string
 	BankAccount      string
 	Debit, Credit    postingTarget
+	original         *assessmentAccounts
 }
 
 type postingTarget struct {
@@ -140,6 +142,12 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
 	}
+	// Publish the state derived from all entries of a replacement together.
+	if req.AssessmentLiability != nil {
+		if err := req.AssessmentLiability.settle(ctx, tx, req.Correlation, j); err != nil {
+			return postedJournal{}, err
+		}
+	}
 	if err := publishSettlementChanges(ctx, tx, j, created, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish liability settlements: %w", err)
 	}
@@ -206,6 +214,11 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 			minor := part.Amount.MinorUnits()
 			if minor == 0 {
 				continue
+			}
+			// An assessment reversal must mirror the recorded chart leaves,
+			// including a credit grant or a rule from an earlier edition.
+			if part.original != nil {
+				rule.Debit, rule.Credit = part.original.credit, part.original.debit
 			}
 			entry.lines = append(entry.lines, postingLine{part.Debit, rule.Debit, "debit", part.Component, part.BankAccount, part.TaxType, minor})
 			credits = append(credits, postingLine{part.Credit, rule.Credit, "credit", part.Component, part.BankAccount, part.TaxType, minor})

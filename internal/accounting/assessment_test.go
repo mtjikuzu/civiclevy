@@ -33,7 +33,7 @@ func newAssessmentFixture(t *testing.T) assessmentFixture {
 	s, err := NewService(func(kind string) bool {
 		_, err := f.Pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, f.Pack.ValidFrom)
 		return err == nil
-	}, AssessmentHandler(f.Pack, f.Clock))
+	}, AssessmentHandlers(f.Pack, f.Clock)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,17 +259,6 @@ func TestCreditAssessmentRollbackAndConflict(t *testing.T) {
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
 		t.Fatalf("grant decrease = %v", err)
-	}
-}
-
-func TestAssessmentExcludesReversals(t *testing.T) {
-	t.Parallel()
-	f := newAssessmentFixture(t)
-	payload := f.Handoff("REV", 1)
-	e := payload["entries"].([]acctest.Payload)[0]
-	e["kind"], e["business_reference"], e["reverses"] = "reverse", "REV/v1/reverse/1", "REV/v1/post/1"
-	if _, err := f.apply(t, payload); !errors.Is(err, ErrKindUnknown) {
-		t.Fatalf("reverse = %v", err)
 	}
 }
 
