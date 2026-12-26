@@ -78,17 +78,18 @@ func (a testAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd TINAllocati
 }
 
 type testServer struct {
-	store        *store.Store
-	svc          *Service
-	partySvc     *party.Service
-	dupSvc       *duplicate.Service
-	tinSvc       *taxpayer.Service
-	handler      http.Handler
-	clock        clock.Clock
-	pack         *countrypack.Pack
-	writer       *audit.Writer
-	civilMu      sync.RWMutex
-	civilRecords map[string]map[string]bool
+	store         *store.Store
+	svc           *Service
+	partySvc      *party.Service
+	dupSvc        *duplicate.Service
+	tinSvc        *taxpayer.Service
+	handler       http.Handler
+	clock         clock.Clock
+	pack          *countrypack.Pack
+	writer        *audit.Writer
+	openedPeriods OpenedPeriodsFixture
+	civilMu       sync.RWMutex
+	civilRecords  map[string]map[string]bool
 }
 
 func testResolver() auth.Resolver {
@@ -273,8 +274,13 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 		t.Fatal(err)
 	}
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
+	openedPeriods := newOpenedPeriodsPort()
+	opts = append([]Option{
+		WithFilingSimulation(newFilingSimulation()),
+		WithSuspensionFilingPort(newSuspensionFilingAdapter()),
+		WithOpenedPeriodsPort(openedPeriods),
+	}, opts...)
 	opts = append(opts, WithReviewers(testPrincipals()))
-	opts = append(defaultFilingOptions(), opts...)
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
 	regHandler := NewHandler(svc)
 	timelineHandler := audit.NewTimelineHandler(audit.NewTimelineService(st, writer, c))
@@ -296,7 +302,8 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 	s := &testServer{
 		store: st, svc: svc, partySvc: partySvc, dupSvc: dupSvc,
 		tinSvc: tinSvc, handler: handler, clock: c, pack: pack, writer: writer,
-		civilRecords: make(map[string]map[string]bool),
+		openedPeriods: openedPeriods,
+		civilRecords:  make(map[string]map[string]bool),
 	}
 	civilSimulation := svc.simulations[civil]
 	baseMatch := civilSimulation.match
@@ -336,7 +343,7 @@ func newSuspensionFilingAdapter() SuspensionFilingFixture {
 	return TestNewSuspensionFilingAdapter()
 }
 
-func newOpenedPeriodsPort() OpenedPeriodsPort {
+func newOpenedPeriodsPort() OpenedPeriodsFixture {
 	if TestNewOpenedPeriodsPort == nil {
 		panic("Filing opened-periods port test harness is not wired")
 	}

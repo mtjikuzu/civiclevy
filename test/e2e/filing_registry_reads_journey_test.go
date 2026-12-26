@@ -6,13 +6,11 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
-	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 func startRealFilingApp(t *testing.T, name string) *app {
 	t.Helper()
-	return startAppWithDelivery(t, newTestDatabase(t, name).url, nil, deliveryStepped,
-		map[string]string{wiring.FilingModeEnv: string(wiring.FilingModeReal)})
+	return startAppWithSteppedDelivery(t, newTestDatabase(t, name).url)
 }
 
 func proposeSuspensionRequest(t *testing.T, a *app, tin, registrationRef, day string) journeyTypeStatusRequest {

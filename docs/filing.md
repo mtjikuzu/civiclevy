@@ -50,16 +50,15 @@ nil submissions count when the pack keeps duties during dormancy.
 
 ### Which answers does the registry use?
 
-`CIVICLEVY_FILING_MODE` selects [registry reads](../internal/wiring/filing_ports.go)
-and [preparation](../internal/wiring/filing_prepare.go), **not** whether the
-database-backed Filing API runs. Unset or `simulated` keeps the simulation
-for those checks. Set `real` before startup to exercise them against Filing.
-Other values fail configuration. The opened-period query is wired to Filing
-whenever its store is present, independently of this switch.
+The registry reads [outstanding returns and drafts](../internal/wiring/filing_ports.go)
+and [prepares obligations](../internal/wiring/filing_prepare.go) against real
+Filing tables. The opened-period query also uses Filing. The in-memory
+simulation is only a test double for registry unit tests and is not wired into
+production.
 
-In real mode, preparation creates missing obligations through the requested
-day and fails on a stale or bootstrapping view. A query error is not clearance.
-Read the three results separately:
+Preparation creates missing obligations through the requested day and fails on
+a stale or bootstrapping view. A query error is not clearance. Read the three
+results separately:
 
 | Registry question | What Filing counts |
 | --- | --- |

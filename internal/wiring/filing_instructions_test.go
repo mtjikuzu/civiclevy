@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -12,47 +13,24 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
 
-type bridgeSim struct {
-	pauses, finals, restores, deliveredFinals, deliveredRestores int
-	queryErr                                                     error
-	pauseErr, finalErr, restoreErr, deliveryErr                  error
+type bridgeQueue struct {
+	pauses, finals, restores       int
+	pauseErr, finalErr, restoreErr error
 }
 
-func (s *bridgeSim) UnpostedReturns(context.Context, registration.UnpostedReturnsQuery) ([]registration.UnpostedReturn, error) {
-	if s.queryErr != nil {
-		return nil, s.queryErr
-	}
-	return []registration.UnpostedReturn{{Obligation: "obligation-1"}}, nil
+func (q *bridgeQueue) PauseTaxType(context.Context, pgx.Tx, registration.FilingPauseInstruction) error {
+	q.pauses++
+	return q.pauseErr
 }
 
-func (s *bridgeSim) PauseTaxType(context.Context, pgx.Tx, registration.FilingPauseInstruction) error {
-	s.pauses++
-	return s.pauseErr
+func (q *bridgeQueue) QueueFinalPeriodInstruction(context.Context, pgx.Tx, registration.FilingFinalPeriodInstruction) error {
+	q.finals++
+	return q.finalErr
 }
 
-func (s *bridgeSim) QueueFinalPeriodInstruction(context.Context, pgx.Tx, registration.FilingFinalPeriodInstruction) error {
-	s.finals++
-	return s.finalErr
-}
-
-func (s *bridgeSim) QueueRestoreInstruction(context.Context, pgx.Tx, registration.FilingRestoreInstruction) error {
-	s.restores++
-	return s.restoreErr
-}
-
-func (s *bridgeSim) ReceiveRestoreInstruction(string, registration.FilingRestoreInstruction) {
-	s.deliveredRestores++
-}
-
-func (s *bridgeSim) ReceiveFinalPeriodInstruction(ctx context.Context, _ string,
-	_ registration.FilingFinalPeriodInstruction,
-	prepare func(context.Context, registration.FilingFinalPeriodInstruction) error,
-) error {
-	s.deliveredFinals++
-	if s.deliveryErr != nil {
-		return s.deliveryErr
-	}
-	return prepare(ctx, registration.FilingFinalPeriodInstruction{})
+func (q *bridgeQueue) QueueRestoreInstruction(context.Context, pgx.Tx, registration.FilingRestoreInstruction) error {
+	q.restores++
+	return q.restoreErr
 }
 
 type bridgeSink struct {
@@ -70,12 +48,9 @@ func (s *bridgeSink) Receive(_ context.Context, destination string, event filing
 
 func TestFilingInstructionBridgeForwardsDeliveredInstructions(t *testing.T) {
 	t.Parallel()
-	sim := &bridgeSim{}
+	queue := &bridgeQueue{}
 	sink := &bridgeSink{}
-	bridge := newFilingInstructionBridge(sim, sink)
-	if _, err := bridge.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{TaxType: "vat"}); err != nil {
-		t.Fatalf("UnpostedReturns: %v", err)
-	}
+	bridge := newFilingInstructionBridge(queue, sink)
 	pause := registration.FilingPauseInstruction{
 		Reference: "pause-ref", Registration: "typereg-1", Instruction: "pause",
 	}
@@ -102,9 +77,8 @@ func TestFilingInstructionBridgeForwardsDeliveredInstructions(t *testing.T) {
 		}); err != nil {
 		t.Fatalf("ReceiveFinalPeriodInstruction: %v", err)
 	}
-	if !prepared || sim.pauses != 1 || sim.finals != 1 || sim.restores != 1 ||
-		sim.deliveredFinals != 1 || sim.deliveredRestores != 1 {
-		t.Fatalf("sim counts = %+v prepared=%v", sim, prepared)
+	if !prepared || queue.pauses != 1 || queue.finals != 1 || queue.restores != 1 {
+		t.Fatalf("queue counts = %+v prepared=%v", queue, prepared)
 	}
 	if len(sink.events) != 3 {
 		t.Fatalf("forwarded events = %d, want 3", len(sink.events))
@@ -123,53 +97,62 @@ func TestFilingInstructionBridgeForwardsDeliveredInstructions(t *testing.T) {
 
 func TestFilingInstructionBridgePropagatesErrorsAndSkipsEmptyTargets(t *testing.T) {
 	t.Parallel()
-	simErr := errors.New("simulated adapter failed")
+	queueErr := errors.New("registry queue failed")
 	sinkErr := errors.New("comparison failed")
-	sim := &bridgeSim{pauseErr: simErr, finalErr: simErr, restoreErr: simErr, deliveryErr: simErr}
+	prepareErr := errors.New("prepare failed")
+	queue := &bridgeQueue{pauseErr: queueErr, finalErr: queueErr, restoreErr: queueErr}
 	sink := &bridgeSink{err: sinkErr}
-	bridge := newFilingInstructionBridge(sim, sink)
-	if err := bridge.PauseTaxType(t.Context(), nil, registration.FilingPauseInstruction{}); !errors.Is(err, simErr) {
-		t.Fatalf("PauseTaxType error = %v, want simulated error", err)
+	bridge := newFilingInstructionBridge(queue, sink)
+	if err := bridge.PauseTaxType(t.Context(), nil, registration.FilingPauseInstruction{}); !errors.Is(err, queueErr) {
+		t.Fatalf("PauseTaxType error = %v, want queue error", err)
 	}
-	if err := bridge.QueueFinalPeriodInstruction(t.Context(), nil, registration.FilingFinalPeriodInstruction{}); !errors.Is(err, simErr) {
-		t.Fatalf("QueueFinalPeriodInstruction error = %v, want simulated error", err)
+	if err := bridge.QueueFinalPeriodInstruction(t.Context(), nil, registration.FilingFinalPeriodInstruction{}); !errors.Is(err, queueErr) {
+		t.Fatalf("QueueFinalPeriodInstruction error = %v, want queue error", err)
 	}
-	if err := bridge.QueueRestoreInstruction(t.Context(), nil, registration.FilingRestoreInstruction{}); !errors.Is(err, simErr) {
-		t.Fatalf("QueueRestoreInstruction error = %v, want simulated error", err)
+	if err := bridge.QueueRestoreInstruction(t.Context(), nil, registration.FilingRestoreInstruction{}); !errors.Is(err, queueErr) {
+		t.Fatalf("QueueRestoreInstruction error = %v, want queue error", err)
 	}
 	if err := bridge.ReceiveFinalPeriodInstruction(t.Context(), "truncate-ref",
 		registration.FilingFinalPeriodInstruction{},
-		func(context.Context, registration.FilingFinalPeriodInstruction) error { return nil }); !errors.Is(err, simErr) {
-		t.Fatalf("ReceiveFinalPeriodInstruction error = %v, want simulated error", err)
+		func(context.Context, registration.FilingFinalPeriodInstruction) error { return prepareErr }); !errors.Is(err, prepareErr) {
+		t.Fatalf("ReceiveFinalPeriodInstruction prepare error = %v, want prepare error", err)
 	}
 	bridge.ReceiveRestoreInstruction("restore-ref", registration.FilingRestoreInstruction{})
 	if len(sink.events) != 0 {
 		t.Fatalf("forwarded events for empty restore targets = %d, want 0", len(sink.events))
 	}
-	sim.deliveryErr = nil
+	queue.pauseErr, queue.finalErr, queue.restoreErr = nil, nil, nil
 	if err := bridge.ReceiveFinalPeriodInstruction(t.Context(), "truncate-ref",
 		registration.FilingFinalPeriodInstruction{},
 		func(context.Context, registration.FilingFinalPeriodInstruction) error { return nil }); !errors.Is(err, sinkErr) {
 		t.Fatalf("ReceiveFinalPeriodInstruction sink error = %v, want sink error", err)
 	}
-	sim.pauseErr = nil
 	if err := bridge.PauseTaxType(t.Context(), nil, registration.FilingPauseInstruction{}); !errors.Is(err, sinkErr) {
 		t.Fatalf("PauseTaxType sink error = %v, want sink error", err)
 	}
-	sim.queryErr = errors.New("query failed")
-	if _, err := bridge.UnpostedReturns(t.Context(), registration.UnpostedReturnsQuery{}); err == nil {
-		t.Fatal("UnpostedReturns error = nil, want query failure")
-	}
-	noSink := newFilingInstructionBridge(sim, nil)
+	noSink := newFilingInstructionBridge(queue, nil)
 	if err := noSink.PauseTaxType(t.Context(), nil, registration.FilingPauseInstruction{}); err != nil {
 		t.Fatalf("PauseTaxType without sink: %v", err)
 	}
 	if err := noSink.ReceiveFinalPeriodInstruction(t.Context(), "truncate-ref",
-		registration.FilingFinalPeriodInstruction{},
-		func(context.Context, registration.FilingFinalPeriodInstruction) error { return nil }); err != nil {
-		t.Fatalf("ReceiveFinalPeriodInstruction without sink: %v", err)
+		registration.FilingFinalPeriodInstruction{}, nil); err != nil {
+		t.Fatalf("ReceiveFinalPeriodInstruction without sink or prepare: %v", err)
 	}
 	noSink.ReceiveRestoreInstruction("restore-ref", registration.FilingRestoreInstruction{
 		Targets: []registration.FilingRestoreTarget{{Registration: "typereg-1"}},
 	})
+}
+
+func TestRegistryFilingInstructionsStoreDelegatesWithTransactions(t *testing.T) {
+	t.Parallel()
+	queue := registryFilingInstructions{}
+	if err := queue.PauseTaxType(t.Context(), nil, registration.FilingPauseInstruction{}); err == nil || !strings.Contains(err.Error(), "transaction unavailable") {
+		t.Fatalf("PauseTaxType without transaction = %v", err)
+	}
+	if err := queue.QueueFinalPeriodInstruction(t.Context(), nil, registration.FilingFinalPeriodInstruction{}); err == nil || !strings.Contains(err.Error(), "transaction unavailable") {
+		t.Fatalf("QueueFinalPeriodInstruction without transaction = %v", err)
+	}
+	if err := queue.QueueRestoreInstruction(t.Context(), nil, registration.FilingRestoreInstruction{}); err == nil || !strings.Contains(err.Error(), "transaction unavailable") {
+		t.Fatalf("QueueRestoreInstruction without transaction = %v", err)
+	}
 }

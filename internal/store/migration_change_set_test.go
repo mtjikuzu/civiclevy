@@ -169,10 +169,6 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			failure: "issued_credential table or status sequence missing after upgrade",
 		},
 		schemaCondition{
-			query:   `SELECT to_regclass('year_end_filing_instruction') IS NOT NULL`,
-			failure: "year_end_filing_instruction table missing after applying migration 42",
-		},
-		schemaCondition{
 			query: `SELECT to_regclass('profile_effective_interval') IS NOT NULL
 			 AND to_regclass('profile_effective_change') IS NOT NULL`,
 			failure: "profile effective tables missing after applying migration 43",
@@ -198,10 +194,6 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 		schemaCondition{
 			query:   `SELECT to_regclass('suspension_extension') IS NOT NULL AND to_regclass('suspension_referral') IS NOT NULL`,
 			failure: "suspension expiry review tables missing after applying migration 47",
-		},
-		schemaCondition{
-			query:   `SELECT to_regclass('filing_schedule_projection') IS NOT NULL`,
-			failure: "filing schedule projection table missing after applying migration 48",
 		},
 		schemaCondition{
 			query: `SELECT to_regclass('terminal_ground_evidence') IS NOT NULL
@@ -232,20 +224,12 @@ func TestProfileChangeSetMigrationAppliesFromPreviousSchema(t *testing.T) {
 			failure: "name match score columns missing after applying migration 51",
 		},
 		schemaCondition{
-			query:   `SELECT to_regclass('filing_registration_start') IS NOT NULL`,
-			failure: "compulsory registration table missing after applying migration 57",
-		},
-		schemaCondition{
 			query:   `SELECT to_regclass('quarantine_record') IS NOT NULL`,
 			failure: "quarantine record table missing after applying migration 58",
 		},
 		schemaCondition{
 			query:   `SELECT to_regclass('representative_agent') IS NOT NULL`,
 			failure: "representative agent table missing after applying migration 60",
-		},
-		schemaCondition{
-			query:   `SELECT to_regclass('filing_back_period') IS NOT NULL`,
-			failure: "filing back period table missing after applying migration 69",
 		},
 	)
 }

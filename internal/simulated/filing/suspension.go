@@ -2,14 +2,12 @@ package filing
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
 
@@ -90,29 +88,8 @@ func (a *LocalSuspensionFilingAdapter) UnpostedReturns(_ context.Context, query 
 // PauseTaxType records the pause instruction inside tx and remembers it for
 // local inspection.
 func (a *LocalSuspensionFilingAdapter) PauseTaxType(ctx context.Context, tx pgx.Tx, instruction registration.FilingPauseInstruction) error {
-	if err := instruction.CheckSchema(pauseSchema); err != nil {
+	if err := registration.StoreFilingPauseInstruction(ctx, tx, &instruction); err != nil {
 		return err
-	}
-	instruction.PayloadSchema = domain.VersionOne(pauseSchema)
-	if tx == nil {
-		return fmt.Errorf("record filing pause instruction: transaction unavailable")
-	}
-	if instruction.Reference == "" || instruction.CaseReference == "" ||
-		instruction.Registration == "" || instruction.Taxpayer == "" || instruction.TaxType == "" {
-		return fmt.Errorf("record filing pause instruction: missing required field")
-	}
-	if instruction.Instruction == "" {
-		instruction.Instruction = "pause"
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO filing_instruction
-		 (reference, case_ref, registration, taxpayer, tax_type, instruction, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)
-		 ON CONFLICT (reference) DO NOTHING`,
-		instruction.Reference, instruction.CaseReference, instruction.Registration,
-		instruction.Taxpayer, instruction.TaxType, instruction.Instruction, instruction.CreatedAt.UTC(),
-	); err != nil {
-		return fmt.Errorf("record filing pause instruction: %w", err)
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -138,80 +115,13 @@ func (a *LocalSuspensionFilingAdapter) PauseInstructions() []registration.Filing
 // and the case/instruction unique key make replays idempotent.
 func (a *LocalSuspensionFilingAdapter) QueueFinalPeriodInstruction(ctx context.Context, tx pgx.Tx,
 	instruction registration.FilingFinalPeriodInstruction) error {
-	if err := instruction.CheckSchema(finalPeriodSchema); err != nil {
-		return err
-	}
-	instruction.PayloadSchema = domain.VersionOne(finalPeriodSchema)
-	if tx == nil {
-		return fmt.Errorf("record filing final-period instruction: transaction unavailable")
-	}
-	if instruction.Reference == "" || instruction.CaseReference == "" ||
-		instruction.Taxpayer == "" || instruction.EffectiveDate == "" {
-		return fmt.Errorf("record filing final-period instruction: missing required field")
-	}
-	if instruction.Instruction == "" {
-		instruction.Instruction = registration.FilingInstructionTruncate
-	}
-	if instruction.Instruction != registration.FilingInstructionTruncate {
-		return fmt.Errorf("record filing final-period instruction: invalid instruction %q", instruction.Instruction)
-	}
-	if instruction.Targets == nil {
-		instruction.Targets = []registration.FilingPeriodTarget{}
-	}
-	payload, err := json.Marshal(instruction)
-	if err != nil {
-		return fmt.Errorf("encode filing final-period instruction: %w", err)
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO deregistration_filing_instruction
-		 (reference, case_ref, taxpayer, instruction, payload, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT (reference) DO NOTHING`,
-		instruction.Reference, instruction.CaseReference, instruction.Taxpayer,
-		instruction.Instruction, payload, instruction.CreatedAt.UTC(),
-	); err != nil {
-		return fmt.Errorf("record filing final-period instruction: %w", err)
-	}
-	return nil
+	return registration.StoreFilingFinalPeriodInstruction(ctx, tx, &instruction)
 }
 
 // QueueRestoreInstruction records the restoration instruction inside tx.
 func (a *LocalSuspensionFilingAdapter) QueueRestoreInstruction(ctx context.Context, tx pgx.Tx,
 	instruction registration.FilingRestoreInstruction) error {
-	if err := instruction.CheckSchema(restoreSchema); err != nil {
-		return err
-	}
-	instruction.PayloadSchema = domain.VersionOne(restoreSchema)
-	if tx == nil {
-		return fmt.Errorf("record filing restore instruction: transaction unavailable")
-	}
-	if instruction.Reference == "" || instruction.CaseReference == "" || instruction.Taxpayer == "" {
-		return fmt.Errorf("record filing restore instruction: missing required field")
-	}
-	if instruction.Instruction == "" {
-		instruction.Instruction = registration.FilingInstructionRestore
-	}
-	if instruction.Instruction != registration.FilingInstructionRestore {
-		return fmt.Errorf("record filing restore instruction: invalid instruction %q", instruction.Instruction)
-	}
-	if instruction.Targets == nil {
-		instruction.Targets = []registration.FilingRestoreTarget{}
-	}
-	payload, err := json.Marshal(instruction)
-	if err != nil {
-		return fmt.Errorf("encode filing restore instruction: %w", err)
-	}
-	if _, err := tx.Exec(ctx,
-		`INSERT INTO deregistration_filing_instruction
-		 (reference, case_ref, taxpayer, instruction, payload, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)
-		 ON CONFLICT (reference) DO NOTHING`,
-		instruction.Reference, instruction.CaseReference, instruction.Taxpayer,
-		instruction.Instruction, payload, instruction.CreatedAt.UTC(),
-	); err != nil {
-		return fmt.Errorf("record filing restore instruction: %w", err)
-	}
-	return nil
+	return registration.StoreFilingRestoreInstruction(ctx, tx, &instruction)
 }
 
 // FinalPeriodInstructions returns recorded final-period instructions in
