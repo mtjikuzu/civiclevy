@@ -161,6 +161,15 @@ func TestF5hBuildCorrectionAppendixPayloadRefusesEmptyInputs(t *testing.T) {
 	}
 }
 
+func f5hPublication(pack *countrypack.Pack, handoff handoffAcknowledgementRecord,
+	record assessmentNoticeRecord, at time.Time,
+) correctionAppendixPublication {
+	return correctionAppendixPublication{
+		pack: pack, handoff: handoff, record: record,
+		assessmentNoticeNumber: "notice-000002", versionNo: 2, at: at,
+	}
+}
+
 func TestF5hPublishCorrectionAppendixSkipsAndPropagatesFailures(t *testing.T) {
 	t.Parallel()
 	pack := &countrypack.Pack{FractionalDigits: 2}
@@ -170,8 +179,8 @@ func TestF5hPublishCorrectionAppendixSkipsAndPropagatesFailures(t *testing.T) {
 	failure := errors.New("publish failed")
 
 	empty := &f1uStubTx{}
-	if err := publishFilingCorrectionAppendix(t.Context(), empty, pack, handoff, record,
-		"notice-000002", 2, at); err != nil {
+	if err := publishFilingCorrectionAppendix(t.Context(), empty,
+		f5hPublication(pack, handoff, record, at)); err != nil {
 		t.Fatalf("publish without corrections = %v, want nil", err)
 	}
 	if empty.execs != 0 || empty.rowCalls != 0 {
@@ -182,8 +191,8 @@ func TestF5hPublishCorrectionAppendixSkipsAndPropagatesFailures(t *testing.T) {
 		query:    func(int) (pgx.Rows, error) { return f5hCorrectionRows(), nil },
 		queryRow: f5hAppendixRows(),
 	}
-	if err := publishFilingCorrectionAppendix(t.Context(), success, pack, handoff, record,
-		"notice-000002", 2, at); err != nil {
+	if err := publishFilingCorrectionAppendix(t.Context(), success,
+		f5hPublication(pack, handoff, record, at)); err != nil {
 		t.Fatalf("publish correction appendix = %v", err)
 	}
 	if success.execs != 1 || success.rowCalls != 3 {
@@ -238,8 +247,8 @@ func TestF5hPublishCorrectionAppendixSkipsAndPropagatesFailures(t *testing.T) {
 			},
 		}, pack, at},
 	} {
-		if err := publishFilingCorrectionAppendix(t.Context(), tc.tx, tc.pack,
-			handoff, record, "notice-000002", 2, tc.at); err == nil {
+		if err := publishFilingCorrectionAppendix(t.Context(), tc.tx,
+			f5hPublication(tc.pack, handoff, record, tc.at)); err == nil {
 			t.Fatalf("%s succeeded", tc.name)
 		}
 	}

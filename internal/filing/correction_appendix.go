@@ -70,12 +70,23 @@ func buildCorrectionAppendixPayload(record assessmentNoticeRecord,
 	}, nil
 }
 
+type correctionAppendixPublication struct {
+	pack                   *countrypack.Pack
+	handoff                handoffAcknowledgementRecord
+	record                 assessmentNoticeRecord
+	assessmentNoticeNumber string
+	versionNo              int
+	at                     time.Time
+}
+
 func publishFilingCorrectionAppendix(ctx context.Context, tx pgx.Tx,
-	pack *countrypack.Pack, handoff handoffAcknowledgementRecord,
-	record assessmentNoticeRecord, assessmentNoticeNumber string, versionNo int,
-	at time.Time,
+	publication correctionAppendixPublication,
 ) error {
-	items, err := loadCorrectionItemRecords(ctx, tx, handoff.returnRef, versionNo)
+	pack := publication.pack
+	handoff := publication.handoff
+	record := publication.record
+	items, err := loadCorrectionItemRecords(ctx, tx, handoff.returnRef,
+		publication.versionNo)
 	if err != nil {
 		return err
 	}
@@ -95,7 +106,8 @@ func publishFilingCorrectionAppendix(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	payload, err := buildCorrectionAppendixPayload(record, pack, noticeNumber,
-		assessmentNoticeNumber, handoff.returnRef, versionNo, strings.Join(lines, "\n"))
+		publication.assessmentNoticeNumber, handoff.returnRef,
+		publication.versionNo, strings.Join(lines, "\n"))
 	if err != nil {
 		return err
 	}
@@ -110,16 +122,17 @@ func publishFilingCorrectionAppendix(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	event, err := NewEvent(
-		fmt.Sprintf("filing-correction-appendix:%s:v%d", handoff.returnRef, versionNo),
+		fmt.Sprintf("filing-correction-appendix:%s:v%d", handoff.returnRef,
+			publication.versionNo),
 		ActionFilingCorrectionAppendix, handoff.registrationReference,
-		revision, sequence, at.UTC(), payload)
+		revision, sequence, publication.at.UTC(), payload)
 	if err != nil {
 		return fmt.Errorf("build filing_correction_appendix event for %s/v%d: %w",
-			handoff.returnRef, versionNo, err)
+			handoff.returnRef, publication.versionNo, err)
 	}
 	if _, err := Append(ctx, tx, event); err != nil {
 		return fmt.Errorf("append filing_correction_appendix event for %s/v%d: %w",
-			handoff.returnRef, versionNo, err)
+			handoff.returnRef, publication.versionNo, err)
 	}
 	return nil
 }

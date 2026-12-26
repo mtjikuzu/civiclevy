@@ -245,9 +245,17 @@ func TestNoticeReceiverRendersFilingCorrectionAppendixAndRefusesMissingFields(t 
 	s := newTestServer(t)
 	app := approveIndividual(t, s)
 	receiver := NewNoticeReceiver(s.store, s.clock, s.pack)
+	assertFilingCorrectionAppendixRejectsMissingFields(t, s, receiver, app.TaxpayerRef)
+	assertFilingCorrectionAppendixRenderedOnce(t, s, receiver, app.TaxpayerRef)
+}
+
+func assertFilingCorrectionAppendixRejectsMissingFields(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
 	before := scalarInt(t, s.store, `SELECT count(*) FROM owner_notice`)
 	for _, field := range []string{"assessment_notice_number", "corrections", "version"} {
-		event := filingCorrectionAppendixEvent(t, app.TaxpayerRef, func(p map[string]any) {
+		event := filingCorrectionAppendixEvent(t, taxpayer, func(p map[string]any) {
 			delete(p, field)
 		})
 		err := receiver.SendEvent(t.Context(), NoticeDestination, event)
@@ -258,8 +266,13 @@ func TestNoticeReceiverRendersFilingCorrectionAppendixAndRefusesMissingFields(t 
 			t.Errorf("missing %s changed owner_notice rows: before=%d after=%d", field, before, got)
 		}
 	}
+}
 
-	event := filingCorrectionAppendixEvent(t, app.TaxpayerRef, nil)
+func assertFilingCorrectionAppendixRenderedOnce(t *testing.T, s *testServer,
+	receiver *NoticeReceiver, taxpayer string,
+) {
+	t.Helper()
+	event := filingCorrectionAppendixEvent(t, taxpayer, nil)
 	for range 2 {
 		if err := receiver.SendEvent(t.Context(), NoticeDestination, event); err != nil {
 			t.Fatalf("SendEvent: %v", err)
@@ -285,6 +298,11 @@ func TestNoticeReceiverRendersFilingCorrectionAppendixAndRefusesMissingFields(t 
 		t.Fatalf("correction appendix notice = %s/%s number=%s",
 			channel, recipient, noticeNumber)
 	}
+	assertFilingCorrectionAppendixBody(t, body)
+}
+
+func assertFilingCorrectionAppendixBody(t *testing.T, body string) {
+	t.Helper()
 	for _, want := range []string{
 		"notice-000002", "notice-000003", "/fields/box_05_net_tax_due",
 		"original 5000.00", "corrected 6000.00", "difference -1000.00", "****st", "****78",
