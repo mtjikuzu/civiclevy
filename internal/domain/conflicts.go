@@ -6,6 +6,7 @@ package domain
 const (
 	ReasonConflict                 Code = "conflict"
 	ReasonStaleRevision            Code = "stale_revision"
+	ReasonRevisionConflict         Code = "revision_conflict"
 	ReasonProfileSuperseded        Code = "profile_superseded"
 	ReasonInvalidState             Code = "invalid_state"
 	ReasonNotAllowed               Code = "not_allowed"
@@ -214,7 +215,7 @@ type ConflictError interface {
 // OpenAPI contract.
 func AllConflictReasons() []Code {
 	return []Code{
-		ReasonConflict, ReasonStaleRevision, ReasonProfileSuperseded, ReasonInvalidState,
+		ReasonConflict, ReasonStaleRevision, ReasonRevisionConflict, ReasonProfileSuperseded, ReasonInvalidState,
 		ReasonNotAllowed, ReasonAlreadyResolved, ReasonTaxpayerNotActive, ReasonTaxpayerNotFull,
 		ReasonApplicationNotActive, ReasonApplicationHeld, ReasonApplicationAlreadyOpen, ReasonApplicationStateRefused,
 		ReasonDraftKindMismatch, ReasonDraftStateNotEditable, ReasonPackEditionNotEffective, ReasonPackEditionOutsideWindow,

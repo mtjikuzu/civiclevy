@@ -167,3 +167,32 @@ func TestHistoryWriteReadErrors(t *testing.T) {
 		t.Fatal("ReadHistory on closed store = nil, want error")
 	}
 }
+
+func TestLocalTransitionAuditsWithoutPublishing(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st := storetest.New(t)
+	writer := NewWriter(clock.NewFixedClock(fixedTime()))
+	rec := HistoryRecord{
+		Target: "AR-1", TargetKind: "accounting_request", TargetRevision: 2,
+		PreviousState: "draft", NextState: "pending_approval", Action: "request_submitted",
+		Actor: "maker", Office: "A", Channel: ChannelStaff, Outcome: OutcomeSuccess,
+		CorrelationReference: "submit",
+	}
+	if err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return writer.WriteLocalHistory(ctx, tx, rec)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := ReadHistory(ctx, st, rec.Target)
+	if err != nil || len(history) != 1 || history[0].NextState != rec.NextState {
+		t.Fatalf("local history = %+v, %v", history, err)
+	}
+	mutations, err := ReadMutationAudit(ctx, st, rec.Target)
+	if err != nil || len(mutations) != 1 || mutations[0].TargetRevision != rec.TargetRevision {
+		t.Fatalf("local mutations = %+v, %v", mutations, err)
+	}
+	if n := scalarCount(t, st, "SELECT count(*) FROM domain_events_outbox WHERE subject = $1", rec.Target); n != 0 {
+		t.Fatalf("published %d local transitions", n)
+	}
+}

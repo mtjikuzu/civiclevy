@@ -466,6 +466,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 
 - `conflict`
 - `stale_revision`
+- `revision_conflict`
 - `profile_superseded`
 - `invalid_state`
 - `not_allowed`
@@ -731,6 +732,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
 | POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
+| GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
+| POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
+| POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
+| GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
@@ -2507,3 +2512,22 @@ all amounts and ISO calendar dates for instalments.
 A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
 Delivery to Accounting happens separately.
+
+## Accounting requests
+
+Each journal kind supplies its own draft form. The shared routes do not create
+drafts. Only the maker can read, edit, submit or cancel a draft. A cancelled
+draft remains private. Officers with `read_account` can see pending requests
+in their active office. Taxpayer work follows the registration's current office.
+
+Use `GET /api/v1/accounting-work` to list up to 100 open items, newest first.
+Pass the last item's numeric ID as `?before=7` for the next page. Read
+`GET /api/v1/accounting-requests/AR-7` to see the kind's payload and revision.
+
+With `make_accounting_request` and the kind's permission, send `{"revision":1}`
+to `POST /api/v1/accounting-requests/AR-7/submission` or
+`POST /api/v1/accounting-requests/AR-7/cancellation`. Use the optional
+`Idempotency-Key` to replay the response. Submission validates the saved
+draft. Success returns the updated summary and increments the revision.
+After `409 revision_conflict`, read the current revision before retrying.
+A submitted request cannot be cancelled and returns `409 invalid_state`.
