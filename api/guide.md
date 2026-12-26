@@ -591,6 +591,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `obligation_waived`
 - `return_already_exists`
 - `extension_limit_reached`
+- `handoff_not_refused`
 - `extension_already_pending`
 - `obligation_already_filed`
 - `request_already_open`
@@ -656,6 +657,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/filing-requests/{request}/decision` | `post_api_v1_filing_requests_request_decision` |
 | POST | `/api/v1/filing-requests/{request}/withdrawal` | `post_api_v1_filing_requests_request_withdrawal` |
 | GET | `/api/v1/filing-work` | `get_api_v1_filing_work` |
+| GET | `/api/v1/liability-handoffs/{handoff}` | `get_api_v1_liability_handoffs_handoff` |
+| POST | `/api/v1/liability-handoffs/{handoff}/retry` | `post_api_v1_liability_handoffs_handoff_retry` |
 | POST | `/api/v1/filing-receipts/{reference}/prints` | `post_api_v1_filing_receipts_reference_prints` |
 | GET | `/api/v1/registrations/{registration_reference}/obligations` | `get_api_v1_registrations_registration_reference_obligations` |
 | GET | `/api/v1/taxpayers/{tin}/obligations` | `get_api_v1_taxpayers_tin_obligations` |
@@ -1646,6 +1649,25 @@ separation_of_duties`. A caller whose role does not satisfy the request's next
 approval level sees `may_decide: false` with `reason: role_missing`; an
 out-of-scope office or segment is omitted from the list. A caller without an
 officer role receives `403` `role_missing`.
+
+## Liability handoffs
+
+`GET /api/v1/liability-handoffs/{handoff}` returns one liability handoff with
+its `state`, `refusal_reason`, `attempts`, `journal_reference`, `revision`,
+`requested_at`, `age_days` in whole statutory local days and `stalled`. A
+handoff Accounting refused stays visible with its reason while the return
+version remains `handed_over` and no assessment notice is released. A requested
+handoff older than the pack's `filing.handoffs.stalledAfterDays` shows
+`stalled: true`. An officer in the registration's office and segment reads it;
+another principal receives `404` or `403` `role_missing`.
+
+`POST /api/v1/liability-handoffs/{handoff}/retry` lets a supervisor retry a
+refused handoff once its cause is fixed. The handoff returns to `requested`
+with the same handoff reference and business references, clears its refusal
+reason, increments `attempts` and `revision`, resets `requested_at` and appends
+one fresh `liability_handoff_requested` event. A handoff that is not `refused`
+answers `409` `handoff_not_refused` at `/state`. A caller without the supervisor
+role receives `403` `role_missing`.
 
 ## Return drafts
 
