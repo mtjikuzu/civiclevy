@@ -417,7 +417,7 @@ func insertCancellationHandoff(ctx context.Context, tx pgx.Tx,
 	plan cancellationHandoffPlan,
 ) error {
 	if err := insertLiabilityHandoff(ctx, tx, plan.handoffRef, plan.record,
-		HandoffCauseCancel, plan.input.refundHold); err != nil {
+		HandoffCauseCancel, plan.input.now, plan.input.refundHold); err != nil {
 		return err
 	}
 	for index, entry := range plan.entries {
