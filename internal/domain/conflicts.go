@@ -167,6 +167,8 @@ const (
 	ReasonRequestChanged                   Code = "request_changed"
 	ReasonAuthorityInitiatedNotCancellable Code = "authority_initiated_not_cancellable"
 	ReasonVersionInFlight                  Code = "version_in_flight"
+	ReasonTargetNotSameTaxpayer            Code = "target_not_same_taxpayer"
+	ReasonTargetObligationMissing          Code = "target_obligation_missing"
 	ReasonVersionNotWithdrawable           Code = "version_not_withdrawable"
 	ReasonReturnAlreadyFiled               Code = "return_already_filed"
 	ReasonNothingChanged                   Code = "nothing_changed"
@@ -242,7 +244,7 @@ func AllConflictReasons() []Code {
 		ReasonAlreadyIssued, ReasonObligationCancelled, ReasonObligationFiled, ReasonObligationNotOpen,
 		ReasonObligationWaived, ReasonReturnAlreadyExists,
 		ReasonAuthorityInitiatedNotCancellable, ReasonVersionInFlight, ReasonVersionNotWithdrawable,
-		ReasonReturnAlreadyFiled,
+		ReasonReturnAlreadyFiled, ReasonTargetNotSameTaxpayer, ReasonTargetObligationMissing,
 		ReasonNothingChanged,
 		ReasonDeemedNotEligible, ReasonActualReturnExists,
 		ReasonCaptureStarted, ReasonReportNotReady, ReasonReplayUnavailable,

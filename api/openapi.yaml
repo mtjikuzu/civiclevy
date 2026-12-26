@@ -215,6 +215,8 @@ info:
     - `electronic_filing_required`
     - `authority_initiated_not_cancellable`
     - `version_in_flight`
+    - `target_not_same_taxpayer`
+    - `target_obligation_missing`
     - `version_not_withdrawable`
     - `return_already_filed`
     - `nothing_changed`
@@ -2406,6 +2408,51 @@ paths:
               schema: { $ref: '#/components/schemas/Return' }
               examples:
                 example: { $ref: '#/components/examples/ReturnExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/reattribution-requests:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_reattribution_requests
+      tags: [Filing]
+      summary: Ask to move a filing to another period of the same taxpayer
+      description: A maker in the return's office and segment scope asks to copy the standing version to another obligation of the same taxpayer and return type with a non-blank reason and a target_obligation, as a request of kind reattribution. A target obligation of another taxpayer answers 409 target_not_same_taxpayer, an unknown or unsuitable target obligation answers 409 target_obligation_missing, a target that already has a return answers 409 return_already_filed, a source version still being processed answers 409 version_in_flight, a source without a posted standing version answers 409 invalid_state and another open reattribution request for the return answers 409 request_already_open. Proposing the request changes nothing on either return or obligation. On approval, in one transaction, the source standing version is cancelled as a cancellation and a version of kind copy with the same content is created on the target obligation with the original filing day, assessed under the target period's form and rates, and handed to Accounting.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [maker]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A maker whose active office is in the return's office and segment scope. A caller without the maker role receives 403 role_missing; an out-of-scope office receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReattributionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReattributionRequestExample' }
+      responses:
+        '201':
+          description: Proposed reattribution request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FilingRequest' }
+              examples:
+                example: { $ref: '#/components/examples/ReattributionFilingRequestExample' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -11921,6 +11968,8 @@ components:
         - electronic_filing_required
         - authority_initiated_not_cancellable
         - version_in_flight
+        - target_not_same_taxpayer
+        - target_obligation_missing
         - version_not_withdrawable
         - return_already_filed
         - nothing_changed
@@ -15049,6 +15098,13 @@ components:
       additionalProperties: false
       properties:
         reason: { type: string, maxLength: 500, description: Why the standing return version should be cancelled. }
+    ReattributionRequest:
+      type: object
+      required: [target_obligation, reason]
+      additionalProperties: false
+      properties:
+        target_obligation: { type: string, minLength: 1, description: Obligation of the same taxpayer and return type that receives the copy. }
+        reason: { type: string, maxLength: 500, description: Why the return belongs to the target period. }
     WaiverRequest:
       type: object
       required: [reason]
@@ -15144,7 +15200,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, state, proposed_by, office, reason, revision]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, reattribution, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -15206,7 +15262,7 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
+        kind: { type: string, enum: [amendment_review, cancellation, deemed_assessment, electronic_filing_waiver, extension, extension_override, group_extension, intake_correction, officer_revision, reattribution, waiver] }
         subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
@@ -18181,6 +18237,22 @@ components:
     CancellationRequestExample:
       value:
         reason: The return was filed for the wrong period
+    ReattributionRequestExample:
+      value:
+        target_obligation: ob-example-june
+        reason: The return was filed for the wrong period
+    ReattributionFilingRequestExample:
+      value:
+        reference: request-example-reattribution
+        kind: reattribution
+        subject_kind: return
+        subject_reference: return-example-1
+        subject_revision: 3
+        state: proposed
+        proposed_by: principal-maker-1
+        office: A
+        reason: The return was filed for the wrong period
+        revision: 1
     WaiverRequestExample:
       value:
         reason: The registration did not carry this duty for the period
