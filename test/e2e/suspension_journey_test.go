@@ -437,6 +437,7 @@ func (j *suspensionJourney) stepRefuseInvalidSuspensions() {
 
 func (j *suspensionJourney) stepRequestSuspension() {
 	t := j.t
+	j.app.syncFiling(t)
 	rec := journeyCall(t, j.app, "request suspension", http.MethodPost,
 		"/api/v1/taxpayers/"+j.fx.TIN+"/tax-types/"+j.vatRef+"/status-requests", testTokenApplicant1,
 		journeyBody(t, "request suspension", map[string]any{
@@ -765,7 +766,7 @@ func (j *suspensionJourney) stepPublicReinstated() {
 
 func TestSuspendAndReinstateOneTaxTypeThroughProductionBuild(t *testing.T) {
 	t.Parallel()
-	a := startApp(t, newTestDatabase(t, "suspensionjourney").url)
+	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "suspensionjourney").url)
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
 	j := &suspensionJourney{
 		t: t, app: a, fx: fx,
