@@ -56,6 +56,7 @@ type FilingPolicy struct {
 	ObligationHorizonMonths int                         `json:"obligationHorizonMonths"`
 	Reminders               FilingReminders             `json:"reminders"`
 	Extensions              FilingExtensions            `json:"extensions"`
+	Handoffs                FilingHandoffs              `json:"handoffs"`
 	Lateness                FilingLateness              `json:"lateness"`
 	FinalReturn             FilingFinalReturn           `json:"finalReturn"`
 	NonFilers               FilingNonFilers             `json:"nonFilers"`
@@ -75,6 +76,13 @@ type FilingPolicy struct {
 	// ReliefHoldFreshnessMinutes is how old Filing's relief hold checkpoint
 	// may be relative to a run's cutoff and still count as fresh.
 	ReliefHoldFreshnessMinutes int `json:"reliefHoldFreshnessMinutes"`
+}
+
+// FilingHandoffs holds the pack's liability handoff settings.
+type FilingHandoffs struct {
+	// StalledAfterDays is how many statutory local days a requested handoff
+	// may wait before it is shown as stalled.
+	StalledAfterDays int `json:"stalledAfterDays"`
 }
 
 // FilingBulk holds the pack's bulk return submission limits.
@@ -210,7 +218,8 @@ func (p *Pack) ReturnType(code string) (ReturnType, bool) {
 func (p *Pack) checkFiling() error {
 	checks := []func() error{
 		p.checkFilingApprovals, p.checkAmendments, p.checkObligationHorizon,
-		p.checkDormantPolicy, p.checkReminders, p.checkExtensions, p.checkLateness,
+		p.checkDormantPolicy, p.checkReminders, p.checkExtensions,
+		p.checkHandoffAndLateness,
 		p.checkFinalReturn, p.checkNonFilers, p.checkPaper, p.checkRefunds,
 		p.checkReliefHoldFreshness, p.checkLimits, p.checkReturnTypes,
 		p.checkReturnDefinitions, p.checkVATDueDay,
@@ -280,6 +289,21 @@ func (p *Pack) checkExtensions() error {
 	}
 	if e.GroupMaxMembers <= 0 || e.GroupMaxMembers > maxGroupMembers {
 		return invalid("filing.extensions.groupMaxMembers", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkHandoffAndLateness() error {
+	if err := p.checkHandoffs(); err != nil {
+		return err
+	}
+	return p.checkLateness()
+}
+
+func (p *Pack) checkHandoffs() error {
+	days := p.Filing.Handoffs.StalledAfterDays
+	if days <= 0 || days > maxDueRuleDays {
+		return invalid("filing.handoffs.stalledAfterDays", reasonImpossibleRange)
 	}
 	return nil
 }

@@ -211,12 +211,16 @@ func newFilingInbox(filingStore *store.Store, c clock.Clock, pack *countrypack.P
 	}
 	reliefHolds := filing.NewReliefHoldProjector()
 	acknowledgements := filing.NewHandoffAcknowledgements(pack)
+	refusals := filing.NewHandoffRefusals()
 	inbox := filing.NewInbox(filingStore, c, filing.WithInboxApply(
 		func(ctx context.Context, tx pgx.Tx, event filing.Event) error {
 			if filing.IsReliefHoldEventType(event.Type) {
 				return reliefHolds.Apply(ctx, tx, event)
 			}
 			if filing.IsAccountingEventType(event.Type) {
+				if event.Type == filing.EventTypeLiabilityHandoffRefused {
+					return refusals.Apply(ctx, tx, event)
+				}
 				return acknowledgements.Apply(ctx, tx, event)
 			}
 			return projector.Apply(ctx, tx, event)
@@ -260,6 +264,10 @@ func filingDestinationSetup(subscriptions []delivery.Subscription, router delive
 			delivery.Subscription{
 				Source:    accounting.SourceName,
 				EventType: accounting.EventType(accounting.ActionLiabilityHandoffAcknowledged),
+			},
+			delivery.Subscription{
+				Source:    accounting.SourceName,
+				EventType: accounting.EventType(accounting.ActionLiabilityHandoffRefused),
 			},
 		)
 	}

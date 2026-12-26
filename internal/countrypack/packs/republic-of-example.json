@@ -95,6 +95,9 @@
       "allowAfterDue": false,
       "groupMaxMembers": 450
     },
+    "handoffs": {
+      "stalledAfterDays": 3
+    },
     "lateness": {
       "lookbackMonths": 12
     },
