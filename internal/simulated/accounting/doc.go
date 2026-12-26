@@ -1,5 +1,5 @@
-// Package accounting is the simulated Accounting receiver. It owns schema
-// accounting and its own outbox source urn:civiclevy:accounting.
+// Package accounting is the simulated Accounting receiver. It uses the Accounting
+// schema and publishes to the outbox source urn:civiclevy:accounting.
 //
 // The receiver applies one Filing liability handoff's entries together in an
 // append-only journal keyed by source, kind and business reference. An

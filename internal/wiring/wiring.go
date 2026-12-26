@@ -100,7 +100,7 @@ func WithFilingStore(st *store.Store) BuildOption {
 	return func(o *buildOptions) { o.filingStore = st }
 }
 
-// WithAccountingStore supplies the simulated Accounting schema store to the
+// WithAccountingStore supplies the Accounting schema store to the
 // services Build constructs.
 func WithAccountingStore(st *store.Store) BuildOption {
 	return func(o *buildOptions) { o.accountingStore = st }

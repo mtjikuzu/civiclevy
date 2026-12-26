@@ -7,8 +7,8 @@ import (
 	"io/fs"
 	"testing"
 
+	accounting "github.com/mtjikuzu/civiclevy/internal/accounting/migrations"
 	filing "github.com/mtjikuzu/civiclevy/internal/filing/migrations"
-	accounting "github.com/mtjikuzu/civiclevy/internal/simulated/accounting/migrations"
 	enforcement "github.com/mtjikuzu/civiclevy/internal/simulated/enforcement/migrations"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )

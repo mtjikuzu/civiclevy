@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	ledger "github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -651,7 +652,7 @@ func TestOpenAccountingStoreSessionAndBoundary(t *testing.T) {
 	).Scan(&currentUser, &schema, &path); err != nil {
 		t.Fatalf("Accounting session identity: %v", err)
 	}
-	if currentUser != accounting.RuntimeRole || schema != accounting.Schema || path != "accounting, core" {
+	if currentUser != ledger.RuntimeRole || schema != ledger.Schema || path != "accounting, core" {
 		t.Fatalf("Accounting session = %s/%s/%s", currentUser, schema, path)
 	}
 	var count int
@@ -671,6 +672,7 @@ func TestOpenAccountingStoreSessionAndBoundary(t *testing.T) {
 		t.Fatalf("Filing role reads accounting.journal = %v, want permission denied", err)
 	}
 	admin := connectURL(t, base)
+	assertAccountingCoreAccess(t, admin, accountingStore)
 	if owner := queryString(t, admin, `SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'accounting'`); owner != "civiclevy_owner" {
 		t.Fatalf("accounting schema owner = %q, want civiclevy_owner", owner)
 	}
@@ -689,4 +691,28 @@ func queryString(t *testing.T, conn *pgx.Conn, query string, args ...any) string
 		t.Fatalf("query %q: %v", query, err)
 	}
 	return value
+}
+
+func assertAccountingCoreAccess(t *testing.T, admin *pgx.Conn, st *store.Store) {
+	t.Helper()
+	var count int
+	if err := st.QueryRow(t.Context(), "SELECT count(*) FROM core.audit_record").Scan(&count); err != nil {
+		t.Fatalf("Accounting cannot read core audit records: %v", err)
+	}
+	// Compare each grant, including append-only limits and future objects.
+	const differences = `WITH objects AS (
+		SELECT oid, nspacl AS acl FROM pg_namespace WHERE nspname = 'core'
+		UNION ALL SELECT oid, relacl FROM pg_class WHERE relnamespace = 'core'::regnamespace
+		UNION ALL SELECT oid, proacl FROM pg_proc WHERE pronamespace = 'core'::regnamespace
+		UNION ALL SELECT oid, defaclacl FROM pg_default_acl WHERE defaclnamespace = 'core'::regnamespace
+	)
+	SELECT count(*) FROM (
+		SELECT oid, privilege_type, is_grantable FROM objects, aclexplode(acl)
+		WHERE grantee IN ($1::regrole, $2::regrole)
+		GROUP BY oid, privilege_type, is_grantable
+		HAVING count(DISTINCT grantee) <> 2
+	) AS unmatched`
+	if n := queryCount(t, admin, differences, ledger.RuntimeRole, filing.RuntimeRole); n != 0 {
+		t.Errorf("Accounting and Filing differ on %d core privileges", n)
+	}
 }

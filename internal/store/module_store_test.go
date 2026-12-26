@@ -1,10 +1,12 @@
 package store_test
 
 import (
+	"strings"
 	"testing"
 	"testing/fstest"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func TestModuleStoreUsesConfiguredSchemaAndVersionTable(t *testing.T) {
@@ -54,5 +56,18 @@ DROP TABLE marker;
 	}
 	if _, err := module.Exec(ctx, "INSERT INTO marker (id, note) VALUES (1, 'module')"); err != nil {
 		t.Fatalf("module migration table write: %v", err)
+	}
+}
+
+func TestInitReportsRuntimeGrantFailure(t *testing.T) {
+	t.Parallel()
+	st, err := store.New(t.Context(), storetest.MigratedURL(t),
+		store.WithRuntimeGrants("GRANT SELECT ON core.missing_relation TO civiclevy_runtime"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.Init(t.Context()); err == nil || !strings.Contains(err.Error(), "apply runtime grants") {
+		t.Fatalf("Init with invalid runtime grants = %v, want grant failure", err)
 	}
 }

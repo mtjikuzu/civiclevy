@@ -3,7 +3,7 @@ package migrations_test
 import (
 	"testing"
 
-	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting/migrations"
+	"github.com/mtjikuzu/civiclevy/internal/accounting/migrations"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
