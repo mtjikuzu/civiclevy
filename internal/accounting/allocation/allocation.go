@@ -30,6 +30,7 @@ type Policy struct {
 // Component is one balance per liability reference and component code.
 // Dates are statutory days in YYYY-MM-DD format.
 type Component struct {
+	AccountReference   string
 	LiabilityReference string
 	LiabilityType      string
 	TaxType            string
@@ -42,6 +43,7 @@ type Component struct {
 
 // Allocation spends a positive amount on one component.
 type Allocation struct {
+	AccountReference   string
 	LiabilityReference string
 	Component          string
 	Amount             domain.Money
@@ -58,13 +60,14 @@ type Result struct {
 // reference so that ties are independent of the order in which rows were read.
 // Neither the input balances nor the policy are changed.
 func Allocate(open []Component, credit domain.Money, policy Policy) (Result, error) {
-	if credit.MinorUnits() < 0 || credit == (domain.Money{}) {
-		return Result{}, errors.New("invalid allocation credit")
-	}
 	ordered, err := policy.order(open, credit)
 	if err != nil {
 		return Result{}, err
 	}
+	return allocateOrdered(ordered, credit)
+}
+
+func allocateOrdered(ordered []Component, credit domain.Money) (Result, error) {
 	result := Result{Remainder: credit}
 	for _, c := range ordered {
 		if c.Open.MinorUnits() == 0 {
@@ -83,6 +86,9 @@ func Allocate(open []Component, credit domain.Money, policy Policy) (Result, err
 }
 
 func (policy Policy) order(open []Component, credit domain.Money) ([]Component, error) {
+	if credit.MinorUnits() < 0 || credit == (domain.Money{}) {
+		return nil, errors.New("invalid allocation credit")
+	}
 	ranks, err := policy.ranks()
 	if err != nil {
 		return nil, err
@@ -119,7 +125,8 @@ func (r *Result) apply(c *Component) error {
 		return err
 	}
 	r.Allocations = append(r.Allocations, Allocation{
-		LiabilityReference: c.LiabilityReference, Component: c.Code, Amount: amount,
+		AccountReference: c.AccountReference, LiabilityReference: c.LiabilityReference,
+		Component: c.Code, Amount: amount,
 	})
 	return nil
 }

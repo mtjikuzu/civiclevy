@@ -14,8 +14,9 @@ const (
 	rulesSetting = "accounting.postingRules"
 )
 
-// AccountingPolicy is the edition's chart, cash accounts and posting policy.
+// AccountingPolicy is the edition's chart, cash accounts, posting and set-off rules.
 type AccountingPolicy struct {
+	SetOff       SetOffPolicy   `json:"setOff"`
 	Chart        []ChartAccount `json:"chart"`
 	BankAccounts []BankAccount  `json:"bankAccounts"`
 	PostingRules []PostingRule  `json:"postingRules"`
@@ -51,6 +52,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
+		return err
+	}
+	if err := p.checkSetOff(); err != nil {
 		return err
 	}
 	return p.checkPostingRules(accounts)

@@ -28,6 +28,11 @@
   },
   "name": "Republic of Example",
   "accounting": {
+    "setOff": {
+      "mandatoryBeforeRefund": true,
+      "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],
+      "excludedHolds": ["dispute"]
+    },
     "chart": [
       {"code": "0", "name": "Net position", "level": 1, "class": "net_assets", "normalSide": "credit", "gfsCode": "6", "active": true},
       {"code": "1000", "name": "Assets", "parent": "0", "level": 2, "class": "asset", "normalSide": "debit", "gfsCode": "6", "active": true},
