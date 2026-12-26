@@ -1,0 +1,8 @@
+{
+  "schema_id": "LiabilityHandoffAcknowledged",
+  "schema_version": 1,
+  "handoff_reference": "HND-000042",
+  "business_references": ["RET-000008/v1/reverse/1", "RET-000008/v2/post/1"],
+  "journal_reference": "JRN-000015",
+  "acknowledged_at": "2027-02-26T09:30:05Z"
+}

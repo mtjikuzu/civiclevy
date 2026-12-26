@@ -288,7 +288,10 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				filing.WithReceiptDocumentRenderer(FilingReceiptDocumentRenderer(receiptSigner)))
 			batches := filing.NewSubmissionBatchHandler(services.FilingStore, pack, c,
 				filing.WithReceiptSigner(filingSigner))
-			paperOptions := []paper.ServiceOption{paper.WithReceiptSigner(filingSigner)}
+			paperOptions := []paper.ServiceOption{
+				paper.WithCaptureReviewAudit(captureReviewAudit(audit.NewWriter(c))),
+				paper.WithReceiptSigner(filingSigner),
+			}
 			if len(services.FilingPaperOfficers) > 0 {
 				paperOptions = append(paperOptions,
 					paper.WithCaptureOfficers(services.FilingPaperOfficers))
@@ -322,6 +325,8 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(paper.BarcodeDecodingPath, paperReceipts),
 				server.WithRoute(paper.CaptureAttemptsPath, paperReceipts),
+				server.WithRoute(paper.CaptureDiscrepanciesPath, paperReceipts),
+				server.WithRoute(paper.CaptureResolutionPath, paperReceipts),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 				server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
 				server.WithRoute(paper.PaperBatchAllocationRejectionsPath, paperReceipts),
@@ -427,6 +432,11 @@ func DemoPrincipals() map[string]auth.Principal {
 			Roles:   []auth.Role{auth.Role(paper.RoleCaptureOfficer)},
 			Office:  auth.Office("A"),
 			Offices: []auth.Office{"A"},
+		},
+		"capture-supervisor-a": {
+			ID:     "principal-capture-supervisor-a",
+			Roles:  []auth.Role{auth.Role(paper.RoleCaptureSupervisor)},
+			Office: "A", Offices: []auth.Office{"A"},
 		},
 		"dispatch-a": {
 			ID:      domain.PrincipalID("principal-dispatch-a"),

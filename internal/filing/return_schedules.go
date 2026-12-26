@@ -165,7 +165,7 @@ func validateDraftScheduleRow(schedule countrypack.ReturnSchedule, pack *country
 			continue
 		}
 		pointer := scheduleRowPointer(schedule.Code, rowNo, column.ID)
-		encoded, issue := validateScheduleCell(column, pack, raw, pointer)
+		encoded, issue := normalizeCell(columnField(column), pack, raw, pointer)
 		if issue != nil {
 			issues = append(issues, *issue)
 			continue
@@ -182,13 +182,13 @@ func validateDraftScheduleRow(schedule countrypack.ReturnSchedule, pack *country
 	return normalized, issues
 }
 
-func validateScheduleCell(column countrypack.ReturnColumn, pack *countrypack.Pack,
+func normalizeCell(field countrypack.ReturnField, pack *countrypack.Pack,
 	raw json.RawMessage, pointer string,
 ) (json.RawMessage, *api.FieldError) {
 	if isJSONNull(raw) {
 		return nil, newFieldIssue(pointer, reasonFieldRequired, "field value must not be null")
 	}
-	value, reason, detail := decodeReturnField(columnField(column), pack, raw)
+	value, reason, detail := decodeReturnField(field, pack, raw)
 	if reason != "" {
 		return nil, newFieldIssue(pointer, reason, detail)
 	}
