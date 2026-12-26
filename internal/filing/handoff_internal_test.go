@@ -123,6 +123,7 @@ func f2jInternalRecord() assessmentVersionRecord {
 	record.versionNo = 2
 	record.state = ReturnStateAssessed
 	record.standingVersion = 1
+	record.standingKind = ReturnKindOriginal
 	return record
 }
 

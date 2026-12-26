@@ -38,6 +38,9 @@ func (a *AssessmentService) handoffAssessedVersion(ctx context.Context, tx pgx.T
 	record assessmentVersionRecord, input assessmentInput,
 ) error {
 	if record.standingVersion != 0 {
+		if record.standingKind == ReturnKindDeemed && record.kind != ReturnKindDeemed {
+			return a.handoffDeemedReplacement(ctx, tx, record, input)
+		}
 		return a.handoffSupersede(ctx, tx, record, input)
 	}
 	handoffRef := newHandoffReference()

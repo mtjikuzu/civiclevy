@@ -607,6 +607,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `electronic_filing_required`
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
+- `target_not_same_taxpayer`
+- `target_obligation_missing`
 - `version_not_withdrawable`
 - `return_already_filed`
 - `nothing_changed`
@@ -678,6 +680,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/returns/{return}/draft-imports` | `post_api_v1_returns_return_draft_imports` |
+| POST | `/api/v1/returns/{return}/reattribution-requests` | `post_api_v1_returns_return_reattribution_requests` |
 | POST | `/api/v1/returns/{return}/review-clearances` | `post_api_v1_returns_return_review_clearances` |
 | POST | `/api/v1/returns/{return}/revision-requests` | `post_api_v1_returns_return_revision_requests` |
 | POST | `/api/v1/returns/{return}/schedule-uploads` | `post_api_v1_returns_return_schedule_uploads` |
@@ -1565,6 +1568,20 @@ non-blank `reason`. Deemed versions and officer revisions answer `409`
 answers `409` `request_already_open`. Proposing the request changes nothing on
 the return, its standing version or its obligation.
 
+`POST /api/v1/returns/{return}/reattribution-requests` lets a maker in the
+return's office and segment scope ask to move the standing version to another
+period of the same taxpayer and return type with a non-blank `reason` and a
+`target_obligation`, as a request of kind `reattribution`. A target obligation
+of another taxpayer answers `409` `target_not_same_taxpayer`, an unknown or
+unsuitable target answers `409` `target_obligation_missing`, a target that
+already has a return answers `409` `return_already_filed`, a source version
+still being processed answers `409` `version_in_flight` and a source without a
+posted standing version answers `409` `invalid_state`. Proposing the request
+changes nothing. On approval, in one transaction, the source standing version
+is cancelled as in a cancellation and a version of kind `copy` with the same
+content is created on the target obligation with the original filing day,
+assessed under the target period's form and rates, and handed to Accounting.
+
 `POST /api/v1/returns/{return}/revision-requests` lets a maker in the return's
 office and segment scope propose changed content for a filed return as a
 request of kind `officer_revision` with a non-blank `reason`. The body carries
@@ -1673,9 +1690,13 @@ rejects. On approval a version of kind `deemed` is created on the obligation's
 return, assessed and handed over like any other, and the obligation stays
 overdue or escalated. The `deemed_assessment_approved` event is published, and
 `filing_deemed_assessment_notice` is released when Accounting acknowledges the
-handoff. A send back returns the request to the enforcement officer; the officer
-may change the estimate and resend, starting a fresh vote round so earlier votes
-no longer count.
+handoff. When an actual return is later assessed while that deemed version
+stands, one `deemed_replacement` handoff reverses the deemed posting and posts
+the actual one, the obligation moves to `filed`, lateness facts come from the
+actual filing day, and `deemed_assessment_replaced` is published; reading the
+replaced deemed version reports state `replaced`. A send back returns the
+request to the enforcement officer; the officer may change the estimate and
+resend, starting a fresh vote round so earlier votes no longer count.
 
 `POST /api/v1/group-extension-requests` lets an officer propose one extension
 for many taxpayers with `return_type`, `period_start`, `new_due_date`, `reason`
@@ -1797,6 +1818,10 @@ A window that has not opened answers `409`
 `obligation_cancelled` and `obligation_waived`; an existing draft return
 answers `return_already_exists`; a filed obligation answers `return_already_filed`
 at `/return` naming the existing return so the client can offer an amendment.
+When the obligation has only a deemed version and no open draft, opening
+reuses that return and starts the draft for the actual return; submitting it
+replaces the deemed posting with the actual one in a `deemed_replacement`
+handoff and publishes `deemed_assessment_replaced`.
 
 `GET /api/v1/returns/{return}` returns the return revision, pinned definition
 version, currency, validated draft fields and, when present, schedule rows in
@@ -1860,7 +1885,8 @@ the standing version, issues its receipt, assesses it and publishes
 obligation's filed state or first filing day.
 
 `POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
-version (version 1 for an original). The `Idempotency-Key` header is required; a missing key answers `400`
+version (version 1 for an original; an actual return replacing a deemed version
+is version N+1 of kind `original`). The `Idempotency-Key` header is required; a missing key answers `400`
 `idempotency_key_required`, and repeating the same key with the same body
 returns the stored reply. Validation runs the same rules as the check route and
 blocking issues answer `422`; every warning whose code is sent back in
@@ -1879,7 +1905,8 @@ channels pass the channel to the same submission service; a counter filing for
 a segment named in `filing.paper.mandatoryElectronicSegments` answers `409`
 `electronic_filing_required` until a waiver exists. A return that already has
 a version answers `409` `return_already_filed` at `/return` naming the return
-so the client can offer an amendment; a missing draft answers `409`
+so the client can offer an amendment, except an actual return replacing a
+deemed-only return; a missing draft answers `409`
 `draft_missing` only when no version exists, an unusable draft `409`
 `draft_not_valid` and a missing or stale registration view `409`
 `registration_view_not_ready`.

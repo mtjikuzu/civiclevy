@@ -101,6 +101,9 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 ) (RequestView, decisionEffect, error) {
 	actor, ref, decision, reason := cmd.actor, cmd.ref, cmd.decision, cmd.reason
 	expected, day, now := cmd.expected, cmd.day, cmd.now
+	if err := lockDeemedObligationFirst(ctx, tx, ref); err != nil {
+		return RequestView{}, decisionEffect{}, err
+	}
 	req, found, err := loadRequest(ctx, tx, ref, true)
 	if err != nil {
 		return RequestView{}, decisionEffect{}, err
@@ -195,17 +198,12 @@ func separationForbidden() error {
 func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	req Request,
 ) (obligationRecord, *cancellationDecisionRecord, error) {
-	if req.Kind == RequestKindCancellation && req.SubjectKind == RequestSubjectReturn {
-		return loadCancellationDecisionRecord(ctx, tx, req)
+	if req.SubjectKind == RequestSubjectReturn {
+		return loadReturnSubjectDecisionRecord(ctx, tx, req)
 	}
 	if req.Kind == RequestKindIntakeCorrection &&
 		req.SubjectKind == RequestSubjectPaperDocument {
 		record, err := loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
-		return record, nil, err
-	}
-	if (req.Kind == RequestKindOfficerRevision || req.Kind == RequestKindAmendmentReview) &&
-		req.SubjectKind == RequestSubjectReturn {
-		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	}
 	if !obligationRequestKind(req.Kind) || req.SubjectKind != RequestSubjectObligation {
@@ -220,6 +218,23 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		return obligationRecord{}, nil, domain.ErrNotFound
 	}
 	return record, nil, nil
+}
+
+func loadReturnSubjectDecisionRecord(ctx context.Context, tx pgx.Tx,
+	req Request,
+) (obligationRecord, *cancellationDecisionRecord, error) {
+	switch req.Kind {
+	case RequestKindReattribution:
+		return loadReattributionDecisionRecord(ctx, tx, req)
+	case RequestKindCancellation:
+		return loadCancellationDecisionRecord(ctx, tx, req)
+	case RequestKindOfficerRevision, RequestKindAmendmentReview:
+		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
+		return record, nil, err
+	default:
+		return obligationRecord{}, nil,
+			fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
+	}
 }
 
 func obligationRequestKind(kind string) bool {
@@ -444,6 +459,7 @@ type completingSubject struct {
 	extension       ExtensionPayload
 	groupExtension  GroupExtensionPayload
 	officerRevision officerRevisionSubject
+	reattribution   reattributionSubject
 }
 
 func (s *RequestService) checkCompletingSubject(ctx context.Context, tx pgx.Tx,
@@ -475,15 +491,28 @@ func (s *RequestService) checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 		return s.deemedCompletingSubject(ctx, tx, d)
 	case RequestKindOfficerRevision:
 		return officerRevisionCompletingSubject(ctx, tx, d.req)
-	case RequestKindCancellation:
-		if err := checkCancellationSubjectChanged(ctx, tx, d.req, d.cancellation); err != nil {
-			return completingSubject{}, err
-		}
-		return completingSubject{}, nil
+	case RequestKindCancellation, RequestKindReattribution:
+		return returnChangeCompletingSubject(ctx, tx, d)
 	default:
 		return completingSubject{},
 			fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}
+}
+
+func returnChangeCompletingSubject(ctx context.Context, tx pgx.Tx,
+	d decisionContext,
+) (completingSubject, error) {
+	if d.req.Kind == RequestKindReattribution {
+		subject, err := checkReattributionSubjectChanged(ctx, tx, d)
+		if err != nil {
+			return completingSubject{}, err
+		}
+		return completingSubject{reattribution: subject}, nil
+	}
+	if err := checkCancellationSubjectChanged(ctx, tx, d.req, d.cancellation); err != nil {
+		return completingSubject{}, err
+	}
+	return completingSubject{}, nil
 }
 
 func officerRevisionCompletingSubject(ctx context.Context, tx pgx.Tx,
@@ -533,6 +562,8 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 		return s.applyOfficerRevisionDecision(ctx, tx, d, subject.officerRevision)
 	case RequestKindCancellation:
 		return s.applyCancellationDecision(ctx, tx, d)
+	case RequestKindReattribution:
+		return s.applyReattributionDecision(ctx, tx, d, subject.reattribution)
 	default:
 		return decisionEffect{},
 			fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)

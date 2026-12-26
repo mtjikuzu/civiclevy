@@ -137,7 +137,15 @@ func (s *ReturnService) lockExistingNilReturn(ctx context.Context, tx pgx.Tx,
 		return returnSubmissionRecord{}, err
 	}
 	if record.taxReturn.LatestVersionNo > 0 {
-		return returnSubmissionRecord{}, returnAlreadyFiled(record.taxReturn.Reference)
+		deemed, err := latestVersionIsDeemedOnly(ctx, tx, record.taxReturn.Reference,
+			record.taxReturn.LatestVersionNo)
+		if err != nil {
+			return returnSubmissionRecord{}, err
+		}
+		if !deemed || record.obligation.FiledReturn != "" ||
+			record.obligation.State == obligationStateFiled {
+			return returnSubmissionRecord{}, returnAlreadyFiled(record.taxReturn.Reference)
+		}
 	}
 	return record, nil
 }
