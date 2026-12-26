@@ -100,7 +100,7 @@ func TestAccountingReceiverRequiresTouristRefundRule(t *testing.T) {
 	t.Parallel()
 	c, pack := wiringPack(t)
 	pack.Accounting.PostingRules = nil
-	_, err := newAccountingReceiver(&store.Store{}, c, pack, func(string) string { return "" })
+	_, err := newAccountingReceiver(deliveryModuleStores{accounting: &store.Store{}}, c, pack, func(string) string { return "" })
 	if err == nil || !strings.Contains(err.Error(), accounting.TouristRefundKind) {
 		t.Fatalf("missing tourist refund rule = %v", err)
 	}
