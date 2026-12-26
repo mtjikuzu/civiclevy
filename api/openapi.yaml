@@ -850,6 +850,84 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/registrations/{registration_reference}/taxpayer-accounts:
+    get:
+      operationId: get_api_v1_registrations_registration_reference_taxpayer_accounts
+      tags: [Accounting]
+      summary: List taxpayer accounts for a registration
+      description: Returns the accounts visible to the caller, ordered by tax type, currency and account reference. An existing mandate without the required scope returns 403 mandate_action_missing.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: registration_reference, in: path, required: true, schema: { type: string }, example: 'CLREG-0000000000000001' }
+      responses:
+        '200':
+          description: List taxpayer accounts for a registration
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/TaxpayerAccount' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayer-accounts/{account}:
+    get:
+      operationId: get_api_v1_taxpayer_accounts_account
+      tags: [Accounting]
+      summary: Read a taxpayer account and its running balance
+      description: Returns cumulative debits, credits and signed debit less credit by component through the account revision. An account without postings has an empty components array. An existing mandate without the required scope returns 403 mandate_action_missing.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+      responses:
+        '200':
+          description: Read a taxpayer account and its running balance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxpayerAccountDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/journals/{journal_reference}:
+    get:
+      operationId: get_api_v1_journals_journal_reference
+      tags: [Accounting]
+      summary: Read a posted journal
+      description: Returns entries in posting order and lines in line number order. A nil entry has an empty lines array. An out-of-office account hides the entire journal.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account and an assigned office covering every taxpayer account in the journal.
+      parameters:
+        - { name: journal_reference, in: path, required: true, schema: { type: string }, example: 'JRN-000001' }
+      responses:
+        '200':
+          description: Read a posted journal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PostedJournal' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/ledger-accounts:
     get:
       operationId: get_api_v1_ledger_accounts
@@ -12970,6 +13048,73 @@ components:
             children:
               type: array
               items: { $ref: '#/components/schemas/LedgerAccountNode' }
+    TaxpayerAccount:
+      type: object
+      required: [account_reference, registration_reference, taxpayer_reference, tax_type, currency, revision]
+      properties:
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        revision: { type: integer, minimum: 0 }
+    TaxpayerAccountDetail:
+      allOf:
+        - $ref: '#/components/schemas/TaxpayerAccount'
+        - type: object
+          required: [components]
+          properties:
+            components:
+              type: array
+              items:
+                type: object
+                required: [component, debit, credit, balance]
+                properties:
+                  component: { type: string, example: TAXLB }
+                  debit: { type: string, example: '123.45' }
+                  credit: { type: string, example: '23.45' }
+                  balance: { type: string, example: '100.00' }
+    PostedJournal:
+      type: object
+      required: [journal_reference, recorded_at, posting_period, actor, pack_version, entries]
+      properties:
+        journal_reference: { type: string }
+        voucher_number: { type: string }
+        recorded_at: { type: string, format: date-time }
+        posting_period: { type: string, example: '2026-02' }
+        actor: { type: string }
+        pack_version: { type: string }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/PostedEntry' }
+    PostedEntry:
+      type: object
+      required: [source, kind, business_reference, effective_on, currency, nil, lines]
+      properties:
+        source: { type: string }
+        kind: { type: string }
+        business_reference: { type: string }
+        effective_on: { type: string, format: date }
+        currency: { type: string }
+        nil: { type: boolean }
+        reason: { type: string }
+        reverses_business_reference: { type: string }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/PostedLine' }
+    PostedLine:
+      type: object
+      required: [line_no, ledger_account, side, amount]
+      properties:
+        line_no: { type: integer, minimum: 1 }
+        ledger_account: { type: string }
+        side: { type: string, enum: [debit, credit] }
+        amount: { type: string, example: '123.45' }
+        account_reference: { type: string }
+        liability_reference: { type: string }
+        component: { type: string }
+        tax_type: { type: string }
+        bank_account: { type: string }
     LedgerInquiry:
       type: object
       required: [code, period, currency, normal_side, through_journal_reference, months]

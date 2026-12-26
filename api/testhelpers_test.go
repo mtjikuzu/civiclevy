@@ -94,6 +94,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		registration.WithFilingSimulation(simulatedfiling.NewLocalFilingSimulation()),
 		registration.WithSuspensionFilingPort(simulatedfiling.NewLocalSuspensionFilingAdapter()))
 	regHandler := registration.NewHandler(regSvc)
+	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	deliveryHandler := delivery.NewHandler(delivery.NewDispatcher(st, c, delivery.DefaultConfig(), nil))
 	resolver := auth.NewSyntheticResolver(tokens)
@@ -120,6 +121,9 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		resolver,
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
+		server.WithRoute(accounting.RegistrationAccountsPath, accounts),
+		server.WithRoute(accounting.TaxpayerAccountPath, accounts),
+		server.WithRoute(accounting.JournalPath, accounts),
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithRoute(accounting.LedgerInquiryPath, chart),
