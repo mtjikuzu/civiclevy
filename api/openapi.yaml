@@ -15810,9 +15810,27 @@ components:
         reason: { type: string, description: "Why an ineligible or skipped member was not extended; empty for an eligible member." }
         previous_due_date: { type: string, description: "Effective due date when the member was proposed; empty for no obligation or outside scope." }
         new_due_date: { type: string, description: "Proposed new due date for an eligible member; empty otherwise." }
+    FilingPerformanceChannelRow:
+      type: object
+      required: [tax_type, segment, office, return_type, filed, electronic, by_channel, capture_days, capture_count, posting_days, posting_count]
+      properties:
+        tax_type: { type: string }
+        segment: { type: string }
+        office: { type: string, description: Counter office for paper or registration office for electronic filings. }
+        return_type: { type: string }
+        filed: { type: integer, minimum: 1, description: First filings in this group. Denominator for every channel share. }
+        electronic: { type: integer, minimum: 0, description: Filings across all non-counter channels. }
+        by_channel:
+          type: object
+          description: Filed returns by channel. Absent channels have zero filings.
+          additionalProperties: { type: integer, minimum: 0 }
+        capture_days: { type: integer, minimum: 0, description: Total local calendar days from stamp to completed capture. }
+        capture_count: { type: integer, minimum: 0, description: Paper returns captured by the cutoff. }
+        posting_days: { type: integer, minimum: 0, description: Total local calendar days from stamp to first posting acknowledgement. }
+        posting_count: { type: integer, minimum: 0, description: Paper returns posted by the cutoff. }
     FilingPerformanceReport:
       type: object
-      required: [period, cutoff, built_at, provisional, rows]
+      required: [period, cutoff, built_at, provisional, rows, channel_rows]
       properties:
         period: { type: string, description: Reporting period in YYYY-Qn form. }
         cutoff: { type: string, format: date-time, description: Frozen input cutoff of the latest complete snapshot. }
@@ -15821,6 +15839,9 @@ components:
         rows:
           type: array
           items: { $ref: '#/components/schemas/FilingPerformanceReportRow' }
+        channel_rows:
+          type: array
+          items: { $ref: '#/components/schemas/FilingPerformanceChannelRow' }
     FilingPerformanceReportRow:
       type: object
       required: [period, tax_type, segment, measure, numerator, denominator, cutoff]
@@ -18538,6 +18559,18 @@ components:
             numerator: 80
             denominator: 100
             cutoff: '2027-04-01T02:00:00Z'
+        channel_rows:
+          - tax_type: vat
+            segment: large
+            office: A
+            return_type: vat_monthly
+            filed: 100
+            electronic: 90
+            by_channel: { api: 90, counter: 10 }
+            capture_days: 12
+            capture_count: 3
+            posting_days: 9
+            posting_count: 2
     ReturnDefinitionExample:
       value:
         return_type: vat_monthly

@@ -53,9 +53,8 @@ func TestFilingJ28RejectionAndCorrectionThroughHTTP(t *testing.T) {
 	}
 }
 
-func j28Capture(t *testing.T, a *app, reg, tin, day string) paper.DocumentView {
+func filingReceivePaperBatch(t *testing.T, a *app, o filing.ObligationView, tin, day string) paper.DocumentView {
 	t.Helper()
-	o := filingOpenObligation(t, a, testTokenApplicant1, reg)
 	body := journeyBody(t, "counter", map[string]any{
 		"tin": tin, "return_type": o.ReturnType, "period_start": o.PeriodStart, "stamp_date": day, "office": "A",
 	})
@@ -68,6 +67,13 @@ func j28Capture(t *testing.T, a *app, reg, tin, day string) paper.DocumentView {
 	}
 	filingJ40Receive(t, a, "receive", batches[0].Reference)
 	filingJ40Allocate(t, a, "allocate")
+	return doc
+}
+
+func j28Capture(t *testing.T, a *app, reg, tin, day string) paper.DocumentView {
+	t.Helper()
+	o := filingOpenObligation(t, a, testTokenApplicant1, reg)
+	doc := filingReceivePaperBatch(t, a, o, tin, day)
 	path := "/api/v1/paper-documents/" + doc.Reference + "/capture-attempts"
 	for i, actor := range []string{filingJ40CaptureA, filingJ40CaptureB} {
 		resp := journeyCall(t, a, "incomplete capture", http.MethodPost, path, actor,

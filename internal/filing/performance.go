@@ -47,15 +47,32 @@ type PerformanceRow struct {
 	Denominator int64
 }
 
+// PerformanceChannelRow counts first filings by channel in a single office
+// and return type. Each paper duration has its own sum and observation count.
+type PerformanceChannelRow struct {
+	TaxType      string           `json:"tax_type"`
+	Segment      string           `json:"segment"`
+	Office       string           `json:"office"`
+	ReturnType   string           `json:"return_type"`
+	Filed        int64            `json:"filed"`
+	Electronic   int64            `json:"electronic"`
+	ByChannel    map[string]int64 `json:"by_channel"`
+	CaptureDays  int64            `json:"capture_days"`
+	CaptureCount int64            `json:"capture_count"`
+	PostingDays  int64            `json:"posting_days"`
+	PostingCount int64            `json:"posting_count"`
+}
+
 // PerformanceSnapshot is one complete performance snapshot for a reporting
 // period. Cutoff is the frozen input boundary and BuiltAt is when the snapshot
 // was built.
 type PerformanceSnapshot struct {
-	Period   string
-	Cutoff   time.Time
-	BuiltAt  time.Time
-	Complete bool
-	Rows     []PerformanceRow
+	Period      string
+	Cutoff      time.Time
+	BuiltAt     time.Time
+	Complete    bool
+	Rows        []PerformanceRow
+	ChannelRows []PerformanceChannelRow
 }
 
 // PerformanceQueryer is the database capability the snapshot reader uses.
@@ -125,7 +142,7 @@ func (d *Daily) runPerformanceSnapshot(ctx context.Context, lease *jobs.Lease,
 	for _, period := range periods[skip:] {
 		builtAt := d.clock.Now().UTC()
 		if err := d.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			if err := buildPerformanceSnapshot(ctx, tx, period, cutoffDay, cutoff, builtAt); err != nil {
+			if err := buildPerformanceSnapshot(ctx, tx, period, cutoffDay, d.pack.Timezone, cutoff, builtAt); err != nil {
 				return err
 			}
 			return lease.Advance(ctx, tx)
@@ -177,7 +194,7 @@ func (d *Daily) performancePeriods(ctx context.Context, cutoffDay string) ([]str
 }
 
 func buildPerformanceSnapshot(ctx context.Context, tx pgx.Tx,
-	period, cutoffDay string, cutoff, builtAt time.Time,
+	period, cutoffDay, timezone string, cutoff, builtAt time.Time,
 ) error {
 	start, end, err := PerformancePeriodBounds(period)
 	if err != nil {
@@ -191,7 +208,7 @@ func buildPerformanceSnapshot(ctx context.Context, tx pgx.Tx,
 		return fmt.Errorf("create performance snapshot for %s: %w", period, err)
 	}
 	if _, err := tx.Exec(ctx, insertPerformanceSnapshotRowsSQL,
-		snapshotID, period, start, end, cutoff.UTC(), cutoffDay, chronicNilThreshold); err != nil {
+		snapshotID, period, start, end, cutoff.UTC(), cutoffDay, chronicNilThreshold, timezone); err != nil {
 		return fmt.Errorf("build performance snapshot rows for %s: %w", period, err)
 	}
 	tag, err := tx.Exec(ctx,
@@ -251,6 +268,18 @@ func LoadLatestCompletePerformanceSnapshot(ctx context.Context,
 	if err := rows.Err(); err != nil {
 		return PerformanceSnapshot{}, false, fmt.Errorf("iterate performance snapshot rows: %w", err)
 	}
+	channels, err := q.Query(ctx,
+		`SELECT tax_type, segment, office, return_type, filed, electronic, by_channel,
+		        capture_days, capture_count, posting_days, posting_count
+		 FROM performance_snapshot_channel WHERE snapshot = $1
+		 ORDER BY tax_type, segment, office, return_type`, id)
+	if err != nil {
+		return PerformanceSnapshot{}, false, fmt.Errorf("load performance channels: %w", err)
+	}
+	snapshot.ChannelRows, err = pgx.CollectRows(channels, pgx.RowToStructByPos[PerformanceChannelRow])
+	if err != nil {
+		return PerformanceSnapshot{}, false, fmt.Errorf("scan performance channels: %w", err)
+	}
 	snapshot.Cutoff = snapshot.Cutoff.UTC()
 	snapshot.BuiltAt = snapshot.BuiltAt.UTC()
 	return snapshot, true, nil
@@ -258,7 +287,8 @@ func LoadLatestCompletePerformanceSnapshot(ctx context.Context,
 
 const insertPerformanceSnapshotRowsSQL = `
 WITH base AS (
-    SELECT o.reference, o.registration_reference, o.effective_due_date,
+    SELECT o.reference, o.registration_reference, o.effective_due_date, o.return_type,
+           COALESCE(rv.office, '') AS office,
            COALESCE(NULLIF(rv.tax_type, ''), 'unknown') AS tax_type,
            COALESCE(rv.segment, '') AS segment
     FROM obligation o
@@ -278,10 +308,62 @@ accepted AS (
       AND v.state NOT IN ('rejected', 'withdrawn')
       AND v.filed_at <= $5
 ),
-first_filed AS (
-    SELECT DISTINCT ON (obligation) obligation, filed_on, channel
+first_version AS (
+    SELECT DISTINCT ON (obligation) obligation, "return", version_no, filed_at, filed_on, channel
     FROM accepted
     ORDER BY obligation, filed_at, version_no
+),
+-- An active receipt establishes filing even before capture. Once captured,
+-- the linked version supplies the capture instant, including after correction.
+paper AS (
+    SELECT d.obligation, d.office, d.stamp_date, d.resulting_return, d.resulting_version
+    FROM paper_document d
+    JOIN filing_receipt r ON r.reference = d.receipt
+    LEFT JOIN return_version v ON v."return" = d.resulting_return AND v.version_no = d.resulting_version
+    WHERE d.obligation IN (SELECT reference FROM base)
+      AND d.state NOT IN ('corrected', 'discarded')
+      AND r.issued_at <= $5 AND (r.revoked_at IS NULL OR r.revoked_at > $5)
+      AND (v.filed_at IS NULL OR v.filed_at > $5 OR v.state NOT IN ('rejected', 'withdrawn'))
+),
+first_filed AS (
+    SELECT b.reference AS obligation, b.tax_type, b.segment, b.return_type,
+           COALESCE(p.office, b.office) AS office,
+           COALESCE(f.filed_on, p.stamp_date) AS filed_on,
+           COALESCE(f.channel, 'counter') AS channel,
+           f."return", f.version_no, f.filed_at
+    FROM base b
+    LEFT JOIN first_version f ON f.obligation = b.reference
+    LEFT JOIN paper p ON p.obligation = b.reference AND
+        (f.obligation IS NULL OR (p.resulting_return = f."return" AND p.resulting_version = f.version_no))
+    WHERE f.obligation IS NOT NULL OR p.obligation IS NOT NULL
+),
+-- Count only the first acknowledgement, even when an automatic correction
+-- posted instead of the original or a later amendment also posted.
+channel_totals AS (
+    SELECT tax_type, segment, office, return_type, channel, count(*) AS filings,
+           sum((filed_at AT TIME ZONE $8)::date - filed_on::date) FILTER (WHERE channel = 'counter') AS capture_days,
+           count(filed_at) FILTER (WHERE channel = 'counter') AS capture_count,
+           sum((posted_at AT TIME ZONE $8)::date - filed_on::date) AS posting_days,
+           count(posted_at) AS posting_count
+    FROM first_filed f
+    LEFT JOIN LATERAL (
+        SELECT min(h.recorded_at) AS posted_at FROM return_version_history h
+        WHERE f.channel = 'counter' AND h."return" = f."return" AND h.version_no >= f.version_no
+          AND h.to_state = 'posted' AND h.recorded_at <= $5
+    ) post ON true
+    GROUP BY tax_type, segment, office, return_type, channel
+),
+save_channels AS (
+    INSERT INTO performance_snapshot_channel
+        (snapshot, tax_type, segment, office, return_type, filed, electronic, by_channel,
+         capture_days, capture_count, posting_days, posting_count)
+    SELECT $1, tax_type, segment, office, return_type, sum(filings),
+           COALESCE(sum(filings) FILTER (WHERE channel <> 'counter'), 0),
+           jsonb_object_agg(channel, filings),
+           COALESCE(sum(capture_days), 0), sum(capture_count),
+           COALESCE(sum(posting_days), 0), sum(posting_count)
+    FROM channel_totals
+    GROUP BY tax_type, segment, office, return_type
 ),
 latest_filed AS (
     SELECT DISTINCT ON (obligation) obligation, nil

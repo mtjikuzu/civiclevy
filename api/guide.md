@@ -2321,6 +2321,20 @@ period uses the current quarter; an invalid period answers `422`
 `invalid_format` at `/period`. When no complete snapshot exists for the period
 the reply is `409` `report_not_ready` at `/period`.
 
+The same filters apply to `channel_rows`. Each row groups first filings by
+tax type, segment, office and return type for obligations due in the quarter.
+Paper uses the intake office and electronic filing uses the registration
+office. A valid counter receipt counts from intake, even before capture.
+An amendment does not add another filing.
+
+Divide each count in `by_channel` or the combined `electronic` count by
+`filed` for its share. A missing channel has zero filings. The existing
+`filed_electronically` measure in `rows` still uses all obligations due.
+For paper, divide `capture_days` by `capture_count` or `posting_days` by
+`posting_count` for the mean local calendar days from the stamp date.
+Only completed captures and first posting acknowledgements by the cutoff
+contribute to their respective totals. A zero count means no mean is available.
+
 ## Register data quality
 
 Any authenticated principal can export anonymous counts with
