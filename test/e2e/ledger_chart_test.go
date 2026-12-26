@@ -49,21 +49,26 @@ func TestJL31LedgerChart(t *testing.T) {
 	t.Run("level three has its root path and subtree", func(t *testing.T) {
 		t.Parallel()
 		node := journeyDecodeResponse[journeyLedgerAccount](t, "detail", get(t, "/branch3"), http.StatusOK)
-		if !slices.Equal(node.Path, []string{"0", "4000", "branch3"}) || node.GFSCode != "4" {
-			t.Fatalf("detail = %+v", node)
-		}
-		for level := 3; level < 9; level++ {
-			if node.Level != level || node.Leaf || node.ManualAllowed || len(node.Children) != 1 {
-				t.Fatalf("level %d = %+v", level, node)
-			}
-			node = node.Children[0]
-		}
-		if node.Level != 9 || !node.Leaf || node.Code != "branch9" || len(node.Children) != 0 {
-			t.Fatalf("last node = %+v", node)
-		}
+		checkJL31Subtree(t, node)
 	})
 	t.Run("one character is too short", func(t *testing.T) {
 		t.Parallel()
 		journeyRequireProblemIssue(t, "short search", get(t, "?q=1"), http.StatusUnprocessableEntity, "/q", "query_too_short")
 	})
+}
+
+func checkJL31Subtree(t *testing.T, node journeyLedgerAccount) {
+	t.Helper()
+	if !slices.Equal(node.Path, []string{"0", "4000", "branch3"}) || node.GFSCode != "4" {
+		t.Fatalf("detail = %+v", node)
+	}
+	for level := 3; level < 9; level++ {
+		if node.Level != level || node.Leaf || node.ManualAllowed || len(node.Children) != 1 {
+			t.Fatalf("level %d = %+v", level, node)
+		}
+		node = node.Children[0]
+	}
+	if node.Level != 9 || !node.Leaf || node.Code != "branch9" || len(node.Children) != 0 {
+		t.Fatalf("last node = %+v", node)
+	}
 }
