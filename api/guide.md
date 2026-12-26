@@ -656,6 +656,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | --- | --- | --- |
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
+| GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
@@ -2405,6 +2406,18 @@ taxpayer receives 404.
 that revision. For example, a TAXLB debit of `123.45` and credit of `23.45`
 give a balance of `100.00`. A negative balance indicates a net credit.
 An account with no lines has an empty component list.
+
+Use `GET /api/v1/taxpayer-accounts/ACC-1/statement?from=2026-01-01&to=2026-12-31&as_of=2026-06-30&recorded_before=2026-06-30T00:00:00Z`
+for an interim statement. The inclusive effective-day range is `from` to `to`.
+`as_of` optionally caps effective days, and `recorded_before` omits journals
+recorded after that RFC 3339 instant, so the same request shows what was known
+earlier. The reply gives the signed debit-less-credit `opening_balance`, the
+account lines in effective order with `debit` and `credit`, and the
+`closing_balance`, where opening plus the lines equals closing. A `from` after
+`to` or an invalid date returns 422 `range_invalid` at `/from`, a future
+recording cutoff returns 422 `cutoff_in_future` at `/recorded_before`, and an
+unrelated taxpayer receives 404. Officer reads are protected reads and leave a
+record.
 
 Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
 posting order, with debits before credits and an empty line list for a nil

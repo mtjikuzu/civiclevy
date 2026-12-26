@@ -16,9 +16,10 @@ import (
 
 // Account and journal inquiry routes.
 const (
-	RegistrationAccountsPath = "/api/v1/registrations/{registration_reference}/taxpayer-accounts"
-	TaxpayerAccountPath      = "/api/v1/taxpayer-accounts/{account}"
-	JournalPath              = "/api/v1/journals/{journal_reference}"
+	RegistrationAccountsPath     = "/api/v1/registrations/{registration_reference}/taxpayer-accounts"
+	TaxpayerAccountPath          = "/api/v1/taxpayer-accounts/{account}"
+	TaxpayerAccountStatementPath = "/api/v1/taxpayer-accounts/{account}/statement"
+	JournalPath                  = "/api/v1/journals/{journal_reference}"
 )
 
 // ScopeLookup returns current registry authority for a self-service read.
@@ -36,6 +37,7 @@ func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup 
 	mux := httproute.NewMux()
 	mux.Handle(RegistrationAccountsPath, accounts.serve, access)
 	mux.Handle(TaxpayerAccountPath, accounts.serve, access)
+	mux.Handle(TaxpayerAccountStatementPath, accounts.serveStatement, access)
 	mux.Handle(JournalPath, journals.serve, httproute.GET(httproute.Access{
 		Roles: roles, Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Officers with read_account and an assigned office covering every taxpayer account in the journal.",

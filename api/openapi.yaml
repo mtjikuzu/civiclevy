@@ -903,6 +903,58 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayer-accounts/{account}/statement:
+    get:
+      operationId: get_api_v1_taxpayer_accounts_account_statement
+      tags: [Accounting]
+      summary: Read an interim statement for a taxpayer account
+      description: Returns the opening balance, the account's lines in effective order with debit and credit, and the closing balance for the inclusive effective-day range from and to. The signed balance is debit less credit. as_of caps effective days; recorded_before excludes journals recorded after that RFC 3339 instant so a statement reads as it stood. An existing mandate without the required scope returns 403 mandate_action_missing. A from date after to returns 422 range_invalid at /from, and a recorded_before in the future returns 422 cutoff_in_future at /recorded_before.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+        - { name: from, in: query, required: true, description: Inclusive first effective day in YYYY-MM-DD format. A missing or invalid date or a from after to gives range_invalid at /from., schema: { type: string, format: date }, example: '2026-01-01' }
+        - { name: to, in: query, required: true, description: Inclusive last effective day in YYYY-MM-DD format., schema: { type: string, format: date }, example: '2026-12-31' }
+        - { name: as_of, in: query, required: false, description: Optional effective-day cap in YYYY-MM-DD format., schema: { type: string, format: date }, example: '2026-06-30' }
+        - { name: recorded_before, in: query, required: false, description: Optional RFC 3339 recording cutoff. Lines recorded after it are absent. A future instant gives cutoff_in_future at /recorded_before., schema: { type: string, format: date-time }, example: '2026-06-30T00:00:00Z' }
+      responses:
+        '200':
+          description: Interim statement for the account and range
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountStatement' }
+              example:
+                account_reference: ACC-1
+                currency: example
+                from: '2026-01-01'
+                to: '2026-12-31'
+                as_of: '2026-06-30'
+                recorded_before: '2026-06-30T00:00:00Z'
+                opening_balance: '0.00'
+                lines:
+                  - journal_reference: JRN-000001
+                    business_reference: RET-1/v1/post/1
+                    source: urn:civiclevy:filing
+                    kind: assessment
+                    effective_on: '2026-01-25'
+                    recorded_at: '2026-06-15T10:00:00Z'
+                    line_no: 1
+                    ledger_account: '1100'
+                    component: TAXLB
+                    debit: '123.45'
+                    credit: '0.00'
+                closing_balance: '123.45'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/journals/{journal_reference}:
     get:
       operationId: get_api_v1_journals_journal_reference
@@ -13303,6 +13355,36 @@ components:
                   debit: { type: string, example: '123.45' }
                   credit: { type: string, example: '23.45' }
                   balance: { type: string, example: '100.00' }
+    AccountStatement:
+      type: object
+      required: [account_reference, currency, from, to, opening_balance, lines, closing_balance]
+      properties:
+        account_reference: { type: string }
+        currency: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        as_of: { type: string, format: date }
+        recorded_before: { type: string, format: date-time }
+        opening_balance: { type: string, example: '0.00' }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/AccountStatementLine' }
+        closing_balance: { type: string, example: '123.45' }
+    AccountStatementLine:
+      type: object
+      required: [journal_reference, business_reference, source, kind, effective_on, recorded_at, line_no, ledger_account, debit, credit]
+      properties:
+        journal_reference: { type: string }
+        business_reference: { type: string }
+        source: { type: string }
+        kind: { type: string }
+        effective_on: { type: string, format: date }
+        recorded_at: { type: string, format: date-time }
+        line_no: { type: integer, minimum: 1 }
+        ledger_account: { type: string }
+        component: { type: string }
+        debit: { type: string, example: '123.45' }
+        credit: { type: string, example: '0.00' }
     PostedJournal:
       type: object
       required: [journal_reference, recorded_at, posting_period, actor, pack_version, entries]
