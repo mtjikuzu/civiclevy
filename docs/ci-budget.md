@@ -15,6 +15,22 @@ ran from 09:25:59 to 09:34:59 UTC.
 | SonarQube Cloud scan | 99 |
 | All other work | 114 |
 
+## Sealed template results (A0d)
+
+On 26 December 2026, the `go test` step fell by **44 seconds** between
+these two runs. Test times come from each run's `ci-times.json` artifact.
+
+| Run | Test seconds | Full job seconds |
+| --- | ---: | ---: |
+| [Before, main at `2893c2e0`](https://github.com/mtjikuzu/civiclevy/actions/runs/51947426987/job/160612613283) | 339 | 587 |
+| [After, pull request merge commit `50d2b667`](https://github.com/mtjikuzu/civiclevy/actions/runs/51949152499/job/160616910842) | 295 | 502 |
+
+The test step missed the 230-second target by **65 seconds**.
+`internal/registration` was the longest package at 192.692 seconds,
+followed by `test/e2e` at 68.443 seconds. The next CI recovery item,
+**Reduce registration test time**, should profile the slowest registration
+tests and their setup before the next ledger item merges.
+
 ## Test budget
 
 Bring `go test` to **230 seconds or less before adding any ledger tests**.
