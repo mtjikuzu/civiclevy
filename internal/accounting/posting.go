@@ -27,11 +27,12 @@ type journalPoster struct {
 }
 
 type journalRequest struct {
-	Actor          domain.PrincipalID
-	Office         string
-	Correlation    string
-	Entries        []postingEntry
-	NewLiabilities []initialDueDate
+	Actor                         domain.PrincipalID
+	Office                        string
+	Correlation                   string
+	Entries                       []postingEntry
+	Voucher, ReasonCode, Evidence string
+	NewLiabilities                []initialDueDate
 }
 
 type postingEntry struct {
@@ -92,58 +93,64 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	if err != nil {
 		return postedJournal{}, err
 	}
-	j, err := startJournal(ctx, tx, p.pack, req.Actor, at, day)
+	return p.recordJournal(ctx, tx, req, resolvedJournal{at, day, entries, digests, rules})
+}
+
+type resolvedJournal struct {
+	at             time.Time
+	day            string
+	entries        []resolvedEntry
+	digests, rules []string
+}
+
+// Both rule-based and maker-drafted journals use one append, chain, audit
+// and publication path after resolving their respective lines.
+func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journalRequest, resolved resolvedJournal) (postedJournal, error) {
+	at := resolved.at
+	j, err := startJournal(ctx, tx, p.pack, req, at, resolved.day)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("insert journal: %w", err)
 	}
-	for i, entry := range entries {
-		id, err := insertPostingEntry(ctx, tx, j.ID, entry, p.pack.Currency, digests[i])
+	for i, entry := range resolved.entries {
+		id, err := insertPostingEntry(ctx, tx, j.ID, entry, p.pack.Currency, resolved.digests[i])
 		if err != nil {
 			return postedJournal{}, fmt.Errorf("insert %s entry: %w", entry.Kind, err)
 		}
 		j.EntryIDs = append(j.EntryIDs, id)
 	}
-	if err := p.finishJournal(ctx, tx, j, req, rules); err != nil {
+	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
 		return postedJournal{}, err
+	}
+	// WriteHistory also appends the mutation audit. Freeze both at the journal instant.
+	writer := audit.NewWriter(clock.NewFixedClock(at))
+	err = writer.WriteHistory(ctx, tx, audit.HistoryRecord{
+		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
+		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
+		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
+		Metadata: map[string]any{"posting_rules": resolved.rules, packVersionKey: p.pack.Edition},
+	})
+	if err != nil {
+		return postedJournal{}, err
+	}
+	created, err := recordInitialDueDates(ctx, tx, j.RecordedAt, req.NewLiabilities)
+	if err != nil {
+		return postedJournal{}, fmt.Errorf("record liability due dates: %w", err)
+	}
+	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
+		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
+	}
+	if err := publishSettlementChanges(ctx, tx, j, created, p.pack.FractionalDigits); err != nil {
+		return postedJournal{}, fmt.Errorf("publish liability settlements: %w", err)
 	}
 	return j, nil
 }
 
-// Finish only new journals, after every entry has updated the projections.
-func (p journalPoster) finishJournal(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, rules []string) error {
-	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
-		return err
-	}
-	// WriteHistory also appends the mutation audit. Freeze both at the journal instant.
-	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
-	err := writer.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
-		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
-		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
-		Metadata: map[string]any{"posting_rules": rules, packVersionKey: p.pack.Edition},
-	})
-	if err != nil {
-		return err
-	}
-	created, err := recordInitialDueDates(ctx, tx, j.RecordedAt, req.NewLiabilities)
-	if err != nil {
-		return fmt.Errorf("record liability due dates: %w", err)
-	}
-	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
-		return fmt.Errorf("publish account balances: %w", err)
-	}
-	if err := publishSettlementChanges(ctx, tx, j, created, p.pack.FractionalDigits); err != nil {
-		return fmt.Errorf("publish liability settlements: %w", err)
-	}
-	return nil
-}
-
-func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, actor domain.PrincipalID, at time.Time, day string) (postedJournal, error) {
+func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, req journalRequest, at time.Time, day string) (postedJournal, error) {
 	period, err := openPeriod(ctx, tx, pack, day, at)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("open posting period: %w", err)
 	}
-	return insertJournal(ctx, tx, actor, at, period, pack.Edition)
+	return req.insertJournal(ctx, tx, at, period, pack.Edition)
 }
 
 func (p journalPoster) postingAccounts(entries []postingEntry) ([]int64, error) {
