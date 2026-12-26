@@ -1,7 +1,6 @@
 package paper
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,18 +65,16 @@ type captureContent struct {
 }
 
 type captureDocument struct {
-	reference             string
-	registrationReference string
-	returnType            string
-	obligation            string
-	office                string
-	captureMode           string
-	state                 string
-	batch                 string
-	periodStart           string
-	segment               string
-	viewState             string
-	revision              int
+	reference   string
+	returnType  string
+	office      string
+	captureMode string
+	state       string
+	batch       string
+	periodStart string
+	segment     string
+	viewState   string
+	revision    int
 }
 
 type captureAttemptRecord struct {
@@ -142,25 +139,25 @@ func (s *Service) captureAttemptInTx(ctx context.Context, tx pgx.Tx,
 		return CaptureAttemptView{}, domain.NewConflict(domain.ReasonCapturePassTaken,
 			pointerCapturePass, "another capture pass is already open for this paper document")
 	}
-	doc, err := loadCaptureDocument(ctx, tx, documentRef, true)
+	doc, err := loadCaptureDocument(ctx, tx, documentRef)
 	if err != nil {
 		return CaptureAttemptView{}, err
 	}
 	if err := s.authorizeCaptureAttempt(actor, doc); err != nil {
 		return CaptureAttemptView{}, err
 	}
-	attempts, err := loadCaptureAttempts(ctx, tx, doc.reference)
+	officers, err := loadCaptureOfficers(ctx, tx, doc.reference)
 	if err != nil {
 		return CaptureAttemptView{}, err
 	}
-	nextPass, err := s.checkCaptureState(ctx, tx, actor, doc, attempts)
+	nextPass, err := s.checkCaptureState(ctx, tx, actor, doc, officers)
 	if err != nil {
 		return CaptureAttemptView{}, err
 	}
 	if in == nil {
 		return openCapturePass(ctx, tx, actor, doc, nextPass)
 	}
-	return s.saveCapturePass(ctx, tx, actor, doc, attempts, nextPass, *in)
+	return s.saveCapturePass(ctx, tx, actor, doc, nextPass, *in)
 }
 
 func openCapturePass(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -197,22 +194,18 @@ func captureLock(ctx context.Context, tx pgx.Tx, documentRef string) (bool, erro
 }
 
 func loadCaptureDocument(ctx context.Context, q paperDocumentQueryer, ref string,
-	forUpdate bool,
 ) (captureDocument, error) {
-	query := `SELECT d.reference, d.registration_reference, d.return_type, d.obligation,
+	query := `SELECT d.reference, d.return_type,
 	        d.office, d.capture_mode, d.state, d.batch, d.revision,
 	        o.period_start, COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
 	 FROM paper_document d
 	 JOIN obligation o ON o.reference = d.obligation
 	 LEFT JOIN registration_view rv
 	   ON rv.registration_reference = d.registration_reference
-	 WHERE d.reference = $1`
-	if forUpdate {
-		query += ` FOR UPDATE OF d`
-	}
+	 WHERE d.reference = $1 FOR UPDATE OF d`
 	var doc captureDocument
 	err := q.QueryRow(ctx, query, ref).Scan(
-		&doc.reference, &doc.registrationReference, &doc.returnType, &doc.obligation,
+		&doc.reference, &doc.returnType,
 		&doc.office, &doc.captureMode, &doc.state, &doc.batch, &doc.revision,
 		&doc.periodStart, &doc.segment, &doc.viewState)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -255,7 +248,7 @@ func captureMaxPasses(captureMode string) int {
 }
 
 func (s *Service) checkCaptureState(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, doc captureDocument, attempts []captureAttemptRecord,
+	actor auth.Principal, doc captureDocument, officers []string,
 ) (int, error) {
 	if doc.state == captureStateCaptured {
 		return 0, captureAlreadyComplete()
@@ -271,7 +264,7 @@ func (s *Service) checkCaptureState(ctx context.Context, tx pgx.Tx,
 		return 0, domain.NewConflict(domain.ReasonInvalidState, pointerCaptureState,
 			"the paper document is not ready for capture")
 	}
-	if len(attempts) >= captureMaxPasses(doc.captureMode) {
+	if len(officers) >= captureMaxPasses(doc.captureMode) {
 		return 0, captureAlreadyComplete()
 	}
 	if doc.captureMode == countrypack.CaptureModeFront {
@@ -281,7 +274,7 @@ func (s *Service) checkCaptureState(ctx context.Context, tx pgx.Tx,
 	} else if err := requireCaptureAllocation(ctx, tx, doc); err != nil {
 		return 0, err
 	}
-	return checkCaptureSeparation(actor, doc.captureMode, attempts)
+	return checkCaptureSeparation(actor, doc.captureMode, officers)
 }
 
 func captureModeSupported(mode string) bool {
@@ -289,31 +282,22 @@ func captureModeSupported(mode string) bool {
 }
 
 func requireCaptureAllocation(ctx context.Context, tx pgx.Tx, doc captureDocument) error {
-	if doc.batch == "" {
-		return captureNotAllocated()
-	}
-	var state, allocatedTo string
-	err := tx.QueryRow(ctx,
-		`SELECT state, allocated_to FROM paper_batch WHERE reference = $1`,
-		doc.batch).Scan(&state, &allocatedTo)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return captureNotAllocated()
-	}
+	allocated, err := batchAllocatedForCapture(ctx, tx, doc.batch, true)
 	if err != nil {
-		return fmt.Errorf("load paper batch %s for capture: %w", doc.batch, err)
+		return err
 	}
-	if state != BatchStateAllocated || allocatedTo == "" {
+	if !allocated {
 		return captureNotAllocated()
 	}
 	return nil
 }
 
 func checkCaptureSeparation(actor auth.Principal, captureMode string,
-	attempts []captureAttemptRecord,
+	officers []string,
 ) (int, error) {
-	nextPass := len(attempts) + 1
+	nextPass := len(officers) + 1
 	if captureMode == countrypack.CaptureModeDouble && nextPass == 2 &&
-		attempts[0].officer == actor.ID.String() {
+		officers[0] == actor.ID.String() {
 		return 0, domain.NewForbidden(domain.ReasonSeparationOfDuties, pointerCaptureOfficer,
 			"the officer who keyed the first capture pass cannot key the second pass")
 	}
@@ -339,7 +323,7 @@ func openCaptureDocument(ctx context.Context, tx pgx.Tx, doc captureDocument,
 }
 
 func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, doc captureDocument, attempts []captureAttemptRecord,
+	actor auth.Principal, doc captureDocument,
 	nextPass int, in CaptureAttemptInput,
 ) (CaptureAttemptView, error) {
 	definition, ok := s.pack.ReturnDefinition(doc.returnType, doc.periodStart)
@@ -347,11 +331,7 @@ func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
 		return CaptureAttemptView{}, fmt.Errorf(
 			"return type %s has no definition for %s", doc.returnType, doc.periodStart)
 	}
-	fields := in.Fields
-	if fields == nil {
-		fields = map[string]json.RawMessage{}
-	}
-	normalized, issues := filing.NormalizeImportedFields(definition, s.pack, fields)
+	normalized, issues := filing.NormalizeImportedFields(definition, s.pack, in.Fields)
 	if len(issues) > 0 {
 		return CaptureAttemptView{}, &ValidationError{Issues: issues}
 	}
@@ -364,81 +344,58 @@ func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
 		return CaptureAttemptView{}, err
 	}
 	now := s.clock.Now().UTC()
-	if err := insertCaptureAttempt(ctx, tx, captureAttemptRecord{
+	matchesFirst, err := insertCaptureAttempt(ctx, tx, captureAttemptRecord{
 		passNo: nextPass, officer: actor.ID.String(), content: content,
 		completedAt: now,
-	}, doc.reference); err != nil {
+	}, doc.reference)
+	if err != nil {
 		return CaptureAttemptView{}, err
 	}
-	if capturePassesComplete(doc.captureMode, nextPass, attempts, content) {
+	if doc.captureMode != countrypack.CaptureModeDouble || matchesFirst {
 		doc, err = moveCaptureDocument(ctx, tx, doc, captureStateCaptured)
 		if err != nil {
 			return CaptureAttemptView{}, err
 		}
 	}
-	completedAt := now.UTC()
 	return CaptureAttemptView{
 		Document: doc.reference, PassNo: nextPass, Officer: actor.ID.String(),
 		DocumentState: doc.state, Fields: normalized, Schedules: in.Schedules,
-		Completed: true, CompletedAt: &completedAt, DocumentRevision: doc.revision,
+		Completed: true, CompletedAt: &now, DocumentRevision: doc.revision,
 	}, nil
 }
 
-func capturePassesComplete(captureMode string, nextPass int,
-	attempts []captureAttemptRecord, content []byte,
-) bool {
-	if captureMode != countrypack.CaptureModeDouble {
-		return true
-	}
-	if nextPass < 2 || len(attempts) == 0 {
-		return false
-	}
-	first, okFirst := canonicalCaptureJSON(attempts[0].content)
-	second, okSecond := canonicalCaptureJSON(content)
-	return okFirst && okSecond && bytes.Equal(first, second)
-}
-
-func canonicalCaptureJSON(raw []byte) ([]byte, bool) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return nil, false
-	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return nil, false
-	}
-	return encoded, true
-}
-
+// Compare both JSONB objects in the database. Only the agreement flag leaves
+// PostgreSQL, and object key order cannot affect the comparison.
 func insertCaptureAttempt(ctx context.Context, tx pgx.Tx, attempt captureAttemptRecord,
 	documentRef string,
-) error {
-	_, err := tx.Exec(ctx,
+) (bool, error) {
+	var matches bool
+	err := tx.QueryRow(ctx,
 		`INSERT INTO capture_attempt
 		 (document, pass_no, officer, content, completed_at)
-		 VALUES ($1, $2, $3, $4, $5)`,
+		 VALUES ($1, $2, $3, $4, $5)
+		 RETURNING pass_no = 2 AND EXISTS (
+		     SELECT 1 FROM capture_attempt first_pass
+		     WHERE first_pass.document = $1 AND first_pass.pass_no = 1
+		       AND first_pass.content = $4
+		 )`,
 		documentRef, attempt.passNo, attempt.officer, attempt.content,
-		attempt.completedAt.UTC())
+		attempt.completedAt).Scan(&matches)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return domain.NewConflict(domain.ReasonCapturePassTaken, pointerCapturePass,
+			return false, domain.NewConflict(domain.ReasonCapturePassTaken, pointerCapturePass,
 				"this capture pass or officer is already recorded for the paper document")
 		}
-		return fmt.Errorf("insert capture attempt %d for %s: %w",
+		return false, fmt.Errorf("insert capture attempt %d for %s: %w",
 			attempt.passNo, documentRef, err)
 	}
-	return nil
+	return matches, nil
 }
 
 func moveCaptureDocument(ctx context.Context, tx pgx.Tx, doc captureDocument,
 	to string,
 ) (captureDocument, error) {
-	if doc.state == to {
-		return doc, nil
-	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE paper_document
 		 SET state = $2, revision = revision + 1
@@ -457,29 +414,16 @@ func moveCaptureDocument(ctx context.Context, tx pgx.Tx, doc captureDocument,
 	return doc, nil
 }
 
-func loadCaptureAttempts(ctx context.Context, q paperDocumentQueryer,
-	documentRef string,
-) ([]captureAttemptRecord, error) {
-	rows, err := q.Query(ctx,
-		`SELECT pass_no, officer, content, completed_at
-		 FROM capture_attempt WHERE document = $1 ORDER BY pass_no`, documentRef)
+// Pass selection never needs the content of a saved attempt.
+func loadCaptureOfficers(ctx context.Context, q paperDocumentQueryer, documentRef string) ([]string, error) {
+	var officers []string
+	err := q.QueryRow(ctx, `SELECT ARRAY(
+		SELECT officer FROM capture_attempt WHERE document = $1 ORDER BY pass_no
+	)`, documentRef).Scan(&officers)
 	if err != nil {
-		return nil, fmt.Errorf("load capture attempts for %s: %w", documentRef, err)
+		return nil, fmt.Errorf("load capture officers for %s: %w", documentRef, err)
 	}
-	defer rows.Close()
-	attempts := make([]captureAttemptRecord, 0, 2)
-	for rows.Next() {
-		var attempt captureAttemptRecord
-		if err := rows.Scan(&attempt.passNo, &attempt.officer, &attempt.content,
-			&attempt.completedAt); err != nil {
-			return nil, fmt.Errorf("scan capture attempt for %s: %w", documentRef, err)
-		}
-		attempts = append(attempts, attempt)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate capture attempts for %s: %w", documentRef, err)
-	}
-	return attempts, nil
+	return officers, nil
 }
 
 func (s *Service) captureWorkspace(ctx context.Context, actor auth.Principal,
@@ -493,7 +437,7 @@ func (s *Service) captureWorkspace(ctx context.Context, actor auth.Principal,
 		return nil, nil
 	}
 	if doc.captureMode != countrypack.CaptureModeFront {
-		allocated, err := s.batchAllocatedForWorkspace(ctx, doc.batch)
+		allocated, err := batchAllocatedForCapture(ctx, s.store, doc.batch, false)
 		if err != nil {
 			return nil, err
 		}
@@ -501,14 +445,14 @@ func (s *Service) captureWorkspace(ctx context.Context, actor auth.Principal,
 			return nil, nil
 		}
 	}
-	attempts, err := loadCaptureAttempts(ctx, s.store, doc.reference)
+	officers, err := loadCaptureOfficers(ctx, s.store, doc.reference)
 	if err != nil {
 		return nil, err
 	}
-	if len(attempts) >= captureMaxPasses(doc.captureMode) {
+	if len(officers) >= captureMaxPasses(doc.captureMode) {
 		return nil, nil
 	}
-	passNo, err := checkCaptureSeparation(actor, doc.captureMode, attempts)
+	passNo, err := checkCaptureSeparation(actor, doc.captureMode, officers)
 	if err != nil {
 		return nil, err
 	}
@@ -524,21 +468,19 @@ func captureDocumentOpenForWorkspace(doc captureDocument) bool {
 	return captureModeSupported(doc.captureMode)
 }
 
-func (s *Service) batchAllocatedForWorkspace(ctx context.Context,
-	batch string,
-) (bool, error) {
-	if batch == "" {
-		return false, nil
+func batchAllocatedForCapture(ctx context.Context, q paperDocumentQueryer, batch string, lock bool) (bool, error) {
+	query := `SELECT state = $2 AND allocated_to <> '' FROM paper_batch WHERE reference = $1`
+	if lock {
+		// Keep the allocation stable until this pass commits.
+		query += ` FOR SHARE`
 	}
-	var state, allocatedTo string
-	err := s.store.QueryRow(ctx,
-		`SELECT state, allocated_to FROM paper_batch WHERE reference = $1`,
-		batch).Scan(&state, &allocatedTo)
+	var allocated bool
+	err := q.QueryRow(ctx, query, batch, BatchStateAllocated).Scan(&allocated)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("load paper batch %s for capture workspace: %w", batch, err)
+		return false, fmt.Errorf("load paper batch %s for capture: %w", batch, err)
 	}
-	return state == BatchStateAllocated && allocatedTo != "", nil
+	return allocated, nil
 }

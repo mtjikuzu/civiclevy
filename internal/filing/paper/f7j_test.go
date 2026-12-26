@@ -3,6 +3,8 @@ package paper
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const (
@@ -200,6 +203,14 @@ func TestF7jDoubleCaptureBlindSeparationAndAgreement(t *testing.T) {
 		t.Fatalf("document after pass 1 = %s rev %d, want in_capture rev 3", state, revision)
 	}
 
+	f7jAssertSeparation(t, env, document, officerA)
+	f7jAssertBlindWorkspace(t, env, document, officerB)
+	f7jAssertAgreement(t, env, document, officerB)
+}
+
+func f7jAssertSeparation(t *testing.T, env *f7bEnv, document string, officerA auth.Principal) {
+	t.Helper()
+	fields := f7jFields()
 	before := f7jSnapshot(t, env)
 	f7jAssertRefusal(t, env, before,
 		f7jPost(t, env.handler, officerA, document, ""),
@@ -221,28 +232,40 @@ func TestF7jDoubleCaptureBlindSeparationAndAgreement(t *testing.T) {
 	if got := f7jSnapshot(t, env); got != before {
 		t.Fatalf("direct insert changed paper state: before=%s after=%s", before, got)
 	}
+}
 
+func f7jAssertBlindWorkspace(t *testing.T, env *f7bEnv, document string, officerB auth.Principal) {
+	t.Helper()
+	before := f7jSnapshot(t, env)
 	openedRec := f7jPost(t, env.handler, officerB, document, "")
 	opened := f7jDecodeAttempt(t, openedRec)
 	if opened.PassNo != 2 || opened.Officer != f7iCaptureB ||
 		opened.DocumentState != DocumentStateInCapture || opened.Completed ||
-		opened.CompletedAt != nil || len(opened.Fields) != 0 ||
-		strings.Contains(openedRec.Body.String(), f7jSalesAmount) {
+		opened.CompletedAt != nil || opened.Fields == nil || len(opened.Fields) != 0 {
 		t.Fatalf("opened second pass = %+v; body=%s", opened, openedRec.Body.String())
 	}
 
 	readRec := f7bGet(t, env.handler, officerB, http.MethodGet, document)
 	read := f7bDecodeDocument(t, readRec, http.StatusOK)
 	if read.Capture == nil || read.Capture.PassNo != 2 ||
-		len(read.Capture.Fields) != 0 ||
-		strings.Contains(readRec.Body.String(), f7jSalesAmount) ||
-		strings.Contains(readRec.Body.String(), f7jSalesBox) {
+		read.Capture.Fields == nil || len(read.Capture.Fields) != 0 {
 		t.Fatalf("second pass document read = %+v; body=%s", read, readRec.Body.String())
+	}
+	for key, value := range f7jFields() {
+		for _, response := range []string{openedRec.Body.String(), readRec.Body.String()} {
+			if strings.Contains(response, key) || strings.Contains(response, fmt.Sprint(value)) {
+				t.Fatalf("second pass revealed first pass field %s: %s", key, response)
+			}
+		}
 	}
 	if got := f7jSnapshot(t, env); got != before {
 		t.Fatalf("opening a pass changed paper state: before=%s after=%s", before, got)
 	}
+}
 
+func f7jAssertAgreement(t *testing.T, env *f7bEnv, document string, officerB auth.Principal) {
+	t.Helper()
+	fields := f7jFields()
 	captured := f7jSave(t, env, officerB, document, fields)
 	if captured.PassNo != 2 || captured.Officer != f7iCaptureB ||
 		captured.DocumentState != captureStateCaptured || !captured.Completed ||
@@ -284,7 +307,7 @@ func TestF7jOpenMovesBatchedDocumentToCapture(t *testing.T) {
 	document := batch.Documents[0].Reference
 	officerA := f7iOfficer(f7iCaptureA, "A")
 
-	rec := f7jPost(t, env.handler, officerA, document, "")
+	rec := f7jPost(t, env.handler, officerA, document, "{}")
 	opened := f7jDecodeAttempt(t, rec)
 	if opened.PassNo != 1 || opened.DocumentState != DocumentStateInCapture ||
 		opened.Completed || len(opened.Fields) != 0 || opened.DocumentRevision != 3 {
@@ -330,6 +353,10 @@ func TestF7jDifferingPassesStayInCapture(t *testing.T) {
 		t.Fatalf("document with differing passes = %s rev %d, want in_capture rev 3", state, revision)
 	}
 	before := f7jSnapshot(t, env)
+	read := f7bDecodeDocument(t, f7bGet(t, env.handler, officerB, http.MethodGet, document), http.StatusOK)
+	if read.Capture != nil {
+		t.Fatalf("two saved passes exposed another workspace: %+v", read.Capture)
+	}
 	f7jAssertRefusal(t, env, before,
 		f7jPost(t, env.handler, officerA, document, ""),
 		http.StatusConflict, f7jPointerState, f7jReasonCaptureComplete)
@@ -421,6 +448,8 @@ func TestF7jRefusesUnallocatedWrongRoleScopeAndBadContent(t *testing.T) {
 			status: http.StatusForbidden, pointer: f7jPointerRoles, reason: f7jReasonRoleMissing},
 		{name: "intake on double", actor: f7bIntake(), body: "",
 			status: http.StatusForbidden, pointer: f7jPointerRoles, reason: f7jReasonRoleMissing},
+		{name: "missing office", actor: f7iOfficer(f7iCaptureB, ""), status: http.StatusForbidden,
+			pointer: f7jPointerOffice, reason: f7jReasonOfficeScope},
 		{name: "office B", actor: f7iOfficer("principal-capture-c", "B"), body: "",
 			status: http.StatusForbidden, pointer: f7jPointerOffice, reason: f7jReasonOfficeScope},
 		{name: "first officer opens second", actor: officerA, body: "",
@@ -453,10 +482,13 @@ func TestF7jRefusesUnallocatedWrongRoleScopeAndBadContent(t *testing.T) {
 		f7jPostNoPrincipal(t, env.handler, document, ""),
 		http.StatusUnauthorized, "", "")
 	item := f7bRequest(t, env.handler, officerB, http.MethodGet, f7jPath(document))
-	f7bAssertProblem(t, item, http.StatusMethodNotAllowed, "", "")
-	if got := f7jSnapshot(t, env); got != before {
-		t.Fatalf("method refusal changed capture state: before=%s after=%s", before, got)
+	f7jAssertRefusal(t, env, before, item, http.StatusMethodNotAllowed, "", "")
+	if _, err := env.st.Exec(t.Context(), `UPDATE registration_view SET view_state = 'bootstrapping'`); err != nil {
+		t.Fatal(err)
 	}
+	f7jAssertRefusal(t, env, f7jSnapshot(t, env),
+		f7jPost(t, env.handler, officerB, document, ""),
+		http.StatusConflict, "/registration_reference", "registration_view_not_ready")
 }
 
 func TestF7jRefusesReceivedAndBarcodeDocuments(t *testing.T) {
@@ -496,28 +528,52 @@ func TestF7jConcurrentPassReturnsPassTaken(t *testing.T) {
 	f7jSave(t, env, officerA, document, f7jFields())
 	before := f7jSnapshot(t, env)
 
-	held := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan error, 1)
-	go func() {
-		done <- env.st.WithTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx,
-				`SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))`,
-				captureLockNamespace, document); err != nil {
-				return err
-			}
-			close(held)
-			<-release
-			return nil
-		})
-	}()
-	<-held
-	f7jAssertRefusal(t, env, before,
-		f7jPost(t, env.handler, officerB, document, ""),
-		http.StatusConflict, f7jPointerPass, f7jReasonPassTaken)
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatalf("release capture lock: %v", err)
+	var refused *httptest.ResponseRecorder
+	err := env.st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		locked, err := captureLock(ctx, tx, document)
+		if err != nil {
+			return err
+		}
+		if !locked {
+			return errors.New("second pass was already locked")
+		}
+		req := httptest.NewRequestWithContext(auth.WithPrincipal(ctx, officerB),
+			http.MethodPost, f7jPath(document), nil)
+		refused = httptest.NewRecorder()
+		env.handler.ServeHTTP(refused, req)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("hold capture lock: %v", err)
+	}
+	f7jAssertRefusal(t, env, before, refused, http.StatusConflict, f7jPointerPass, f7jReasonPassTaken)
+	saved := f7jSave(t, env, officerB, document, f7jFields())
+	if saved.PassNo != 2 || saved.DocumentState != captureStateCaptured {
+		t.Fatalf("capture after releasing lock = %+v", saved)
+	}
+}
+
+func TestF7jRefusesMissingDocument(t *testing.T) {
+	t.Parallel()
+	f := f7hSentBatch(t)
+	missing := f.batch.Documents[0].Reference
+	f7fDecodeBatch(t, f7gMove(t, f, f7gSecondDispatchOfficer(), f7gActionReceipt,
+		f7hReceiptBody(f7gBatchCount-1, missing)))
+	before := f7jSnapshot(t, f.env)
+	f7jAssertRefusal(t, f.env, before,
+		f7jPost(t, f.env.handler, f7iOfficer(f7iCaptureA, "A"), missing, ""),
+		http.StatusConflict, f7jPointerState, "invalid_state")
+}
+
+func f7jAssertWriteConflict(t *testing.T, env *f7bEnv, before string, err error, pointer string, reason domain.Code) {
+	t.Helper()
+	var conflict *domain.Error
+	if !errors.As(err, &conflict) || conflict.Code() != domain.CodeConflict ||
+		conflict.Pointer() != pointer || conflict.Reason() != reason || conflict.Conflict().Detail == "" {
+		t.Fatalf("capture write = %v, want conflict %s at %s", err, reason, pointer)
+	}
+	if got := f7jSnapshot(t, env); got != before {
+		t.Fatalf("refused capture write changed paper state: %s", got)
 	}
 }
 
@@ -527,17 +583,35 @@ func TestF7jDatabaseRulesAppendOnlyAndDistinctOfficers(t *testing.T) {
 	document := f7jAllocatedDoc(t, env)
 	f7jSave(t, env, f7iOfficer(f7iCaptureA, "A"), document, f7jFields())
 
+	before := f7jSnapshot(t, env)
+	err := env.st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, err := insertCaptureAttempt(ctx, tx, captureAttemptRecord{
+			passNo: 1, officer: f7iCaptureB, content: []byte("{}"), completedAt: f7bInstant,
+		}, document)
+		return err
+	})
+	f7jAssertWriteConflict(t, env, before, err, f7jPointerPass, domain.ReasonCapturePassTaken)
+	err = env.st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		stale := captureDocument{reference: document, state: DocumentStateInCapture, revision: 2}
+		_, err := moveCaptureDocument(ctx, tx, stale, captureStateCaptured)
+		return err
+	})
+	f7jAssertWriteConflict(t, env, before, err, f7jPointerState, domain.ReasonInvalidState)
+
 	if _, err := env.st.Exec(t.Context(),
 		`UPDATE capture_attempt SET officer = $2 WHERE document = $1 AND pass_no = 1`,
 		document, f7iCaptureB); err == nil {
 		t.Fatal("capture attempt update succeeded, want append-only refusal")
 	}
+	if got := f7jSnapshot(t, env); got != before {
+		t.Fatalf("refused update changed paper state: %s", got)
+	}
 	if _, err := env.st.Exec(t.Context(),
 		`DELETE FROM capture_attempt WHERE document = $1`, document); err == nil {
 		t.Fatal("capture attempt delete succeeded, want append-only refusal")
 	}
-	if got := f7jSnapshot(t, env); !strings.Contains(got, "principal-capture-a") {
-		t.Fatalf("capture attempt snapshot lost pass 1: %s", got)
+	if got := f7jSnapshot(t, env); got != before {
+		t.Fatalf("refused delete changed paper state: %s", got)
 	}
 }
 
