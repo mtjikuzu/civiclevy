@@ -12,35 +12,11 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
-	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func f6iOpenStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
-	base := storetest.MigratedURL(t)
-	registry, err := store.New(t.Context(), base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	if err := registry.Init(t.Context()); err != nil {
-		registry.Close()
-		t.Fatalf("apply registry migrations: %v", err)
-	}
-	registry.Close()
-	st, err := store.New(t.Context(), base,
-		store.WithSchema(filing.Schema),
-		store.WithRuntimeRole(filing.RuntimeRole),
-		store.WithVersionTable(filing.VersionTable),
-		store.WithMigrations(filing.Migrations()),
-		store.WithFilingSchemaBootstrap(),
-	)
-	if err != nil {
-		t.Fatalf("open filing store: %v", err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.Init(t.Context()); err != nil {
-		t.Fatalf("apply filing migrations: %v", err)
-	}
+	base, st := openFilingTestStoreWithURL(t)
 	return st, base
 }
 

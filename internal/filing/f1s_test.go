@@ -16,7 +16,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
-	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 const (
@@ -34,30 +33,7 @@ const (
 
 func f1sOpenStore(t *testing.T) (string, *store.Store) {
 	t.Helper()
-	base := storetest.URL(t)
-	registry, err := store.New(t.Context(), base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	t.Cleanup(registry.Close)
-	if err := registry.Init(t.Context()); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
-	st, err := store.New(t.Context(), base,
-		store.WithSchema(filing.Schema),
-		store.WithRuntimeRole(filing.RuntimeRole),
-		store.WithVersionTable(filing.VersionTable),
-		store.WithMigrations(filing.Migrations()),
-		store.WithFilingSchemaBootstrap(),
-	)
-	if err != nil {
-		t.Fatalf("open filing store: %v", err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.Init(t.Context()); err != nil {
-		t.Fatalf("apply filing migrations: %v", err)
-	}
-	return base, st
+	return openFilingTestStoreWithURL(t)
 }
 
 func f1sSaveDraft(t *testing.T, handler http.Handler, ref, fields string) {

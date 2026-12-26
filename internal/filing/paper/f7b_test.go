@@ -95,14 +95,6 @@ func newF7bEnv(t *testing.T, pack *countrypack.Pack,
 func openF7bStore(t *testing.T) *store.Store {
 	t.Helper()
 	base := storetest.MigratedURL(t)
-	registry, err := store.New(t.Context(), base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	t.Cleanup(registry.Close)
-	if err := registry.Init(t.Context()); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
 	st, err := store.New(t.Context(), base,
 		store.WithSchema(filing.Schema),
 		store.WithRuntimeRole(filing.RuntimeRole),
@@ -114,9 +106,6 @@ func openF7bStore(t *testing.T) *store.Store {
 		t.Fatalf("open filing store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Init(t.Context()); err != nil {
-		t.Fatalf("apply filing migrations: %v", err)
-	}
 	return st
 }
 

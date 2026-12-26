@@ -16,7 +16,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing/canon"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
-	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 const (
@@ -69,14 +68,7 @@ func f6fManagerB() auth.Principal {
 func newF6fFixture(t *testing.T) *f6fFixture {
 	t.Helper()
 	base, st := f1sOpenStore(t)
-	accountingStore, err := wiring.OpenAccountingStore(t.Context(), base)
-	if err != nil {
-		t.Fatalf("open accounting store: %v", err)
-	}
-	t.Cleanup(accountingStore.Close)
-	if err := accountingStore.Init(t.Context()); err != nil {
-		t.Fatalf("apply accounting migrations: %v", err)
-	}
+	accountingStore := openAccountingStoreForFiling(t, base)
 	c := newDailyTestClock(f6eDay)
 	pack, err := countrypack.Default(c)
 	if err != nil {
