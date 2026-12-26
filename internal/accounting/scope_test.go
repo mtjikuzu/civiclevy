@@ -2,10 +2,14 @@ package accounting
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -31,8 +35,14 @@ func TestAccountReadScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := AccountRead{
-		Account: "account-1", Taxpayer: "client-1", Owner: "owner", TaxType: "vat", Office: "A",
+		Taxpayer: "client-1", Owner: "owner", TaxType: "vat",
 		Actor: auth.Principal{ID: "owner", Roles: []auth.Role{auth.RoleApplicant}},
+	}
+	err = st.QueryRow(ctx, `INSERT INTO taxpayer_account
+		(registration_reference, tax_type, taxpayer_reference, currency)
+		VALUES ('reg-1', $1, $2, $3) RETURNING account_reference`, read.TaxType, read.Taxpayer, p.Currency).Scan(&read.Account)
+	if err != nil {
+		t.Fatal(err)
 	}
 	check := func(id string, want error, reason domain.Code) {
 		t.Helper()
@@ -66,12 +76,24 @@ func TestAccountReadScope(t *testing.T) {
 	read.Actor = auth.Principal{ID: "staff", Roles: []auth.Role{auth.RoleMaker}, Office: "A", Offices: []auth.Office{"A", "B"}}
 	check("unrelated-role", domain.ErrForbidden, domain.ReasonRoleMissing)
 	read.Actor.Roles = []auth.Role{"accounting_officer"}
+	account := read.Account
+	read.Account = "unknown-account"
+	check("unknown-account", domain.ErrNotFound, "")
 	read.Account = ""
 	check("missing-account", domain.ErrNotFound, "")
-	read.Account = "account-1"
-	read.Office = "B"
+	read.Account = account
+	checkMissingOffice(t, read, st, p, c)
+	_, err = st.Exec(ctx, `INSERT INTO registration_view
+		(registration_reference, tax_type, taxpayer_reference, office, registration_status, tax_type_status, registry_revision)
+		VALUES ('reg-1', $1, $2, 'B', 'active', 'active', 1)`, read.TaxType, read.Taxpayer)
+	if err != nil {
+		t.Fatal(err)
+	}
 	check("inactive-office", domain.ErrNotFound, "")
-	read.Office = "A"
+	checkReadAudit(t, st, "inactive-office", audit.ActionRefusal, "account", audit.OutcomeDenied)
+	if _, err := st.Exec(ctx, "UPDATE registration_view SET office='A'"); err != nil {
+		t.Fatal(err)
+	}
 	check("officer", nil, "")
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
@@ -81,7 +103,21 @@ func TestAccountReadScope(t *testing.T) {
 	delete(p.Permissions, readAccount)
 	check("permission-removed", domain.ErrForbidden, domain.ReasonRoleMissing)
 	checkReadAudit(t, st, "officer", audit.ActionProtectedRead, read.Account, audit.OutcomeSuccess)
-	checkReadAudit(t, st, "inactive-office", audit.ActionRefusal, "account", audit.OutcomeDenied)
+}
+
+func checkMissingOffice(t *testing.T, read AccountRead, st *Store, p *countrypack.Pack, c clock.Clock) {
+	t.Helper()
+	ctx := t.Context()
+	read.RequestID = "unknown"
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	api.WriteErrorProblem(rec, req, read.Authorize(ctx, st, p, c))
+	var body api.Problem
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != http.StatusForbidden ||
+		len(body.Errors) != 1 || body.Errors[0].Reason != "office_scope_unknown" {
+		t.Fatalf("missing registration: %d %s", rec.Code, rec.Body)
+	}
+	checkReadAudit(t, st, "unknown", audit.ActionRefusal, "account", audit.OutcomeDenied)
 }
 
 func checkReadAudit(t *testing.T, st *Store, id, action, target, outcome string) {
