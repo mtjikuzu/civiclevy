@@ -694,6 +694,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/returns/{return}/versions/{n}/corrections` | `get_api_v1_returns_return_versions_n_corrections` |
 | GET | `/api/v1/returns/{return}/versions/{n}/receipt` | `get_api_v1_returns_return_versions_n_receipt` |
 | POST | `/api/v1/returns/{return}/versions/{n}/withdrawal` | `post_api_v1_returns_return_versions_n_withdrawal` |
+| POST | `/api/v1/paper-barcodes/decoding` | `post_api_v1_paper_barcodes_decoding` |
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
@@ -2036,6 +2037,29 @@ in-scope staff in the document's office and segment may print it; an applicant
 receives `403` `role_missing`, an out-of-scope officer receives `403`
 `office_scope`, and an unknown receipt receives `404`.
 
+## Paper barcode decoding
+
+`POST /api/v1/paper-barcodes/decoding` lets an intake officer decode a scanned
+barcode payload at the counter. The body carries `payload` and may name a
+`document`. A `payload` equal to the `barcode_token` of an issued or filed
+pre-populated return resolves to its taxpayer reference, TIN, registration,
+obligation, return type and period and fills the counter receipt details. A
+full payload has the published form
+`cvf1:<checksum>:<base64url-json>` where checksum is the lowercase SHA-256 hex
+of the decoded JSON bytes and the JSON object carries `tin`, `return_type`,
+`period_start` and `fields` keyed by field id. A full payload is accepted only
+for a return type in `barcode` capture mode: its content is checked with the
+draft-import shape rules and stored as the paper document's single capture
+pass, moving a received barcode-mode document to `in_capture` and recording its
+barcode token. A payload with a bad checksum or malformed form answers `422`
+`barcode_unreadable` at `/payload`; a well-formed token or payload matching no
+issued pre-populated return or obligation answers `422` `barcode_unknown` at
+`/payload`; invalid return content answers `422` with the field issues.
+Decoding the same barcode payload a second time answers `409` `invalid_state`.
+Only an intake officer in the registration's office and segment may decode it;
+another caller receives `403` `role_missing` or `403` `office_scope`, and a
+registration view that is not ready answers `409` `registration_view_not_ready`.
+
 ## Paper batches
 
 `POST /api/v1/paper-batches` lets a dispatch officer assemble batches for
@@ -2060,6 +2084,7 @@ documents. A batch not in `created` answers `409` `invalid_state` at `/state`;
 a missing batch answers `404`. An officer or in-scope staff member with an
 allowed role may read a batch; another caller receives `403` `role_missing` or
 `403` `office_scope`.
+
 
 ## Pre-populated returns
 
