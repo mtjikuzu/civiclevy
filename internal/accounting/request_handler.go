@@ -184,7 +184,7 @@ func (s *Requests) decisionHTTP(w http.ResponseWriter, r *http.Request) {
 	case voteApprove:
 	case voteSendBack, voteReject:
 		if reason == "" {
-			issue = api.FieldError{Pointer: "/reason", Reason: "reason_required", Detail: "Explain why the request cannot be approved."}
+			issue = missingReason("Explain why the request cannot be approved.")
 		}
 	default:
 		issue = api.FieldError{Pointer: "/decision", Reason: string(domain.CodeInvalid), Detail: "Choose approve, reject or send_back."}
@@ -208,6 +208,10 @@ func (s *Requests) writeChange(w http.ResponseWriter, r *http.Request, c request
 func invalidRequestNumber(w http.ResponseWriter, r *http.Request, pointer string) {
 	api.WriteProblem(w, r, api.Problem{Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()),
 		Errors: []api.FieldError{{Pointer: pointer, Reason: string(domain.CodeInvalid), Detail: "Supply a positive integer."}}})
+}
+
+func missingReason(detail string) api.FieldError {
+	return api.FieldError{Pointer: "/reason", Reason: "reason_required", Detail: detail}
 }
 
 type requestIssues []api.FieldError

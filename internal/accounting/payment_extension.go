@@ -172,7 +172,7 @@ func (s *Requests) extensionDraft(ctx context.Context, tx pgx.Tx, c requestChang
 
 func validateExtension(_ context.Context, _ pgx.Tx, _ RequestAction, p paymentExtension) error {
 	if strings.TrimSpace(p.Reason) == "" {
-		return requestIssues{{Pointer: "/reason", Reason: "reason_required", Detail: "Explain why more time is needed."}}
+		return requestIssues{missingReason("Explain why more time is needed.")}
 	}
 	return nil
 }
