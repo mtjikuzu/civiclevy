@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -113,22 +115,24 @@ func TestF7mMissingScheduleKeyReachesReviewWithAllRows(t *testing.T) {
 func f7mCommitOnce(t *testing.T, st *store.Store, submit func(context.Context, pgx.Tx) error) {
 	t.Helper()
 	before := f5gSnapshot(t, st)
-	abort := errors.New("capture transaction aborted")
-	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		if err := submit(ctx, tx); err != nil {
-			return err
+	for _, write := range []string{
+		"INSERT INTO return_version", "UPDATE obligation", "DELETE FROM return_draft",
+		filing.EventType(filing.ActionReturnSubmitted), filing.EventType(filing.ActionFilingDraftDiscarded),
+	} {
+		failure := errors.New("failed capture write: " + write)
+		err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			return submit(ctx, f7mFailWrite{Tx: tx, write: write, failure: failure})
+		})
+		if !errors.Is(err, failure) || f5gSnapshot(t, st) != before {
+			t.Fatalf("expected rollback on %s, got %v", write, err)
 		}
-		return abort
-	})
-	if !errors.Is(err, abort) || f5gSnapshot(t, st) != before {
-		t.Fatalf("rollback changed draft, version or outbox: %v", err)
 	}
 	if err := st.WithTx(t.Context(), submit); err != nil {
 		t.Fatal(err)
 	}
 	before = f5gSnapshot(t, st)
 	var conflict *domain.Error
-	err = st.WithTx(t.Context(), submit)
+	err := st.WithTx(t.Context(), submit)
 	if !errors.As(err, &conflict) || conflict.Code() != domain.CodeConflict || conflict.Reason() != domain.ReasonInvalidState ||
 		conflict.Pointer() != "/obligation" || conflict.Detail() == "" || f5gSnapshot(t, st) != before {
 		t.Fatalf("duplicate capture should leave the submission unchanged: %v", err)
@@ -146,4 +150,19 @@ func f7mSubmit(t *testing.T, st *store.Store, svc *filing.ReturnService, content
 		t.Fatal(err)
 	}
 	return ref
+}
+
+// Keep the actual transaction up to the selected write, including the
+// draft deletion that must roll back if the owner notice cannot be queued.
+type f7mFailWrite struct {
+	pgx.Tx
+	write   string
+	failure error
+}
+
+func (tx f7mFailWrite) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.HasPrefix(sql, tx.write) || (strings.HasPrefix(sql, "INSERT INTO filing.outbox") && args[2] == tx.write) {
+		return pgconn.CommandTag{}, tx.failure
+	}
+	return tx.Tx.Exec(ctx, sql, args...)
 }
