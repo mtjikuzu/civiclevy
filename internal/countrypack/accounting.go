@@ -18,6 +18,7 @@ const (
 
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
+	Extensions        ExtensionPolicy  `json:"extensions"`
 	AdjustmentReasons []string         `json:"adjustmentReasons"`
 	Vouchers          VoucherPolicy    `json:"vouchers"`
 	SetOff            SetOffPolicy     `json:"setOff"`
@@ -29,6 +30,20 @@ type AccountingPolicy struct {
 	Allocation        AllocationPolicy `json:"allocation"`
 
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
+}
+
+// ExtensionPolicy gives each grant a duration as a percentage of a tax period.
+type ExtensionPolicy struct {
+	MaxPerLiability   int   `json:"maxPerLiability"`
+	MultiplierPercent []int `json:"multiplierPercent"`
+}
+
+func (e ExtensionPolicy) validate() error {
+	if e.MaxPerLiability < 1 || e.MaxPerLiability > 2 || len(e.MultiplierPercent) != e.MaxPerLiability ||
+		slices.ContainsFunc(e.MultiplierPercent, func(n int) bool { return n < 1 || n > 100 }) {
+		return invalid("accounting.extensions", reasonImpossibleRange)
+	}
+	return nil
 }
 
 // VoucherPolicy sets the fiscal calendar and the voucher type for each request kind.
@@ -89,6 +104,9 @@ func (p *Pack) checkAccounting() error {
 		return invalid(reasons, reasonMissingCode)
 	}
 	if err := unique(reasons, p.Accounting.AdjustmentReasons, strings.TrimSpace); err != nil {
+		return err
+	}
+	if err := p.Accounting.Extensions.validate(); err != nil {
 		return err
 	}
 	if err := p.Accounting.Vouchers.validate(); err != nil {

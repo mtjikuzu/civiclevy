@@ -600,6 +600,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `obligation_not_open`
 - `obligation_waived`
 - `return_already_exists`
+- `extension_already_open`
+- `liability_settled`
 - `extension_limit_reached`
 - `handoff_not_refused`
 - `extension_already_pending`
@@ -638,6 +640,7 @@ Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
 is the `ForbiddenReason` enum in `openapi.yaml`):
 
+- `mandate_action_missing`
 - `mandate_scope_missing`
 - `office_scope`
 - `role_missing`
@@ -742,6 +745,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
 | POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
+| POST | `/api/v1/liabilities/{liability}/payment-extensions` | `post_api_v1_liabilities_liability_payment_extensions` |
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
 | POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
@@ -2575,6 +2579,36 @@ all amounts and ISO calendar dates for instalments.
 A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
 Delivery to Accounting happens separately.
+
+## Payment due-date extensions
+
+A taxpayer, an agent with a current `request_extension` mandate for the tax
+type, or an accounting officer in the account office can send
+`POST /api/v1/liabilities/LIAB-1/payment-extensions` with an optional
+`Idempotency-Key` and the next sequence number.
+
+```json
+{"sequence":1,"reason":"Awaiting a remittance"}
+```
+
+The response contains a submitted `payment_extension` request at revision 2.
+Its payload shows `previous_due_on`, the proposed `due_on` and the percentage
+of the tax period. A supervisor uses the accounting request decision route.
+Only final approval appends the payment date. The statutory and filing dates
+stay unchanged. To correct a returned request, include its `request_reference`
+and current `revision` with the corrected reason on the same route.
+
+In the illustrative Example pack, `accounting.extensions` allows two grants.
+For a monthly liability due on 25 March, 100% moves payment to 25 April.
+The next 50% adds 15 days, to 10 May. Whole months clamp to the last day
+of a shorter month. A fractional month uses the actual days to the next
+monthly anniversary, rounding a partial day up. A non-calendar period
+uses its actual day count.
+
+A second open request returns `409 extension_already_open`. Rejection
+frees that sequence. After two grants the response is
+`409 extension_limit_reached`. With no outstanding amount it is
+`409 liability_settled`. A blank reason returns `422 reason_required`.
 
 ## General ledger vouchers
 

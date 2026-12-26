@@ -79,7 +79,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	_, st, accountingStore := apiStores(t)
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
-	accountingRequests, err := accounting.NewRequests(accountingStore, pack, c).OfficerHandler()
+	accountingService := accounting.NewRequests(accountingStore, pack, c)
+	accountingRequests, err := accountingService.OfficerHandler()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +97,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	regSvc := registration.NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c,
 		registration.WithFilingSimulation(simulatedfiling.NewLocalFilingSimulation()),
 		registration.WithSuspensionFilingPort(simulatedfiling.NewLocalSuspensionFilingAdapter()))
+	accountingService.SetExtensionAuthority(regSvc)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	timelineSvc := audit.NewTimelineService(st, writer, c)
@@ -124,6 +126,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		resolver,
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
+		server.WithRoute(accounting.PaymentExtensionsPath, accountingRequests),
 		server.WithRoute(accounting.PenaltiesPath, accountingRequests),
 		server.WithRoute(accounting.WaiversPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),

@@ -213,3 +213,13 @@ func TestAccountingRequiresVoucherTypesByKind(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountingExtensionBounds(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []ExtensionPolicy{{}, {3, []int{100, 50, 25}}, {2, []int{100}}, {2, []int{100, 0}}, {1, []int{101}}} {
+		_, err := loadMutated(t, func(m map[string]any) { obj(m, "accounting")["extensions"] = policy })
+		if err == nil || !strings.Contains(err.Error(), "accounting.extensions") {
+			t.Fatalf("policy %+v: %v", policy, err)
+		}
+	}
+}

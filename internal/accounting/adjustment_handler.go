@@ -39,6 +39,11 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := RegisterRequestKind(s, RequestKind[paymentExtension]{
+		Name: extensionKind, Permission: makeRequest, Validate: validateExtension, Post: s.postExtension,
+	}); err != nil {
+		return nil, err
+	}
 	s.adjustments = drafts
 	mux := s.Handler()
 	if err := s.mountBudgets(mux); err != nil {

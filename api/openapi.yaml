@@ -206,6 +206,8 @@ info:
     - `obligation_not_open`
     - `obligation_waived`
     - `return_already_exists`
+    - `extension_already_open`
+    - `liability_settled`
     - `extension_limit_reached`
     - `handoff_not_refused`
     - `extension_already_pending`
@@ -4171,6 +4173,54 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/liabilities/{liability}/payment-extensions:
+    post:
+      operationId: post_api_v1_liabilities_liability_payment_extensions
+      tags: [Accounting]
+      summary: Request more time to pay one liability
+      description: Submit the next payment extension for approval. Only completion moves the payment date. Conflicts include extension_already_open, extension_limit_reached and liability_settled.
+      parameters:
+        - { name: liability, in: path, required: true, schema: { type: string }, example: LIAB-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, accounting_officer]
+        ownership: owner_or_agent
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer, an agent with a current request_extension mandate for this tax type, or an accounting officer in the account office may request more time to pay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentExtensionRequest' }
+            example: { sequence: 1, reason: Awaiting a remittance }
+      responses:
+        '200':
+          description: Submitted request with the previous and proposed dates in its payload.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 8
+                request_reference: AR-8
+                kind: payment_extension
+                maker: principal-applicant-1
+                amount: '0.00'
+                state: pending_approval
+                voucher_number: 26PE000001
+                taxpayer_reference: TP-1
+                revision: 2
+                payload: { liability_reference: LIAB-1, account_reference: ACC-1, sequence: 1, reason: Awaiting a remittance, previous_due_on: '2026-03-25', due_on: '2026-04-25', multiplier_percent: 100 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/liabilities/{liability}/waivers:
@@ -13595,6 +13645,15 @@ components:
       required: [revision]
       properties:
         revision: { type: integer, minimum: 1 }
+    PaymentExtensionRequest:
+      type: object
+      required: [sequence, reason]
+      additionalProperties: false
+      properties:
+        sequence: { type: integer, enum: [1, 2], description: The next grant for this liability. }
+        reason: { type: string, minLength: 1 }
+        request_reference: { type: string, description: Supply with revision only to correct a returned request. }
+        revision: { type: integer, minimum: 1 }
     AccountingRequest:
       type: object
       required: [id, request_reference, kind, state, amount, maker, revision]
@@ -13611,7 +13670,7 @@ components:
         maker: { type: string }
         amount: { type: string, description: Decimal amount at the pack scale. }
         taxpayer_reference: { type: string }
-        payload: { type: object, description: Kind-specific fields included only on a detail read. }
+        payload: { type: object, description: Kind-specific fields on detail reads and submitted payment extensions. }
         revision: { type: integer, minimum: 1 }
     AccountingJob:
       type: object
@@ -13768,6 +13827,8 @@ components:
         - obligation_not_open
         - obligation_waived
         - return_already_exists
+        - extension_already_open
+        - liability_settled
         - extension_limit_reached
         - handoff_not_refused
         - extension_already_pending
@@ -13806,6 +13867,7 @@ components:
       type: string
       description: Stable machine reason for a 403 Forbidden problem errors issue that names a forbidden rule.
       enum:
+        - mandate_action_missing
         - mandate_scope_missing
         - office_scope
         - role_missing
