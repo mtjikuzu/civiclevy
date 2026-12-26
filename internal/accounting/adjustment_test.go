@@ -47,9 +47,7 @@ func TestAdjustmentSubmissionRefusals(t *testing.T) {
 	t.Parallel()
 	f, p, route := adjustmentSetup(t)
 	fx := acctest.New(t)
-	if _, err := p.post(t.Context(), p.entry("original")); err != nil {
-		t.Fatal(err)
-	}
+	p.openSecondAccount(t) // LIAB-43 belongs to the other account.
 	// Even a chart refresh cannot open cash or suspense to an adjustment.
 	if _, err := p.store.Exec(t.Context(), "UPDATE ledger_account SET manual_allowed=true WHERE code IN ('1030','2200')"); err != nil {
 		t.Fatal(err)
@@ -64,7 +62,7 @@ func TestAdjustmentSubmissionRefusals(t *testing.T) {
 		{"evidence_sha256", "bad", "evidence_required", "/evidence_sha256"},
 		{"reason_code", "unknown", "reason_code_unknown", "/reason_code"},
 		{"liability_reference", "", "invalid", "/lines/0"},
-		{"liability_reference", "LIAB-999", "invalid", "/lines/0"},
+		{"liability_reference", "LIAB-43", "invalid", "/lines/0"},
 		{"credit_reference", "CRED-7", "invalid", "/lines/0"},
 	} {
 		payload := fx.OfficerRequest("LIAB-42", 1000)
@@ -182,7 +180,7 @@ func TestAdjustmentEditScopeAndCredit(t *testing.T) {
 	f.key = "scoped-draft"
 	f.call(t, f.maker, route, "{}", 200, "")
 	if _, err := p.store.Exec(ctx, `UPDATE registration_view SET office='B';
- INSERT INTO registration_view VALUES ('reg-2','vat','tp-1','A','active','active',1)`); err != nil {
+		INSERT INTO registration_view VALUES ('reg-2','vat','tp-1','A','active','active',1)`); err != nil {
 		t.Fatal(err)
 	}
 	f.call(t, f.maker, route, "{}", 404, "")

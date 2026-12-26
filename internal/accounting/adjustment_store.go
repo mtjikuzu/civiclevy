@@ -62,8 +62,8 @@ func (t adjustmentTarget) matches(l adjustmentLine) bool {
 	return t.CreditID != 0
 }
 
-// Resolve the entire draft against the same locked chart. A taxpayer target
-// must already appear on this account's ledger, never just match an ID format.
+// Lock the selected chart leaves and resolve every target in the same snapshot.
+// Credit ownership comes from the account's posted credit lines.
 func (a adjustmentAccount) targets(ctx context.Context, tx pgx.Tx, lines []adjustmentLine) ([]adjustmentTarget, error) {
 	if len(lines) == 0 {
 		return nil, nil
@@ -73,15 +73,15 @@ func (a adjustmentAccount) targets(ctx context.Context, tx pgx.Tx, lines []adjus
 		), chart AS (
 			SELECT code,component,taxpayer_level FROM ledger_account
 			WHERE active AND leaf AND manual_allowed AND code IN (SELECT line->>'ledger_account' FROM draft) FOR SHARE
-		), targets AS (
-			SELECT liability_id,credit_id FROM ledger_line WHERE account_id=$1
+		), credits AS (
+			SELECT DISTINCT credit_id FROM ledger_line WHERE account_id=$1 AND credit_id IS NOT NULL
 		)
 		SELECT c.code IS NOT NULL,coalesce(c.component,''),coalesce(c.taxpayer_level,false),
-			coalesce(l.liability_id,0),coalesce(cr.credit_id,0)
+			coalesce(l.id,0),coalesce(cr.credit_id,0)
 		FROM draft
 		LEFT JOIN chart c ON c.code=line->>'ledger_account'
-		LEFT JOIN (SELECT DISTINCT liability_id FROM targets) l ON 'LIAB-'||l.liability_id=line->>'liability_reference'
-		LEFT JOIN (SELECT DISTINCT credit_id FROM targets) cr ON 'CRED-'||cr.credit_id=line->>'credit_reference'
+		LEFT JOIN liability l ON l.account_id=$1 AND l.liability_reference=line->>'liability_reference'
+		LEFT JOIN credits cr ON 'CRED-'||cr.credit_id=line->>'credit_reference'
 		ORDER BY n`, a.id, lines)
 	if err != nil {
 		return nil, err

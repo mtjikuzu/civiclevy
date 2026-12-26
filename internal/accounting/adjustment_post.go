@@ -4,23 +4,49 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
+
+type adjustmentPosting struct {
+	tx      pgx.Tx
+	action  RequestAction
+	payload adjustment
+}
+
+func (s *Requests) adjustmentService() (*Service, error) {
+	return NewService(func(kind string) bool {
+		return slices.ContainsFunc(s.pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
+			return rule.Kind == kind
+		})
+	}, MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment})
+}
+
+func (s *Service) postAdjustment(ctx context.Context, tx pgx.Tx, action RequestAction, a adjustment) error {
+	return s.DispatchMovement(ctx, MovementInstruction{Kind: adjustmentKind, Source: accountingSource,
+		adjustment: &adjustmentPosting{tx, action, a}})
+}
 
 // The final vote holds the request lock. Recheck the current chart and the
 // target account before appending the exact lines that the officers reviewed.
-func (s *Requests) postAdjustment(ctx context.Context, tx pgx.Tx, action RequestAction, a adjustment) error {
+func (s *Requests) applyAdjustment(ctx context.Context, in MovementInstruction) error {
+	post := in.adjustment
+	if post == nil {
+		return domain.ErrMalformedPayload
+	}
+	tx, action, a := post.tx, post.action, post.payload
 	plan, err := s.resolveAdjustment(ctx, tx, action, a)
 	if err != nil {
 		return err
 	}
 	r := action.Request
 	entry := postingEntry{
-		MovementInstruction: MovementInstruction{Kind: adjustmentKind, Source: accountingSource},
+		MovementInstruction: in,
 		BusinessReference:   r.Reference, Reason: a.Reason,
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(r.Payload))
