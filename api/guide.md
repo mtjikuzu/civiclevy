@@ -614,6 +614,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `nothing_changed`
 - `deemed_not_eligible`
 - `actual_return_exists`
+- `count_mismatch`
 - `replay_unavailable`
 - `report_not_ready`
 - `capture_started`
@@ -700,6 +701,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/paper-batches` | `post_api_v1_paper_batches` |
 | GET | `/api/v1/paper-batches/{batch}` | `get_api_v1_paper_batches_batch` |
 | POST | `/api/v1/paper-batches/{batch}/confirmation` | `post_api_v1_paper_batches_batch_confirmation` |
+| POST | `/api/v1/paper-batches/{batch}/dispatch` | `post_api_v1_paper_batches_batch_dispatch` |
+| POST | `/api/v1/paper-batches/{batch}/receipt` | `post_api_v1_paper_batches_batch_receipt` |
 | POST | `/api/v1/obligations/{obligation}/prepopulated-returns` | `post_api_v1_obligations_obligation_prepopulated_returns` |
 | POST | `/api/v1/prepopulated-returns/{id}/prints` | `post_api_v1_prepopulated_returns_id_prints` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
@@ -2043,14 +2046,25 @@ the `dispatch_officer` role receives `403` `role_missing`; an unassigned
 office receives `403` `office_scope`.
 
 `GET /api/v1/paper-batches/{batch}` returns a batch with its state, system
-count, sent and received counts, allocation, revision and its documents in
-oldest-first order. `POST /api/v1/paper-batches/{batch}/confirmation` lets a
-dispatch officer in the batch's active office confirm the contents and moves
-the batch to `prepared`, incrementing its revision without changing its
-documents. A batch not in `created` answers `409` `invalid_state` at `/state`;
-a missing batch answers `404`. An officer or in-scope staff member with an
-allowed role may read a batch; another caller receives `403` `role_missing` or
-`403` `office_scope`.
+count, sent and received counts, the officers who counted each move,
+allocation, revision and its documents in oldest-first order.
+`POST /api/v1/paper-batches/{batch}/confirmation` lets a dispatch officer in
+the batch's active office confirm the contents and moves the batch to
+`prepared`, incrementing its revision without changing its documents.
+`POST /api/v1/paper-batches/{batch}/dispatch` records the physical count the
+dispatch officer verified when sending a prepared batch: the count must equal
+the system count, an absent count answers `422` `count_required` at
+`/physical_count`, a negative count answers `422` `invalid_format`, and a
+count that differs answers `409` `count_mismatch`, leaving the batch unchanged.
+On success the batch moves to `sent`, records `sent_count` and `sent_by`, and
+increments its revision. `POST /api/v1/paper-batches/{batch}/receipt` records
+the physical count on arrival and moves a sent batch to `received`, recording
+`received_count` and `received_by`. The officer who dispatched the batch cannot
+receive it and answers `403` `separation_of_duties` at `/received_by`. A batch
+in the wrong state answers `409` `invalid_state` at `/state`; a missing batch
+answers `404`. An officer or in-scope staff member with an allowed role may
+read a batch; another caller receives `403` `role_missing` or `403`
+`office_scope`.
 
 ## Pre-populated returns
 

@@ -222,6 +222,7 @@ info:
     - `nothing_changed`
     - `deemed_not_eligible`
     - `actual_return_exists`
+    - `count_mismatch`
     - `replay_unavailable`
     - `report_not_ready`
     - `capture_started`
@@ -2052,6 +2053,96 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches/{batch}/dispatch:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Paper batch reference returned when the batch was assembled.
+        schema: { type: string }
+        example: paper-batch-example-1
+    post:
+      operationId: post_api_v1_paper_batches_batch_dispatch
+      tags: [Filing]
+      summary: Record a paper batch dispatch with its physical count
+      description: A dispatch officer records the physical count verified when dispatching a prepared paper batch, moving it to sent, storing the sent count and the officer who counted, and incrementing its revision. The count must equal the batch system count. A batch not in prepared answers 409 invalid_state at /state; an absent physical count answers 422 count_required at /physical_count; a negative count answers 422 invalid_format at /physical_count; a count that differs from the system count answers 409 count_mismatch at /physical_count. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [dispatch_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: A dispatch officer whose active office matches the paper batch office may record its dispatch with a physical count equal to the system count. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in prepared answers 409 invalid_state; an absent count answers 422 count_required; a count that differs from the system count answers 409 count_mismatch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaperBatchCountRequest' }
+            examples:
+              example: { $ref: '#/components/examples/PaperBatchCountRequestExample' }
+      responses:
+        '200':
+          description: Paper batch dispatched with its recorded count and officer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatch' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchSentExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-batches/{batch}/receipt:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Paper batch reference returned when the batch was assembled.
+        schema: { type: string }
+        example: paper-batch-example-1
+    post:
+      operationId: post_api_v1_paper_batches_batch_receipt
+      tags: [Filing]
+      summary: Record a paper batch receipt with its physical count
+      description: A dispatch officer records the physical count verified when receiving a sent paper batch, moving it to received, storing the received count and the receiving officer, and incrementing its revision. The count must equal the batch system count. The officer who dispatched the batch cannot receive it and answers 403 separation_of_duties at /received_by. A batch not in sent answers 409 invalid_state at /state; an absent physical count answers 422 count_required at /physical_count; a negative count answers 422 invalid_format at /physical_count; a count that differs from the system count answers 409 count_mismatch at /physical_count. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [dispatch_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: true
+        requires_principal: true
+        description: A dispatch officer whose active office matches the paper batch office may record its receipt with a physical count equal to the system count. The officer who dispatched the batch receives 403 separation_of_duties. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in sent answers 409 invalid_state; an absent count answers 422 count_required; a count that differs from the system count answers 409 count_mismatch.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaperBatchCountRequest' }
+            examples:
+              example: { $ref: '#/components/examples/PaperBatchCountRequestExample' }
+      responses:
+        '200':
+          description: Paper batch received with its recorded count and officer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaperBatch' }
+              examples:
+                example: { $ref: '#/components/examples/PaperBatchReceivedExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/paper-receipts:
     post:
@@ -11972,7 +12063,7 @@ components:
       required: [pointer, reason, detail]
       properties:
         pointer: { type: string, description: "JSON Pointer into the request or conflict resource, for example /profile/birth_date or /revision." }
-        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, batch_empty, batch_too_large, schedule_row_limit, schedule_sum_mismatch, duplicate_row_key and tin_format; 409 reasons are listed in ConflictReason." }
+        reason: { type: string, description: "Stable machine reason code. Validation reasons include missing, blank, future_date, invalid_money, count_required, invalid_format, batch_empty, batch_too_large, schedule_row_limit, schedule_sum_mismatch, duplicate_row_key and tin_format; 409 reasons are listed in ConflictReason." }
         detail: { type: string, description: Safe human-readable detail. }
     ConflictReason:
       type: string
@@ -12129,6 +12220,7 @@ components:
         - nothing_changed
         - deemed_not_eligible
         - actual_return_exists
+        - count_mismatch
         - replay_unavailable
         - report_not_ready
         - capture_started
@@ -15602,6 +15694,12 @@ components:
       additionalProperties: false
       properties:
         office: { type: string, description: Office to assemble batches for; defaults to the caller's active office. }
+    PaperBatchCountRequest:
+      type: object
+      additionalProperties: false
+      required: [physical_count]
+      properties:
+        physical_count: { type: integer, minimum: 0, description: Physical count of the documents the counting officer verified for the batch move. It must equal the batch system count. }
     PaperBatchDocument:
       type: object
       required: [reference, receipt, obligation, stamp_date, state, revision]
@@ -15614,7 +15712,7 @@ components:
         revision: { type: integer, minimum: 1 }
     PaperBatch:
       type: object
-      required: [reference, office, return_type, state, system_count, sent_count, received_count, allocated_to, revision, documents]
+      required: [reference, office, return_type, state, system_count, sent_count, sent_by, received_count, received_by, allocated_to, revision, documents]
       properties:
         reference: { type: string }
         office: { type: string }
@@ -15622,7 +15720,9 @@ components:
         state: { type: string, enum: [created, prepared, sent, received, allocated, pending_reallocation, completed] }
         system_count: { type: integer, minimum: 0 }
         sent_count: { type: integer, minimum: 0 }
+        sent_by: { type: string }
         received_count: { type: integer, minimum: 0 }
+        received_by: { type: string }
         allocated_to: { type: string }
         revision: { type: integer, minimum: 1 }
         documents:
@@ -18066,6 +18166,9 @@ components:
     PaperBatchAssemblyRequestExample:
       value:
         office: A
+    PaperBatchCountRequestExample:
+      value:
+        physical_count: 20
     PaperBatchAssemblyExample:
       value:
         office: A
@@ -18076,7 +18179,9 @@ components:
             state: created
             system_count: 20
             sent_count: 0
+            sent_by: ''
             received_count: 0
+            received_by: ''
             allocated_to: ''
             revision: 1
             documents:
@@ -18094,7 +18199,9 @@ components:
         state: created
         system_count: 20
         sent_count: 0
+        sent_by: ''
         received_count: 0
+        received_by: ''
         allocated_to: ''
         revision: 1
         documents:
@@ -18112,9 +18219,51 @@ components:
         state: prepared
         system_count: 20
         sent_count: 0
+        sent_by: ''
         received_count: 0
+        received_by: ''
         allocated_to: ''
         revision: 2
+        documents:
+          - reference: paper-example-1
+            receipt: receipt-000001
+            obligation: obligation-example-1
+            stamp_date: '2027-01-19'
+            state: batched
+            revision: 2
+    PaperBatchSentExample:
+      value:
+        reference: paper-batch-example-1
+        office: A
+        return_type: vat_monthly
+        state: sent
+        system_count: 20
+        sent_count: 20
+        sent_by: principal-dispatch-a
+        received_count: 0
+        received_by: ''
+        allocated_to: ''
+        revision: 3
+        documents:
+          - reference: paper-example-1
+            receipt: receipt-000001
+            obligation: obligation-example-1
+            stamp_date: '2027-01-19'
+            state: batched
+            revision: 2
+    PaperBatchReceivedExample:
+      value:
+        reference: paper-batch-example-1
+        office: A
+        return_type: vat_monthly
+        state: received
+        system_count: 20
+        sent_count: 20
+        sent_by: principal-dispatch-a
+        received_count: 20
+        received_by: principal-dispatch-b
+        allocated_to: ''
+        revision: 4
         documents:
           - reference: paper-example-1
             receipt: receipt-000001

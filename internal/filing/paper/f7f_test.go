@@ -80,11 +80,9 @@ func f7fDecodeAssembly(t *testing.T, rec *httptest.ResponseRecorder) BatchAssemb
 	return view
 }
 
-func f7fDecodeBatch(t *testing.T, rec *httptest.ResponseRecorder,
-	want int,
-) BatchView {
+func f7fDecodeBatch(t *testing.T, rec *httptest.ResponseRecorder) BatchView {
 	t.Helper()
-	f7fAssertJSON(t, rec, want)
+	f7fAssertJSON(t, rec, http.StatusOK)
 	var view BatchView
 	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
 		t.Fatalf("decode paper batch: %v; body=%s", err, rec.Body.String())
@@ -219,8 +217,7 @@ func TestF7fAssemblesOldestFirstUpToPackSize(t *testing.T) {
 	f7fAssertJobCompleted(t, env, "A")
 
 	read := f7fDecodeBatch(t, f7fRequest(t, env.handler, f7fDispatch("A"),
-		http.MethodGet, f7fBatchPath(assembly.Batches[0].Reference), ""),
-		http.StatusOK)
+		http.MethodGet, f7fBatchPath(assembly.Batches[0].Reference), ""))
 	f7fAssertBatchView(t, read, assembly.Batches[0])
 }
 
@@ -582,7 +579,7 @@ func TestF7fConfirmsBatchContentsToPrepared(t *testing.T) {
 		http.StatusMethodNotAllowed, "", "")
 
 	prepared := f7fDecodeBatch(t, f7fRequest(t, env.handler, f7fDispatch("A"),
-		http.MethodPost, confirmPath, ""), http.StatusOK)
+		http.MethodPost, confirmPath, ""))
 	if prepared.State != BatchStatePrepared || prepared.Revision != 2 ||
 		prepared.Reference != created.Reference || prepared.SystemCount != 1 ||
 		len(prepared.Documents) != 1 {
@@ -597,7 +594,7 @@ func TestF7fConfirmsBatchContentsToPrepared(t *testing.T) {
 	}
 	f7fAssertStoredBatchState(t, env, created.Reference, BatchStatePrepared, 2)
 	read := f7fDecodeBatch(t, f7fRequest(t, env.handler, f7fCaptureReader(),
-		http.MethodGet, readPath, ""), http.StatusOK)
+		http.MethodGet, readPath, ""))
 	f7fAssertBatchView(t, read, prepared)
 
 	afterPrepare := f7fSnapshot(t, env.st)
