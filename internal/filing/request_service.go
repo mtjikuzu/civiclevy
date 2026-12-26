@@ -776,6 +776,8 @@ func applyRequestPayload(view *RequestView, req Request) error {
 		return applyExtensionPayload(view, req)
 	case RequestKindGroupExtension:
 		return applyGroupExtensionPayload(view, req)
+	case RequestKindElectronicFilingWaiver:
+		return applyElectronicFilingWaiverPayload(view, req)
 	case RequestKindIntakeCorrection:
 		return applyIntakeCorrectionPayload(view, req)
 	case RequestKindOfficerRevision:
@@ -810,6 +812,16 @@ func applyGroupExtensionPayload(view *RequestView, req Request) error {
 	view.ReturnType = payload.ReturnType
 	view.PeriodStart = payload.PeriodStart
 	view.NewDueDate = payload.NewDueDate
+	return nil
+}
+
+func applyElectronicFilingWaiverPayload(view *RequestView, req Request) error {
+	var payload ElectronicFilingWaiverPayload
+	if err := json.Unmarshal(req.Payload, &payload); err != nil {
+		return fmt.Errorf("decode electronic filing waiver payload for %s: %w", req.Reference, err)
+	}
+	view.ReturnType = payload.ReturnType
+	view.PeriodStart = payload.PeriodStart
 	return nil
 }
 

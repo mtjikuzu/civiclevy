@@ -50,6 +50,11 @@
           { "role": "enforcement_manager", "minimum": 1 }
         ]
       },
+      "electronic_filing_waiver": {
+        "chain": [
+          { "role": "supervisor", "minimum": 1 }
+        ]
+      },
       "extension": {
         "chain": [
           { "role": "checker", "minimum": 1 }

@@ -208,9 +208,7 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	}
-	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
-		req.Kind != RequestKindWaiver && req.Kind != RequestKindDeemedAssessment) ||
-		req.SubjectKind != RequestSubjectObligation {
+	if !obligationRequestKind(req.Kind) || req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, nil,
 			fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
@@ -222,6 +220,16 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		return obligationRecord{}, nil, domain.ErrNotFound
 	}
 	return record, nil, nil
+}
+
+func obligationRequestKind(kind string) bool {
+	switch kind {
+	case RequestKindExtension, RequestKindExtensionOverride, RequestKindWaiver,
+		RequestKindDeemedAssessment, RequestKindElectronicFilingWaiver:
+		return true
+	default:
+		return false
+	}
 }
 
 func checkDecisionScope(actor auth.Principal, req Request,
@@ -457,7 +465,7 @@ func (s *RequestService) checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 			return completingSubject{}, err
 		}
 		return completingSubject{groupExtension: groupPayload}, nil
-	case RequestKindWaiver:
+	case RequestKindWaiver, RequestKindElectronicFilingWaiver:
 		return completingSubject{}, checkWaiverSubjectChanged(ctx, tx, d.req, d.record)
 	case RequestKindIntakeCorrection:
 		return completingSubject{}, checkIntakeCorrectionSubject(ctx, tx, d.req)
@@ -502,6 +510,12 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 		return s.applyGroupExtensionDecision(ctx, tx, d, subject.groupExtension, reason)
 	case RequestKindWaiver:
 		return applyWaiverDecision(ctx, tx, d)
+	case RequestKindElectronicFilingWaiver:
+		if err := applyElectronicFilingWaiverApproval(ctx, tx, *d); err != nil {
+			return decisionEffect{}, err
+		}
+		return decisionEffect{}, moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now)
 	case RequestKindIntakeCorrection:
 		return s.applyIntakeCorrectionDecision(ctx, tx, d)
 	case RequestKindAmendmentReview:
