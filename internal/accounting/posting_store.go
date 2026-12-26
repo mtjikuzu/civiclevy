@@ -37,12 +37,12 @@ func insertJournal(ctx context.Context, tx pgx.Tx, actor domain.PrincipalID, at 
 	return j, err
 }
 
-func insertPostingEntry(ctx context.Context, tx pgx.Tx, journalID int64, e resolvedEntry, currency string) (int64, error) {
+func insertPostingEntry(ctx context.Context, tx pgx.Tx, journalID int64, e resolvedEntry, currency, digest string) (int64, error) {
 	var id int64
 	err := tx.QueryRow(ctx, `INSERT INTO ledger_entry
 		(journal_id, source, kind, business_reference, content_sha256, effective_on, currency, nil, reverses_entry_id, reason)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, journalID, e.Source, e.Kind, e.BusinessReference,
-		e.ContentSHA256, e.effective, currency, len(e.lines) == 0, e.ReversesEntryID, e.Reason).Scan(&id)
+		digest, e.effective, currency, len(e.lines) == 0, e.ReversesEntryID, e.Reason).Scan(&id)
 	if err != nil || len(e.lines) == 0 {
 		return id, err
 	}
@@ -54,4 +54,61 @@ func insertPostingEntry(ctx context.Context, tx pgx.Tx, journalID int64, e resol
 			id, i+1, l.code, l.side, l.minor, l.AccountID, l.LiabilityID, l.CreditID, l.component, l.bank)
 	}
 	return id, tx.SendBatch(ctx, &batch).Close()
+}
+
+// Lock even absent keys, including postings without a taxpayer account. Lock
+// in a common order and read in a separate statement so a waiting transaction
+// sees the winner's commit. Hash collisions only cause extra waiting.
+func replayJournal(ctx context.Context, tx pgx.Tx, entries []postingEntry, digests []string) (postedJournal, error) {
+	var sources, kinds, refs []string
+	for _, e := range entries {
+		sources = append(sources, e.Source)
+		kinds = append(kinds, e.Kind)
+		refs = append(refs, e.BusinessReference)
+	}
+	const keys = `unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY
+		AS requested(source, kind, business_reference, pos)`
+	tag, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(lock_id) FROM (
+		SELECT hashtextextended('accounting.entry:' || source || ':' || kind || ':' || business_reference, 0) AS lock_id
+		FROM `+keys+` GROUP BY source, kind, business_reference ORDER BY lock_id
+	) locks`, sources, kinds, refs)
+	if err != nil {
+		return postedJournal{}, fmt.Errorf("lock posting keys: %w", err)
+	}
+	if tag.RowsAffected() != int64(len(entries)) {
+		return postedJournal{}, ErrBusinessReferenceConflict
+	}
+	rows, err := tx.Query(ctx, `SELECT j.id, j.journal_reference, j.recorded_at, e.id, e.content_sha256
+		FROM `+keys+`
+		JOIN ledger_entry e USING (source, kind, business_reference)
+		JOIN ledger_journal j ON j.id = e.journal_id
+		ORDER BY requested.pos`, sources, kinds, refs)
+	if err != nil {
+		return postedJournal{}, err
+	}
+	return matchJournal(rows, digests)
+}
+
+// A single atomic request cannot mix new and posted entries or draw its
+// entries from different journals. Entry IDs follow the request order.
+func matchJournal(rows pgx.Rows, digests []string) (postedJournal, error) {
+	var j postedJournal
+	var journalID, entryID int64
+	var digest string
+	_, err := pgx.ForEachRow(rows, []any{&journalID, &j.Reference, &j.RecordedAt, &entryID, &digest}, func() error {
+		if digest != digests[len(j.EntryIDs)] || (j.ID != 0 && j.ID != journalID) {
+			return ErrBusinessReferenceConflict
+		}
+		j.ID = journalID
+		j.EntryIDs = append(j.EntryIDs, entryID)
+		return nil
+	})
+	if err != nil {
+		return postedJournal{}, err
+	}
+	if j.ID != 0 && len(j.EntryIDs) != len(digests) {
+		return postedJournal{}, ErrBusinessReferenceConflict
+	}
+	j.RecordedAt = j.RecordedAt.UTC()
+	return j, nil
 }
