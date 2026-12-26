@@ -6,7 +6,7 @@ Date: 2026-12-22
 
 ## Context
 
-Registry checks balances through a [read port and local adapter](../../internal/registration/suspension_adapters.go). The adapter keys fixtures by tax type and returns zero for an absent fixture. The [closure simulation](../../internal/registration/deregistration_clearance_service.go) requires a separate Accounting confirmation matching the case, registration and refund request. Delivery acknowledges receipt only. The simulation does not post money or supply a ledger snapshot for [clearance](../../specs/prd/prd-v1.2.md#reg-044).
+Registry checks balances through a [read port and local adapter](../../internal/registration/suspension_adapters.go). The adapter keys fixtures by tax type and returns zero for an absent fixture. The [closure simulation](../../internal/registration/deregistration_clearance_service.go) requires a separate Accounting confirmation matching the case, registration and refund request. Delivery acknowledges receipt only. The simulation does not post money or supply a ledger snapshot for clearance under REG-044 in the Registry PRD v1.2 (private, held outside this repository).
 
 ## Decision
 

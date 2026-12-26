@@ -26,7 +26,7 @@ Build owner-scoped snapshots off the request path. Publish only complete version
 
 ### Before Filing
 
-Rehearse deadline submissions alongside catch-up, bulk notices and report refresh. Include a penalty run before enabling that workload. Measure latency, errors, pool waits, oldest queued item, retries, projection lag and drain time through worker loss and recovery. Check the [PRD section 10](../../specs/prd/prd-v1.2.md) Registry targets under load, including 2,000 registration and lookup requests per second and public lookup p99 at or below 150 ms. Set and demonstrate Filing throughput, latency and recovery budgets before launch.
+Rehearse deadline submissions alongside catch-up, bulk notices and report refresh. Include a penalty run before enabling that workload. Measure latency, errors, pool waits, oldest queued item, retries, projection lag and drain time through worker loss and recovery. Check the targets in section 10 of the Registry PRD v1.2 (private, held outside this repository) under load, including 2,000 registration and lookup requests per second and public lookup p99 at or below 150 ms. Set and demonstrate Filing throughput, latency and recovery budgets before launch.
 
 ## Consequences
 
