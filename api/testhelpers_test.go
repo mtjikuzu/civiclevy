@@ -119,6 +119,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(filing.RegistrationObligationsPath, obligations),
 		server.WithRoute(filing.TaxpayerObligationsPath, obligations),
 		server.WithRoute(filing.CancellationRequestsPath, requests),
+		server.WithRoute(filing.ReattributionRequestsPath, requests),
 		server.WithRoute(filing.RevisionRequestsPath, requests),
 		server.WithRoute(filing.DraftImportPath, returns),
 		server.WithRoute(filing.ScheduleUploadPath, returns),

@@ -21,6 +21,7 @@ const (
 	FilingRequestWithdrawalPath  = "/api/v1/filing-requests/{request}/withdrawal"
 	FilingWorkPath               = "/api/v1/filing-work"
 	CancellationRequestsPath     = "/api/v1/returns/{return}/cancellation-requests"
+	ReattributionRequestsPath    = "/api/v1/returns/{return}/reattribution-requests"
 	RevisionRequestsPath         = "/api/v1/returns/{return}/revision-requests"
 	WaiverRequestsPath           = "/api/v1/obligations/{obligation}/waiver-requests"
 	filingRequestAccessOwnerMode = "owner"
@@ -118,6 +119,7 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
 	mux.Handle(FilingWorkPath, h.handleWork, httproute.GET(filingWorkAccess))
 	mux.Handle(CancellationRequestsPath, h.handleCreateCancellation, httproute.POST(returnMakerRequestAccess))
+	mux.Handle(ReattributionRequestsPath, h.handleCreateReattribution, httproute.POST(returnMakerRequestAccess))
 	mux.Handle(RevisionRequestsPath, h.handleCreateRevision, httproute.POST(returnMakerRequestAccess))
 	mux.Handle(GroupExtensionRequestsPath, h.handleCreateGroupExtension, httproute.POST(groupExtensionAccess))
 	mux.Handle(WaiverRequestsPath, h.handleCreateWaiver, httproute.POST(waiverRequestAccess))
@@ -165,6 +167,10 @@ func handleSubjectRequestCreation[T any](w http.ResponseWriter, r *http.Request,
 
 func (h requestHandler) handleCreateCancellation(w http.ResponseWriter, r *http.Request) {
 	handleSubjectRequestCreation(w, r, "return", h.svc.CreateCancellationRequest)
+}
+
+func (h requestHandler) handleCreateReattribution(w http.ResponseWriter, r *http.Request) {
+	handleSubjectRequestCreation(w, r, "return", h.svc.CreateReattributionRequest)
 }
 
 func (h requestHandler) handleCreateRevision(w http.ResponseWriter, r *http.Request) {

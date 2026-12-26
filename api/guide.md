@@ -607,6 +607,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `electronic_filing_required`
 - `authority_initiated_not_cancellable`
 - `version_in_flight`
+- `target_not_same_taxpayer`
+- `target_obligation_missing`
 - `version_not_withdrawable`
 - `return_already_filed`
 - `nothing_changed`
@@ -676,6 +678,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | PUT | `/api/v1/returns/{return}/draft` | `put_api_v1_returns_return_draft` |
 | DELETE | `/api/v1/returns/{return}/draft` | `delete_api_v1_returns_return_draft` |
 | POST | `/api/v1/returns/{return}/draft-imports` | `post_api_v1_returns_return_draft_imports` |
+| POST | `/api/v1/returns/{return}/reattribution-requests` | `post_api_v1_returns_return_reattribution_requests` |
 | POST | `/api/v1/returns/{return}/revision-requests` | `post_api_v1_returns_return_revision_requests` |
 | POST | `/api/v1/returns/{return}/schedule-uploads` | `post_api_v1_returns_return_schedule_uploads` |
 | GET | `/api/v1/schedule-uploads/{upload}` | `get_api_v1_schedule_uploads_upload` |
@@ -1560,6 +1563,20 @@ non-blank `reason`. Deemed versions and officer revisions answer `409`
 `409` `version_in_flight` and another open cancellation request for the return
 answers `409` `request_already_open`. Proposing the request changes nothing on
 the return, its standing version or its obligation.
+
+`POST /api/v1/returns/{return}/reattribution-requests` lets a maker in the
+return's office and segment scope ask to move the standing version to another
+period of the same taxpayer and return type with a non-blank `reason` and a
+`target_obligation`, as a request of kind `reattribution`. A target obligation
+of another taxpayer answers `409` `target_not_same_taxpayer`, an unknown or
+unsuitable target answers `409` `target_obligation_missing`, a target that
+already has a return answers `409` `return_already_filed`, a source version
+still being processed answers `409` `version_in_flight` and a source without a
+posted standing version answers `409` `invalid_state`. Proposing the request
+changes nothing. On approval, in one transaction, the source standing version
+is cancelled as in a cancellation and a version of kind `copy` with the same
+content is created on the target obligation with the original filing day,
+assessed under the target period's form and rates, and handed to Accounting.
 
 `POST /api/v1/returns/{return}/revision-requests` lets a maker in the return's
 office and segment scope propose changed content for a filed return as a
