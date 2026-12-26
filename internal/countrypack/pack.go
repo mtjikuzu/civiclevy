@@ -60,6 +60,9 @@ type Pack struct {
 	Roles             []Role         `json:"roles"`
 	RelationshipKinds []string       `json:"relationshipKinds,omitempty"`
 
+	// Permissions maps operations to role codes. Missing operations grant nothing.
+	Permissions map[string][]string `json:"permissions,omitempty"`
+
 	Identity                       Identity                 `json:"identity"`
 	LegalForms                     []LegalForm              `json:"legalForms"`
 	OwnershipByForm                map[string]OwnershipRule `json:"ownershipByForm"`
