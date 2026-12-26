@@ -1,0 +1,32 @@
+name: Report CI timings
+description: Summarize step and Go package durations for the current job.
+runs:
+  using: composite
+  steps:
+    - name: Write CI timings
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        bash "$GITHUB_ACTION_PATH/test.sh"
+
+        # The jobs API can lag the runner. Wait briefly for the cleanup step.
+        endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs"
+        jobs="$RUNNER_TEMP/jobs.json"
+        for delay in 0 1 2 2; do
+          sleep "$delay"
+          gh api "$endpoint" > "$jobs.tmp" || continue
+          mv "$jobs.tmp" "$jobs"
+          if jq -e 'any(.jobs[0].steps[]; .name == "Stop throwaway test database" and .completed_at)' "$jobs" >/dev/null; then
+            exec bash "$GITHUB_ACTION_PATH/report.sh"
+          fi
+        done
+        echo "::warning::Job timestamps are incomplete. Reporting available steps."
+        bash "$GITHUB_ACTION_PATH/report.sh"
+
+    - name: Upload CI timings
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ci-times
+        path: ${{ runner.temp }}/ci-times.json
+        if-no-files-found: error
