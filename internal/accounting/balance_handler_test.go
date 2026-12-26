@@ -45,6 +45,9 @@ func TestConsolidatedBalanceAtOneCutoff(t *testing.T) {
 		t.Fatalf("historical answer = %+v", b)
 	}
 	getLedgerResource(t, h, actor, balanceURL+"?recorded_at=invalid", http.StatusUnprocessableEntity, nil)
+	getLedgerResource(t, h, actor, "/api/v1/taxpayers/unknown/account-balance", http.StatusNotFound, nil)
+	f.pack.FractionalDigits = -1
+	getLedgerResource(t, h, actor, balanceURL, http.StatusServiceUnavailable, nil)
 	actor.ID = "stranger"
 	getLedgerResource(t, h, actor, balanceURL, http.StatusNotFound, nil)
 }
@@ -53,6 +56,7 @@ func TestConsolidatedBalanceOfficeAndIncompleteRead(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	getLedgerResource(t, h, auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}, balanceURL, http.StatusServiceUnavailable, nil)
 	actor := accountOfficer()
 	getLedgerResource(t, h, auth.Principal{ID: "unrelated", Roles: []auth.Role{auth.RoleMaker}}, balanceURL, http.StatusForbidden, nil)
 	getLedgerResource(t, h, actor, balanceURL, http.StatusForbidden, nil)

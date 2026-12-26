@@ -69,11 +69,11 @@ func (g balanceMovement) appendTo(ledger *calc.Ledger, taxType string) error {
 	return nil
 }
 
-// The import, recalculation, reservation and plan writers arrive in separate
+// The import, recalculation and plan writers arrive in separate
 // migrations. Discover their evidence once per read. A failed lookup must
 // never be treated as an empty result.
 type balanceSources struct {
-	recalculations, reservations, plans bool
+	recalculations, plans bool
 }
 
 const balanceIsolation = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
@@ -83,8 +83,7 @@ func readBalanceSources(ctx context.Context, tx pgx.Tx) (balanceSources, error) 
 	var progress bool
 	err := tx.QueryRow(ctx, `SELECT to_regclass('accounting.import_progress') IS NOT NULL,
 		to_regclass('accounting.recalculation') IS NOT NULL,
-		to_regclass('accounting.credit_reservation') IS NOT NULL,
-		to_regclass('accounting.plan_marker') IS NOT NULL`).Scan(&progress, &s.recalculations, &s.reservations, &s.plans)
+		to_regclass('accounting.plan_marker') IS NOT NULL`).Scan(&progress, &s.recalculations, &s.plans)
 	if err != nil {
 		return s, err
 	}
@@ -126,15 +125,10 @@ func (s balanceSources) account(ctx context.Context, tx pgx.Tx, b *BalanceSnapsh
 		}
 	}
 	var reserved int64
-	if s.reservations {
-		err := tx.QueryRow(ctx, `SELECT coalesce(sum(r.amount_minor),0)::bigint
-			FROM taxpayer_account a JOIN credit c ON c.account_id=a.id
-			JOIN credit_reservation r ON r.credit_id=c.id
-			WHERE a.account_reference=$1 AND r.reserved_at <= $2 AND (r.ended_at IS NULL OR r.ended_at > $2)`,
-			b.Reference, b.Cutoff).Scan(&reserved)
-		if err != nil {
-			return 0, err
-		}
-	}
-	return reserved, nil
+	err := tx.QueryRow(ctx, `SELECT coalesce(sum(r.amount_minor),0)::bigint
+		FROM taxpayer_account a JOIN credit c ON c.account_id=a.id
+		JOIN credit_reservation r ON r.credit_id=c.id
+		WHERE a.account_reference=$1 AND r.reserved_at <= $2 AND (r.ended_at IS NULL OR r.ended_at > $2)`,
+		b.Reference, b.Cutoff).Scan(&reserved)
+	return reserved, err
 }

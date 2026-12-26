@@ -125,7 +125,8 @@ func (b *BalanceSnapshot) totals(pack *countrypack.Pack, ledger calc.Ledger, deb
 	} else if n < 0 {
 		b.Kind = calc.Credit
 	}
+	funds := creditBalance(debit, credit, reserved)
 	return formatLedgerAmounts(pack,
 		ledgerAmount{debit, &b.Debit}, ledgerAmount{credit, &b.Credit}, ledgerAmount{max(n, -n), &b.Amount},
-		ledgerAmount{reserved, &b.ReservedCredit}, ledgerAmount{max(max(-n, 0)-reserved, 0), &b.AvailableCredit})
+		ledgerAmount{funds.ReservedMinor, &b.ReservedCredit}, ledgerAmount{funds.AvailableMinor, &b.AvailableCredit})
 }

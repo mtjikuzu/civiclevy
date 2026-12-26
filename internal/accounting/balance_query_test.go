@@ -113,18 +113,16 @@ func TestBalanceUnavailableIsNotZero(t *testing.T) {
 // An allow-list of runtime grants catches accidental use of cached balances.
 func TestBalanceRequiresCompleteJournalEvidence(t *testing.T) {
 	t.Parallel()
-	f := newPostingFixture(t)
+	f := newReservationFixture(t)
 	ctx := t.Context()
-	if _, err := f.post(ctx, f.payment()); err != nil {
-		t.Fatal(err)
+	queued := f.clock.Now()
+	done := queued.AddDate(0, 0, 2)
+	f.Clock = clock.NewFixedClock(done)
+	if r := f.reserve(t, "claim", 3000); r.State != reservationActive {
+		t.Fatalf("reserve = %+v", r)
 	}
 	f.balanceFixtureSQL(t, `
 		CREATE TABLE accounting.import_progress (state text);
-		CREATE TABLE IF NOT EXISTS accounting.credit_reservation (
-			credit_id bigint, purpose text, reference text, amount_minor bigint, reserved_at timestamptz, ended_at timestamptz
-		);
-		INSERT INTO accounting.credit_reservation (credit_id,purpose,reference,amount_minor,reserved_at)
-			VALUES (7,'refund','claim',300,'2026-02-02');
 		CREATE TABLE accounting.recalculation (liability_id bigint, queued_at timestamptz, done_at timestamptz);
 		CREATE TABLE accounting.plan_marker (account_id bigint, plan_reference text, state text, activated_on date);
 		INSERT INTO accounting.import_progress VALUES ('running');
@@ -136,8 +134,6 @@ func TestBalanceRequiresCompleteJournalEvidence(t *testing.T) {
 			accounting.credit, accounting.credit_reservation, accounting.import_progress, accounting.recalculation, accounting.plan_marker
 			TO civiclevy_accounting_runtime;`)
 	q, key := f.balanceRequest()
-	queued := f.clock.Now()
-	done := queued.AddDate(0, 0, 2)
 	checkIncomplete := func(at time.Time) {
 		t.Helper()
 		b, err := q.Balance(ctx, key, at)
@@ -148,7 +144,10 @@ func TestBalanceRequiresCompleteJournalEvidence(t *testing.T) {
 	checkIncomplete(done)
 	f.balanceFixtureSQL(t, "UPDATE accounting.import_progress SET state='finished'")
 	checkIncomplete(queued)
-	if b := f.balanceAt(t, done); b.ActivePlan != "PLAN-1" || b.Credit != f.amount.String() || b.ReservedCredit != "3.00" || b.AvailableCredit != "9.34" {
+	if b := f.balanceAt(t, done.Add(-time.Microsecond)); b.ReservedCredit != "0.00" || b.AvailableCredit != f.amount.String() {
+		t.Fatalf("before reservation = %+v", b)
+	}
+	if b := f.balanceAt(t, done); b.ActivePlan != "PLAN-1" || b.Credit != f.amount.String() || b.ReservedCredit != "30.00" || b.AvailableCredit != "70.00" {
 		t.Fatalf("complete evidence = %+v", b)
 	}
 }
