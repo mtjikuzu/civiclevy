@@ -53,6 +53,9 @@ func chainDB(t *testing.T) *pgx.Conn {
 	if _, err := db.Exec(t.Context(), acctest.InsertLiability, 42, 1); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(t.Context(), acctest.InsertCredit, 7, 1); err != nil {
+		t.Fatal(err)
+	}
 	return db
 }
 
@@ -89,8 +92,8 @@ func writeChainJournal(t *testing.T, db *pgx.Conn, ref, lines string) {
 
 const taxpayerLines = `INSERT INTO ledger_line
 	(entry_id, line_no, ledger_account, side, amount_minor, account_id, liability_id, component, credit_id, bank_account)
-	VALUES ($1, 4, 'rev', 'credit', 12, NULL, NULL, '', NULL, ''),
-	       ($1, 3, 'recv', 'debit', 5, 1, NULL, '', 7, 'collections'),
+	VALUES ($1, 4, 'rev', 'credit', 2, NULL, NULL, '', NULL, ''),
+	       ($1, 3, 'recv', 'credit', 5, 1, NULL, '', 7, 'collections'),
 	       ($1, 2, 'recv', 'debit', 3, 2, NULL, '', NULL, ''),
 	       ($1, 1, 'recv', 'debit', 4, 1, 42, 'TAXLB', NULL, '')`
 

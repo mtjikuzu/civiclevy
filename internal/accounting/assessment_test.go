@@ -12,6 +12,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
+const handoffReferenceField = "handoff_reference"
+
 type assessmentFixture struct {
 	acctest.Fixtures
 	store   *Store
@@ -106,7 +108,7 @@ func TestAssessmentOpensLiabilityOnDueDate(t *testing.T) {
 	if got := f.post(t, payload); !got.Replayed || got.JournalID != first.JournalID {
 		t.Fatalf("retry = %+v", got)
 	}
-	payload["handoff_reference"] = "ANOTHER-DELIVERY"
+	payload[handoffReferenceField] = "ANOTHER-DELIVERY"
 	if got := f.post(t, payload); got.JournalID != first.JournalID {
 		t.Fatalf("business replay = %+v", got)
 	}
@@ -179,7 +181,7 @@ func TestAssessmentFailureLeavesNoLiabilityOrJournal(t *testing.T) {
 	}
 	payload[firstFiled] = "2026-02-15"
 	f.post(t, payload)
-	payload["handoff_reference"] = "CHANGED"
+	payload[handoffReferenceField] = "CHANGED"
 	payload[firstFiled] = "2026-02-14"
 	if _, err := f.apply(t, payload); !errors.Is(err, ErrBusinessReferenceConflict) {
 		t.Fatalf("changed filing facts = %v", err)
@@ -191,12 +193,78 @@ func TestAssessmentFailureLeavesNoLiabilityOrJournal(t *testing.T) {
 	}
 }
 
-func TestAssessmentExcludesNegativeAmountsAndReversals(t *testing.T) {
+func TestNegativeAssessmentGrantsPeriodCreditOnce(t *testing.T) {
 	t.Parallel()
 	f := newAssessmentFixture(t)
-	if _, err := f.apply(t, f.Handoff("CREDIT", -1)); err == nil {
-		t.Fatal("negative assessment posted")
+	payload := f.Handoff("REFUND", -50000)
+	first := f.post(t, payload)
+	payload[handoffReferenceField] = "REDELIVERED"
+	if got := f.post(t, payload); got.JournalID != first.JournalID {
+		t.Fatalf("credit replay = %+v", got)
 	}
+
+	var account, credit string
+	var projected acctest.Balance
+	err := f.store.QueryRow(t.Context(), `SELECT t.account_reference, c.id::text, b.granted_minor, b.spent_minor
+		FROM credit c JOIN credit_balance b ON b.credit_id=c.id
+		JOIN taxpayer_account t ON t.id=c.account_id
+		JOIN ledger_entry e ON e.business_reference=c.origin_reference
+		JOIN assessment a ON a.entry_id=e.id JOIN liability l ON l.id=a.liability_id
+		WHERE e.journal_id=$1 AND e.kind='assessment' AND c.origin='assessment'
+		AND c.effective_on=e.effective_on AND e.effective_on=$2::text::date
+		AND c.period_start='2026-01-01' AND c.period_end='2026-02-01'
+		AND a.amount_minor=-50000 AND l.settlement='void' AND l.account_id=t.id
+		AND (SELECT count(*) FROM credit)=1`, first.JournalID, first.Request.DueDate).
+		Scan(&account, &credit, &projected.Credit, &projected.Debit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := acctest.Load(t.Context(), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := acctest.Balance{Credit: 50000}
+	if projected != want || ledger.Credits[credit] != projected || ledger.Accounts[account] != want ||
+		ledger.Chart["2100"] != want || ledger.Chart["4100"] != (acctest.Balance{Debit: 50000}) || len(ledger.Liabilities) != 0 {
+		t.Fatalf("credit projection = %+v, journal = %+v", projected, ledger)
+	}
+}
+
+func TestCreditAssessmentRollbackAndConflict(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	const returnRef = "CREDIT-RETURN"
+	payload := f.Handoff(returnRef, -1)
+	payload["filed_on"] = "2026-02-30"
+	if _, err := f.apply(t, payload); err == nil {
+		t.Fatal("invalid filing date accepted for credit")
+	}
+	var empty bool
+	err := f.store.QueryRow(t.Context(), `SELECT NOT EXISTS (SELECT FROM credit)
+		AND NOT EXISTS (SELECT FROM credit_balance)`).Scan(&empty)
+	if err != nil || !empty {
+		t.Fatalf("credit rollback = %t, %v", empty, err)
+	}
+	payload = f.Handoff(returnRef, -1)
+	f.post(t, payload)
+	payload[handoffReferenceField] = "CHANGED-PERIOD"
+	payload["period_start"] = "2025-12-01"
+	if _, err := f.apply(t, payload); !errors.Is(err, ErrBusinessReferenceConflict) {
+		t.Fatalf("changed credit period = %v", err)
+	}
+	err = f.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "RESET ROLE; UPDATE credit_balance SET granted_minor=0")
+		return err
+	})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Fatalf("grant decrease = %v", err)
+	}
+}
+
+func TestAssessmentExcludesReversals(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
 	payload := f.Handoff("REV", 1)
 	e := payload["entries"].([]acctest.Payload)[0]
 	e["kind"], e["business_reference"], e["reverses"] = "reverse", "REV/v1/reverse/1", "REV/v1/post/1"

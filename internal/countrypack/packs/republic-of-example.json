@@ -117,6 +117,7 @@
     ],
     "postingRules": [
       {"id": "assess-tax", "kind": "assessment", "debit": "1100", "credit": "4100"},
+      {"id": "assess-credit", "kind": "assessment", "creditAssessment": true, "debit": "4100", "credit": "2100"},
       {"id": "reverse-assess-tax", "kind": "assessment_reversal", "debit": "4100", "credit": "1100"},
       {"id": "payment", "kind": "payment", "debit": "1010", "credit": "2100"},
       {"id": "reverse-payment", "kind": "payment_reversal", "debit": "2100", "credit": "1010"},
