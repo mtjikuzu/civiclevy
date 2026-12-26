@@ -1610,13 +1610,13 @@ paths:
     get:
       operationId: get_api_v1_filing_work
       tags: [Filing]
-      summary: List open filing requests for officers
-      description: Lists proposed filing requests visible in the caller's office and segment, ordered oldest first by proposal instant then reference. Each item carries its kind, subject, age in statutory local days, proposer, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. Optional kind narrows the list to one configured request kind.
+      summary: List filing work for officers
+      description: Lists proposed filing requests, refused and stalled liability handoffs, and obligations and returns carrying a review flag visible to the caller's office and segment, ordered oldest first by age then reference. Each item carries its kind, subject, age in statutory local days, office and whether the caller may decide it. A request the caller proposed or contributed to stays listed with may_decide false and reason separation_of_duties; a role or scope restriction marks may_decide false with role_missing or office_scope instead. A refused handoff carries its refusal reason and a handoff waiting longer than the pack threshold carries reason stalled; a flagged obligation or return carries its review flag as reason. Optional kind narrows the list to one configured request kind, handoff, or review_flag.
       parameters:
         - name: kind
           in: query
           required: false
-          description: Filter the work list to one configured filing request kind, for example extension.
+          description: Filter the work list to one configured filing request kind, handoff, or review_flag.
           schema: { type: string }
       x-access-policy:
         roles: [auditor, checker, commissioner, maker, service, supervisor]
@@ -1821,6 +1821,92 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/obligations/{obligation}/review-clearances:
+    parameters:
+      - name: obligation
+        in: path
+        required: true
+        description: Obligation reference.
+        schema: { type: string }
+        example: obligation-example-1
+    post:
+      operationId: post_api_v1_obligations_obligation_review_clearances
+      tags: [Filing]
+      summary: Clear an obligation review flag
+      description: An officer in the obligation's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history in the same transaction, the obligation revision moves forward and the obligation leaves the work list. A missing or blank reason answers 422 reason_required at /reason; an obligation with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown obligation receives 404.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with an assigned active office may clear a review flag on an obligation or return in their office and segment with a reason and an optional linked return. A caller without an officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; an unknown subject receives 404; a subject with no review flag receives 409 invalid_state; a missing reason receives 422 reason_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClearanceRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClearanceRequestExample' }
+      responses:
+        '200':
+          description: Cleared review flag with its history row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewClearance' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewClearanceExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/returns/{return}/review-clearances:
+    parameters:
+      - name: return
+        in: path
+        required: true
+        description: Return reference.
+        schema: { type: string }
+        example: return-example-1
+    post:
+      operationId: post_api_v1_returns_return_review_clearances
+      tags: [Filing]
+      summary: Clear a return review flag
+      description: An officer in the return's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history, the return's linked return is recorded, its revision moves forward and the return leaves the work list. A new version of the return standing clears its flag and the obligation's flag without an officer. A missing or blank reason answers 422 reason_required at /reason; a return with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown return receives 404.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer with an assigned active office may clear a review flag on an obligation or return in their office and segment with a reason and an optional linked return. A caller without an officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; an unknown subject receives 404; a subject with no review flag receives 409 invalid_state; a missing reason receives 422 reason_required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewClearanceRequest' }
+            examples:
+              example: { $ref: '#/components/examples/ReviewClearanceRequestExample' }
+      responses:
+        '200':
+          description: Cleared review flag with its history row
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewClearance' }
+              examples:
+                example: { $ref: '#/components/examples/ReviewClearanceExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/paper-receipts:
@@ -15079,15 +15165,33 @@ components:
       required: [reference, kind, subject_kind, subject_reference, subject_revision, age_days, proposed_by, office, may_decide]
       properties:
         reference: { type: string }
-        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, intake_correction, officer_revision, waiver] }
-        subject_kind: { type: string, enum: [group_extension, obligation, paper_document, return] }
+        kind: { type: string, enum: [cancellation, deemed_assessment, extension, extension_override, group_extension, handoff, intake_correction, officer_revision, review_flag, waiver] }
+        subject_kind: { type: string, enum: [group_extension, liability_handoff, obligation, paper_document, return] }
         subject_reference: { type: string }
         subject_revision: { type: integer, minimum: 1 }
-        age_days: { type: integer, minimum: 0, description: Whole statutory local days since the request was proposed. }
+        age_days: { type: integer, minimum: 0, description: 'Whole statutory local days since the request was proposed, the handoff requested or the flag raised.' }
         proposed_by: { type: string }
         office: { type: string }
-        may_decide: { type: boolean, description: Whether this caller may decide the request now. }
-        reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
+        may_decide: { type: boolean, description: 'Whether this caller may decide the request, retry the refused handoff or clear the review flag now.' }
+        reason: { type: string, description: 'Why this caller may not decide it, or the reason the item is on the work list such as a handoff refusal reason, stalled or a review flag.' }
+    ReviewClearance:
+      type: object
+      required: [subject_kind, subject_reference, flag, reason, linked_return, actor, recorded_at]
+      properties:
+        subject_kind: { type: string, enum: [obligation, return] }
+        subject_reference: { type: string }
+        flag: { type: string }
+        reason: { type: string }
+        linked_return: { type: string }
+        actor: { type: string }
+        recorded_at: { type: string, format: date-time }
+    ReviewClearanceRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the review flag is cleared. }
+        linked_return: { type: string, description: Optional linked return reference recorded on the clearance. }
     LiabilityHandoff:
       type: object
       required: [reference, return, registration_reference, cause, state, refusal_reason, attempts, journal_reference, revision, requested_at, age_days, stalled]
@@ -18072,6 +18176,39 @@ components:
           proposed_by: principal-applicant-1
           office: A
           may_decide: true
+        - reference: handoff-example-1
+          kind: handoff
+          subject_kind: liability_handoff
+          subject_reference: handoff-example-1
+          subject_revision: 2
+          age_days: 4
+          proposed_by: ''
+          office: A
+          may_decide: true
+          reason: account_closed
+        - reference: obligation-example-1
+          kind: review_flag
+          subject_kind: obligation
+          subject_reference: obligation-example-1
+          subject_revision: 2
+          age_days: 1
+          proposed_by: ''
+          office: A
+          may_decide: true
+          reason: final_period_mismatch
+    ReviewClearanceRequestExample:
+      value:
+        reason: Checked against the restored period
+        linked_return: return-example-2
+    ReviewClearanceExample:
+      value:
+        subject_kind: obligation
+        subject_reference: obligation-example-1
+        flag: final_period_mismatch
+        reason: Checked against the restored period
+        linked_return: return-example-2
+        actor: principal-checker-a
+        recorded_at: '2027-01-07T09:00:00Z'
     LiabilityHandoffRefusedExample:
       value:
         reference: handoff-example-1

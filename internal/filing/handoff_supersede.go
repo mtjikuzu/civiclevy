@@ -78,7 +78,7 @@ func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 		returnStandingCauseSupersede); err != nil {
 		return err
 	}
-	if err := moveReturnStandingVersion(ctx, tx, record, record.standingVersion); err != nil {
+	if err := moveReturnStandingVersion(ctx, tx, record, record.standingVersion, input.now); err != nil {
 		return err
 	}
 	if err := moveVersionToHandedOver(ctx, tx, record, input.now); err != nil {

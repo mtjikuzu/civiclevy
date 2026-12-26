@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -17,6 +18,14 @@ const (
 	workReasonNotAChoice  = "not_a_choice"
 	workRequestStateOpen  = RequestStateProposed
 	workSubjectObligation = RequestSubjectObligation
+
+	// WorkKindHandoff is the work list kind for refused and stalled handoffs.
+	WorkKindHandoff = "handoff"
+	// WorkKindReviewFlag is the work list kind for flagged subjects.
+	WorkKindReviewFlag = "review_flag"
+
+	workSubjectLiabilityHandoff = "liability_handoff"
+	workHandoffReasonStalled    = "stalled"
 )
 
 // WorkItem is one open filing request on an officer's work list.
@@ -53,33 +62,89 @@ const workListQuery = `SELECT r.reference, r.kind, r.subject_kind, r.subject_ref
  WHERE r.state = $1 AND r.subject_kind = $2 AND ($4 = '' OR r.kind = $4)
  ORDER BY h.recorded_at ASC, r.reference ASC`
 
-// ListWork returns the open requests visible to actor in their office and
-// segment, optionally narrowed to one configured request kind. A request the
-// actor proposed or contributed to is listed and marked not theirs to decide.
+// ListWork returns the open requests, refused or stalled handoffs and flagged
+// obligations and returns visible to actor in their office and segment,
+// optionally narrowed to one configured request kind or a non-request work
+// kind. A request the actor proposed or contributed to is listed and marked
+// not theirs to decide.
 func (s *RequestService) ListWork(ctx context.Context, actor auth.Principal,
 	kind string,
 ) ([]WorkItem, error) {
 	if err := requireDecisionActor(actor); err != nil {
 		return nil, err
 	}
-	if s == nil || s.store == nil {
-		return nil, errors.New("filing store unavailable")
-	}
-	if s.pack == nil {
-		return nil, errors.New("filing pack unavailable")
-	}
-	if err := validateWorkKind(s.pack, kind); err != nil {
+	if err := s.validateWorkList(kind); err != nil {
 		return nil, err
 	}
+	items, err := s.collectWork(ctx, actor, kind, s.listWorkNow())
+	if err != nil {
+		return nil, err
+	}
+	sortWorkItems(items)
+	return items, nil
+}
+
+func (s *RequestService) validateWorkList(kind string) error {
+	if s == nil || s.store == nil {
+		return errors.New("filing store unavailable")
+	}
+	if s.pack == nil {
+		return errors.New("filing pack unavailable")
+	}
+	return validateWorkKind(s.pack, kind)
+}
+
+func (s *RequestService) listWorkNow() time.Time {
+	if s.clock == nil {
+		return clock.RealClock{}.Now().UTC()
+	}
+	return s.clock.Now().UTC()
+}
+
+func (s *RequestService) collectWork(ctx context.Context, actor auth.Principal,
+	kind string, now time.Time,
+) ([]WorkItem, error) {
+	items := make([]WorkItem, 0)
+	if kind == "" || configuredWorkKind(s.pack, kind) {
+		requests, err := s.listRequestWork(ctx, actor, kind, now)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, requests...)
+	}
+	if kind == "" || kind == WorkKindHandoff {
+		handoffs, err := s.listHandoffWork(ctx, actor, now)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, handoffs...)
+	}
+	if kind == "" || kind == WorkKindReviewFlag {
+		flagged, err := s.listReviewFlagWork(ctx, actor, now)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, flagged...)
+	}
+	return items, nil
+}
+
+func sortWorkItems(items []WorkItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].AgeDays != items[j].AgeDays {
+			return items[i].AgeDays > items[j].AgeDays
+		}
+		return items[i].Reference < items[j].Reference
+	})
+}
+
+func (s *RequestService) listRequestWork(ctx context.Context,
+	actor auth.Principal, kind string, now time.Time,
+) ([]WorkItem, error) {
 	rows, err := loadWorkRequestRows(ctx, s.store, string(actor.ID), kind)
 	if err != nil {
 		return nil, err
 	}
-	clockSource := s.clock
-	if clockSource == nil {
-		clockSource = clock.RealClock{}
-	}
-	now := clockSource.Now().UTC()
 	visible := make([]workRequestRow, 0, len(rows))
 	refs := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -104,16 +169,194 @@ func (s *RequestService) ListWork(ctx context.Context, actor auth.Principal,
 }
 
 func validateWorkKind(pack *countrypack.Pack, kind string) error {
-	if kind == "" {
+	if kind == "" || kind == WorkKindHandoff || kind == WorkKindReviewFlag {
 		return nil
 	}
-	if _, configured := pack.Filing.Approvals[kind]; configured {
+	if configuredWorkKind(pack, kind) {
 		return nil
 	}
 	return &RequestValidationError{Issues: []RequestIssue{{
 		Pointer: workPointerKind, Reason: workReasonNotAChoice,
-		Detail: "kind is not a configured filing request kind",
+		Detail: "kind is not a configured filing request kind or work kind",
 	}}}
+}
+
+func configuredWorkKind(pack *countrypack.Pack, kind string) bool {
+	_, configured := pack.Filing.Approvals[kind]
+	return configured
+}
+
+type workHandoffRow struct {
+	reference     string
+	state         string
+	refusalReason string
+	office        string
+	segment       string
+	revision      int
+	requestedAt   time.Time
+}
+
+const workHandoffQuery = `SELECT h.reference, h.state, h.refusal_reason, h.revision,
+        h.requested_at, COALESCE(rv.office, ''), COALESCE(rv.segment, '')
+ FROM liability_handoff h
+ LEFT JOIN registration_view rv
+   ON rv.registration_reference = h.registration_reference
+ WHERE h.state IN ($1, $2)
+ ORDER BY h.requested_at ASC, h.reference ASC`
+
+func (s *RequestService) listHandoffWork(ctx context.Context,
+	actor auth.Principal, now time.Time,
+) ([]WorkItem, error) {
+	rows, err := s.store.Query(ctx, workHandoffQuery,
+		HandoffStateRequested, HandoffStateRefused)
+	if err != nil {
+		return nil, fmt.Errorf("list filing work handoffs: %w", err)
+	}
+	defer rows.Close()
+	items := make([]WorkItem, 0)
+	for rows.Next() {
+		var row workHandoffRow
+		if err := rows.Scan(&row.reference, &row.state, &row.refusalReason,
+			&row.revision, &row.requestedAt, &row.office, &row.segment); err != nil {
+			return nil, fmt.Errorf("scan filing work handoff: %w", err)
+		}
+		row.requestedAt = row.requestedAt.UTC()
+		item, include, err := buildHandoffWorkItem(actor, row, now, s.pack)
+		if err != nil {
+			return nil, err
+		}
+		if include {
+			items = append(items, item)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filing work handoffs: %w", err)
+	}
+	return items, nil
+}
+
+func buildHandoffWorkItem(actor auth.Principal, row workHandoffRow,
+	now time.Time, pack *countrypack.Pack,
+) (WorkItem, bool, error) {
+	if !StaffScopeAllows(actor, Assignment{
+		Office: row.office, Segment: row.segment,
+	}, pack) {
+		return WorkItem{}, false, nil
+	}
+	age, err := workAgeDays(now, row.requestedAt, pack)
+	if err != nil {
+		return WorkItem{}, false, err
+	}
+	stalled := row.state == HandoffStateRequested
+	if stalled && age <= pack.Filing.Handoffs.StalledAfterDays {
+		return WorkItem{}, false, nil
+	}
+	reason := row.refusalReason
+	if stalled {
+		reason = workHandoffReasonStalled
+	}
+	return WorkItem{
+		Reference: row.reference, Kind: WorkKindHandoff,
+		SubjectKind: workSubjectLiabilityHandoff, SubjectReference: row.reference,
+		SubjectRevision: row.revision, AgeDays: age, Office: row.office,
+		MayDecide: !stalled && actor.HasRole(auth.RoleSupervisor),
+		Reason:    reason,
+	}, true, nil
+}
+
+type workFlagRow struct {
+	reference string
+	flag      string
+	office    string
+	segment   string
+	revision  int
+	flaggedAt *time.Time
+}
+
+const (
+	workFlaggedObligationQuery = `SELECT o.reference, o.review_flag, o.revision,
+        o.review_flagged_at, COALESCE(rv.office, ''), COALESCE(rv.segment, '')
+ FROM obligation o
+ LEFT JOIN registration_view rv
+   ON rv.registration_reference = o.registration_reference
+ WHERE o.review_flag <> ''
+ ORDER BY o.reference ASC`
+	workFlaggedReturnQuery = `SELECT tr.reference, tr.review_flag, tr.revision,
+        tr.review_flagged_at, COALESCE(rv.office, ''), COALESCE(rv.segment, '')
+ FROM tax_return tr
+ LEFT JOIN registration_view rv
+   ON rv.registration_reference = tr.registration_reference
+ WHERE tr.review_flag <> ''
+ ORDER BY tr.reference ASC`
+)
+
+func (s *RequestService) listReviewFlagWork(ctx context.Context,
+	actor auth.Principal, now time.Time,
+) ([]WorkItem, error) {
+	obligations, err := s.listFlaggedSubjects(ctx, actor, now,
+		workFlaggedObligationQuery, ReviewClearanceSubjectObligation)
+	if err != nil {
+		return nil, err
+	}
+	returns, err := s.listFlaggedSubjects(ctx, actor, now,
+		workFlaggedReturnQuery, ReviewClearanceSubjectReturn)
+	if err != nil {
+		return nil, err
+	}
+	return append(obligations, returns...), nil
+}
+
+func (s *RequestService) listFlaggedSubjects(ctx context.Context,
+	actor auth.Principal, now time.Time, query, subjectKind string,
+) ([]WorkItem, error) {
+	rows, err := s.store.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list filing work %s review flags: %w", subjectKind, err)
+	}
+	defer rows.Close()
+	items := make([]WorkItem, 0)
+	for rows.Next() {
+		var row workFlagRow
+		if err := rows.Scan(&row.reference, &row.flag, &row.revision,
+			&row.flaggedAt, &row.office, &row.segment); err != nil {
+			return nil, fmt.Errorf("scan filing work %s review flag: %w", subjectKind, err)
+		}
+		item, include, err := buildFlagWorkItem(actor, row, subjectKind, now, s.pack)
+		if err != nil {
+			return nil, err
+		}
+		if include {
+			items = append(items, item)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate filing work %s review flags: %w", subjectKind, err)
+	}
+	return items, nil
+}
+
+func buildFlagWorkItem(actor auth.Principal, row workFlagRow, subjectKind string,
+	now time.Time, pack *countrypack.Pack,
+) (WorkItem, bool, error) {
+	if !StaffScopeAllows(actor, Assignment{
+		Office: row.office, Segment: row.segment,
+	}, pack) {
+		return WorkItem{}, false, nil
+	}
+	age := 0
+	if row.flaggedAt != nil {
+		var err error
+		age, err = workAgeDays(now, row.flaggedAt.UTC(), pack)
+		if err != nil {
+			return WorkItem{}, false, err
+		}
+	}
+	return WorkItem{
+		Reference: row.reference, Kind: WorkKindReviewFlag,
+		SubjectKind: subjectKind, SubjectReference: row.reference,
+		SubjectRevision: row.revision, AgeDays: age, Office: row.office,
+		MayDecide: true, Reason: row.flag,
+	}, true, nil
 }
 
 func loadWorkRequestRows(ctx context.Context, q requestQuerier, actorID, kind string,

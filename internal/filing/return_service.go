@@ -39,7 +39,7 @@ type Return struct {
 	ReturnType            string
 	StandingVersion       int
 	LatestVersionNo       int
-	ReviewFlag            bool
+	ReviewFlag            string
 	LinkedReturn          string
 	Revision              int
 }

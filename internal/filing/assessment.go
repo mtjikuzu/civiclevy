@@ -137,6 +137,9 @@ type assessmentVersionRecord struct {
 	taxType               string
 	subjectRevision       int
 	lateness              LiabilityHandoffLateness
+	returnReviewFlag      string
+	returnLinkedReturn    string
+	obligationReviewFlag  string
 }
 
 type assessmentInput struct {
@@ -385,9 +388,9 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 		        v.acknowledged_warnings, v.submitted_by, v.on_behalf_of,
 		        v.filed_on, v.filed_at,
 		        tr.return_type, tr.standing_version, tr.latest_version_no, tr.obligation,
-		        tr.registration_reference,
+		        tr.registration_reference, tr.review_flag, tr.linked_return,
 		        o.period_start, o.period_end, o.effective_due_date,
-		        o.statutory_due_date, o.first_filed_on,
+		        o.statutory_due_date, o.first_filed_on, o.review_flag,
 		        COALESCE(rv.taxpayer_reference, ''), COALESCE(rv.tax_type, ''),
 		        COALESCE(rv.revision, 1)
 		 FROM return_version v
@@ -403,8 +406,10 @@ func lockAssessmentVersion(ctx context.Context, tx pgx.Tx, returnRef string,
 			&record.submittedBy, &record.onBehalfOf, &record.filedOn, &record.filedAt,
 			&record.returnType, &record.standingVersion, &record.latestVersionNo,
 			&record.obligationRef, &record.registrationReference,
+			&record.returnReviewFlag, &record.returnLinkedReturn,
 			&record.periodStart, &record.periodEnd, &record.effectiveDueDate,
 			&record.statutoryDueDate, &record.firstFiledOn,
+			&record.obligationReviewFlag,
 			&record.taxpayerReference, &record.taxType, &record.subjectRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return assessmentVersionRecord{}, false, nil
