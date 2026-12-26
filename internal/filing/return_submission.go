@@ -241,6 +241,10 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
+	if _, err := applyAmendmentReviewIfNeeded(ctx, tx, s.pack, command.ref,
+		versionNo, command.now); err != nil {
+		return ReturnVersionView{}, err
+	}
 	if err := removeSubmittedDraft(ctx, tx, command.ref); err != nil {
 		return ReturnVersionView{}, err
 	}

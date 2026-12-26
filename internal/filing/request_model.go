@@ -84,6 +84,7 @@ type RequestView struct {
 
 	Version         int                                     `json:"version,omitempty"`
 	VersionRevision int                                     `json:"version_revision,omitempty"`
+	PriorVersion    int                                     `json:"prior_version,omitempty"`
 	Fields          map[string]json.RawMessage              `json:"fields,omitempty"`
 	Schedules       map[string][]map[string]json.RawMessage `json:"schedules,omitempty"`
 	Changes         []ReturnChange                          `json:"changes,omitempty"`
