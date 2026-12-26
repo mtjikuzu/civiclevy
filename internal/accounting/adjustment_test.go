@@ -11,7 +11,13 @@ import (
 
 func adjustmentSetup(t *testing.T) (requestFixture, postingFixture, string) {
 	t.Helper()
-	p := newPostingFixture(t)
+	f, p := officerPostingSetup(t)
+	return f, p, "/api/v1/taxpayer-accounts/" + p.account.Reference + "/adjustments"
+}
+
+func officerPostingSetup(t *testing.T, kinds ...string) (requestFixture, postingFixture) {
+	t.Helper()
+	p := newPostingFixture(t, kinds...)
 	if _, err := p.store.Exec(t.Context(), "INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1)"); err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +27,7 @@ func adjustmentSetup(t *testing.T) (requestFixture, postingFixture, string) {
 		t.Fatal(err)
 	}
 	f := requestFixture{service: s, handler: handler, maker: checker("maker", officer)}
-	return f, p, "/api/v1/taxpayer-accounts/" + p.account.Reference + "/adjustments"
+	return f, p
 }
 
 func adjustmentJSON(t *testing.T, payload acctest.Payload) string {

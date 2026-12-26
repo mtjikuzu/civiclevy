@@ -337,7 +337,10 @@ func assertSuccessStatus(t *testing.T, item specOperation, statuses map[string]b
 	}
 }
 
-const trialBalanceOperation = "get_api_v1_accounting_periods_period_trial_balance"
+const (
+	trialBalanceOperation = "get_api_v1_accounting_periods_period_trial_balance"
+	executionOperation    = "get_api_v1_budget_execution"
+)
 
 func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
 	t.Helper()
@@ -350,11 +353,11 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 		}
 		return
 	}
-	// Final trial balances require current totals. Other bodyless conflicts
-	// come from keyed writes.
-	if item.OpID == trialBalanceOperation {
+	// Reports can require current totals or approval. Other bodyless
+	// conflicts come from keyed writes.
+	if item.OpID == trialBalanceOperation || item.OpID == executionOperation {
 		if !statuses["409"] {
-			t.Error("trial balance must document the final read conflict")
+			t.Errorf("%s must document its read conflict", item.OpID)
 		}
 	} else if statuses["409"] {
 		assertIdempotencyHeader(t, item)
@@ -390,6 +393,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_ledger_accounts_code_ledger",
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
 		"post_api_v1_taxpayer_accounts_account_adjustments", "post_api_v1_liabilities_liability_waivers",
+		executionOperation,
 		"post_api_v1_revenue_budgets", "get_api_v1_revenue_budgets_budget",
 		"post_api_v1_liabilities_liability_penalties",
 		"post_api_v1_accounting_requests_request_decision", "post_api_v1_ledger_vouchers",
@@ -481,6 +485,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	responses := map[string]reflect.Type{
 		"AccountingRequest":                 reflect.TypeOf(accounting.Request{}),
 		"AccountingPeriod":                  reflect.TypeOf(accounting.Period{}),
+		"BudgetExecution":                   reflect.TypeOf(accounting.BudgetExecution{}),
+		"BudgetExecutionLine":               reflect.TypeOf(accounting.BudgetExecutionLine{}),
+		"BudgetReconciliation":              reflect.TypeOf(accounting.BudgetReconciliation{}),
 		"TrialBalance":                      reflect.TypeOf(accounting.TrialBalance{}),
 		"TrialBalanceAccount":               reflect.TypeOf(accounting.TrialBalanceAccount{}),
 		"TrialBalanceControl":               reflect.TypeOf(accounting.TrialBalanceControl{}),
