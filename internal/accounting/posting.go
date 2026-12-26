@@ -106,6 +106,9 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	if err != nil {
 		return postedJournal{}, err
 	}
+	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
+		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
+	}
 	return j, nil
 }
 
