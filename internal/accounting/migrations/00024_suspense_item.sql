@@ -43,7 +43,7 @@ SELECT r.id, r.amount_minor, r.value_on, r.payer_text, j.recorded_at
   FROM accounting.receipt r
   JOIN accounting.ledger_entry e ON e.id = r.entry_id
   JOIN accounting.ledger_journal j ON j.id = e.journal_id
- WHERE r.state = 'suspense' ORDER BY r.id;
+ WHERE r.state = 'suspense' ORDER BY r.id ASC;
 
 -- +goose Down
 DROP TABLE accounting.suspense_item;
