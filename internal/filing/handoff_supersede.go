@@ -56,7 +56,7 @@ func (a *AssessmentService) handoffSupersede(ctx context.Context, tx pgx.Tx,
 	}
 	handoffRef := newHandoffReference()
 	if err := insertLiabilityHandoff(ctx, tx, handoffRef, record,
-		HandoffCauseSupersede, input.refundHold); err != nil {
+		HandoffCauseSupersede, input.now, input.refundHold); err != nil {
 		return err
 	}
 	if err := insertLiabilityHandoffEntry(ctx, tx, liabilityHandoffEntryInsert{
