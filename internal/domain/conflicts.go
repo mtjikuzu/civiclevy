@@ -190,6 +190,7 @@ const (
 	ReasonAlreadyVoted       Code = "already_voted"
 	ReasonBudgetNotApproved  Code = "budget_not_approved"
 	ReasonBudgetVersionStale Code = "budget_version_stale"
+	ReasonCreditReserved     Code = "credit_reserved"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
@@ -265,8 +266,8 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
-		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted,
-		ReasonBudgetNotApproved, ReasonBudgetVersionStale,
+		ReasonBudgetNotApproved,
+		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
 	}
 }
 
