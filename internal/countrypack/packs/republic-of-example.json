@@ -28,6 +28,7 @@
   },
   "name": "Republic of Example",
   "accounting": {
+    "vouchers": {"fiscalYearStartMonth": 4},
     "setOff": {
       "mandatoryBeforeRefund": true,
       "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],

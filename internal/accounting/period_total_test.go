@@ -18,6 +18,9 @@ func TestPeriodTotalsMatchThousandJournals(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	ctx := t.Context()
+	if _, err := OpenCurrentPeriod(ctx, f.store, f.pack, f.clock); err != nil {
+		t.Fatal(err)
+	}
 	// Bulk insert balanced journals through the real database guards. Reverse
 	// the sides on alternate journals and vary the amounts and tax types.
 	_, err := f.store.Exec(ctx, `WITH journals AS (

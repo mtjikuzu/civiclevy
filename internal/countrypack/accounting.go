@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -16,6 +17,7 @@ const (
 
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
+	Vouchers     VoucherPolicy    `json:"vouchers"`
 	SetOff       SetOffPolicy     `json:"setOff"`
 	Interest     InterestPolicy   `json:"interest"`
 	Penalties    []PenaltyPolicy  `json:"penalties"`
@@ -23,6 +25,11 @@ type AccountingPolicy struct {
 	BankAccounts []BankAccount    `json:"bankAccounts"`
 	PostingRules []PostingRule    `json:"postingRules"`
 	Allocation   AllocationPolicy `json:"allocation"`
+}
+
+// VoucherPolicy defines the fiscal calendar shared by all posting periods.
+type VoucherPolicy struct {
+	FiscalYearStartMonth time.Month `json:"fiscalYearStartMonth"`
 }
 
 // ChartAccount is a node in the chart. The loader derives Leaf from parent links.
@@ -53,6 +60,9 @@ func (p *Pack) checkAccounting() error {
 	accounts, err := checkChart(p.Accounting.Chart)
 	if err != nil {
 		return err
+	}
+	if month := p.Accounting.Vouchers.FiscalYearStartMonth; month < time.January || month > time.December {
+		return invalid("accounting.vouchers.fiscalYearStartMonth", reasonImpossibleRange)
 	}
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
 		return err
