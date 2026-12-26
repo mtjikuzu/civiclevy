@@ -152,6 +152,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)
+	go wiring.RunAccountingRegistrationFill(ctx, stores, pack, c, logger)
 	return services.Routes, nil
 }
 
