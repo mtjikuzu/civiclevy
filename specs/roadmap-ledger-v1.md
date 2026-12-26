@@ -370,6 +370,9 @@ A child request (a set-off spawned by a refund instruction) is created `approved
 
 | Thing | From | To | Cause | Guard |
 | --- | --- | --- | --- | --- |
+| Credit reservation | (none) | `active` | Credit is reserved for a purpose and reference | The account is locked and the unspent, unreserved amount covers the request |
+| | `active` | `consumed` | The reserved credit is spent | The matching debit posts in the same transaction |
+| | `active` | `released` | The reservation is lifted | The credit is available again |
 | Refund payable | (none) | `raised` | `refund_approved` applied | Set-off posted first. Residual above zero |
 | | `raised` | `settled` | `refund_disbursed` | Amount equals the payable |
 | | `raised` | `returned` | `refund_failed` or `refund_cancelled` | The credit is restored |

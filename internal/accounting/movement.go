@@ -25,6 +25,7 @@ type MovementInstruction struct {
 	waiver     *waiverPosting
 	assessment *assessmentPosting
 	adjustment *adjustmentPosting
+	penalty    *penaltyPosting
 	voucher    *voucherPosting
 }
 
@@ -63,7 +64,7 @@ func movementKinds() map[string]movementKind {
 	pair("interest", "interest_reversal", accounting)
 	pair("late_payment_penalty", "late_payment_penalty_reversal", accounting)
 	pair("late_filing_penalty", "late_filing_penalty_reversal", accounting)
-	pair("penalty", "penalty_reversal", accounting)
+	pair(penaltyKind, "penalty_reversal", accounting)
 	pair(waiverKind, "waiver_reversal", accounting)
 	pair(adjustmentKind, "adjustment_reversal", accounting)
 	pair("write_off", "write_off_reinstatement", accounting)

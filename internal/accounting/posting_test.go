@@ -180,21 +180,29 @@ func (f postingFixture) checkRevision(t *testing.T, want int) {
 
 func (f postingFixture) racePosts(t *testing.T, entries [2]postingEntry) [2]postedJournal {
 	t.Helper()
-	ctx := t.Context()
 	var results [2]postedJournal
+	f.raceTransactions(t, func(ctx context.Context, tx pgx.Tx, i int) error {
+		var err error
+		results[i], err = f.postJournal(ctx, tx, journalRequest{Actor: "worker", Entries: []postingEntry{entries[i]}})
+		return err
+	})
+	return results
+}
+
+func (f postingFixture) raceTransactions(t *testing.T, run func(context.Context, pgx.Tx, int) error) {
+	t.Helper()
+	ctx := t.Context()
 	var ready, done sync.WaitGroup
 	var errs [2]error
 	ready.Add(len(errs))
-	for i, entry := range entries {
+	for i := range errs {
 		done.Go(func() {
 			arrive := sync.OnceFunc(ready.Done)
 			defer arrive()
 			errs[i] = f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 				arrive()
 				ready.Wait()
-				var err error
-				results[i], err = f.postJournal(ctx, tx, journalRequest{Actor: "worker", Entries: []postingEntry{entry}})
-				return err
+				return run(ctx, tx, i)
 			})
 		})
 	}
@@ -202,7 +210,6 @@ func (f postingFixture) racePosts(t *testing.T, entries [2]postingEntry) [2]post
 	if err := errors.Join(errs[:]...); err != nil {
 		t.Fatal(err)
 	}
-	return results
 }
 
 func TestPostJournalConcurrentRevisionsNeverFork(t *testing.T) {
