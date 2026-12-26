@@ -16,8 +16,9 @@ const (
 )
 
 const (
-	noticeFieldDueDate = "due_date"
-	noticeFieldVersion = "version"
+	noticeFieldDueDate  = "due_date"
+	noticeFieldVersion  = "version"
+	noticeFieldCurrency = "currency"
 )
 
 // SendEvent applies one Filing outbox event. The event carries the family's
@@ -148,4 +149,6 @@ var filingNoticeRequiredFields = map[string][]string{
 	"filing_receipt":                  {"receipt_reference"},
 	"filing_assessment_notice":        {"declared_tax_due", "assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
 	"filing_deemed_assessment_notice": {"assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
+	"filing_revision_notice":          {noticeFieldVersion, "prior_version", noticeFieldCurrency, "change_summary"},
+	"filing_cancellation_notice":      {noticeFieldVersion},
 }

@@ -210,6 +210,7 @@ info:
     - `request_changed`
     - `draft_missing`
     - `draft_not_valid`
+    - `batch_not_complete`
     - `channel_not_allowed`
     - `electronic_filing_required`
     - `authority_initiated_not_cancellable`
@@ -1088,6 +1089,50 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/return-submission-batches/{batch}/items:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Batch reference returned when the batch was accepted.
+        schema: { type: string }
+        example: submission-batch-example-1
+      - name: complete
+        in: query
+        required: false
+        description: When true, require every item to have an outcome and refuse a pending item with 409 batch_not_complete.
+        schema: { type: boolean, default: false }
+        example: false
+    get:
+      operationId: get_api_v1_return_submission_batches_batch_items
+      tags: [Filing]
+      summary: List a return submission batch's item outcomes
+      description: Lists one batch's items in position order with position, client TIN, return type, period start, outcome and, for a refused item, its reason and field issues. An accepted item carries its resulting return, version and receipt references, and a refused item carries the same reason and issues a single submission would answer. The applicant who submitted the batch may read it; another applicant or an unknown reference receives 404 and a caller without an applicant role receives 403 role_missing. With complete=true, any pending item answers 409 batch_not_complete at /items; an invalid complete value answers 422 wrong_type at /complete.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The applicant who submitted the batch reads its items in position order; another applicant or an unknown batch receives 404; a caller without an applicant role receives 403 role_missing. With complete=true, any pending item answers 409 batch_not_complete at /items.
+      responses:
+        '200':
+          description: Batch items in position order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SubmissionBatchItem' }
+              examples:
+                example: { $ref: '#/components/examples/SubmissionBatchItemsExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/deemed-baseline:
     parameters:
       - name: obligation
@@ -1451,14 +1496,14 @@ paths:
       operationId: get_api_v1_filing_requests_request
       tags: [Filing]
       summary: Read a filing request
-      description: Returns one filing request of any kind with its state, reason, extension due dates when applicable, revision and state history. The owner who proposed it reads it; another applicant receives 404 and a caller without the applicant role receives 403 role_missing.
+      description: Returns one filing request of any kind with its state, reason, extension due dates when applicable, revision and state history. The taxpayer owner who proposed it, or staff in the subject registration's office and segment, reads it; for an officer_revision request the approver sees only the changed boxes, their original and revised values and signed differences, and tax_due_change instead of the full proposed content. Another applicant or out-of-scope officer receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       x-access-policy:
-        roles: [applicant]
-        ownership: owner
-        office: none
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner of the obligation or the principal who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+        description: The taxpayer applicant owner who proposed the filing request, or staff in the subject registration's office and segment. Another applicant receives 404; an out-of-scope officer receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Filing request with history
@@ -1483,7 +1528,7 @@ paths:
       operationId: post_api_v1_filing_requests_request_decision
       tags: [Filing]
       summary: Decide a filing request
-      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. For a deemed assessment, an enforcement manager's completing approval creates, assesses and hands over a version of kind deemed on the obligation's return while the obligation stays overdue or escalated, and publishes deemed_assessment_approved. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
+      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. For a deemed assessment, an enforcement manager's completing approval creates, assesses and hands over a version of kind deemed on the obligation's return while the obligation stays overdue or escalated, and publishes deemed_assessment_approved. A completing approval of an officer revision creates a version of kind officer_revision, sends it through assessment and supersession, and answers with the request's differences; the taxpayer receives a filing_revision_notice when Accounting acknowledges the new version. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state, a changed obligation or a standing version that changed since an officer revision was proposed answers 409 request_changed.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -11754,6 +11799,7 @@ components:
         - request_changed
         - draft_missing
         - draft_not_valid
+        - batch_not_complete
         - channel_not_allowed
         - electronic_filing_required
         - authority_initiated_not_cancellable
@@ -14999,6 +15045,13 @@ components:
           type: object
           description: Proposed schedule rows keyed by schedule code for officer_revision requests.
           additionalProperties: true
+        changes:
+          type: array
+          description: Changed boxes and schedule cells shown to the approver for officer_revision requests; unchanged content is absent.
+          items: { $ref: '#/components/schemas/ReturnChange' }
+        tax_due_change:
+          type: string
+          description: Signed change in the tax due box (revised minus original) shown to the approver for officer_revision requests.
         revision: { type: integer, minimum: 1 }
         history:
           type: array
@@ -15569,6 +15622,22 @@ components:
         refused_count: { type: integer, minimum: 0 }
         revision: { type: integer, minimum: 1 }
         status_link: { type: string }
+    SubmissionBatchItem:
+      type: object
+      required: [position, tin, return_type, period_start, outcome]
+      properties:
+        position: { type: integer, minimum: 0 }
+        tin: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        outcome: { type: string, enum: [pending, accepted, refused] }
+        reason: { type: string }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+        resulting_return: { type: string }
+        resulting_version: { type: integer, minimum: 1 }
+        resulting_receipt: { type: string }
     ReturnAmendmentRequest:
       type: object
       required: [reason]
@@ -17733,6 +17802,26 @@ components:
         refused_count: 0
         revision: 1
         status_link: https://api.example.test/api/v1/return-submission-batches/submission-batch-example-1
+    SubmissionBatchItemsExample:
+      value:
+        - position: 0
+          tin: '000000002'
+          return_type: vat_monthly
+          period_start: '2026-12-01'
+          outcome: accepted
+          resulting_return: return-example-1
+          resulting_version: 1
+          resulting_receipt: receipt-000001
+        - position: 1
+          tin: '000000004'
+          return_type: vat_monthly
+          period_start: '2026-12-01'
+          outcome: refused
+          reason: mandate_scope_missing
+          issues:
+            - pointer: /mandate
+              reason: mandate_scope_missing
+              detail: no mandate covers this client, action, tax type and day
     ReturnAmendmentRequestExample:
       value:
         reason: Correcting the input VAT claimed for the period

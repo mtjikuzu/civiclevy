@@ -44,6 +44,12 @@ type deemedVersionContent struct {
 	rows       []scheduleRowInsert
 }
 
+func (s *RequestService) deemedCompletingSubject(ctx context.Context, tx pgx.Tx,
+	d decisionContext,
+) (completingSubject, error) {
+	return completingSubject{}, s.checkDeemedAssessmentSubject(ctx, tx, d)
+}
+
 func (s *RequestService) checkDeemedAssessmentSubject(ctx context.Context, tx pgx.Tx,
 	d decisionContext,
 ) error {

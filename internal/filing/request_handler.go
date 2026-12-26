@@ -24,6 +24,7 @@ const (
 	RevisionRequestsPath         = "/api/v1/returns/{return}/revision-requests"
 	WaiverRequestsPath           = "/api/v1/obligations/{obligation}/waiver-requests"
 	filingRequestAccessOwnerMode = "owner"
+	requestAccessOwnerOrStaff    = "owner_or_staff_scoped"
 )
 
 var requestAccess = httproute.Access{
@@ -32,6 +33,18 @@ var requestAccess = httproute.Access{
 	Office:            accessNoneValue,
 	RequiresPrincipal: true,
 	Description:       "The taxpayer applicant owner of the obligation or the principal who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.",
+}
+
+var requestReadAccess = httproute.Access{
+	Roles: []string{
+		string(auth.RoleApplicant), string(auth.RoleMaker), string(auth.RoleChecker),
+		string(auth.RoleAuditor), string(auth.RoleSupervisor),
+		string(auth.RoleCommissioner), string(auth.RoleService),
+	},
+	Ownership:         requestAccessOwnerOrStaff,
+	Office:            accessStaffScopeValue,
+	RequiresPrincipal: true,
+	Description:       "The taxpayer applicant owner who proposed the filing request, or staff in the subject registration's office and segment. Another applicant receives 404; an out-of-scope officer receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.",
 }
 
 var extensionRequestAccess = httproute.Access{
@@ -102,7 +115,7 @@ func NewRequestHandler(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	mux := httproute.NewMux()
 	mux.Handle(ExtensionRequestsPath, h.handleCreateExtension, httproute.POST(extensionRequestAccess))
 	mux.Handle(FilingRequestMembersPath, h.handleGroupExtensionMembers, httproute.GET(groupExtensionAccess))
-	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestAccess))
+	mux.Handle(FilingRequestsPath, h.handleGet, httproute.GET(requestReadAccess))
 	mux.Handle(FilingRequestDecisionPath, h.handleDecision, httproute.POST(requestDecisionAccess))
 	mux.Handle(FilingRequestWithdrawalPath, h.handleWithdrawal, httproute.POST(requestAccess))
 	mux.Handle(FilingWorkPath, h.handleWork, httproute.GET(filingWorkAccess))
