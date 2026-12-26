@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,21 +20,55 @@ const (
 	RequestKindCancellation = "cancellation"
 	RequestSubjectReturn    = "return"
 
-	cancellationPointerVersion = "/version"
-	cancellationPointerReturn  = "/return"
+	// CancellationReasonCategoryWrongTaxpayer marks a cancellation made because
+	// the return was filed under the wrong taxpayer. On approval the return is
+	// flagged for recapture. CancellationCategoryWrongTaxpayer is its short
+	// alias.
+	CancellationReasonCategoryWrongTaxpayer = "wrong_taxpayer"
+	CancellationCategoryWrongTaxpayer       = CancellationReasonCategoryWrongTaxpayer
+
+	cancellationPointerVersion        = "/version"
+	cancellationPointerReturn         = "/return"
+	cancellationPointerCategory       = "/category"
+	cancellationPointerReasonCategory = "/reason_category"
+	cancellationReasonMismatch        = "mismatch"
 )
 
 // CancellationRequestInput is the body of POST
-// /api/v1/returns/{return}/cancellation-requests.
+// /api/v1/returns/{return}/cancellation-requests. Category and ReasonCategory
+// are aliases for the optional reason category; only wrong_taxpayer is
+// accepted when present.
 type CancellationRequestInput struct {
-	Reason string `json:"reason"`
+	Reason         string `json:"reason"`
+	Category       string `json:"category,omitempty"`
+	ReasonCategory string `json:"reason_category,omitempty"`
 }
 
 // CancellationPayload pins the standing version and revision a cancellation
 // request asks to cancel, so a later decision can detect a changed subject.
+// Category and ReasonCategory both expose the optional reason category.
 type CancellationPayload struct {
-	Version         int `json:"version"`
-	VersionRevision int `json:"version_revision"`
+	Version         int    `json:"version"`
+	VersionRevision int    `json:"version_revision"`
+	Category        string `json:"category,omitempty"`
+	ReasonCategory  string `json:"reason_category,omitempty"`
+}
+
+// UnmarshalJSON accepts either category key and mirrors it into both fields.
+func (p *CancellationPayload) UnmarshalJSON(data []byte) error {
+	type payloadAlias CancellationPayload
+	var decoded payloadAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if decoded.Category == "" {
+		decoded.Category = decoded.ReasonCategory
+	}
+	if decoded.ReasonCategory == "" {
+		decoded.ReasonCategory = decoded.Category
+	}
+	*p = CancellationPayload(decoded)
+	return nil
 }
 
 type cancellationReturnRecord struct {
@@ -53,6 +88,7 @@ type cancellationProposal struct {
 	actor     auth.Principal
 	returnRef string
 	reason    string
+	category  string
 	now       time.Time
 }
 
@@ -71,7 +107,7 @@ func (s *RequestService) CreateCancellationRequest(ctx context.Context,
 	if s.pack == nil {
 		return RequestView{}, errors.New("filing pack unavailable")
 	}
-	reason, err := validateCancellationRequest(in.Reason)
+	reason, category, err := validateCancellationRequest(in)
 	if err != nil {
 		return RequestView{}, err
 	}
@@ -79,7 +115,8 @@ func (s *RequestService) CreateCancellationRequest(ctx context.Context,
 	var out RequestView
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		view, err := s.proposeCancellation(ctx, tx, cancellationProposal{
-			actor: actor, returnRef: returnRef, reason: reason, now: now,
+			actor: actor, returnRef: returnRef, reason: reason,
+			category: category, now: now,
 		})
 		if err != nil {
 			return err
@@ -93,12 +130,51 @@ func (s *RequestService) CreateCancellationRequest(ctx context.Context,
 	return out, nil
 }
 
-func validateCancellationRequest(reason string) (string, error) {
-	trimmed, issues := validateRequiredReason(reason, "cancel a return version")
+func validateCancellationRequest(in CancellationRequestInput) (string, string, error) {
+	reason, issues := validateRequiredReason(in.Reason, "cancel a return version")
+	category, categoryIssues := validateCancellationCategory(in)
+	issues = append(issues, categoryIssues...)
 	if len(issues) > 0 {
-		return "", &RequestValidationError{Issues: issues}
+		return "", "", &RequestValidationError{Issues: issues}
 	}
-	return trimmed, nil
+	return reason, category, nil
+}
+
+func validateCancellationCategory(in CancellationRequestInput) (string, []RequestIssue) {
+	category, problem := normalizeCancellationCategory(in.Category, in.ReasonCategory)
+	switch problem {
+	case "":
+		return category, nil
+	case cancellationReasonMismatch:
+		return "", []RequestIssue{{
+			Pointer: cancellationPointerReasonCategory, Reason: cancellationReasonMismatch,
+			Detail: "category and reason_category must agree when both are sent",
+		}}
+	default:
+		pointer := cancellationPointerCategory
+		if strings.TrimSpace(in.Category) == "" {
+			pointer = cancellationPointerReasonCategory
+		}
+		return "", []RequestIssue{{
+			Pointer: pointer, Reason: reasonFieldNotAChoice,
+			Detail: "category must be wrong_taxpayer",
+		}}
+	}
+}
+
+func normalizeCancellationCategory(category, alias string) (string, string) {
+	category = strings.TrimSpace(category)
+	alias = strings.TrimSpace(alias)
+	if category != "" && alias != "" && category != alias {
+		return "", cancellationReasonMismatch
+	}
+	if category == "" {
+		category = alias
+	}
+	if category == "" || category == CancellationReasonCategoryWrongTaxpayer {
+		return category, ""
+	}
+	return "", reasonFieldNotAChoice
 }
 
 func (s *RequestService) proposeCancellation(ctx context.Context, tx pgx.Tx,
@@ -121,6 +197,8 @@ func (s *RequestService) proposeCancellation(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, err
 	}
+	payload.Category = proposal.category
+	payload.ReasonCategory = proposal.category
 	schedule, err := pinFilingApproval(s.pack, RequestKindCancellation)
 	if err != nil {
 		return RequestView{}, fmt.Errorf("pin cancellation approval chain: %w", err)

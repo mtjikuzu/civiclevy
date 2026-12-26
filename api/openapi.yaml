@@ -1956,7 +1956,7 @@ paths:
       operationId: post_api_v1_returns_return_review_clearances
       tags: [Filing]
       summary: Clear a return review flag
-      description: An officer in the return's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history, the return's linked return is recorded, its revision moves forward and the return leaves the work list. A new version of the return standing clears its flag and the obligation's flag without an officer. A missing or blank reason answers 422 reason_required at /reason; a return with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown return receives 404.
+      description: An officer in the return's office and segment clears its review flag with a non-blank reason and an optional linked return. The flag value, reason, linked return and officer are appended to the review clearance history, the return's linked return is recorded, its revision moves forward and the return leaves the work list. When a recapture_pending flag is cleared naming an existing return, both returns record each other on their linked return and in the review clearance history. A new version of the return standing clears its flag and the obligation's flag without an officer. A missing or blank reason answers 422 reason_required at /reason; a return with no review flag answers 409 invalid_state at /review_flag; a caller without an officer role receives 403 role_missing; an out-of-scope or unassigned office receives 403 office_scope; an unknown return receives 404.
       x-access-policy:
         roles: [auditor, checker, commissioner, maker, service, supervisor]
         ownership: none
@@ -2578,7 +2578,7 @@ paths:
       operationId: post_api_v1_returns_return_cancellation_requests
       tags: [Filing]
       summary: Ask to cancel a standing return version
-      description: A maker in the return's office and segment scope asks to cancel the standing version with a non-blank reason. Deemed versions and officer revisions answer 409 authority_initiated_not_cancellable, a version still being processed answers 409 version_in_flight and another open cancellation request answers 409 request_already_open. The request is proposed and changes nothing on the return until a second person approves it.
+      description: A maker in the return's office and segment scope asks to cancel the standing version with a non-blank reason and an optional reason category. Only wrong_taxpayer is accepted as a category; another value answers 422 not_a_choice, with pointer /category or /reason_category. Deemed versions and officer revisions answer 409 authority_initiated_not_cancellable, a version still being processed answers 409 version_in_flight and another open cancellation request answers 409 request_already_open. The request is proposed and changes nothing on the return until a second person approves it. On approval of a wrong_taxpayer cancellation the version is cancelled and the return carries the review flag recapture_pending until a new version stands under the right taxpayer and an officer clears it, naming the right return.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -15416,7 +15416,9 @@ components:
       required: [reason]
       additionalProperties: false
       properties:
+        category: { type: string, enum: [wrong_taxpayer], description: Optional reason category. wrong_taxpayer marks the return as awaiting recapture under the right taxpayer after approval. }
         reason: { type: string, maxLength: 500, description: Why the standing return version should be cancelled. }
+        reason_category: { type: string, enum: [wrong_taxpayer], description: Alias of category. }
     ReattributionRequest:
       type: object
       required: [target_obligation, reason]
@@ -15530,7 +15532,7 @@ components:
         requested_days: { type: integer, minimum: 1 }
         current_due_date: { type: string, format: date }
         proposed_due_date: { type: string, format: date }
-        reason_category: { type: string, enum: [extension, statutory_override], description: Public reason category; the free-text reason remains the internal note. }
+        reason_category: { type: string, enum: [extension, statutory_override, wrong_taxpayer], description: Public reason category; the free-text reason remains the internal note. }
         return_type: { type: string }
         period_start: { type: string, format: date }
         new_due_date: { type: string, format: date }
