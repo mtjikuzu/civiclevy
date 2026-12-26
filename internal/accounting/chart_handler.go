@@ -70,10 +70,12 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := auth.PrincipalFrom(r.Context())
 	key := r.PathValue("code")
-	if s.kind == suspenseKind {
+	switch s.kind {
+	case suspenseKind:
 		key = r.PathValue("item")
-	}
-	if s.kind == periodKind || s.kind == trialBalanceKind {
+	case journalKind:
+		key = r.PathValue("journal_reference")
+	case periodKind, trialBalanceKind:
 		key = r.PathValue("period")
 	}
 	params := r.URL.Query()

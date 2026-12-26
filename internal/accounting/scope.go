@@ -117,9 +117,16 @@ func (r AccountRead) auditRead(ctx context.Context, tx pgx.Tx, c clock.Clock, of
 	return writer.RecordRead(ctx, tx, event)
 }
 
-func (r AccountRead) checkScope(officer bool, pack *countrypack.Pack, c clock.Clock) *domain.Error {
+func (r AccountRead) checkRole(officer bool) *domain.Error {
 	if r.Actor.ID == "" || (!officer && !r.Actor.HasRole(auth.RoleApplicant)) {
 		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles", "caller lacks an account read role")
+	}
+	return nil
+}
+
+func (r AccountRead) checkScope(officer bool, pack *countrypack.Pack, c clock.Clock) *domain.Error {
+	if denied := r.checkRole(officer); denied != nil {
+		return denied
 	}
 	if r.Account == "" || r.Taxpayer == "" {
 		return domain.ErrNotFound

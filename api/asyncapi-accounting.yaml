@@ -70,6 +70,8 @@ channels:
       charge_posted:
         summary: A charge changed the amount due. The subject is the liability reference.
         x-actions: [charge_posted]
+        x-notice-family: penalty_notice
+        x-notice-fields: [reference, kind, component, period_start, period_end, amount, currency]
         payload: {$ref: '#/components/schemas/ChargePosted'}
   balances:
     address: accounting.balances
@@ -260,6 +262,8 @@ components:
         covers_from: {type: string, format: date}
         covers_to: {type: string, format: date}
         capped: {type: boolean}
+        penalty_kind: {type: string, description: Pack kind on an officer-imposed penalty.}
+        taxpayer_reference: {type: string, description: Owner for the officer-imposed penalty notice.}
     AccountBalanceChanged:
       type: object
       description: Cumulative debit and credit through the new account revision, with available credit in the same currency.

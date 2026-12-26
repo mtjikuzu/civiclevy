@@ -193,12 +193,16 @@ func (s ledgerReader) shares(ctx context.Context, tx pgx.Tx, r ledgerRequest, si
 		if share.Account == "" {
 			continue
 		}
-		if err := s.writer.RecordRead(ctx, tx, audit.Event{
-			Actor: r.actor.ID, Office: string(r.actor.Office), Channel: audit.ChannelStaff, Correlation: r.requestID,
-			TargetKind: "account", Target: share.Account, Purpose: readAccount, Reason: readAccount,
-		}); err != nil {
+		if err := s.auditAccount(ctx, tx, r, share.Account); err != nil {
 			return nil, err
 		}
 	}
 	return shares, nil
+}
+
+func (s ledgerReader) auditAccount(ctx context.Context, tx pgx.Tx, r ledgerRequest, account string) error {
+	return s.writer.RecordRead(ctx, tx, audit.Event{
+		Actor: r.actor.ID, Office: string(r.actor.Office), Channel: audit.ChannelStaff, Correlation: r.requestID,
+		TargetKind: "account", Target: account, Purpose: readAccount, Reason: readAccount,
+	})
 }

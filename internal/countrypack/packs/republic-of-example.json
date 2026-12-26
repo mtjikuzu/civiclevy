@@ -31,6 +31,7 @@
     "suspense": {"alertAfterDays": 30},
     "adjustmentReasons": ["correction"],
     "approvals": {
+      "penalty": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "waiver": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "revenue_budget": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "ledger_voucher": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
@@ -409,6 +410,11 @@
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: withdrawn. Start: {effective_date}."},
         {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "{tax_type} request {reference}: withdrawn. Start: {effective_date}."}
+      ]
+    },
+    "penalty_notice": {
+      "templates": [
+        {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Penalty for {kind} on liability {reference} ({component}) from {period_start} to {period_end}. Amount due is {amount} {currency}."}
       ]
     },
     "filing_receipt": {

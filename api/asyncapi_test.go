@@ -141,11 +141,28 @@ func TestOutboundContractCoversSubscriptionsProducersAndPacks(t *testing.T) {
 			for _, tmpl := range family.Templates {
 				bodies = append(bodies, tmpl.Body)
 			}
-			for _, gap := range c.gaps([]string{outbox.EventType(action)}, nil, bodies) {
+			for _, gap := range noticeGaps(t, c, action, bodies) {
 				t.Errorf("%s %s: %s", file, action, gap)
 			}
 		}
 	}
+}
+
+func noticeGaps(t *testing.T, registry outboundCatalogue, action string, bodies []string) []string {
+	t.Helper()
+	if action != registration.PenaltyNoticeFamily {
+		return registry.gaps([]string{outbox.EventType(action)}, nil, bodies)
+	}
+	spec := readEventCatalogue(t, accountingCatalogue)
+	message := contractObject(t, spec, "#/channels/charges/messages/charge_posted")
+	if message["x-notice-family"] != action {
+		return []string{"missing Accounting notice family " + action}
+	}
+	c := outboundCatalogue{fields: map[string]bool{}}
+	for _, key := range stringList(t, message["x-notice-fields"]) {
+		c.fields[key] = true
+	}
+	return c.gaps(nil, nil, bodies)
 }
 
 func readCatalogue(t *testing.T, spec map[string]any) outboundCatalogue {
