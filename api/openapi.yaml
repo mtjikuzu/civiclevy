@@ -1496,14 +1496,14 @@ paths:
       operationId: get_api_v1_filing_requests_request
       tags: [Filing]
       summary: Read a filing request
-      description: Returns one filing request of any kind with its state, reason, extension due dates when applicable, revision and state history. The owner who proposed it reads it; another applicant receives 404 and a caller without the applicant role receives 403 role_missing.
+      description: Returns one filing request of any kind with its state, reason, extension due dates when applicable, revision and state history. The taxpayer owner who proposed it, or staff in the subject registration's office and segment, reads it; for an officer_revision request the approver sees only the changed boxes, their original and revised values and signed differences, and tax_due_change instead of the full proposed content. Another applicant or out-of-scope officer receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       x-access-policy:
-        roles: [applicant]
-        ownership: owner
-        office: none
+        roles: [applicant, maker, checker, auditor, supervisor, commissioner, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer applicant owner of the obligation or the principal who proposed the filing request. Another applicant receives 404; a caller without the applicant role receives 403 role_missing.
+        description: The taxpayer applicant owner who proposed the filing request, or staff in the subject registration's office and segment. Another applicant receives 404; an out-of-scope officer receives 404; a caller without an allowed role receives 403 role_missing; an unassigned staff office receives 403 office_scope.
       responses:
         '200':
           description: Filing request with history
@@ -1528,7 +1528,7 @@ paths:
       operationId: post_api_v1_filing_requests_request_decision
       tags: [Filing]
       summary: Decide a filing request
-      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state and a changed obligation answers 409 request_changed.
+      description: Records one officer vote on a proposed filing request against the approval chain pinned when it was proposed. An approving vote that completes the chain moves an extension due date, returns an overdue obligation to its clock state and publishes the due-date change. For a group extension, the completing approval re-checks each eligible member, skips members that became ineligible with a recorded reason, and moves every remaining eligible obligation in one transaction with one due-date event and one decision event per member; any eligible member failing to update rolls back the whole approval. A completing approval of an officer revision creates a version of kind officer_revision, sends it through assessment and supersession, and answers with the request's differences; the taxpayer receives a filing_revision_notice when Accounting acknowledges the new version. A rejection needs a reason. The proposer or a contributor may not decide; another state answers 409 invalid_state, a changed obligation or a standing version that changed since an officer revision was proposed answers 409 request_changed.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -15045,6 +15045,13 @@ components:
           type: object
           description: Proposed schedule rows keyed by schedule code for officer_revision requests.
           additionalProperties: true
+        changes:
+          type: array
+          description: Changed boxes and schedule cells shown to the approver for officer_revision requests; unchanged content is absent.
+          items: { $ref: '#/components/schemas/ReturnChange' }
+        tax_due_change:
+          type: string
+          description: Signed change in the tax due box (revised minus original) shown to the approver for officer_revision requests.
         revision: { type: integer, minimum: 1 }
         history:
           type: array
