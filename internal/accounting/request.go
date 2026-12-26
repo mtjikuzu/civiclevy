@@ -1,0 +1,153 @@
+package accounting
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const (
+	makeRequest    = "make_accounting_request"
+	requestTarget  = "accounting_request"
+	draftState     = "draft"
+	pendingState   = "pending_approval"
+	cancelledState = "cancelled"
+)
+
+// Request is an officer journal. Only a detail read includes the kind's payload.
+type Request struct {
+	ID        int64              `json:"id"`
+	Reference string             `json:"request_reference"`
+	Kind      string             `json:"kind"`
+	State     string             `json:"state"`
+	Taxpayer  string             `json:"taxpayer_reference,omitempty"`
+	Payload   json.RawMessage    `json:"payload,omitempty"`
+	Amount    string             `json:"amount"`
+	Maker     domain.PrincipalID `json:"maker"`
+	Revision  int                `json:"revision"`
+}
+
+// RequestKind binds both operations to the same payload type. Validation runs
+// against the saved draft in the submission transaction. Posting is reserved
+// for completion and is never invoked by submission.
+type RequestKind[T any] struct {
+	Name       string
+	Permission string
+	Validate   func(context.Context, pgx.Tx, T) error
+	Post       func(context.Context, pgx.Tx, T) error
+}
+
+// Draft is supplied by the kind's own route. Its taxpayer is fixed at creation.
+type Draft[T any] struct {
+	Taxpayer    string
+	AmountMinor int64
+	Payload     T
+}
+
+// Drafts gives a kind's routes access to their own typed drafts only.
+type Drafts[T any] struct {
+	service *Requests
+	kind    string
+}
+
+type requestRules = RequestKind[json.RawMessage]
+
+func withPayload[T any](handle func(context.Context, pgx.Tx, T) error) func(context.Context, pgx.Tx, json.RawMessage) error {
+	return func(ctx context.Context, tx pgx.Tx, raw json.RawMessage) error {
+		var payload T
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return err
+		}
+		return handle(ctx, tx, payload)
+	}
+}
+
+// Requests owns the shared work queue and lifecycle, with no generic draft route.
+type Requests struct {
+	store  *Store
+	pack   *countrypack.Pack
+	writer *audit.Writer
+	kinds  map[string]requestRules
+}
+
+// NewRequests starts with no enabled kinds.
+func NewRequests(st *Store, pack *countrypack.Pack, writer *audit.Writer) *Requests {
+	return &Requests{store: st, pack: pack, writer: writer, kinds: make(map[string]requestRules)}
+}
+
+// RegisterRequestKind is called once per kind at startup.
+func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], error) {
+	if _, exists := s.kinds[k.Name]; exists || k.Name == "" || len(s.pack.Permissions[k.Permission]) == 0 || k.Validate == nil || k.Post == nil {
+		return nil, errors.New("invalid or duplicate accounting request kind")
+	}
+	s.kinds[k.Name] = requestRules{
+		Name: k.Name, Permission: k.Permission,
+		Validate: withPayload(k.Validate), Post: withPayload(k.Post),
+	}
+	return &Drafts[T]{service: s, kind: k.Name}, nil
+}
+
+type requestChange struct {
+	actor       auth.Principal
+	correlation string
+	reference   string
+	revision    int
+	next        string
+	kind        string
+	taxpayer    string
+	amount      int64
+	payload     json.RawMessage
+}
+
+// Create saves an incomplete draft without requiring submission validation.
+func (d *Drafts[T]) Create(ctx context.Context, p auth.Principal, correlation string, draft Draft[T]) (Request, error) {
+	return d.save(ctx, requestChange{actor: p, correlation: correlation}, draft)
+}
+
+// Edit replaces a draft's payload and amount at the expected revision.
+func (d *Drafts[T]) Edit(ctx context.Context, p auth.Principal, correlation, ref string, revision int, draft Draft[T]) (Request, error) {
+	if ref == "" {
+		return Request{}, domain.ErrNotFound
+	}
+	return d.save(ctx, requestChange{actor: p, correlation: correlation, reference: ref, revision: revision}, draft)
+}
+
+func (d *Drafts[T]) save(ctx context.Context, c requestChange, draft Draft[T]) (Request, error) {
+	raw, err := json.Marshal(draft.Payload)
+	if err != nil {
+		return Request{}, err
+	}
+	c.kind, c.next = d.kind, draftState
+	c.taxpayer, c.amount, c.payload = draft.Taxpayer, draft.AmountMinor, raw
+	return d.service.change(ctx, c)
+}
+
+// transition returns the history action for the requested change. Editing
+// changes a revision without moving the draft to a different state.
+func (r Request) transition(next string, revision int) (string, error) {
+	if r.Revision != revision {
+		return "", revisionConflict()
+	}
+	switch {
+	case r.State == "" && next == draftState:
+		return "request_created", nil
+	case r.State == draftState && next == draftState:
+		return "request_edited", nil
+	case r.State == draftState && next == pendingState:
+		return "request_submitted", nil
+	case r.State == draftState && next == cancelledState:
+		return "request_cancelled", nil
+	}
+	return "", domain.NewConflict(domain.ReasonInvalidState, "/state", "Only a draft can be changed.")
+}
+
+func revisionConflict() error {
+	return domain.NewConflict(domain.ReasonRevisionConflict, "/revision", "Read the current request before retrying.")
+}
