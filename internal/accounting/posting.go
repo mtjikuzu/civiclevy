@@ -33,6 +33,7 @@ type journalRequest struct {
 	Entries                       []postingEntry
 	Voucher, ReasonCode, Evidence string
 	NewLiabilities                []initialDueDate
+	AssessmentLiability           *assessedLiability
 }
 
 type postingEntry struct {
@@ -140,6 +141,12 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	}
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
+	}
+	// Publish the state derived from all entries of a replacement together.
+	if req.AssessmentLiability != nil {
+		if err := req.AssessmentLiability.settle(ctx, tx, req.Correlation, j); err != nil {
+			return postedJournal{}, err
+		}
 	}
 	if err := publishSettlementChanges(ctx, tx, j, created, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish liability settlements: %w", err)

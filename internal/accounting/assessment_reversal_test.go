@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
@@ -69,6 +70,7 @@ func TestSupersedePostsBothEntriesInOneJournal(t *testing.T) {
 	change[handoffReferenceField] = "HO-AGAIN"
 	f.deliverHandoff(t, change)
 	f.checkTax(t, liabilityOpen, 4500000)
+	checkSettlementAmounts(t, f.store, "50000.00", "45000.00")
 	var ok bool
 	err := f.store.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM ledger_journal)=2
 		AND (SELECT count(*) FROM ledger_entry)=3 AND (SELECT count(*) FROM assessment)=2
@@ -96,6 +98,13 @@ func TestCancelThenRestoreReopensLiability(t *testing.T) {
 	cancel[handoffReferenceField] = "LATE-REPLAY"
 	f.deliverHandoff(t, cancel)
 	f.checkTax(t, liabilityOpen, 12345)
+	checkSettlementAmounts(t, f.store, "123.45", "0.00", "123.45")
+	var states []string
+	err := f.store.QueryRow(t.Context(), `SELECT array_agg(data->>'settlement' ORDER BY id)
+		FROM outbox WHERE event_type=$1`, settlementEventType).Scan(&states)
+	if err != nil || !slices.Equal(states, []string{liabilityOpen, liabilityVoid, liabilityOpen}) {
+		t.Fatalf("settlement events = %v, %v", states, err)
+	}
 }
 
 func TestDeemedReplacementLeavesOnlyFiledTax(t *testing.T) {

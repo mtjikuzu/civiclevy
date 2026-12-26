@@ -94,7 +94,7 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err := l.targetAssessments(ctx, tx, account.ID, r, entries); err != nil {
 		return postedJournal{}, err
 	}
-	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries}
+	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries, AssessmentLiability: &l}
 	if l.created {
 		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
 	}
@@ -102,10 +102,7 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err != nil {
 		return postedJournal{}, assessmentPostingError(err)
 	}
-	if err := l.recordAssessment(ctx, tx, r, j, entries); err != nil {
-		return postedJournal{}, err
-	}
-	return j, l.settle(ctx, tx, r, j)
+	return j, l.recordAssessment(ctx, tx, r, j, entries)
 }
 
 // Only the completed journal determines settlement. Allocation states are
@@ -121,7 +118,7 @@ func (l assessedLiability) transition(open bool) (next, action string) {
 	}
 }
 
-func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested, j postedJournal) error {
+func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, correlation string, j postedJournal) error {
 	previous, action := "", "liability_assessed"
 	if !l.created {
 		open, err := l.hasOpenTax(ctx, tx)
@@ -143,7 +140,7 @@ func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, r LiabilityHan
 		Target: l.reference, TargetKind: "liability", TargetRevision: l.revision,
 		PreviousState: previous, NextState: l.settlement,
 		Action: action, Actor: handoffSource, Channel: audit.ChannelService,
-		CorrelationReference: r.HandoffReference, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
+		CorrelationReference: correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
 	})
 }
 
