@@ -131,7 +131,7 @@ func TestRevenueBudgetDraftAccessEditsAndReplay(t *testing.T) {
 	}
 	f.key = "draft-budget"
 	ref := f.draftBudget(t, annualDraft)
-	if replay := f.draftBudget(t, annualDraft); replay != ref {
+	if f.draftBudget(t, annualDraft) != ref {
 		t.Fatal("replay created a new proposal")
 	}
 	outside := f.maker
