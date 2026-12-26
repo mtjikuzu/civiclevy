@@ -124,13 +124,8 @@ func TestVoucherSeriesByLocalFiscalYearAndType(t *testing.T) {
 	f.service.clock = clock.NewFixedClock(time.Date(2026, time.April, 2, 12, 0, 0, 0, time.UTC))
 	f.submitVoucher(t, next, revOne, "27AD000001")
 
-	// Model the maker getting numbered work back for correction. The checker
-	// decision and its state transition belong to the approval workflow.
-	_, err := f.service.store.Exec(t.Context(), `UPDATE request SET state='draft', revision=revision+1 WHERE request_reference=$1`,
-		strings.TrimPrefix(first, RequestsPath))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A correction across the fiscal year boundary retains the original number.
+	f.call(t, checker(firstSigner, supervisorRole), first+decisionPath, `{"revision":2,"decision":"send_back","reason":"correct date"}`, 200, "")
 	f.submitVoucher(t, first, `{"revision":3}`, firstVoucher)
 	f.submitVoucher(t, f.readyDraft(t), revOne, "27AD000002")
 
@@ -140,6 +135,12 @@ func TestVoucherSeriesByLocalFiscalYearAndType(t *testing.T) {
 		t.Fatal("registered a request kind without a voucher type")
 	}
 	kind.Name = "penalty"
+	schedules := f.service.pack.Accounting.Approvals
+	delete(schedules, kind.Name)
+	if _, err := RegisterRequestKind(f.service, kind); err == nil {
+		t.Fatal("registered a request kind without an approval schedule")
+	}
+	schedules[kind.Name] = schedules[exampleKind]
 	drafts, err := RegisterRequestKind(f.service, kind)
 	if err != nil {
 		t.Fatal(err)

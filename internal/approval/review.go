@@ -94,7 +94,8 @@ type Review struct {
 	Contributors []domain.PrincipalID
 }
 
-func (r Review) chain() ([]Level, error) {
+// Chain selects the validated levels to pin for the submitted amount.
+func (r Review) Chain() ([]Level, error) {
 	if err := r.Schedule.Validate(r.Roles); err != nil {
 		return nil, err
 	}
@@ -144,7 +145,7 @@ func (r Review) excludedSigners() (map[domain.PrincipalID]bool, error) {
 // Evaluate replays the entire ordered vote history including any proposed
 // vote. A refusal returns no partial progress.
 func (r Review) Evaluate(votes []Vote) (Progress, error) {
-	chain, err := r.chain()
+	chain, err := r.Chain()
 	if err != nil {
 		return Progress{}, err
 	}

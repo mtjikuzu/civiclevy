@@ -80,3 +80,26 @@ func TestInvalidApprovalScheduleRefusesLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestAccountingSchedulesRequireAnAuthorizedChain(t *testing.T) {
+	t.Parallel()
+	for _, schedule := range []string{
+		`{}`, `{" ":{"chain":[{"role":"chief_accountant","minimum":1}]}}`,
+		`{"sample":{"chain":[{"role":"accounting_officer","minimum":1}]}}`,
+		`{"sample":{"bands":[{"from":"0","chain":[]}]}}`,
+	} {
+		_, err := loadMutated(t, func(m map[string]any) { m["accounting"].(map[string]any)["approvals"] = json.RawMessage(schedule) })
+		if err == nil {
+			t.Errorf("accepted %s", schedule)
+		}
+	}
+	p, err := loadMutated(t, func(m map[string]any) {
+		m["accounting"].(map[string]any)["approvals"] = json.RawMessage(`{"sample":{"chain":[{"role":"chief_accountant","minimum":2}]}}`)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.AccountingApproval("unknown"); err == nil {
+		t.Fatal("missing policy accepted")
+	}
+}
