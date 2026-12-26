@@ -98,12 +98,16 @@ the issuer and serial to the signed payload. Current status comes directly from
 the registry. An unknown or unsigned serial returns 404. A 503 means the check
 is unavailable. Responses use `Cache-Control: no-store`.
 
-A filing receipt is checked anonymously at
+Completing a profile amendment does not issue another registration credential.
+The certificate replacement event handles reissue.
+
+An electronic filing receipt is checked anonymously at
 `GET /api/v1/filing-receipts/{reference}/verification`. The reply carries only
 its `reference`, `status` (`valid` or `revoked`) and signed filing facts:
 `taxpayer_reference`, `return_type`, `period_start`, `period_end`, `version`,
 `filed_at`, `filed_on` and `digest`. It never returns a taxpayer name or any
-amounts. A receipt is revoked when its version is cancelled or rejected. An
+amounts. An explicit revocation or a cancelled, withdrawn or rejected version
+reports `revoked`. A counter receipt has no version and returns `404` here. An
 unknown and a malformed reference answer the same `404`. The public lookup's
 per-client and overall rolling limits apply; on `429` wait `Retry-After`
 seconds. Responses use `Cache-Control: no-store`.
@@ -1417,6 +1421,30 @@ Idempotency-Key: walkthrough-approve
 ```
 
 
+## Filing a return
+
+Start with an active registration and an open period. Use the applicant
+owner or an agent with both `read_obligations` and `file_return` for the
+client's tax type. All paths in this example are relative to `/api/v1`.
+
+| Step | Request | What to keep or check |
+| --- | --- | --- |
+| Find the duty | `GET /taxpayers/{tin}/obligations?state=open` | Pick an [obligation](#obligations) by registration, return type and period. Keep its `reference`, not the registration reference. |
+| Select the form | `GET /return-definitions/{return_type}?date={period_start}` | Use the period start, not today's date, to get the right fields and schedules. |
+| Start | `POST /obligations/{obligation}/returns` | Use the returned `reference` as `{return}` from now on. Keep the draft `revision`. |
+| Save | `PUT /returns/{return}/draft` | Send `revision`, `fields` and any `schedules`. On `stale_revision`, read `GET /returns/{return}` and reconcile edits before saving. |
+| Check | `POST /returns/{return}/validation` with `{}` | Reads the saved draft without filing. Inspect `issues`, `warnings` and `computed` even on `200`. Fix blocking issues, save and check again. |
+| Submit | `POST /returns/{return}/submission` | Set `Idempotency-Key`. Send `{"acknowledged_warnings":[]}` if none, otherwise list the warning codes the filer accepts. Retry a lost response with the same key and body. |
+| Follow up | `GET /returns/{return}/versions/{n}` | Use the submitted version number. Read its `/receipt` for proof of filing and `/assessment` for the calculation once available. |
+
+A receipt proves acceptance, not payment or even posting. A version in
+`handed_over` still awaits Accounting. Do not submit another original while
+waiting for `posted`. See the [handoff sequence](../docs/filing.md#what-a-receipt-proves).
+
+For a permitted nil filing, use the [one-call route](#return-drafts) instead
+of opening a draft. For multiple clients see [bulk submission](#bulk-return-submission);
+for a stamped document see [counter intake](#paper-counter-receipts).
+
 ## Derivation comparisons
 
 `GET /api/v1/filing-derivation-comparisons` lists where Filing's derivation
@@ -1771,7 +1799,7 @@ the standing version, issues its receipt, assesses it and publishes
 obligation's filed state or first filing day.
 
 `POST /api/v1/returns/{return}/submission` files the saved draft as an immutable
-version 1. The `Idempotency-Key` header is required; a missing key answers `400`
+version (version 1 for an original). The `Idempotency-Key` header is required; a missing key answers `400`
 `idempotency_key_required`, and repeating the same key with the same body
 returns the stored reply. Validation runs the same rules as the check route and
 blocking issues answer `422`; every warning whose code is sent back in
