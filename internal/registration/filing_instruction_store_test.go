@@ -73,7 +73,7 @@ func TestStoreFilingFinalPeriodInstructionValidationAndPersistence(t *testing.T)
 	}
 	valid := FilingFinalPeriodInstruction{
 		Reference: "final-store", CaseReference: "case-store", Taxpayer: "taxpayer-store",
-		EffectiveDate: "2026-12-01", CreatedAt: time.Now(),
+		EffectiveDate: "2026-12-01", CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 	}
 	if err := StoreFilingFinalPeriodInstruction(t.Context(), nil, &valid); err == nil || !strings.Contains(err.Error(), "transaction unavailable") {
 		t.Fatalf("final period without transaction = %v", err)
@@ -112,7 +112,7 @@ func TestStoreFilingRestoreInstructionValidationAndPersistence(t *testing.T) {
 	}
 	valid := FilingRestoreInstruction{
 		Reference: "restore-store", CaseReference: "case-store", Taxpayer: "taxpayer-store",
-		CreatedAt: time.Now(),
+		CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 	}
 	if err := StoreFilingRestoreInstruction(t.Context(), nil, &valid); err == nil || !strings.Contains(err.Error(), "transaction unavailable") {
 		t.Fatalf("restore without transaction = %v", err)
