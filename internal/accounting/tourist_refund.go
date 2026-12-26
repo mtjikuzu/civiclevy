@@ -115,7 +115,7 @@ func (p touristPosting) priorDigest(ctx context.Context, tx pgx.Tx) (string, err
 func (p touristPosting) insert(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 	rule countrypack.PostingRule, now time.Time, day string,
 ) (int64, string, error) {
-	j, err := startJournal(ctx, tx, pack, paymentcontract.Source, now, day)
+	j, err := startJournal(ctx, tx, pack, journalRequest{Actor: paymentcontract.Source}, now, day)
 	if err != nil {
 		return 0, "", err
 	}

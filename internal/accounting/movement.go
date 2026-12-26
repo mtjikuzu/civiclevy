@@ -34,13 +34,15 @@ type movementKind struct {
 	handle   func(context.Context, MovementInstruction) error
 }
 
+const accountingSource = "urn:civiclevy:accounting"
+
 // movementKinds follows ledger roadmap section 4.3. A reversal belongs to
 // the same source as the original and has no reversal of its own.
 func movementKinds() map[string]movementKind {
 	const (
 		filing     = "urn:civiclevy:filing"
 		payments   = "urn:civiclevy:payments"
-		accounting = "urn:civiclevy:accounting"
+		accounting = accountingSource
 	)
 	kinds := make(map[string]movementKind)
 	pair := func(kind, reversal, source string) {

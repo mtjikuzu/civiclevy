@@ -28,6 +28,7 @@
   },
   "name": "Republic of Example",
   "accounting": {
+    "adjustmentReasons": ["correction"],
     "approvals": {
       "adjustment": {
         "bands": [
