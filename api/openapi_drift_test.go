@@ -555,6 +555,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"FilingWorkItem":                    reflect.TypeOf(filing.WorkItem{}),
 		"LiabilityHandoff":                  reflect.TypeOf(filing.LiabilityHandoffView{}),
 		"ReviewClearance":                   reflect.TypeOf(filing.ReviewClearanceView{}),
+		"FilingPerformanceChannelRow":       reflect.TypeOf(filing.PerformanceChannelRow{}),
 		"FilingPerformanceReport":           reflect.TypeOf(filing.PerformanceReport{}),
 		"FilingPerformanceReportRow":        reflect.TypeOf(filing.PerformanceReportRow{}),
 		"ReturnAssessment":                  reflect.TypeOf(filing.AssessmentView{}),

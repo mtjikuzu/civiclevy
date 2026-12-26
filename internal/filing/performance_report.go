@@ -30,11 +30,12 @@ var filingPerformanceReportAccess = httproute.Access{
 // PerformanceReport is one complete snapshot served for a reporting
 // period with its cutoff, build time and provisional marker.
 type PerformanceReport struct {
-	Period      string                 `json:"period"`
-	Cutoff      time.Time              `json:"cutoff"`
-	BuiltAt     time.Time              `json:"built_at"`
-	Provisional bool                   `json:"provisional"`
-	Rows        []PerformanceReportRow `json:"rows"`
+	Period      string                  `json:"period"`
+	Cutoff      time.Time               `json:"cutoff"`
+	BuiltAt     time.Time               `json:"built_at"`
+	Provisional bool                    `json:"provisional"`
+	Rows        []PerformanceReportRow  `json:"rows"`
+	ChannelRows []PerformanceChannelRow `json:"channel_rows"`
 }
 
 // PerformanceReportRow is one exact numerator and denominator for a
@@ -155,12 +156,18 @@ func (h performanceReportHandler) buildReport(snapshot PerformanceSnapshot,
 	query := r.URL.Query()
 	taxType := query.Get("tax_type")
 	segment := query.Get("segment")
+	matches := func(tax, group string) bool {
+		return (taxType == "" || taxType == tax) && (segment == "" || segment == group)
+	}
+	channels := make([]PerformanceChannelRow, 0, len(snapshot.ChannelRows))
+	for _, row := range snapshot.ChannelRows {
+		if matches(row.TaxType, row.Segment) {
+			channels = append(channels, row)
+		}
+	}
 	rows := make([]PerformanceReportRow, 0, len(snapshot.Rows))
 	for _, row := range snapshot.Rows {
-		if taxType != "" && row.TaxType != taxType {
-			continue
-		}
-		if segment != "" && row.Segment != segment {
+		if !matches(row.TaxType, row.Segment) {
 			continue
 		}
 		rows = append(rows, PerformanceReportRow{
@@ -175,6 +182,7 @@ func (h performanceReportHandler) buildReport(snapshot PerformanceSnapshot,
 		BuiltAt:     snapshot.BuiltAt,
 		Provisional: cutoffDay < periodEnd,
 		Rows:        rows,
+		ChannelRows: channels,
 	}, nil
 }
 
