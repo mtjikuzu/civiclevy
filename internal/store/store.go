@@ -40,10 +40,11 @@ var defaultMigrations = func() fs.FS {
 // that Init produces; test helpers use it to name a reusable migrated
 // template database.
 func MigrationsDigest() (string, error) {
-	return digestMigrations(defaultMigrations)
+	return DigestMigrations(defaultMigrations)
 }
 
-func digestMigrations(fsys fs.FS) (string, error) {
+// DigestMigrations computes the same digest for a module's SQL filesystem.
+func DigestMigrations(fsys fs.FS) (string, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return "", fmt.Errorf("list migrations: %w", err)
@@ -257,6 +258,9 @@ func (s *Store) Init(ctx context.Context) error {
 		}
 	}
 	if _, err := s.provider.Up(ctx); err != nil {
+		if partial, ok := errors.AsType[*goose.PartialError](err); ok {
+			return fmt.Errorf("apply migration %s: %w", partial.Failed.Source.Path, err)
+		}
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil

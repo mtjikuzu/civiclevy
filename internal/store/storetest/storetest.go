@@ -3,8 +3,8 @@
 // t.Cleanup, so callers can run with t.Parallel.
 //
 // Migrated databases are cloned from a shared template database instead of
-// replaying every migration per test. The template is named after
-// store.MigrationsDigest, built once per migration set under a PostgreSQL
+// replaying every migration per test. The template is named after all
+// modules' migration digests, built once per migration set under a PostgreSQL
 // advisory lock so concurrently running test binaries never race to build it,
 // and kept between runs so later runs skip the build. A changed migration set
 // gets a new template; obsolete civiclevy_test_template_* databases are
@@ -94,9 +94,8 @@ func setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
 	return s, nil
 }
 
-// MigratedURL returns a fresh clone of the registry template for tests that
-// need to open multiple stores on one database. Each module still applies
-// its own migrations. Use URL for tests that need a blank database.
+// MigratedURL returns a fresh clone with all module migrations applied.
+// Use URL for tests that need a blank database.
 func MigratedURL(t *testing.T) string {
 	t.Helper()
 	u, err := provisionMigrated(t, baseURL(t))
@@ -366,16 +365,6 @@ func adminPool(ctx context.Context, base string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// TemplateName returns the name of the shared migrated template database for
-// the embedded migration set.
-func TemplateName() (string, error) {
-	digest, err := store.MigrationsDigest()
-	if err != nil {
-		return "", err
-	}
-	return templatePrefix + digest[:16], nil
-}
-
 var (
 	templateMu    sync.Mutex
 	templateReady = map[string]string{} // base URL -> ready template name
@@ -465,13 +454,5 @@ func migrate(ctx context.Context, base, name string) error {
 	if err != nil {
 		return err
 	}
-	s, err := store.New(ctx, u)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	if err := s.Init(ctx); err != nil {
-		return fmt.Errorf("migrate %s: %w", name, err)
-	}
-	return nil
+	return migrateModules(ctx, u, templateModules())
 }
