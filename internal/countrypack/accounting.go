@@ -16,6 +16,7 @@ const (
 
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
+	SetOff       SetOffPolicy     `json:"setOff"`
 	Penalties    []PenaltyPolicy  `json:"penalties"`
 	Chart        []ChartAccount   `json:"chart"`
 	BankAccounts []BankAccount    `json:"bankAccounts"`
@@ -56,6 +57,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := p.Accounting.Allocation.validate(p.Accounting.Chart); err != nil {
+		return err
+	}
+	if err := p.checkSetOff(); err != nil {
 		return err
 	}
 	if err := p.checkPostingRules(accounts); err != nil {

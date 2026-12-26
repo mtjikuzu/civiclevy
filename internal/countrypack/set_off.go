@@ -1,0 +1,44 @@
+package countrypack
+
+// SetOffPolicy ranks taxpayer accounts by tax type and identifies hold kinds
+// that prevent an otherwise collectable debt from being set off.
+type SetOffPolicy struct {
+	MandatoryBeforeRefund bool     `json:"mandatoryBeforeRefund"`
+	AccountOrder          []string `json:"accountOrder"`
+	ExcludedHolds         []string `json:"excludedHolds"`
+}
+
+func (p *Pack) checkSetOff() error {
+	const order = "accounting.setOff.accountOrder"
+	const holds = "accounting.setOff.excludedHolds"
+	s := p.Accounting.SetOff
+	if !s.MandatoryBeforeRefund {
+		return invalid("accounting.setOff.mandatoryBeforeRefund", "set-off is required before refund")
+	}
+	if len(s.AccountOrder) != len(p.Taxes.Types) {
+		return invalid(order, "rank every tax type exactly once")
+	}
+	code := func(v string) string { return v }
+	if err := unique(order, s.AccountOrder, code); err != nil {
+		return err
+	}
+	for _, tax := range s.AccountOrder {
+		if !p.HasTaxType(tax) {
+			return invalid(order, "unknown tax type")
+		}
+	}
+	if s.ExcludedHolds == nil {
+		return invalid(holds, "missing hold exclusions")
+	}
+	if err := unique(holds, s.ExcludedHolds, code); err != nil {
+		return err
+	}
+	for _, kind := range s.ExcludedHolds {
+		switch kind {
+		case "dispute", "relief", "extension", "plan", "refund_verify":
+		default:
+			return invalid(holds, "unknown hold kind")
+		}
+	}
+	return nil
+}

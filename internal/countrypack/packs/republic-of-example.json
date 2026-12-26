@@ -28,6 +28,11 @@
   },
   "name": "Republic of Example",
   "accounting": {
+    "setOff": {
+      "mandatoryBeforeRefund": true,
+      "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],
+      "excludedHolds": ["dispute"]
+    },
     "allocation": {
       "tiers": ["due_date", "liability_type", "tax_type", "period"],
       "componentOrder": ["INTRES", "RPPIN", "LPPEN", "LFPEN", "LRPEN", "TAXLB", "RPPISTL", "SUSPS"],
