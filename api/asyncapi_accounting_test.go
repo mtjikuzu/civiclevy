@@ -203,7 +203,20 @@ func TestAccountBalanceChangedCatalogue(t *testing.T) {
 	const schema = "AccountBalanceChanged"
 	var payload accounting.AccountBalanceChanged
 	readPublishedFixture(t, "balances", action, schema, &payload)
-	event, err := simulated.NewEvent("balance", action, payload.AccountReference, payload.Revision, 1,
+	checkBalanceEnvelope(t, action, payload.AccountReference, payload.Revision, payload)
+}
+
+func TestLiabilitySettlementChangedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "liability_settlement_changed"
+	var payload accounting.LiabilitySettlementChanged
+	readPublishedFixture(t, "balances", action, "LiabilitySettlementChanged", &payload)
+	checkBalanceEnvelope(t, action, payload.LiabilityReference, payload.Revision, payload)
+}
+
+func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, payload simulated.Payload) {
+	t.Helper()
+	event, err := simulated.NewEvent("balance", action, subject, revision, 1,
 		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)

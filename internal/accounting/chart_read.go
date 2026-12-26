@@ -151,6 +151,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return nil, err
 	}
 	switch s.kind {
+	case budgetKind:
+		return readBudget(ctx, tx, s.pack, r.key, r.actor.Office)
 	case periodKind:
 		return readPeriod(ctx, tx, r.key)
 	case inquiryKind:
