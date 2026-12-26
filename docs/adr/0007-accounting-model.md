@@ -1,6 +1,6 @@
 # ADR 0007. The Accounting model
 
-Status: Proposed
+Status: Accepted
 
 Date: 2026-12-26
 
@@ -8,7 +8,7 @@ Date: 2026-12-26
 
 [ADR 0004](0004-ledger.md) gives Accounting sole responsibility for postings and leaves two questions to the Accounting specification. Can a suspended registration receive a posting? Where does a correction go after the books close? Both arise when an assessment or payment reaches Accounting late.
 
-The [Accounting PRD v1.2](../../specs/prd/accounting-prd-README.md) requires the taxpayer sub-ledger and the revenue general ledger to agree. The [ledger roadmap](../../specs/roadmap-ledger-v1.md) defines the implementation for ACC-001 through ACC-058. Decision numbers below refer to that roadmap.
+The Taxpayer & Revenue Accounting (TAC + RAC) PRD v1.2 requires the taxpayer sub-ledger and the revenue general ledger to agree. The [ledger roadmap](../../specs/roadmap-ledger-v1.md) defines the implementation for ACC-001 through ACC-058. Decision numbers below refer to that roadmap.
 
 ## Decision
 

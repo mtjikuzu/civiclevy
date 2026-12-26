@@ -1,6 +1,6 @@
 # Taxpayer & Revenue Accounting (TAC + RAC) PRD v1.2
 
-CivicLevy adopts version 1.2 as the product specification for Accounting, covering ACC-001 through ACC-058. The PDF and its text extraction remain unpublished pending permission.
+CivicLevy adopts version 1.2 as the product specification for Accounting, covering ACC-001 through ACC-058. The PRD is a private document held outside this repository. We reference it by title and version only.
 
 Version 1.0 provides context only. The two versions number requirements differently. An unqualified ACC reference means version 1.2. For example, ACC-020 covers refundable net credit. The earlier requirement for retroactive recalculation is **v1.0 ACC-020**.
 

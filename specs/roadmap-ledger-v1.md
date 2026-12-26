@@ -1,6 +1,6 @@
 # Roadmap: Taxpayer and Revenue Accounting PRD v1.2 onto the build (reconciled)
 
-The product reference is the [Taxpayer & Revenue Accounting PRD v1.2](prd/accounting-prd-README.md) (ACC-001 to ACC-058), adopted by A0a. Version 1.0 of that PRD is context only. **Version 1.2 renumbered the whole catalogue, so every ACC number here is a version 1.2 number.** A requirement that only version 1.0 states is written "v1.0 ACC-nnn".
+The product reference is the Taxpayer & Revenue Accounting (TAC + RAC) PRD v1.2 (ACC-001 to ACC-058), adopted by A0a. Version 1.0 of that PRD is context only. **Version 1.2 renumbered the whole catalogue, so every ACC number here is a version 1.2 number.** A requirement that only version 1.0 states is written "v1.0 ACC-nnn".
 
 The build contract is [ARCHITECTURE.md](../ARCHITECTURE.md), [ADR 0001 to 0006](../docs/adr/README.md) and the Accounting model recorded by A0a as [ADR 0007](../docs/adr/0007-accounting-model.md).
 
@@ -932,7 +932,7 @@ No accounting behaviour yet. The three CI items (A0b to A0d) come first, so the 
 
 ### A0a · Adopt the PRD and record the Accounting model as ADR 0007 | ACC-001 to ACC-058 | Depends on nothing
 
-Adopt PRD v1.2 by title and version in `specs/prd/accounting-prd-README.md`. Keep the document itself unpublished pending permission. Include a cover note saying that version 1.0 is context, that the two versions number requirements differently, that the cohort matrix is illustrative and not legally verified, that the bibliography was not checked and that this roadmap's precedence rules apply. Commit this file as `specs/roadmap-ledger-v1.md`. Write `docs/adr/0007-accounting-model.md`: one journal with two views (D2), the movement kind register, credit first (D16), charges as remainders (D18), posting rights during suspension (D10), closed-period policy (D7), the per-account lock and chain (D11), the two-switch cutover (D37), and what was adopted and what was changed from the captain's schema and API contract (sections 2.3 and 5.4). Commit the journey list as `specs/journeys-ledger-v1.md`. Outside scope is any code.
+Keep the private PRD outside this repository. Adopt it by title and version only in a cover note saying that version 1.0 is context, that the two versions number requirements differently, that the cohort matrix is illustrative and not legally verified, that the bibliography was not checked and that this roadmap's precedence rules apply. Commit this file as `specs/roadmap-ledger-v1.md`. Write `docs/adr/0007-accounting-model.md`: one journal with two views (D2), the movement kind register, credit first (D16), charges as remainders (D18), posting rights during suspension (D10), closed-period policy (D7), the per-account lock and chain (D11), the two-switch cutover (D37), and what was adopted and what was changed from the captain's schema and API contract (sections 2.3 and 5.4). Commit the journey list as `specs/journeys-ledger-v1.md`. Outside scope is any code.
 
 - **Done when:**
   - Given ADR 0007, when read beside ADR 0001 to 0006, then no statement contradicts them and the two points ADR 0004 left to the Accounting specification each have a rule and a reason.
