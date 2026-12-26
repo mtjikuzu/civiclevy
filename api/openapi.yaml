@@ -210,6 +210,7 @@ info:
     - `request_changed`
     - `draft_missing`
     - `draft_not_valid`
+    - `batch_not_complete`
     - `channel_not_allowed`
     - `electronic_filing_required`
     - `authority_initiated_not_cancellable`
@@ -1087,6 +1088,50 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/return-submission-batches/{batch}/items:
+    parameters:
+      - name: batch
+        in: path
+        required: true
+        description: Batch reference returned when the batch was accepted.
+        schema: { type: string }
+        example: submission-batch-example-1
+      - name: complete
+        in: query
+        required: false
+        description: When true, require every item to have an outcome and refuse a pending item with 409 batch_not_complete.
+        schema: { type: boolean, default: false }
+        example: false
+    get:
+      operationId: get_api_v1_return_submission_batches_batch_items
+      tags: [Filing]
+      summary: List a return submission batch's item outcomes
+      description: Lists one batch's items in position order with position, client TIN, return type, period start, outcome and, for a refused item, its reason and field issues. An accepted item carries its resulting return, version and receipt references, and a refused item carries the same reason and issues a single submission would answer. The applicant who submitted the batch may read it; another applicant or an unknown reference receives 404 and a caller without an applicant role receives 403 role_missing. With complete=true, any pending item answers 409 batch_not_complete at /items; an invalid complete value answers 422 wrong_type at /complete.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The applicant who submitted the batch reads its items in position order; another applicant or an unknown batch receives 404; a caller without an applicant role receives 403 role_missing. With complete=true, any pending item answers 409 batch_not_complete at /items.
+      responses:
+        '200':
+          description: Batch items in position order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SubmissionBatchItem' }
+              examples:
+                example: { $ref: '#/components/examples/SubmissionBatchItemsExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/obligations/{obligation}/deemed-baseline:
     parameters:
@@ -11754,6 +11799,7 @@ components:
         - request_changed
         - draft_missing
         - draft_not_valid
+        - batch_not_complete
         - channel_not_allowed
         - electronic_filing_required
         - authority_initiated_not_cancellable
@@ -15569,6 +15615,22 @@ components:
         refused_count: { type: integer, minimum: 0 }
         revision: { type: integer, minimum: 1 }
         status_link: { type: string }
+    SubmissionBatchItem:
+      type: object
+      required: [position, tin, return_type, period_start, outcome]
+      properties:
+        position: { type: integer, minimum: 0 }
+        tin: { type: string }
+        return_type: { type: string }
+        period_start: { type: string, format: date }
+        outcome: { type: string, enum: [pending, accepted, refused] }
+        reason: { type: string }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+        resulting_return: { type: string }
+        resulting_version: { type: integer, minimum: 1 }
+        resulting_receipt: { type: string }
     ReturnAmendmentRequest:
       type: object
       required: [reason]
@@ -17733,6 +17795,26 @@ components:
         refused_count: 0
         revision: 1
         status_link: https://api.example.test/api/v1/return-submission-batches/submission-batch-example-1
+    SubmissionBatchItemsExample:
+      value:
+        - position: 0
+          tin: '000000002'
+          return_type: vat_monthly
+          period_start: '2026-12-01'
+          outcome: accepted
+          resulting_return: return-example-1
+          resulting_version: 1
+          resulting_receipt: receipt-000001
+        - position: 1
+          tin: '000000004'
+          return_type: vat_monthly
+          period_start: '2026-12-01'
+          outcome: refused
+          reason: mandate_scope_missing
+          issues:
+            - pointer: /mandate
+              reason: mandate_scope_missing
+              detail: no mandate covers this client, action, tax type and day
     ReturnAmendmentRequestExample:
       value:
         reason: Correcting the input VAT claimed for the period
