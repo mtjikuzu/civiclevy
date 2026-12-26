@@ -261,6 +261,8 @@ servers:
   - url: http://localhost:8080
     description: Local service (set CIVICLEVY_ADDR to change the listen address)
 tags:
+  - name: Accounting
+    description: Chart of ledger accounts
   - name: Pack
     description: Public self-service choices from the active country pack
   - name: Filing
@@ -793,6 +795,70 @@ paths:
                 example: { $ref: '#/components/examples/RegisterStatisticsExample' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/ledger-accounts:
+    get:
+      operationId: get_api_v1_ledger_accounts
+      tags: [Accounting]
+      summary: Browse or search the ledger chart
+      description: Omit q for the complete tree. Search returns flat matches ordered by exact code, code prefix, exact words and then spelling variants. Ties sort by code.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read the shared chart.
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive code prefix or name words in any order. Each word permits one insertion, deletion or substitution. Fewer than two characters after trimming gives query_too_short at /q.
+          schema: { type: string, minLength: 2 }
+          example: tax receivble
+      responses:
+        '200':
+          description: Chart roots with descendants, or matching accounts when q is present
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  anyOf:
+                    - { $ref: '#/components/schemas/LedgerAccountNode' }
+                    - { $ref: '#/components/schemas/LedgerAccount' }
+              example:
+                - { code: '1100', name: Tax receivable, parent: '1000', level: 3, class: asset, normal_side: debit, leaf: true, taxpayer_level: true, component: TAXLB, manual_allowed: true, gfs_code: '6208', active: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/ledger-accounts/{code}:
+    get:
+      operationId: get_api_v1_ledger_accounts_code
+      tags: [Accounting]
+      summary: Read a ledger account and its subtree
+      description: Returns the account with its path from the root and all descendants ordered by code within each level.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read the shared chart.
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string }, example: '4100' }
+      responses:
+        '200':
+          description: Chart node including its statistics code and posting flags
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LedgerAccountNode' }
+              example: { code: '4100', name: Tax revenue, parent: '4000', level: 3, class: revenue, normal_side: credit, leaf: true, taxpayer_level: false, manual_allowed: true, gfs_code: '11', active: true, path: ['0', '4000', '4100'], children: [] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/pack:
@@ -11924,6 +11990,37 @@ components:
           examples:
             example: { $ref: '#/components/examples/UnavailableProblemExample' }
   schemas:
+    LedgerAccount:
+      type: object
+      required: [code, name, level, class, normal_side, leaf, taxpayer_level, manual_allowed, gfs_code, active]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        parent: { type: string }
+        level: { type: integer, minimum: 1, maximum: 9 }
+        class: { type: string, enum: [asset, liability, net_assets, revenue, expense] }
+        normal_side: { type: string, enum: [debit, credit] }
+        leaf: { type: boolean }
+        taxpayer_level: { type: boolean }
+        component: { type: string }
+        manual_allowed: { type: boolean, description: True for an active leaf open to manual posting. }
+        gfs_code: { type: string, description: Government finance statistics code from the pack. }
+        active: { type: boolean }
+    LedgerAccountNode:
+      allOf:
+        - { $ref: '#/components/schemas/LedgerAccount' }
+        - type: object
+          required: [path, children]
+          properties:
+            path:
+              description: Account codes from the root through this account.
+              type: array
+              minItems: 1
+              maxItems: 9
+              items: { type: string }
+            children:
+              type: array
+              items: { $ref: '#/components/schemas/LedgerAccountNode' }
     PrintItem:
       type: object
       required: [reference, family]

@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
@@ -76,6 +77,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	}
 	st := storetest.New(t)
 	writer := audit.NewWriter(c)
+	chart := accounting.NewChartHandler(nil, pack, writer)
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	migrationSvc := migration.NewService(st, pack, writer, c)
@@ -112,6 +114,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.ReadinessFunc(func(context.Context) error { return nil }),
 		slog.New(slog.DiscardHandler),
 		resolver,
+		server.WithRoute(accounting.LedgerAccountsPath, chart),
+		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithRoute(delivery.Path, deliveryHandler),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),
 		server.WithRoute(filing.ReturnDefinitionsPath, definitions),

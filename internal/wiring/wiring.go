@@ -150,6 +150,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
+	chart := accounting.NewChartHandler(config.accountingStore, pack, writer)
 	svc := party.NewService(st, pack, writer, c)
 	if err := svc.SetFieldKeys(getenv("CIVICLEVY_FIELD_KEYS")); err != nil {
 		return nil, err
@@ -167,6 +168,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	svc.SetOwnershipKey(protected.ProfileKey([]byte(envOr(getenv, "CIVICLEVY_PROTECTED_KEY", ""))))
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
+		server.WithRoute(accounting.LedgerAccountsPath, chart),
+		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithStatusList(signer.StatusHandler(st, c)),
 		server.WithVerification(signer.VerificationHandler(st, c)),
 		server.RegistrationPage(pack),
@@ -408,6 +411,11 @@ func DemoPrincipals() map[string]auth.Principal {
 		"applicant-2": {
 			ID:    domain.PrincipalID("principal-applicant-2"),
 			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		"accounting-a": {
+			ID:     "principal-accounting-a",
+			Roles:  []auth.Role{"accounting_officer"},
+			Office: "A", Offices: []auth.Office{"A"},
 		},
 		"maker-a": {
 			ID:      domain.PrincipalID("principal-maker-a"),

@@ -386,7 +386,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	switch item.OpID {
 	case "post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
-		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics":
+		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
+		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code":
 		want = true
 	}
 	if statuses["503"] != want {

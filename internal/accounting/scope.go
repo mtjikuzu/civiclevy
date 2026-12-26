@@ -40,12 +40,16 @@ type AccountMandate struct {
 	TaxTypes       []string
 }
 
+func hasAccountRole(actor auth.Principal, roles []string) bool {
+	return slices.ContainsFunc(roles, func(role string) bool {
+		return actor.HasRole(auth.Role(role))
+	})
+}
+
 // Authorize checks current scope before releasing the account. Officer reads
 // and refusals must commit their audit and history records before returning.
 func (r AccountRead) Authorize(ctx context.Context, st *Store, pack *countrypack.Pack, c clock.Clock) error {
-	officer := slices.ContainsFunc(pack.Permissions[readAccount], func(role string) bool {
-		return r.Actor.HasRole(auth.Role(role))
-	})
+	officer := hasAccountRole(r.Actor, pack.Permissions[readAccount])
 	denied := r.checkScope(officer, pack, c)
 	if !officer && denied == nil {
 		return nil
