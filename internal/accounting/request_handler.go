@@ -1,0 +1,121 @@
+package accounting
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+)
+
+// Shared officer request routes. Draft creation and editing belong to each kind.
+const (
+	RequestsPath = "/api/v1/accounting-requests/"
+	WorkPath     = "/api/v1/accounting-work"
+)
+
+// Handler exposes the common operations for registered kinds.
+func (s *Requests) Handler() http.Handler {
+	read := httproute.GET(httproute.Access{
+		Roles: s.pack.Permissions[readAccount], Ownership: "private_draft", Office: "staff_scope", RequiresPrincipal: true,
+		Description: "Accounting staff see submitted work in their office and their own drafts.",
+	})
+	write := httproute.POST(httproute.Access{
+		Roles: s.pack.Permissions[makeRequest], Ownership: "maker", Office: "staff_scope", RequiresPrincipal: true,
+		Description: "Only the maker with permission for the kind can change a draft in scope.",
+	})
+	mux := httproute.NewMux()
+	const detail = RequestsPath + "{request}"
+	mux.Handle(detail, s.route(""), read)
+	mux.Handle(WorkPath, s.route(""), read)
+	mux.Handle(detail+"/submission", s.route(pendingState), write)
+	mux.Handle(detail+"/cancellation", s.route(cancelledState), write)
+	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) { api.WriteErrorProblem(w, r, domain.ErrNotFound) })
+	return mux
+}
+
+func (s *Requests) route(next string) http.HandlerFunc {
+	method := http.MethodGet
+	var handler http.Handler = http.HandlerFunc(s.readHTTP)
+	if next != "" {
+		method = http.MethodPost
+		handler = idempotency.New(s.store).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			s.changeHTTP(w, r, next)
+		}))
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		switch p, ok := auth.PrincipalFrom(r.Context()); {
+		case r.Method != method:
+			w.Header().Set("Allow", method)
+			api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed, Instance: api.RequestID(r.Context())})
+		case !ok || p.ID == "":
+			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
+		case s.store == nil:
+			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
+		default:
+			if next != "" && r.Header.Get(idempotency.HeaderKey) != "" {
+				err := s.checkReplayAccess(r.Context(), requestChange{actor: p, correlation: api.RequestID(r.Context()), reference: r.PathValue("request")})
+				if err != nil {
+					api.WriteErrorProblem(w, r, err)
+					return
+				}
+			}
+			handler.ServeHTTP(w, r)
+		}
+	}
+}
+
+func (s *Requests) readHTTP(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	p, _ := auth.PrincipalFrom(ctx)
+	ref := r.PathValue("request")
+	var before int64
+	if raw := r.URL.Query().Get("before"); ref == "" && raw != "" {
+		var err error
+		before, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || before < 1 {
+			invalidRequestNumber(w, r, "/before")
+			return
+		}
+	}
+	result, err := s.read(ctx, p, api.RequestID(ctx), ref, before)
+	writeRequestResult(w, r, result, err)
+}
+
+func (s *Requests) changeHTTP(w http.ResponseWriter, r *http.Request, next string) {
+	var body struct {
+		Revision int `json:"revision"`
+	}
+	if err := api.DecodeJSON(r, &body); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	if body.Revision < 1 {
+		invalidRequestNumber(w, r, "/revision")
+		return
+	}
+	ctx := r.Context()
+	p, _ := auth.PrincipalFrom(ctx)
+	result, err := s.change(ctx, requestChange{actor: p, correlation: api.RequestID(ctx), reference: r.PathValue("request"), revision: body.Revision, next: next})
+	result.Payload = nil
+	writeRequestResult(w, r, result, err)
+}
+
+func invalidRequestNumber(w http.ResponseWriter, r *http.Request, pointer string) {
+	api.WriteProblem(w, r, api.Problem{Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()),
+		Errors: []api.FieldError{{Pointer: pointer, Reason: "invalid", Detail: "Supply a positive integer."}}})
+}
+
+func writeRequestResult(w http.ResponseWriter, r *http.Request, result any, err error) {
+	if err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
