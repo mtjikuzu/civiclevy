@@ -16,6 +16,7 @@ const (
 
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
+	Interest     InterestPolicy   `json:"interest"`
 	Penalties    []PenaltyPolicy  `json:"penalties"`
 	Chart        []ChartAccount   `json:"chart"`
 	BankAccounts []BankAccount    `json:"bankAccounts"`
@@ -61,7 +62,10 @@ func (p *Pack) checkAccounting() error {
 	if err := p.checkPostingRules(accounts); err != nil {
 		return err
 	}
-	return p.checkPenalties()
+	if err := p.checkPenalties(); err != nil {
+		return err
+	}
+	return p.Accounting.Interest.validate(p)
 }
 
 func checkChart(chart []ChartAccount) (map[string]*ChartAccount, error) {

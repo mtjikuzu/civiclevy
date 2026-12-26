@@ -74,6 +74,11 @@
       {"code": "refunds", "chartAccount": "1020", "purpose": "refund", "statementFormat": "csv"},
       {"code": "cash", "chartAccount": "1030", "purpose": "cash_on_hand", "statementFormat": "csv"}
     ],
+    "interest": {
+      "dayCount": "act_365", "compounding": "simple", "cadence": "daily",
+      "graceDays": 5, "graceRunsFrom": "due_date", "capRatio": "1",
+      "rates": [{"id": "late-payment-interest", "from": "2026-01-01", "value": "0.12"}]
+    },
     "penalties": [
       {"kind": "late_filing", "formula": "percent_of_tax", "capRatio": "1", "waiveFirst": 1,
        "rates": [{"id": "late-filing", "from": "2026-01-01", "value": "0.05"}]},
