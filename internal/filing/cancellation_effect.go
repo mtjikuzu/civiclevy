@@ -105,6 +105,15 @@ func decodeCancellationPayload(req Request) (CancellationPayload, error) {
 		return CancellationPayload{}, fmt.Errorf(
 			"cancellation request %s pins no standing version", req.Reference)
 	}
+	category, problem := normalizeCancellationCategory(
+		payload.Category, payload.ReasonCategory)
+	if problem != "" {
+		return CancellationPayload{}, fmt.Errorf(
+			"cancellation request %s has invalid category %q: %s",
+			req.Reference, payload.Category, problem)
+	}
+	payload.Category = category
+	payload.ReasonCategory = category
 	return payload, nil
 }
 
@@ -223,6 +232,12 @@ func (s *RequestService) applyCancellationApproval(ctx context.Context, tx pgx.T
 	if err := moveReturnStandingPointer(ctx, tx, d.cancellation.returnRef, restored,
 		payload.Version); err != nil {
 		return err
+	}
+	category, _ := normalizeCancellationCategory(payload.Category, payload.ReasonCategory)
+	if category == CancellationReasonCategoryWrongTaxpayer {
+		if err := flagReturnRecapturePending(ctx, tx, d.cancellation.returnRef, d.now); err != nil {
+			return err
+		}
 	}
 	if err := revokeCancelledReceipt(ctx, tx, d.cancellation.returnRef,
 		payload.Version, d.now); err != nil {
@@ -518,6 +533,23 @@ func standingTopMatches(stack []int, versionNo *int) bool {
 		return len(stack) == 0
 	}
 	return len(stack) > 0 && stack[len(stack)-1] == *versionNo
+}
+
+func flagReturnRecapturePending(ctx context.Context, tx pgx.Tx,
+	returnRef string, now time.Time,
+) error {
+	tag, err := tx.Exec(ctx,
+		`UPDATE tax_return
+		 SET review_flag = $2, review_flagged_at = $3, revision = revision + 1
+		 WHERE reference = $1`,
+		returnRef, ReviewFlagRecapturePending, now.UTC())
+	if err != nil {
+		return fmt.Errorf("flag return %s for recapture: %w", returnRef, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("flag return %s for recapture: return not found", returnRef)
+	}
+	return nil
 }
 
 func revokeCancelledReceipt(ctx context.Context, tx pgx.Tx,

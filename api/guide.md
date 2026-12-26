@@ -1569,11 +1569,18 @@ due date; the obligation list shows its reason category, not the internal note.
 
 `POST /api/v1/returns/{return}/cancellation-requests` lets a maker in the
 return's office and segment scope ask to cancel the standing version with a
-non-blank `reason`. Deemed versions and officer revisions answer `409`
-`authority_initiated_not_cancellable`, a version still being processed answers
-`409` `version_in_flight` and another open cancellation request for the return
-answers `409` `request_already_open`. Proposing the request changes nothing on
-the return, its standing version or its obligation.
+non-blank `reason` and an optional `category` (or its `reason_category` alias).
+Only `wrong_taxpayer` is accepted as a category; another value answers `422`
+`not_a_choice` at `/category` or `/reason_category`. Deemed versions and
+officer revisions answer `409` `authority_initiated_not_cancellable`, a version
+still being processed answers `409` `version_in_flight` and another open
+cancellation request for the return answers `409` `request_already_open`.
+Proposing the request changes nothing on the return, its standing version or
+its obligation. On approval of a `wrong_taxpayer` cancellation the version is
+cancelled and the return carries the review flag `recapture_pending` on the work
+list until an officer clears it naming the return captured under the right
+taxpayer; the clearance links both returns' histories. No content is copied
+across taxpayers.
 
 `POST /api/v1/returns/{return}/reattribution-requests` lets a maker in the
 return's office and segment scope ask to move the standing version to another
@@ -1769,8 +1776,10 @@ without an officer role receives `403` `role_missing`.
 non-blank `reason` and an optional `linked_return`. The reply carries the flag
 value, reason, linked return, officer and instant, which are appended to the
 review clearance history in the same transaction. A return clearance also
-records the linked return on the return. The subject leaves the work list, and
-the obligation or return revision moves forward. A missing or blank reason
+records the linked return on the return; clearing a `recapture_pending` flag
+naming an existing return records the mutual link on that return and appends a
+matching history row there. The subject leaves the work list, and the obligation
+or return revision moves forward. A missing or blank reason
 answers `422` `reason_required` at `/reason`; a subject with no flag answers
 `409` `invalid_state` at `/review_flag`. A new version of a return standing
 clears the return's flag and the obligation's flag without an officer, recording
