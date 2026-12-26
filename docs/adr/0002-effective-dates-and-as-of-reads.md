@@ -6,7 +6,7 @@ Date: 2026-12-22
 
 ## Context
 
-[REG-020](../../specs/prd/prd-v1.2.md#reg-020) requires historical reconstruction. The [history service](../../internal/registration/taxpayer_history_service.go) already accepts a day and a recording cutoff. Its [queries](../../internal/registration/taxpayer_history_store.go) share a repeatable-read snapshot, but still join registration details directly. [Membership](../../internal/registration/type_service.go) and [effective permissions](../../internal/registration/parent_service.go) take a day alone. A backdated registration can change the answer for March without changing what an officer knew in April.
+REG-020 in the Registry PRD v1.2 (private, held outside this repository) requires historical reconstruction. The [history service](../../internal/registration/taxpayer_history_service.go) already accepts a day and a recording cutoff. Its [queries](../../internal/registration/taxpayer_history_store.go) share a repeatable-read snapshot, but still join registration details directly. [Membership](../../internal/registration/type_service.go) and [effective permissions](../../internal/registration/parent_service.go) take a day alone. A backdated registration can change the answer for March without changing what an officer knew in April.
 
 ## Decision
 

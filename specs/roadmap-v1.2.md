@@ -1,6 +1,6 @@
 # Roadmap: PRD v1.2 onto the build
 
-The product reference is [PRD v1.2](prd/prd-v1.2.md) ([PDF](prd/prd-v1.2.pdf)), which defines REG-001 to REG-050.
+The product reference is the Registry PRD v1.2 (private, held outside this repository), which defines REG-001 to REG-050.
 The build contract is [the registry build pack](registry-build-pack.md) (R1 to R14) plus [ARCHITECTURE.md](../ARCHITECTURE.md).
 This file maps one onto the other and defines the extended backlog (E0 to E16) that follows R14b.
 

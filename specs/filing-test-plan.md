@@ -24,7 +24,7 @@ Task `cl-filing-test-plan`. Written 2026-12-24. Repository `mtjikuzu/civiclevy`,
 
 ## 2. What I did
 
-- Read the Filing PRD review in full (written against the PRD now at [prd/filing-prd-v1.2.pdf](prd/filing-prd-v1.2.pdf)), the Filing PRD's 50 requirements with their acceptance examples, the registry journey map and its re-audit, and the settled decisions in the brief.
+- Read the Filing PRD review in full, the 50 requirements and acceptance examples in Filing PRD v1.2 (private, held outside this repository), the registry journey map and its re-audit, and the settled decisions in the brief.
 - Read the registry's end-to-end harness and journey tests so the plan fits what exists: `test/e2e/harness_test.go`, `journey_harness_test.go`, `field_validation_test.go`, `runner.go`, the certificate replacement and pass journeys, and the mandates journey.
 - Read how events and background work really run: `internal/delivery` (dispatcher, receiver, recovery, config), `internal/jobs/lease.go`, `internal/wiring`, `cmd/civiclevy/main.go` and `scheduler.go`, the simulated Filing in `internal/registration/filing.go`, the fail-closed subscriber, and the AsyncAPI `filing` channel.
 - Measured: CI timings for 14 recent main runs and per-package times, and a local timed run of the whole `test/e2e` package against a private PostgreSQL 18 container (started and stopped by me).

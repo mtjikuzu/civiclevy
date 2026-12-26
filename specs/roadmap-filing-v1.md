@@ -1,6 +1,6 @@
 # Roadmap: Filing and Returns PRD v1.2 onto the build
 
-The product reference is the [Filing and Returns PRD v1.2](prd/filing-prd-v1.2.pdf) with its [adoption note](prd/filing-prd-v1.2.md), adopted by F0a; it defines FIL-001 to FIL-050.
+F0a adopted the Filing PRD v1.2 and its cover note (both private, held outside this repository). The PRD defines FIL-001 to FIL-050.
 The build contract is [ARCHITECTURE.md](../ARCHITECTURE.md), [ADR 0001 to 0005](../docs/adr/README.md) and the Filing model recorded by F0b as ADR 0006.
 This file maps one onto the other and defines the Filing backlog (F0 to F7). It sits beside [the registry roadmap](roadmap-v1.2.md) and uses the same item shape.
 
@@ -28,7 +28,7 @@ The testing and journeys plan is [filing-test-plan.md](filing-test-plan.md) with
 | Q6 | No ledger yet | A simulated Accounting receiver behind the real contract. "Posted" comes from its acknowledgement. |
 | Q7 | Late-filing penalties | Filing supplies lateness facts only. One penalty owner calculates amounts later. |
 | Q8 | First usable release | Epics F1 to F3: monthly VAT through the API from obligation to posted liability, then amendments, extensions and registry lifecycle effects. Paper comes after the digital officer lifecycle. |
-| Q9 | PRD in the repository | Under `specs/prd/` with the country comparison labelled illustrative and fictional names in examples. |
+| Q9 | PRD location | Private, held outside this repository with the country comparison labelled illustrative and fictional names in examples. |
 | Q10 | Performance figures | A later rehearsal target under ADR 0005. Each slice is measured as it lands. |
 
 ### Taken in this roadmap
@@ -589,10 +589,10 @@ No filing behaviour yet. F0p and F0q do not block the first release.
 
 ### F0a · Adopt the Filing PRD and this roadmap | FIL-001 to FIL-050 | Depends on nothing
 
-Commit the PRD as `specs/prd/filing-prd-v1.2.pdf` with a short cover note `specs/prd/filing-prd-v1.2.md`. The note says that the 16-state comparison in section 8.2 is illustrative and not legally verified, that examples use fictional names, that the bibliography was not checked, and that this roadmap's precedence rules apply. Commit this file as `specs/roadmap-filing-v1.md`. Correct the registry PRD's reference to "Filing & Returns PRD v1.1" and its release list. Replace the real country code, currency and office name in quoted examples with Republic of Example values. Outside scope are edits to the PRD's requirements.
+Keep the Filing PRD v1.2 and its short cover note private outside this repository. The note says that the 16-state comparison in section 8.2 is illustrative and not legally verified, that examples use fictional names, that the bibliography was not checked, and that this roadmap's precedence rules apply. Commit this file as `specs/roadmap-filing-v1.md`. Correct the registry PRD's reference to "Filing & Returns PRD v1.1" and its release list. Replace the real country code, currency and office name in quoted examples with Republic of Example values. Outside scope are edits to the PRD's requirements.
 
 - **Done when:**
-  - Given the repository, when a contributor opens `specs/`, then the Filing PRD, its cover note and this roadmap are linked from the README and from each other.
+  - Given the repository, when a contributor opens the README, then it links to this roadmap and both documents identify the Filing PRD and its cover note as private.
   - Given the cover note and this roadmap, when searched for a real country name used as a rule source, then none is found outside the labelled illustrative comparison.
 - **Proves:** none. Documents only.
 
