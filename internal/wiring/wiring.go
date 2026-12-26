@@ -62,6 +62,8 @@ type Services struct {
 	Dispatcher *delivery.Dispatcher
 	// FilingStore is the Filing module's schema store when supplied.
 	FilingStore *store.Store
+	// FilingPaperBatches assembles counter paper batches daily and on request.
+	FilingPaperBatches *paper.Service
 	// FilingViewRepairer rebuilds stale registration views from snapshots.
 	FilingViewRepairer *filing.ViewRepairer
 	// Clock is the injected clock shared by the wired services.
@@ -240,6 +242,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	return &Services{
 		Routes: opts, Registration: regSvc, Party: svc, Dispatcher: dispatcher,
 		FilingStore:        config.filingStore,
+		FilingPaperBatches: newFilingPaperBatches(config.filingStore, pack, c),
 		FilingViewRepairer: newFilingViewRepairer(config.filingStore, snapshotReader, c),
 		Clock:              c,
 		Signer:             signer,
@@ -318,6 +321,9 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 				server.WithRoute(filing.ObligationsPath, obligations),
 				server.WithRoute(paper.FilingReceiptPrintsPath, paperReceipts),
 				server.WithRoute(paper.IntakeCorrectionsPath, paperReceipts),
+				server.WithRoute(paper.PaperBatchConfirmationPath, paperReceipts),
+				server.WithRoute(paper.PaperBatchesPath, paperReceipts),
+				server.WithRoute(paper.PaperBatchPath, paperReceipts),
 				server.WithRoute(paper.PaperDocumentsPath, paperReceipts),
 				server.WithRoute(paper.PaperReceiptsPath, paperReceipts),
 				server.WithRoute(paper.PrepopulatedReturnPrintsPath, paperReceipts),
