@@ -201,6 +201,7 @@ func TestLoadFoldsJournalEntryAndLineOrder(t *testing.T) {
 	t.Parallel()
 	db := journalDB(t)
 	execSQL(t, db, acctest.InsertLiability, 42, 1)
+	execSQL(t, db, acctest.InsertCredit, 7, 1)
 	execSQL(t, db, begin)
 	journal := insertID(t, db, addJournal, "J9")
 	first := insertID(t, db, addEntry, journal, assessment, "R9", false, nil)
@@ -208,9 +209,9 @@ func TestLoadFoldsJournalEntryAndLineOrder(t *testing.T) {
 	execSQL(t, db, addPair, second, 100)
 	execSQL(t, db, `INSERT INTO ledger_line
 		(entry_id, line_no, ledger_account, side, amount_minor, account_id, liability_id, component, credit_id, bank_account)
-		VALUES ($1, 3, 'rev', 'credit', 10, NULL, NULL, '', NULL, ''),
-		       ($1, 2, 'recv', 'debit', 6, 1, 42, 'TAXLB', NULL, ''),
-		       ($1, 1, 'recv', 'debit', 4, 1, NULL, '', 7, 'collections')`, first)
+		VALUES ($1, 3, 'rev', 'credit', 2, NULL, NULL, '', NULL, ''),
+		       ($1, 1, 'recv', 'debit', 6, 1, 42, 'TAXLB', NULL, ''),
+		       ($1, 2, 'recv', 'credit', 4, 1, NULL, '', 7, 'collections')`, first)
 	execSQL(t, db, commit)
 	entry := startEntry(t, db, false)
 	execSQL(t, db, addPair, entry, 100)
@@ -218,9 +219,9 @@ func TestLoadFoldsJournalEntryAndLineOrder(t *testing.T) {
 
 	const accountRef = "ACC-1"
 	want := acctest.Fold([]acctest.Line{
-		{Journal: "J9", Entry: "R9", LineNo: 1, LedgerAccount: "recv", Side: acctest.Debit, AmountMinor: 4, Account: accountRef, Credit: "7", BankAccount: "collections"},
-		{Journal: "J9", Entry: "R9", LineNo: 2, LedgerAccount: "recv", Side: acctest.Debit, AmountMinor: 6, Account: accountRef, Liability: "42", Component: "TAXLB"},
-		{Journal: "J9", Entry: "R9", LineNo: 3, LedgerAccount: "rev", Side: acctest.Credit, AmountMinor: 10},
+		{Journal: "J9", Entry: "R9", LineNo: 1, LedgerAccount: "recv", Side: acctest.Debit, AmountMinor: 6, Account: accountRef, Liability: "42", Component: "TAXLB"},
+		{Journal: "J9", Entry: "R9", LineNo: 2, LedgerAccount: "recv", Side: acctest.Credit, AmountMinor: 4, Account: accountRef, Credit: "7", BankAccount: "collections"},
+		{Journal: "J9", Entry: "R9", LineNo: 3, LedgerAccount: "rev", Side: acctest.Credit, AmountMinor: 2},
 		{Journal: "J9", Entry: "R8", LineNo: 1, LedgerAccount: "recv", Side: acctest.Debit, AmountMinor: 100, Account: accountRef},
 		{Journal: "J9", Entry: "R8", LineNo: 2, LedgerAccount: "rev", Side: acctest.Credit, AmountMinor: 100},
 		{Journal: "J1", Entry: "R1", LineNo: 1, LedgerAccount: "recv", Side: acctest.Debit, AmountMinor: 100, Account: accountRef},
