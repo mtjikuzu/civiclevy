@@ -6,10 +6,12 @@ import (
 	"slices"
 )
 
+const assessmentKind = "assessment"
+
 // Roadmap section 4.3 defines the required vocabulary independently of the
 // rules supplied by a pack. Sources and handlers belong to Accounting.
 var movementKinds = []string{
-	"assessment", "assessment_reversal",
+	assessmentKind, "assessment_reversal",
 	"payment", "payment_reversal",
 	"allocation", "allocation_reversal",
 	"reallocation", "reallocation_reversal",
@@ -34,12 +36,14 @@ var movementKinds = []string{
 	"closing",
 }
 
-// PostingKey describes a movement. A rule's empty optional fields match any value.
+// PostingKey describes a movement. Empty string selectors match any value.
+// Debit and credit assessments always resolve separately.
 type PostingKey struct {
-	Kind        string `json:"kind"`
-	TaxType     string `json:"taxType,omitempty"`
-	Component   string `json:"component,omitempty"`
-	BankAccount string `json:"bankAccount,omitempty"`
+	Kind             string `json:"kind"`
+	TaxType          string `json:"taxType,omitempty"`
+	Component        string `json:"component,omitempty"`
+	BankAccount      string `json:"bankAccount,omitempty"`
+	CreditAssessment bool   `json:"creditAssessment,omitempty"`
 }
 
 // PostingRule selects the two chart leaves from From (inclusive) to Until
@@ -63,7 +67,7 @@ func (p *Pack) ResolvePostingRule(key PostingKey, day string) (PostingRule, erro
 }
 
 func (p *Pack) validPostingKey(key PostingKey) bool {
-	return slices.Contains(movementKinds, key.Kind) &&
+	return slices.Contains(movementKinds, key.Kind) && (!key.CreditAssessment || key.Kind == assessmentKind) &&
 		(key.TaxType == "" || p.HasTaxType(key.TaxType)) && validComponent(key.Component) &&
 		(key.BankAccount == "" || slices.ContainsFunc(p.Accounting.BankAccounts, func(b BankAccount) bool {
 			return b.Code == key.BankAccount
@@ -71,7 +75,7 @@ func (p *Pack) validPostingKey(key PostingKey) bool {
 }
 
 func (r PostingRule) specificity(key PostingKey, day string) int {
-	if r.Kind != key.Kind || day < r.From || (r.Until != "" && day >= r.Until) {
+	if r.Kind != key.Kind || r.CreditAssessment != key.CreditAssessment || day < r.From || (r.Until != "" && day >= r.Until) {
 		return -1
 	}
 	score := 0
@@ -120,11 +124,11 @@ func (p *Pack) checkPostingRules(accounts map[string]*ChartAccount) error {
 		byKind[r.Kind] = append(byKind[r.Kind], r)
 	}
 	for _, kind := range movementKinds {
-		if err := p.checkRuleCoverage(kind, byKind[kind]); err != nil {
+		if err := p.checkRuleCoverage(PostingKey{Kind: kind}, byKind[kind]); err != nil {
 			return err
 		}
 	}
-	return nil
+	return p.checkRuleCoverage(PostingKey{Kind: assessmentKind, CreditAssessment: true}, byKind[assessmentKind])
 }
 
 func (p *Pack) checkPostingRule(r PostingRule, accounts map[string]*ChartAccount) error {
@@ -145,7 +149,7 @@ func (p *Pack) checkPostingRule(r PostingRule, accounts map[string]*ChartAccount
 
 // Matching can change only at rule boundaries. Unmentioned component and bank
 // values match exactly the same rules as an empty selector.
-func (p *Pack) checkRuleCoverage(kind string, rules []PostingRule) error {
+func (p *Pack) checkRuleCoverage(key PostingKey, rules []PostingRule) error {
 	days := []string{p.ValidFrom}
 	components, banks := []string{""}, []string{""}
 	for _, r := range rules {
@@ -156,7 +160,7 @@ func (p *Pack) checkRuleCoverage(kind string, rules []PostingRule) error {
 	components, banks = distinctValues(components), distinctValues(banks)
 	for _, day := range distinctValues(days) {
 		if p.dateWithinValidity(day) {
-			if err := p.checkSelectors(kind, rules, day, components, banks); err != nil {
+			if err := p.checkSelectors(key, rules, day, components, banks); err != nil {
 				return err
 			}
 		}
@@ -169,13 +173,13 @@ func distinctValues(values []string) []string {
 	return slices.Compact(values)
 }
 
-func (p *Pack) checkSelectors(kind string, rules []PostingRule, day string, components, banks []string) error {
+func (p *Pack) checkSelectors(key PostingKey, rules []PostingRule, day string, components, banks []string) error {
 	for _, tax := range p.Taxes.Types {
 		for _, component := range components {
 			for _, bank := range banks {
-				key := PostingKey{kind, tax.Code, component, bank}
+				key.TaxType, key.Component, key.BankAccount = tax.Code, component, bank
 				if _, err := resolvePostingRule(rules, key, day); err != nil {
-					return fmt.Errorf("pack %s: %s for %s on %s: %w", rulesSetting, kind, tax.Code, day, err)
+					return fmt.Errorf("pack %s: %s for %s on %s: %w", rulesSetting, key.Kind, tax.Code, day, err)
 				}
 			}
 		}
