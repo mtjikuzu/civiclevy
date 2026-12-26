@@ -73,6 +73,16 @@
       {"code": "refunds", "chartAccount": "1020", "purpose": "refund", "statementFormat": "csv"},
       {"code": "cash", "chartAccount": "1030", "purpose": "cash_on_hand", "statementFormat": "csv"}
     ],
+    "penalties": [
+      {"kind": "late_filing", "formula": "percent_of_tax", "capRatio": "1", "waiveFirst": 1,
+       "rates": [{"id": "late-filing", "from": "2026-01-01", "value": "0.05"}]},
+      {"kind": "late_payment", "formula": "percent_per_month_unpaid", "capRatio": "1",
+       "rates": [{"id": "late-payment", "from": "2026-01-01", "value": "0.10"}]},
+      {"kind": "late_registration", "formula": "fixed", "capAmount": "500",
+       "rates": [{"id": "late-registration", "from": "2026-01-01", "value": "500"}]},
+      {"kind": "underpayment", "formula": "percent_of_tax", "capRatio": "1",
+       "rates": [{"id": "underpayment", "from": "2026-01-01", "value": "0.10"}]}
+    ],
     "postingRules": [
       {"id": "assess-tax", "kind": "assessment", "debit": "1100", "credit": "4100"},
       {"id": "reverse-assess-tax", "kind": "assessment_reversal", "debit": "4100", "credit": "1100"},
