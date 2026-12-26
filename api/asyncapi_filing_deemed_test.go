@@ -19,6 +19,12 @@ type filingDeemedNoticeDTO struct {
 	filing.DeemedAssessmentNoticePayload
 }
 
+type filingDeemedReplacedDTO struct {
+	SchemaID      string `json:"schema_id"`
+	SchemaVersion int    `json:"schema_version"`
+	filing.DeemedAssessmentReplacedPayload
+}
+
 func TestF6fDeemedAssessmentApprovedCatalogueMatchesDTOAndFixture(t *testing.T) {
 	t.Parallel()
 	spec := filingDocument(t)
@@ -66,5 +72,30 @@ func TestF6fDeemedAssessmentNoticeCatalogueMatchesDTOAndFixture(t *testing.T) {
 	schemaMap := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["FilingDeemedAssessmentNotice"])
 	for _, failure := range validateValueAgainstSchema(spec, schemaMap, fixture, "$", 0) {
 		t.Errorf("filing_deemed_assessment_notice.json does not match FilingDeemedAssessmentNotice: %s", failure)
+	}
+}
+
+func TestF6hDeemedAssessmentReplacedCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	assertSchema(t, spec, "DeemedAssessmentReplaced",
+		reflect.TypeOf(filingDeemedReplacedDTO{}), nil, true)
+	payload := filing.DeemedAssessmentReplacedPayload{}
+	if payload.Schema().SchemaID != filing.SchemaDeemedAssessmentReplaced ||
+		payload.Schema().SchemaVersion != 1 {
+		t.Fatalf("DeemedAssessmentReplaced payload schema = %+v", payload.Schema())
+	}
+	source, schema := filingMessageSourceAndSchema(t, spec, "deemed_assessment_replaced")
+	if source != filing.Source || schema != "DeemedAssessmentReplaced" {
+		t.Fatalf("deemed_assessment_replaced = %s %s, want %s DeemedAssessmentReplaced",
+			source, schema, filing.Source)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["deemed_assessment_replaced"]; !linked {
+		t.Fatal("x-catalogue does not list deemed_assessment_replaced")
+	}
+	fixture := readFilingFixture(t, "deemed_assessment_replaced.json")
+	schemaMap := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["DeemedAssessmentReplaced"])
+	for _, failure := range validateValueAgainstSchema(spec, schemaMap, fixture, "$", 0) {
+		t.Errorf("deemed_assessment_replaced.json does not match DeemedAssessmentReplaced: %s", failure)
 	}
 }

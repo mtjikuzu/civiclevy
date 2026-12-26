@@ -137,6 +137,7 @@ type returnVersionRecord struct {
 	FiledAt              time.Time
 	FiledOn              string
 	Revision             int
+	StandingVersion      int
 }
 
 type returnSubmissionCommand struct {
@@ -371,7 +372,15 @@ func checkSubmittableDraft(ctx context.Context, tx pgx.Tx, record returnSubmissi
 		if isAmendmentDraft(record) {
 			return nil
 		}
-		return returnAlreadyFiled(record.taxReturn.Reference)
+		deemed, err := latestVersionIsDeemedOnly(ctx, tx, record.taxReturn.Reference,
+			record.taxReturn.LatestVersionNo)
+		if err != nil {
+			return err
+		}
+		if !deemed || record.obligation.FiledReturn != "" ||
+			record.obligation.State == obligationStateFiled {
+			return returnAlreadyFiled(record.taxReturn.Reference)
+		}
 	}
 	if !record.hasDraft {
 		return domain.NewConflict(domain.ReasonDraftMissing,
@@ -953,8 +962,13 @@ func listReturnVersions(ctx context.Context, q returnVersionQueryer, pack *count
 		return nil, fmt.Errorf("iterate return versions %s: %w", ref, err)
 	}
 	rows.Close()
+	standing, err := standingVersionOfReturn(ctx, q, ref)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]ReturnVersionView, 0, len(records))
 	for _, record := range records {
+		record.StandingVersion = standing
 		scheduleRows, err := loadScheduleRows(ctx, q, ref, record.Version)
 		if err != nil {
 			return nil, err
@@ -997,7 +1011,24 @@ func loadReturnVersion(ctx context.Context, q returnVersionQueryer, pack *countr
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
+	standing, err := standingVersionOfReturn(ctx, q, ref)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	record.StandingVersion = standing
 	return returnVersionView(pack, record, history, scheduleRows)
+}
+
+func standingVersionOfReturn(ctx context.Context, q returnVersionQueryer,
+	ref string,
+) (int, error) {
+	var standing int
+	if err := q.QueryRow(ctx,
+		`SELECT standing_version FROM tax_return WHERE reference = $1`, ref).
+		Scan(&standing); err != nil {
+		return 0, fmt.Errorf("load standing version for return %s: %w", ref, err)
+	}
+	return standing, nil
 }
 
 func scanReturnVersion(row interface{ Scan(...any) error }) (returnVersionRecord, error) {
@@ -1069,12 +1100,17 @@ func returnVersionView(pack *countrypack.Pack, record returnVersionRecord,
 				record.Return, record.Version, err)
 		}
 	}
+	state := record.State
+	if record.Kind == ReturnKindDeemed && record.State == ReturnStatePosted &&
+		record.StandingVersion > 0 && record.StandingVersion != record.Version {
+		state = ReturnStateReplaced
+	}
 	return ReturnVersionView{
 		Return:               record.Return,
 		Version:              record.Version,
 		Kind:                 record.Kind,
 		PriorVersion:         record.PriorVersion,
-		State:                record.State,
+		State:                state,
 		Channel:              record.Channel,
 		DefinitionCode:       record.DefinitionCode,
 		DefinitionVersion:    record.DefinitionVersion,
