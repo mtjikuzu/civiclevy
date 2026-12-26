@@ -342,22 +342,20 @@ func TestF7pRefusesBadChecksumUnknownTokenAndInvalidContentWithNoWrites(t *testi
 	f7bSeedOpen(t, env, tin)
 	before := f7pSnapshot(t, env.st)
 
-	f7pAssertDecodeFailure(t, env, before, "empty payload", "", "",
-		http.StatusUnprocessableEntity, reasonBarcodeUnreadable)
-	f7pAssertDecodeFailure(t, env, before, "gibberish", "not-a-barcode", "",
-		http.StatusUnprocessableEntity, reasonBarcodeUnreadable)
-	f7pAssertDecodeFailure(t, env, before, "malformed token", "barcode-", "",
-		http.StatusUnprocessableEntity, reasonBarcodeUnreadable)
-	f7pAssertDecodeFailure(t, env, before, "truncated payload", "cvf1:bad", "",
-		http.StatusUnprocessableEntity, reasonBarcodeUnreadable)
-	f7pAssertDecodeFailure(t, env, before, "bad checksum",
-		f7pBadChecksumPayload(t, tin), "", http.StatusUnprocessableEntity,
-		reasonBarcodeUnreadable)
-	f7pAssertDecodeFailure(t, env, before, "unknown token", f7pTokenExample, "",
-		http.StatusUnprocessableEntity, reasonBarcodeUnknown)
-	f7pAssertDecodeFailure(t, env, before, "unknown payload taxpayer",
-		f7pPayload(t, f7pUnknownTIN(t, env.pack), f7pValidFields()), "", http.StatusUnprocessableEntity,
-		reasonBarcodeUnknown)
+	for _, tc := range []f7pDecodeCase{
+		{name: "empty payload", payload: "", reason: reasonBarcodeUnreadable},
+		{name: "gibberish", payload: "not-a-barcode", reason: reasonBarcodeUnreadable},
+		{name: "malformed token", payload: "barcode-", reason: reasonBarcodeUnreadable},
+		{name: "truncated payload", payload: "cvf1:bad", reason: reasonBarcodeUnreadable},
+		{name: "bad checksum", payload: f7pBadChecksumPayload(t, tin),
+			reason: reasonBarcodeUnreadable},
+		{name: "unknown token", payload: f7pTokenExample, reason: reasonBarcodeUnknown},
+		{name: "unknown payload taxpayer",
+			payload: f7pPayload(t, f7pUnknownTIN(t, env.pack), f7pValidFields()),
+			reason:  reasonBarcodeUnknown},
+	} {
+		f7pAssertDecodeFailure(t, env, before, tc)
+	}
 }
 
 func TestF7pFullPayloadRefusedForNonBarcodeReturnType(t *testing.T) {
@@ -366,16 +364,29 @@ func TestF7pFullPayloadRefusedForNonBarcodeReturnType(t *testing.T) {
 	tin := f7bValidTIN(t, env.pack)
 	f7bSeedOpen(t, env, tin)
 	before := f7pSnapshot(t, env.st)
-	f7pAssertDecodeFailure(t, env, before, "non-barcode return type",
-		f7pPayload(t, tin, f7pValidFields()), "",
-		http.StatusUnprocessableEntity, reasonBarcodeUnreadable)
+	f7pAssertDecodeFailure(t, env, before, f7pDecodeCase{
+		name: "non-barcode return type", payload: f7pPayload(t, tin, f7pValidFields()),
+		reason: reasonBarcodeUnreadable,
+	})
 }
 
-func f7pAssertDecodeFailure(t *testing.T, env *f7bEnv, before, name, payload,
-	document string, status int, reason string,
+type f7pDecodeCase struct {
+	name     string
+	payload  string
+	document string
+	status   int
+	reason   string
+}
+
+func f7pAssertDecodeFailure(t *testing.T, env *f7bEnv, before string,
+	tc f7pDecodeCase,
 ) {
 	t.Helper()
-	rec := f7pPost(t, env.handler, f7bIntake(), f7pBody(t, payload, document))
+	status := tc.status
+	if status == 0 {
+		status = http.StatusUnprocessableEntity
+	}
+	rec := f7pPost(t, env.handler, f7bIntake(), f7pBody(t, tc.payload, tc.document))
 	pointer := ""
 	switch status {
 	case http.StatusUnprocessableEntity:
@@ -383,8 +394,8 @@ func f7pAssertDecodeFailure(t *testing.T, env *f7bEnv, before, name, payload,
 	case http.StatusConflict:
 		pointer = pointerDocument
 	}
-	f7bAssertProblem(t, rec, status, pointer, reason)
-	f7pAssertSnapshot(t, env.st, before, name)
+	f7bAssertProblem(t, rec, status, pointer, tc.reason)
+	f7pAssertSnapshot(t, env.st, before, tc.name)
 }
 
 func TestF7pRefusesInvalidContentExplicitDocumentAndUnauthorizedCallers(t *testing.T) {
@@ -401,14 +412,19 @@ func TestF7pRefusesInvalidContentExplicitDocumentAndUnauthorizedCallers(t *testi
 	f7bAssertProblem(t, rec, http.StatusUnprocessableEntity, "/fields/unknown_box", "unknown_field")
 	f7pAssertSnapshot(t, env.st, before, "invalid barcode content")
 
-	f7pAssertDecodeFailure(t, env, before, "missing explicit document",
-		f7pPayload(t, tin, f7pValidFields()),
-		"paper-missing", http.StatusNotFound, "")
+	f7pAssertDecodeFailure(t, env, before, f7pDecodeCase{
+		name: "missing explicit document", payload: f7pPayload(t, tin, f7pValidFields()),
+		document: "paper-missing", status: http.StatusNotFound,
+	})
 	beforeAuth := f7pSnapshot(t, env.st)
-	f7pAssertTokenRefusal(t, env, beforeAuth, "applicant", f7bApplicant(),
-		http.StatusForbidden, "/roles", "role_missing", created.BarcodeToken)
-	f7pAssertTokenRefusal(t, env, beforeAuth, "office B", f7bIntakeOfficeB(),
-		http.StatusForbidden, "/office", "office_scope", created.BarcodeToken)
+	for _, tc := range []f7pTokenRefusal{
+		{name: "applicant", actor: f7bApplicant(), status: http.StatusForbidden,
+			pointer: "/roles", reason: "role_missing", token: created.BarcodeToken},
+		{name: "office B", actor: f7bIntakeOfficeB(), status: http.StatusForbidden,
+			pointer: "/office", reason: "office_scope", token: created.BarcodeToken},
+	} {
+		f7pAssertTokenRefusal(t, env, beforeAuth, tc)
+	}
 	rec = f7pPostNoPrincipal(t, env.handler, f7pBody(t, created.BarcodeToken, ""))
 	f7bAssertProblem(t, rec, http.StatusUnauthorized, "", "")
 	f7pAssertSnapshot(t, env.st, beforeAuth, "decode without principal")
@@ -420,13 +436,22 @@ func TestF7pRefusesInvalidContentExplicitDocumentAndUnauthorizedCallers(t *testi
 	f7pAssertSnapshot(t, env.st, beforeAuth, "wrong decode method")
 }
 
-func f7pAssertTokenRefusal(t *testing.T, env *f7bEnv, before, name string,
-	actor auth.Principal, status int, pointer, reason, token string,
+type f7pTokenRefusal struct {
+	name    string
+	actor   auth.Principal
+	status  int
+	pointer string
+	reason  string
+	token   string
+}
+
+func f7pAssertTokenRefusal(t *testing.T, env *f7bEnv, before string,
+	tc f7pTokenRefusal,
 ) {
 	t.Helper()
-	rec := f7pPost(t, env.handler, actor, f7pBody(t, token, ""))
-	f7bAssertProblem(t, rec, status, pointer, reason)
-	f7pAssertSnapshot(t, env.st, before, name)
+	rec := f7pPost(t, env.handler, tc.actor, f7pBody(t, tc.token, ""))
+	f7bAssertProblem(t, rec, tc.status, tc.pointer, tc.reason)
+	f7pAssertSnapshot(t, env.st, before, tc.name)
 }
 
 func TestF7pExplicitDocumentRefusalsAndServiceUnavailable(t *testing.T) {

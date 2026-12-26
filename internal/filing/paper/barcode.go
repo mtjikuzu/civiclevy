@@ -299,8 +299,11 @@ func (s *Service) decodeBarcodeTx(ctx context.Context, tx pgx.Tx,
 		return BarcodeDecodingView{}, err
 	}
 	reference := barcodeDecodeReferencePrefix + strings.ToLower(rand.Text())
-	if err := insertBarcodeDecoding(ctx, tx, reference, parsed, resolution,
-		document, content, actor, now); err != nil {
+	record := barcodeDecodeRecord{
+		reference: reference, parsed: parsed, resolution: resolution,
+		document: document, content: content, actor: actor, now: now,
+	}
+	if err := insertBarcodeDecoding(ctx, tx, record); err != nil {
 		return BarcodeDecodingView{}, err
 	}
 	return barcodeView(reference, parsed.kind, resolution, document, content), nil
@@ -502,21 +505,30 @@ func applyBarcodeDocument(ctx context.Context, tx pgx.Tx, document *barcodeDocum
 	return nil
 }
 
-func insertBarcodeDecoding(ctx context.Context, tx pgx.Tx, reference string,
-	parsed parsedBarcode, resolution barcodeResolution, document *barcodeDocument,
-	content BarcodeDecodingContent, actor auth.Principal, now time.Time,
+type barcodeDecodeRecord struct {
+	reference  string
+	parsed     parsedBarcode
+	resolution barcodeResolution
+	document   *barcodeDocument
+	content    BarcodeDecodingContent
+	actor      auth.Principal
+	now        time.Time
+}
+
+func insertBarcodeDecoding(ctx context.Context, tx pgx.Tx,
+	record barcodeDecodeRecord,
 ) error {
-	encoded, err := json.Marshal(content.Fields)
+	encoded, err := json.Marshal(record.content.Fields)
 	if err != nil {
-		return fmt.Errorf("encode barcode content %s: %w", reference, err)
+		return fmt.Errorf("encode barcode content %s: %w", record.reference, err)
 	}
 	var prepopulated any
-	if resolution.prepopulatedReturn != "" {
-		prepopulated = resolution.prepopulatedReturn
+	if record.resolution.prepopulatedReturn != "" {
+		prepopulated = record.resolution.prepopulatedReturn
 	}
 	var documentRef any
-	if document != nil {
-		documentRef = document.reference
+	if record.document != nil {
+		documentRef = record.document.reference
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO paper_barcode_decoding
@@ -526,17 +538,19 @@ func insertBarcodeDecoding(ctx context.Context, tx pgx.Tx, reference string,
 		  decoded_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
 		         $15, $16, $17, $18)`,
-		reference, parsed.payloadDigest, parsed.kind, parsed.scannedToken,
-		prepopulated, documentRef, resolution.registrationReference,
-		resolution.obligation, resolution.taxpayerReference, resolution.tin,
-		resolution.returnType, resolution.periodStart, resolution.periodEnd,
-		resolution.office, resolution.captureMode, encoded, actor.ID.String(), now)
+		record.reference, record.parsed.payloadDigest, record.parsed.kind,
+		record.parsed.scannedToken, prepopulated, documentRef,
+		record.resolution.registrationReference, record.resolution.obligation,
+		record.resolution.taxpayerReference, record.resolution.tin,
+		record.resolution.returnType, record.resolution.periodStart,
+		record.resolution.periodEnd, record.resolution.office,
+		record.resolution.captureMode, encoded, record.actor.ID.String(), record.now)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 			return barcodeAlreadyDecoded()
 		}
-		return fmt.Errorf("insert barcode decoding %s: %w", reference, err)
+		return fmt.Errorf("insert barcode decoding %s: %w", record.reference, err)
 	}
 	return nil
 }
