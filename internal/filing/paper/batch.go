@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -21,6 +22,8 @@ const (
 	PaperBatchesPath           = "/api/v1/paper-batches"
 	PaperBatchPath             = "/api/v1/paper-batches/{batch}"
 	PaperBatchConfirmationPath = "/api/v1/paper-batches/{batch}/confirmation"
+	PaperBatchDispatchPath     = "/api/v1/paper-batches/{batch}/dispatch"
+	PaperBatchReceiptPath      = "/api/v1/paper-batches/{batch}/receipt"
 )
 
 // PaperBatchJob is the claimed job that assembles paper batches per office.
@@ -30,13 +33,19 @@ const PaperBatchJob = "filing_paper_batches"
 const (
 	BatchStateCreated  = "created"
 	BatchStatePrepared = "prepared"
+	BatchStateSent     = "sent"
+	BatchStateReceived = "received"
 )
 
 const (
 	documentStateBatched = "batched"
 
-	pointerBatch      = "/batch"
-	pointerBatchState = "/state"
+	pointerBatch         = "/batch"
+	pointerBatchState    = "/state"
+	pointerPhysicalCount = "/physical_count"
+	pointerReceivedBy    = "/received_by"
+
+	reasonCountRequired = "count_required"
 
 	batchReferencePrefix = "paper-batch-"
 
@@ -47,6 +56,12 @@ const (
 // empty office assembles for the caller's active office.
 type BatchAssemblyInput struct {
 	Office string `json:"office,omitempty"`
+}
+
+// BatchCountInput is the body of a paper batch dispatch or receipt: the
+// physical count the officer verified for the move.
+type BatchCountInput struct {
+	PhysicalCount *int `json:"physical_count"`
 }
 
 // BatchDocumentView is one counter document carried by a paper batch.
@@ -67,7 +82,9 @@ type BatchView struct {
 	State         string              `json:"state"`
 	SystemCount   int                 `json:"system_count"`
 	SentCount     int                 `json:"sent_count"`
+	SentBy        string              `json:"sent_by"`
 	ReceivedCount int                 `json:"received_count"`
+	ReceivedBy    string              `json:"received_by"`
 	AllocatedTo   string              `json:"allocated_to"`
 	Revision      int                 `json:"revision"`
 	Documents     []BatchDocumentView `json:"documents"`
@@ -193,6 +210,173 @@ func (s *Service) PrepareBatch(ctx context.Context, actor auth.Principal,
 		return BatchView{}, err
 	}
 	return out, nil
+}
+
+// DispatchBatch records the dispatch of a prepared batch with the physical
+// count the dispatch officer verified. The count must equal the system count.
+func (s *Service) DispatchBatch(ctx context.Context, actor auth.Principal,
+	ref string, in BatchCountInput,
+) (BatchView, error) {
+	return s.moveBatch(ctx, actor, ref, in, dispatchBatchInTx)
+}
+
+// ReceiptBatch records the receipt of a sent batch with the physical count the
+// receiving officer verified. The dispatching officer cannot receive it.
+func (s *Service) ReceiptBatch(ctx context.Context, actor auth.Principal,
+	ref string, in BatchCountInput,
+) (BatchView, error) {
+	return s.moveBatch(ctx, actor, ref, in, receiptBatchInTx)
+}
+
+func (s *Service) moveBatch(ctx context.Context, actor auth.Principal,
+	ref string, in BatchCountInput,
+	move func(context.Context, pgx.Tx, auth.Principal, string, int) (BatchView, error),
+) (BatchView, error) {
+	if err := s.requireAvailable(); err != nil {
+		return BatchView{}, err
+	}
+	if err := requireDispatchOfficer(actor); err != nil {
+		return BatchView{}, err
+	}
+	if err := requireOfficeAssigned(actor); err != nil {
+		return BatchView{}, err
+	}
+	count, err := validateBatchCount(in)
+	if err != nil {
+		return BatchView{}, err
+	}
+	var out BatchView
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := move(ctx, tx, actor, ref, count)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return BatchView{}, err
+	}
+	return out, nil
+}
+
+func validateBatchCount(in BatchCountInput) (int, error) {
+	if in.PhysicalCount == nil {
+		return 0, &ValidationError{Issues: []api.FieldError{{
+			Pointer: pointerPhysicalCount, Reason: reasonCountRequired,
+			Detail: "a physical count is required to record this paper batch move",
+		}}}
+	}
+	if *in.PhysicalCount < 0 {
+		return 0, &ValidationError{Issues: []api.FieldError{{
+			Pointer: pointerPhysicalCount, Reason: reasonInvalidFormat,
+			Detail: "physical_count must be a non-negative integer",
+		}}}
+	}
+	return *in.PhysicalCount, nil
+}
+
+func dispatchBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	ref string, count int,
+) (BatchView, error) {
+	view, err := loadBatchView(ctx, tx, ref, true)
+	if err != nil {
+		return BatchView{}, err
+	}
+	if string(actor.Office) != view.Office {
+		return BatchView{}, batchOfficeScopeError()
+	}
+	if view.State != BatchStatePrepared {
+		return BatchView{}, domain.NewConflict(domain.ReasonInvalidState,
+			pointerBatchState, "only a prepared paper batch can be dispatched")
+	}
+	if count != view.SystemCount {
+		return BatchView{}, countMismatchError(count, view.SystemCount)
+	}
+	sentBy := actor.ID.String()
+	if err := updateBatchMove(ctx, tx, batchMove{
+		ref: ref, state: BatchStateSent, expectState: BatchStatePrepared,
+		revision: view.Revision, count: count, officer: sentBy,
+	}); err != nil {
+		return BatchView{}, err
+	}
+	view.State = BatchStateSent
+	view.SentCount = count
+	view.SentBy = sentBy
+	view.Revision++
+	return view, nil
+}
+
+func receiptBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	ref string, count int,
+) (BatchView, error) {
+	view, err := loadBatchView(ctx, tx, ref, true)
+	if err != nil {
+		return BatchView{}, err
+	}
+	if string(actor.Office) != view.Office {
+		return BatchView{}, batchOfficeScopeError()
+	}
+	if view.State != BatchStateSent {
+		return BatchView{}, domain.NewConflict(domain.ReasonInvalidState,
+			pointerBatchState, "only a sent paper batch can be received")
+	}
+	receivedBy := actor.ID.String()
+	if view.SentBy == receivedBy {
+		return BatchView{}, domain.NewForbidden(domain.ReasonSeparationOfDuties,
+			pointerReceivedBy, "the officer who dispatched the paper batch cannot record its receipt")
+	}
+	if count != view.SystemCount {
+		return BatchView{}, countMismatchError(count, view.SystemCount)
+	}
+	if err := updateBatchMove(ctx, tx, batchMove{
+		ref: ref, state: BatchStateReceived, expectState: BatchStateSent,
+		revision: view.Revision, count: count, officer: receivedBy,
+	}); err != nil {
+		return BatchView{}, err
+	}
+	view.State = BatchStateReceived
+	view.ReceivedCount = count
+	view.ReceivedBy = receivedBy
+	view.Revision++
+	return view, nil
+}
+
+type batchMove struct {
+	ref         string
+	state       string
+	expectState string
+	revision    int
+	count       int
+	officer     string
+}
+
+func updateBatchMove(ctx context.Context, tx pgx.Tx, move batchMove) error {
+	query := `UPDATE paper_batch
+	          SET state = $2, received_count = $4, received_by = $5,
+	              revision = revision + 1
+	          WHERE reference = $1 AND state = $3 AND revision = $6`
+	if move.state == BatchStateSent {
+		query = `UPDATE paper_batch
+		         SET state = $2, sent_count = $4, sent_by = $5,
+		             revision = revision + 1
+		         WHERE reference = $1 AND state = $3 AND revision = $6`
+	}
+	tag, err := tx.Exec(ctx, query,
+		move.ref, move.state, move.expectState, move.count, move.officer, move.revision)
+	if err != nil {
+		return fmt.Errorf("move paper batch %s to %s: %w", move.ref, move.state, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.NewConflict(domain.ReasonInvalidState, pointerBatchState,
+			"the paper batch changed while it was being moved")
+	}
+	return nil
+}
+
+func countMismatchError(count, systemCount int) error {
+	return domain.NewConflict(domain.ReasonCountMismatch, pointerPhysicalCount,
+		fmt.Sprintf("physical count %d does not equal the system count %d", count, systemCount))
 }
 
 func prepareBatchInTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
@@ -502,7 +686,8 @@ func loadBatchView(ctx context.Context, q paperDocumentQueryer, ref string,
 	forUpdate bool,
 ) (BatchView, error) {
 	query := `SELECT reference, office, return_type, state, system_count,
-	                 sent_count, received_count, allocated_to, revision
+	                 sent_count, sent_by, received_count, received_by,
+	                 allocated_to, revision
 	          FROM paper_batch WHERE reference = $1`
 	if forUpdate {
 		query += ` FOR UPDATE`
@@ -510,7 +695,8 @@ func loadBatchView(ctx context.Context, q paperDocumentQueryer, ref string,
 	var view BatchView
 	err := q.QueryRow(ctx, query, ref).Scan(
 		&view.Reference, &view.Office, &view.ReturnType, &view.State,
-		&view.SystemCount, &view.SentCount, &view.ReceivedCount,
+		&view.SystemCount, &view.SentCount, &view.SentBy,
+		&view.ReceivedCount, &view.ReceivedBy,
 		&view.AllocatedTo, &view.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BatchView{}, domain.ErrNotFound
