@@ -741,6 +741,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
 | POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
+| POST | `/api/v1/receipts/{receipt}/problem-reports` | `post_api_v1_receipts_receipt_problem_reports` |
+| GET | `/api/v1/problem-payments/{problem}` | `get_api_v1_problem_payments_problem` |
+| POST | `/api/v1/problem-payments/{problem}/verification` | `post_api_v1_problem_payments_problem_verification` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
@@ -2499,7 +2502,7 @@ if another officer repeats the command. An out-of-office reference returns 404.
 Only a `service` principal can `POST /api/v1/simulated-payments/messages`.
 Enable it with `CIVICLEVY_PAYMENTS_MODE=simulated`. An unset or different
 mode returns `403 simulated_sender_disabled`. The sender accepts clearance evidence,
-refund instructions and plan instructions. It does not capture or post money.
+problem reports, refund instructions and plan instructions. It does not capture or post money.
 
 ```json
 {
@@ -2520,7 +2523,7 @@ Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.
 
-For refund and plan instructions, use the fields below alongside `message`.
+Supply the fields for each message alongside `message`.
 The sender supplies the source and v1 schema markers shown in the
 [Accounting catalogue](asyncapi-accounting.yaml). Use decimal strings for
 all amounts and ISO calendar dates for instalments.
@@ -2532,6 +2535,7 @@ all amounts and ISO calendar dates for instalments.
 | `refund_approved` | `refund_reference`, `amount` |
 | `refund_disbursed` | `refund_reference`, `amount`, `bank_account` |
 | `refund_interest_due` | `refund_reference`, `days_of_delay` |
+| `payment_problem_reported` | `payment_reference`, `class`, `source_party` |
 | `tourist_refund_paid` | `claim_reference`, `amount`, `bank_account` |
 | `plan_activated` | `plan_reference`, `account_reference`, `covered_liabilities`, `instalments` |
 | `plan_terminated` | `plan_reference` and optional `penalty` |
@@ -2549,6 +2553,28 @@ all amounts and ISO calendar dates for instalments.
 A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
 Delivery to Accounting happens separately.
+
+## Problem payments
+
+An accounting officer reports a problem against a receipt in their office with
+`POST /api/v1/receipts/RCT-8/problem-reports` and a body such as
+`{"class":"fraudulent","source_party":"taxpayer"}`. Use `dishonoured`,
+`unclaimed`, `written_back` or `fraudulent` and identify either `authority` or
+`taxpayer` as the source party. Invalid values return 422 with `class_unknown`
+at `/class` or `source_party_required` at `/source_party`. A reversed receipt
+returns 409 with `receipt_already_reversed`.
+
+The response gives the `problem_reference` and revision. A Payments report
+uses the original `payment_reference` to find the receipt. Repeated delivery
+of the same class and source party for that payment opens one report.
+
+Read the report with `GET /api/v1/problem-payments/PP-7`. A different officer
+can post `{"revision":1,"decision":"verify"}` to
+`/api/v1/problem-payments/PP-7/verification` or close it there with
+`{"revision":1,"decision":"close","reason":"Bank confirmed clearance."}`.
+The reporter receives 403 with `reporter_is_verifier` for either decision.
+Verified fraud sets `audit_referral` to true. Neither action changes balances.
+Both writes accept an optional `Idempotency-Key`.
 
 ## General ledger vouchers
 

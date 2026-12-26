@@ -633,7 +633,7 @@ paths:
     post:
       operationId: sendSimulatedPayment
       tags: [Simulated Payments]
-      summary: Enqueue cleared-payment evidence or a refund or plan instruction
+      summary: Enqueue payment evidence, a problem report or a refund or plan instruction
       description: |
         Returns the new outbox event ID. Requires CIVICLEVY_PAYMENTS_MODE=simulated.
         Other modes return 403 simulated_sender_disabled. An unknown message
@@ -4092,6 +4092,134 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/receipts/{receipt}/problem-reports:
+    post:
+      operationId: post_api_v1_receipts_receipt_problem_reports
+      tags: [Accounting]
+      summary: Report a problem with a receipt
+      description: Supply the class and source party. Invalid values return class_unknown or source_party_required. A reversed receipt returns receipt_already_reversed.
+      parameters:
+        - { name: receipt, in: path, required: true, schema: { type: string }, example: RCT-8 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting officers report problems against receipts in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProblemReport' }
+            example: {class: fraudulent, source_party: taxpayer}
+      responses:
+        '200':
+          description: Problem payment in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemPayment' }
+              example:
+                problem_reference: PP-7
+                receipt_reference: RCT-8
+                class: fraudulent
+                source_party: taxpayer
+                reported_by: principal-accounting-a
+                state: reported
+                revision: 1
+                audit_referral: false
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/problem-payments/{problem}:
+    get:
+      operationId: get_api_v1_problem_payments_problem
+      tags: [Accounting]
+      summary: Read a problem payment
+      description: The protected read is audited against the current office of the credited account.
+      parameters:
+        - { name: problem, in: path, required: true, schema: { type: string }, example: PP-7 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff read problems in the credited account's office.
+      responses:
+        '200':
+          description: Problem payment in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemPayment' }
+              example:
+                problem_reference: PP-7
+                receipt_reference: RCT-8
+                class: fraudulent
+                source_party: taxpayer
+                reported_by: principal-accounting-a
+                state: reported
+                revision: 1
+                audit_referral: false
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/problem-payments/{problem}/verification:
+    post:
+      operationId: post_api_v1_problem_payments_problem_verification
+      tags: [Accounting]
+      summary: Verify or close a problem payment
+      description: The reporter cannot review the report (reporter_is_verifier). Close requires a reason. Verification flags fraudulent payments for audit referral. Neither decision posts entries.
+      parameters:
+        - { name: problem, in: path, required: true, schema: { type: string }, example: PP-7 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant]
+        ownership: checker
+        office: staff_scope
+        separation_of_duties: true
+        requires_principal: true
+        description: A different accounting officer in scope verifies or closes the report.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProblemVerification' }
+            example: {revision: 1, decision: verify}
+      responses:
+        '200':
+          description: Problem payment in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProblemPayment' }
+              example:
+                problem_reference: PP-7
+                receipt_reference: RCT-8
+                class: fraudulent
+                source_party: taxpayer
+                reported_by: principal-accounting-a
+                decided_by: principal-accounting-supervisor-a
+                state: verified
+                revision: 2
+                audit_referral: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/liabilities/{liability}/waivers:
@@ -12668,6 +12796,7 @@ components:
         - {$ref: '#/components/schemas/SimulatedRefundFailed'}
         - {$ref: '#/components/schemas/SimulatedRefundRecalled'}
         - {$ref: '#/components/schemas/SimulatedRefundInterestDue'}
+        - {$ref: '#/components/schemas/SimulatedPaymentProblemReported'}
         - {$ref: '#/components/schemas/SimulatedTouristRefundPaid'}
         - {$ref: '#/components/schemas/SimulatedPlanActivated'}
         - {$ref: '#/components/schemas/SimulatedPlanTerminated'}
@@ -12746,6 +12875,15 @@ components:
         message: {type: string, const: refund_interest_due}
         refund_reference: {type: string, minLength: 1}
         days_of_delay: {type: integer, minimum: 1}
+    SimulatedPaymentProblemReported:
+      type: object
+      additionalProperties: false
+      required: [message, payment_reference, class, source_party]
+      properties:
+        message: {type: string, const: payment_problem_reported}
+        payment_reference: {type: string, minLength: 1}
+        class: {$ref: '#/components/schemas/PaymentProblemClass'}
+        source_party: {$ref: '#/components/schemas/PaymentProblemSource'}
     SimulatedTouristRefundPaid:
       type: object
       additionalProperties: false
@@ -13329,6 +13467,42 @@ components:
         revision: { type: integer, minimum: 1 }
         decision: { type: string, enum: [approve, reject, send_back] }
         reason: { type: string, description: Required for reject and send_back. }
+    PaymentProblemClass:
+      type: string
+      enum: [dishonoured, unclaimed, written_back, fraudulent]
+    PaymentProblemSource:
+      type: string
+      enum: [authority, taxpayer]
+    ProblemReport:
+      type: object
+      additionalProperties: false
+      required: [class, source_party]
+      properties:
+        class: {$ref: '#/components/schemas/PaymentProblemClass'}
+        source_party: {$ref: '#/components/schemas/PaymentProblemSource'}
+    ProblemVerification:
+      type: object
+      additionalProperties: false
+      required: [revision, decision]
+      properties:
+        revision: {type: integer, minimum: 1}
+        decision: {type: string, enum: [verify, close]}
+        reason: {type: string, description: A nonblank reason is required to close a report.}
+    ProblemPayment:
+      type: object
+      additionalProperties: false
+      required: [problem_reference, receipt_reference, class, source_party, reported_by, state, revision, audit_referral]
+      properties:
+        problem_reference: {type: string}
+        receipt_reference: {type: string}
+        class: {$ref: '#/components/schemas/PaymentProblemClass'}
+        source_party: {$ref: '#/components/schemas/PaymentProblemSource'}
+        reported_by: {type: string}
+        decided_by: {type: string}
+        state: {type: string, enum: [reported, verified, closed]}
+        revision: {type: integer, minimum: 1}
+        reason: {type: string}
+        audit_referral: {type: boolean, description: True for verified fraud.}
     WaiverDraft:
       type: object
       additionalProperties: false

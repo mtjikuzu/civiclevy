@@ -130,6 +130,7 @@ func TestPaymentsInstructionsReachAccounting(t *testing.T) {
 		{"refund_recalled", refundRef, referenceOnly},
 		{"refund_interest_due", refundRef, `"refund_reference":"REF-2","days_of_delay":30`},
 		{"tourist_refund_paid", "CLM-3", `"claim_reference":"CLM-3","amount":"24","bank_account":"BANK-2"`},
+		{"payment_problem_reported", "PAY-12", `"payment_reference":"PAY-12","class":"dishonoured","source_party":"taxpayer"`},
 		{"plan_activated", planRef, `"plan_reference":"PLAN-1","account_reference":"ACC-1",
 			"covered_liabilities":[{"liability_reference":"LIA-1","amount":"20"},{"liability_reference":"LIA-2","amount":"30.5"}],
 			"instalments":[{"number":1,"due_date":"2027-01-01","capital":"10","interest":"0"},
