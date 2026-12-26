@@ -186,20 +186,20 @@ func TestF4iInternalCanonicalAndStoredScheduleErrors(t *testing.T) {
 	row := f4iInternalRow("a")
 	if _, _, err := canonicalSchedules(countrypack.ReturnDefinition{Schedules: []countrypack.ReturnSchedule{{
 		Code: "rows", RowKey: "missing", Columns: schedule.Columns,
-	}}}, pack, map[string][]map[string]json.RawMessage{"rows": {row}}); err == nil {
+	}}}, pack, map[string][]map[string]json.RawMessage{"rows": {row}}, ReturnChannelAPI); err == nil {
 		t.Fatal("canonical schedule without key column succeeded")
 	}
 	if _, _, err := canonicalSchedules(def, pack, map[string][]map[string]json.RawMessage{
 		"rows": {{"amount": json.RawMessage(`"10.00"`)}},
-	}); err == nil {
+	}, ReturnChannelAPI); err == nil {
 		t.Fatal("canonical schedule without row key value succeeded")
 	}
 	if _, _, err := canonicalSchedules(def, pack, map[string][]map[string]json.RawMessage{
 		"rows": {{"id": json.RawMessage(`"a"`), "amount": json.RawMessage(`"bad"`)}},
-	}); err == nil {
+	}, ReturnChannelAPI); err == nil {
 		t.Fatal("canonical schedule with bad amount succeeded")
 	}
-	content, inserts, err := canonicalSchedules(def, pack, map[string][]map[string]json.RawMessage{"rows": {row}})
+	content, inserts, err := canonicalSchedules(def, pack, map[string][]map[string]json.RawMessage{"rows": {row}}, ReturnChannelAPI)
 	if err != nil || len(inserts) != 1 || inserts[0].RowKey != "a" ||
 		len(content["rows"].([]map[string]any)) != 1 {
 		t.Fatalf("canonical schedule = %v %+v %v", content, inserts, err)

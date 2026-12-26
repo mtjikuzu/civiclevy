@@ -1,0 +1,13 @@
+{
+  "schema_id": "FilingDraftDiscarded",
+  "schema_version": 1,
+  "notice_number": "notice-000005",
+  "taxpayer_reference": "taxpayer-000000001",
+  "registration_reference": "typereg-000001",
+  "obligation": "obligation-000001",
+  "return_type": "vat_monthly",
+  "period_start": "2026-12-01",
+  "period_end": "2027-01-01",
+  "return": "return-000001",
+  "version": 1
+}

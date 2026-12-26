@@ -562,6 +562,26 @@ func TestFilingCorrectionAppendixCatalogueMatchesDTOAndFixture(t *testing.T) {
 	}
 }
 
+func TestFilingDraftDiscardedCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	source, name := filingMessageSourceAndSchema(t, spec, filing.ActionFilingDraftDiscarded)
+	want := filing.DraftDiscardedPayload{}.Schema()
+	if source != filing.Source || name != want.SchemaID || want.SchemaVersion != 1 {
+		t.Fatalf("draft discard message = %s %s, want %s %+v", source, name, filing.Source, want)
+	}
+	type message struct {
+		SchemaID      string `json:"schema_id"`
+		SchemaVersion int    `json:"schema_version"`
+		filing.DraftDiscardedPayload
+	}
+	assertSchema(t, spec, name, reflect.TypeOf(message{}), nil, true)
+	fixture := readFilingFixture(t, "filing_draft_discarded.json")
+	for _, failure := range validateValueAgainstSchema(spec, schemaMap(t, spec, name), fixture, "$", 0) {
+		t.Errorf("draft discard fixture: %s", failure)
+	}
+}
+
 func TestFilingReceiptCatalogueMatchesDTOAndFixture(t *testing.T) {
 	t.Parallel()
 	spec := filingDocument(t)

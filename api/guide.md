@@ -2250,6 +2250,19 @@ receives `409 stale_revision`. The last decision changes `document_state`
 from `in_capture` to `captured`. Further decisions receive
 `409 capture_already_complete`. Both original attempts remain unchanged.
 
+### After capture
+
+Once the document is `captured`, read `resulting_return` and `resulting_version`
+on the paper document. They identify the original `counter` version, including
+any supervisor corrections. Its `filed_on` is the stamp date. Capture keeps
+the receipt issued at intake. If a digital draft existed for the obligation,
+capture discards it and sends the owner a `filing_draft_discarded` notice.
+
+Use the ordinary return version and assessment routes to follow the result.
+Blocking issues open a rejection review. A discrepancy within the arithmetic
+tolerance can produce a new, corrected version. Posting follows Accounting's
+acknowledgement.
+
 ## Pre-populated returns
 
 `POST /api/v1/obligations/{obligation}/prepopulated-returns` creates one
