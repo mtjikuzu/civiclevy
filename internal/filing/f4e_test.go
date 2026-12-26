@@ -179,9 +179,7 @@ func f4eValidationScenario(t *testing.T) (http.Handler, *store.Store, string) {
 	return handler, st, accepted.Reference
 }
 
-func f4eSingleValidationIssues(t *testing.T, st *store.Store, obligation string,
-	badFields string,
-) []api.FieldError {
+func f4eSingleValidationIssues(t *testing.T, st *store.Store, obligation, badFields string) []api.FieldError {
 	t.Helper()
 	returns := filing.NewReturnHandler(st, f1iPack(t), f1iClock(), f1oTestOptions()...)
 	opened := f1iDecodeReturn(t, f1iRequest(t, returns, f4cAgent(), http.MethodPost,
@@ -231,7 +229,7 @@ func f4eSubmitPendingBatch(t *testing.T, handler http.Handler) string {
 }
 
 func f4eAssertItemsReadRefusals(t *testing.T, handler http.Handler, st *store.Store,
-	reference string, before string,
+	reference, before string,
 ) {
 	t.Helper()
 	otherAgent := auth.Principal{

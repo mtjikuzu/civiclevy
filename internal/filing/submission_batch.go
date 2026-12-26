@@ -40,6 +40,7 @@ const (
 	submissionBatchPageSize        = 100
 	submissionBatchCompletePointer = "/complete"
 	submissionBatchCompleteDetail  = "batch items are still being processed"
+	submissionBatchRolePointer     = "/roles"
 )
 
 // SubmissionBatchInput is the body of POST /api/v1/return-submission-batches.
@@ -184,7 +185,7 @@ func (b *SubmissionBatchService) SubmitBatch(ctx context.Context, actor auth.Pri
 	}
 	if !applicantPrincipal(actor) {
 		return SubmissionBatchView{}, domain.NewForbidden(domain.ReasonRoleMissing,
-			"/roles", "caller lacks a role that may submit return batches")
+			submissionBatchRolePointer, "caller lacks a role that may submit return batches")
 	}
 	if err := b.validateBatchInput(input); err != nil {
 		return SubmissionBatchView{}, err
@@ -277,7 +278,7 @@ func (b *SubmissionBatchService) GetBatch(ctx context.Context, actor auth.Princi
 	}
 	if !applicantPrincipal(actor) {
 		return SubmissionBatchView{}, domain.NewForbidden(domain.ReasonRoleMissing,
-			"/roles", "caller lacks a role that may read return batches")
+			submissionBatchRolePointer, "caller lacks a role that may read return batches")
 	}
 	record, found, err := loadSubmissionBatch(ctx, b.store, reference)
 	if err != nil {
@@ -299,7 +300,7 @@ func (b *SubmissionBatchService) ListItems(ctx context.Context, actor auth.Princ
 	}
 	if !applicantPrincipal(actor) {
 		return nil, domain.NewForbidden(domain.ReasonRoleMissing,
-			"/roles", "caller lacks a role that may read return batches")
+			submissionBatchRolePointer, "caller lacks a role that may read return batches")
 	}
 	record, found, err := loadSubmissionBatch(ctx, b.store, reference)
 	if err != nil {
