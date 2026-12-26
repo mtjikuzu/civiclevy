@@ -238,8 +238,7 @@ func newFilingInstructionReceiver(filingStore *store.Store, c clock.Clock,
 }
 
 func filingDestinationSetup(subscriptions []delivery.Subscription, router delivery.Sender,
-	yearEnd, resumption delivery.Receiver, inbox *filing.ViewReceiver,
-	instructions *filing.InstructionReceiver,
+	inbox *filing.ViewReceiver, instructions *filing.InstructionReceiver,
 ) ([]delivery.Subscription, delivery.Sender, auth.Principal) {
 	subscriptions = append(subscriptions,
 		delivery.Subscription{
@@ -272,8 +271,7 @@ func filingDestinationSetup(subscriptions []delivery.Subscription, router delive
 		)
 	}
 	return subscriptions, filingDestinationSender{
-		router: router, yearEnd: yearEnd, resumption: resumption, inbox: inbox,
-		instructions: instructions,
+		router: router, inbox: inbox, instructions: instructions,
 	}, filingDestinationGrant
 }
 

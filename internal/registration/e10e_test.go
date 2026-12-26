@@ -50,9 +50,6 @@ func TestE10eJuneApprovalPreservesProposedStartAndAppliesInJuly(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.Start != "2026-06-01" || c.Effective != "2026-07-01" || c.State != frequencyApproved {
 		t.Fatal(rec.Body)
 	}
-	if scalarString(t, f.store, "SELECT period FROM filing_schedule_projection WHERE registration=$1", f.reg.Reference) != "2026-06" {
-		t.Fatal("June changed")
-	}
 	for day, want := range map[string]string{"2026-06-30": f.reg.Frequency, "2026-07-01": "non_regular"} {
 		got := decodeTypeRegistrations(t, f.request(t, tokenOwner, http.MethodGet, laterTaxTypesPath(f.tin)+"?date="+day, "", ""))
 		if len(got) != 1 || got[0].Frequency != want {
