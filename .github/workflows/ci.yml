@@ -100,7 +100,7 @@ jobs:
             exit 1
           fi
           go tool cover -func=coverage.out >/dev/null
-          packages="$(go list -f '{{.ImportPath}}' ./internal/filing/... ./internal/simulated/...)"
+          packages="$(go list -f '{{.ImportPath}}' ./internal/filing/... ./internal/simulated/... ./internal/accounting/...)"
           awk -v packages="$packages" '
             NR == 1 { next }
             NF >= 3 {

@@ -1,4 +1,4 @@
-// Package accounting holds the simulated Accounting receiver.
+// Package accounting owns the Accounting schema and ledger.
 package accounting
 
 import (
@@ -9,7 +9,7 @@ import (
 
 // Schema and role names shared by the accounting store and its migrations.
 const (
-	// Schema is the PostgreSQL schema owned by the simulated receiver.
+	// Schema is the PostgreSQL schema owned by Accounting.
 	Schema = "accounting"
 	// RuntimeRole is the least-privileged role accounting service connections use.
 	RuntimeRole = "civiclevy_accounting_runtime"

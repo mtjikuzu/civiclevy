@@ -3,32 +3,25 @@ package wiring
 import (
 	"context"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // OpenAccountingStore opens a store on url whose connections switch to the
-// simulated accounting runtime role and set search_path to accounting. Callers
-// apply registry migrations first.
+// Accounting runtime role and resolve accounting before core. Callers apply
+// registry migrations first.
 func OpenAccountingStore(ctx context.Context, url string, opts ...store.Option) (*store.Store, error) {
-	options := []store.Option{
-		store.WithSchema(accounting.Schema),
-		store.WithRuntimeRole(accounting.RuntimeRole),
-		store.WithVersionTable(accounting.VersionTable),
-		store.WithMigrations(accounting.Migrations()),
-		store.WithSchemaBootstrap(accounting.Schema),
-	}
-	options = append(options, opts...)
-	return store.New(ctx, url, options...)
+	return accounting.OpenStore(ctx, url, opts...)
 }
 
 // accountingOutboxSource describes the accounting outbox to the shared
 // delivery dispatcher.
 func accountingOutboxSource(st *store.Store) delivery.Source {
 	return delivery.Source{
-		Name:              accounting.SourceName,
-		CloudEventsSource: accounting.Source,
+		Name:              simulated.SourceName,
+		CloudEventsSource: simulated.Source,
 		Store:             st,
 		Tables: delivery.TableNames{
 			Outbox:      "accounting.outbox",
@@ -41,7 +34,7 @@ func accountingOutboxSource(st *store.Store) delivery.Source {
 }
 
 func decodeAccountingEnvelope(raw []byte) (delivery.Event, error) {
-	event, err := accounting.DecodeEvent(raw)
+	event, err := simulated.DecodeEvent(raw)
 	if err != nil {
 		return delivery.Event{}, err
 	}

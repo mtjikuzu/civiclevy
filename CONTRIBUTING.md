@@ -52,7 +52,7 @@ make cover
 go tool cover -func=coverage.out
 ```
 
-CI enforces the roadmap's 85% per-package minimum for the Filing packages (`internal/filing/...` and `internal/simulated/...`) from the existing `coverage.out` profile, in addition to SonarQube Cloud's 80% new-code gate.
+CI enforces the roadmap's 85% per-package minimum for `internal/filing/...`, `internal/simulated/...` and `internal/accounting/...` from the existing `coverage.out` profile, in addition to SonarQube Cloud's 80% new-code gate.
 
 ### Test time budget
 
