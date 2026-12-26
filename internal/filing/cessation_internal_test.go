@@ -17,14 +17,6 @@ func openF3cInternalFilingStore(t *testing.T) *store.Store {
 	t.Helper()
 	base := storetest.MigratedURL(t)
 	ctx := t.Context()
-	registry, err := store.New(ctx, base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	t.Cleanup(registry.Close)
-	if err := registry.Init(ctx); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
 	st, err := store.New(ctx, base,
 		store.WithSchema(Schema),
 		store.WithRuntimeRole(RuntimeRole),
@@ -36,9 +28,6 @@ func openF3cInternalFilingStore(t *testing.T) *store.Store {
 		t.Fatalf("open filing store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Init(ctx); err != nil {
-		t.Fatalf("apply filing migrations: %v", err)
-	}
 	return st
 }
 

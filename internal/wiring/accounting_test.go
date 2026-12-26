@@ -59,8 +59,8 @@ func openAccountingModuleStores(t *testing.T) (string, *store.Store, *store.Stor
 		t.Fatalf("open Accounting store: %v", err)
 	}
 	t.Cleanup(accountingStore.Close)
-	if err := accountingStore.Init(t.Context()); err != nil {
-		t.Fatalf("apply Accounting migrations: %v", err)
+	if err := accountingStore.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatalf("apply Accounting runtime grants: %v", err)
 	}
 	return base, registry, filingStore, accountingStore
 }

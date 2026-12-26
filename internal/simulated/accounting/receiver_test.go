@@ -47,21 +47,13 @@ func openAccountingTestStores(t *testing.T) (string, *store.Store) {
 	t.Helper()
 	base := storetest.MigratedURL(t)
 	ctx := t.Context()
-	registry, err := store.New(ctx, base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	t.Cleanup(registry.Close)
-	if err := registry.Init(ctx); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
 	st, err := wiring.OpenAccountingStore(ctx, base)
 	if err != nil {
 		t.Fatalf("open accounting store: %v", err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.Init(ctx); err != nil {
-		t.Fatalf("apply accounting migrations: %v", err)
+	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatalf("apply Accounting runtime grants: %v", err)
 	}
 	return base, st
 }

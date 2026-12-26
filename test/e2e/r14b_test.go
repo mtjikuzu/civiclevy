@@ -227,7 +227,7 @@ func TestR14bBlankDatabaseResetEmptiesSchemaAndReappliesMigrations(t *testing.T)
 		t.Fatalf("blank schema version = %d, want 0", version)
 	}
 
-	restarted := startApp(t, db.url)
+	restarted := startApp(t, db.cloneAfterReset())
 	defer restarted.stop(t)
 	read, err := restarted.do(t.Context(), http.MethodGet, "/api/v1/parties/drafts/"+draft.Reference,
 		testTokenApplicant2, "", "")
