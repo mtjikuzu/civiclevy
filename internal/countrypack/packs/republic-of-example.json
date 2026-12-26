@@ -31,6 +31,7 @@
     "adjustmentReasons": ["correction"],
     "approvals": {
       "penalty": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
+      "revenue_budget": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "ledger_voucher": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "adjustment": {
         "bands": [
@@ -42,6 +43,7 @@
     "vouchers": {
       "fiscalYearStartMonth": 4,
       "types": {
+        "revenue_budget": "RB",
         "ledger_transfer": "TV", "ledger_receipt": "RV", "ledger_payment": "PV",
         "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
         "penalty": "P1", "waiver": "P2", "refund": "RP", "set_off": "NP",

@@ -22,7 +22,7 @@ const (
 )
 
 // Handler exposes the common operations for registered kinds.
-func (s *Requests) Handler() http.Handler {
+func (s *Requests) Handler() *httproute.Mux {
 	read := httproute.GET(httproute.Access{
 		Roles: s.pack.Permissions[readAccount], Ownership: "private_draft", Office: staffScope, RequiresPrincipal: true,
 		Description: "Accounting staff see submitted work in their office and their own drafts.",
@@ -67,6 +67,10 @@ func (s *Requests) route(next string) http.HandlerFunc {
 			s.changeHTTP(w, r, next)
 		}))
 	}
+	return s.protect(method, next, handler)
+}
+
+func (s *Requests) protect(method, next string, handler http.Handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		switch p, ok := auth.PrincipalFrom(r.Context()); {
