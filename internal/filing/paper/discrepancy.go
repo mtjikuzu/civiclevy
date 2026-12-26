@@ -10,13 +10,41 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
-	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 )
 
-const discrepancyKind = "capture_discrepancy"
+// CaptureReviewEvent carries review metadata only. Pass values and
+// corrections must never reach the audit log.
+type CaptureReviewEvent struct {
+	Actor         auth.Principal
+	Document      string
+	Read          bool
+	Refusal       string
+	Discrepancy   string
+	Pointer       string
+	Revision      int
+	DocumentState string
+}
+
+// CaptureReviewAudit writes a review event in the caller's transaction.
+type CaptureReviewAudit func(context.Context, pgx.Tx, CaptureReviewEvent) error
+
+// WithCaptureReviewAudit connects supervisor review to the shared audit writer.
+func WithCaptureReviewAudit(write CaptureReviewAudit) ServiceOption {
+	return func(s *Service) { s.reviewAudit = write }
+}
+
+func (s *Service) requireReview() error {
+	if err := s.requireAvailable(); err != nil {
+		return err
+	}
+	if s.reviewAudit == nil {
+		return errors.New("capture review audit unavailable")
+	}
+	return nil
+}
 
 // CaptureDiscrepancy is one open difference. A missing value is JSON null.
 type CaptureDiscrepancy struct {
@@ -43,7 +71,7 @@ type CaptureResolution struct {
 
 // Discrepancies returns only the unresolved fields of a double capture.
 func (s *Service) Discrepancies(ctx context.Context, actor auth.Principal, document string) ([]CaptureDiscrepancy, error) {
-	if err := s.requireAvailable(); err != nil {
+	if err := s.requireReview(); err != nil {
 		return nil, err
 	}
 	var list []CaptureDiscrepancy
@@ -60,9 +88,7 @@ func (s *Service) Discrepancies(ctx context.Context, actor auth.Principal, docum
 		if err != nil {
 			return err
 		}
-		event := reviewEvent(ctx, actor)
-		event.Target = document
-		return audit.NewWriter(s.clock).RecordRead(ctx, tx, event)
+		return s.reviewAudit(ctx, tx, CaptureReviewEvent{Actor: actor, Document: document, Read: true})
 	})
 	if err != nil {
 		return nil, s.reviewRefusal(ctx, actor, err, true)
@@ -70,30 +96,20 @@ func (s *Service) Discrepancies(ctx context.Context, actor auth.Principal, docum
 	return list, nil
 }
 
-func reviewEvent(ctx context.Context, actor auth.Principal) audit.Event {
-	return audit.Event{Actor: actor.ID, Office: string(actor.Office), Channel: audit.ChannelStaff,
-		Correlation: api.RequestID(ctx), Purpose: audit.PurposeReadDetail, TargetKind: discrepancyKind, Target: discrepancyKind}
-}
-
 func (s *Service) reviewRefusal(ctx context.Context, actor auth.Principal, cause error, read bool) error {
-	event := reviewEvent(ctx, actor)
+	event := CaptureReviewEvent{Actor: actor, Read: read}
 	var refusal *domain.Error
 	var invalid *ValidationError
 	switch {
 	case errors.As(cause, &refusal):
-		event.Reason = string(refusal.Reason())
+		event.Refusal = string(refusal.Reason())
 	case errors.As(cause, &invalid):
-		event.Reason = invalid.Issues[0].Reason
+		event.Refusal = invalid.Issues[0].Reason
 	default:
 		return cause
 	}
-	writer := audit.NewWriter(s.clock)
-	record := writer.RecordActionFailed
-	if read {
-		record = writer.RecordReadDenied
-	}
 	if err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		return record(ctx, tx, event)
+		return s.reviewAudit(ctx, tx, event)
 	}); err != nil {
 		return err
 	}
@@ -128,7 +144,7 @@ func (s *Service) reviewDocument(ctx context.Context, tx pgx.Tx, actor auth.Prin
 // ResolveDiscrepancy saves a single decision and finishes capture atomically
 // with the last one. The original attempts remain append-only.
 func (s *Service) ResolveDiscrepancy(ctx context.Context, actor auth.Principal, id string, in CaptureResolutionInput) (CaptureResolution, error) {
-	if err := s.requireAvailable(); err != nil {
+	if err := s.requireReview(); err != nil {
 		return CaptureResolution{}, err
 	}
 	var out CaptureResolution
@@ -158,11 +174,9 @@ func (s *Service) ResolveDiscrepancy(ctx context.Context, actor auth.Principal, 
 		if err := s.saveResolution(ctx, tx, actor, doc, in.Revision, &out); err != nil {
 			return err
 		}
-		return audit.NewWriter(s.clock).WriteHistory(ctx, tx, audit.HistoryRecord{
-			Target: id, TargetKind: discrepancyKind, TargetRevision: out.Revision, PreviousRevision: in.Revision,
-			Actor: actor.ID, Office: string(actor.Office), Channel: audit.ChannelStaff, CorrelationReference: api.RequestID(ctx),
-			Action: "capture_resolved", Outcome: audit.OutcomeSuccess, ChangedFields: []string{pointer},
-			Metadata: map[string]any{"document": document, "document_state": out.DocumentState},
+		return s.reviewAudit(ctx, tx, CaptureReviewEvent{
+			Actor: actor, Document: document, Discrepancy: id, Pointer: pointer,
+			Revision: out.Revision, DocumentState: out.DocumentState,
 		})
 	})
 	if err != nil {

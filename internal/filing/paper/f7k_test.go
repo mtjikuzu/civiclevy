@@ -1,6 +1,7 @@
 package paper
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -19,6 +22,18 @@ const (
 	f7kCaptured   = "captured"
 	f7kResolution = `{"revision":1,"resolved_value":"1230.00"}`
 )
+
+func f7kNewEnv(t *testing.T, pack *countrypack.Pack) *f7bEnv {
+	t.Helper()
+	return newF7bEnv(t, pack, WithReceiptSigner(f7bFakeSigner{}),
+		WithCaptureOfficers(f7iOfficers()), WithCaptureReviewAudit(
+			func(_ context.Context, tx pgx.Tx, event CaptureReviewEvent) error {
+				if tx == nil || event.Actor.ID == "" || (event.Document == "" && event.Refusal == "") {
+					return fmt.Errorf("incomplete capture audit event: %+v", event)
+				}
+				return nil
+			}))
+}
 
 func f7kCall(t *testing.T, env *f7bEnv, actor auth.Principal, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
@@ -44,7 +59,7 @@ func f7kReview(t *testing.T, env *f7bEnv, path string) []map[string]any {
 
 func TestF7kSupervisorResolvesOnlyDifferingBox(t *testing.T) {
 	t.Parallel()
-	env := f7jNewEnv(t, nil)
+	env := f7kNewEnv(t, nil)
 	document := f7jAllocatedDoc(t, env)
 	fields := f7jFields()
 	fields[f7jSalesBox] = "1200.00"
@@ -161,7 +176,7 @@ func TestF7kResolveScheduleCellAndMissingBox(t *testing.T) {
 			}}}
 		}
 	}
-	env := f7jNewEnv(t, pack)
+	env := f7kNewEnv(t, pack)
 	document := f7jAllocatedDoc(t, env)
 	f7jDecodeAttempt(t, f7jPost(t, env.handler, f7iOfficer(f7iCaptureA, "A"), document,
 		`{"fields":{"box_01_std_sales":"40.00"},"schedules":{"items":[{"code":"a","price":"30.00"}]}}`))
@@ -195,7 +210,7 @@ func TestF7kResolveScheduleCellAndMissingBox(t *testing.T) {
 
 func TestF7kConcurrentFinalResolutions(t *testing.T) {
 	t.Parallel()
-	env := f7jNewEnv(t, nil)
+	env := f7kNewEnv(t, nil)
 	document := f7jAllocatedDoc(t, env)
 	f7jSave(t, env, f7iOfficer(f7iCaptureA, "A"), document, f7jFields())
 	f7jSave(t, env, f7iOfficer(f7iCaptureB, "A"), document, map[string]any{f7jNetBox: "15000.00"})
