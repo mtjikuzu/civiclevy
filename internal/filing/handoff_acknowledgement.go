@@ -158,21 +158,38 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 	if err := matchAcknowledgementReferences(payload, entries); err != nil {
 		return err
 	}
-	switch handoff.state {
-	case HandoffStateRequested:
-	case HandoffStateAcknowledged:
-		if handoff.journalReference != payload.JournalReference {
-			return fmt.Errorf("handoff %s acknowledgement journal %q conflicts with %q",
-				handoff.reference, payload.JournalReference, handoff.journalReference)
-		}
-		return nil
-	default:
-		return fmt.Errorf("handoff %s is %s and cannot be acknowledged",
-			handoff.reference, handoff.state)
+	proceed, err := checkAcknowledgementState(handoff, payload)
+	if err != nil || !proceed {
+		return err
 	}
 	if handoff.cause == HandoffCauseCancel {
 		return markHandoffAcknowledged(ctx, tx, payload)
 	}
+	return h.applyPostingAcknowledgement(ctx, tx, handoff, entries, payload)
+}
+
+func checkAcknowledgementState(handoff handoffAcknowledgementRecord,
+	payload LiabilityHandoffAcknowledged,
+) (bool, error) {
+	switch handoff.state {
+	case HandoffStateRequested:
+		return true, nil
+	case HandoffStateAcknowledged:
+		if handoff.journalReference != payload.JournalReference {
+			return false, fmt.Errorf("handoff %s acknowledgement journal %q conflicts with %q",
+				handoff.reference, payload.JournalReference, handoff.journalReference)
+		}
+		return false, nil
+	default:
+		return false, fmt.Errorf("handoff %s is %s and cannot be acknowledged",
+			handoff.reference, handoff.state)
+	}
+}
+
+func (h *HandoffAcknowledgements) applyPostingAcknowledgement(ctx context.Context,
+	tx pgx.Tx, handoff handoffAcknowledgementRecord,
+	entries []handoffAcknowledgementEntry, payload LiabilityHandoffAcknowledged,
+) error {
 	posting := firstPostingEntry(entries)
 	if posting == nil {
 		return fmt.Errorf("handoff %s has no posting entry to acknowledge", handoff.reference)
@@ -196,7 +213,11 @@ func (h *HandoffAcknowledgements) apply(ctx context.Context, tx pgx.Tx,
 		payload.AcknowledgedAt); err != nil {
 		return err
 	}
-	return publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+	if err := publishFilingAssessmentNotice(ctx, tx, h.pack, handoff,
+		posting.versionNo, payload.AcknowledgedAt); err != nil {
+		return err
+	}
+	return publishFilingRevisionNoticeIfNeeded(ctx, tx, h.pack, handoff,
 		posting.versionNo, payload.AcknowledgedAt)
 }
 

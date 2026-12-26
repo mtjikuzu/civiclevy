@@ -44,22 +44,36 @@ func (s *RequestService) DecideRequest(ctx context.Context, actor auth.Principal
 		return RequestView{}, fmt.Errorf("filing decision local day: %w", err)
 	}
 	var out RequestView
+	var effect decisionEffect
 	cmd := decisionRequest{
 		actor: actor, ref: ref, decision: decision, reason: reason,
 		expected: in.Revision, day: day, now: now,
 	}
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		view, err := s.decideRequestTx(ctx, tx, cmd)
+		view, applied, err := s.decideRequestTx(ctx, tx, cmd)
 		if err != nil {
 			return err
 		}
 		out = view
+		effect = applied
 		return nil
 	})
 	if err != nil {
 		return RequestView{}, err
 	}
+	if effect.versionNo > 0 {
+		assessment := s.assessment
+		if assessment == nil {
+			assessment = NewAssessmentService(s.store, s.pack, s.clock)
+		}
+		assessment.AfterSubmission(ctx, effect.returnRef, effect.versionNo)
+	}
 	return out, nil
+}
+
+type decisionEffect struct {
+	returnRef string
+	versionNo int
 }
 
 type decisionContext struct {
@@ -83,37 +97,37 @@ type decisionRequest struct {
 
 func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	cmd decisionRequest,
-) (RequestView, error) {
+) (RequestView, decisionEffect, error) {
 	actor, ref, decision, reason := cmd.actor, cmd.ref, cmd.decision, cmd.reason
 	expected, day, now := cmd.expected, cmd.day, cmd.now
 	req, found, err := loadRequest(ctx, tx, ref, true)
 	if err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	if !found {
-		return RequestView{}, domain.ErrNotFound
+		return RequestView{}, decisionEffect{}, domain.ErrNotFound
 	}
 	if err := checkDeciderSeparation(ctx, tx, actor, req); err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	record, cancellation, err := s.loadDecisionRecord(ctx, tx, actor, req)
 	if err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	if err := checkDecisionState(req, expected); err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	review, err := approvalReviewFor(ctx, tx, req, s.pack)
 	if err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	stored, err := loadStoredVotes(ctx, tx, req.Reference)
 	if err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	next, err := nextDecisionLevel(review, stored, actor)
 	if err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	d := decisionContext{req: req, record: record, cancellation: cancellation,
 		now: now, day: day, actor: actor}
@@ -121,9 +135,11 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	case RequestDecisionApprove:
 		return s.approveRequest(ctx, tx, d, review, stored, next, reason)
 	case RequestDecisionReject, RequestDecisionSendBack:
-		return s.endRequest(ctx, tx, d, next.level, decision, reason)
+		view, err := s.endRequest(ctx, tx, d, next.level, decision, reason)
+		return view, decisionEffect{}, err
 	default:
-		return RequestView{}, fmt.Errorf("unsupported decision %q", decision)
+		return RequestView{}, decisionEffect{},
+			fmt.Errorf("unsupported decision %q", decision)
 	}
 }
 
@@ -184,6 +200,10 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 	if req.Kind == RequestKindIntakeCorrection &&
 		req.SubjectKind == RequestSubjectPaperDocument {
 		record, err := loadPaperDocumentDecisionRecord(ctx, tx, req.SubjectReference)
+		return record, nil, err
+	}
+	if req.Kind == RequestKindOfficerRevision && req.SubjectKind == RequestSubjectReturn {
+		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	}
 	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
@@ -372,140 +392,207 @@ func decisionApprovalError(err error) error {
 func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 	d decisionContext, review approval.Review, stored []storedVote, next nextLevel,
 	reason string,
-) (RequestView, error) {
+) (RequestView, decisionEffect, error) {
 	existing, err := approvalVotes(review.Schedule.Chain, stored)
 	if err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	progress, err := review.Evaluate(append(existing, approval.Vote{
 		Signer: actorID(d.actor), Role: next.role,
 	}))
 	if err != nil {
-		return RequestView{}, decisionApprovalError(err)
+		return RequestView{}, decisionEffect{}, decisionApprovalError(err)
 	}
-	var payload ExtensionPayload
-	var groupPayload GroupExtensionPayload
+	var subject completingSubject
 	if progress.Complete {
-		payload, groupPayload, err = checkCompletingSubject(ctx, tx, d)
+		subject, err = checkCompletingSubject(ctx, tx, d)
 		if err != nil {
-			return RequestView{}, err
+			return RequestView{}, decisionEffect{}, err
 		}
 	}
 	if err := insertVote(ctx, tx, d, next.level, RequestDecisionApprove, reason); err != nil {
-		return RequestView{}, err
+		return RequestView{}, decisionEffect{}, err
 	}
 	if !progress.Complete {
 		if err := moveRequestState(ctx, tx, &d.req, RequestStateProposed,
 			requestCauseVoted, d.actor, d.now); err != nil {
-			return RequestView{}, err
+			return RequestView{}, decisionEffect{}, err
 		}
-		return s.requestViewAfter(ctx, tx, d.req)
+		view, err := s.requestViewAfter(ctx, tx, d.req)
+		return view, decisionEffect{}, err
 	}
-	if err := s.applyCompletingApproval(ctx, tx, &d, payload, groupPayload, reason); err != nil {
-		return RequestView{}, err
+	effect, err := s.applyCompletingApproval(ctx, tx, &d, subject, reason)
+	if err != nil {
+		return RequestView{}, decisionEffect{}, err
 	}
-	return s.requestViewAfter(ctx, tx, d.req)
+	view, err := s.requestViewAfter(ctx, tx, d.req)
+	return view, effect, err
+}
+
+type completingSubject struct {
+	extension       ExtensionPayload
+	groupExtension  GroupExtensionPayload
+	officerRevision officerRevisionSubject
 }
 
 func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 	d decisionContext,
-) (ExtensionPayload, GroupExtensionPayload, error) {
+) (completingSubject, error) {
 	switch d.req.Kind {
 	case RequestKindExtension, RequestKindExtensionOverride:
 		payload, err := decodeExtensionPayload(d.req)
 		if err != nil {
-			return ExtensionPayload{}, GroupExtensionPayload{}, err
+			return completingSubject{}, err
 		}
 		if err := checkExtensionSubjectChanged(ctx, tx, d.req, payload, d.record); err != nil {
-			return ExtensionPayload{}, GroupExtensionPayload{}, err
+			return completingSubject{}, err
 		}
-		return payload, GroupExtensionPayload{}, nil
+		return completingSubject{extension: payload}, nil
 	case RequestKindGroupExtension:
 		groupPayload, err := decodeGroupExtensionPayload(d.req)
 		if err != nil {
-			return ExtensionPayload{}, GroupExtensionPayload{}, err
+			return completingSubject{}, err
 		}
-		return ExtensionPayload{}, groupPayload, nil
+		return completingSubject{groupExtension: groupPayload}, nil
 	case RequestKindWaiver:
 		if err := checkWaiverSubjectChanged(ctx, tx, d.req, d.record); err != nil {
-			return ExtensionPayload{}, GroupExtensionPayload{}, err
+			return completingSubject{}, err
 		}
-		return ExtensionPayload{}, GroupExtensionPayload{}, nil
+		return completingSubject{}, nil
 	case RequestKindIntakeCorrection:
 		if err := checkIntakeCorrectionSubject(ctx, tx, d.req); err != nil {
-			return ExtensionPayload{}, GroupExtensionPayload{}, err
+			return completingSubject{}, err
 		}
-		return ExtensionPayload{}, GroupExtensionPayload{}, nil
+		return completingSubject{}, nil
+	case RequestKindOfficerRevision:
+		return officerRevisionCompletingSubject(ctx, tx, d.req)
 	case RequestKindCancellation:
 		if err := checkCancellationSubjectChanged(ctx, tx, d.req, d.cancellation); err != nil {
-			return ExtensionPayload{}, GroupExtensionPayload{}, err
+			return completingSubject{}, err
 		}
-		return ExtensionPayload{}, GroupExtensionPayload{}, nil
+		return completingSubject{}, nil
 	default:
-		return ExtensionPayload{}, GroupExtensionPayload{},
+		return completingSubject{},
 			fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}
 }
 
+func officerRevisionCompletingSubject(ctx context.Context, tx pgx.Tx,
+	req Request,
+) (completingSubject, error) {
+	payload, err := decodeOfficerRevisionPayload(req)
+	if err != nil {
+		return completingSubject{}, err
+	}
+	subject, err := loadOfficerRevisionSubject(ctx, tx, req, payload)
+	if err != nil {
+		return completingSubject{}, err
+	}
+	return completingSubject{officerRevision: subject}, nil
+}
+
 func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
-	d *decisionContext, payload ExtensionPayload, groupPayload GroupExtensionPayload,
-	reason string,
-) error {
+	d *decisionContext, subject completingSubject, reason string,
+) (decisionEffect, error) {
 	switch d.req.Kind {
 	case RequestKindExtension, RequestKindExtensionOverride:
-		effect, err := applyExtensionApproval(ctx, tx, *d, payload)
-		if err != nil {
-			return err
-		}
-		if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
-			requestCauseApproved, d.actor, d.now); err != nil {
-			return err
-		}
-		return publishExtensionDecision(ctx, tx, *d, decisionEvent{
-			decision: RequestStateApproved, reason: reason,
-			previous: effect.previousDue, next: effect.newDue,
-		})
+		return s.applyExtensionDecision(ctx, tx, d, subject.extension, reason)
 	case RequestKindGroupExtension:
-		moved, err := s.applyGroupExtensionApproval(ctx, tx, *d, groupPayload)
-		if err != nil {
-			return err
-		}
-		if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
-			requestCauseApproved, d.actor, d.now); err != nil {
-			return err
-		}
-		return s.publishGroupExtensionApproved(ctx, tx, *d, moved, reason)
+		return s.applyGroupExtensionDecision(ctx, tx, d, subject.groupExtension, reason)
 	case RequestKindWaiver:
-		if err := applyWaiverApproval(ctx, tx, *d); err != nil {
-			return err
-		}
-		return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
-			requestCauseApproved, d.actor, d.now)
+		return applyWaiverDecision(ctx, tx, d)
 	case RequestKindIntakeCorrection:
-		payload, err := decodeIntakeCorrectionPayload(d.req)
-		if err != nil {
-			return err
-		}
-		return s.applyIntakeCorrectionApproval(ctx, tx, d, payload)
+		return s.applyIntakeCorrectionDecision(ctx, tx, d)
+	case RequestKindOfficerRevision:
+		return s.applyOfficerRevisionDecision(ctx, tx, d, subject.officerRevision)
 	case RequestKindCancellation:
 		return s.applyCancellationDecision(ctx, tx, d)
 	default:
-		return fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
+		return decisionEffect{},
+			fmt.Errorf("unsupported request %s kind %q", d.req.Reference, d.req.Kind)
 	}
 }
 
 func (s *RequestService) applyCancellationDecision(ctx context.Context, tx pgx.Tx,
 	d *decisionContext,
-) error {
+) (decisionEffect, error) {
 	cancellation, err := decodeCancellationPayload(d.req)
 	if err != nil {
-		return err
+		return decisionEffect{}, err
 	}
 	if err := s.applyCancellationApproval(ctx, tx, *d, cancellation); err != nil {
-		return err
+		return decisionEffect{}, err
 	}
-	return moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+	if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+		requestCauseApproved, d.actor, d.now); err != nil {
+		return decisionEffect{}, err
+	}
+	return decisionEffect{}, nil
+}
+
+func (s *RequestService) applyExtensionDecision(ctx context.Context, tx pgx.Tx,
+	d *decisionContext, payload ExtensionPayload, reason string,
+) (decisionEffect, error) {
+	effect, err := applyExtensionApproval(ctx, tx, *d, payload)
+	if err != nil {
+		return decisionEffect{}, err
+	}
+	if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+		requestCauseApproved, d.actor, d.now); err != nil {
+		return decisionEffect{}, err
+	}
+	return decisionEffect{}, publishExtensionDecision(ctx, tx, *d, decisionEvent{
+		decision: RequestStateApproved, reason: reason,
+		previous: effect.previousDue, next: effect.newDue,
+	})
+}
+
+func (s *RequestService) applyGroupExtensionDecision(ctx context.Context, tx pgx.Tx,
+	d *decisionContext, payload GroupExtensionPayload, reason string,
+) (decisionEffect, error) {
+	moved, err := s.applyGroupExtensionApproval(ctx, tx, *d, payload)
+	if err != nil {
+		return decisionEffect{}, err
+	}
+	if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+		requestCauseApproved, d.actor, d.now); err != nil {
+		return decisionEffect{}, err
+	}
+	return decisionEffect{}, s.publishGroupExtensionApproved(ctx, tx, *d, moved, reason)
+}
+
+func applyWaiverDecision(ctx context.Context, tx pgx.Tx,
+	d *decisionContext,
+) (decisionEffect, error) {
+	if err := applyWaiverApproval(ctx, tx, *d); err != nil {
+		return decisionEffect{}, err
+	}
+	return decisionEffect{}, moveRequestState(ctx, tx, &d.req, RequestStateApproved,
 		requestCauseApproved, d.actor, d.now)
+}
+
+func (s *RequestService) applyIntakeCorrectionDecision(ctx context.Context, tx pgx.Tx,
+	d *decisionContext,
+) (decisionEffect, error) {
+	payload, err := decodeIntakeCorrectionPayload(d.req)
+	if err != nil {
+		return decisionEffect{}, err
+	}
+	return decisionEffect{}, s.applyIntakeCorrectionApproval(ctx, tx, d, payload)
+}
+
+func (s *RequestService) applyOfficerRevisionDecision(ctx context.Context, tx pgx.Tx,
+	d *decisionContext, subject officerRevisionSubject,
+) (decisionEffect, error) {
+	versionNo, err := s.applyOfficerRevisionApproval(ctx, tx, d, subject)
+	if err != nil {
+		return decisionEffect{}, err
+	}
+	if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+		requestCauseApproved, d.actor, d.now); err != nil {
+		return decisionEffect{}, err
+	}
+	return decisionEffect{returnRef: d.req.SubjectReference, versionNo: versionNo}, nil
 }
 
 func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
@@ -597,5 +684,12 @@ func (s *RequestService) requestViewAfter(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, err
 	}
-	return buildRequestView(req, history)
+	view, err := buildRequestView(req, history)
+	if err != nil {
+		return RequestView{}, err
+	}
+	if req.Kind == RequestKindOfficerRevision {
+		return s.withOfficerRevisionDifferences(ctx, tx, req, view)
+	}
+	return view, nil
 }

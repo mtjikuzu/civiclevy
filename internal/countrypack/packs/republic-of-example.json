@@ -238,6 +238,11 @@
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing reminder for {return_type} {obligation}, period {period_start} to {period_end}, notice {notice_number}."}
       ]
     },
+    "filing_revision_notice": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Revision notice {notice_number} for {return_type} {obligation}, period {period_start} to {period_end}, version {version}: {change_summary}. Contact {email} {phone}."}
+      ]
+    },
     "credential_expiry": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Your credential {reference} is valid through {effective_date}."},

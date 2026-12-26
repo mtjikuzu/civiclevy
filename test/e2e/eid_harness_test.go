@@ -89,11 +89,11 @@ func eidIndividualProfile(claims, profile map[string]any) map[string]any {
 	return p
 }
 
-func eidClaims(document, given, family, birth, gender string) map[string]any {
+func eidClaims(document, given, family, birth string) map[string]any {
 	return map[string]any{
 		"verified": true, "principal": "principal-applicant-2", "subject": "eid-" + document,
 		"given_names": given, "family_name": family, "birth_date": birth,
-		"gender": gender, "citizenship": "HOME", "vital_status": "alive",
+		"gender": "female", "citizenship": "HOME", "vital_status": "alive",
 		"document_kind": "card", "issuing_country": "HOME", "document_number": document,
 		"evidence_token": eidProofToken,
 	}
