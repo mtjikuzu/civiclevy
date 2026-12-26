@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	ledger "github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -94,6 +95,9 @@ type deliveryModuleStores struct {
 	accounting    *store.Store
 	enforcement   *store.Store
 	payments      *store.Store
+
+	// Only tests opt in to real handoffs before deployment cutover.
+	accountingMode string
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -128,7 +132,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	accountingReceiver, err := newAccountingReceiver(moduleStores.accounting, c, pack, getenv)
+	accountingReceiver, err := newAccountingReceiver(moduleStores, c, pack, getenv)
 	if err != nil {
 		return nil, fmt.Errorf("configure accounting receiver: %w", err)
 	}
@@ -218,13 +222,19 @@ func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
 	return options
 }
 
-func newAccountingReceiver(st *store.Store, c clock.Clock, pack *countrypack.Pack, getenv func(string) string) (delivery.EventSender, error) {
+func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *countrypack.Pack, getenv func(string) string) (delivery.EventSender, error) {
+	st := stores.accounting
 	if st == nil {
 		return nil, nil
 	}
-	service, err := paymentMovements(st, c, pack)
+	realHandoffs := stores.accountingMode == "real"
+	service, err := accountingMovements(st, c, pack, realHandoffs)
 	if err != nil {
 		return nil, err
+	}
+	if realHandoffs {
+		handoffs := ledger.HandoffReceiver{Store: st, Service: service, Intake: ledger.HandoffIntake{Pack: pack, Clock: c}}
+		return accountingMessages(handoffs, service), nil
 	}
 	handoffs := accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
 	return accountingMessages(handoffs, service), nil
