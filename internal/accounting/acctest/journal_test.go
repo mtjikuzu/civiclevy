@@ -18,6 +18,7 @@ func journalDB(t *testing.T) *pgx.Conn {
 	execSQL(t, db, `
 		SET ROLE civiclevy_accounting_runtime;
 		SET search_path = accounting;
+		INSERT INTO accounting_period (period, fiscal_year) VALUES ('2026-02', 2026);
 		INSERT INTO ledger_account
 		    (code, name, level, class, normal_side, leaf, taxpayer_level, component, manual_allowed, gfs_code, active)
 		VALUES ('recv', 'Receivable', 1, 'asset', 'debit', true, true, 'TAXLB', false, '1', true),

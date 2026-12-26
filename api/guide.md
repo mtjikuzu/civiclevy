@@ -735,6 +735,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
+| GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
@@ -1204,6 +1205,19 @@ Operation families:
   missing required fields, malformed TINs, invalid identifiers, repeated
   identifiers within the batch and conflicts with the register. No business
   record is written.
+
+## Accounting periods
+
+Officers with `read_account` permission and an assigned office can use
+`GET /api/v1/accounting-periods/2026-03` to read the posting month.
+The response contains `period`, `fiscal_year`, `state` and `revision`.
+The fiscal year is named for its ending year. With an April start,
+March 2026 belongs to fiscal year 2026 and April begins fiscal year 2027.
+
+Use `YYYY-MM` in the pack time zone. A missing month returns `404`.
+The `period_opening` job or the first journal opens the month.
+Only `open` and `closing` periods accept entries. A journal uses its
+recording day even when an entry has an earlier effective day.
 
 ## Accounting job progress
 

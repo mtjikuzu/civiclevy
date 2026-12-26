@@ -14,26 +14,39 @@ import (
 
 const noRouteScope = "none"
 
-// Chart routes expose only the pack-defined ledger accounts.
+// Shared ledger reads for officers.
 const (
+	PeriodPath         = "/api/v1/accounting-periods/{period}"
 	LedgerAccountsPath = "/api/v1/ledger-accounts"
 	LedgerAccountPath  = LedgerAccountsPath + "/{code}"
 )
 
+// NewPeriodHandler reads an existing posting month without opening one.
+func NewPeriodHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) http.Handler {
+	reader := ledgerReader{store: st, roles: pack.Permissions[readAccount], writer: writer, kind: periodKind}
+	mux := httproute.NewMux()
+	mux.Handle(PeriodPath, reader.serve, reader.access("accounting periods"))
+	return mux
+}
+
 // NewChartHandler serves the chart for officers with account read permission.
 func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) http.Handler {
-	reader := chartReader{store: st, roles: pack.Permissions[readAccount], writer: writer}
-	access := httproute.GET(httproute.Access{
-		Roles: reader.roles, Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
-		Description: "Officers with read_account permission and an assigned office can read the shared chart.",
-	})
+	reader := ledgerReader{store: st, roles: pack.Permissions[readAccount], writer: writer, kind: "ledger_account"}
+	access := reader.access("the shared chart")
 	mux := httproute.NewMux()
 	mux.Handle(LedgerAccountsPath, reader.serve, access)
 	mux.Handle(LedgerAccountPath, reader.serve, access)
 	return mux
 }
 
-func (s chartReader) serve(w http.ResponseWriter, r *http.Request) {
+func (s ledgerReader) access(resource string) httproute.MethodAccess {
+	return httproute.GET(httproute.Access{
+		Roles: s.roles, Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
+		Description: "Officers with read_account permission and an assigned office can read " + resource + ".",
+	})
+}
+
+func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	id := api.RequestID(r.Context())
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
@@ -41,10 +54,13 @@ func (s chartReader) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := auth.PrincipalFrom(r.Context())
-	code := r.PathValue("code")
+	key := r.PathValue("code")
+	if s.kind == periodKind {
+		key = r.PathValue("period")
+	}
 	params := r.URL.Query()
-	result, err := s.read(r.Context(), chartRequest{
-		actor: actor, requestID: id, code: code, query: params.Get("q"), search: code == "" && params.Has("q"),
+	result, err := s.read(r.Context(), ledgerRequest{
+		actor: actor, requestID: id, key: key, query: params.Get("q"), search: key == "" && params.Has("q"),
 	})
 	switch {
 	case errors.Is(err, errShortQuery):

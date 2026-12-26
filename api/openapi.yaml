@@ -3975,6 +3975,33 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accounting-periods/{period}:
+    get:
+      operationId: get_api_v1_accounting_periods_period
+      tags: [Accounting]
+      summary: Read an accounting period
+      description: Returns the recorded fiscal year and state of an existing pack-local posting month. A read never opens a period.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read accounting periods.
+      parameters:
+        - { name: period, in: path, required: true, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }, example: '2026-03' }
+      responses:
+        '200':
+          description: Posting month and fiscal year
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingPeriod' }
+              example: { period: '2026-03', fiscal_year: 2026, state: open, revision: 1 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-requests/{request}:
     get:
       operationId: get_api_v1_accounting_requests_request
@@ -12805,6 +12832,14 @@ components:
             children:
               type: array
               items: { $ref: '#/components/schemas/LedgerAccountNode' }
+    AccountingPeriod:
+      type: object
+      required: [period, fiscal_year, state, revision]
+      properties:
+        period: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        fiscal_year: { type: integer, description: Calendar year in which the fiscal year ends }
+        state: { type: string, enum: [open, closing, closed] }
+        revision: { type: integer, minimum: 1 }
     AccountingRequestRevision:
       type: object
       additionalProperties: false

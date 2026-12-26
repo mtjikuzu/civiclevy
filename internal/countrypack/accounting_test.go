@@ -183,3 +183,15 @@ func TestPostingRuleSelectorsAndDateBoundaries(t *testing.T) {
 		t.Fatalf("outside edition: %v", err)
 	}
 }
+
+func TestAccountingFiscalMonthMustBeInCalendar(t *testing.T) {
+	t.Parallel()
+	for _, month := range []int{0, 13} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(obj(m, "accounting"), "vouchers")["fiscalYearStartMonth"] = month
+		})
+		if err == nil || !strings.Contains(err.Error(), "accounting.vouchers.fiscalYearStartMonth") {
+			t.Errorf("month %d: got %v", month, err)
+		}
+	}
+}

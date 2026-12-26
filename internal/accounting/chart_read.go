@@ -70,23 +70,24 @@ func chartTree(accounts []ledgerAccount, code string) (*chartNode, error) {
 	return node, nil
 }
 
-type chartReader struct {
+type ledgerReader struct {
+	kind   string
 	store  *Store
 	roles  []string
 	writer *audit.Writer
 }
 
-type chartRequest struct {
+type ledgerRequest struct {
 	actor     auth.Principal
 	requestID string
-	code      string
+	key       string
 	query     string
 	search    bool
 }
 
 var errShortQuery = errors.New("query_too_short")
 
-func (s chartReader) check(r chartRequest) error {
+func (s ledgerReader) check(r ledgerRequest) error {
 	if r.actor.ID == "" || !hasAccountRole(r.actor, s.roles) {
 		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles", "caller lacks an account read role")
 	}
@@ -99,9 +100,9 @@ func (s chartReader) check(r chartRequest) error {
 	return nil
 }
 
-// Commit the read or refusal before releasing any chart data. Query text
-// and unknown account codes never enter the audit trail.
-func (s chartReader) read(ctx context.Context, r chartRequest) (any, error) {
+// Commit the read or refusal before releasing any ledger data. Query text
+// and unknown keys never enter the audit trail.
+func (s ledgerReader) read(ctx context.Context, r ledgerRequest) (any, error) {
 	if s.store == nil {
 		return nil, domain.ErrUnavailable
 	}
@@ -112,13 +113,13 @@ func (s chartReader) read(ctx context.Context, r chartRequest) (any, error) {
 		result, denied = s.lookup(ctx, tx, r)
 		event := audit.Event{
 			Actor: r.actor.ID, Office: string(r.actor.Office), Channel: audit.ChannelStaff,
-			Correlation: r.requestID, TargetKind: "ledger_account", Target: "ledger_account",
+			Correlation: r.requestID, TargetKind: s.kind, Target: s.kind,
 			Purpose: readAccount, Reason: readAccount,
 		}
 		switch {
 		case denied == nil:
-			if r.code != "" {
-				event.Target = r.code
+			if r.key != "" {
+				event.Target = r.key
 			}
 			return s.writer.RecordRead(ctx, tx, event)
 		case errors.Is(denied, errShortQuery):
@@ -138,9 +139,12 @@ func (s chartReader) read(ctx context.Context, r chartRequest) (any, error) {
 	return result, denied
 }
 
-func (s chartReader) lookup(ctx context.Context, tx pgx.Tx, r chartRequest) (any, error) {
+func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (any, error) {
 	if err := s.check(r); err != nil {
 		return nil, err
+	}
+	if s.kind == periodKind {
+		return readPeriod(ctx, tx, r.key)
 	}
 	accounts, err := chartAccounts(ctx, tx)
 	if err != nil {
@@ -149,11 +153,11 @@ func (s chartReader) lookup(ctx context.Context, tx pgx.Tx, r chartRequest) (any
 	if r.search {
 		return searchChart(accounts, r.query), nil
 	}
-	node, err := chartTree(accounts, r.code)
+	node, err := chartTree(accounts, r.key)
 	if err != nil {
 		return nil, err
 	}
-	if r.code == "" {
+	if r.key == "" {
 		return node.Children, nil
 	}
 	return node, nil
