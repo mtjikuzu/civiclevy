@@ -1,11 +1,13 @@
 package accounting
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 func TestReadPaymentClearedChecksContractBeforeReceiptIntake(t *testing.T) {
@@ -52,6 +54,44 @@ func TestInstructionRefusedNamesNonFilingInstruction(t *testing.T) {
 	for _, sender := range []string{"", "urn:civiclevy:filing"} {
 		if _, err := BuildInstructionRefused(sender, message, reference, reason); !errors.Is(err, domain.ErrMalformedPayload) {
 			t.Errorf("sender %q: %v", sender, err)
+		}
+	}
+}
+
+func TestPaymentInstructionSourceVersionAndShape(t *testing.T) {
+	t.Parallel()
+	const approval = "refund_approved"
+	const raw = `{"schema_id":"RefundApproved","schema_version":1,"refund_reference":"REF-2","amount":"25.50"}`
+	for action := range paymentcontract.Instructions() {
+		if _, err := ReadPaymentInstruction(testFiling, action, []byte(raw)); !errors.Is(err, ErrSourceNotAuthorised) {
+			t.Errorf("%s from Filing: %v", action, err)
+		}
+	}
+	for _, tc := range []struct {
+		action, data string
+		want         error
+	}{
+		{"unknown", raw, ErrKindUnknown},
+		{approval, raw, nil},
+		{approval, "{}", domain.ErrMalformedPayload},
+		{approval, strings.Replace(raw, "25.50", "0", 1), domain.ErrMalformedPayload},
+		{approval, strings.Replace(raw, `"schema_version":1`, `"schema_version":2`, 1), domain.ErrUnknownVersion},
+		{"refund_failed", raw, domain.ErrMalformedPayload},
+	} {
+		_, err := ReadPaymentInstruction(testPayments, tc.action, []byte(tc.data))
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s %s: got %v, want %v", tc.action, tc.data, err, tc.want)
+		}
+	}
+}
+
+func TestRefundJournalRetainsReplyIdentity(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"RefundSettled", "RefundReturned"} {
+		var reply RefundJournal
+		raw := `{"schema_id":"` + id + `","schema_version":1,"refund_reference":"REF-1","journal_reference":"JRN-1"}`
+		if err := json.Unmarshal([]byte(raw), &reply); err != nil || reply.Schema() != domain.VersionOne(id) {
+			t.Errorf("reply %s = %+v, err=%v", id, reply, err)
 		}
 	}
 }

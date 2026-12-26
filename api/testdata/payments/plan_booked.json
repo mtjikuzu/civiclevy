@@ -1,0 +1,9 @@
+{
+  "schema_id": "PlanBooked",
+  "schema_version": 1,
+  "plan_reference": "PLAN-1",
+  "instalment_liability_references": [
+    "LIA-3",
+    "LIA-4"
+  ]
+}
