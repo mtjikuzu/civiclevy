@@ -41,7 +41,8 @@ func (p *Pack) checkNotices(now time.Time) error {
 		return invalid(noticeSetting, "missing notice families")
 	}
 	for _, required := range []string{
-		"filing_receipt", "filing_assessment_notice", "filing_rejection_notice",
+		"filing_receipt", "filing_assessment_notice",
+		"filing_deemed_assessment_notice", "filing_rejection_notice",
 	} {
 		if _, ok := p.Notices[required]; !ok {
 			return invalid(noticeSetting+"."+required, "missing notice family")

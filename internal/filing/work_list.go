@@ -52,7 +52,7 @@ type workRequestRow struct {
 
 const workListQuery = `SELECT r.reference, r.kind, r.subject_kind, r.subject_reference,
         r.subject_revision, r.state, r.proposed_by, r.office, r.payload, r.schedule,
-        r.reason, r.revision, h.recorded_at, rv.office, rv.segment,
+        r.reason, r.revision, r.vote_round, h.recorded_at, rv.office, rv.segment,
         EXISTS (SELECT 1 FROM request_contributor c
                 WHERE c.request = r.reference AND c.principal = $3)
  FROM request r
@@ -374,7 +374,7 @@ func loadWorkRequestRows(ctx context.Context, q requestQuerier, actorID, kind st
 		if err := rows.Scan(&req.Reference, &req.Kind, &req.SubjectKind,
 			&req.SubjectReference, &req.SubjectRevision, &req.State,
 			&req.ProposedBy, &req.Office, &req.Payload, &req.Schedule,
-			&req.Reason, &req.Revision, &row.proposedAt, &row.subjectOffice,
+			&req.Reason, &req.Revision, &req.VoteRound, &row.proposedAt, &row.subjectOffice,
 			&row.subjectSegment, &row.contributor); err != nil {
 			return nil, fmt.Errorf("scan filing work request: %w", err)
 		}
@@ -416,8 +416,9 @@ func loadWorkVotes(ctx context.Context, q requestQuerier,
 		return out, nil
 	}
 	rows, err := q.Query(ctx,
-		`SELECT request, level, voter, decision, reason
-		 FROM request_vote WHERE request = ANY($1) ORDER BY id`, refs)
+		`SELECT v.request, v.level, v.voter, v.decision, v.reason
+		 FROM request_vote v JOIN request r ON r.reference = v.request
+		 WHERE v.request = ANY($1) AND v.vote_round = r.vote_round ORDER BY v.id`, refs)
 	if err != nil {
 		return nil, fmt.Errorf("list filing work votes: %w", err)
 	}
