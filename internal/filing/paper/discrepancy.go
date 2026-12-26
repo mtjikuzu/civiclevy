@@ -148,7 +148,7 @@ func (s *Service) ResolveDiscrepancy(ctx context.Context, actor auth.Principal, 
 		return CaptureResolution{}, err
 	}
 	var out CaptureResolution
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.withCaptureTx(ctx, func(ctx context.Context, tx *captureTx) error {
 		var document, pointer string
 		var blank bool
 		err := tx.QueryRow(ctx, `SELECT document, pointer, pass1_value = 'null' OR pass2_value = 'null'
@@ -213,7 +213,7 @@ func (s *Service) resolutionValue(doc captureDocument, pointer string, blank boo
 	return value, nil
 }
 
-func (s *Service) saveResolution(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+func (s *Service) saveResolution(ctx context.Context, tx *captureTx, actor auth.Principal,
 	doc captureDocument, revision int, out *CaptureResolution,
 ) error {
 	err := tx.QueryRow(ctx, `UPDATE capture_discrepancy
@@ -233,7 +233,7 @@ func (s *Service) saveResolution(ctx context.Context, tx pgx.Tx, actor auth.Prin
 		return err
 	}
 	if !pending {
-		updated, err := moveCaptureDocument(ctx, tx, doc, captureStateCaptured)
+		updated, err := s.finishCapture(ctx, tx, actor, doc)
 		if err != nil {
 			return err
 		}

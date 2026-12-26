@@ -65,6 +65,9 @@ type captureContent struct {
 }
 
 type captureDocument struct {
+	result      captureResult
+	obligation  string
+	stampDate   string
 	reference   string
 	returnType  string
 	office      string
@@ -114,7 +117,7 @@ func (s *Service) captureAttempt(ctx context.Context, actor auth.Principal,
 		return CaptureAttemptView{}, err
 	}
 	var out CaptureAttemptView
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	err := s.withCaptureTx(ctx, func(ctx context.Context, tx *captureTx) error {
 		view, err := s.captureAttemptInTx(ctx, tx, actor, documentRef, in)
 		if err != nil {
 			return err
@@ -128,7 +131,7 @@ func (s *Service) captureAttempt(ctx context.Context, actor auth.Principal,
 	return out, nil
 }
 
-func (s *Service) captureAttemptInTx(ctx context.Context, tx pgx.Tx,
+func (s *Service) captureAttemptInTx(ctx context.Context, tx *captureTx,
 	actor auth.Principal, documentRef string, in *CaptureAttemptInput,
 ) (CaptureAttemptView, error) {
 	locked, err := captureLock(ctx, tx, documentRef)
@@ -195,7 +198,7 @@ func captureLock(ctx context.Context, tx pgx.Tx, documentRef string) (bool, erro
 
 func loadCaptureDocument(ctx context.Context, q paperDocumentQueryer, ref string,
 ) (captureDocument, error) {
-	query := `SELECT d.reference, d.return_type,
+	query := `SELECT d.reference, d.return_type, d.obligation, d.stamp_date,
 	        d.office, d.capture_mode, d.state, d.batch, d.revision,
 	        o.period_start, COALESCE(rv.segment, ''), COALESCE(rv.view_state, '')
 	 FROM paper_document d
@@ -205,7 +208,7 @@ func loadCaptureDocument(ctx context.Context, q paperDocumentQueryer, ref string
 	 WHERE d.reference = $1 FOR UPDATE OF d`
 	var doc captureDocument
 	err := q.QueryRow(ctx, query, ref).Scan(
-		&doc.reference, &doc.returnType,
+		&doc.reference, &doc.returnType, &doc.obligation, &doc.stampDate,
 		&doc.office, &doc.captureMode, &doc.state, &doc.batch, &doc.revision,
 		&doc.periodStart, &doc.segment, &doc.viewState)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -326,7 +329,7 @@ func openCaptureDocument(ctx context.Context, tx pgx.Tx, doc captureDocument,
 	return moveCaptureDocument(ctx, tx, doc, DocumentStateInCapture)
 }
 
-func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
+func (s *Service) saveCapturePass(ctx context.Context, tx *captureTx,
 	actor auth.Principal, doc captureDocument,
 	nextPass int, in CaptureAttemptInput,
 ) (CaptureAttemptView, error) {
@@ -336,9 +339,7 @@ func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
 			"return type %s has no definition for %s", doc.returnType, doc.periodStart)
 	}
 	normalized, issues := filing.NormalizeImportedFields(definition, s.pack, in.Fields)
-	if doc.captureMode == countrypack.CaptureModeDouble {
-		issues = append(issues, filing.ValidateImportedSchedules(definition, s.pack, in.Schedules)...)
-	}
+	issues = append(issues, filing.ValidateImportedSchedules(definition, s.pack, in.Schedules)...)
 	if len(issues) > 0 {
 		return CaptureAttemptView{}, &ValidationError{Issues: issues}
 	}
@@ -359,7 +360,7 @@ func (s *Service) saveCapturePass(ctx context.Context, tx pgx.Tx,
 		return CaptureAttemptView{}, err
 	}
 	if doc.captureMode != countrypack.CaptureModeDouble || matchesFirst {
-		doc, err = moveCaptureDocument(ctx, tx, doc, captureStateCaptured)
+		doc, err = s.finishCapture(ctx, tx, actor, doc)
 		if err != nil {
 			return CaptureAttemptView{}, err
 		}
@@ -405,9 +406,9 @@ func moveCaptureDocument(ctx context.Context, tx pgx.Tx, doc captureDocument,
 ) (captureDocument, error) {
 	tag, err := tx.Exec(ctx,
 		`UPDATE paper_document
-		 SET state = $2, revision = revision + 1
+		 SET state = $2, revision = revision + 1, resulting_return = $5, resulting_version = $6
 		 WHERE reference = $1 AND state = $3 AND revision = $4`,
-		doc.reference, to, doc.state, doc.revision)
+		doc.reference, to, doc.state, doc.revision, doc.result.ref, doc.result.version)
 	if err != nil {
 		return captureDocument{}, fmt.Errorf("move paper document %s to %s: %w",
 			doc.reference, to, err)

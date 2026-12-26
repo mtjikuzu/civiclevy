@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -237,9 +238,11 @@ func TestFilingJ40AllocationThroughHTTP(t *testing.T) {
 const (
 	j14Supervisor = "capture-supervisor-a"
 	j14Stamp      = "2027-01-19"
+	j14Due        = "2027-01-20"
+	j14Discard    = "filing_draft_discarded"
 	j14Sales      = "box_01_std_sales"
-	j14First      = "1200.00"
-	j14Second     = "1250.00"
+	j14First      = "240000.00"
+	j14Second     = "250000.00"
 	j14Fields     = 45
 )
 
@@ -266,6 +269,8 @@ func j14Snapshot(t *testing.T, a *app) string {
         (SELECT jsonb_agg(o ORDER BY reference) FROM obligation o),
         (SELECT jsonb_agg(a ORDER BY pass_no) FROM capture_attempt a),
         (SELECT jsonb_agg(c ORDER BY id) FROM capture_discrepancy c),
+        (SELECT jsonb_agg(d ORDER BY "return") FROM return_draft d),
+        (SELECT jsonb_agg(v ORDER BY "return", version_no) FROM return_version v),
         (SELECT jsonb_agg(event_id ORDER BY event_id) FROM outbox))::text`)
 }
 
@@ -288,28 +293,36 @@ func j14Refuse(t *testing.T, a *app, step, path, token, body string, want j14Pro
 	}
 }
 
-func j14Receipt(t *testing.T, a *app, clk *filingClock) paper.DocumentView {
+func j14Receipt(t *testing.T, a *app, clk *filingClock, stamp string) (paper.DocumentView, string) {
 	t.Helper()
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
 	vat := activateVAT(t, a, fx, "", "")
 	a.dispatchPass(t)
-	clk.toDay(j14Stamp)
+	clk.toDay(stamp)
 	ob := filingOpenObligation(t, a, testTokenApplicant1, vat.Reference)
+	if ob.EffectiveDueDate != j14Due {
+		t.Fatalf("due date = %s", ob.EffectiveDueDate)
+	}
+	var draft string
+	if stamp == j14Due {
+		draft = filingOpenReturn(t, a, testTokenApplicant1, ob.Reference).Reference
+		filingJ30SaveDraft(t, a, draft, "6000.00")
+	}
 	body := journeyBody(t, "counter", map[string]any{
 		"tin": fx.TIN, "return_type": "vat_monthly", "period_start": ob.PeriodStart,
-		"stamp_date": j14Stamp, "office": "A",
+		"stamp_date": stamp, "office": "A",
 	})
 	resp := a.filingSubmitCall(t, "counter", http.MethodPost, "/api/v1/paper-receipts", filingJ40Intake, body, "j14-paper")
 	doc := journeyDecodeResponse[paper.DocumentView](t, "counter", resp, http.StatusCreated)
-	if doc.Obligation != ob.Reference || doc.StampDate != j14Stamp || doc.Receipt.FiledOn != j14Stamp ||
+	if doc.Obligation != ob.Reference || doc.StampDate != stamp || doc.Receipt.FiledOn != stamp ||
 		doc.CaptureMode != countrypack.CaptureModeDouble || doc.State != paper.DocumentStateReceived {
 		t.Fatalf("counter receipt = %+v", doc)
 	}
 	if n := readJSONCount(t, a.filingStore, `SELECT count(*) FROM paper_document d JOIN obligation o ON o.reference=d.obligation
-        JOIN filing_receipt r ON r.reference=d.receipt WHERE o.state='filed' AND o.first_filed_on=$1`, j14Stamp); n != 1 {
+        JOIN filing_receipt r ON r.reference=d.receipt WHERE o.state='filed' AND o.first_filed_on=$1`, stamp); n != 1 {
 		t.Fatalf("filed obligations with counter receipt = %d, want 1", n)
 	}
-	return doc
+	return doc, draft
 }
 
 func j14Batch(t *testing.T, a *app, document string) {
@@ -359,6 +372,10 @@ func j14Capture(t *testing.T, a *app, path string) {
 	for _, field := range def.Fields {
 		fields[field.ID] = "900.00"
 	}
+	fields["box_02_output_vat"] = "25000.00"
+	fields["box_03_input_vat"] = "9000.00"
+	fields["box_04_import_vat"] = "1000.00"
+	fields["box_05_net_tax_due"] = "15000.00"
 	for i, actor := range []string{filingJ40CaptureA, filingJ40CaptureB} {
 		if i == 1 {
 			j14OpenSecondPass(t, a, path, actor)
@@ -376,17 +393,34 @@ func j14Capture(t *testing.T, a *app, path string) {
 	}
 }
 
-// TestFilingJ14PaperPathThroughHTTP follows the paper journey through the
-// last supervisor decision. Submission and assessment follow in F7m.
 func TestFilingJ14PaperPathThroughHTTP(t *testing.T) {
 	t.Parallel()
-	a := startAppWithDelivery(t, newTestDatabase(t, "filingj14").url, j14Form, deliveryStepped, nil)
-	clk := newFilingClock(t, a)
-	doc := j14Receipt(t, a, clk)
-	j14Batch(t, a, doc.Reference)
-	clk.atLocal("2027-02-10", "10:00:00")
-	path := "/api/v1/paper-documents/" + doc.Reference
-	j14Capture(t, a, path+"/capture-attempts")
+	for _, tc := range []struct{ name, stamp, capture string }{
+		{"early", j14Stamp, "2027-02-10"},
+		{"due_with_draft", j14Due, "2027-01-25"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			a := startAppWithDelivery(t, newTestDatabase(t, "filingj14").url, j14Form, deliveryStepped, nil)
+			clk := newFilingClock(t, a)
+			doc, draft := j14Receipt(t, a, clk, tc.stamp)
+			j14Batch(t, a, doc.Reference)
+			clk.atLocal(tc.capture, "10:00:00")
+			path := "/api/v1/paper-documents/" + doc.Reference
+			j14Capture(t, a, path+"/capture-attempts")
+			if readJSONCount(t, a.filingStore, `SELECT count(*) FROM return_version`) != 0 {
+				t.Fatal("unresolved capture created a version")
+			}
+			j14Resolve(t, a, path)
+			ref := j14CapturedReturn(t, a, doc.Reference)
+			j14Post(t, a, ref, tc.stamp)
+			j14CheckDraft(t, a, ref, draft)
+		})
+	}
+}
+
+func j14Resolve(t *testing.T, a *app, path string) {
+	t.Helper()
 	resp := journeyCall(t, a, "only differing fields", http.MethodGet, path+"/discrepancies", j14Supervisor, "")
 	list := journeyDecodeResponse[[]map[string]any](t, "only differing fields", resp, http.StatusOK)
 	if len(list) != 1 || len(list[0]) != 5 || list[0]["pointer"] != "/fields/"+j14Sales ||
@@ -400,12 +434,73 @@ func TestFilingJ14PaperPathThroughHTTP(t *testing.T) {
 	}
 	answer := journeyCall(t, a, "resolve", http.MethodPost, resolve, j14Supervisor, body)
 	result := journeyDecodeResponse[paper.CaptureResolution](t, "resolve", answer, http.StatusOK)
-	if result.DocumentState != "captured" || result.Revision != 2 || string(result.ResolvedValue) != `"1250.00"` {
+	if result.DocumentState != "captured" || result.Revision != 2 || string(result.ResolvedValue) != `"250000.00"` {
 		t.Fatalf("resolution = %+v", result)
 	}
 	if n := readJSONCount(t, a.filingStore, `SELECT count(*) FROM capture_discrepancy c JOIN paper_document d ON d.reference=c.document
         WHERE d.state='captured' AND d.revision=4 AND c.resolved_by='principal-capture-supervisor-a'
-        AND c.resolved_value=c.pass2_value AND c.resolved_value='"1250.00"' AND c.revision=2`); n != 1 {
+        AND c.resolved_value=c.pass2_value AND c.resolved_value='"250000.00"' AND c.revision=2`); n != 1 {
 		t.Fatalf("captured with chosen value = %d, want 1", n)
+	}
+}
+
+func j14CapturedReturn(t *testing.T, a *app, document string) string {
+	t.Helper()
+	resp := journeyCall(t, a, "read captured document", http.MethodGet, "/api/v1/paper-documents/"+document, filingJ40Intake, "")
+	doc := journeyDecodeResponse[paper.DocumentView](t, "captured document", resp, http.StatusOK)
+	if doc.State != "captured" || doc.ResultingReturn == "" || doc.ResultingVersion != 1 {
+		t.Fatalf("document %s in %s points to %q/v%d, want captured with version 1", document, doc.State, doc.ResultingReturn, doc.ResultingVersion)
+	}
+	return doc.ResultingReturn
+}
+
+func j14Post(t *testing.T, a *app, ref, stamp string) {
+	t.Helper()
+	path := filingJ19ReturnPath(ref) + "/versions/1"
+	resp := journeyCall(t, a, "counter version", http.MethodGet, path, testTokenApplicant1, "")
+	v := journeyDecodeResponse[filing.ReturnVersionView](t, "counter version", resp, http.StatusOK)
+	if v.Channel != filing.ReturnChannelCounter || v.FiledOn != stamp || !v.FiledAt.Equal(a.clock.Now()) ||
+		v.State != filing.ReturnStateHandedOver || len(v.History) != 3 || v.History[0].ToState != filing.ReturnStateSubmitted ||
+		len(v.Content.Fields) != j14Fields || string(v.Content.Fields[j14Sales]) != `"250000.00"` {
+		t.Fatalf("captured version = %+v", v)
+	}
+	resp = journeyCall(t, a, "counter assessment", http.MethodGet, path+"/assessment", testTokenApplicant1, "")
+	assessment := journeyDecodeResponse[filing.AssessmentView](t, "assessment", resp, http.StatusOK)
+	if assessment.FiledOn != stamp || assessment.DueDate != j14Due || assessment.DaysLate != 0 ||
+		assessment.Outcome != filing.AssessmentOutcomePassed || assessment.AssessedTaxDue != "15000.00" {
+		t.Fatalf("counter assessment = %+v", assessment)
+	}
+	filingJ30DispatchUntil(t, a, "counter acknowledgement", func() bool {
+		return filingJ30VersionState(t, a, ref, 1) == filing.ReturnStatePosted
+	})
+	if journal := readJSONString(t, a.accountingStore,
+		`SELECT string_agg(kind || ':' || version_no || ':' || amount, ',') FROM accounting.journal WHERE return_reference = $1`, ref); journal != "post:1:15000.00" {
+		t.Fatalf("counter journal = %q", journal)
+	}
+	for _, table := range []string{"filing_receipt", "return_version", "assessment", "liability_handoff"} {
+		if n := readJSONCount(t, a.filingStore, "SELECT count(*) FROM "+table); n != 1 {
+			t.Fatalf("%s rows = %d, want 1", table, n)
+		}
+	}
+}
+
+func j14CheckDraft(t *testing.T, a *app, ref, draft string) {
+	t.Helper()
+	if n := readJSONCount(t, a.filingStore, `SELECT count(*) FROM return_draft`); n != 0 {
+		t.Fatalf("remaining drafts = %d", n)
+	}
+	n := readJSONCount(t, a.store, `SELECT count(*) FROM owner_notice WHERE family=$1`, j14Discard)
+	if draft == "" {
+		if n != 0 {
+			t.Fatalf("discard notices without draft = %d", n)
+		}
+		return
+	}
+	if draft != ref || n != 1 {
+		t.Fatalf("return = %s, draft = %s, notices = %d", ref, draft, n)
+	}
+	body := readJSONString(t, a.store, `SELECT body FROM owner_notice WHERE family=$1`, j14Discard)
+	if !strings.Contains(body, "digital draft") || !strings.Contains(body, "discarded") || !strings.Contains(body, "paper return") {
+		t.Fatalf("draft discard notice = %q", body)
 	}
 }

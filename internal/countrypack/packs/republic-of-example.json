@@ -400,6 +400,11 @@
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Deemed assessment notice {notice_number} for period {period_start} to {period_end}, version {version}: assessed tax due {assessed_tax_due} {currency}, due {due_date}. Contact {email} {phone}."}
       ]
     },
+    "filing_draft_discarded": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Notice {notice_number}. Your digital draft for {return_type}, period {period_start} to {period_end}, was discarded because your paper return was captured as version {version}."}
+      ]
+    },
     "filing_missing_return_notice": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Missing return notice {notice_number} for {return_type} {obligation}, period {period_start} to {period_end}, receipt {reference}: the paper return did not arrive in the batch. Present the return again at the counter. Contact {email} {phone}."}

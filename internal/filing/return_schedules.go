@@ -379,8 +379,9 @@ func zeroScheduleValue(column countrypack.ReturnColumn, pack *countrypack.Pack) 
 // canonicalSchedules builds the canonical schedule content in row order and
 // the per-row records persisted with the submitted version.
 func canonicalSchedules(def countrypack.ReturnDefinition, pack *countrypack.Pack,
-	raw map[string][]map[string]json.RawMessage,
+	raw map[string][]map[string]json.RawMessage, channel string,
 ) (map[string]any, []scheduleRowInsert, error) {
+	incomplete := false
 	schedules := make(map[string]any, len(def.Schedules))
 	inserts := make([]scheduleRowInsert, 0)
 	for _, schedule := range def.Schedules {
@@ -392,6 +393,10 @@ func canonicalSchedules(def countrypack.ReturnDefinition, pack *countrypack.Pack
 				return nil, nil, err
 			}
 			rows = append(rows, row)
+			if _, keyed := rawRow[schedule.RowKey]; !keyed && channel == ReturnChannelCounter {
+				incomplete = true
+				continue
+			}
 			insert, err := scheduleRowForInsert(schedule, pack, rawRow, i+1, row)
 			if err != nil {
 				return nil, nil, err
@@ -399,6 +404,11 @@ func canonicalSchedules(def countrypack.ReturnDefinition, pack *countrypack.Pack
 			inserts = append(inserts, insert)
 		}
 		schedules[schedule.Code] = rows
+	}
+	// Keyless rows fail assessment. Keep the entire schedule in canonical
+	// content for review without creating a partial keyed projection.
+	if incomplete {
+		return schedules, nil, nil
 	}
 	return schedules, inserts, nil
 }
