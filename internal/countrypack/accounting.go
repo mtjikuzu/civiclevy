@@ -18,6 +18,7 @@ const (
 
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
+	FX                FXPolicy         `json:"fx"`
 	AdjustmentReasons []string         `json:"adjustmentReasons"`
 	Vouchers          VoucherPolicy    `json:"vouchers"`
 	SetOff            SetOffPolicy     `json:"setOff"`
@@ -110,6 +111,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := p.checkAccountingApprovals(); err != nil {
+		return err
+	}
+	if err := p.Accounting.FX.validate(p); err != nil {
 		return err
 	}
 	return p.Accounting.Interest.validate(p)

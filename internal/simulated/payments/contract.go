@@ -35,6 +35,7 @@ type Target struct {
 type Evidence struct {
 	PaymentReference string  `json:"payment_reference"`
 	Amount           string  `json:"amount"`
+	SettledAmount    *string `json:"settled_amount,omitempty"`
 	Currency         string  `json:"currency"`
 	ValueDate        string  `json:"value_date"`
 	Channel          string  `json:"channel"`
@@ -75,15 +76,23 @@ func BuildPaymentCleared(in Message, scale int) (PaymentCleared, []api.FieldErro
 	if in.Target != nil && !in.Target.valid() {
 		issues = append(issues, api.FieldError{Pointer: "/target", Reason: "target_invalid", Detail: "Supply a registration and tax type, liability, plan or purpose."})
 	}
-	_, minor, err := domain.ParseMoneyInput(in.Amount, scale)
-	if err != nil || minor <= 0 {
-		issues = append(issues, api.FieldError{Pointer: "/amount", Reason: "amount_scale_invalid", Detail: "Supply a positive decimal within the pack scale."})
+	normalise := func(pointer, input string) string {
+		_, minor, err := domain.ParseMoneyInput(input, scale)
+		if err != nil || minor <= 0 {
+			issues = append(issues, api.FieldError{Pointer: pointer, Reason: "amount_scale_invalid", Detail: "Supply a positive decimal within the pack scale."})
+			return ""
+		}
+		amount, _ := domain.NewMoney(in.Currency, scale, minor)
+		return amount.String()
+	}
+	in.Amount = normalise("/amount", in.Amount)
+	if in.SettledAmount != nil {
+		settled := normalise("/settled_amount", *in.SettledAmount)
+		in.SettledAmount = &settled
 	}
 	if len(issues) > 0 {
 		return PaymentCleared{}, issues
 	}
-	amount, _ := domain.NewMoney(in.Currency, scale, minor)
-	in.Amount = amount.String()
 	return PaymentCleared{PayloadSchema: domain.VersionOne(SchemaPaymentCleared), Evidence: in.Evidence}, nil
 }
 
