@@ -26,6 +26,12 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	if err := s.enableLedgerVouchers(movements); err != nil {
 		return nil, err
 	}
+	s.penalties, err = RegisterRequestKind(s, RequestKind[penaltyImposition]{
+		Name: penaltyKind, Permission: makeRequest, Validate: s.validatePenalty, Post: movements.postPenalty,
+	})
+	if err != nil {
+		return nil, err
+	}
 	s.waivers, err = RegisterRequestKind(s, RequestKind[waiver]{
 		Name: waiverKind, Permission: makeRequest,
 		Validate: s.validateWaiver, Post: movements.postWaiver,

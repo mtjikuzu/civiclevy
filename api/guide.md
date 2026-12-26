@@ -748,6 +748,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/receipts/{receipt}/problem-reports` | `post_api_v1_receipts_receipt_problem_reports` |
 | GET | `/api/v1/problem-payments/{problem}` | `get_api_v1_problem_payments_problem` |
 | POST | `/api/v1/problem-payments/{problem}/verification` | `post_api_v1_problem_payments_problem_verification` |
+| POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
@@ -2677,6 +2678,42 @@ response is `422 reason_required` at `/reason`. Rejection ends the request.
 A returned request appears as `sent_back` in the maker's queue with the
 reason. The maker can cancel it or correct and resubmit the same request.
 Resubmission validates the corrected payload and pins a fresh schedule.
+
+### Penalty journals
+
+An accounting officer can impose a penalty on an existing liability with
+`POST /api/v1/liabilities/LIAB-42/penalties`. To charge the account directly,
+use its reference in the same path, for example
+`POST /api/v1/liabilities/ACC-1/penalties`. Approval then opens a separate
+penalty liability due on the local posting day.
+
+This illustrative late-registration draft is at the reference pack cap.
+
+```json
+{
+  "penalty_kind": "late_registration",
+  "basis": "0.00",
+  "amount": "500.00",
+  "evidence_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+Save corrections on the same target with `request_reference` and `revision`.
+Submit through the shared submission route for a P1 voucher. Supply the tax
+basis and the proposed amount as decimals in ledger currency. A fixed cap
+allows a zero basis. For `underpayment` the illustrative cap is the full tax
+basis, so a basis of `499.99` cannot support a charge of `500.00`.
+The officer determines the amount for both kinds.
+
+| Submission error (422) | Pointer | Correction |
+| --- | --- | --- |
+| `penalty_kind_unknown` | `/penalty_kind` | Choose a kind from `accounting.penalties`. |
+| `amount_above_cap` | `/amount` | Check the basis and keep the amount within the pack cap. |
+| `evidence_required` | `/evidence_sha256` | Supply the 64-digit hexadecimal SHA-256 hash of the evidence. |
+
+A different officer approves the request. Approval posts the penalty under
+`LRPEN`, records the basis and charge, and queues a notice for the owner.
+The notice includes the liability, component, dates and amount.
 
 ### Waiver journals
 

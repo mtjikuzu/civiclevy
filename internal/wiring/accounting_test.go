@@ -132,7 +132,7 @@ func appendAccountingHandoffEvent(t *testing.T, filingStore *store.Store, id str
 	return event
 }
 
-func seedAccountingWiringHandoff(t *testing.T, registryStore, filingStore *store.Store, instant time.Time) {
+func seedAccountingOwner(t *testing.T, registryStore *store.Store, instant time.Time) {
 	t.Helper()
 	for _, statement := range []string{
 		`INSERT INTO party_application
@@ -157,6 +157,11 @@ func seedAccountingWiringHandoff(t *testing.T, registryStore, filingStore *store
 			t.Fatalf("seed accounting wiring registry owner: %v", err)
 		}
 	}
+}
+
+func seedAccountingWiringHandoff(t *testing.T, registryStore, filingStore *store.Store, instant time.Time) {
+	t.Helper()
+	seedAccountingOwner(t, registryStore, instant)
 	statements := []string{
 		`INSERT INTO registration_view
 		 (registration_reference, taxpayer_reference, tax_type, office, state, view_state, revision)
