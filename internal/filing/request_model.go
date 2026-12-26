@@ -60,6 +60,7 @@ type RequestHistoryEntry struct {
 // RequestView is the served shape of one Filing request. Extension requests
 // carry the requested length and both due dates; every kind shares the rest.
 type RequestView struct {
+	Issues           []AssessmentIssue     `json:"issues,omitempty"`
 	Reference        string                `json:"reference"`
 	Kind             string                `json:"kind"`
 	SubjectKind      string                `json:"subject_kind"`

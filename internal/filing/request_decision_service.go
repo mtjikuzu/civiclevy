@@ -26,7 +26,7 @@ var decisionStaffRoles = []auth.Role{
 func (s *RequestService) DecideRequest(ctx context.Context, actor auth.Principal,
 	ref string, in RequestDecisionInput,
 ) (RequestView, error) {
-	if err := requireDecisionActor(actor); err != nil {
+	if err := requireVoteActor(actor); err != nil {
 		return RequestView{}, err
 	}
 	decision, reason, err := validateDecisionInput(in)
@@ -114,6 +114,9 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	if err := checkDeciderSeparation(ctx, tx, actor, req); err != nil {
 		return RequestView{}, decisionEffect{}, err
 	}
+	if err := requireDecisionActor(actor); err != nil {
+		return RequestView{}, decisionEffect{}, err
+	}
 	record, cancellation, err := s.loadDecisionRecord(ctx, tx, actor, req)
 	if err != nil {
 		return RequestView{}, decisionEffect{}, err
@@ -135,6 +138,9 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	}
 	d := decisionContext{req: req, record: record, cancellation: cancellation,
 		now: now, day: day, actor: actor}
+	if err := validateReviewDecision(req.Kind, decision, reason); err != nil {
+		return RequestView{}, decisionEffect{}, err
+	}
 	switch decision {
 	case RequestDecisionApprove:
 		return s.approveRequest(ctx, tx, d, review, stored, next, reason)
@@ -161,6 +167,14 @@ func (s *RequestService) loadDecisionRecord(ctx context.Context, tx pgx.Tx,
 		return obligationRecord{}, nil, err
 	}
 	return record, cancellation, nil
+}
+
+// Capture staff reach the separation check before the pinned role check.
+func requireVoteActor(actor auth.Principal) error {
+	if actor.ID != "" && actor.HasAnyRole("capture_officer", "capture_supervisor", "intake_officer") {
+		return nil
+	}
+	return requireDecisionActor(actor)
 }
 
 func requireDecisionActor(actor auth.Principal) error {
@@ -228,7 +242,7 @@ func loadReturnSubjectDecisionRecord(ctx context.Context, tx pgx.Tx,
 		return loadReattributionDecisionRecord(ctx, tx, req)
 	case RequestKindCancellation:
 		return loadCancellationDecisionRecord(ctx, tx, req)
-	case RequestKindOfficerRevision, RequestKindAmendmentReview:
+	case RequestKindOfficerRevision, RequestKindAmendmentReview, RequestKindRejectionReview:
 		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	default:
@@ -673,6 +687,10 @@ func (s *RequestService) endRequest(ctx context.Context, tx pgx.Tx,
 		}
 	case RequestKindExtension, RequestKindExtensionOverride:
 		if err := publishExtensionDecision(ctx, tx, d, ev); err != nil {
+			return RequestView{}, err
+		}
+	case RequestKindRejectionReview:
+		if err := s.finishRejectionReview(ctx, tx, d, reason); err != nil {
 			return RequestView{}, err
 		}
 	case RequestKindAmendmentReview:

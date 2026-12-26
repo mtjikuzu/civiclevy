@@ -1708,6 +1708,22 @@ assessment and supersession, and publishes `filing_revision_notice` with the
 changed boxes when Accounting acknowledges the new version; if the standing
 version changed since the proposal, the approval answers `409` `request_changed`.
 
+A captured version that fails a blocking rule waits in `awaiting_approval`.
+Its assessment has outcome `failed`, lists each rule, pointer and reason in
+`issues`, and has no assessed amount or Accounting handoff. A checker finds it
+through `GET /api/v1/filing-work?kind=rejection_review`. The capturing officers
+and anyone who resolved a discrepancy cannot decide the request.
+
+For a `rejection_review`, use `reject` with a reason to confirm rejection.
+The owner receives one rejection notice listing the issues. An authority
+revision ends without an owner notice. If no version stands, the obligation
+returns to its state for the current statutory day. Use `send_back` with a
+reason to open a draft based on the failed version. The filer reads the
+comments in the draft's `reason`, edits the draft
+and submits it with `confirm_supersede` set to true. A valid submission
+withdraws the review and replaces the failed version with a linked version
+for assessment. The original content and failed assessment remain readable.
+
 For a deemed assessment request, an enforcement manager approves, sends back or
 rejects. On approval a version of kind `deemed` is created on the obligation's
 return, assessed and handed over like any other, and the obligation stays

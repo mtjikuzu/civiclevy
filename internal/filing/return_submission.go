@@ -235,6 +235,15 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
+	corrected, err := replaceSentBackCapture(ctx, tx, record, actor, command)
+	if err != nil {
+		return ReturnVersionView{}, err
+	}
+	// Review an amendment against the version it would supersede. A failed
+	// capture may be incomplete and cannot supply a baseline for tax due.
+	if corrected && record.taxReturn.StandingVersion > 0 {
+		record.draft.BasedOnVersion = record.taxReturn.StandingVersion
+	}
 	versionNo, digest, kind, err := s.acceptVersionInTx(ctx, tx, actor, versionAcceptance{
 		record: record, definition: definition, content: content,
 		acknowledged: acknowledged, command: command,
@@ -242,9 +251,11 @@ func (s *ReturnService) submitInTx(ctx context.Context, tx pgx.Tx, actor auth.Pr
 	if err != nil {
 		return ReturnVersionView{}, err
 	}
-	if _, err := applyAmendmentReviewIfNeeded(ctx, tx, s.pack, command.ref,
-		versionNo, command.now); err != nil {
-		return ReturnVersionView{}, err
+	if !corrected || record.taxReturn.StandingVersion > 0 {
+		if _, err := applyAmendmentReviewIfNeeded(ctx, tx, s.pack, command.ref,
+			versionNo, command.now); err != nil {
+			return ReturnVersionView{}, err
+		}
 	}
 	if err := removeSubmittedDraft(ctx, tx, command.ref); err != nil {
 		return ReturnVersionView{}, err

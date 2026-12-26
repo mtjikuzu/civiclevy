@@ -358,7 +358,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 			"/changed_fields", "/changes", "/corrections", "/currency", "/declared_tax_due",
 			"/digest", "/due_date", "/effective_date", "/filed_at", "/filed_on", "/kind",
 			"/next_state", "/notice_number", "/obligation", "/offset_days", "/period_end",
-			"/period_start", "/previous_state", "/prior_version", "/receipt_reference",
+			"/period_start", "/previous_state", "/prior_version", "/reason", "/receipt_reference",
 			"/registration_reference", "/return", "/return_type", "/revision", "/schema_id",
 			"/schema_version", "/step", "/target", "/target_kind", "/tax_due_change", "/tax_type",
 			"/taxpayer_reference", "/version",
