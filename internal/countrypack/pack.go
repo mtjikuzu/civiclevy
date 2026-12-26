@@ -26,6 +26,7 @@ type Pack struct {
 	ApprovalSchedules map[string]ApprovalSchedule `json:"approvalSchedules,omitempty"`
 	Evidence          EvidenceRules               `json:"evidence"`
 	Filing            FilingPolicy                `json:"filing"`
+	Accounting        AccountingPolicy            `json:"accounting"`
 	RegistryAccess    RegistryAccess              `json:"registryAccess"`
 	AccountBinding    struct {
 		Maximum       int `json:"maximum"`
@@ -59,6 +60,9 @@ type Pack struct {
 	Districts         []District     `json:"districts,omitempty"`
 	Roles             []Role         `json:"roles"`
 	RelationshipKinds []string       `json:"relationshipKinds,omitempty"`
+
+	// Permissions maps operations to role codes. Missing operations grant nothing.
+	Permissions map[string][]string `json:"permissions,omitempty"`
 
 	Identity                       Identity                 `json:"identity"`
 	LegalForms                     []LegalForm              `json:"legalForms"`

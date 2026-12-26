@@ -1,0 +1,123 @@
+asyncapi: 3.1.0
+info:
+  title: CivicLevy Accounting event catalogue
+  version: 1.0.0
+  description: |
+    Accounting publishes CloudEvents 1.0 from urn:civiclevy:accounting with
+    type io.civiclevy.accounting.<action>. Each message describes the data
+    of one event. Delivery is at least once. Consumers deduplicate retries.
+    Payloads carry schema_id and schema_version. Breaking changes require
+    a new version. Instants are in UTC and days follow the pack time zone.
+defaultContentType: application/json
+x-catalogue:
+  liability_handoff_acknowledged:
+    - '#/channels/accounting/messages/liability_handoff_acknowledged'
+  liability_handoff_refused:
+    - '#/channels/accounting/messages/liability_handoff_refused'
+  liability_handoff_requested:
+    - '#/channels/handoff/messages/liability_handoff_requested'
+channels:
+  accounting:
+    address: accounting.liability_handoffs
+    x-source: urn:civiclevy:accounting
+    messages:
+      liability_handoff_acknowledged:
+        summary: Accounting applied all ordered entries in one journal.
+        x-actions: [liability_handoff_acknowledged]
+        payload: {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
+      liability_handoff_refused:
+        summary: Accounting refused the handoff and posted no entries.
+        x-actions: [liability_handoff_refused]
+        payload: {$ref: '#/components/schemas/LiabilityHandoffRefused'}
+  handoff:
+    address: filing.liability_handoffs
+    x-source: urn:civiclevy:filing
+    messages:
+      liability_handoff_requested:
+        summary: Filing requests a set of postings and reversals in entry order.
+        x-actions: [liability_handoff_requested]
+        payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
+operations:
+  accounting:
+    action: send
+    channel: {$ref: '#/channels/accounting'}
+  handoff:
+    action: receive
+    channel: {$ref: '#/channels/handoff'}
+components:
+  schemas:
+    Event:
+      type: object
+      required: [specversion, id, source, type, subject, time, sequence, data]
+      properties:
+        specversion: {type: string, const: '1.0'}
+        id: {type: string, minLength: 1}
+        source: {type: string, const: 'urn:civiclevy:accounting'}
+        type: {type: string, pattern: '^io\.civiclevy\.accounting\.'}
+        subject: {type: string, minLength: 1}
+        time: {type: string, format: date-time}
+        revision: {type: integer, minimum: 0}
+        sequence: {type: integer, minimum: 1}
+        data:
+          oneOf:
+            - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
+            - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
+    LiabilityHandoffAcknowledged:
+      type: object
+      required: [schema_id, schema_version, handoff_reference, business_references, journal_reference, acknowledged_at]
+      properties:
+        schema_id: {type: string, const: LiabilityHandoffAcknowledged}
+        schema_version: {type: integer, const: 1}
+        handoff_reference: {type: string, minLength: 1}
+        business_references: {type: array, minItems: 1, items: {type: string, minLength: 1}}
+        journal_reference: {type: string, minLength: 1}
+        acknowledged_at: {type: string, format: date-time}
+    LiabilityHandoffEntry:
+      type: object
+      required: [kind, business_reference, version_no, amount, currency]
+      properties:
+        kind: {type: string, enum: [post, reverse]}
+        business_reference: {type: string, minLength: 1, description: '<return reference>/v<version>/<post or reverse>/<sequence>; unique across entries.'}
+        version_no: {type: integer, minimum: 1}
+        amount: {type: string, pattern: '^-?[0-9]{1,14}(\.[0-9]{1,9})?$', description: 'Signed decimal string at the pack scale; zero is allowed.'}
+        currency: {type: string, minLength: 1}
+        reverses: {type: string, description: 'Required for a reverse entry; names the earlier post entry business reference being reversed.'}
+    LiabilityHandoffLateness:
+      type: object
+      required: [days_late, nil, deemed, late_filings_in_lookback]
+      properties:
+        days_late: {type: integer, minimum: 0}
+        nil: {type: boolean}
+        deemed: {type: boolean}
+        late_filings_in_lookback: {type: integer, minimum: 0}
+    LiabilityHandoffRefused:
+      type: object
+      required: [schema_id, schema_version, handoff_reference, reason]
+      properties:
+        schema_id: {type: string, const: LiabilityHandoffRefused}
+        schema_version: {type: integer, const: 1}
+        handoff_reference: {type: string, minLength: 1}
+        reason: {type: string, minLength: 1}
+    LiabilityHandoffRequested:
+      type: object
+      required: [schema_id, schema_version, handoff_reference, registration_reference, taxpayer_reference, tax_type, return_reference, return_type, period_start, period_end, cause, entries, due_date, statutory_due_date, filed_at, filed_on, first_filed_on, lateness, refund_verify_hold]
+      properties:
+        schema_id: {type: string, const: LiabilityHandoffRequested}
+        schema_version: {type: integer, const: 1}
+        handoff_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        return_reference: {type: string, minLength: 1}
+        return_type: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        cause: {type: string, enum: [first_posting, supersede, cancel, restore, deemed_replacement]}
+        entries: {type: array, minItems: 1, items: {$ref: '#/components/schemas/LiabilityHandoffEntry'}}
+        due_date: {type: string, format: date}
+        statutory_due_date: {type: string, format: date}
+        filed_at: {type: string, format: date-time}
+        filed_on: {type: string, format: date}
+        first_filed_on: {type: string, format: date}
+        lateness: {$ref: '#/components/schemas/LiabilityHandoffLateness'}
+        refund_verify_hold: {type: boolean, description: 'True when Filing flags the credit for refund verification.'}

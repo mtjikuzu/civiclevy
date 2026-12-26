@@ -19,7 +19,8 @@ func TestAccountingMigrations(t *testing.T) {
 		"00001_accounting_schema_roles.sql",
 		"00002_accounting_journal.sql",
 		"00003_accounting_outbox.sql",
-		"00004_job_run.sql",
+		"00004_registration_view.sql",
+		"00005_job_run.sql",
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("accounting migrations = %v, want %v", entries, want)
@@ -37,7 +38,7 @@ func TestAccountingMigrations(t *testing.T) {
 }
 
 // The shared template applies the SQL migrations without runtime grants.
-func TestAccountingOpensTemplateWithoutReplayingMigrations(t *testing.T) {
+func TestAccountingInitializesWithoutReplayingMigrations(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	url := storetest.MigratedURL(t)
@@ -51,8 +52,8 @@ func TestAccountingOpensTemplateWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version, err := st.SchemaVersion(ctx); err != nil || version != 4 {
-			t.Fatalf("Accounting version = %d, %v, want 4", version, err)
+		if version, err := st.SchemaVersion(ctx); err != nil || version != 5 {
+			t.Fatalf("Accounting version = %d, %v, want 5", version, err)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("Accounting migration history changed from %s to %s", before, after)

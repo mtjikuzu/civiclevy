@@ -36,6 +36,7 @@ const (
 )
 
 const (
+	jsonNull           = "null"
 	pointerTin         = "/tin"
 	pointerReturnType  = "/return_type"
 	pointerPeriodStart = "/period_start"
@@ -93,7 +94,7 @@ type AttachmentList []AttachmentInput
 // keyed by checklist code.
 func (l *AttachmentList) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || string(trimmed) == "null" {
+	if len(trimmed) == 0 || string(trimmed) == jsonNull {
 		*l = nil
 		return nil
 	}
@@ -157,7 +158,7 @@ func decodeAttachmentFields(item map[string]json.RawMessage) (AttachmentInput, e
 
 func decodeOptionalString(item map[string]json.RawMessage, key string, dst *string) error {
 	raw, present := item[key]
-	if !present || string(bytes.TrimSpace(raw)) == "null" {
+	if !present || string(bytes.TrimSpace(raw)) == jsonNull {
 		return nil
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {

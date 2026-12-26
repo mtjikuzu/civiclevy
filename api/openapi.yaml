@@ -1178,6 +1178,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/capture-discrepancies/{id}/resolution:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string }, example: discrepancy-example-1 }
+    post:
+      operationId: post_api_v1_capture_discrepancies_id_resolution
+      tags: [Filing]
+      summary: Resolve one paper capture difference
+      description: Send either pass value or a correction at the listed discrepancy revision. A blank side can be selected with null. The pinned form checks the value. The last decision moves the document to captured. A stale decision receives 409 stale_revision and a completed capture receives 409 capture_already_complete.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [capture_supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: true
+        requires_principal: true
+        description: Only a capture supervisor in the document's office and segment who keyed neither pass may review differences. Either contributor receives 403 separation_of_duties, other roles receive 403 role_missing and an out-of-scope supervisor receives 403 office_scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CaptureResolutionRequest' }
+            examples:
+              example: { $ref: '#/components/examples/CaptureResolutionRequestExample' }
+      responses:
+        '200':
+          description: The saved decision and resulting paper document state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaptureResolution' }
+              examples:
+                example: { $ref: '#/components/examples/CaptureResolutionExample' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/deemed-assessments:
     post:
       operationId: post_api_v1_deemed_assessments
@@ -2347,6 +2387,35 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/paper-documents/{document}/discrepancies:
+    parameters:
+      - { name: document, in: path, required: true, schema: { type: string }, example: paper-example-1 }
+    get:
+      operationId: get_api_v1_paper_documents_document_discrepancies
+      tags: [Filing]
+      summary: List unresolved differences between two capture passes
+      description: Each differing box or schedule cell appears once in pointer order with both values. A missing value appears as null. Matching fields and resolved differences are omitted.
+      x-access-policy:
+        roles: [capture_supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: true
+        requires_principal: true
+        description: Only a capture supervisor in the document's office and segment who keyed neither pass may review differences. Either contributor receives 403 separation_of_duties, other roles receive 403 role_missing and an out-of-scope supervisor receives 403 office_scope.
+      responses:
+        '200':
+          description: Outstanding capture discrepancies
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CaptureDiscrepancy' }
+              examples:
+                example: { $ref: '#/components/examples/CaptureDiscrepanciesExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/paper-documents/{document}/discard:
     parameters:
@@ -16008,6 +16077,34 @@ components:
           type: object
           description: Schedule content keyed by schedule code.
           additionalProperties: true
+    CaptureDiscrepancy:
+      type: object
+      additionalProperties: false
+      required: [id, pointer, pass1_value, pass2_value, revision]
+      properties:
+        id: { type: string }
+        pointer: { type: string, description: Return box or one-based schedule cell pointer. }
+        pass1_value: { $ref: '#/components/schemas/CaptureValue' }
+        pass2_value: { $ref: '#/components/schemas/CaptureValue' }
+        revision: { type: integer, minimum: 1 }
+    CaptureResolution:
+      type: object
+      required: [id, revision, resolved_value, document_state]
+      properties:
+        id: { type: string }
+        revision: { type: integer, minimum: 2 }
+        resolved_value: { $ref: '#/components/schemas/CaptureValue' }
+        document_state: { type: string, enum: [in_capture, captured] }
+    CaptureResolutionRequest:
+      type: object
+      additionalProperties: false
+      required: [revision, resolved_value]
+      properties:
+        revision: { type: integer, minimum: 1 }
+        resolved_value: { $ref: '#/components/schemas/CaptureValue' }
+    CaptureValue:
+      type: [string, integer, boolean, 'null']
+      description: A value in the form's wire format, including decimal strings for money. Null selects a blank side.
     PaperBatchReceiptRequest:
       type: object
       additionalProperties: false
@@ -18543,6 +18640,13 @@ components:
     PaperBatchAllocationRejectionRequestExample:
       value:
         reason: Conflict of interest
+    CaptureDiscrepanciesExample:
+      value:
+        - { id: discrepancy-example-1, pointer: /fields/box_01_std_sales, pass1_value: '1200.00', pass2_value: '1250.00', revision: 1 }
+    CaptureResolutionExample:
+      value: { id: discrepancy-example-1, revision: 2, resolved_value: '1250.00', document_state: captured }
+    CaptureResolutionRequestExample:
+      value: { revision: 1, resolved_value: '1250.00' }
     CaptureAttemptRequestExample:
       value:
         fields:

@@ -1,0 +1,193 @@
+package api
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
+	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+)
+
+const (
+	accountingCatalogue = "asyncapi-accounting.yaml"
+	accountingChannel   = "accounting"
+)
+
+func readEventCatalogue(t *testing.T, file string) map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := parseYAML(data)
+	if err != nil {
+		t.Fatalf("%s: %v", file, err)
+	}
+	return asMap(t, spec)
+}
+
+// Only the envelope declares ownership. A channel can also name the
+// source of a message consumed from another module.
+func TestAsyncAPISourcesHaveOneAccountingOwner(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("asyncapi*.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var owners []string
+	for _, file := range files {
+		spec := readEventCatalogue(t, file)
+		source := contractObject(t, spec, "#/components/schemas/Event/properties/source")
+		if source["const"] == "urn:civiclevy:accounting" {
+			owners = append(owners, file)
+		}
+	}
+	if !slices.Equal(owners, []string{accountingCatalogue}) {
+		t.Fatalf("Accounting source owners = %v, want only %s", owners, accountingCatalogue)
+	}
+}
+
+func TestAccountingCatalogueMatchesHandoffContracts(t *testing.T) {
+	t.Parallel()
+	spec := readEventCatalogue(t, accountingCatalogue)
+	if spec["asyncapi"] != "3.1.0" {
+		t.Fatalf("AsyncAPI version = %v", spec["asyncapi"])
+	}
+	for name, raw := range contractObject(t, spec, "#/components/schemas") {
+		validateSchema(spec, asMap(t, raw), name, 0, map[string]bool{}, t.Errorf)
+	}
+	assertSchema(t, spec, "Event", reflect.TypeOf(simulated.OutboxEvent{}), nil, true)
+	filingSpec := filingDocument(t)
+	for name, dto := range map[string]any{
+		"LiabilityHandoffRequested":    accounting.LiabilityHandoffRequested{},
+		"LiabilityHandoffEntry":        accounting.LiabilityHandoffEntry{},
+		"LiabilityHandoffLateness":     accounting.LiabilityHandoffLateness{},
+		"LiabilityHandoffAcknowledged": accounting.LiabilityHandoffAcknowledged{},
+		"LiabilityHandoffRefused":      accounting.LiabilityHandoffRefused{},
+	} {
+		assertSchema(t, spec, name, reflect.TypeOf(dto), nil, true)
+		if !reflect.DeepEqual(schemaMap(t, spec, name), schemaMap(t, filingSpec, name)) {
+			t.Errorf("Accounting and Filing disagree on %s", name)
+		}
+	}
+	checkHandoffChannels(t, spec, filingSpec)
+}
+
+func checkHandoffChannels(t *testing.T, spec, filingSpec map[string]any) {
+	t.Helper()
+	for channel, direction := range map[string]string{accountingChannel: "send", "handoff": "receive"} {
+		op := contractObject(t, spec, "#/operations/"+channel)
+		if op["action"] != direction || asMap(t, op["channel"])["$ref"] != "#/channels/"+channel {
+			t.Errorf("expected %s on %s channel, got %v", direction, channel, op)
+		}
+	}
+	for _, tc := range []struct {
+		action, channel, source, schema string
+	}{
+		{filing.ActionLiabilityHandoffRequested, "handoff", filing.Source, filing.SchemaLiabilityHandoffRequested},
+		{simulated.ActionLiabilityHandoffAcknowledged, accountingChannel, simulated.Source, filing.SchemaLiabilityHandoffAcknowledged},
+		{simulated.ActionLiabilityHandoffRefused, accountingChannel, simulated.Source, filing.SchemaLiabilityHandoffRefused},
+	} {
+		channel := contractObject(t, spec, "#/channels/"+tc.channel)
+		if channel["x-source"] != tc.source || channel["address"] != contractObject(t, filingSpec, "#/channels/"+tc.channel)["address"] {
+			t.Errorf("wrong source or address for %s", tc.action)
+		}
+		links := stringList(t, asMap(t, spec["x-catalogue"])[tc.action])
+		if !slices.Equal(links, []string{"#/channels/" + tc.channel + "/messages/" + tc.action}) {
+			t.Fatalf("catalogue links for %s = %v", tc.action, links)
+		}
+		message := contractObject(t, spec, links[0])
+		if !slices.Equal(stringList(t, message["x-actions"]), []string{tc.action}) ||
+			asMap(t, message["payload"])["$ref"] != "#/components/schemas/"+tc.schema {
+			t.Errorf("wrong action or payload for %s", tc.action)
+		}
+	}
+}
+
+func TestFilingRequestReachesAccounting(t *testing.T) {
+	t.Parallel()
+	request, err := filing.BuildLiabilityHandoffRequested(filing.HandoffRequestInput{
+		HandoffReference: "HND-000042", RegistrationReference: "CLREG-0000000000000042",
+		TaxpayerReference: "TP-000007", TaxType: "vat", ReturnReference: "RET-000008", ReturnType: "vat_return",
+		PeriodStart: "2027-01-01", PeriodEnd: "2027-02-01", Cause: filing.HandoffCauseSupersede,
+		Entries: []filing.HandoffEntryInput{
+			{Kind: filing.HandoffEntryReverse, VersionNo: 1, Sequence: 1, Amount: "125.00", Currency: "example", Reverses: "RET-000008/v1/post/1"},
+			{Kind: filing.HandoffEntryPost, VersionNo: 2, Sequence: 1, Amount: "-30.25", Currency: "example"},
+		},
+		DueDate: "2027-02-22", StatutoryDueDate: "2027-02-20",
+		FiledAt: time.Date(2027, 2, 26, 9, 30, 0, 0, time.UTC), FiledOn: "2027-02-26", FirstFiledOn: "2027-02-25",
+		Lateness: filing.LiabilityHandoffLateness{DaysLate: 3, LateFilingsInLookback: 2}, RefundVerifyHold: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := filing.NewEvent("evt-request", filing.ActionLiabilityHandoffRequested,
+		request.RegistrationReference, 1, 1, request.FiledAt, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHandoffFixture(t, event.Action(), request, event.Data, accounting.ReadLiabilityHandoffRequested)
+}
+
+func TestAccountingRepliesReachFiling(t *testing.T) {
+	t.Parallel()
+	const handoff = "HND-000042"
+	at := time.Date(2027, 2, 26, 9, 30, 5, 0, time.UTC)
+	refs := []string{"RET-000008/v1/reverse/1", "RET-000008/v2/post/1"}
+	ack, err := accounting.BuildLiabilityHandoffAcknowledged(handoff, refs, "JRN-000015", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ackEvent, err := simulated.NewEvent("evt-ack", simulated.ActionLiabilityHandoffAcknowledged, handoff, 1, 1, at, ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHandoffFixture(t, ackEvent.Action(), ack, ackEvent.Data, filing.ReadLiabilityHandoffAcknowledged)
+
+	refusal, err := accounting.BuildLiabilityHandoffRefused(handoff, "reversal_target_not_posted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusalEvent, err := simulated.NewEvent("evt-refusal", simulated.ActionLiabilityHandoffRefused, handoff, 1, 2, at, refusal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkHandoffFixture(t, refusalEvent.Action(), refusal, refusalEvent.Data, filing.ReadLiabilityHandoffRefused)
+}
+
+// Compare the raw fixture with each stage independently so neither a decoder
+// default nor an envelope that adds schema markers can mask a dropped field.
+func checkHandoffFixture[T any](t *testing.T, action string, built any, data json.RawMessage, read func([]byte) (T, error)) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "handoff", action+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := asMap(t, normalizeJSON(t, json.RawMessage(raw)))
+	spec := readEventCatalogue(t, accountingCatalogue)
+	schema := schemaMap(t, spec, asString(t, want["schema_id"]))
+	properties := asMap(t, schema["properties"])
+	for _, key := range []string{"schema_id", "schema_version"} {
+		if !valuesEqual(asMap(t, properties[key])["const"], want[key]) {
+			t.Errorf("%s: %s disagrees with fixture", action, key)
+		}
+	}
+	for _, failure := range validateValueAgainstSchema(spec, schema, want, action, 0) {
+		t.Error(failure)
+	}
+	parsed, err := read(data)
+	if err != nil {
+		t.Fatalf("%s parser: %v", action, err)
+	}
+	for stage, got := range map[string]any{"builder": built, "outbox": data, "parser": parsed} {
+		if !jsonEqual(t, got, want) {
+			t.Errorf("%s %s = %v, want %v", action, stage, normalizeJSON(t, got), want)
+		}
+	}
+}

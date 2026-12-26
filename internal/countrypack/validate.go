@@ -56,6 +56,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkLanguages,
 		func() error { return p.checkNotices(now) },
 		p.checkCatalogues,
+		p.checkPermissions,
 		p.checkApprovalSchedules,
 		p.checkRegistryAccess,
 		p.checkCrossReferences,
@@ -92,6 +93,7 @@ func (p *Pack) validate(now time.Time) error {
 		p.checkCredential,
 		p.checkCredentialValidity,
 		p.checkFiling,
+		p.checkAccounting,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
