@@ -393,9 +393,9 @@ func (s *DeemedAssessmentService) updateDraftInTx(ctx context.Context, tx pgx.Tx
 	if !found {
 		return DeemedAssessmentView{}, domain.ErrNotFound
 	}
-	if req.State != RequestStateDraft {
+	if req.State != RequestStateDraft && req.State != RequestStateSentBack {
 		return DeemedAssessmentView{}, domain.NewConflict(domain.ReasonInvalidState,
-			requestPointerRequest, "only a draft deemed assessment can be updated")
+			requestPointerRequest, "only a draft or sent back deemed assessment can be updated")
 	}
 	if req.Revision != norm.revision {
 		return DeemedAssessmentView{}, domain.NewConflict(domain.ReasonStaleRevision,
@@ -471,9 +471,9 @@ func (s *DeemedAssessmentService) submitDraftInTx(ctx context.Context, tx pgx.Tx
 	if !found {
 		return DeemedAssessmentView{}, domain.ErrNotFound
 	}
-	if req.State != RequestStateDraft {
+	if req.State != RequestStateDraft && req.State != RequestStateSentBack {
 		return DeemedAssessmentView{}, domain.NewConflict(domain.ReasonInvalidState,
-			requestPointerRequest, "only a draft deemed assessment can be submitted")
+			requestPointerRequest, "only a draft or sent back deemed assessment can be submitted")
 	}
 	rec, err := s.lockedEligibleObligation(ctx, tx, actor, record.Obligation, day)
 	if err != nil {
@@ -596,7 +596,13 @@ func requireDeemedScope(actor auth.Principal, rec obligationRecord,
 func (s *DeemedAssessmentService) checkDeemedEligible(ctx context.Context, tx pgx.Tx,
 	rec obligationRecord, day string,
 ) error {
-	if !s.pack.DeemedEligible(rec.ReturnType) {
+	return checkDeemedEligibility(ctx, tx, s.pack, rec, day)
+}
+
+func checkDeemedEligibility(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
+	rec obligationRecord, day string,
+) error {
+	if !pack.DeemedEligible(rec.ReturnType) {
 		return domain.NewConflict(domain.ReasonDeemedNotEligible, deemedPointerObligation,
 			"the pack does not make this return type eligible for a deemed assessment")
 	}
@@ -608,7 +614,7 @@ func (s *DeemedAssessmentService) checkDeemedEligible(ctx context.Context, tx pg
 		return domain.NewConflict(domain.ReasonActualReturnExists, deemedPointerObligation,
 			"an actual return already exists for the obligation")
 	}
-	escalationDays := s.pack.EscalationDays(rec.TaxType, rec.Segment)
+	escalationDays := pack.EscalationDays(rec.TaxType, rec.Segment)
 	clock, err := ClockObligation(rec.Obligation, day, escalationDays)
 	if err != nil {
 		return err
@@ -964,7 +970,7 @@ func updateDeemedDraft(ctx context.Context, tx pgx.Tx,
 		`UPDATE request SET payload = $2, reason = $3, subject_revision = $4,
 		        revision = revision + 1
 		 WHERE reference = $1 AND revision = $5 AND state = $6`,
-		req.Reference, payload, norm.reason, rec.Revision, req.Revision, RequestStateDraft)
+		req.Reference, payload, norm.reason, rec.Revision, req.Revision, req.State)
 	if err != nil {
 		return fmt.Errorf("update deemed assessment draft %s: %w", req.Reference, err)
 	}
@@ -986,13 +992,21 @@ func updateDeemedDraft(ctx context.Context, tx pgx.Tx,
 func moveDeemedDraftToProposed(ctx context.Context, tx pgx.Tx, p deemedProposal,
 	req *Request, payload, schedule []byte,
 ) error {
+	fromState := req.State
+	round := req.VoteRound
+	if round < 1 {
+		round = 1
+	}
+	if fromState == RequestStateSentBack {
+		round++
+	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE request
 		 SET state = $2, payload = $3, schedule = $4, subject_revision = $5,
-		     revision = revision + 1
-		 WHERE reference = $1 AND revision = $6 AND state = $7`,
+		     revision = revision + 1, vote_round = $6
+		 WHERE reference = $1 AND revision = $7 AND state = $8`,
 		req.Reference, RequestStateProposed, payload, schedule, p.rec.Revision,
-		req.Revision, RequestStateDraft)
+		round, req.Revision, fromState)
 	if err != nil {
 		return fmt.Errorf("propose deemed assessment %s: %w", req.Reference, err)
 	}
@@ -1005,7 +1019,7 @@ func moveDeemedDraftToProposed(ctx context.Context, tx pgx.Tx, p deemedProposal,
 		return err
 	}
 	if err := appendRequestHistory(ctx, tx, requestHistoryInsert{
-		request: req.Reference, sequence: sequence, fromState: RequestStateDraft,
+		request: req.Reference, sequence: sequence, fromState: fromState,
 		toState: RequestStateProposed, cause: requestCauseProposed,
 		actor: string(p.actor.ID), at: p.now,
 	}); err != nil {
@@ -1016,6 +1030,7 @@ func moveDeemedDraftToProposed(ctx context.Context, tx pgx.Tx, p deemedProposal,
 	req.Schedule = schedule
 	req.SubjectRevision = p.rec.Revision
 	req.Revision++
+	req.VoteRound = round
 	return nil
 }
 

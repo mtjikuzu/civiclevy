@@ -15,6 +15,12 @@ const (
 	filingNoticeTypePrefix = "io.civiclevy.filing."
 )
 
+const (
+	noticeFieldDueDate  = "due_date"
+	noticeFieldVersion  = "version"
+	noticeFieldCurrency = "currency"
+)
+
 // SendEvent applies one Filing outbox event. The event carries the family's
 // identifiers and facts only; the receiver adds masked contact details from
 // the taxpayer's registry profile while rendering the pack template.
@@ -129,7 +135,7 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 		}
 	}
 	if action == "filing_reminder" {
-		for _, name := range []string{"due_date", "offset_days", "step"} {
+		for _, name := range []string{noticeFieldDueDate, "offset_days", "step"} {
 			if strings.TrimSpace(fields[name]) == "" {
 				return fmt.Errorf("%w: Filing %s notice missing %s",
 					domain.ErrMalformedPayload, action, name)
@@ -139,16 +145,12 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 	return nil
 }
 
-const (
-	noticeFieldVersion  = "version"
-	noticeFieldCurrency = "currency"
-)
-
 var filingNoticeRequiredFields = map[string][]string{
-	"filing_receipt":             {"receipt_reference"},
-	"filing_assessment_notice":   {"declared_tax_due", "assessed_tax_due", "due_date", noticeFieldVersion},
-	"filing_rejection_notice":    {noticeFieldVersion, balanceReasonField},
-	"filing_revision_notice":     {noticeFieldVersion, "prior_version", noticeFieldCurrency, "change_summary"},
-	"filing_cancellation_notice": {noticeFieldVersion},
-	"filing_correction_appendix": {"assessment_notice_number", "corrections", noticeFieldVersion},
+	"filing_receipt":                  {"receipt_reference"},
+	"filing_assessment_notice":        {"declared_tax_due", "assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
+	"filing_deemed_assessment_notice": {"assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
+	"filing_rejection_notice":         {noticeFieldVersion, balanceReasonField},
+	"filing_revision_notice":          {noticeFieldVersion, "prior_version", noticeFieldCurrency, "change_summary"},
+	"filing_cancellation_notice":      {noticeFieldVersion},
+	"filing_correction_appendix":      {"assessment_notice_number", "corrections", noticeFieldVersion},
 }

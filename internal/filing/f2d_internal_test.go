@@ -13,7 +13,7 @@ func TestF2dLatenessFactsMarksNilDeemedAndFallsBackToFiledOn(t *testing.T) {
 		filedOn:          "2027-02-20",
 		effectiveDueDate: "2027-01-20",
 		nil:              true,
-		kind:             returnKindDeemed,
+		kind:             ReturnKindDeemed,
 	}
 	got, err := latenessFacts(record, 2)
 	if err != nil {

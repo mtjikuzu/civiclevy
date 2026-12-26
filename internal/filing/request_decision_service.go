@@ -16,8 +16,9 @@ import (
 )
 
 var decisionStaffRoles = []auth.Role{
-	auth.RoleMaker, auth.RoleChecker, auth.RoleAuditor,
-	auth.RoleSupervisor, auth.RoleCommissioner, auth.RoleService,
+	auth.RoleAuditor, auth.RoleChecker, auth.RoleCommissioner,
+	auth.RoleEnforcementManager, auth.RoleEnforcementOfficer,
+	auth.RoleMaker, auth.RoleService, auth.RoleSupervisor,
 }
 
 // DecideRequest records one vote on a proposed filing request and applies the
@@ -121,7 +122,7 @@ func (s *RequestService) decideRequestTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return RequestView{}, decisionEffect{}, err
 	}
-	stored, err := loadStoredVotes(ctx, tx, req.Reference)
+	stored, err := loadStoredVotes(ctx, tx, req.Reference, req.VoteRound)
 	if err != nil {
 		return RequestView{}, decisionEffect{}, err
 	}
@@ -207,10 +208,7 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		record, err := loadReturnDecisionRecord(ctx, tx, req.SubjectReference)
 		return record, nil, err
 	}
-	if (req.Kind != RequestKindExtension && req.Kind != RequestKindExtensionOverride &&
-		req.Kind != RequestKindWaiver &&
-		req.Kind != RequestKindElectronicFilingWaiver) ||
-		req.SubjectKind != RequestSubjectObligation {
+	if !obligationRequestKind(req.Kind) || req.SubjectKind != RequestSubjectObligation {
 		return obligationRecord{}, nil,
 			fmt.Errorf("unsupported request %s kind %q", req.Reference, req.Kind)
 	}
@@ -222,6 +220,16 @@ func loadDecisionSubject(ctx context.Context, tx pgx.Tx,
 		return obligationRecord{}, nil, domain.ErrNotFound
 	}
 	return record, nil, nil
+}
+
+func obligationRequestKind(kind string) bool {
+	switch kind {
+	case RequestKindExtension, RequestKindExtensionOverride, RequestKindWaiver,
+		RequestKindDeemedAssessment, RequestKindElectronicFilingWaiver:
+		return true
+	default:
+		return false
+	}
 }
 
 func checkDecisionScope(actor auth.Principal, req Request,
@@ -295,11 +303,11 @@ type storedVote struct {
 }
 
 func loadStoredVotes(ctx context.Context, tx pgx.Tx,
-	ref string,
+	ref string, round int,
 ) ([]storedVote, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT level, voter, decision, reason FROM request_vote
-		 WHERE request = $1 ORDER BY id`, ref)
+		 WHERE request = $1 AND vote_round = $2 ORDER BY id`, ref, round)
 	if err != nil {
 		return nil, fmt.Errorf("list votes for %s: %w", ref, err)
 	}
@@ -408,7 +416,7 @@ func (s *RequestService) approveRequest(ctx context.Context, tx pgx.Tx,
 	}
 	var subject completingSubject
 	if progress.Complete {
-		subject, err = checkCompletingSubject(ctx, tx, d)
+		subject, err = s.checkCompletingSubject(ctx, tx, d)
 		if err != nil {
 			return RequestView{}, decisionEffect{}, err
 		}
@@ -438,7 +446,7 @@ type completingSubject struct {
 	officerRevision officerRevisionSubject
 }
 
-func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
+func (s *RequestService) checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 	d decisionContext,
 ) (completingSubject, error) {
 	switch d.req.Kind {
@@ -463,6 +471,8 @@ func checkCompletingSubject(ctx context.Context, tx pgx.Tx,
 		return completingSubject{}, checkIntakeCorrectionSubject(ctx, tx, d.req)
 	case RequestKindAmendmentReview:
 		return completingSubject{}, checkAmendmentReviewSubject(ctx, tx, &d)
+	case RequestKindDeemedAssessment:
+		return s.deemedCompletingSubject(ctx, tx, d)
 	case RequestKindOfficerRevision:
 		return officerRevisionCompletingSubject(ctx, tx, d.req)
 	case RequestKindCancellation:
@@ -510,6 +520,15 @@ func (s *RequestService) applyCompletingApproval(ctx context.Context, tx pgx.Tx,
 		return s.applyIntakeCorrectionDecision(ctx, tx, d)
 	case RequestKindAmendmentReview:
 		return s.approveAmendmentReviewVersion(ctx, tx, d)
+	case RequestKindDeemedAssessment:
+		if err := s.applyDeemedAssessmentApproval(ctx, tx, d); err != nil {
+			return decisionEffect{}, err
+		}
+		if err := moveRequestState(ctx, tx, &d.req, RequestStateApproved,
+			requestCauseApproved, d.actor, d.now); err != nil {
+			return decisionEffect{}, err
+		}
+		return decisionEffect{}, nil
 	case RequestKindOfficerRevision:
 		return s.applyOfficerRevisionDecision(ctx, tx, d, subject.officerRevision)
 	case RequestKindCancellation:
@@ -650,10 +669,15 @@ func decodeExtensionPayload(req Request) (ExtensionPayload, error) {
 func insertVote(ctx context.Context, tx pgx.Tx, d decisionContext, level int,
 	decision, reason string,
 ) error {
+	round := d.req.VoteRound
+	if round < 1 {
+		round = 1
+	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO request_vote (request, level, voter, decision, reason, recorded_at)
-		 VALUES ($1, $2, $3, $4, $5, $6)`,
-		d.req.Reference, level, string(d.actor.ID), decision, reason, d.now.UTC())
+		`INSERT INTO request_vote
+		 (request, level, voter, decision, reason, recorded_at, vote_round)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		d.req.Reference, level, string(d.actor.ID), decision, reason, d.now.UTC(), round)
 	if err != nil {
 		return fmt.Errorf("insert request vote for %s: %w", d.req.Reference, err)
 	}
