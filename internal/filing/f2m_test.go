@@ -3,6 +3,7 @@ package filing_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -409,7 +410,7 @@ func f2mAssertRejectionEvents(t *testing.T, st *store.Store, returnRef string) {
 		Version:               2,
 		Reason:                f2mRejectReason,
 	}
-	if notice != wantNotice {
+	if !reflect.DeepEqual(notice, wantNotice) {
 		t.Fatalf("filing_rejection_notice payload = %+v, want %+v", notice, wantNotice)
 	}
 	var last int64

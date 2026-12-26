@@ -1,4 +1,3 @@
-// Package charge computes statutory charges from supplied facts and policy.
 package charge
 
 import (
@@ -62,7 +61,7 @@ func (p Penalty) Calculate(f Facts) (Result, error) {
 	if capped {
 		total = limit
 	}
-	amount, err := domain.NewRoundedMoney(p.Currency, p.Scale, total, p.Rounding)
+	amount, err := zero.RoundMinorUnits(total, p.Rounding)
 	if err != nil {
 		return Result{}, err
 	}

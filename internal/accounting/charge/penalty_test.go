@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	january = "2026-01-01"
-	march   = "2026-03-31"
+	penaltyJanuaryStart = "2026-01-01"
+	penaltyMarchEnd     = "2026-03-31"
 )
 
 func examplePenalty(formula, rate string) Penalty {
@@ -28,11 +28,11 @@ func TestMonthlyPenaltyCapsAtTax(t *testing.T) {
 		through, want string
 		capped        bool
 	}{
-		{march, "3000.00", false},
+		{penaltyMarchEnd, "3000.00", false},
 		{"2026-10-01", "10000.00", true},
 		{"2026-12-31", "10000.00", true},
 	} {
-		got, err := p.Calculate(Facts{TaxMinor: 1_000_000, From: january, Through: tc.through})
+		got, err := p.Calculate(Facts{TaxMinor: 1_000_000, From: penaltyJanuaryStart, Through: tc.through})
 		if err != nil || got.Amount.String() != tc.want || got.Capped != tc.capped {
 			t.Errorf("through %s: got %+v, %v, want %s, capped=%t", tc.through, got, err, tc.want, tc.capped)
 		}
@@ -57,7 +57,7 @@ func TestPenaltyRoundsOnlyAfterSummingAndCapping(t *testing.T) {
 			p := examplePenalty(tc.formula, tc.rate)
 			p.Rule.CapAmount, p.Rule.CapRatio = tc.amount, tc.ratio
 			p.Rounding = domain.HalfEven
-			got, err := p.Calculate(Facts{TaxMinor: tc.tax, From: january, Through: march})
+			got, err := p.Calculate(Facts{TaxMinor: tc.tax, From: penaltyJanuaryStart, Through: penaltyMarchEnd})
 			if err != nil || got.Amount.MinorUnits() != tc.want || got.Capped != tc.capped {
 				t.Fatalf("got %+v, %v, want %d, capped=%t", got, err, tc.want, tc.capped)
 			}
@@ -70,7 +70,7 @@ func TestFirstLateFilingsAreRelievedUpToLookbackCount(t *testing.T) {
 	p := examplePenalty(domain.PercentOfTax, "0.05")
 	p.Rule.WaiveFirst = 2
 	for prior, want := range []int64{0, 0, 10_000} {
-		got, err := p.Calculate(Facts{TaxMinor: 200_000, From: january, Through: january, PriorLateFilings: prior})
+		got, err := p.Calculate(Facts{TaxMinor: 200_000, From: penaltyJanuaryStart, Through: penaltyJanuaryStart, PriorLateFilings: prior})
 		if err != nil || got.Amount.MinorUnits() != want || got.Relieved != (prior < 2) || got.Capped {
 			t.Errorf("prior=%d: got %+v, %v", prior, got, err)
 		}
@@ -81,9 +81,9 @@ func TestPenaltyRejectsInvalidInputsAndMissingRates(t *testing.T) {
 	t.Parallel()
 	p := examplePenalty(domain.PerDayLate, "1")
 	for _, f := range []Facts{
-		{From: "invalid", Through: march}, {From: january, Through: "invalid"},
-		{From: march, Through: january}, {From: january, Through: march, TaxMinor: -1},
-		{From: january, Through: march, PriorLateFilings: -1},
+		{From: "invalid", Through: penaltyMarchEnd}, {From: penaltyJanuaryStart, Through: "invalid"},
+		{From: penaltyMarchEnd, Through: penaltyJanuaryStart}, {From: penaltyJanuaryStart, Through: penaltyMarchEnd, TaxMinor: -1},
+		{From: penaltyJanuaryStart, Through: penaltyMarchEnd, PriorLateFilings: -1},
 	} {
 		if _, err := p.Calculate(f); err == nil {
 			t.Errorf("accepted %+v", f)
@@ -91,12 +91,12 @@ func TestPenaltyRejectsInvalidInputsAndMissingRates(t *testing.T) {
 	}
 	missing := errors.New("missing rate")
 	p.RateOn = func(day string) (domain.Decimal, error) {
-		if day == january {
+		if day == penaltyJanuaryStart {
 			return domain.ParseDecimal("1", 0)
 		}
 		return domain.Decimal{}, missing
 	}
-	if _, err := p.Calculate(Facts{TaxMinor: 100, From: january, Through: march}); !errors.Is(err, missing) {
+	if _, err := p.Calculate(Facts{TaxMinor: 100, From: penaltyJanuaryStart, Through: penaltyMarchEnd}); !errors.Is(err, missing) {
 		t.Fatalf("missing rate after first day: %v", err)
 	}
 }
@@ -107,12 +107,12 @@ func TestFixedAndDailyUseDifferentRateDates(t *testing.T) {
 		p := examplePenalty(formula, "1.25")
 		p.Rule.CapRatio, p.Rule.CapAmount = "", "10"
 		p.RateOn = func(day string) (domain.Decimal, error) {
-			if day == january {
+			if day == penaltyJanuaryStart {
 				return domain.ParseDecimal("1.25", 2)
 			}
 			return domain.ParseDecimal("2.50", 2)
 		}
-		got, err := p.Calculate(Facts{From: january, Through: "2026-01-02"})
+		got, err := p.Calculate(Facts{From: penaltyJanuaryStart, Through: "2026-01-02"})
 		if err != nil || got.Amount.String() != want {
 			t.Errorf("%s: got %+v, %v, want %s", formula, got, err, want)
 		}
@@ -131,7 +131,7 @@ func TestPenaltyRejectsInvalidPolicyAndOverflow(t *testing.T) {
 			t.Parallel()
 			p := examplePenalty(domain.PercentOfTax, "2")
 			change(&p)
-			if _, err := p.Calculate(Facts{From: january, Through: january, TaxMinor: math.MaxInt64}); err == nil {
+			if _, err := p.Calculate(Facts{From: penaltyJanuaryStart, Through: penaltyJanuaryStart, TaxMinor: math.MaxInt64}); err == nil {
 				t.Fatal("expected calculation error")
 			}
 		})

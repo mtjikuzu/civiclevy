@@ -76,6 +76,9 @@ func TestMoneyExactProduct(t *testing.T) {
 	if _, err := m.Multiply(Decimal{}, HalfUp); err == nil {
 		t.Error("accepted missing rate")
 	}
+	if _, err := m.RoundMinorUnits(nil, HalfEven); err == nil {
+		t.Error("accepted missing total")
+	}
 	rate, _ := ParseDecimal("1", 0)
 	if _, err := m.Multiply(rate, "unknown"); err == nil {
 		t.Error("accepted unknown policy")
@@ -126,12 +129,5 @@ func TestMoneyStringFormatsAtScale(t *testing.T) {
 		if got := money.String(); got != tc.want {
 			t.Errorf("Money(%d, %d).String() = %q, want %q", tc.scale, tc.minor, got, tc.want)
 		}
-	}
-}
-
-func TestNewRoundedMoneyRejectsMissingFraction(t *testing.T) {
-	t.Parallel()
-	if _, err := NewRoundedMoney("ABC", 2, nil, HalfUp); err == nil {
-		t.Fatal("accepted missing fraction")
 	}
 }

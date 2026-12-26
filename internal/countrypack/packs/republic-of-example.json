@@ -211,6 +211,11 @@
           { "role": "checker", "minimum": 1 }
         ]
       },
+      "rejection_review": {
+        "chain": [
+          { "role": "checker", "minimum": 1 }
+        ]
+      },
       "waiver": {
         "chain": [
           { "role": "checker", "minimum": 1 }
