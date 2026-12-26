@@ -92,14 +92,14 @@ func (s ledgerReader) executionLines(ctx context.Context, tx pgx.Tx, report Budg
 		if err := row.Scan(&line.Month, &line.TaxType, &line.Account, &line.Office, &amount, &accrued, &cash, &accrualVariance, &cashVariance, &open, &earlier); err != nil {
 			return line, err
 		}
-		err := formatReportAmounts(s.pack, reportAmount{amount, &line.Amount}, reportAmount{accrued, &line.AccruedRevenue},
-			reportAmount{cash, &line.CashCollected}, reportAmount{accrualVariance, &line.AccrualVariance}, reportAmount{cashVariance, &line.CashVariance})
+		err := formatLedgerAmounts(s.pack, ledgerAmount{amount, &line.Amount}, ledgerAmount{accrued, &line.AccruedRevenue},
+			ledgerAmount{cash, &line.CashCollected}, ledgerAmount{accrualVariance, &line.AccrualVariance}, ledgerAmount{cashVariance, &line.CashVariance})
 		return line, err
 	})
 	if err != nil {
 		return BudgetExecution{}, err
 	}
-	err = formatReportAmounts(s.pack, reportAmount{open, &report.Reconciliation.RecognisedNotCollected},
-		reportAmount{earlier, &report.Reconciliation.CashForEarlierPeriods})
+	err = formatLedgerAmounts(s.pack, ledgerAmount{open, &report.Reconciliation.RecognisedNotCollected},
+		ledgerAmount{earlier, &report.Reconciliation.CashForEarlierPeriods})
 	return report, err
 }

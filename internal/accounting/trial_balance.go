@@ -87,12 +87,12 @@ func readTrialBalance(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, pe
 		if side == "credit" {
 			balance, control = -balance, -control
 		}
-		amounts := []reportAmount{{dr, &leaf.Debit}, {cr, &leaf.Credit}, {balance, &leaf.Balance}}
+		amounts := []ledgerAmount{{dr, &leaf.Debit}, {cr, &leaf.Credit}, {balance, &leaf.Balance}}
 		if taxpayer {
 			leaf.Control = &TrialBalanceControl{Matches: control == balance}
-			amounts = append(amounts, reportAmount{control, &leaf.Control.TaxpayerBalance})
+			amounts = append(amounts, ledgerAmount{control, &leaf.Control.TaxpayerBalance})
 		}
-		err := formatReportAmounts(pack, amounts...)
+		err := formatLedgerAmounts(pack, amounts...)
 		return leaf, err
 	})
 	if err != nil {
@@ -104,16 +104,16 @@ func readTrialBalance(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, pe
 	if final && !report.TotalsCurrent {
 		return TrialBalance{}, domain.NewConflict(domain.ReasonTotalsNotCurrent, "/period", "Period totals have not caught up with the journal.")
 	}
-	err = formatReportAmounts(pack, reportAmount{debit, &report.TotalDebit}, reportAmount{credit, &report.TotalCredit})
+	err = formatLedgerAmounts(pack, ledgerAmount{debit, &report.TotalDebit}, ledgerAmount{credit, &report.TotalCredit})
 	return report, err
 }
 
-type reportAmount struct {
+type ledgerAmount struct {
 	minor int64
 	field *string
 }
 
-func formatReportAmounts(pack *countrypack.Pack, amounts ...reportAmount) error {
+func formatLedgerAmounts(pack *countrypack.Pack, amounts ...ledgerAmount) error {
 	for _, amount := range amounts {
 		money, err := domain.NewMoney(pack.Currency, pack.FractionalDigits, amount.minor)
 		if err != nil {

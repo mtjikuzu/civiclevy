@@ -1,0 +1,63 @@
+package accounting
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+)
+
+// Account and journal inquiry routes.
+const (
+	RegistrationAccountsPath = "/api/v1/registrations/{registration_reference}/taxpayer-accounts"
+	TaxpayerAccountPath      = "/api/v1/taxpayer-accounts/{account}"
+	JournalPath              = "/api/v1/journals/{journal_reference}"
+)
+
+// ScopeLookup returns current registry authority for a self-service read.
+type ScopeLookup func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error)
+
+// NewAccountHandler exposes the taxpayer subledger and officer journal drill-down.
+func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup) http.Handler {
+	accounts := accountReader{st, pack, c, lookup}
+	journals := ledgerReader{store: st, pack: pack, writer: audit.NewWriter(c), kind: journalKind}
+	roles := pack.Permissions[readAccount]
+	access := httproute.GET(httproute.Access{
+		Roles: append([]string{string(auth.RoleApplicant)}, roles...), Ownership: "owner_or_staff_scoped", Office: staffScope, RequiresPrincipal: true,
+		Description: "The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.",
+	})
+	mux := httproute.NewMux()
+	mux.Handle(RegistrationAccountsPath, accounts.serve, access)
+	mux.Handle(TaxpayerAccountPath, accounts.serve, access)
+	mux.Handle(JournalPath, journals.serve, httproute.GET(httproute.Access{
+		Roles: roles, Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
+		Description: "Officers with read_account and an assigned office covering every taxpayer account in the journal.",
+	}))
+	return mux
+}
+
+func (s accountReader) serve(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed, Instance: api.RequestID(ctx)})
+		return
+	}
+	actor, _ := auth.PrincipalFrom(ctx)
+	request := AccountRead{Actor: actor, RequestID: api.RequestID(ctx), Account: r.PathValue("account")}
+	result, err := s.read(ctx, request, r.PathValue("registration_reference"))
+	if err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(result)
+}
