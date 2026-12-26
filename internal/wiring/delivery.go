@@ -157,18 +157,17 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 			EventType: outbox.TaskEventType, Destination: destination,
 		}}
 		var eventSender delivery.EventSender
-		if destination == outbox.TaskDestinationAccounting {
+		destinationGrant := grant
+		var sender delivery.Sender = router
+		switch destination {
+		case outbox.TaskDestinationAccounting:
 			subscriptions = append(subscriptions, delivery.Subscription{
 				EventType: outbox.RefundClearanceEventType, Destination: destination,
 			})
 			subscriptions, eventSender = accountingDestinationSetup(subscriptions, accountingReceiver)
-		}
-		if destination == outbox.TaskDestinationEnforcement {
+		case outbox.TaskDestinationEnforcement:
 			subscriptions, eventSender = enforcementDestinationSetup(subscriptions, enforcementReceiver)
-		}
-		destinationGrant := grant
-		var sender delivery.Sender = router
-		if destination == outbox.TaskDestinationFiling {
+		case outbox.TaskDestinationFiling:
 			subscriptions, sender, destinationGrant = filingDestinationSetup(subscriptions, router,
 				inbox, instructions)
 			eventSender = filingEventSender{inbox: inbox}
