@@ -127,7 +127,7 @@ func Build(st *store.Store, pack *countrypack.Pack, c clock.Clock, getenv func(s
 	return BuildContext(context.Background(), st, pack, c, getenv, logger, buildOpts...)
 }
 
-func collectBuildOptions(buildOpts []BuildOption) buildOptions {
+func applyBuildOptions(buildOpts []BuildOption) buildOptions {
 	config := buildOptions{}
 	for _, opt := range buildOpts {
 		opt(&config)
@@ -142,7 +142,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if err := validateFilingFinalReturn(pack); err != nil {
 		return nil, err
 	}
-	config := collectBuildOptions(buildOpts)
+	config := applyBuildOptions(buildOpts)
 	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
 		return nil, err
 	}
@@ -157,7 +157,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
-	accountingRequests, err := accounting.NewRequestHandler(config.accountingStore, pack, c)
+	accountingRequests, err := accounting.NewRequests(config.accountingStore, pack, c).OfficerHandler()
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +181,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	migrationSvc := migration.NewService(st, pack, writer, c)
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
+		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.RevenueBudgetsPath, accountingRequests),
 		server.WithRoute(accounting.RevenueBudgetPath, accountingRequests),

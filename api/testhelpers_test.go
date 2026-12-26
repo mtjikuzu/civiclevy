@@ -79,7 +79,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	_, st, accountingStore := apiStores(t)
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
-	accountingRequests, err := accounting.NewRequestHandler(accountingStore, pack, c)
+	accountingRequests, err := accounting.NewRequests(accountingStore, pack, c).OfficerHandler()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +122,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		slog.New(slog.DiscardHandler),
 		resolver,
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
+		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.RevenueBudgetsPath, accountingRequests),
 		server.WithRoute(accounting.RevenueBudgetPath, accountingRequests),

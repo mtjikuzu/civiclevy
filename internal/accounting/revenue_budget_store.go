@@ -28,21 +28,19 @@ func revenueAccounts(ctx context.Context, tx pgx.Tx) (map[string]bool, error) {
 
 // Lock even an empty fiscal year. The separate SELECT sees the winner after
 // waiting, both on submission and on the final vote.
-func checkBudgetBase(ctx context.Context, tx pgx.Tx, id int64, b budgetDraft) error {
+func checkBudgetBase(ctx context.Context, tx pgx.Tx, office auth.Office, b budgetDraft) error {
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "accounting.revenue_budget:"+strconv.Itoa(b.Year)); err != nil {
 		return err
 	}
 	var version int
-	var inScope bool
-	err := tx.QueryRow(ctx, `SELECT coalesce(b.version,0), prior.office IS NULL OR prior.office = proposal.office
-        FROM request proposal
-        LEFT JOIN revenue_budget b ON b.fiscal_year=$1 AND b.state='current'
-        LEFT JOIN request prior ON prior.id=b.request_id
-        WHERE proposal.id=$2`, b.Year, id).Scan(&version, &inScope)
-	if err != nil {
+	var origin auth.Office
+	err := tx.QueryRow(ctx, `SELECT b.version,r.office FROM revenue_budget b
+        JOIN request r ON r.id=b.request_id
+        WHERE b.fiscal_year=$1 AND b.state='current'`, b.Year).Scan(&version, &origin)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if !inScope {
+	if version != 0 && origin != office {
 		return domain.ErrNotFound
 	}
 	if version != b.Replaces {

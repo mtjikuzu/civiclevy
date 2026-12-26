@@ -41,14 +41,21 @@ type Request struct {
 	Revision      int                `json:"revision"`
 }
 
-// RequestKind passes the saved request ID and typed payload to both hooks.
-// Validate runs on submission. Post runs only on the final approval, so a
-// kind can link its records to the request and its votes in the same commit.
+// RequestAction carries trusted facts from the locked request and the current officer.
+type RequestAction struct {
+	Request     Request
+	Actor       auth.Principal
+	Correlation string
+}
+
+// RequestKind binds both operations to the same payload type. Validation runs
+// against the saved draft in the submission transaction. Posting is reserved
+// for completion and is never invoked by submission.
 type RequestKind[T any] struct {
 	Name       string
 	Permission string
-	Validate   func(context.Context, pgx.Tx, int64, T) error
-	Post       func(context.Context, pgx.Tx, int64, T) error
+	Validate   func(context.Context, pgx.Tx, RequestAction, T) error
+	Post       func(context.Context, pgx.Tx, RequestAction, T) error
 }
 
 // Draft is supplied by the kind's own route. Its taxpayer is fixed at creation.
@@ -66,22 +73,23 @@ type Drafts[T any] struct {
 
 type requestRules = RequestKind[json.RawMessage]
 
-func withPayload[T any](handle func(context.Context, pgx.Tx, int64, T) error) func(context.Context, pgx.Tx, int64, json.RawMessage) error {
-	return func(ctx context.Context, tx pgx.Tx, id int64, raw json.RawMessage) error {
+func withPayload[T any](handle func(context.Context, pgx.Tx, RequestAction, T) error) func(context.Context, pgx.Tx, RequestAction, json.RawMessage) error {
+	return func(ctx context.Context, tx pgx.Tx, action RequestAction, raw json.RawMessage) error {
 		var payload T
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return err
 		}
-		return handle(ctx, tx, id, payload)
+		return handle(ctx, tx, action, payload)
 	}
 }
 
 // Requests owns the shared work queue and lifecycle, with no generic draft route.
 type Requests struct {
-	store *Store
-	pack  *countrypack.Pack
-	clock clock.Clock
-	kinds map[string]requestRules
+	store       *Store
+	pack        *countrypack.Pack
+	clock       clock.Clock
+	kinds       map[string]requestRules
+	adjustments *Drafts[adjustment]
 }
 
 // NewRequests starts with no enabled kinds.
@@ -114,6 +122,7 @@ type requestChange struct {
 	revision    int
 	next        string
 	kind        string
+	account     string
 	taxpayer    string
 	amount      int64
 	payload     json.RawMessage
@@ -180,12 +189,3 @@ func revisionConflict() error {
 }
 
 func (r Request) editable() bool { return r.State == draftState || r.State == sentBackState }
-
-type requestIssues []domain.ConflictInfo
-
-func (issues requestIssues) Error() string { return string(issues[0].Reason) }
-func (issues requestIssues) Unwrap() error { return domain.ErrInvalid }
-
-func (issues *requestIssues) add(pointer string, reason domain.Code, detail string) {
-	*issues = append(*issues, domain.ConflictInfo{Pointer: pointer, Reason: reason, Detail: detail})
-}

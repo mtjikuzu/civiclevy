@@ -4171,6 +4171,57 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayer-accounts/{account}/adjustments:
+    post:
+      operationId: post_api_v1_taxpayer_accounts_account_adjustments
+      tags: [Accounting]
+      summary: Save a taxpayer adjustment draft
+      description: Create a private adjustment or replace it by supplying request_reference and revision together. Submission checks the saved lines, reason and evidence before assigning an AD voucher.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: ACC-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdjustmentDraft' }
+            example:
+              reason_code: correction
+              evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+              lines:
+                - { ledger_account: '1100', side: debit, amount: '10.00', liability_reference: LIAB-42 }
+                - { ledger_account: '4100', side: credit, amount: '10.00' }
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: adjustment
+                maker: principal-accounting-a
+                amount: '10.00'
+                state: draft
+                taxpayer_reference: TP-1
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-requests/{request}:
     get:
       operationId: get_api_v1_accounting_requests_request
@@ -4200,7 +4251,13 @@ paths:
                 amount: '10.00'
                 state: draft
                 revision: 1
-                payload: { note: Example }
+                payload:
+                  account_reference: ACC-1
+                  reason_code: correction
+                  evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                  lines:
+                    - { ledger_account: '1100', side: debit, amount: '10.00', liability_reference: LIAB-42 }
+                    - { ledger_account: '4100', side: credit, amount: '10.00' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -13082,6 +13139,8 @@ components:
             properties:
               journal_reference: { type: string }
               voucher_number: { type: string }
+              reason_code: { type: string, description: Adjustment reason in the active office. }
+              evidence_sha256: { type: string, description: Adjustment evidence hash in the active office. }
         subsidiary:
           type: array
           description: One share per visible taxpayer account. A single row without an account reference combines all other shares.
@@ -13176,6 +13235,27 @@ components:
         revision: { type: integer, minimum: 1 }
         decision: { type: string, enum: [approve, reject, send_back] }
         reason: { type: string, description: Required for reject and send_back. }
+    AdjustmentDraft:
+      type: object
+      additionalProperties: false
+      description: Drafts may be incomplete. Submission requires a known reason, evidence and equal positive debit and credit totals.
+      properties:
+        request_reference: { type: string, description: Required with revision when replacing a draft. }
+        revision: { type: integer, minimum: 1 }
+        reason_code: { type: string, description: A code from accounting.adjustmentReasons. }
+        evidence_sha256: { type: string, description: SHA-256 of the evidence document in hexadecimal. }
+        lines:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            description: On a taxpayer leaf supply either liability_reference or credit_reference for this account. Omit both on general leaves.
+            properties:
+              ledger_account: { type: string, description: Active manual leaf excluding cash and suspense. }
+              side: { type: string, enum: [debit, credit] }
+              amount: { type: string, description: Positive decimal at the pack scale. }
+              liability_reference: { type: string }
+              credit_reference: { type: string }
     AccountingRequestRevision:
       type: object
       additionalProperties: false

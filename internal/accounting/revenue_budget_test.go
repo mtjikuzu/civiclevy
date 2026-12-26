@@ -8,7 +8,6 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const (
@@ -32,7 +31,7 @@ func budgetSetup(t *testing.T) requestFixture {
 	if err := LoadChart(t.Context(), store, fixtures.Pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := NewRequestHandler(store, fixtures.Pack, fixtures.Clock)
+	handler, err := NewRequests(store, fixtures.Pack, fixtures.Clock).OfficerHandler()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,6 +124,7 @@ func TestRevenueBudgetDraftAccessEditsAndReplay(t *testing.T) {
 	t.Parallel()
 	f := budgetSetup(t)
 	f.call(t, f.maker, budgetURL, `{"unknown":1}`, 400, "")
+	f.call(t, f.maker, budgetURL, revOne, 422, invalidBudget)
 	f.call(t, checker(firstSigner, supervisorRole), budgetURL, annualDraft, 403, "role_missing")
 	for _, amount := range []string{"-1.00", "92233720368547758.07"} {
 		f.call(t, f.maker, budgetURL, strings.Replace(annualDraft, "12.34", amount, 1), 422, invalidBudget)
@@ -151,6 +151,11 @@ func TestRevenueBudgetDraftAccessEditsAndReplay(t *testing.T) {
 	f.call(t, outside, RequestsPath+foreignRef+submitPath, revOne, 404, "")
 }
 
+func isBudgetIssue(err error) bool {
+	issues, ok := errors.AsType[requestIssues](err)
+	return ok && issues[0].Reason == invalidBudget
+}
+
 func TestRevenueBudgetRejectsInvalidHeaderAndDuplicateDimensions(t *testing.T) {
 	t.Parallel()
 	f := acctest.New(t)
@@ -161,14 +166,14 @@ func TestRevenueBudgetRejectsInvalidHeaderAndDuplicateDimensions(t *testing.T) {
 	revenue := map[string]bool{"4100": true}
 	b.Lines[1] = b.Lines[0]
 	b.Lines[1].Amount = "0.00"
-	if err := b.validate(f.Pack, revenue); !errors.Is(err, domain.ErrInvalid) {
+	if err := b.validate(f.Pack, revenue); !isBudgetIssue(err) {
 		t.Fatalf("duplicate dimensions: %v", err)
 	}
-	if err := (budgetDraft{}).validate(f.Pack, revenue); !errors.Is(err, domain.ErrInvalid) {
+	if err := (budgetDraft{}).validate(f.Pack, revenue); !isBudgetIssue(err) {
 		t.Fatalf("empty budget: %v", err)
 	}
 	delete(f.Pack.Accounting.Approvals, budgetKind)
-	if _, err := NewRequestHandler(nil, f.Pack, f.Clock); err == nil {
+	if _, err := NewRequests(nil, f.Pack, f.Clock).OfficerHandler(); err == nil {
 		t.Fatal("missing budget approval schedule accepted")
 	}
 }

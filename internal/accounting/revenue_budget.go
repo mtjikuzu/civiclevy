@@ -7,12 +7,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const budgetKind = "revenue_budget"
+
+func (issues *requestIssues) add(pointer string, reason domain.Code, detail string) {
+	*issues = append(*issues, api.FieldError{Pointer: pointer, Reason: string(reason), Detail: detail})
+}
 
 type budgetDraft struct {
 	Year     int          `json:"fiscal_year"`
@@ -91,7 +96,7 @@ func (b budgetDraft) validate(pack *countrypack.Pack, revenue map[string]bool) e
 	return nil
 }
 
-func (s *Requests) validateBudget(ctx context.Context, tx pgx.Tx, id int64, b budgetDraft) error {
+func (s *Requests) validateBudget(ctx context.Context, tx pgx.Tx, action RequestAction, b budgetDraft) error {
 	revenue, err := revenueAccounts(ctx, tx)
 	if err != nil {
 		return err
@@ -99,18 +104,18 @@ func (s *Requests) validateBudget(ctx context.Context, tx pgx.Tx, id int64, b bu
 	if err := b.validate(s.pack, revenue); err != nil {
 		return err
 	}
-	return checkBudgetBase(ctx, tx, id, b)
+	return checkBudgetBase(ctx, tx, action.Actor.Office, b)
 }
 
-func (s *Requests) approveBudget(ctx context.Context, tx pgx.Tx, id int64, b budgetDraft) error {
-	if err := s.validateBudget(ctx, tx, id, b); err != nil {
+func (s *Requests) approveBudget(ctx context.Context, tx pgx.Tx, action RequestAction, b budgetDraft) error {
+	if err := s.validateBudget(ctx, tx, action, b); err != nil {
 		return err
 	}
 	amounts, _, err := b.amounts(s.pack)
 	if err != nil {
 		return err
 	}
-	return saveBudget(ctx, tx, id, b, amounts)
+	return saveBudget(ctx, tx, action.Request.ID, b, amounts)
 }
 
 type budgetInput struct {

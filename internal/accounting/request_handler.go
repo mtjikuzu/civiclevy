@@ -37,6 +37,9 @@ func (s *Requests) Handler() *httproute.Mux {
 	})
 	mux := httproute.NewMux()
 	const detail = RequestsPath + "{request}"
+	if s.adjustments != nil {
+		mux.Handle(AdjustmentsPath, s.route(draftState), write)
+	}
 	mux.Handle(detail, s.route(""), read)
 	mux.Handle(WorkPath, s.route(""), read)
 	mux.Handle(detail+"/submission", s.route(pendingState), write)
@@ -71,7 +74,7 @@ func (s *Requests) protect(method, next string, handler http.Handler) http.Handl
 			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		default:
 			if next != "" && r.Header.Get(idempotency.HeaderKey) != "" {
-				err := s.checkReplayAccess(r.Context(), requestChange{actor: p, correlation: api.RequestID(r.Context()), reference: r.PathValue("request"), next: next})
+				err := s.checkReplayAccess(r.Context(), routeChange(r, p, next))
 				if err != nil {
 					api.WriteErrorProblem(w, r, err)
 					return
@@ -80,6 +83,14 @@ func (s *Requests) protect(method, next string, handler http.Handler) http.Handl
 			handler.ServeHTTP(w, r)
 		}
 	}
+}
+
+func routeChange(r *http.Request, p auth.Principal, next string) requestChange {
+	c := requestChange{actor: p, correlation: api.RequestID(r.Context()), reference: r.PathValue("request"), next: next}
+	if next == draftState {
+		c.kind, c.account = adjustmentKind, r.PathValue("account")
+	}
+	return c
 }
 
 func (s *Requests) readHTTP(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +111,10 @@ func (s *Requests) readHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Requests) changeHTTP(w http.ResponseWriter, r *http.Request, next string) {
+	if next == draftState {
+		s.adjustmentHTTP(w, r)
+		return
+	}
 	if next == approveRequest {
 		s.decisionHTTP(w, r)
 		return
@@ -164,13 +179,13 @@ func invalidRequestNumber(w http.ResponseWriter, r *http.Request, pointer string
 		Errors: []api.FieldError{{Pointer: pointer, Reason: string(domain.CodeInvalid), Detail: "Supply a positive integer."}}})
 }
 
+type requestIssues []api.FieldError
+
+func (issues requestIssues) Error() string { return issues[0].Reason }
+
 func writeRequestResult(w http.ResponseWriter, r *http.Request, result any, err error) {
 	if issues, ok := errors.AsType[requestIssues](err); ok {
-		fields := make([]api.FieldError, len(issues))
-		for i, issue := range issues {
-			fields[i] = api.FieldError{Pointer: issue.Pointer, Reason: string(issue.Reason), Detail: issue.Detail}
-		}
-		api.WriteProblem(w, r, api.Problem{Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()), Errors: fields})
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()), Errors: issues})
 		return
 	}
 	if err != nil {

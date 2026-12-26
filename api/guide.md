@@ -739,6 +739,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
+| POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
 | POST | `/api/v1/accounting-requests/{request}/decision` | `post_api_v1_accounting_requests_request_decision` |
@@ -2586,6 +2587,44 @@ response is `422 reason_required` at `/reason`. Rejection ends the request.
 A returned request appears as `sent_back` in the maker's queue with the
 reason. The maker can cancel it or correct and resubmit the same request.
 Resubmission validates the corrected payload and pins a fresh schedule.
+
+### Adjustment journals
+
+An accounting officer can save a private draft with
+`POST /api/v1/taxpayer-accounts/ACC-1/adjustments`. This illustrative
+example uses the reference pack's `correction` reason and a sample hash.
+
+```json
+{
+  "reason_code": "correction",
+  "evidence_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "lines": [
+    {"ledger_account": "1100", "side": "debit", "amount": "10.00", "liability_reference": "LIAB-42"},
+    {"ledger_account": "4100", "side": "credit", "amount": "10.00"}
+  ]
+}
+```
+
+A successful save returns the request summary. To replace a draft or correct
+a returned request, post the full form to the same account with its
+`request_reference` and current `revision`. Submit through the shared
+submission route. The debit total determines the approval band.
+
+Each amount must be positive and fit the pack scale. On a taxpayer leaf,
+name exactly one liability or credit already recorded on this account using
+`liability_reference` or `credit_reference`. Omit both on a general leaf.
+Submission returns 422 for these errors.
+
+| Reason | Pointer | Correction |
+| --- | --- | --- |
+| `journal_unbalanced` | `/lines` | Make the debit and credit totals equal. |
+| `account_not_manual` | `/lines/0/ledger_account` | Choose an active leaf open to manual posting. Cash and suspense are always closed. The index identifies the line. |
+| `evidence_required` | `/evidence_sha256` | Supply the document's 64-digit hexadecimal SHA-256 hash. |
+| `reason_code_unknown` | `/reason_code` | Choose a code from `accounting.adjustmentReasons`. |
+
+Final approval rechecks the lines before posting. Once period totals include
+the journal, filter the ledger inquiry by `voucher_number` to read the AD
+voucher, reason code and evidence hash in the account's current office.
 Earlier votes stay on record and do not count toward the new approval.
 Each officer can vote only once on the request.
 
