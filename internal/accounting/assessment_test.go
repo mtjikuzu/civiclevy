@@ -30,10 +30,11 @@ func newAssessmentFixture(t *testing.T) assessmentFixture {
 	if err := LoadChart(t.Context(), st, f.Pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
+	handlers := append(ReceiptHandlers(st, f.Clock, f.Pack, nil), AssessmentHandler(f.Pack, f.Clock), AllocationHandler())
 	s, err := NewService(func(kind string) bool {
 		_, err := f.Pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, f.Pack.ValidFrom)
 		return err == nil
-	}, AssessmentHandler(f.Pack, f.Clock), ReceiptHandler(st, f.Clock, f.Pack, nil), AllocationHandler())
+	}, handlers...)
 	if err != nil {
 		t.Fatal(err)
 	}

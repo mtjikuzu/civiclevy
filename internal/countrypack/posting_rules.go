@@ -7,6 +7,7 @@ import (
 )
 
 const assessmentKind = "assessment"
+const fxKind = "fx_difference"
 
 // Roadmap section 4.3 defines the required vocabulary independently of the
 // rules supplied by a pack. Sources and handlers belong to Accounting.
@@ -31,18 +32,19 @@ var movementKinds = []string{
 	"plan_capital", "plan_capital_reversal",
 	"plan_interest", "plan_interest_reversal",
 	"ledger_voucher", "ledger_voucher_reversal",
-	"fx_difference", "fx_difference_reversal",
+	fxKind, "fx_difference_reversal",
 	"impairment", "impairment_reversal",
 	"closing",
 }
 
 // PostingKey describes a movement. Empty string selectors match any value.
-// Debit and credit assessments always resolve separately.
+// Credit assessments and exchange losses have their own rule sets.
 type PostingKey struct {
 	Kind             string `json:"kind"`
 	TaxType          string `json:"taxType,omitempty"`
 	Component        string `json:"component,omitempty"`
 	BankAccount      string `json:"bankAccount,omitempty"`
+	FXLoss           bool   `json:"fxLoss,omitempty"`
 	CreditAssessment bool   `json:"creditAssessment,omitempty"`
 }
 
@@ -68,6 +70,7 @@ func (p *Pack) ResolvePostingRule(key PostingKey, day string) (PostingRule, erro
 
 func (p *Pack) validPostingKey(key PostingKey) bool {
 	return slices.Contains(movementKinds, key.Kind) && (!key.CreditAssessment || key.Kind == assessmentKind) &&
+		(!key.FXLoss || key.Kind == fxKind) &&
 		(key.TaxType == "" || p.HasTaxType(key.TaxType)) && validComponent(key.Component) &&
 		(key.BankAccount == "" || slices.ContainsFunc(p.Accounting.BankAccounts, func(b BankAccount) bool {
 			return b.Code == key.BankAccount
@@ -75,7 +78,7 @@ func (p *Pack) validPostingKey(key PostingKey) bool {
 }
 
 func (r PostingRule) specificity(key PostingKey, day string) int {
-	if r.Kind != key.Kind || r.CreditAssessment != key.CreditAssessment || day < r.From || (r.Until != "" && day >= r.Until) {
+	if r.Kind != key.Kind || r.FXLoss != key.FXLoss || r.CreditAssessment != key.CreditAssessment || day < r.From || (r.Until != "" && day >= r.Until) {
 		return -1
 	}
 	score := 0
@@ -128,7 +131,10 @@ func (p *Pack) checkPostingRules(accounts map[string]*ChartAccount) error {
 			return err
 		}
 	}
-	return p.checkRuleCoverage(PostingKey{Kind: assessmentKind, CreditAssessment: true}, byKind[assessmentKind])
+	if err := p.checkRuleCoverage(PostingKey{Kind: assessmentKind, CreditAssessment: true}, byKind[assessmentKind]); err != nil {
+		return err
+	}
+	return p.checkRuleCoverage(PostingKey{Kind: fxKind, FXLoss: true}, byKind[fxKind])
 }
 
 func (p *Pack) checkPostingRule(r PostingRule, accounts map[string]*ChartAccount) error {

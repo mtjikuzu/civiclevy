@@ -199,3 +199,31 @@ func TestAllocationFailureRollsBackReceiptAndCredit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAllocationSpendsOnlyTranslatedCredit(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	f.post(t, f.Handoff("FX-DEBT", 200_000))
+	payment := f.ClearedPayment("FX-CREDIT", 10_000)
+	payment["currency"], payment["value_date"], payment["settled_amount"] = foreignUnit, quoteDay, "1850.02"
+	ctx := t.Context()
+	if err := f.service.ReceivePayment(ctx, paymentcontract.Source, "priced", handoffJSON(t, payment)); err != nil {
+		t.Fatal(err)
+	}
+	payment["payment_reference"], payment["value_date"] = "FX-SUSPENSE", "2026-12-01"
+	if err := f.service.ReceivePayment(ctx, paymentcontract.Source, "unpriced", handoffJSON(t, payment)); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	err := f.store.QueryRow(ctx, `SELECT (SELECT count(*) FROM allocation)=1
+		AND (SELECT count(*) FROM receipt WHERE state='suspense' AND credit_id IS NULL)=1
+		AND a.amount_minor=185000 AND b.debit_minor-b.credit_minor=15000
+		AND e.effective_on=r.value_on AND e.journal_id=fx.journal_id
+		FROM allocation a JOIN receipt r USING (credit_id)
+		JOIN liability_balance b USING (liability_id,component)
+		JOIN ledger_entry e ON e.id=a.entry_id
+		JOIN ledger_entry fx ON fx.business_reference=r.payment_reference AND fx.kind='fx_difference'`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("only the translated credit should clear debt: %v, %v", ok, err)
+	}
+}
