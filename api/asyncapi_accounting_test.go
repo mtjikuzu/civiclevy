@@ -200,7 +200,19 @@ func checkAccountingFixture(t *testing.T, directory, action string, stages map[s
 func TestAccountBalanceChangedCatalogue(t *testing.T) {
 	t.Parallel()
 	const action = "account_balance_changed"
-	const schema = "AccountBalanceChanged"
+	payload := checkBalanceCatalogue[accounting.AccountBalanceChanged](t, action, "AccountBalanceChanged")
+	checkBalanceEnvelope(t, action, payload.AccountReference, payload.Revision, payload)
+}
+
+func TestLiabilitySettlementChangedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "liability_settlement_changed"
+	payload := checkBalanceCatalogue[accounting.LiabilitySettlementChanged](t, action, "LiabilitySettlementChanged")
+	checkBalanceEnvelope(t, action, payload.LiabilityReference, payload.Revision, payload)
+}
+
+func checkBalanceCatalogue[T simulated.Payload](t *testing.T, action, schema string) T {
+	t.Helper()
 	const link = "#/channels/balances"
 	spec := readEventCatalogue(t, accountingCatalogue)
 	op := contractObject(t, spec, "#/operations/balances")
@@ -215,7 +227,7 @@ func TestAccountBalanceChangedCatalogue(t *testing.T) {
 		t.Errorf("incorrect catalogue entry for %s", action)
 	}
 	assertPaymentVariant(t, contractObject(t, spec, "#/components/schemas/Event/properties/data"), schema)
-	var payload accounting.AccountBalanceChanged
+	var payload T
 	assertPaymentSchema(t, spec, schema, payload)
 	raw, err := os.ReadFile(filepath.Join("testdata", "balances", action+".json"))
 	if err != nil {
@@ -224,7 +236,12 @@ func TestAccountBalanceChangedCatalogue(t *testing.T) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		t.Fatal(err)
 	}
-	event, err := simulated.NewEvent("balance", action, payload.AccountReference, payload.Revision, 1,
+	return payload
+}
+
+func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, payload simulated.Payload) {
+	t.Helper()
+	event, err := simulated.NewEvent("balance", action, subject, revision, 1,
 		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)

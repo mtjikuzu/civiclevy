@@ -27,10 +27,11 @@ type journalPoster struct {
 }
 
 type journalRequest struct {
-	Actor       domain.PrincipalID
-	Office      string
-	Correlation string
-	Entries     []postingEntry
+	Actor          domain.PrincipalID
+	Office         string
+	Correlation    string
+	Entries        []postingEntry
+	NewLiabilities []initialDueDate
 }
 
 type postingEntry struct {
@@ -102,24 +103,39 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 		}
 		j.EntryIDs = append(j.EntryIDs, id)
 	}
-	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
+	if err := p.finishJournal(ctx, tx, j, req, rules); err != nil {
 		return postedJournal{}, err
 	}
+	return j, nil
+}
+
+// Finish only new journals, after every entry has updated the projections.
+func (p journalPoster) finishJournal(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, rules []string) error {
+	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
+		return err
+	}
 	// WriteHistory also appends the mutation audit. Freeze both at the journal instant.
-	writer := audit.NewWriter(clock.NewFixedClock(at))
-	err = writer.WriteHistory(ctx, tx, audit.HistoryRecord{
+	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
+	err := writer.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
 		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
 		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
 		Metadata: map[string]any{"posting_rules": rules, packVersionKey: p.pack.Edition},
 	})
 	if err != nil {
-		return postedJournal{}, err
+		return err
+	}
+	created, err := recordInitialDueDates(ctx, tx, j.RecordedAt, req.NewLiabilities)
+	if err != nil {
+		return fmt.Errorf("record liability due dates: %w", err)
 	}
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
-		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
+		return fmt.Errorf("publish account balances: %w", err)
 	}
-	return j, nil
+	if err := publishSettlementChanges(ctx, tx, j, created, p.pack.FractionalDigits); err != nil {
+		return fmt.Errorf("publish liability settlements: %w", err)
+	}
+	return nil
 }
 
 func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, actor domain.PrincipalID, at time.Time, day string) (postedJournal, error) {

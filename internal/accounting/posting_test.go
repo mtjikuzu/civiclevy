@@ -24,7 +24,7 @@ type postingFixture struct {
 	amount  domain.Money
 }
 
-func newPostingFixture(t *testing.T) postingFixture {
+func newPostingFixture(t *testing.T, extraKinds ...string) postingFixture {
 	t.Helper()
 	ctx := t.Context()
 	c := clock.NewFixedClock(time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC))
@@ -41,10 +41,14 @@ func newPostingFixture(t *testing.T) postingFixture {
 		t.Fatal(err)
 	}
 	handle := func(context.Context, MovementInstruction) error { return nil }
+	handlers := []MovementHandler{{Kind: testAssessment, Handle: handle}, {Kind: "payment", Handle: handle}}
+	for _, kind := range extraKinds {
+		handlers = append(handlers, MovementHandler{Kind: kind, Handle: handle})
+	}
 	service, err := NewService(func(kind string) bool {
 		_, err := p.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, p.ValidFrom)
 		return err == nil
-	}, MovementHandler{Kind: testAssessment, Handle: handle}, MovementHandler{Kind: "payment", Handle: handle})
+	}, handlers...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,13 +319,14 @@ func TestPostJournalCallerRollbackIncludesAuditAndBalanceEvent(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		var events int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM accounting.outbox
-			WHERE event_type = 'io.civiclevy.accounting.account_balance_changed'`).Scan(&events); err != nil {
+		var balances, settlements int
+		if err := tx.QueryRow(ctx, `SELECT
+			count(*) FILTER (WHERE event_type = 'io.civiclevy.accounting.account_balance_changed'),
+			count(*) FILTER (WHERE event_type = $1) FROM accounting.outbox`, settlementEventType).Scan(&balances, &settlements); err != nil {
 			return err
 		}
-		if events != 1 {
-			t.Errorf("balance events before caller rollback = %d, want 1", events)
+		if balances != 1 || settlements != 1 {
+			t.Errorf("before rollback got %d balance and %d settlement events, want one each", balances, settlements)
 		}
 		return abort
 	})

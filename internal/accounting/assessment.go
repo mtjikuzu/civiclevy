@@ -66,7 +66,11 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	for i := range entries {
 		entries[i].Parts[0].Debit = postingTarget{AccountID: account.ID, LiabilityID: l.id}
 	}
-	j, err := p.postJournal(ctx, tx, journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries})
+	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries}
+	if l.created {
+		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
+	}
+	j, err := p.postJournal(ctx, tx, req)
 	if err != nil {
 		return postedJournal{}, err
 	}

@@ -12,6 +12,8 @@ defaultContentType: application/json
 x-catalogue:
   account_balance_changed:
     - '#/channels/balances/messages/account_balance_changed'
+  liability_settlement_changed:
+    - '#/channels/balances/messages/liability_settlement_changed'
   payment_cleared:
     - '#/channels/payments/messages/payment_cleared'
   refund_reservation_requested:
@@ -65,6 +67,10 @@ channels:
         summary: A journal advanced one taxpayer account revision. The subject is the account reference.
         x-actions: [account_balance_changed]
         payload: {$ref: '#/components/schemas/AccountBalanceChanged'}
+      liability_settlement_changed:
+        summary: A liability was created or a component's open amount changed. The subject is the liability reference.
+        x-actions: [liability_settlement_changed]
+        payload: {$ref: '#/components/schemas/LiabilitySettlementChanged'}
   payments:
     address: payments.clearances
     x-source: urn:civiclevy:payments
@@ -209,6 +215,7 @@ components:
         data:
           oneOf:
             - {$ref: '#/components/schemas/AccountBalanceChanged'}
+            - {$ref: '#/components/schemas/LiabilitySettlementChanged'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
@@ -237,6 +244,30 @@ components:
         available_credit: {$ref: '#/components/schemas/BalanceAmount'}
         journal_reference: {type: string, minLength: 1}
         cause: {type: string, minLength: 1, description: Movement kind affecting this account or mixed for several kinds.}
+    LiabilitySettlementChanged:
+      type: object
+      description: |
+        Complete amounts after one journal. Keep the highest account revision for each liability.
+        A first nil return has zero open tax and uses the current account revision, which may be zero.
+      required: [schema_id, schema_version, liability_reference, account_reference, registration_reference, tax_type, currency, origin, period_start, period_end, due_date, settlement, open_by_component, revision]
+      properties:
+        schema_id: {type: string, const: LiabilitySettlementChanged}
+        schema_version: {type: integer, const: 1}
+        liability_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        currency: {type: string, minLength: 1}
+        origin: {type: string, enum: [return, deemed, plan, penalty, fee]}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
+        due_date: {type: string, format: date}
+        settlement: {type: string, enum: [open, part_settled, settled, void]}
+        open_by_component:
+          type: object
+          description: Open amount by ledger component code, including TAXLB for tax principal.
+          additionalProperties: {$ref: '#/components/schemas/BalanceAmount'}
+        revision: {type: integer, minimum: 0}
     BalanceAmount:
       type: string
       pattern: '^[0-9]{1,19}(\.[0-9]{1,9})?$'

@@ -29,16 +29,18 @@ type AccountBalanceChanged struct {
 // Schema identifies the versioned balance payload for the Accounting outbox.
 func (b AccountBalanceChanged) Schema() domain.PayloadSchema { return b.PayloadSchema }
 
-type balanceEvent struct {
-	SpecVersion string                `json:"specversion"`
-	ID          string                `json:"id"`
-	Source      string                `json:"source"`
-	Type        string                `json:"type"`
-	Subject     string                `json:"subject"`
-	Time        time.Time             `json:"time"`
-	Sequence    int                   `json:"sequence"`
-	Revision    int                   `json:"revision"`
-	Data        AccountBalanceChanged `json:"data"`
+type balanceEvent = postingEvent[AccountBalanceChanged]
+
+type postingEvent[T any] struct {
+	SpecVersion string    `json:"specversion"`
+	ID          string    `json:"id"`
+	Source      string    `json:"source"`
+	Type        string    `json:"type"`
+	Subject     string    `json:"subject"`
+	Time        time.Time `json:"time"`
+	Sequence    int       `json:"sequence"`
+	Revision    int       `json:"revision"`
+	Data        T         `json:"data"`
 }
 
 func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scale int) error {
@@ -66,8 +68,15 @@ func publishBalanceChanges(ctx context.Context, tx pgx.Tx, j postedJournal, scal
 	events, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (balanceEvent, error) {
 		return readBalanceEvent(row, j, scale)
 	})
-	if err != nil || len(events) == 0 {
+	if err != nil {
 		return err
+	}
+	return appendPostingEvents(ctx, tx, events)
+}
+
+func appendPostingEvents[T any](ctx context.Context, tx pgx.Tx, events []postingEvent[T]) error {
+	if len(events) == 0 {
+		return nil
 	}
 	var batch pgx.Batch
 	for _, event := range events {
