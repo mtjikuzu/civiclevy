@@ -745,6 +745,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
 | POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
+| POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
@@ -2659,6 +2660,32 @@ response is `422 reason_required` at `/reason`. Rejection ends the request.
 A returned request appears as `sent_back` in the maker's queue with the
 reason. The maker can cancel it or correct and resubmit the same request.
 Resubmission validates the corrected payload and pins a fresh schedule.
+
+### Waiver journals
+
+An accounting officer can save a private waiver draft with
+`POST /api/v1/liabilities/LIAB-42/waivers`. For example, to waive 80% of
+an open late-payment penalty, send `{"component":"LPPEN","share":"0.8"}`.
+For a fixed amount, send `{"component":"INTRES","amount":"20.00"}`.
+
+Choose one penalty (`LFPEN`, `LPPEN`, `LRPEN`) or interest component
+(`INTRES`, `RPPIN`). Use exactly one positive amount or decimal share.
+A share can have up to nine fractional digits and cannot exceed one.
+Saving the draft records the component's `open_amount` and fixes the
+waiver amount using the pack's rounding rule. To recalculate or correct
+the draft, post the full form to the same liability with the
+`request_reference` and current `revision`.
+
+Submit through the shared submission route for a P2 voucher. Submission
+returns 422 with `component_not_waivable` at `/component` for tax or other
+ineligible components. Submission and final approval both return 422 with
+`waiver_above_open` at `/amount` if the waiver exceeds the open balance.
+A failed final vote leaves the request pending.
+
+For a penalty of 5,000.00, the example above credits the receivable by
+4,000.00 on approval and debits remission expense by the same amount.
+The original penalty and waiver appear as separate entries, leaving
+1,000.00 outstanding.
 
 ### Adjustment journals
 

@@ -94,7 +94,7 @@ func TestVoucherValidationAndRollbackLeaveNoGap(t *testing.T) {
 	rollback := errors.New("abort submission")
 	err := f.service.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		c := requestChange{actor: f.maker, reference: strings.TrimPrefix(path, RequestsPath), revision: 1, next: pendingState}
-		current, err := f.service.forChange(ctx, tx, c)
+		current, err := f.service.forChange(ctx, tx, &c)
 		if err != nil {
 			return err
 		}

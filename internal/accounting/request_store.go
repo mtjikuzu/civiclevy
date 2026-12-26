@@ -20,7 +20,7 @@ const requestFields = `id, request_reference, kind, state, coalesce(taxpayer_ref
 const visibleRequest = `(maker = $1 OR state = 'pending_approval') AND ` + requestOffice
 const requestOffice = `((taxpayer_reference IS NULL AND office = $2) OR EXISTS (
 		SELECT FROM registration_view v WHERE v.taxpayer_reference = request.taxpayer_reference AND v.office = $2
-			AND (request.kind NOT IN ('adjustment','payment_extension') OR request.payload->>'account_reference' IS NULL OR EXISTS (
+			AND (request.kind NOT IN ('adjustment','waiver','payment_extension') OR request.payload->>'account_reference' IS NULL OR EXISTS (
 				SELECT FROM taxpayer_account a WHERE a.account_reference=request.payload->>'account_reference'
 					AND a.registration_reference=v.registration_reference AND a.tax_type=v.tax_type AND a.taxpayer_reference=v.taxpayer_reference))
 			FOR SHARE))`

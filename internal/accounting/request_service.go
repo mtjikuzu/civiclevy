@@ -79,7 +79,7 @@ func (s *Requests) lookup(ctx context.Context, tx pgx.Tx, p auth.Principal, ref 
 // current role and office before allowing the middleware to replay it.
 func (s *Requests) checkReplayAccess(ctx context.Context, c requestChange) error {
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		r, err := s.forChange(ctx, tx, c)
+		r, err := s.forChange(ctx, tx, &c)
 		if err != nil || c.next != approveRequest {
 			return err
 		}
@@ -105,7 +105,7 @@ func (s *Requests) checkReplayAccess(ctx context.Context, c requestChange) error
 func (s *Requests) change(ctx context.Context, c requestChange) (Request, error) {
 	var result Request
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		current, err := s.forChange(ctx, tx, c)
+		current, err := s.forChange(ctx, tx, &c)
 		if err != nil {
 			return err
 		}
@@ -152,19 +152,22 @@ func (s *Requests) refuse(ctx context.Context, c requestChange, err error) error
 	return err
 }
 
-func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c requestChange) (Request, error) {
+func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, error) {
 	if c.next == approveRequest {
-		return s.forDecision(ctx, tx, c)
+		return s.forDecision(ctx, tx, *c)
 	}
 	if c.next == extensionKind {
-		_, err := s.extensionAccess(ctx, tx, c)
+		_, err := s.extensionAccess(ctx, tx, *c)
 		return Request{}, err
 	}
 	if err := s.authorize(c.actor, makeRequest); err != nil {
 		return Request{}, err
 	}
 	if c.kind == adjustmentKind && c.account != "" {
-		return s.adjustmentDraft(ctx, tx, c)
+		return s.adjustmentDraft(ctx, tx, *c)
+	}
+	if c.kind == waiverKind {
+		return s.waiverDraft(ctx, tx, c)
 	}
 	r := Request{Kind: c.kind}
 	if c.reference != "" {

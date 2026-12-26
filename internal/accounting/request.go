@@ -87,13 +87,15 @@ func withPayload[T any](handle func(context.Context, pgx.Tx, RequestAction, T) e
 
 // Requests owns the shared work queue and lifecycle, with no generic draft route.
 type Requests struct {
-	store              *Store
-	pack               *countrypack.Pack
-	clock              clock.Clock
-	kinds              map[string]requestRules
+	store          *Store
+	pack           *countrypack.Pack
+	clock          clock.Clock
+	kinds          map[string]requestRules
+	adjustments    *Drafts[adjustment]
+	waivers        *Drafts[waiver]
+	ledgerVouchers *Drafts[ledgerVoucher]
+
 	extensionAuthority ExtensionAuthority
-	adjustments        *Drafts[adjustment]
-	ledgerVouchers     *Drafts[ledgerVoucher]
 }
 
 // NewRequests starts with no enabled kinds.
