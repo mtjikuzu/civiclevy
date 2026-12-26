@@ -35,15 +35,42 @@ func findOrCreateLiability(ctx context.Context, tx pgx.Tx, accountID int64, r Li
 	return l, err
 }
 
+// The business reference identifies the grant across handoff deliveries.
+// A replay must still belong to the original obligation and period.
+func (l assessedLiability) assessmentCredit(ctx context.Context, tx pgx.Tx, accountID int64, r LiabilityHandoffRequested, ref string) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO credit
+		(account_id,origin,origin_reference,effective_on,period_start,period_end)
+		VALUES ($1,'assessment',$2,$3::text::date,$4::text::date,$5::text::date)
+		ON CONFLICT (origin_reference) WHERE origin='assessment' DO NOTHING RETURNING id`,
+		accountID, ref, r.DueDate, r.PeriodStart, r.PeriodEnd).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT c.id FROM credit c
+			JOIN ledger_entry e ON e.business_reference=c.origin_reference AND e.kind=c.origin
+			JOIN assessment a ON a.entry_id=e.id
+			WHERE c.origin='assessment' AND c.origin_reference=$1 AND a.liability_id=$2 AND e.source=$3`,
+			ref, l.id, handoffSource).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrBusinessReferenceConflict
+		}
+	}
+	return id, err
+}
+
 func (l assessedLiability) recordAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested, j postedJournal, entries []postingEntry) error {
 	var batch pgx.Batch
 	// The same business entry can be redelivered under another handoff key.
 	for i, e := range r.Entries {
+		part := entries[i].Parts[0]
+		minor := part.Amount.MinorUnits()
+		if part.CreditAssessment {
+			minor = -minor
+		}
 		batch.Queue(`INSERT INTO assessment
 			(entry_id,liability_id,return_reference,version_no,amount_minor,filed_on,first_filed_on,filed_at,
 			 days_late,late_filings_in_lookback,nil,deemed,cause)
 			VALUES ($1,$2,$3,$4,$5,$6::text::date,$7::text::date,$8,$9,$10,$11,$12,$13)
-			ON CONFLICT (entry_id) DO NOTHING`, j.EntryIDs[i], l.id, r.ReturnReference, e.VersionNo, entries[i].Parts[0].Amount.MinorUnits(),
+			ON CONFLICT (entry_id) DO NOTHING`, j.EntryIDs[i], l.id, r.ReturnReference, e.VersionNo, minor,
 			r.FiledOn, r.FirstFiledOn, r.FiledAt, r.Lateness.DaysLate, r.Lateness.LateFilingsInLookback, r.Lateness.Nil, r.Lateness.Deemed, r.Cause)
 	}
 	return tx.SendBatch(ctx, &batch).Close()

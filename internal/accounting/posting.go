@@ -48,11 +48,12 @@ type postingEntry struct {
 // A part resolves to a debit and credit of the same size. The targets
 // describe the optional subledger references on each side.
 type postingPart struct {
-	Amount        domain.Money
-	TaxType       string
-	Component     string
-	BankAccount   string
-	Debit, Credit postingTarget
+	Amount           domain.Money
+	CreditAssessment bool
+	TaxType          string
+	Component        string
+	BankAccount      string
+	Debit, Credit    postingTarget
 }
 
 type postingTarget struct {
@@ -199,6 +200,7 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 		for _, part := range e.Parts {
 			rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
 				Kind: e.Kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
+				CreditAssessment: part.CreditAssessment,
 			}, day)
 			if err != nil {
 				return nil, nil, fmt.Errorf("resolve %s posting: %w", e.Kind, err)

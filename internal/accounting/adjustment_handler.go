@@ -12,7 +12,7 @@ const AdjustmentsPath = "/api/v1/taxpayer-accounts/{account}/adjustments"
 
 // OfficerHandler registers the enabled officer journals before serving work.
 func (s *Requests) OfficerHandler() (http.Handler, error) {
-	movements, err := s.adjustmentService()
+	movements, err := s.officerService()
 	if err != nil {
 		return nil, err
 	}
@@ -21,6 +21,9 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 		Validate: s.validateAdjustment, Post: movements.postAdjustment,
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := s.enableLedgerVouchers(movements); err != nil {
 		return nil, err
 	}
 	s.adjustments = drafts

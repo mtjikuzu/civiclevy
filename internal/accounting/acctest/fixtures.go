@@ -130,3 +130,8 @@ const InsertLiability = `WITH created AS (INSERT INTO liability
 	RETURNING id)
 	INSERT INTO liability_due_date (liability_id,due_on,statutory_due_on,cause,recorded_at)
 	SELECT id,'2026-01-25','2026-01-25','first_posting','2026-01-01T00:00:00Z' FROM created`
+
+// InsertCredit gives direct journal fixtures a known credit on an existing account.
+const InsertCredit = `INSERT INTO credit
+	(id,account_id,origin,origin_reference,effective_on)
+	OVERRIDING SYSTEM VALUE VALUES ($1,$2,'payment','payment-1','2026-02-16')`

@@ -61,9 +61,13 @@ func newPostingFixture(t *testing.T, extraKinds ...string) postingFixture {
 		key := AccountKey{Registration: "reg-1", TaxType: "vat", Currency: p.Currency}
 		var err error
 		f.account, err = FindOrOpenAccount(ctx, tx, p, key, "tp-1")
-		if err == nil {
-			_, err = tx.Exec(ctx, acctest.InsertLiability, 42, f.account.ID)
+		if err != nil {
+			return err
 		}
+		if _, err = tx.Exec(ctx, acctest.InsertLiability, 42, f.account.ID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, acctest.InsertCredit, 7, f.account.ID)
 		return err
 	})
 	if err != nil {
