@@ -1,0 +1,6 @@
+{
+  "schema_id": "LiabilityHandoffRefused",
+  "schema_version": 1,
+  "handoff_reference": "HND-000042",
+  "reason": "reversal_target_not_posted"
+}
