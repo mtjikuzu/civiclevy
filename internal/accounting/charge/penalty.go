@@ -111,3 +111,19 @@ func (p Penalty) limit(tax int64) *big.Rat {
 	ratio, _ := new(big.Rat).SetString(p.Rule.CapRatio)
 	return ratio.Mul(ratio, new(big.Rat).SetInt64(tax))
 }
+
+// Cap returns the rounded maximum for an officer-specified penalty without
+// evaluating rates or first-time relief.
+func (p Penalty) Cap(taxMinor int64) (domain.Money, error) {
+	if err := p.Rule.Validate(p.Scale); err != nil {
+		return domain.Money{}, err
+	}
+	if taxMinor < 0 {
+		return domain.Money{}, errors.New("negative penalty basis")
+	}
+	zero, err := domain.NewMoney(p.Currency, p.Scale, 0)
+	if err != nil {
+		return domain.Money{}, err
+	}
+	return zero.RoundMinorUnits(p.limit(taxMinor), p.Rounding)
+}

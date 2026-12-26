@@ -70,6 +70,8 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	switch s.kind {
 	case cashJournalKind:
 		key = r.PathValue("bank_account")
+	case journalKind:
+		key = r.PathValue("journal_reference")
 	case periodKind, trialBalanceKind:
 		key = r.PathValue("period")
 	}

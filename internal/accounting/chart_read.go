@@ -157,6 +157,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return readPeriod(ctx, tx, r.key)
 	case cashJournalKind:
 		return readCashJournal(ctx, tx, s.pack, r.key)
+	case journalKind:
+		return s.journal(ctx, tx, r)
 	case inquiryKind:
 		return s.inquiry(ctx, tx, r)
 	case trialBalanceKind:

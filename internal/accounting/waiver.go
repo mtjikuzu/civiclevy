@@ -26,7 +26,7 @@ type waiver struct {
 }
 
 func aboveOpen() error {
-	return requestIssues{{Pointer: "/amount", Reason: "waiver_above_open", Detail: "The waiver exceeds the open amount of this component."}}
+	return requestIssues{{Pointer: amountPointer, Reason: "waiver_above_open", Detail: "The waiver exceeds the open amount of this component."}}
 }
 
 // A share fixes a money amount when the maker saves the draft. A later
@@ -51,7 +51,7 @@ func (w waiver) amount(pack *countrypack.Pack) (domain.Money, error) {
 }
 
 func invalidWaiverAmount() error {
-	return requestIssues{{Pointer: "/amount", Reason: string(domain.CodeInvalid), Detail: "Supply one positive amount or share."}}
+	return requestIssues{{Pointer: amountPointer, Reason: string(domain.CodeInvalid), Detail: "Supply one positive amount or share."}}
 }
 
 func (w waiver) shareAmount(pack *countrypack.Pack) (domain.Money, error) {

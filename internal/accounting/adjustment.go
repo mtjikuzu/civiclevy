@@ -61,7 +61,11 @@ func (a adjustment) issues(pack *countrypack.Pack) requestIssues {
 	if !slices.Contains(pack.Accounting.AdjustmentReasons, a.Reason) {
 		issues = append(issues, api.FieldError{Pointer: "/reason_code", Reason: "reason_code_unknown", Detail: "Select an adjustment reason from the current pack."})
 	}
-	if b, err := hex.DecodeString(a.Evidence); err != nil || len(b) != sha256.Size {
+	return checkEvidence(issues, a.Evidence)
+}
+
+func checkEvidence(issues requestIssues, evidence string) requestIssues {
+	if b, err := hex.DecodeString(evidence); err != nil || len(b) != sha256.Size {
 		issues = append(issues, api.FieldError{Pointer: "/evidence_sha256", Reason: "evidence_required", Detail: "Supply the SHA-256 hash of the evidence document."})
 	}
 	return issues

@@ -472,6 +472,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `invalid_state`
 - `already_voted`
 - `budget_version_stale`
+- `credit_reserved`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -654,6 +655,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
+| GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
+| GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
@@ -742,6 +746,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
 | POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
+| POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
@@ -2390,6 +2395,27 @@ For paper, divide `capture_days` by `capture_count` or `posting_days` by
 Only completed captures and first posting acknowledgements by the cutoff
 contribute to their respective totals. A zero count means no mean is available.
 
+## Taxpayer accounts and journals
+
+Use `GET /api/v1/registrations/CLREG-0000000000000001/taxpayer-accounts`
+to find an account reference. The owner can read their accounts. An agent
+needs a current accepted mandate covering `read_account` and the tax type.
+An insufficient mandate returns 403 `mandate_action_missing`. An unrelated
+taxpayer receives 404.
+
+`GET /api/v1/taxpayer-accounts/ACC-1` includes the account revision and
+`components`. Each component reports cumulative debits and credits through
+that revision. For example, a TAXLB debit of `123.45` and credit of `23.45`
+give a balance of `100.00`. A negative balance indicates a net credit.
+An account with no lines has an empty component list.
+
+Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
+posting order, with debits before credits and an empty line list for a nil
+entry. Officer reads require `read_account` and leave a protected-read
+record. The active office must cover every taxpayer account disclosed.
+An account in another office returns 404 and hides the entire journal.
+If Accounting has yet to learn the office, it returns 403 `office_scope_unknown`.
+
 ## Ledger chart
 
 Officers with the pack's `read_account` permission and an assigned office can
@@ -2643,6 +2669,42 @@ response is `422 reason_required` at `/reason`. Rejection ends the request.
 A returned request appears as `sent_back` in the maker's queue with the
 reason. The maker can cancel it or correct and resubmit the same request.
 Resubmission validates the corrected payload and pins a fresh schedule.
+
+### Penalty journals
+
+An accounting officer can impose a penalty on an existing liability with
+`POST /api/v1/liabilities/LIAB-42/penalties`. To charge the account directly,
+use its reference in the same path, for example
+`POST /api/v1/liabilities/ACC-1/penalties`. Approval then opens a separate
+penalty liability due on the local posting day.
+
+This illustrative late-registration draft is at the reference pack cap.
+
+```json
+{
+  "penalty_kind": "late_registration",
+  "basis": "0.00",
+  "amount": "500.00",
+  "evidence_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+Save corrections on the same target with `request_reference` and `revision`.
+Submit through the shared submission route for a P1 voucher. Supply the tax
+basis and the proposed amount as decimals in ledger currency. A fixed cap
+allows a zero basis. For `underpayment` the illustrative cap is the full tax
+basis, so a basis of `499.99` cannot support a charge of `500.00`.
+The officer determines the amount for both kinds.
+
+| Submission error (422) | Pointer | Correction |
+| --- | --- | --- |
+| `penalty_kind_unknown` | `/penalty_kind` | Choose a kind from `accounting.penalties`. |
+| `amount_above_cap` | `/amount` | Check the basis and keep the amount within the pack cap. |
+| `evidence_required` | `/evidence_sha256` | Supply the 64-digit hexadecimal SHA-256 hash of the evidence. |
+
+A different officer approves the request. Approval posts the penalty under
+`LRPEN`, records the basis and charge, and queues a notice for the owner.
+The notice includes the liability, component, dates and amount.
 
 ### Waiver journals
 

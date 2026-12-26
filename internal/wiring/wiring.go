@@ -182,6 +182,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
+		server.WithRoute(accounting.PenaltiesPath, accountingRequests),
 		server.WithRoute(accounting.WaiversPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
 		server.WithRoute(accounting.RevenueBudgetsPath, accountingRequests),
@@ -230,6 +231,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	regHandler := registration.NewHandler(regSvc)
+	accounts := accounting.NewAccountHandler(config.accountingStore, pack, c, AccountScope(regSvc.AccountScopeForService))
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	taskSvc := BuildClearance(st, pack, c, logger)
 	opts = append(opts,
@@ -237,6 +239,9 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithPublicRoute(taxpayer.ValidityPath, taxpayer.NewValidityHandler(tinSvc, signer)),
 		server.WithRoute("/api/v1/audit/", audit.NewTimelineHandler(timelineSvc)),
 		server.WithRoute("/api/v1/task-notices/", clearance.NewHandler(taskSvc)),
+		server.WithRoute(accounting.RegistrationAccountsPath, accounts),
+		server.WithRoute(accounting.TaxpayerAccountPath, accounts),
+		server.WithRoute(accounting.JournalPath, accounts),
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),
 		server.WithRoute("/api/v1/profile", regHandler),
