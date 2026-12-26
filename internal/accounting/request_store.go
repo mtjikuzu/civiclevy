@@ -35,7 +35,7 @@ func (s *Requests) scanRequest(row pgx.Row) (Request, error) {
 	return r, nil
 }
 
-func (s *Requests) getRequest(ctx context.Context, tx pgx.Tx, p auth.Principal, ref string, access string) (Request, error) {
+func (s *Requests) getRequest(ctx context.Context, tx pgx.Tx, p auth.Principal, ref, access string) (Request, error) {
 	const selectRequest = `SELECT ` + requestFields + `, payload FROM request WHERE request_reference=$3 AND `
 	query := selectRequest + visibleRequest
 	switch access {
