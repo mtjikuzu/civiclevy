@@ -654,6 +654,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
+| GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
+| GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
@@ -2391,6 +2394,27 @@ For paper, divide `capture_days` by `capture_count` or `posting_days` by
 `posting_count` for the mean local calendar days from the stamp date.
 Only completed captures and first posting acknowledgements by the cutoff
 contribute to their respective totals. A zero count means no mean is available.
+
+## Taxpayer accounts and journals
+
+Use `GET /api/v1/registrations/CLREG-0000000000000001/taxpayer-accounts`
+to find an account reference. The owner can read their accounts. An agent
+needs a current accepted mandate covering `read_account` and the tax type.
+An insufficient mandate returns 403 `mandate_action_missing`. An unrelated
+taxpayer receives 404.
+
+`GET /api/v1/taxpayer-accounts/ACC-1` includes the account revision and
+`components`. Each component reports cumulative debits and credits through
+that revision. For example, a TAXLB debit of `123.45` and credit of `23.45`
+give a balance of `100.00`. A negative balance indicates a net credit.
+An account with no lines has an empty component list.
+
+Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
+posting order, with debits before credits and an empty line list for a nil
+entry. Officer reads require `read_account` and leave a protected-read
+record. The active office must cover every taxpayer account disclosed.
+An account in another office returns 404 and hides the entire journal.
+If Accounting has yet to learn the office, it returns 403 `office_scope_unknown`.
 
 ## Ledger chart
 
