@@ -203,6 +203,7 @@ info:
     - `obligation_waived`
     - `return_already_exists`
     - `extension_limit_reached`
+    - `handoff_not_refused`
     - `extension_already_pending`
     - `obligation_already_filed`
     - `request_already_open`
@@ -1637,6 +1638,73 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/liability-handoffs/{handoff}:
+    parameters:
+      - name: handoff
+        in: path
+        required: true
+        description: Liability handoff reference from a return read or handoff list.
+        schema: { type: string }
+        example: handoff-example-1
+    get:
+      operationId: get_api_v1_liability_handoffs_handoff
+      tags: [Filing]
+      summary: Read a liability handoff
+      description: Returns one liability handoff with its state, refusal reason when refused, attempts, journal reference when acknowledged, revision, requested instant, age in whole statutory local days and whether a requested handoff has waited longer than the pack threshold. A refused handoff keeps its return version handed_over and releases no notice. An officer in the registration's office and segment reads it; a caller without an officer role receives 403 role_missing; an unassigned office receives 403 office_scope; an out-of-scope or unknown handoff receives 404.
+      x-access-policy:
+        roles: [auditor, checker, commissioner, maker, service, supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: "An officer with an active office in the registration's office and segment may read a liability handoff with its state, refusal reason, age and stalled flag. A caller without an officer role receives 403 role_missing; an unassigned office receives 403 office_scope; a handoff outside the caller's scope or missing receives 404."
+      responses:
+        '200':
+          description: Liability handoff state with its refusal reason and age
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiabilityHandoff' }
+              examples:
+                example: { $ref: '#/components/examples/LiabilityHandoffRefusedExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/liability-handoffs/{handoff}/retry:
+    parameters:
+      - name: handoff
+        in: path
+        required: true
+        description: Liability handoff reference from a return read or handoff list.
+        schema: { type: string }
+        example: handoff-example-1
+    post:
+      operationId: post_api_v1_liability_handoffs_handoff_retry
+      tags: [Filing]
+      summary: Retry a refused liability handoff
+      description: A supervisor retries a refused handoff after its cause is fixed. The handoff returns to requested with its refusal reason cleared, its attempts and revision incremented and its requested instant set to now, and one fresh liability_handoff_requested event is appended with the same handoff reference and business references. A handoff in requested or acknowledged answers 409 handoff_not_refused. A caller without the supervisor role receives 403 role_missing; an unassigned office receives 403 office_scope; an out-of-scope or unknown handoff receives 404.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [supervisor]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: "A supervisor whose active office is in the registration's office and segment may retry a refused liability handoff under the same handoff reference and business references. A caller without the supervisor role receives 403 role_missing; an unassigned office receives 403 office_scope; a handoff outside the caller's scope or missing receives 404; a handoff not in refused answers 409 handoff_not_refused."
+      responses:
+        '200':
+          description: Retried liability handoff back in requested
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LiabilityHandoff' }
+              examples:
+                example: { $ref: '#/components/examples/LiabilityHandoffRetriedExample' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/filing-receipts/{reference}/prints:
     parameters:
@@ -11724,6 +11792,7 @@ components:
         - obligation_waived
         - return_already_exists
         - extension_limit_reached
+        - handoff_not_refused
         - extension_already_pending
         - obligation_already_filed
         - request_already_open
@@ -15012,6 +15081,22 @@ components:
         office: { type: string }
         may_decide: { type: boolean, description: Whether this caller may decide the request now. }
         reason: { type: string, description: Why this caller may not decide it; absent when may_decide is true. }
+    LiabilityHandoff:
+      type: object
+      required: [reference, return, registration_reference, cause, state, refusal_reason, attempts, journal_reference, revision, requested_at, age_days, stalled]
+      properties:
+        reference: { type: string }
+        return: { type: string }
+        registration_reference: { type: string }
+        cause: { type: string, enum: [first_posting, supersede, cancel, restore, deemed_replacement] }
+        state: { type: string, enum: [requested, acknowledged, refused] }
+        refusal_reason: { type: string }
+        attempts: { type: integer, minimum: 0 }
+        journal_reference: { type: string }
+        revision: { type: integer, minimum: 1 }
+        requested_at: { type: string, format: date-time }
+        age_days: { type: integer, minimum: 0, description: Whole statutory local days since the handoff last entered requested. }
+        stalled: { type: boolean, description: True when the handoff is requested and its age exceeds the pack threshold. }
     FilingReceiptPrint:
       type: object
       required: [reference, receipt, registration_reference, return_type, obligation, stamp_date, office, capture_mode, state, batch, barcode_token, received_by, resulting_return, resulting_version, revision, incomplete, missing_attachments, attachments, print_number, copy, copy_number, printed_by, printed_at]
@@ -17980,6 +18065,34 @@ components:
           proposed_by: principal-applicant-1
           office: A
           may_decide: true
+    LiabilityHandoffRefusedExample:
+      value:
+        reference: handoff-example-1
+        return: return-example-1
+        registration_reference: typereg-example
+        cause: first_posting
+        state: refused
+        refusal_reason: account_closed
+        attempts: 0
+        journal_reference: ''
+        revision: 2
+        requested_at: '2027-01-05T09:00:00Z'
+        age_days: 2
+        stalled: false
+    LiabilityHandoffRetriedExample:
+      value:
+        reference: handoff-example-1
+        return: return-example-1
+        registration_reference: typereg-example
+        cause: first_posting
+        state: requested
+        refusal_reason: ''
+        attempts: 1
+        journal_reference: ''
+        revision: 3
+        requested_at: '2027-01-07T09:00:00Z'
+        age_days: 0
+        stalled: false
     CreateDeemedAssessmentRequestExample:
       value:
         obligation: obligation-example-1
