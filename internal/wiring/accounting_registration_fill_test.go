@@ -23,6 +23,8 @@ func TestAccountingFillFromRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Registry-only deployments have no Accounting worker.
+	RunAccountingRegistrationFill(ctx, &Stores{Registry: registry}, pack, c, slog.New(slog.DiscardHandler))
 	checkFillShutdown(t, ledger, pack, c)
 	seedSnapshotRegistrations(t, registry)
 	done, err := fillAccountingRegistrations(ctx, stores, pack, c)

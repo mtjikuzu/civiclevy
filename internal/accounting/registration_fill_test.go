@@ -26,9 +26,7 @@ func TestRegistrationFillResumesWithBufferedChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(st.Close)
-	if err := st.ApplyRuntimeGrants(ctx); err != nil {
-		t.Fatal(err)
-	}
+	checkFillStartup(t, st)
 	rows := make([]accounting.RegistrationView, 500)
 	for i := range rows {
 		rows[i] = accounting.RegistrationView{
@@ -39,29 +37,14 @@ func TestRegistrationFillResumesWithBufferedChanges(t *testing.T) {
 	cutoff := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	receiver := accounting.RegistrationReceiver{Store: st}
 	stopped := errors.New("source interrupted")
-	next := 0
-	interrupt := true
-	page := snapshotPage(func(at time.Time, after string, limit int) ([]accounting.RegistrationView, error) {
-		if !at.Equal(cutoff) || next > 0 && after != rows[next-1].RegistrationReference {
-			t.Fatalf("unexpected cutoff %v or checkpoint %q at row %d", at, after, next)
-		}
-		if interrupt && next >= len(rows)/2 {
-			interrupt = false
-			bufferTransfers(t, receiver, rows)
-			assertRegistrationView(t, st, rows[0])
-			return nil, stopped
-		}
-		start := next
-		next = min(next+limit, len(rows))
-		return rows[start:next], nil
-	})
+	page := interruptedSnapshot(t, receiver, rows, cutoff, stopped)
 	if _, err := receiver.Fill(ctx, clock.NewFixedClock(cutoff), page); !errors.Is(err, stopped) {
 		t.Fatalf("interrupted fill = %v, want source error", err)
 	}
 	restarted := accounting.RegistrationReceiver{Store: st}
 	later := clock.NewFixedClock(cutoff.Add(time.Hour))
 	if done, err := restarted.Fill(ctx, later, page); err != nil || !done {
-		t.Fatal(err)
+		t.Fatalf("resumed fill completed = %t, %v", done, err)
 	}
 	if done, err := restarted.Fill(ctx, later, nil); err != nil || !done {
 		t.Fatalf("completed fill ran again: %v", err)
@@ -82,6 +65,47 @@ func TestRegistrationFillResumesWithBufferedChanges(t *testing.T) {
 	}
 	rows[0].Office, rows[0].RegistryRevision = "C", 502
 	assertRegistrationView(t, st, rows[0])
+}
+
+func checkFillStartup(t *testing.T, st *accounting.Store) {
+	t.Helper()
+	ctx := t.Context()
+	c := clock.NewFixedClock(time.Date(2026, 6, 14, 12, 0, 0, 0, time.UTC))
+	receiver := accounting.RegistrationReceiver{Store: st}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := receiver.Fill(cancelled, c, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled startup = %v", err)
+	}
+	// A newly migrated store still needs its grants for the shared job lease.
+	if _, err := receiver.Fill(ctx, c, nil); err == nil {
+		t.Fatal("claimed a job before runtime grants were applied")
+	}
+	if err := st.ApplyRuntimeGrants(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func interruptedSnapshot(t *testing.T, receiver accounting.RegistrationReceiver, rows []accounting.RegistrationView,
+	cutoff time.Time, stopped error,
+) snapshotPage {
+	t.Helper()
+	next := 0
+	interrupt := true
+	return snapshotPage(func(at time.Time, after string, limit int) ([]accounting.RegistrationView, error) {
+		if !at.Equal(cutoff) || next > 0 && after != rows[next-1].RegistrationReference {
+			t.Fatalf("unexpected cutoff %v or checkpoint %q at row %d", at, after, next)
+		}
+		if interrupt && next >= len(rows)/2 {
+			interrupt = false
+			bufferTransfers(t, receiver, rows)
+			assertRegistrationView(t, receiver.Store, rows[0])
+			return nil, stopped
+		}
+		start := next
+		next = min(next+limit, len(rows))
+		return rows[start:next], nil
+	})
 }
 
 func bufferTransfers(t *testing.T, receiver accounting.RegistrationReceiver, rows []accounting.RegistrationView) {

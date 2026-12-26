@@ -53,6 +53,9 @@ func TestRegistrationSnapshotPagesRespectCutoffAndCursor(t *testing.T) {
 	if _, err := s.svc.RegistrationSnapshotsForService(cancelled, "page", cutoff, "", 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled snapshot read = %v", err)
 	}
+	if _, err := s.svc.RegistrationSnapshotsForService(ctx, "page", cutoff, "", -1); err == nil {
+		t.Fatal("invalid page limit treated as the end of the snapshot")
+	}
 	page := func(at time.Time, cursor string) []Snapshot {
 		t.Helper()
 		snaps, err := s.svc.RegistrationSnapshotsForService(ctx, "page", at, cursor, 1)
