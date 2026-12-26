@@ -40,6 +40,8 @@ type ledgerMonth struct {
 type ledgerJournal struct {
 	Reference string `json:"journal_reference"`
 	Voucher   string `json:"voucher_number,omitempty"`
+	Reason    string `json:"reason_code,omitempty"`
+	Evidence  string `json:"evidence_sha256,omitempty"`
 }
 
 type ledgerShare struct {
@@ -141,12 +143,19 @@ func (s ledgerReader) months(ctx context.Context, tx pgx.Tx, inquiry ledgerInqui
 
 func inquiryJournals(ctx context.Context, tx pgx.Tx, r ledgerRequest, through int64) ([]ledgerJournal, error) {
 	rows, err := tx.Query(ctx, ledgerTree+`
-		SELECT j.journal_reference, coalesce(j.voucher_number,'') FROM ledger_journal j
+		SELECT j.journal_reference, coalesce(j.voucher_number,''),
+			CASE WHEN v.office=$6 THEN j.reason_code ELSE '' END,
+			CASE WHEN v.office=$6 THEN j.evidence_sha256 ELSE '' END
+		FROM ledger_journal j
+		LEFT JOIN request r ON r.voucher_number=j.voucher_number AND j.evidence_sha256 IS NOT NULL
+		LEFT JOIN taxpayer_account a ON a.account_reference=r.payload->>'account_reference'
+		LEFT JOIN registration_view v ON v.registration_reference=a.registration_reference
+				AND v.tax_type=a.tax_type AND v.taxpayer_reference=a.taxpayer_reference
 		WHERE j.posting_period=$2 AND j.id <= $3 AND ($4='' OR j.voucher_number=$4)
 			AND ($5='' OR j.journal_reference=$5)
 			AND EXISTS (SELECT FROM ledger_entry e JOIN ledger_line l ON l.entry_id=e.id
 				JOIN tree ON tree.code=l.ledger_account WHERE e.journal_id=j.id)
-		ORDER BY j.id`, r.key, r.period, through, r.voucher, r.reference)
+		ORDER BY j.id`, r.key, r.period, through, r.voucher, r.reference, r.actor.Office)
 	if err != nil {
 		return nil, err
 	}
