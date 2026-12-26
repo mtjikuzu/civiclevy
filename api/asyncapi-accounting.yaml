@@ -12,6 +12,40 @@ defaultContentType: application/json
 x-catalogue:
   payment_cleared:
     - '#/channels/payments/messages/payment_cleared'
+  refund_reservation_requested:
+    - '#/channels/payment_instructions/messages/refund_reservation_requested'
+  refund_cancelled:
+    - '#/channels/payment_instructions/messages/refund_cancelled'
+  refund_approved:
+    - '#/channels/payment_instructions/messages/refund_approved'
+  refund_disbursed:
+    - '#/channels/payment_instructions/messages/refund_disbursed'
+  refund_failed:
+    - '#/channels/payment_instructions/messages/refund_failed'
+  refund_recalled:
+    - '#/channels/payment_instructions/messages/refund_recalled'
+  refund_interest_due:
+    - '#/channels/payment_instructions/messages/refund_interest_due'
+  tourist_refund_paid:
+    - '#/channels/payment_instructions/messages/tourist_refund_paid'
+  plan_activated:
+    - '#/channels/payment_instructions/messages/plan_activated'
+  plan_terminated:
+    - '#/channels/payment_instructions/messages/plan_terminated'
+  refund_reserved:
+    - '#/channels/instructions/messages/refund_reserved'
+  refund_ready:
+    - '#/channels/instructions/messages/refund_ready'
+  refund_settled:
+    - '#/channels/instructions/messages/refund_settled'
+  refund_returned:
+    - '#/channels/instructions/messages/refund_returned'
+  plan_booked:
+    - '#/channels/instructions/messages/plan_booked'
+  plan_settled:
+    - '#/channels/instructions/messages/plan_settled'
+  plan_unwound:
+    - '#/channels/instructions/messages/plan_unwound'
   instruction_refused:
     - '#/channels/instructions/messages/instruction_refused'
   liability_handoff_acknowledged:
@@ -29,10 +63,82 @@ channels:
         summary: Payments supplies evidence of a cleared payment.
         x-actions: [payment_cleared]
         payload: {$ref: '#/components/schemas/PaymentCleared'}
+  payment_instructions:
+    address: payments.instructions
+    x-source: urn:civiclevy:payments
+    messages:
+      refund_reservation_requested:
+        summary: Payments requests a credit reservation.
+        x-actions: [refund_reservation_requested]
+        payload: {$ref: '#/components/schemas/RefundReservationRequested'}
+      refund_cancelled:
+        summary: Payments cancels a refund.
+        x-actions: [refund_cancelled]
+        payload: {$ref: '#/components/schemas/RefundCancelled'}
+      refund_approved:
+        summary: Payments approves a reserved refund.
+        x-actions: [refund_approved]
+        payload: {$ref: '#/components/schemas/RefundApproved'}
+      refund_disbursed:
+        summary: Payments confirms disbursement of the residual.
+        x-actions: [refund_disbursed]
+        payload: {$ref: '#/components/schemas/RefundDisbursed'}
+      refund_failed:
+        summary: Payments reports a failed payout.
+        x-actions: [refund_failed]
+        payload: {$ref: '#/components/schemas/RefundFailed'}
+      refund_recalled:
+        summary: Payments recalls a paid refund.
+        x-actions: [refund_recalled]
+        payload: {$ref: '#/components/schemas/RefundRecalled'}
+      refund_interest_due:
+        summary: Payments reports the cumulative delay in days.
+        x-actions: [refund_interest_due]
+        payload: {$ref: '#/components/schemas/RefundInterestDue'}
+      tourist_refund_paid:
+        summary: Payments confirms a tourist refund.
+        x-actions: [tourist_refund_paid]
+        payload: {$ref: '#/components/schemas/TouristRefundPaid'}
+      plan_activated:
+        summary: Payments provides the debts and ordered instalment schedule.
+        x-actions: [plan_activated]
+        payload: {$ref: '#/components/schemas/PlanActivated'}
+      plan_terminated:
+        summary: Payments terminates a plan with an optional penalty.
+        x-actions: [plan_terminated]
+        payload: {$ref: '#/components/schemas/PlanTerminated'}
   instructions:
     address: accounting.instructions
     x-source: urn:civiclevy:accounting
     messages:
+      refund_reserved:
+        summary: Accounting reserved the credit.
+        x-actions: [refund_reserved]
+        payload: {$ref: '#/components/schemas/RefundReserved'}
+      refund_ready:
+        summary: Accounting applied set-offs and determined the residual.
+        x-actions: [refund_ready]
+        payload: {$ref: '#/components/schemas/RefundReady'}
+      refund_settled:
+        summary: Accounting settled the refund payable.
+        x-actions: [refund_settled]
+        payload: {$ref: '#/components/schemas/RefundSettled'}
+      refund_returned:
+        summary: Accounting returned the refund to credit.
+        x-actions: [refund_returned]
+        payload: {$ref: '#/components/schemas/RefundReturned'}
+      plan_booked:
+        summary: Accounting booked the instalment liabilities in schedule order.
+        x-actions: [plan_booked]
+        payload: {$ref: '#/components/schemas/PlanBooked'}
+      plan_settled:
+        summary: The final instalment settled without acceleration.
+        x-actions: [plan_settled]
+        payload: {$ref: '#/components/schemas/PlanSettled'}
+      plan_unwound:
+        summary: Accounting reversed unpaid instalments and accelerated the remaining capital.
+        x-actions: [plan_unwound]
+        payload: {$ref: '#/components/schemas/PlanUnwound'}
       instruction_refused:
         summary: Accounting could not apply an instruction from a source other than Filing.
         x-actions: [instruction_refused]
@@ -61,6 +167,9 @@ operations:
   payments:
     action: receive
     channel: {$ref: '#/channels/payments'}
+  payment_instructions:
+    action: receive
+    channel: {$ref: '#/channels/payment_instructions'}
   instructions:
     action: send
     channel: {$ref: '#/channels/instructions'}
@@ -89,6 +198,174 @@ components:
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
+            - {$ref: '#/components/schemas/RefundReserved'}
+            - {$ref: '#/components/schemas/RefundReady'}
+            - {$ref: '#/components/schemas/RefundSettled'}
+            - {$ref: '#/components/schemas/RefundReturned'}
+            - {$ref: '#/components/schemas/PlanBooked'}
+            - {$ref: '#/components/schemas/PlanSettled'}
+            - {$ref: '#/components/schemas/PlanUnwound'}
+    InstructionAmount:
+      type: string
+      pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$'
+      description: Decimal at the pack scale. Amounts and capital must be positive. Interest, penalty, residual and accelerated amount may be zero.
+    LiabilityAmount:
+      type: object
+      required: [liability_reference, amount]
+      properties:
+        liability_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+    PlanInstalment:
+      type: object
+      required: [number, due_date, capital, interest]
+      properties:
+        number: {type: integer, minimum: 1}
+        due_date: {type: string, format: date}
+        capital: {$ref: '#/components/schemas/InstructionAmount'}
+        interest: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundReservationRequested:
+      type: object
+      required: [schema_id, schema_version, refund_reference, account_reference, amount]
+      properties:
+        schema_id: {type: string, const: RefundReservationRequested}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundCancelled:
+      type: object
+      required: [schema_id, schema_version, refund_reference]
+      properties:
+        schema_id: {type: string, const: RefundCancelled}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+    RefundApproved:
+      type: object
+      required: [schema_id, schema_version, refund_reference, amount]
+      properties:
+        schema_id: {type: string, const: RefundApproved}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundDisbursed:
+      type: object
+      required: [schema_id, schema_version, refund_reference, amount, bank_account]
+      properties:
+        schema_id: {type: string, const: RefundDisbursed}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+        bank_account: {type: string, minLength: 1}
+    RefundFailed:
+      type: object
+      required: [schema_id, schema_version, refund_reference]
+      properties:
+        schema_id: {type: string, const: RefundFailed}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+    RefundRecalled:
+      type: object
+      required: [schema_id, schema_version, refund_reference]
+      properties:
+        schema_id: {type: string, const: RefundRecalled}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+    RefundInterestDue:
+      type: object
+      required: [schema_id, schema_version, refund_reference, days_of_delay]
+      properties:
+        schema_id: {type: string, const: RefundInterestDue}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        days_of_delay: {type: integer, minimum: 1}
+    TouristRefundPaid:
+      type: object
+      required: [schema_id, schema_version, claim_reference, amount, bank_account]
+      properties:
+        schema_id: {type: string, const: TouristRefundPaid}
+        schema_version: {type: integer, const: 1}
+        claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+        bank_account: {type: string, minLength: 1}
+    PlanActivated:
+      type: object
+      required: [schema_id, schema_version, plan_reference, account_reference, covered_liabilities, instalments]
+      properties:
+        schema_id: {type: string, const: PlanActivated}
+        schema_version: {type: integer, const: 1}
+        plan_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        covered_liabilities: {type: array, minItems: 1, items: {$ref: '#/components/schemas/LiabilityAmount'}}
+        instalments: {type: array, minItems: 1, items: {$ref: '#/components/schemas/PlanInstalment'}}
+    PlanTerminated:
+      type: object
+      required: [schema_id, schema_version, plan_reference]
+      properties:
+        schema_id: {type: string, const: PlanTerminated}
+        schema_version: {type: integer, const: 1}
+        plan_reference: {type: string, minLength: 1}
+        penalty: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundReserved:
+      type: object
+      required: [schema_id, schema_version, refund_reference, account_reference, amount]
+      properties:
+        schema_id: {type: string, const: RefundReserved}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundReady:
+      type: object
+      required: [schema_id, schema_version, refund_reference, set_offs, net_residual, voucher_number]
+      properties:
+        schema_id: {type: string, const: RefundReady}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        set_offs: {type: array, items: {$ref: '#/components/schemas/LiabilityAmount'}}
+        net_residual: {$ref: '#/components/schemas/InstructionAmount'}
+        voucher_number: {type: string, minLength: 1}
+    RefundSettled:
+      type: object
+      required: [schema_id, schema_version, refund_reference, journal_reference]
+      properties:
+        schema_id: {type: string, const: RefundSettled}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        journal_reference: {type: string, minLength: 1}
+    RefundReturned:
+      type: object
+      required: [schema_id, schema_version, refund_reference, journal_reference]
+      properties:
+        schema_id: {type: string, const: RefundReturned}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        journal_reference: {type: string, minLength: 1}
+    PlanBooked:
+      type: object
+      required: [schema_id, schema_version, plan_reference, instalment_liability_references]
+      properties:
+        schema_id: {type: string, const: PlanBooked}
+        schema_version: {type: integer, const: 1}
+        plan_reference: {type: string, minLength: 1}
+        instalment_liability_references: {type: array, minItems: 1, items: {type: string, minLength: 1}}
+    PlanSettled:
+      type: object
+      required: [schema_id, schema_version, plan_reference, journal_reference, accelerated_amount]
+      properties:
+        schema_id: {type: string, const: PlanSettled}
+        schema_version: {type: integer, const: 1}
+        plan_reference: {type: string, minLength: 1}
+        journal_reference: {type: string, minLength: 1}
+        accelerated_amount: {$ref: '#/components/schemas/InstructionAmount'}
+    PlanUnwound:
+      type: object
+      required: [schema_id, schema_version, plan_reference, journal_reference, accelerated_amount]
+      properties:
+        schema_id: {type: string, const: PlanUnwound}
+        schema_version: {type: integer, const: 1}
+        plan_reference: {type: string, minLength: 1}
+        journal_reference: {type: string, minLength: 1}
+        accelerated_amount: {$ref: '#/components/schemas/InstructionAmount'}
     InstructionRefused:
       type: object
       required: [schema_id, schema_version, source, message, reference, reason]

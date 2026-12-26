@@ -1,0 +1,7 @@
+{
+  "schema_id": "PlanSettled",
+  "schema_version": 1,
+  "plan_reference": "PLAN-1",
+  "journal_reference": "JRN-4",
+  "accelerated_amount": "0.00"
+}

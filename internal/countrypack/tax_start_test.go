@@ -63,6 +63,8 @@ func TestStartBoundariesAndBackdateAuthority(t *testing.T) {
 func TestE13tGSTUsesVATCalendarAtApproval(t *testing.T) {
 	t.Parallel()
 	pack, err := loadMutated(t, func(m map[string]any) {
+		setOff := obj(obj(m, "accounting"), "setOff")
+		setOff["accountOrder"] = append(arr(setOff, "accountOrder"), "gst")
 		taxes := obj(m, "taxes")
 		taxes["types"] = append(arr(taxes, "types"), map[string]any{
 			"code": "gst", "label": "GST", "eligibility": "vat", "vatStartMonths": 2,

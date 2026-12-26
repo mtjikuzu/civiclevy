@@ -21,7 +21,7 @@ func NewJobHandler(db *Store, c clock.Clock) http.Handler {
 	mux := httproute.NewMux()
 	access := httproute.Access{
 		Roles:     []string{"accounting_officer", "accounting_supervisor", "chief_accountant", "treasury_officer"},
-		Ownership: "none", Office: "none", RequiresPrincipal: true,
+		Ownership: noRouteScope, Office: noRouteScope, RequiresPrincipal: true,
 		Description: "Accounting staff may inspect job progress across the module.",
 	}
 	reader := jobReader{db: db, clock: c, roles: access.Roles}

@@ -1,0 +1,13 @@
+{
+  "schema_id": "RefundReady",
+  "schema_version": 1,
+  "refund_reference": "REF-2",
+  "set_offs": [
+    {
+      "liability_reference": "LIA-7",
+      "amount": "10.00"
+    }
+  ],
+  "net_residual": "15.50",
+  "voucher_number": "NP-1"
+}

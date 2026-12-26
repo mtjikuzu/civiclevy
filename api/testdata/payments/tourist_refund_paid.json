@@ -1,0 +1,7 @@
+{
+  "schema_id": "TouristRefundPaid",
+  "schema_version": 1,
+  "claim_reference": "CLM-3",
+  "amount": "24.00",
+  "bank_account": "BANK-2"
+}

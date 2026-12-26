@@ -1,0 +1,6 @@
+{
+  "schema_id": "RefundSettled",
+  "schema_version": 1,
+  "refund_reference": "REF-2",
+  "journal_reference": "JRN-2"
+}

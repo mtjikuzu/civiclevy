@@ -10,6 +10,7 @@ func TestE13qCompanyAndIndividualIncomePolicies(t *testing.T) {
 	pack, err := loadMutated(t, func(m map[string]any) {
 		taxes := obj(m, "taxes")
 		types := arr(taxes, "types")
+		setOff := obj(obj(m, "accounting"), "setOff")
 		for _, code := range []string{"corporate", "personal", "gst", "withholding", "excise", "presumptive", "environmental", "customs"} {
 			tax := TaxType{Code: code, Label: code, Eligibility: GuardEconomicActivity, Prerequisites: []string{}, Companions: []string{}, IndependentMoves: []string{}}
 			switch code {
@@ -27,6 +28,7 @@ func TestE13qCompanyAndIndividualIncomePolicies(t *testing.T) {
 				tax.Eligibility = TaxTypeCustomsExcise
 			}
 			types = append(types, tax)
+			setOff["accountOrder"] = append(arr(setOff, "accountOrder"), code)
 		}
 		taxes["types"] = types
 	})

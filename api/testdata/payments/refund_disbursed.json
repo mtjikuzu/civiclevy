@@ -1,0 +1,7 @@
+{
+  "schema_id": "RefundDisbursed",
+  "schema_version": 1,
+  "refund_reference": "REF-2",
+  "amount": "15.50",
+  "bank_account": "BANK-2"
+}
