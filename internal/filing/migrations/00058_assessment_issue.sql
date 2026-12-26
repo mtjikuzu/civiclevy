@@ -4,9 +4,9 @@ CREATE TABLE filing.assessment_issue (
     "return"   text    NOT NULL,
     version_no integer NOT NULL,
     sequence   integer NOT NULL CHECK (sequence > 0),
-    rule       text    NOT NULL CHECK (rule <> ''),
-    pointer    text    NOT NULL CHECK (pointer <> ''),
-    reason     text    NOT NULL CHECK (reason <> ''),
+    rule       text    NOT NULL CHECK (length(rule) > 0),
+    pointer    text    NOT NULL CHECK (length(pointer) > 0),
+    reason     text    NOT NULL CHECK (length(reason) > 0),
     PRIMARY KEY ("return", version_no, sequence),
     FOREIGN KEY ("return", version_no) REFERENCES filing.assessment ("return", version_no)
 );
