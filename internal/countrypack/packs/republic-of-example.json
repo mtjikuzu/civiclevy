@@ -238,6 +238,11 @@
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Cancellation notice {notice_number}: return {return} version {version} for period {period_start} to {period_end} was cancelled."}
       ]
     },
+    "filing_correction_appendix": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Correction appendix {notice_number} to assessment notice {assessment_notice_number} for period {period_start} to {period_end}, version {version}: {corrections}. Contact {email} {phone}."}
+      ]
+    },
     "filing_reminder": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Filing reminder for {return_type} {obligation}, period {period_start} to {period_end}, notice {notice_number}."}

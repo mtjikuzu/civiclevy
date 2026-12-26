@@ -525,6 +525,43 @@ func TestFilingAssessmentNoticeCatalogueMatchesDTOAndFixture(t *testing.T) {
 	}
 }
 
+func TestFilingCorrectionAppendixCatalogueMatchesDTOAndFixture(t *testing.T) {
+	t.Parallel()
+	spec := filingDocument(t)
+	source, schema := filingMessageSourceAndSchema(t, spec, "filing_correction_appendix")
+	if source != "urn:civiclevy:filing" || schema != "FilingCorrectionAppendix" {
+		t.Fatalf("filing_correction_appendix = %s %s, want urn:civiclevy:filing FilingCorrectionAppendix", source, schema)
+	}
+	if _, linked := asMap(t, spec["x-catalogue"])["filing_correction_appendix"]; !linked {
+		t.Fatal("x-catalogue does not list filing_correction_appendix")
+	}
+	fixture := readFilingFixture(t, "filing_correction_appendix.json")
+	schemaMap := asMap(t, asMap(t, asMap(t, spec["components"])["schemas"])["FilingCorrectionAppendix"])
+	for _, failure := range validateValueAgainstSchema(spec, schemaMap, fixture, "$", 0) {
+		t.Errorf("filing_correction_appendix.json does not match FilingCorrectionAppendix: %s", failure)
+	}
+	var payload filing.CorrectionAppendixPayload
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var object map[string]any
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		t.Fatal(err)
+	}
+	for name := range schemaMap["properties"].(map[string]any) {
+		if name == "schema_id" || name == "schema_version" {
+			continue
+		}
+		if _, present := object[name]; !present {
+			t.Errorf("CorrectionAppendixPayload has no JSON field %q", name)
+		}
+	}
+	if payload.Schema().SchemaID != "FilingCorrectionAppendix" || payload.Schema().SchemaVersion != 1 {
+		t.Fatalf("CorrectionAppendixPayload schema = %+v", payload.Schema())
+	}
+}
+
 func TestFilingReceiptCatalogueMatchesDTOAndFixture(t *testing.T) {
 	t.Parallel()
 	spec := filingDocument(t)
