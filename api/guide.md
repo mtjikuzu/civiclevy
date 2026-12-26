@@ -649,6 +649,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | --- | --- | --- |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
+| GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -2372,6 +2373,31 @@ The chart contains no taxpayer balances. Reads and refusals are audited.
 Both views include the statistics code (`gfs_code`), `active`, `leaf` and
 `manual_allowed`. Only active leaves that the pack opens for manual posting
 report `manual_allowed: true`. Retired codes remain visible for reference.
+
+## Ledger inquiry
+
+With the same officer access, call
+`GET /api/v1/ledger-accounts/1100/ledger?period=2026-02` for Tax receivable.
+The `months` array runs from February 2025 through February 2026. Each month
+opens at the previous close, including months with no postings. For a debit
+account, add `debits` to `opening` and subtract `credits` to get `closing`.
+For a credit account, add credits and subtract debits. Parent totals include
+all descendants. Amounts are decimal strings at the pack's currency scale.
+
+To expand January, use `?period=2026-01&journals=true`. Each matching journal
+appears once with its reference and, when assigned, its voucher number.
+Use `?period=2026-01&voucher_number=26TR000001` or
+`?period=2026-01&journal_reference=JRN-000001` for an exact match. These
+filters affect only the journal list.
+
+For a taxpayer-level account, add `&subsidiary=true` to list each taxpayer
+account's share of the requested month's closing balance. The service audits
+each account disclosed in the active office. It combines shares from other
+or unknown offices in one row without an `account_reference`.
+
+All figures and lists are complete through `through_journal_reference`.
+It is `null` until the totals worker commits its first batch. A missing or
+invalid `YYYY-MM` returns `422` with `period_invalid` at `/period`.
 
 ## Register data quality
 

@@ -172,6 +172,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts := []server.Option{
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
+		server.WithRoute(accounting.LedgerInquiryPath, chart),
 		server.WithRoute(accounting.PeriodPath, accounting.NewPeriodHandler(config.accountingStore, pack, writer)),
 		server.WithStatusList(signer.StatusHandler(st, c)),
 		server.WithVerification(signer.VerificationHandler(st, c)),

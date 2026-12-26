@@ -127,14 +127,16 @@ type PeriodTotal struct {
 	DebitMinor, CreditMinor, BuiltThroughJournalID int64
 }
 
-// ReadPeriodTotal sums descendants at read time, including retired leaves.
-func ReadPeriodTotal(ctx context.Context, db store.DBTX, period, code, taxType string) (PeriodTotal, error) {
-	var total PeriodTotal
-	err := db.QueryRow(ctx, `WITH RECURSIVE tree AS (
+const ledgerTree = `WITH RECURSIVE tree AS (
 		SELECT code FROM ledger_account WHERE code=$1
 		UNION
 		SELECT a.code FROM ledger_account a JOIN tree t ON a.parent=t.code
-	)
+	)`
+
+// ReadPeriodTotal sums descendants at read time, including retired leaves.
+func ReadPeriodTotal(ctx context.Context, db store.DBTX, period, code, taxType string) (PeriodTotal, error) {
+	var total PeriodTotal
+	err := db.QueryRow(ctx, ledgerTree+`
 	SELECT coalesce(sum(debit_minor),0), coalesce(sum(credit_minor),0), coalesce(max(built_through_journal_id),0)
 	FROM period_total JOIN tree ON ledger_account=tree.code WHERE period=$2 AND tax_type=$3`,
 		code, period, taxType).Scan(&total.DebitMinor, &total.CreditMinor, &total.BuiltThroughJournalID)
