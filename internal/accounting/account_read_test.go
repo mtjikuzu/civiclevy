@@ -66,7 +66,8 @@ func TestAccountComponentsAndMandate(t *testing.T) {
 	if _, err := f.post(t.Context(), f.entry("return")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.post(t.Context(), f.payment()); err != nil {
+	payment, err := f.post(t.Context(), f.payment())
+	if err != nil {
 		t.Fatal(err)
 	}
 	getLedgerResource(t, h, actor, path, http.StatusOK, &account)
@@ -81,6 +82,14 @@ func TestAccountComponentsAndMandate(t *testing.T) {
 	actor.ID = "other"
 	getLedgerResource(t, h, actor, path, http.StatusNotFound, nil)
 	getLedgerResource(t, h, actor, accountURL+"unknown", http.StatusNotFound, nil)
+	if _, err := f.store.Exec(t.Context(), "INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1)"); err != nil {
+		t.Fatal(err)
+	}
+	var j journalDetail
+	getLedgerResource(t, h, accountOfficer(), journalURL+payment.Reference, http.StatusOK, &j)
+	if len(j.Entries) != 1 || len(j.Entries[0].Lines) != 2 || j.Entries[0].Lines[1].Credit != "CRED-7" {
+		t.Fatalf("payment journal = %+v", j)
+	}
 	actor.ID = accountOwner
 	getLedgerResource(t, h, actor, path, http.StatusOK, nil)
 	h = NewAccountHandler(f.store, f.pack, f.clock, nil)

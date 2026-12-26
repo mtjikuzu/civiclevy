@@ -13137,6 +13137,8 @@ components:
       properties:
         journal_reference: { type: string }
         voucher_number: { type: string }
+        reason_code: { type: string }
+        evidence_sha256: { type: string }
         recorded_at: { type: string, format: date-time }
         posting_period: { type: string, example: '2026-02' }
         actor: { type: string }
@@ -13169,6 +13171,7 @@ components:
         amount: { type: string, example: '123.45' }
         account_reference: { type: string }
         liability_reference: { type: string }
+        credit_reference: { type: string }
         component: { type: string }
         tax_type: { type: string }
         bank_account: { type: string }

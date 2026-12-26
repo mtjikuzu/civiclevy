@@ -39,6 +39,7 @@ type journalLine struct {
 	Side          string `json:"side"`
 	Amount        string `json:"amount"`
 	Account       string `json:"account_reference,omitempty"`
+	Credit        string `json:"credit_reference,omitempty"`
 	Liability     string `json:"liability_reference,omitempty"`
 	Component     string `json:"component,omitempty"`
 	TaxType       string `json:"tax_type,omitempty"`
@@ -48,8 +49,18 @@ type journalLine struct {
 func (s ledgerReader) journal(ctx context.Context, tx pgx.Tx, r ledgerRequest) (journalDetail, error) {
 	var j journalDetail
 	var id int64
-	err := tx.QueryRow(ctx, `SELECT id, journal_reference, coalesce(voucher_number,''),recorded_at, posting_period, actor, pack_version
-		FROM ledger_journal WHERE journal_reference=$1`, r.key).Scan(&id, &j.Reference, &j.Voucher, &j.RecordedAt, &j.PostingPeriod, &j.Actor, &j.PackVersion)
+	var target AccountRead
+	// A voucher can name a taxpayer account even when all lines post to
+	// general chart leaves. Require the target before releasing evidence.
+	err := tx.QueryRow(ctx, `SELECT j.id, j.journal_reference, coalesce(j.voucher_number,''), j.recorded_at,
+		j.posting_period, j.actor, j.pack_version, coalesce(j.reason_code,''), coalesce(j.evidence_sha256,''),
+		coalesce(a.account_reference,''), coalesce(a.taxpayer_reference,''), coalesce(a.tax_type,'')
+		FROM ledger_journal j
+		LEFT JOIN request r ON r.voucher_number=j.voucher_number AND j.evidence_sha256 IS NOT NULL
+		LEFT JOIN taxpayer_account a ON a.account_reference=r.payload->>'account_reference'
+		WHERE j.journal_reference=$1 AND (j.evidence_sha256 IS NULL OR a.id IS NOT NULL)`, r.key).Scan(
+		&id, &j.Reference, &j.Voucher, &j.RecordedAt, &j.PostingPeriod, &j.Actor, &j.PackVersion,
+		&j.Reason, &j.Evidence, &target.Account, &target.Taxpayer, &target.TaxType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return j, domain.ErrNotFound
 	}
@@ -57,7 +68,7 @@ func (s ledgerReader) journal(ctx context.Context, tx pgx.Tx, r ledgerRequest) (
 		return j, err
 	}
 	j.RecordedAt = j.RecordedAt.UTC()
-	accounts, err := s.readEntries(ctx, tx, id, &j)
+	accounts, err := s.readEntries(ctx, tx, id, &j, target)
 	if err != nil {
 		return j, err
 	}
@@ -81,11 +92,12 @@ func (s ledgerReader) journal(ctx context.Context, tx pgx.Tx, r ledgerRequest) (
 	return j, nil
 }
 
-func (s ledgerReader) readEntries(ctx context.Context, tx pgx.Tx, id int64, j *journalDetail) ([]AccountRead, error) {
+func (s ledgerReader) readEntries(ctx context.Context, tx pgx.Tx, id int64, j *journalDetail, target AccountRead) ([]AccountRead, error) {
 	rows, err := tx.Query(ctx, `SELECT e.id, e.source, e.kind, e.business_reference, to_char(e.effective_on,'YYYY-MM-DD'),
 		e.currency, e.nil, e.reason, coalesce(original.business_reference,''),
 		coalesce(l.line_no,0),coalesce(l.ledger_account,''),coalesce(l.side,''),coalesce(l.amount_minor,0),
-		coalesce(a.account_reference,''),coalesce(b.liability_reference,''),coalesce(l.component,''),coalesce(l.tax_type,''),coalesce(l.bank_account,''),
+		coalesce(a.account_reference,''),coalesce(b.liability_reference,''), coalesce('CRED-'||l.credit_id,''),
+		coalesce(l.component,''),coalesce(l.tax_type,''),coalesce(l.bank_account,''),
 		coalesce(a.taxpayer_reference,''),coalesce(a.tax_type,'')
 		FROM ledger_entry e
 		LEFT JOIN ledger_entry original ON original.id=e.reverses_entry_id
@@ -103,8 +115,12 @@ func (s ledgerReader) readEntries(ctx context.Context, tx pgx.Tx, id int64, j *j
 	var a AccountRead
 	var accounts []AccountRead
 	seen := map[string]bool{}
+	if target.Account != "" {
+		accounts = append(accounts, target)
+		seen[target.Account] = true
+	}
 	_, err = pgx.ForEachRow(rows, []any{&entryID, &e.Source, &e.Kind, &e.BusinessReference, &e.EffectiveOn, &e.Currency, &e.Nil, &e.Reason, &e.Reverses,
-		&l.Number, &l.LedgerAccount, &l.Side, &minor, &l.Account, &l.Liability, &l.Component, &l.TaxType, &l.BankAccount, &a.Taxpayer, &a.TaxType}, func() error {
+		&l.Number, &l.LedgerAccount, &l.Side, &minor, &l.Account, &l.Liability, &l.Credit, &l.Component, &l.TaxType, &l.BankAccount, &a.Taxpayer, &a.TaxType}, func() error {
 		if entryID != last {
 			e.Lines = []journalLine{}
 			j.Entries = append(j.Entries, e)
