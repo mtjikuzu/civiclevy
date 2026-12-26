@@ -697,6 +697,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/paper-receipts` | `post_api_v1_paper_receipts` |
 | GET | `/api/v1/paper-documents/{document}` | `get_api_v1_paper_documents_document` |
 | POST | `/api/v1/paper-documents/{document}/intake-corrections` | `post_api_v1_paper_documents_document_intake_corrections` |
+| POST | `/api/v1/paper-batches` | `post_api_v1_paper_batches` |
+| GET | `/api/v1/paper-batches/{batch}` | `get_api_v1_paper_batches_batch` |
+| POST | `/api/v1/paper-batches/{batch}/confirmation` | `post_api_v1_paper_batches_batch_confirmation` |
 | POST | `/api/v1/obligations/{obligation}/prepopulated-returns` | `post_api_v1_obligations_obligation_prepopulated_returns` |
 | POST | `/api/v1/prepopulated-returns/{id}/prints` | `post_api_v1_prepopulated_returns_id_prints` |
 | POST | `/api/v1/parties/account-binding` | `post_api_v1_parties_account_binding` |
@@ -2032,6 +2035,31 @@ digest, the paper document row and the obligation never change. An officer or
 in-scope staff in the document's office and segment may print it; an applicant
 receives `403` `role_missing`, an out-of-scope officer receives `403`
 `office_scope`, and an unknown receipt receives `404`.
+
+## Paper batches
+
+`POST /api/v1/paper-batches` lets a dispatch officer assemble batches for
+their active office. The optional body may name the `office`; without it the
+caller's active office is used, and a different office answers `403`
+`office_scope`. The route claims the `filing_paper_batches` job and groups
+received documents whose capture mode is `single` or `double` by office and
+return type into batches of at most the pack's `filing.paper.maxBatchSize`,
+oldest received first. Each document joins one batch and moves from `received`
+to `batched`; no batch mixes offices or return types, and running assembly
+again never places a document in a second batch. Every batch starts in state
+`created` and the reply lists the batches created by this run. A caller without
+the `dispatch_officer` role receives `403` `role_missing`; an unassigned
+office receives `403` `office_scope`.
+
+`GET /api/v1/paper-batches/{batch}` returns a batch with its state, system
+count, sent and received counts, allocation, revision and its documents in
+oldest-first order. `POST /api/v1/paper-batches/{batch}/confirmation` lets a
+dispatch officer in the batch's active office confirm the contents and moves
+the batch to `prepared`, incrementing its revision without changing its
+documents. A batch not in `created` answers `409` `invalid_state` at `/state`;
+a missing batch answers `404`. An officer or in-scope staff member with an
+allowed role may read a batch; another caller receives `403` `role_missing` or
+`403` `office_scope`.
 
 ## Pre-populated returns
 

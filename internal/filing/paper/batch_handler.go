@@ -1,0 +1,90 @@
+package paper
+
+import (
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+)
+
+var paperBatchAssemblyAccess = httproute.Access{
+	Roles:             []string{RoleDispatchOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "A dispatch officer whose active office is assigned and in scope may assemble paper batches for that office. A caller without the dispatch_officer role receives 403 role_missing; an unassigned office or a requested office outside the caller's active office receives 403 office_scope.",
+}
+
+var paperBatchReadAccess = httproute.Access{
+	Roles:             paperStaffRoles,
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "An officer or in-scope staff in the paper batch's office may read it with its documents. A caller without an allowed role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404.",
+}
+
+var paperBatchConfirmationAccess = httproute.Access{
+	Roles:             []string{RoleDispatchOfficer},
+	Ownership:         accessNone,
+	Office:            accessStaffScope,
+	SeparationOfDuty:  false,
+	RequiresPrincipal: true,
+	Description:       "A dispatch officer whose active office matches the paper batch office may confirm its contents. A caller without the dispatch_officer role receives 403 role_missing; an unassigned or out-of-scope office receives 403 office_scope; a missing batch receives 404; a batch not in created answers 409 invalid_state.",
+}
+
+func (h handler) handleAssembleBatches(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	in, ok := decodeBatchAssemblyInput(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.Assemble(r.Context(), actor, in)
+	writePaperResult(w, r, http.StatusCreated, view, err)
+}
+
+func decodeBatchAssemblyInput(w http.ResponseWriter, r *http.Request) (BatchAssemblyInput, bool) {
+	if r.Body == nil || r.Body == http.NoBody || r.ContentLength == 0 {
+		return BatchAssemblyInput{}, true
+	}
+	var in BatchAssemblyInput
+	if err := api.DecodeJSON(r, &in); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return BatchAssemblyInput{}, false
+	}
+	return in, true
+}
+
+func (h handler) handleGetBatch(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodGet, http.MethodGet) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.service.GetBatch(r.Context(), actor, r.PathValue("batch"))
+	writePaperResult(w, r, http.StatusOK, view, err)
+}
+
+func (h handler) handleConfirmBatch(w http.ResponseWriter, r *http.Request) {
+	if !requirePaperMethod(w, r, http.MethodPost, http.MethodPost) {
+		return
+	}
+	actor, ok := paperPrincipal(w, r)
+	if !ok {
+		return
+	}
+	if !allowEmptyObjectBody(w, r) {
+		return
+	}
+	view, err := h.service.PrepareBatch(r.Context(), actor, r.PathValue("batch"))
+	writePaperResult(w, r, http.StatusOK, view, err)
+}

@@ -143,6 +143,9 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		return nil, err
 	}
 	dailyJobs := []dailyJob{clearanceDailyJob{svc: wiring.BuildClearance(workers, pack, c, logger)}}
+	if services.FilingPaperBatches != nil {
+		dailyJobs = append(dailyJobs, services.FilingPaperBatches)
+	}
 	if services.FilingViewRepairer != nil {
 		dailyJobs = append(dailyJobs, services.FilingViewRepairer)
 	}

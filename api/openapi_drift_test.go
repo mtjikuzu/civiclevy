@@ -322,6 +322,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/electronic-filing-waiver-requests" ||
 		item.Path == "/api/v1/group-extension-requests" ||
 		item.Path == "/api/v1/paper-documents/{document}/intake-corrections" ||
+		item.Path == "/api/v1/paper-batches" ||
 		item.Path == "/api/v1/paper-receipts" ||
 		item.Path == "/api/v1/returns/{return}/submission" ||
 		item.Path == "/api/v1/deemed-assessments") {
@@ -583,6 +584,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"SubmissionBatchItem":               reflect.TypeOf(filing.SubmissionBatchItemView{}),
 		"ReceiptVerification":               reflect.TypeOf(filing.ReceiptVerificationView{}),
 		"FilingReceiptPrint":                reflect.TypeOf(paper.PrintView{}),
+		"PaperBatch":                        reflect.TypeOf(paper.BatchView{}),
+		"PaperBatchAssembly":                reflect.TypeOf(paper.BatchAssemblyView{}),
+		"PaperBatchDocument":                reflect.TypeOf(paper.BatchDocumentView{}),
 		"PaperDocument":                     reflect.TypeOf(paper.DocumentView{}),
 		"PaperReceipt":                      reflect.TypeOf(paper.ReceiptView{}),
 		"PrepopulatedReturn":                reflect.TypeOf(paper.PrepopulatedReturnView{}),
@@ -656,6 +660,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ReturnAmendmentRequest":                {reflect.TypeOf(filing.ReturnAmendmentInput{}), []string{"reason"}},
 		"OfficerRevisionRequest":                {reflect.TypeOf(filing.OfficerRevisionRequestInput{}), []string{"reason", "fields"}},
 		"ReviewClearanceRequest":                {reflect.TypeOf(filing.ReviewClearanceInput{}), []string{"reason"}},
+		"PaperBatchAssemblyRequest":             {reflect.TypeOf(paper.BatchAssemblyInput{}), nil},
 		"PaperReceiptRequest":                   {reflect.TypeOf(paper.ReceiptInput{}), []string{"tin", "return_type", "period_start", "stamp_date", "office"}},
 		"IntakeCorrectionRequest":               {reflect.TypeOf(paper.IntakeCorrectionInput{}), []string{"reason"}},
 		"CreateDeemedAssessmentRequest":         {reflect.TypeOf(filing.DeemedAssessmentCreateInput{}), []string{"obligation", "amount", "basis"}},
