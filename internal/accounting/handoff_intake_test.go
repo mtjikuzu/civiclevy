@@ -153,7 +153,7 @@ func TestHandoffDigestPreservesExtensionsAndEntryOrder(t *testing.T) {
 	t.Parallel()
 	digest := func(raw string) string {
 		t.Helper()
-		got, err := handoffDigest([]byte(raw))
+		got, err := instructionDigest([]byte(raw))
 		if err != nil {
 			t.Fatal(err)
 		}

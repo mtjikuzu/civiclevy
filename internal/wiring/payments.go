@@ -62,7 +62,10 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 	publish := func(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.InstructionRefused) error {
 		return simulated.AppendReply(ctx, tx, "instruction-refused-"+id, simulated.ActionInstructionRefused, r.Reference, at, r)
 	}
-	handlers := []accounting.MovementHandler{accounting.TouristRefundHandler(st, c, pack, publish)}
+	handlers := []accounting.MovementHandler{
+		accounting.TouristRefundHandler(st, c, pack, publish),
+		accounting.ReceiptHandler(st, c, pack, publish),
+	}
 	if realHandoffs {
 		handlers = append(handlers, accounting.AssessmentHandlers(pack, c)...)
 	}
@@ -81,11 +84,7 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 			return handoffs.SendEvent(ctx, dest, event)
 		}
 		if action == payments.ActionPaymentCleared {
-			if event.Source != payments.Source {
-				return accounting.ErrSourceNotAuthorised
-			}
-			_, err := accounting.ReadPaymentCleared(event.Data)
-			return err
+			return service.ReceivePayment(ctx, event.Source, event.ID, event.Data)
 		}
 		in, err := accounting.ReadPaymentInstruction(event.Source, action, event.Data)
 		if err != nil {
