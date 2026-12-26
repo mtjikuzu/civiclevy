@@ -64,13 +64,14 @@ func addDayFraction(start, end, due time.Time, percent int) time.Time {
 }
 
 func (state extensionState) check(policy countrypack.ExtensionPolicy, sequence int) error {
+	const liabilityPointer = "/liability"
 	switch {
 	case !state.payable:
-		return domain.NewConflict(domain.ReasonLiabilitySettled, "/liability", "There is no outstanding amount to extend.")
+		return domain.NewConflict(domain.ReasonLiabilitySettled, liabilityPointer, "There is no outstanding amount to extend.")
 	case state.open:
-		return domain.NewConflict(domain.ReasonExtensionAlreadyOpen, "/liability", "A payment extension is already open.")
+		return domain.NewConflict(domain.ReasonExtensionAlreadyOpen, liabilityPointer, "A payment extension is already open.")
 	case state.grants >= policy.MaxPerLiability:
-		return domain.NewConflict(domain.ReasonExtensionLimitReached, "/liability", "No further payment extensions are available.")
+		return domain.NewConflict(domain.ReasonExtensionLimitReached, liabilityPointer, "No further payment extensions are available.")
 	case sequence != state.grants+1:
 		return requestIssues{{Pointer: "/sequence", Reason: "invalid", Detail: "Supply the next payment extension sequence."}}
 	}
