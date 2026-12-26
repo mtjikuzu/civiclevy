@@ -22,6 +22,7 @@ type entryContent struct {
 	Currency        string
 	Scale           int
 	Parts           []partContent
+	Assessment      *assessmentFacts `json:",omitempty"`
 }
 
 type partContent struct {
@@ -39,7 +40,7 @@ func (p journalPoster) postingDigests(entries []postingEntry) ([]string, error) 
 	for i, entry := range entries {
 		content := entryContent{
 			EffectiveOn: entry.EffectiveOn, ReversesEntryID: entry.ReversesEntryID, Reason: entry.Reason,
-			Currency: p.pack.Currency, Scale: p.pack.FractionalDigits,
+			Currency: p.pack.Currency, Scale: p.pack.FractionalDigits, Assessment: entry.Assessment,
 		}
 		for _, part := range entry.Parts {
 			sign, err := part.Amount.Compare(zero)

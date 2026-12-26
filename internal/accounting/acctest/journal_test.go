@@ -200,6 +200,7 @@ func TestPostedRowsRejectUpdatesAndDeletesEvenForOwner(t *testing.T) {
 func TestLoadFoldsJournalEntryAndLineOrder(t *testing.T) {
 	t.Parallel()
 	db := journalDB(t)
+	execSQL(t, db, acctest.InsertLiability, 42, 1)
 	execSQL(t, db, begin)
 	journal := insertID(t, db, addJournal, "J9")
 	first := insertID(t, db, addEntry, journal, assessment, "R9", false, nil)
