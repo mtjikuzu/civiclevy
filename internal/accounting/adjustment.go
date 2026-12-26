@@ -67,13 +67,14 @@ func (a adjustment) issues(pack *countrypack.Pack) requestIssues {
 	return issues
 }
 
-type adjustmentPlan struct {
-	accountID      int64
-	lines, credits []postingLine
-	debit, credit  int64
+type manualJournal struct {
+	reason, evidence string
+	accountID        int64
+	lines, credits   []postingLine
+	debit, credit    int64
 }
 
-func (p *adjustmentPlan) add(l postingLine, path string) *api.FieldError {
+func (p *manualJournal) add(l postingLine, path string) *api.FieldError {
 	var total *int64
 	var lines *[]postingLine
 	switch l.side {
@@ -97,19 +98,19 @@ func (s *Requests) validateAdjustment(ctx context.Context, tx pgx.Tx, action Req
 	return err
 }
 
-func (s *Requests) resolveAdjustment(ctx context.Context, tx pgx.Tx, action RequestAction, a adjustment) (adjustmentPlan, error) {
+func (s *Requests) resolveAdjustment(ctx context.Context, tx pgx.Tx, action RequestAction, a adjustment) (manualJournal, error) {
 	account, err := s.adjustmentAccount(ctx, tx, a.Account, action.Actor.Office)
 	if err != nil {
-		return adjustmentPlan{}, err
+		return manualJournal{}, err
 	}
 	if account.taxpayer != action.Request.Taxpayer {
-		return adjustmentPlan{}, domain.ErrNotFound
+		return manualJournal{}, domain.ErrNotFound
 	}
 	targets, err := account.targets(ctx, tx, a.Lines)
 	if err != nil {
-		return adjustmentPlan{}, err
+		return manualJournal{}, err
 	}
-	plan := adjustmentPlan{accountID: account.id}
+	plan := manualJournal{accountID: account.id, reason: a.Reason, evidence: a.Evidence}
 	issues := a.issues(s.pack)
 	for i, l := range a.Lines {
 		path := fmt.Sprintf("/lines/%d", i)
@@ -124,12 +125,16 @@ func (s *Requests) resolveAdjustment(ctx context.Context, tx pgx.Tx, action Requ
 	// Preserve the maker's order within each side.
 	plan.lines = append(plan.lines, plan.credits...)
 	if len(plan.lines) == len(a.Lines) && (plan.debit == 0 || plan.debit != plan.credit || !s.matchesAmount(plan.debit, action.Request.Amount)) {
-		issues = append(issues, api.FieldError{Pointer: "/lines", Reason: "journal_unbalanced", Detail: "Debits and credits must have the same positive total."})
+		issues = append(issues, unbalancedJournal())
 	}
 	if len(issues) > 0 {
-		return adjustmentPlan{}, issues
+		return manualJournal{}, issues
 	}
 	return plan, nil
+}
+
+func unbalancedJournal() api.FieldError {
+	return api.FieldError{Pointer: "/lines", Reason: "journal_unbalanced", Detail: "Debits and credits must have the same positive total."}
 }
 
 func (s *Requests) matchesAmount(minor int64, amount string) bool {

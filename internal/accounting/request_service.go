@@ -222,13 +222,25 @@ func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c re
 }
 
 func (s *Requests) submissionVoucher(ctx context.Context, tx pgx.Tx, r Request, at time.Time) (string, error) {
+	policy := s.pack.Accounting.Vouchers
+	key := r.Kind
+	if selectType := s.kinds[r.Kind].VoucherType; selectType != nil {
+		var err error
+		key, err = selectType(r.Payload)
+		if err != nil {
+			return "", err
+		}
+	}
 	if r.VoucherNumber != "" {
+		// A returned request retains its number, even across a fiscal year.
+		if key != r.Kind && r.VoucherNumber[2:4] != policy.Types[key] {
+			return "", voucherTypeMismatch()
+		}
 		return r.VoucherNumber, nil
 	}
 	day, err := time.Parse(time.DateOnly, countrypack.StatutoryDay(s.pack, at))
 	if err != nil {
 		return "", err
 	}
-	policy := s.pack.Accounting.Vouchers
-	return nextVoucher(ctx, tx, fiscalYear(day, policy.FiscalYearStartMonth), policy.Types[r.Kind])
+	return nextVoucher(ctx, tx, fiscalYear(day, policy.FiscalYearStartMonth), policy.Types[key])
 }

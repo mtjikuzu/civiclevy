@@ -4144,6 +4144,54 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/ledger-vouchers:
+    post:
+      operationId: post_api_v1_ledger_vouchers
+      tags: [Accounting]
+      summary: Save a private general ledger voucher
+      description: Creates a draft or replaces the maker's draft or returned voucher when request_reference and revision are supplied. Submission validates the saved lines. Final approval posts the voucher on the general chain.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LedgerVoucherDraft' }
+            example:
+              type: receipt
+              lines:
+                - { ledger_account: '4100', side: credit, amount: '10.00' }
+                - { ledger_account: '1010', side: debit, amount: '10.00' }
+      responses:
+        '200':
+          description: Saved accounting request summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: ledger_voucher
+                state: draft
+                amount: '10.00'
+                maker: principal-accounting-a
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-requests/{request}:
     get:
       operationId: get_api_v1_accounting_requests_request
@@ -13138,6 +13186,25 @@ components:
               amount: { type: string, description: Positive decimal at the pack scale. }
               liability_reference: { type: string }
               credit_reference: { type: string }
+    LedgerVoucherDraft:
+      type: object
+      additionalProperties: false
+      required: [type, lines]
+      properties:
+        request_reference: { type: string, description: Supply with revision to replace a voucher. }
+        revision: { type: integer, minimum: 1 }
+        type: { type: string, enum: [transfer, receipt, payment] }
+        lines:
+          type: array
+          description: Debits precede credits on read. Submission requires equal positive totals on active general ledger leaves.
+          items:
+            type: object
+            additionalProperties: false
+            required: [ledger_account, side, amount]
+            properties:
+              ledger_account: { type: string }
+              side: { type: string, enum: [debit, credit] }
+              amount: { type: string, description: Positive decimal amount at the pack scale. }
     AccountingRequestRevision:
       type: object
       additionalProperties: false

@@ -21,6 +21,7 @@ type MovementInstruction struct {
 	Payment    paymentcontract.Instruction
 	assessment *assessmentPosting
 	adjustment *adjustmentPosting
+	voucher    *voucherPosting
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register

@@ -56,6 +56,8 @@ type RequestKind[T any] struct {
 	Permission string
 	Validate   func(context.Context, pgx.Tx, RequestAction, T) error
 	Post       func(context.Context, pgx.Tx, RequestAction, T) error
+	// VoucherType selects the pack key when a kind has several series.
+	VoucherType func(T) (string, error)
 }
 
 // Draft is supplied by the kind's own route. Its taxpayer is fixed at creation.
@@ -85,11 +87,12 @@ func withPayload[T any](handle func(context.Context, pgx.Tx, RequestAction, T) e
 
 // Requests owns the shared work queue and lifecycle, with no generic draft route.
 type Requests struct {
-	store       *Store
-	pack        *countrypack.Pack
-	clock       clock.Clock
-	kinds       map[string]requestRules
-	adjustments *Drafts[adjustment]
+	store          *Store
+	pack           *countrypack.Pack
+	clock          clock.Clock
+	kinds          map[string]requestRules
+	adjustments    *Drafts[adjustment]
+	ledgerVouchers *Drafts[ledgerVoucher]
 }
 
 // NewRequests starts with no enabled kinds.
@@ -102,16 +105,26 @@ func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], erro
 	if _, exists := s.kinds[k.Name]; exists || k.Name == "" || len(s.pack.Permissions[k.Permission]) == 0 || k.Validate == nil || k.Post == nil {
 		return nil, errors.New("invalid or duplicate accounting request kind")
 	}
-	if s.pack.Accounting.Vouchers.Types[k.Name] == "" {
+	if k.VoucherType == nil && s.pack.Accounting.Vouchers.Types[k.Name] == "" {
 		return nil, errors.New("missing voucher type for accounting request kind")
 	}
 	if _, err := s.pack.AccountingApproval(k.Name); err != nil {
 		return nil, err
 	}
-	s.kinds[k.Name] = requestRules{
+	rules := requestRules{
 		Name: k.Name, Permission: k.Permission,
 		Validate: withPayload(k.Validate), Post: withPayload(k.Post),
 	}
+	if k.VoucherType != nil {
+		rules.VoucherType = func(raw json.RawMessage) (string, error) {
+			var payload T
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				return "", err
+			}
+			return k.VoucherType(payload)
+		}
+	}
+	s.kinds[k.Name] = rules
 	return &Drafts[T]{service: s, kind: k.Name}, nil
 }
 
