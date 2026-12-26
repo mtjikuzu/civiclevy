@@ -116,7 +116,7 @@ func (s *ReturnService) lockNilReturnRecord(ctx context.Context, tx pgx.Tx,
 	if existing != "" {
 		return s.lockExistingNilReturn(ctx, tx, actor, existing, day)
 	}
-	return insertNilReturnRow(ctx, tx, ob)
+	return insertReturnForSubmission(ctx, tx, ob)
 }
 
 func (s *ReturnService) lockExistingNilReturn(ctx context.Context, tx pgx.Tx,
@@ -168,7 +168,7 @@ func checkNilObligationOpen(o Obligation, day string) error {
 	return nil
 }
 
-func insertNilReturnRow(ctx context.Context, tx pgx.Tx,
+func insertReturnForSubmission(ctx context.Context, tx pgx.Tx,
 	ob returnObligationRecord,
 ) (returnSubmissionRecord, error) {
 	o := ob.obligation
@@ -183,7 +183,7 @@ func insertNilReturnRow(ctx context.Context, tx pgx.Tx,
 			return returnSubmissionRecord{}, domain.NewConflict(domain.ReasonReturnAlreadyExists,
 				pointerObligation, "a return already exists for this obligation")
 		}
-		return returnSubmissionRecord{}, fmt.Errorf("insert nil return for %s: %w", o.Reference, err)
+		return returnSubmissionRecord{}, fmt.Errorf("insert return for %s: %w", o.Reference, err)
 	}
 	return returnSubmissionRecord{
 		taxReturn: Return{

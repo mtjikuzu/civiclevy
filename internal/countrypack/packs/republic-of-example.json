@@ -33,6 +33,12 @@
       "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],
       "excludedHolds": ["dispute"]
     },
+    "allocation": {
+      "tiers": ["due_date", "liability_type", "tax_type", "period"],
+      "componentOrder": ["INTRES", "RPPIN", "LPPEN", "LFPEN", "LRPEN", "TAXLB", "RPPISTL", "SUSPS"],
+      "earmarking": true,
+      "sweep": {"crossTax": false, "excludeGenerated": true}
+    },
     "chart": [
       {"code": "0", "name": "Net position", "level": 1, "class": "net_assets", "normalSide": "credit", "gfsCode": "6", "active": true},
       {"code": "1000", "name": "Assets", "parent": "0", "level": 2, "class": "asset", "normalSide": "debit", "gfsCode": "6", "active": true},
@@ -397,6 +403,11 @@
     "filing_deemed_assessment_notice": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Deemed assessment notice {notice_number} for period {period_start} to {period_end}, version {version}: assessed tax due {assessed_tax_due} {currency}, due {due_date}. Contact {email} {phone}."}
+      ]
+    },
+    "filing_draft_discarded": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Notice {notice_number}. Your digital draft for {return_type}, period {period_start} to {period_end}, was discarded because your paper return was captured as version {version}."}
       ]
     },
     "filing_missing_return_notice": {

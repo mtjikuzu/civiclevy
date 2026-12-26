@@ -1,0 +1,8 @@
+{
+  "schema_id": "InstructionRefused",
+  "schema_version": 1,
+  "source": "urn:civiclevy:payments",
+  "message": "payment_cleared",
+  "reference": "PAY-12",
+  "reason": "instruction_reference_conflict"
+}

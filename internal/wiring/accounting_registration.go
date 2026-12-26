@@ -18,9 +18,19 @@ import (
 
 const accountingRegistrationDestination = "accounting-registration"
 
-// Keep registration facts separate from clearance tasks and simulated handoffs.
-func accountingRegistrationView(st *store.Store, svc registrationSnapshotService, pack *countrypack.Pack) delivery.Destination {
-	receiver := accounting.RegistrationReceiver{
+func accountingRegistrationRow(snap registration.Snapshot) (accounting.RegistrationView, error) {
+	if snap.DatedFacts == nil {
+		return accounting.RegistrationView{}, fmt.Errorf("missing registration facts")
+	}
+	return accounting.RegistrationView{
+		RegistrationReference: snap.RegistrationReference, TaxpayerReference: snap.TaxpayerReference,
+		Office: snap.Office, TaxType: snap.Type, RegistrationStatus: snap.ParentState,
+		TaxTypeStatus: snap.State, RegistryRevision: snap.Revision,
+	}, nil
+}
+
+func accountingRegistrationReceiver(st *store.Store, svc registrationSnapshotService, pack *countrypack.Pack) accounting.RegistrationReceiver {
+	return accounting.RegistrationReceiver{
 		Store: st,
 		Pack:  pack,
 		Lookup: func(ctx context.Context, ref string) (accounting.RegistrationView, error) {
@@ -31,16 +41,14 @@ func accountingRegistrationView(st *store.Store, svc registrationSnapshotService
 			if err != nil {
 				return accounting.RegistrationView{}, err
 			}
-			if snap.DatedFacts == nil {
-				return accounting.RegistrationView{}, fmt.Errorf("missing registration facts")
-			}
-			return accounting.RegistrationView{
-				RegistrationReference: snap.RegistrationReference, TaxpayerReference: snap.TaxpayerReference,
-				Office: snap.Office, TaxType: snap.Type, RegistrationStatus: snap.ParentState,
-				TaxTypeStatus: snap.State, RegistryRevision: snap.Revision,
-			}, nil
+			return accountingRegistrationRow(snap)
 		},
 	}
+}
+
+// Keep registration facts separate from clearance tasks and simulated handoffs.
+func accountingRegistrationView(st *store.Store, svc registrationSnapshotService, pack *countrypack.Pack) delivery.Destination {
+	receiver := accountingRegistrationReceiver(st, svc, pack)
 	return delivery.Destination{
 		ID:            accountingRegistrationDestination,
 		Subscriptions: registrationViewSubscriptions(),

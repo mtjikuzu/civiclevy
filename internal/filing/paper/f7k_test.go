@@ -171,8 +171,8 @@ func TestF7kResolveScheduleCellAndMissingBox(t *testing.T) {
 	for i := range pack.Filing.Definitions {
 		def := &pack.Filing.Definitions[i]
 		if def.ReturnType == "vat_monthly" {
-			def.Schedules = []countrypack.ReturnSchedule{{Code: "items", MaxRows: 10, Columns: []countrypack.ReturnColumn{
-				{ID: "code", Type: countrypack.FieldTypeText}, {ID: "price", Type: countrypack.FieldTypeMoney},
+			def.Schedules = []countrypack.ReturnSchedule{{Code: "items", RowKey: "code", MaxRows: 10, Columns: []countrypack.ReturnColumn{
+				{ID: "code", Type: countrypack.FieldTypeText, Required: true}, {ID: "price", Type: countrypack.FieldTypeMoney},
 			}}}
 		}
 	}
@@ -205,6 +205,12 @@ func TestF7kResolveScheduleCellAndMissingBox(t *testing.T) {
 	}
 	if state, rev := f7jDocumentState(t, env, document); state != f7kCaptured || rev != 4 {
 		t.Fatalf("final state %s rev %d", state, rev)
+	}
+	var count int
+	err := env.st.QueryRow(t.Context(), `SELECT count(*) FROM return_version
+		WHERE content->'fields' = '{}' AND content #>> '{schedules,items,0,price}' = '3000'`).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("versions with removed box and resolved price = %d, want 1: %v", count, err)
 	}
 }
 
@@ -243,6 +249,10 @@ func TestF7kConcurrentFinalResolutions(t *testing.T) {
 	}
 	if state, rev := f7jDocumentState(t, env, document); state != f7kCaptured || rev != 4 {
 		t.Fatalf("concurrent state %s rev %d", state, rev)
+	}
+	var versions int
+	if err := env.st.QueryRow(t.Context(), `SELECT count(*) FROM return_version`).Scan(&versions); err != nil || versions != 1 {
+		t.Fatalf("concurrent resolutions produced %d versions, want 1: %v", versions, err)
 	}
 }
 

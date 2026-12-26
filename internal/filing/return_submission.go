@@ -323,12 +323,31 @@ func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
 	if err := checkOriginalSubmissionState(in.record); err != nil {
 		return 0, "", "", err
 	}
+	versionNo, digest, kind, err := s.storeSubmittedVersion(ctx, tx, actor, in)
+	if err != nil {
+		return 0, "", "", err
+	}
+	if err := moveObligationAfterSubmission(ctx, tx, in.record, actor, in.command); err != nil {
+		return 0, "", "", err
+	}
+	if err := autoRejectOpenDeemedAssessment(ctx, tx, in.record.obligation.Reference,
+		actor, in.command.now); err != nil {
+		return 0, "", "", err
+	}
+	return versionNo, digest, kind, nil
+}
+
+// storeSubmittedVersion is shared with counter intake, where the obligation
+// was already filed and the receipt already issued before keying.
+func (s *ReturnService) storeSubmittedVersion(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, in versionAcceptance,
+) (int, string, string, error) {
 	state, err := submissionInitialState(ctx, tx, in.record.taxReturn.Reference)
 	if err != nil {
 		return 0, "", "", err
 	}
-	canonical, digest, rows, err := canonicalSubmittedContent(in.definition, s.pack,
-		in.content, in.nilReturn)
+	canonical, digest, rows, err := canonicalVersionContent(in.definition, s.pack,
+		in.content, in.nilReturn, in.command.channel)
 	if err != nil {
 		return 0, "", "", err
 	}
@@ -347,13 +366,6 @@ func (s *ReturnService) acceptVersionInTx(ctx context.Context, tx pgx.Tx,
 		rows: rows, acknowledged: in.acknowledged, actor: actor,
 		now: in.command.now, day: in.command.day, state: state,
 	}); err != nil {
-		return 0, "", "", err
-	}
-	if err := moveObligationAfterSubmission(ctx, tx, in.record, actor, in.command); err != nil {
-		return 0, "", "", err
-	}
-	if err := autoRejectOpenDeemedAssessment(ctx, tx, in.record.obligation.Reference,
-		actor, in.command.now); err != nil {
 		return 0, "", "", err
 	}
 	return versionNo, digest, kind, nil
@@ -577,6 +589,12 @@ func acknowledgeReturnWarnings(raised []ReturnValidationWarning,
 func canonicalSubmittedContent(definition countrypack.ReturnDefinition, pack *countrypack.Pack,
 	content ReturnDraftContent, nilReturn bool,
 ) ([]byte, string, []scheduleRowInsert, error) {
+	return canonicalVersionContent(definition, pack, content, nilReturn, "")
+}
+
+func canonicalVersionContent(definition countrypack.ReturnDefinition, pack *countrypack.Pack,
+	content ReturnDraftContent, nilReturn bool, channel string,
+) ([]byte, string, []scheduleRowInsert, error) {
 	typed := make(map[string]any, len(content.Fields))
 	for _, field := range definition.Fields {
 		raw, present := content.Fields[field.ID]
@@ -592,7 +610,7 @@ func canonicalSubmittedContent(definition countrypack.ReturnDefinition, pack *co
 	document := map[string]any{"fields": typed, "nil": nilReturn}
 	var rows []scheduleRowInsert
 	if len(definition.Schedules) > 0 {
-		schedules, scheduleRows, err := canonicalSchedules(definition, pack, content.Schedules)
+		schedules, scheduleRows, err := canonicalSchedules(definition, pack, content.Schedules, channel)
 		if err != nil {
 			return nil, "", nil, err
 		}
@@ -1104,7 +1122,7 @@ func returnVersionView(pack *countrypack.Pack, record returnVersionRecord,
 		return ReturnVersionView{}, fmt.Errorf("decode return version %s/v%d content: %w",
 			record.Return, record.Version, err)
 	}
-	if scheduleRows != nil {
+	if len(scheduleRows) > 0 {
 		content.Schedules, err = scheduledRowRecordsContent(definition, pack, scheduleRows)
 		if err != nil {
 			return ReturnVersionView{}, fmt.Errorf("decode return version %s/v%d schedule rows: %w",

@@ -84,29 +84,7 @@ func j28Review(t *testing.T, a *app, clk *filingClock, reg, tin string) (string,
 	t.Helper()
 	day := a.clock.Now().Format(time.DateOnly)
 	doc := j28Capture(t, a, reg, tin, day)
-	ref := "return-" + doc.Reference
-	// F7m owns the conversion between the captured document and the
-	// submitted version. Supply only that intermediate fact for this journey.
-	_, err := a.filingStore.Exec(t.Context(), `
-  WITH tr AS (
-    INSERT INTO tax_return (reference, obligation, registration_reference, return_type, latest_version_no)
-    SELECT $1, obligation, registration_reference, return_type, 1
-    FROM paper_document WHERE reference=$2 AND state='captured' RETURNING reference, return_type
-  ), version AS (
-    INSERT INTO return_version ("return", version_no, channel, definition_code, definition_version,
-                                content, content_digest, submitted_by, filed_at, filed_on)
-    SELECT reference, 1, 'counter', return_type, 1,
-           '{"fields":{"box_01_std_sales":15000000,"box_02_output_vat":1500000},"nil":false}',
-           repeat('a',64), $3, $4, $5 FROM tr RETURNING "return"
-  ), history AS (
-    INSERT INTO return_version_history ("return",version_no,sequence,to_state,cause,actor,recorded_at)
-    SELECT "return",1,1,'submitted','submitted',$3,$4 FROM version
-  )
-  UPDATE paper_document SET resulting_return=$1, resulting_version=1, revision=revision+1 WHERE reference=$2`,
-		ref, doc.Reference, filingJ40PrincipalCaptureA, a.clock.Now(), doc.StampDate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ref := j14CapturedReturn(t, a, doc.Reference)
 	clk.atLocal(day, "10:00:00")
 	clk.runDailyWork()
 	if state := filingJ30VersionState(t, a, ref, 1); state != filing.ReturnStateAwaitingApproval {
