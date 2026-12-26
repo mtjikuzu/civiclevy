@@ -83,7 +83,7 @@ func (w *JobWorker) Start(ctx context.Context, kind, asOf, packVersion string) (
 			return err
 		}
 		var err error
-		run, err = insertJob(ctx, tx, kind, asOf, packVersion, now)
+		run, err = insertJob(ctx, tx, kind, asOf, packVersion, now, nil)
 		return err
 	})
 	return run, err

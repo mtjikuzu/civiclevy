@@ -152,6 +152,11 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		dailyJobs = append(dailyJobs, services.FilingViewRepairer)
 	}
 	if stores.Accounting != nil {
+		totals, err := accounting.NewJobWorker(ctx, stores.Accounting, c)
+		if err != nil {
+			return nil, err
+		}
+		go totals.RunPeriodTotals(ctx, pack, logger)
 		go accounting.RunPeriodOpenings(ctx, stores.Accounting, pack, c, logger)
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
