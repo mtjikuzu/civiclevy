@@ -46,8 +46,40 @@ func (s *Service) RegistrationSnapshotV1(ctx context.Context, actor auth.Princip
 // scope is the registry module itself rather than a staff office, so the
 // consumer does not need to be assigned to the registration's office.
 func (s *Service) RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (Snapshot, error) {
+	return s.serviceSnapshot(ctx, requestID, ref, "", "")
+}
+
+func (s *Service) serviceSnapshot(ctx context.Context, requestID, ref, day, recorded string) (Snapshot, error) {
 	actor := auth.Principal{ID: domain.PrincipalID("principal-service"), Roles: []auth.Role{auth.RoleService}}
-	return s.registrationSnapshot(ctx, actor, requestID, ref, "", "", false)
+	return s.registrationSnapshot(ctx, actor, requestID, ref, day, recorded, false)
+}
+
+// RegistrationSnapshotsForService pages the same audited V1 query as a
+// single service read. Select registrations activated by the cutoff, including
+// those subsequently suspended or closed. Pending requests have no membership.
+func (s *Service) RegistrationSnapshotsForService(ctx context.Context, requestID string, cutoff time.Time, after string, limit int) ([]Snapshot, error) {
+	day := countrypack.StatutoryDay(s.pack, cutoff)
+	rows, err := s.store.Query(ctx, `SELECT r.reference FROM type_registration r
+		WHERE r.reference > $1 AND r.effective_start <= $2::date AND EXISTS (
+			SELECT 1 FROM history_record h WHERE h.target = r.reference
+			  AND h.action = $3 AND h.recorded_at <= $4)
+		ORDER BY r.reference LIMIT $5`, after, day, ActionTypeRegistrationActivated, cutoff, limit)
+	if err != nil {
+		return nil, err
+	}
+	refs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	recorded := cutoff.Format(time.RFC3339Nano)
+	page := make([]Snapshot, len(refs))
+	for i, ref := range refs {
+		page[i], err = s.serviceSnapshot(ctx, requestID, ref, day, recorded)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return page, nil
 }
 
 func (s *Service) registrationSnapshot(ctx context.Context, actor auth.Principal, requestID, ref, day, recorded string, scoped bool) (Snapshot, error) {

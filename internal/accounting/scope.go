@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -23,7 +24,6 @@ type AccountRead struct {
 	Account   string
 	Taxpayer  string
 	Owner     domain.PrincipalID
-	Office    auth.Office
 	TaxType   string
 	Mandates  []AccountMandate
 }
@@ -54,7 +54,17 @@ func (r AccountRead) Authorize(ctx context.Context, st *Store, pack *countrypack
 	if !officer && denied == nil {
 		return nil
 	}
-	if err := r.auditRead(ctx, st, c, officer, denied); err != nil {
+	err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if officer && denied == nil {
+			var err error
+			denied, err = r.checkOffice(ctx, tx)
+			if err != nil {
+				return err
+			}
+		}
+		return r.auditRead(ctx, tx, c, officer, denied)
+	})
+	if err != nil {
 		return err
 	}
 	if denied != nil {
@@ -63,7 +73,33 @@ func (r AccountRead) Authorize(ctx context.Context, st *Store, pack *countrypack
 	return nil
 }
 
-func (r AccountRead) auditRead(ctx context.Context, st *Store, c clock.Clock, officer bool, denied *domain.Error) error {
+func (r AccountRead) checkOffice(ctx context.Context, tx pgx.Tx) (*domain.Error, error) {
+	var office *auth.Office
+	err := tx.QueryRow(ctx, `SELECT (
+		SELECT v.office FROM registration_view v
+		WHERE v.registration_reference = a.registration_reference
+		  AND v.tax_type = a.tax_type AND v.taxpayer_reference = a.taxpayer_reference
+		FOR SHARE
+	) FROM taxpayer_account a
+	WHERE a.account_reference = $1 AND a.taxpayer_reference = $2 AND a.tax_type = $3`,
+		r.Account, r.Taxpayer, r.TaxType).Scan(&office)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if office == nil {
+		return domain.NewForbidden("office_scope_unknown", "/registration_reference",
+			"the account's office is not yet known"), nil
+	}
+	if !r.Actor.InOffice(*office) || !r.Actor.OfficeScoped(*office) {
+		return domain.ErrNotFound, nil
+	}
+	return nil, nil
+}
+
+func (r AccountRead) auditRead(ctx context.Context, tx pgx.Tx, c clock.Clock, officer bool, denied *domain.Error) error {
 	event := audit.Event{
 		Actor: r.Actor.ID, Office: string(r.Actor.Office), Channel: audit.ChannelStaff,
 		Correlation: r.RequestID, TargetKind: "account", Purpose: readAccount,
@@ -73,14 +109,12 @@ func (r AccountRead) auditRead(ctx context.Context, st *Store, c clock.Clock, of
 		event.Channel = audit.ChannelSelfService
 	}
 	writer := audit.NewWriter(c)
-	return st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if denied != nil {
-			event.Target = event.TargetKind
-			event.Reason = string(denied.Reason())
-			return writer.RecordReadDenied(ctx, tx, event)
-		}
-		return writer.RecordRead(ctx, tx, event)
-	})
+	if denied != nil {
+		event.Target = event.TargetKind
+		event.Reason = string(denied.Reason())
+		return writer.RecordReadDenied(ctx, tx, event)
+	}
+	return writer.RecordRead(ctx, tx, event)
 }
 
 func (r AccountRead) checkScope(officer bool, pack *countrypack.Pack, c clock.Clock) *domain.Error {
@@ -90,13 +124,7 @@ func (r AccountRead) checkScope(officer bool, pack *countrypack.Pack, c clock.Cl
 	if r.Account == "" || r.Taxpayer == "" {
 		return domain.ErrNotFound
 	}
-	if officer {
-		if r.Office == "" || !r.Actor.InOffice(r.Office) || !r.Actor.OfficeScoped(r.Office) {
-			return domain.ErrNotFound
-		}
-		return nil
-	}
-	if r.Owner == r.Actor.ID {
+	if officer || r.Owner == r.Actor.ID {
 		return nil
 	}
 	return r.checkMandates(pack, countrypack.StatutoryDay(pack, c.Now()))
