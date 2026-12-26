@@ -71,10 +71,9 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertAccountingDispatch(t, svc.Dispatcher, 1, 0)
 	assertAccountingDispatch(t, svc.Dispatcher, 0, 0)
 	assertAccountingDelivery(t, svc.Dispatcher, id, delivery.StateAcknowledged, 1, "")
-	t.Run("unknown registration posts once to suspense", func(t *testing.T) {
-		deliverInstruction(t, enabled, svc.Dispatcher, paymentBody)
-		assertSuspenseIntake(t, enabled, accounting)
-	})
+	// Replay the unknown registration with a distinct delivery ID.
+	deliverInstruction(t, enabled, svc.Dispatcher, paymentBody)
+	assertSuspenseIntake(t, enabled, accounting)
 	t.Run("JL40 problem payments", func(t *testing.T) { assertProblemPayments(t, enabled, svc.Dispatcher, accounting) })
 	assertFXReceipts(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)

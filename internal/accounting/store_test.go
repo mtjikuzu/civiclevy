@@ -72,8 +72,8 @@ func TestAccountingInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version, err := st.SchemaVersion(ctx); err != nil || version != 24 {
-			t.Fatalf("Accounting version = %d, %v, want 24", version, err)
+		if version, err := st.SchemaVersion(ctx); err != nil || version != 25 {
+			t.Fatalf("Accounting version = %d, %v, want 25", version, err)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("Accounting migration history changed from %s to %s", before, after)
