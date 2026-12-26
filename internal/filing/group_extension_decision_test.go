@@ -15,7 +15,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
-	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func f5lSupervisorA2() auth.Principal {
@@ -34,29 +33,7 @@ func f5lSupervisorB() auth.Principal {
 
 func newF5lFixtureWithBase(t *testing.T) (*f5kFixture, string) {
 	t.Helper()
-	base := storetest.MigratedURL(t)
-	registry, err := store.New(t.Context(), base)
-	if err != nil {
-		t.Fatalf("open registry store: %v", err)
-	}
-	t.Cleanup(registry.Close)
-	if err := registry.Init(t.Context()); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
-	st, err := store.New(t.Context(), base,
-		store.WithSchema(filing.Schema),
-		store.WithRuntimeRole(filing.RuntimeRole),
-		store.WithVersionTable(filing.VersionTable),
-		store.WithMigrations(filing.Migrations()),
-		store.WithFilingSchemaBootstrap(),
-	)
-	if err != nil {
-		t.Fatalf("open filing store: %v", err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.Init(t.Context()); err != nil {
-		t.Fatalf("apply filing migrations: %v", err)
-	}
+	base, st := openFilingTestStoreWithURL(t)
 	c := newDailyTestClock(f2fStart)
 	pack, err := countrypack.Default(clock.NewFixedClock(f2fStart))
 	if err != nil {

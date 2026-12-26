@@ -272,6 +272,12 @@ func (s *Store) Init(ctx context.Context) error {
 		}
 		return fmt.Errorf("apply migrations: %w", err)
 	}
+	return s.ApplyRuntimeGrants(ctx)
+}
+
+// ApplyRuntimeGrants installs the module's runtime privileges on an already
+// migrated database. A template clone can need these without running goose.
+func (s *Store) ApplyRuntimeGrants(ctx context.Context) error {
 	if s.runtimeGrants != "" {
 		if _, err := s.db.ExecContext(ctx, s.runtimeGrants); err != nil {
 			return fmt.Errorf("apply runtime grants: %w", err)

@@ -15,6 +15,27 @@ ran from 09:25:59 to 09:34:59 UTC.
 | SonarQube Cloud scan | 99 |
 | All other work | 114 |
 
+## Sealed template results (A0d)
+
+On 26 December 2026, the A0d merge commit with the Accounting store
+changes ran `go test` in **197 seconds**, 73 seconds less than its main
+baseline and 33 seconds under target. Each pair compares a main commit
+with the pull request merge commit built against it. Test times come
+from each run's `ci-times.json` artifact.
+
+| Run | Test seconds | Full job seconds |
+| --- | ---: | ---: |
+| [Before, main at `be6f1976`](https://github.com/mtjikuzu/civiclevy/actions/runs/51949176671/job/160616984624) | 270 | 524 |
+| [After, merge at `2bec1f2b`](https://github.com/mtjikuzu/civiclevy/actions/runs/51950513873/job/160621145386) | 197 | 356 |
+| [Earlier baseline, main at `2893c2e0`](https://github.com/mtjikuzu/civiclevy/actions/runs/51947426987/job/160612613283) | 339 | 587 |
+| [Earlier merge at `50d2b667`](https://github.com/mtjikuzu/civiclevy/actions/runs/51949152499/job/160616910842) | 295 | 502 |
+
+The earlier merge missed the target by 65 seconds. Run times varied even
+for unchanged packages. `internal/registration` was the longest package
+in both merge runs (192.692 seconds earlier and 126.723 seconds later).
+The next CI recovery item, **Reduce registration test time**, should
+profile its slowest tests and their setup.
+
 ## Test budget
 
 Bring `go test` to **230 seconds or less before adding any ledger tests**.

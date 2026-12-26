@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
@@ -21,7 +22,7 @@ const (
 
 func openModuleStores(t *testing.T) (string, *store.Store, *store.Store) {
 	t.Helper()
-	base := storetest.URL(t)
+	base := storetest.MigratedURL(t)
 	ctx := t.Context()
 	registry, err := store.New(ctx, base)
 	if err != nil {
@@ -33,12 +34,6 @@ func openModuleStores(t *testing.T) (string, *store.Store, *store.Store) {
 		t.Fatalf("open Filing store: %v", err)
 	}
 	t.Cleanup(filingStore.Close)
-	if err := registry.Init(ctx); err != nil {
-		t.Fatalf("apply registry migrations: %v", err)
-	}
-	if err := filingStore.Init(ctx); err != nil {
-		t.Fatalf("apply Filing migrations: %v", err)
-	}
 	return base, registry, filingStore
 }
 
@@ -112,7 +107,9 @@ func assertSession(t *testing.T, conn *pgx.Conn, role, schema string) {
 
 func TestFilingRoleAttributesSearchPathAndOwnership(t *testing.T) {
 	t.Parallel()
-	base, _, _ := openModuleStores(t)
+	// PostgreSQL does not clone ALTER ROLE ... IN DATABASE settings.
+	// Exercise the migration that sets the direct login's search path.
+	base := storetest.FreshModuleURL(t, filing.Schema, filing.Migrations())
 	conn := connectURL(t, base)
 	assertFilingRoleAttributes(t, conn)
 	assertFilingRoleMembership(t, conn)
