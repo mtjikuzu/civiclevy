@@ -471,6 +471,14 @@ func j30PrepareTaxpayer(t *testing.T, a *app) j30Fixture {
 			        OR (kind = 'tax_type' AND tax_type IN ('vat', 'income_tax')))`, taxpayer).Scan(&count)
 		return count == 3, err
 	})
+	// Accounting opens each ledger account from the activation event, so the
+	// closure's balance gate reads a balance only once the VAT account exists.
+	j30WaitFor(t, "VAT ledger account", func() (bool, error) {
+		var count int64
+		err := a.accountingStore.QueryRow(t.Context(),
+			`SELECT count(*) FROM taxpayer_account WHERE registration_reference = $1`, fx.vatRef).Scan(&count)
+		return count == 1, err
+	})
 	return fx
 }
 
