@@ -24,6 +24,7 @@ const (
 type AccountingPolicy struct {
 	Extensions         ExtensionPolicy          `json:"extensions"`
 	Suspense           SuspensePolicy           `json:"suspense"`
+	Impairment         ImpairmentPolicy         `json:"impairment"`
 	FX                 FXPolicy                 `json:"fx"`
 	AdjustmentReasons  []string                 `json:"adjustmentReasons"`
 	Vouchers           VoucherPolicy            `json:"vouchers"`
@@ -164,20 +165,7 @@ func (p *Pack) checkAccounting() error {
 	if err != nil {
 		return err
 	}
-	if p.Accounting.Suspense.AlertAfterDays < 1 {
-		return invalid("accounting.suspense.alertAfterDays", reasonImpossibleRange)
-	}
-	const reasons = "accounting.adjustmentReasons"
-	if len(p.Accounting.AdjustmentReasons) == 0 {
-		return invalid(reasons, reasonMissingCode)
-	}
-	if err := unique(reasons, p.Accounting.AdjustmentReasons, strings.TrimSpace); err != nil {
-		return err
-	}
-	if err := p.Accounting.Extensions.validate(); err != nil {
-		return err
-	}
-	if err := p.Accounting.Vouchers.validate(); err != nil {
+	if err := p.checkAccountingSettings(); err != nil {
 		return err
 	}
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
@@ -205,6 +193,26 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	return p.Accounting.Interest.validate(p)
+}
+
+func (p *Pack) checkAccountingSettings() error {
+	if p.Accounting.Suspense.AlertAfterDays < 1 {
+		return invalid("accounting.suspense.alertAfterDays", reasonImpossibleRange)
+	}
+	if err := p.Accounting.Impairment.validate(); err != nil {
+		return err
+	}
+	const reasons = "accounting.adjustmentReasons"
+	if len(p.Accounting.AdjustmentReasons) == 0 {
+		return invalid(reasons, reasonMissingCode)
+	}
+	if err := unique(reasons, p.Accounting.AdjustmentReasons, strings.TrimSpace); err != nil {
+		return err
+	}
+	if err := p.Accounting.Extensions.validate(); err != nil {
+		return err
+	}
+	return p.Accounting.Vouchers.validate()
 }
 
 func checkChart(chart []ChartAccount) (map[string]*ChartAccount, error) {
