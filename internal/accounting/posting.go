@@ -186,6 +186,9 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err != nil {
 		return postedJournal{}, err
 	}
+	if err := p.settleCompletedPlans(ctx, tx, j); err != nil {
+		return postedJournal{}, err
+	}
 	if req.Silent {
 		return j, nil
 	}

@@ -1,0 +1,164 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// PlanFactsQuery is Accounting's published query behind Release 4's
+// LedgerFacts port for plans. It answers what a plan decision needs to know
+// about one account and never writes.
+type PlanFactsQuery struct {
+	Store *Store
+	Pack  *countrypack.Pack
+}
+
+// PlanFacts is one account at a recording cutoff. ActivePlan is the same
+// reference the registry reads from the balance answer, and Unpaid the same
+// flag, so a plan decision and the registry never disagree.
+type PlanFacts struct {
+	AccountReference string              `json:"account_reference"`
+	Currency         string              `json:"currency"`
+	Cutoff           time.Time           `json:"cutoff"`
+	Revision         int                 `json:"revision"`
+	ActivePlan       string              `json:"active_plan,omitempty"`
+	Unpaid           bool                `json:"unpaid"`
+	Liabilities      []PlanFactLiability `json:"liabilities"`
+	Holds            []PlanFactHold      `json:"holds"`
+}
+
+// PlanFactLiability is a liability with an amount still open. Instalment
+// liabilities carry the reference of the plan that raised them.
+type PlanFactLiability struct {
+	LiabilityReference string            `json:"liability_reference"`
+	Origin             string            `json:"origin"`
+	PlanReference      string            `json:"plan_reference,omitempty"`
+	DueDate            string            `json:"due_date,omitempty"`
+	OpenByComponent    map[string]string `json:"open_by_component"`
+}
+
+// PlanFactHold is a hold in force at the cutoff.
+type PlanFactHold struct {
+	HoldReference      string     `json:"hold_reference"`
+	Source             string     `json:"source"`
+	Kind               string     `json:"kind"`
+	LiabilityReference string     `json:"liability_reference,omitempty"`
+	StopsInterest      bool       `json:"stops_interest"`
+	StopsPenalty       bool       `json:"stops_penalty"`
+	StopsCollection    bool       `json:"stops_collection"`
+	EffectiveFrom      time.Time  `json:"effective_from"`
+	EffectiveTo        *time.Time `json:"effective_to,omitempty"`
+}
+
+// PlanFacts reads one account's open liabilities, holds and active plan at an
+// inclusive recording cutoff. An unknown account is not found, and evidence
+// that is still being imported or reconciled is incomplete, never empty.
+func (q PlanFactsQuery) PlanFacts(ctx context.Context, account string, cutoff time.Time) (PlanFacts, error) {
+	if q.Store == nil || q.Pack == nil || strings.TrimSpace(account) == "" || cutoff.IsZero() {
+		return PlanFacts{}, ErrBalanceUnavailable
+	}
+	var facts PlanFacts
+	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, balanceIsolation); err != nil {
+			return err
+		}
+		sources, err := readBalanceSources(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var b BalanceSnapshot
+		err = tx.QueryRow(ctx, `SELECT account_reference,registration_reference,tax_type,currency
+			FROM taxpayer_account WHERE account_reference=$1 AND currency=$2`,
+			account, q.Pack.Currency).Scan(&b.Reference, &b.Registration, &b.TaxType, &b.Currency)
+		if err != nil {
+			return err
+		}
+		if _, err := b.read(ctx, tx, q.Pack, cutoff, sources); err != nil {
+			return err
+		}
+		facts = PlanFacts{AccountReference: b.Reference, Currency: b.Currency, Cutoff: b.Cutoff,
+			Revision: b.Revision, ActivePlan: b.ActivePlan, Unpaid: b.Unpaid}
+		if facts.Liabilities, err = q.openLiabilities(ctx, tx, b); err != nil {
+			return err
+		}
+		facts.Holds, err = holdsInForce(ctx, tx, b)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PlanFacts{}, domain.ErrNotFound
+		}
+		return PlanFacts{}, balanceFailure(err)
+	}
+	return facts, nil
+}
+
+// openLiabilities lists each liability whose components are still owed at the
+// cutoff, in due order. Only effective lines count, as they do in the balance.
+func (q PlanFactsQuery) openLiabilities(ctx context.Context, tx pgx.Tx, b BalanceSnapshot) ([]PlanFactLiability, error) {
+	day := countrypack.StatutoryDay(q.Pack, b.Cutoff)
+	rows, err := tx.Query(ctx, `SELECT li.liability_reference, li.origin,
+			CASE WHEN li.origin=$4 THEN li.origin_reference ELSE '' END,
+			coalesce((SELECT due_on::text FROM liability_due_date WHERE liability_id=li.id
+				AND recorded_at <= $2 ORDER BY recorded_at DESC,id DESC LIMIT 1),''),
+			l.component,
+			sum(CASE l.side WHEN 'debit' THEN l.amount_minor ELSE -l.amount_minor END)::bigint
+		FROM taxpayer_account a JOIN account_chain h ON h.account_id=a.id
+		JOIN ledger_journal j ON j.id=h.journal_id
+		JOIN ledger_entry e ON e.journal_id=j.id
+		JOIN ledger_line l ON l.entry_id=e.id AND l.account_id=a.id
+		JOIN liability li ON li.id=l.liability_id
+		WHERE a.account_reference=$1 AND j.recorded_at <= $2 AND e.effective_on <= $3::text::date
+		GROUP BY li.id, l.component
+		HAVING sum(CASE l.side WHEN 'debit' THEN l.amount_minor ELSE -l.amount_minor END) > 0
+		ORDER BY 4, li.id, l.component`, b.Reference, b.Cutoff, day, planKind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []PlanFactLiability
+	for rows.Next() {
+		var item PlanFactLiability
+		var component string
+		var open int64
+		if err := rows.Scan(&item.LiabilityReference, &item.Origin, &item.PlanReference, &item.DueDate, &component, &open); err != nil {
+			return nil, err
+		}
+		amount, err := domain.NewMoney(b.Currency, q.Pack.FractionalDigits, open)
+		if err != nil {
+			return nil, err
+		}
+		if n := len(result); n > 0 && result[n-1].LiabilityReference == item.LiabilityReference {
+			result[n-1].OpenByComponent[component] = amount.String()
+			continue
+		}
+		item.OpenByComponent = map[string]string{component: amount.String()}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+func holdsInForce(ctx context.Context, tx pgx.Tx, b BalanceSnapshot) ([]PlanFactHold, error) {
+	rows, err := tx.Query(ctx, `SELECT h.hold_reference, h.source, h.kind, coalesce(li.liability_reference,''),
+			h.stops_interest, h.stops_penalty, h.stops_collection, h.effective_from, h.effective_to
+		FROM accounting.hold h JOIN taxpayer_account a ON a.id=h.account_id
+		LEFT JOIN liability li ON li.id=h.liability_id
+		WHERE a.account_reference=$1 AND h.effective_from <= $2 AND (h.effective_to IS NULL OR h.effective_to > $2)
+		ORDER BY h.id`, b.Reference, b.Cutoff)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PlanFactHold, error) {
+		var h PlanFactHold
+		err := row.Scan(&h.HoldReference, &h.Source, &h.Kind, &h.LiabilityReference,
+			&h.StopsInterest, &h.StopsPenalty, &h.StopsCollection, &h.EffectiveFrom, &h.EffectiveTo)
+		return h, err
+	})
+}

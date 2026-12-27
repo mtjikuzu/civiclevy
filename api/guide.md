@@ -3217,6 +3217,9 @@ the component order, and records `earmark_applied`. Whenever an instalment's
 interest clears, the same journal moves that amount from deferred plan
 interest to interest revenue. A plan that is not active is treated as a target
 the ledger cannot find.
+When the payment settles the plan's last instalment, the same transaction
+marks the plan settled, lifts its hold and publishes `plan_settled`, and the
+balance answer stops reporting `active_plan`.
 An `advance` purpose also names a period and waits as earmarked credit for
 that period's assessment instead of clearing other debt.
 Use a positive decimal string and the bank's value date. Excess precision
