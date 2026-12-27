@@ -36,6 +36,8 @@ type PaymentTarget struct {
 	RegistrationReference string `json:"registration_reference,omitempty"`
 	TaxType               string `json:"tax_type,omitempty"`
 	LiabilityReference    string `json:"liability_reference,omitempty"`
+	PeriodStart           string `json:"period_start,omitempty"`
+	PeriodEnd             string `json:"period_end,omitempty"`
 	PlanReference         string `json:"plan_reference,omitempty"`
 	Purpose               string `json:"purpose,omitempty"`
 }
@@ -82,15 +84,8 @@ func (target *PaymentTarget) valid() bool {
 		return true
 	}
 	t := *target
-	if t == (PaymentTarget{}) || (t.RegistrationReference == "") != (t.TaxType == "") {
-		return false
-	}
-	for _, field := range []string{t.RegistrationReference, t.TaxType, t.LiabilityReference, t.PlanReference, t.Purpose} {
-		if field != "" && strings.TrimSpace(field) == "" {
-			return false
-		}
-	}
-	return true
+	return paymentcontract.ValidTarget(t.RegistrationReference, t.TaxType, t.LiabilityReference,
+		t.PeriodStart, t.PeriodEnd, t.PlanReference, t.Purpose)
 }
 
 // InstructionRefused identifies an unapplied instruction from a non-Filing source.
