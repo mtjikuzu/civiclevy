@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -92,26 +93,26 @@ func TestBankFeedBatchSplitsItemsAndCountsMoneyOnce(t *testing.T) {
 	loaded := decodeBankStatement(t, f.upload(t, f.actor, "collections",
 		bankFeedFixture(t, "camt054", "republic_of_example_batch_notification_1.xml"), http.StatusOK, "", ""))
 	want := []BankStatementLine{
-		{EntryReference: "EXAMPLE-B-001", ValueOn: "2026-02-20", Amount: "1200.00",
-			ReferenceText: "Batch receipt", State: bankStatementLineUnmatched, Revision: 1},
-		{EntryReference: "EXAMPLE-B-001-I1", BatchEntryReference: "EXAMPLE-B-001",
+		{LineReference: "1", EntryReference: "EXAMPLE-B-001", ValueOn: "2026-02-20", Amount: "1200.00",
+			ReferenceText: "Batch receipt", State: bankStatementLineUnexplained, Revision: 1},
+		{LineReference: "2", EntryReference: "EXAMPLE-B-001-I1", BatchEntryReference: "EXAMPLE-B-001",
 			ValueOn: "2026-02-20", Amount: "800.00", ReferenceText: "Item one",
-			State: bankStatementLineUnmatched, Revision: 1},
-		{EntryReference: "EXAMPLE-B-001-I2", BatchEntryReference: "EXAMPLE-B-001",
+			State: bankStatementLineUnexplained, Revision: 1},
+		{LineReference: "3", EntryReference: "EXAMPLE-B-001-I2", BatchEntryReference: "EXAMPLE-B-001",
 			ValueOn: "2026-02-20", Amount: "400.00", ReferenceText: "Item two",
-			State: bankStatementLineUnmatched, Revision: 1},
+			State: bankStatementLineUnexplained, Revision: 1},
 	}
 	if loaded.Kind != "notification" || len(loaded.Lines) != len(want) {
 		t.Fatalf("batch notification = %+v", loaded)
 	}
 	for i, line := range loaded.Lines {
-		if line != want[i] {
+		if !reflect.DeepEqual(line, want[i]) {
 			t.Fatalf("line %d = %+v, want %+v", i, line, want[i])
 		}
 	}
 	read := decodeBankStatement(t, f.get(t, f.actor, loaded.Reference, http.StatusOK, ""))
 	for i, line := range read.Lines {
-		if line != want[i] {
+		if !reflect.DeepEqual(line, want[i]) {
 			t.Fatalf("read line %d = %+v, want %+v", i, line, want[i])
 		}
 	}

@@ -235,7 +235,7 @@ func TestAutomaticMatchLeavesTwoCandidatesForOfficer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(statement.Lines) != 1 || statement.Lines[0].EntryReference != matchEntryTwo ||
-		statement.Lines[0].State != bankStatementLineUnmatched {
+		statement.Lines[0].State != bankStatementLineUnexplained {
 		t.Fatalf("listed lines = %+v", statement.Lines)
 	}
 }
