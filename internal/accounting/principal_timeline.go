@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -22,12 +21,21 @@ type HoldStops struct {
 	StopsCollection bool
 }
 
+// HoldSlices records the minor units excluded by each kind of stop.
+// Concurrent amounts add up to at most the unpaid tax on that day.
+type HoldSlices struct {
+	Interest   int64
+	Penalty    int64
+	Collection int64
+}
+
 // PrincipalSegment is one run of effective days with the same unpaid tax and
 // hold marks. From is inclusive, Until is exclusive and empty when open-ended.
 type PrincipalSegment struct {
 	From, Until string
 	Unpaid      domain.Money
 	Stops       HoldStops
+	Held        HoldSlices
 }
 
 // PrincipalTimeline is a liability's unpaid tax by effective day.
@@ -40,6 +48,7 @@ type principalChange struct {
 
 type holdWindow struct {
 	from, until string
+	amount      *int64
 	stops       HoldStops
 }
 
@@ -134,7 +143,7 @@ func principalChangesAt(ctx context.Context, db store.DBTX, liabilityID int64, d
 }
 
 func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.Pack, accountID, liabilityID int64) ([]holdWindow, error) {
-	rows, err := db.Query(ctx, `SELECT effective_from, effective_to,
+	rows, err := db.Query(ctx, `SELECT effective_from, effective_to, amount_minor,
 		stops_interest, stops_penalty, stops_collection
 		FROM hold
 		WHERE (liability_id=$1 OR (liability_id IS NULL AND account_id=$2))
@@ -145,18 +154,13 @@ func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.
 	}
 	windows, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (holdWindow, error) {
 		var from time.Time
-		var until pgtype.Timestamptz
+		var until *time.Time
 		var window holdWindow
-		if err := row.Scan(&from, &until, &window.stops.StopsInterest,
+		if err := row.Scan(&from, &until, &window.amount, &window.stops.StopsInterest,
 			&window.stops.StopsPenalty, &window.stops.StopsCollection); err != nil {
 			return window, err
 		}
-		var end *time.Time
-		if until.Valid {
-			value := until.Time
-			end = &value
-		}
-		window.from, window.until, err = holdWindowDays(pack, from, end)
+		window.from, window.until, err = holdWindowDays(pack, from, until)
 		return window, err
 	})
 	if err != nil {
@@ -209,8 +213,9 @@ func assemblePrincipalTimeline(pack *countrypack.Pack, dueDay string, changes []
 		if err != nil {
 			return nil, err
 		}
+		stops, held := holdMarksOn(day, holds, points[pointIndex].minor)
 		timeline = appendSegment(timeline, PrincipalSegment{
-			From: day, Until: until, Unpaid: unpaid, Stops: holdStopsOn(day, holds),
+			From: day, Until: until, Unpaid: unpaid, Stops: stops, Held: held,
 		})
 	}
 	return timeline, nil
@@ -257,21 +262,41 @@ func timelineDays(dueDay string, points []timelinePoint, holds []holdWindow) []s
 	return slices.Compact(days)
 }
 
-func holdStopsOn(day string, holds []holdWindow) HoldStops {
+func (w holdWindow) covers(day string) bool {
+	return w.from <= day && (w.until == "" || day < w.until) && (w.amount == nil || *w.amount > 0)
+}
+
+func holdMarksOn(day string, holds []holdWindow, unpaid int64) (HoldStops, HoldSlices) {
 	var stops HoldStops
+	var held HoldSlices
 	for _, window := range holds {
-		if window.from <= day && (window.until == "" || day < window.until) {
-			stops.StopsInterest = stops.StopsInterest || window.stops.StopsInterest
-			stops.StopsPenalty = stops.StopsPenalty || window.stops.StopsPenalty
-			stops.StopsCollection = stops.StopsCollection || window.stops.StopsCollection
+		if !window.covers(day) {
+			continue
+		}
+		slice := unpaid
+		if window.amount != nil {
+			slice = *window.amount
+		}
+		if window.stops.StopsInterest {
+			stops.StopsInterest = true
+			held.Interest += min(slice, unpaid-held.Interest)
+		}
+		if window.stops.StopsPenalty {
+			stops.StopsPenalty = true
+			held.Penalty += min(slice, unpaid-held.Penalty)
+		}
+		if window.stops.StopsCollection {
+			stops.StopsCollection = true
+			held.Collection += min(slice, unpaid-held.Collection)
 		}
 	}
-	return stops
+	return stops, held
 }
 
 func appendSegment(timeline PrincipalTimeline, next PrincipalSegment) PrincipalTimeline {
 	if last := len(timeline) - 1; last >= 0 && timeline[last].Until == next.From &&
-		timeline[last].Unpaid == next.Unpaid && timeline[last].Stops == next.Stops {
+		timeline[last].Unpaid == next.Unpaid && timeline[last].Stops == next.Stops &&
+		timeline[last].Held == next.Held {
 		timeline[last].Until = next.Until
 		return timeline
 	}
