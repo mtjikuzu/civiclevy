@@ -94,9 +94,12 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err := l.targetAssessments(ctx, tx, account.ID, r, entries); err != nil {
 		return postedJournal{}, err
 	}
-	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries, AssessmentLiability: &l}
+	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries,
+		AssessmentLiability: &l, AllocateCredits: true}
 	if l.created {
 		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
+	} else if settlement == liabilityOpen {
+		req.RequireOpenLiability = l.id
 	}
 	j, err := p.postJournal(ctx, tx, req)
 	if err != nil {
@@ -121,7 +124,7 @@ func (l assessedLiability) transition(open bool) (next, action string) {
 func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, correlation string, j postedJournal) error {
 	previous, action := "", "liability_assessed"
 	if !l.created {
-		open, err := l.hasOpenTax(ctx, tx)
+		open, err := l.readSettlement(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -137,7 +140,7 @@ func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, correlation st
 	}
 	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
 	return writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: l.reference, TargetKind: "liability", TargetRevision: l.revision,
+		Target: l.reference, TargetKind: "liability", TargetRevision: l.revision, PreviousRevision: l.revision - 1,
 		PreviousState: previous, NextState: l.settlement,
 		Action: action, Actor: handoffSource, Channel: audit.ChannelService,
 		CorrelationReference: correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,

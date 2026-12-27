@@ -32,12 +32,25 @@ func findOrCreateLiability(ctx context.Context, tx pgx.Tx, accountID int64, r Li
 	l.created = err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Read in a fresh snapshot after waiting on a competing first post.
-		err = tx.QueryRow(ctx, `SELECT id, liability_reference, settlement, revision FROM liability
+		err = tx.QueryRow(ctx, `SELECT id, liability_reference FROM liability
 			WHERE account_id=$1 AND origin IN ('return','deemed') AND origin_reference=$2
-			AND period_start=$3::text::date AND period_end=$4::text::date FOR NO KEY UPDATE`,
-			accountID, r.ReturnType, r.PeriodStart, r.PeriodEnd).Scan(&l.id, &l.reference, &l.settlement, &l.revision)
+			AND period_start=$3::text::date AND period_end=$4::text::date`,
+			accountID, r.ReturnType, r.PeriodStart, r.PeriodEnd).Scan(&l.id, &l.reference)
 	}
 	return l, err
+}
+
+// A replay remains valid after payment. Only check new positive postings,
+// using a fresh snapshot after the journal has locked the account.
+func requireOpenLiability(ctx context.Context, tx pgx.Tx, id int64) error {
+	var state string
+	if err := tx.QueryRow(ctx, "SELECT settlement FROM liability WHERE id=$1", id).Scan(&state); err != nil {
+		return err
+	}
+	if state != liabilityOpen && state != liabilityVoid {
+		return domain.NewConflict(domain.ReasonInvalidState, "/settlement", "A positive assessment requires an open or void liability.")
+	}
+	return nil
 }
 
 // The business reference identifies the grant across handoff deliveries.
@@ -125,10 +138,12 @@ func assessmentPostingError(err error) error {
 	return err
 }
 
-func (l assessedLiability) hasOpenTax(ctx context.Context, tx pgx.Tx) (bool, error) {
+// Read the current revision after the account lock and any new credit allocations.
+func (l *assessedLiability) readSettlement(ctx context.Context, tx pgx.Tx) (bool, error) {
 	var open bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM liability_balance
-		WHERE liability_id=$1 AND component='TAXLB' AND debit_minor>credit_minor)`, l.id).Scan(&open)
+	err := tx.QueryRow(ctx, `SELECT settlement,revision,EXISTS (SELECT FROM liability_balance
+		WHERE liability_id=$1 AND component='TAXLB' AND debit_minor>credit_minor)
+		FROM liability WHERE id=$1`, l.id).Scan(&l.settlement, &l.revision, &open)
 	return open, err
 }
 
