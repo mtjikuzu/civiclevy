@@ -15,20 +15,22 @@ var (
 
 // MovementInstruction identifies the movement and the source of its instruction.
 type MovementInstruction struct {
-	Kind         string
-	Source       string
-	EventID      string
-	Payment      paymentcontract.Instruction
-	receipt      *receiptPosting
-	allocation   *allocationPosting
-	reallocation *reallocationPosting
-	charge       *chargePosting
-	waiver       *waiverPosting
-	assessment   *assessmentPosting
-	adjustment   *adjustmentPosting
-	penalty      *penaltyPosting
-	voucher      *voucherPosting
-	suspense     *suspensePosting
+	Kind               string
+	Source             string
+	EventID            string
+	Payment            paymentcontract.Instruction
+	receipt            *receiptPosting
+	allocation         *allocationPosting
+	reallocation       *reallocationPosting
+	creditReallocation *creditReallocationPosting
+	charge             *chargePosting
+	waiver             *waiverPosting
+	assessment         *assessmentPosting
+	adjustment         *adjustmentPosting
+	penalty            *penaltyPosting
+	voucher            *voucherPosting
+	suspense           *suspensePosting
+	reverse            *reversalPosting
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register
@@ -39,9 +41,10 @@ type MovementHandler struct {
 }
 
 type movementKind struct {
-	source   string
-	reversal string
-	handle   func(context.Context, MovementInstruction) error
+	source            string
+	reversal          string
+	officerReversible bool
+	handle            func(context.Context, MovementInstruction) error
 }
 
 const accountingSource = "urn:civiclevy:accounting"
@@ -56,7 +59,7 @@ func movementKinds() map[string]movementKind {
 	)
 	kinds := make(map[string]movementKind)
 	pair := func(kind, reversal, source string) {
-		kinds[kind] = movementKind{source: source, reversal: reversal}
+		kinds[kind] = movementKind{source: source, reversal: reversal, officerReversible: source == accounting}
 		kinds[reversal] = movementKind{source: source}
 	}
 	pair(assessmentKind, assessmentReversalKind, filing)
@@ -89,6 +92,24 @@ func movementKinds() map[string]movementKind {
 func (s *Service) ReversalKind(kind string) (string, bool) {
 	reversal := s.movements[kind].reversal
 	return reversal, reversal != ""
+}
+
+// OfficerReversal returns the paired reversal kind when an officer may
+// reverse an entry of this kind and source.
+func (s *Service) OfficerReversal(kind, source string) (string, bool) {
+	return reversalPairIn(s.movements, kind, source)
+}
+
+func reversalPairIn(kinds map[string]movementKind, kind, source string) (string, bool) {
+	m, ok := kinds[kind]
+	if !ok || !m.officerReversible || m.reversal == "" || m.source != source {
+		return "", false
+	}
+	return m.reversal, true
+}
+
+func reversalPair(kind, source string) (string, bool) {
+	return reversalPairIn(movementKinds(), kind, source)
 }
 
 // DispatchMovement refuses instructions without an active handler or from

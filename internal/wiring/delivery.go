@@ -96,8 +96,8 @@ type deliveryModuleStores struct {
 	enforcement   *store.Store
 	payments      *store.Store
 
-	// Only tests opt in to real handoffs before deployment cutover.
-	accountingMode string
+	// accountingMode is resolved at startup; its zero value selects simulated.
+	accountingMode AccountingMode
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -227,7 +227,7 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 	if st == nil {
 		return nil, nil
 	}
-	realHandoffs := stores.accountingMode == "real"
+	realHandoffs := stores.accountingMode == AccountingModeReal
 	service, err := accountingMovements(st, c, pack, realHandoffs)
 	if err != nil {
 		return nil, err

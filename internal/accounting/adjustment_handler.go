@@ -23,6 +23,13 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	reallocations, err := RegisterRequestKind(s, RequestKind[creditReallocation]{
+		Name: creditReallocationKind, Permission: makeRequest,
+		Validate: s.validateCreditReallocation, Post: movements.postCreditReallocation,
+	})
+	if err != nil {
+		return nil, err
+	}
 	if err := s.enableLedgerVouchers(movements); err != nil {
 		return nil, err
 	}
@@ -53,7 +60,16 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 		return nil, err
 	}
 	s.suspenseClearances = clearances
+	reversals, err := RegisterRequestKind(s, RequestKind[reversal]{
+		Name: reversalKind, Permission: makeRequest,
+		Validate: s.validateReversal, Submit: s.submitReversal, Post: movements.postReversal,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.reversals = reversals
 	s.adjustments = drafts
+	s.reallocations = reallocations
 	mux := s.Handler()
 	s.mountProblems(mux)
 	if err := s.mountBudgets(mux); err != nil {
