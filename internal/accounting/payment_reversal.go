@@ -11,7 +11,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const paymentReversalKind = "payment_reversal"
+const (
+	paymentReversalKind   = "payment_reversal"
+	receiptReversedAction = "receipt_reversed" // Local receipt history only.
+)
 
 type paymentReversalPosting struct {
 	tx      pgx.Tx
@@ -101,7 +104,7 @@ func (r appliedReceipt) reverse(ctx context.Context, tx pgx.Tx, j postedJournal,
 	}
 	return audit.NewWriter(clock.NewFixedClock(j.RecordedAt)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
 		TargetKind: receiptTargetKind, Target: ref, PreviousRevision: r.revision, TargetRevision: r.revision + 1,
-		PreviousState: receiptApplied, NextState: problemReversed, Action: "receipt_reversed",
+		PreviousState: receiptApplied, NextState: problemReversed, Action: receiptReversedAction,
 		Actor: event.Actor, Office: event.Office, Channel: event.Channel, CorrelationReference: event.Correlation,
 		BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
 	})
