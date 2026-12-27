@@ -12,8 +12,18 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-// Statement is a parsed statement ready to store, with money in minor units.
+// File kinds for the parsed bank feed.
+const (
+	KindStatement    = "statement"
+	KindNotification = "notification"
+	KindIntraday     = "intraday"
+)
+
+// Statement is a parsed bank file ready to store, with money in minor units.
+// A statement carries opening and closing balances; a notification or intraday
+// report carries lines only and leaves the balances at zero.
 type Statement struct {
+	Kind           string
 	SequenceNo     int
 	StatementOn    string
 	OpeningBalance int64
@@ -21,12 +31,14 @@ type Statement struct {
 	Lines          []Line
 }
 
-// Line is one signed statement entry in minor units.
+// Line is one signed entry in minor units. BatchEntryReference names the batch
+// entry that an itemised line belongs to; it is empty for a top-level entry.
 type Line struct {
-	EntryReference string
-	ValueOn        string
-	Amount         int64
-	ReferenceText  string
+	EntryReference      string
+	ValueOn             string
+	Amount              int64
+	ReferenceText       string
+	BatchEntryReference string
 }
 
 // Validation reasons carried by a parse error.
@@ -62,8 +74,8 @@ var (
 	lineHeader      = []string{"entry_reference", "value_on", "amount", "reference_text"}
 )
 
-// Parse reads a CSV or camt.053 XML statement at the pack money scale. The
-// file format is chosen from the content.
+// Parse reads a CSV or ISO 20022 camt.052, camt.053 or camt.054 XML bank file
+// at the pack money scale. The file format is chosen from the content.
 func Parse(data []byte, scale int) (Statement, error) {
 	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
 	if bytes.HasPrefix(trimmed, []byte("<")) {
@@ -116,7 +128,7 @@ func parseStatementRow(row []string, scale int) (Statement, error) {
 		return Statement{}, issue(pointerClosingBalance, ReasonFileMalformed, "closing_balance must be a decimal at the pack scale")
 	}
 	return Statement{
-		SequenceNo: int(sequence), StatementOn: statementOn,
+		Kind: KindStatement, SequenceNo: int(sequence), StatementOn: statementOn,
 		OpeningBalance: opening, ClosingBalance: closing,
 	}, nil
 }
@@ -166,19 +178,31 @@ func parseLine(row []string, scale int) (Line, error) {
 	}, nil
 }
 
-// The lines must move the opening balance to the closing balance exactly.
+// The top-level lines must move the opening balance to the closing balance
+// exactly. Item lines record the batch entry's detail and are not summed again.
 func (s Statement) check() error {
-	total := s.OpeningBalance
-	for _, line := range s.Lines {
-		var ok bool
-		if total, ok = addChecked(total, line.Amount); !ok {
-			return issue(pointerClosingBalance, ReasonFileMalformed, "statement amounts exceed the supported range")
-		}
+	total, ok := s.topLevelTotal()
+	if !ok {
+		return issue(pointerClosingBalance, ReasonFileMalformed, "statement amounts exceed the supported range")
 	}
 	if total != s.ClosingBalance {
 		return issue(pointerClosingBalance, ReasonStatementTotalMismatch, "statement lines must sum from the opening to the closing balance")
 	}
 	return nil
+}
+
+func (s Statement) topLevelTotal() (int64, bool) {
+	total := s.OpeningBalance
+	for _, line := range s.Lines {
+		if line.BatchEntryReference != "" {
+			continue
+		}
+		var ok bool
+		if total, ok = addChecked(total, line.Amount); !ok {
+			return 0, false
+		}
+	}
+	return total, true
 }
 
 func addChecked(total, amount int64) (int64, bool) {
