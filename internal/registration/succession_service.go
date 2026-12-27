@@ -167,13 +167,16 @@ func (s *Service) signalSuccessionDebt(ctx context.Context, tx pgx.Tx, r success
 	}
 	seen := map[string]bool{}
 	for _, reg := range regs {
+		if reg.State != TypeRegistrationStateActive && reg.State != TypeRegistrationStateSuspended {
+			continue
+		}
 		if seen[reg.Type] {
 			continue
 		}
 		seen[reg.Type] = true
 		balance, err := s.readBalance(ctx, tx, s.balanceQuery(reg.Reference, reg.Type, now))
 		if err != nil {
-			return err
+			return domain.NewConflict(domain.ReasonSuccessionStateRefused, "/succession", "predecessor balance unavailable")
 		}
 		if balance.Kind == BalanceKindDebit && balance.Unpaid {
 			return outbox.AppendSuccessionDebt(ctx, tx, r.Reference, old.Reference, requestID, now)
