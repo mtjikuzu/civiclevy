@@ -13,7 +13,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const extensionKind = "payment_extension"
+const (
+	extensionKind     = "payment_extension"
+	extensionHoldKind = "extension"
+)
 
 // ExtensionAuthority resolves applicant ownership and delegation in the registry.
 type ExtensionAuthority interface {
@@ -208,7 +211,7 @@ func (s *Requests) postExtension(ctx context.Context, tx pgx.Tx, a RequestAction
 		return err
 	}
 	_, err = placeHold(ctx, tx, s.pack, HoldPlacement{
-		Source: accountingSource, Reference: a.Request.Reference, Kind: "extension",
+		Source: accountingSource, Reference: a.Request.Reference, Kind: extensionHoldKind,
 		Account: p.Account, Liability: p.Liability, EffectiveFrom: from, EffectiveTo: &until,
 	}, at)
 	return err

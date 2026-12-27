@@ -172,7 +172,7 @@ func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.
 			&window.stops.StopsPenalty, &window.stops.StopsCollection); err != nil {
 			return window, err
 		}
-		window.extension = kind == "extension"
+		window.extension = kind == extensionHoldKind
 		window.from, window.until, err = holdWindowDays(pack, kind, from, until)
 		return window, err
 	})
