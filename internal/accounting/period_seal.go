@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -35,12 +36,52 @@ const sealRows = `SELECT j.id,j.journal_reference,(extract(epoch FROM j.recorded
 	FROM ledger_journal j LEFT JOIN ledger_entry e ON e.journal_id=j.id LEFT JOIN ledger_line l ON l.entry_id=e.id
 	WHERE j.posting_period=$1 ORDER BY j.id,e.id,l.line_no`
 
-// Prefix the month and newline-delimited JSON arrays with the raw prior
-// digest. Stream one row at a time, including the empty month's prefix.
+type sealContent struct {
+	first, last, count int64
+	digest             []byte
+}
+
 func sealPeriod(ctx context.Context, tx pgx.Tx, month string, previous []byte) ([]byte, error) {
-	rows, err := tx.Query(ctx, sealRows, month)
+	seal, err := computeSeal(ctx, tx, month, previous)
 	if err != nil {
 		return nil, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO period_seal(period,first_journal_id,last_journal_id,entry_count,content_sha256,previous_sha256)
+	VALUES($1,nullif($2::bigint,0),nullif($3::bigint,0),$4,$5,$6)`, month, seal.first, seal.last, seal.count, seal.digest, previous)
+	return seal.digest, err
+}
+
+func verifySeal(ctx context.Context, tx pgx.Tx, month string) (bool, error) {
+	previous, err := priorSeal(ctx, tx, month)
+	if errors.Is(err, domain.ErrConflict) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var stored sealContent
+	var linked []byte
+	err = tx.QueryRow(ctx, `SELECT coalesce(first_journal_id,0),coalesce(last_journal_id,0),entry_count,content_sha256,previous_sha256
+		FROM period_seal WHERE period=$1`, month).Scan(&stored.first, &stored.last, &stored.count, &stored.digest, &linked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil || !bytes.Equal(previous, linked) {
+		return false, err
+	}
+	actual, err := computeSeal(ctx, tx, month, previous)
+	if err != nil {
+		return false, err
+	}
+	return actual.first == stored.first && actual.last == stored.last && actual.count == stored.count && bytes.Equal(actual.digest, stored.digest), nil
+}
+
+// Prefix the month and newline-delimited JSON arrays with the raw prior
+// digest. Stream one row at a time, including the empty month's prefix.
+func computeSeal(ctx context.Context, tx pgx.Tx, month string, previous []byte) (sealContent, error) {
+	rows, err := tx.Query(ctx, sealRows, month)
+	if err != nil {
+		return sealContent{}, err
 	}
 	defer rows.Close()
 	hash := sha256.New()
@@ -52,7 +93,7 @@ func sealPeriod(ctx context.Context, tx pgx.Tx, month string, previous []byte) (
 	for rows.Next() {
 		values, err := rows.Values()
 		if err != nil {
-			return nil, err
+			return sealContent{}, err
 		}
 		last = values[journalColumn].(int64)
 		if first == 0 {
@@ -63,14 +104,11 @@ func sealPeriod(ctx context.Context, tx pgx.Tx, month string, previous []byte) (
 			count++
 		}
 		if err := encoder.Encode(values); err != nil {
-			return nil, err
+			return sealContent{}, err
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return sealContent{}, err
 	}
-	digest := hash.Sum(nil)
-	_, err = tx.Exec(ctx, `INSERT INTO period_seal(period,first_journal_id,last_journal_id,entry_count,content_sha256,previous_sha256)
-	VALUES($1,nullif($2::bigint,0),nullif($3::bigint,0),$4,$5,$6)`, month, first, last, count, digest, previous)
-	return digest, err
+	return sealContent{first: first, last: last, count: count, digest: hash.Sum(nil)}, nil
 }

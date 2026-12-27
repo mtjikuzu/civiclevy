@@ -70,6 +70,7 @@ func TestAccountingMigrations(t *testing.T) {
 		"00063_period_seal.sql",
 		"00066_write_off.sql",
 		"00069_refund_reservation.sql",
+		"00073_chain_verification.sql",
 		"00075_simulation_cutover.sql",
 	}
 	if len(entries) != len(want) {
