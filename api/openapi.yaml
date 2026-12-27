@@ -5200,7 +5200,7 @@ paths:
       operationId: post_api_v1_problem_payments_problem_verification
       tags: [Accounting]
       summary: Verify or close a problem payment
-      description: The reporter cannot review the report (reporter_is_verifier). Close requires a reason. Verification flags fraudulent payments for audit referral. Neither decision posts entries.
+      description: The reporter cannot review the report (reporter_is_verifier). Close requires a reason. Verification flags fraud for audit referral. For taxpayer-caused dishonour or fraud it reverses the receipt and releases its allocations. Verifying another report against a reversed receipt returns 409 (receipt_already_reversed).
       parameters:
         - { name: problem, in: path, required: true, schema: { type: string }, example: PP-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -5230,8 +5230,8 @@ paths:
                 source_party: taxpayer
                 reported_by: principal-accounting-a
                 decided_by: principal-accounting-supervisor-a
-                state: verified
-                revision: 2
+                state: reversed
+                revision: 3
                 audit_referral: true
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -15083,7 +15083,7 @@ components:
         channel: { type: string, example: bank_transfer }
         bank_account: { type: string, example: collections }
         purpose: { type: string }
-        state: { type: string, enum: [applied, suspense] }
+        state: { type: string, enum: [applied, suspense, reversed] }
         revision: { type: integer, minimum: 1 }
     ReceiptAllocation:
       type: object
@@ -15108,7 +15108,7 @@ components:
         channel: { type: string, example: bank_transfer }
         bank_account: { type: string, example: collections }
         purpose: { type: string }
-        state: { type: string, enum: [applied, suspense] }
+        state: { type: string, enum: [applied, suspense, reversed] }
         revision: { type: integer, minimum: 1 }
         source: { type: string, example: 'urn:civiclevy:payments' }
         registration_reference: { type: string }
@@ -15519,7 +15519,7 @@ components:
         source_party: {$ref: '#/components/schemas/PaymentProblemSource'}
         reported_by: {type: string}
         decided_by: {type: string}
-        state: {type: string, enum: [reported, verified, closed]}
+        state: {type: string, enum: [reported, verified, reversed, closed]}
         revision: {type: integer, minimum: 1}
         reason: {type: string}
         audit_referral: {type: boolean, description: True for verified fraud.}
