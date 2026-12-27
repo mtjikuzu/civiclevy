@@ -1484,7 +1484,7 @@ as Accounting staff. Other authenticated callers receive `403` with
   stays closed and the import makes no repairs.
 
 Accounting defaults to `real` and rejects `CIVICLEVY_ACCOUNTING_MODE=simulated`.
-Finish importing existing simulated handoffs before applying migration 00078.
+Finish importing existing simulated handoffs before applying migration 00081.
 It checks for missing ledger entries and makes the simulation's journal and
 acknowledgements read-only for the runtime role. This leaves the registry's
 balance source unchanged.
