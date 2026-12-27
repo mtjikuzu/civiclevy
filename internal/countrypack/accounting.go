@@ -37,6 +37,7 @@ type AccountingPolicy struct {
 	PostingRules       []PostingRule            `json:"postingRules"`
 	Allocation         AllocationPolicy         `json:"allocation"`
 	Locks              LockPolicy               `json:"locks"`
+	Reports            ReportsPolicy            `json:"reports"`
 
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
 }
@@ -63,6 +64,35 @@ func (l LockPolicy) validate() error {
 	return nil
 }
 
+// ReportsPolicy configures the age bands used by the Accounting age reports.
+type ReportsPolicy struct {
+	ArrearsAgeBands []AgeBand `json:"arrearsAgeBands"`
+}
+
+// AgeBand is an inclusive day range measured back from a report cutoff.
+// ToDays nil marks the oldest open-ended band.
+type AgeBand struct {
+	Code     string `json:"code"`
+	FromDays int    `json:"fromDays"`
+	ToDays   *int   `json:"toDays,omitempty"`
+}
+
+var ageBandCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+func (r ReportsPolicy) validate() error {
+	const setting = "accounting.reports"
+	if len(r.ArrearsAgeBands) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	if !r.validCodes() {
+		return invalid(setting, reasonInconsistentFormat)
+	}
+	if !r.validRanges() {
+		return invalid(setting, reasonImpossibleRange)
+	}
+	return nil
+}
+
 // Covers reports whether an officer request kind holds the taxpayer journal lock.
 func (l LockPolicy) Covers(kind string) bool {
 	return slices.Contains(l.OneOpenJournalPerTaxpayer, kind)
@@ -73,6 +103,40 @@ func (p *Pack) checkAccountingLocksAndSetOff() error {
 		return err
 	}
 	return p.checkSetOff()
+}
+
+func (r ReportsPolicy) validCodes() bool {
+	seen := make(map[string]bool, len(r.ArrearsAgeBands))
+	for _, band := range r.ArrearsAgeBands {
+		if !ageBandCodePattern.MatchString(band.Code) || seen[band.Code] {
+			return false
+		}
+		seen[band.Code] = true
+	}
+	return true
+}
+
+func (r ReportsPolicy) validRanges() bool {
+	last := len(r.ArrearsAgeBands) - 1
+	for i, band := range r.ArrearsAgeBands {
+		if band.FromDays < 0 || (band.ToDays == nil) != (i == last) {
+			return false
+		}
+		if band.ToDays != nil && *band.ToDays < band.FromDays {
+			return false
+		}
+		if i == 0 {
+			if band.FromDays != 0 {
+				return false
+			}
+			continue
+		}
+		previous := r.ArrearsAgeBands[i-1].ToDays
+		if previous == nil || band.FromDays != *previous+1 {
+			return false
+		}
+	}
+	return true
 }
 
 // ExtensionPolicy gives each grant a duration as a percentage of a tax period.
@@ -192,10 +256,17 @@ func (p *Pack) checkAccounting() error {
 	if err := p.checkAccountingApprovals(); err != nil {
 		return err
 	}
-	if err := p.Accounting.FX.validate(p); err != nil {
+	return p.Accounting.validateExpanded(p)
+}
+
+func (a AccountingPolicy) validateExpanded(p *Pack) error {
+	if err := a.FX.validate(p); err != nil {
 		return err
 	}
-	return p.Accounting.Interest.validate(p)
+	if err := a.Reports.validate(); err != nil {
+		return err
+	}
+	return a.Interest.validate(p)
 }
 
 func (p *Pack) checkAccountingSettings() error {
