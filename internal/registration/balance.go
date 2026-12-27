@@ -97,7 +97,10 @@ func (q BalanceQuery) snapshot(b TaxTypeBalance) (TaxTypeBalance, error) {
 
 // covers applies the dated evidence rule: a snapshot counts only when its
 // cutoff falls on the evaluation day and is not after the evaluation instant.
-// The pack validator accepts only UTC, so the pack-local day is the UTC day.
+// Both days are UTC calendar days, not the pack's local day. The pack
+// validator accepts any IANA zone, so for a pack outside UTC this can differ
+// from the statutory day. docs/accounting.md (UTC day boundary) records that
+// as a registry follow-up.
 func (q BalanceQuery) covers(cutoff time.Time) bool {
 	return !cutoff.After(q.Cutoff) && suspensionToday(cutoff) == suspensionToday(q.Cutoff)
 }
