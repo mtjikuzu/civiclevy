@@ -611,6 +611,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `extension_already_open`
 - `liability_settled`
 - `liability_under_hold`
+- `write_off_extinguished`
+- `write_off_already_reinstated`
 - `extension_limit_reached`
 - `handoff_not_refused`
 - `extension_already_pending`
@@ -790,6 +792,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
 | POST | `/api/v1/liabilities/{liability}/write-offs` | `post_api_v1_liabilities_liability_write_offs` |
+| POST | `/api/v1/write-offs/{write_off}/reinstatements` | `post_api_v1_write_offs_write_off_reinstatements` |
 | POST | `/api/v1/taxpayer-accounts/{account}/credit-reallocations` | `post_api_v1_taxpayer_accounts_account_credit_reallocations` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
@@ -3342,6 +3345,28 @@ On completion the request posts kind `write_off` for the open amount,
 debits write-off expense and credits the receivable. Collectable arrears
 leave the amount. A tier that does not extinguish the legal debt keeps it
 visible on the account and consolidated statements under `written_off`.
+
+### Reinstating written-off debt
+
+An accounting officer sends `{}` to
+`POST /api/v1/write-offs/WO-1/reinstatements` to save a private
+`reinstatement` draft. The write-off supplies the amount, components and
+tier. To replace the draft, send its `request_reference` and `revision`
+to the same route.
+
+Submit the draft through the shared submission route. The original tier
+determines the voucher series and approval chain. Submission and final
+approval return 409 with `write_off_extinguished` for extinguished debt or
+`write_off_already_reinstated` for a write-off already restored. The
+general journal reversal route cannot reverse a write-off.
+
+Final approval posts one `write_off_reinstatement` linked to the original
+entry. For example, a W2 write-off of 12,000.00 returns 12,000.00 to
+collectable arrears on the original liability with its original due date.
+The amount leaves the statement's `written_off` section. Interest and
+late-payment penalties exclude the interval from the write-off day up to
+the day of reinstatement unless the pack enables
+`accounting.writeOffs.accrueDuringWriteOff`.
 
 ### Credit reallocation journals
 

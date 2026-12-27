@@ -11,7 +11,10 @@ const accountingWriteOffs = "accounting.writeOffs"
 
 // WriteOffPolicy declares the four statutory write-off tiers.
 type WriteOffPolicy struct {
-	Tiers map[string]WriteOffTier `json:"tiers"`
+	// AccrueDuringWriteOff includes the written-off interval when charges
+	// are recomputed after reinstatement. The default leaves that gap intact.
+	AccrueDuringWriteOff bool                    `json:"accrueDuringWriteOff"`
+	Tiers                map[string]WriteOffTier `json:"tiers"`
 }
 
 // WriteOffTier states whether a write-off extinguishes the legal debt, the

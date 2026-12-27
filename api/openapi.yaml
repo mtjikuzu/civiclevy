@@ -217,6 +217,8 @@ info:
     - `extension_already_open`
     - `liability_settled`
     - `liability_under_hold`
+    - `write_off_extinguished`
+    - `write_off_already_reinstated`
     - `extension_limit_reached`
     - `handoff_not_refused`
     - `extension_already_pending`
@@ -5609,6 +5611,52 @@ paths:
                 kind: write_off
                 maker: principal-accounting-a
                 amount: '300.00'
+                state: draft
+                taxpayer_reference: TP-1
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/write-offs/{write_off}/reinstatements:
+    post:
+      operationId: post_api_v1_write_offs_write_off_reinstatements
+      tags: [Accounting]
+      summary: Save a reinstatement draft for a write-off
+      description: The write-off fixes the amount and tier. Submission and final approval reject extinguished or already reinstated debt. Completion restores the original components and due date through a linked write_off_reinstatement entry.
+      parameters:
+        - { name: write_off, in: path, required: true, schema: { type: string }, example: WO-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReinstatementDraft' }
+            example: {}
+      responses:
+        '200':
+          description: Saved reinstatement draft for the full written-off amount
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 9
+                request_reference: AR-9
+                kind: reinstatement
+                maker: principal-accounting-a
+                amount: '12000.00'
                 state: draft
                 taxpayer_reference: TP-1
                 revision: 1
@@ -15952,6 +16000,13 @@ components:
         request_reference: { type: string, description: Supply with revision when replacing a draft. }
         revision: { type: integer, minimum: 1 }
         tier: { type: string, description: Write-off tier W1 to W4 from accounting.writeOffs. }
+    ReinstatementDraft:
+      type: object
+      additionalProperties: false
+      description: Send an empty object for a new draft. Supply both fields to replace a draft for the same write-off.
+      properties:
+        request_reference: { type: string, minLength: 1 }
+        revision: { type: integer, minimum: 1 }
     ReversalDraft:
       type: object
       additionalProperties: false
@@ -16347,6 +16402,8 @@ components:
         - extension_already_open
         - liability_settled
         - liability_under_hold
+        - write_off_extinguished
+        - write_off_already_reinstated
         - extension_limit_reached
         - handoff_not_refused
         - extension_already_pending
