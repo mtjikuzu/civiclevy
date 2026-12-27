@@ -80,6 +80,7 @@ info:
     - `budget_not_approved`
     - `budget_version_stale`
     - `credit_reserved`
+    - `journal_lock_active`
     - `statement_already_loaded`
     - `suspense_not_unallocated`
     - `entry_already_reversed`
@@ -989,7 +990,7 @@ paths:
       operationId: get_api_v1_taxpayer_accounts_account
       tags: [Accounting]
       summary: Read a taxpayer account and its running balance
-      description: Returns cumulative debits, credits and signed debit less credit by component through the account revision. An account without postings has an empty components array. An existing mandate without the required scope returns 403 mandate_action_missing.
+      description: Returns cumulative debits, credits and signed debit less credit by component through the account revision. An account without postings has an empty components array. journal_lock_held shows whether the taxpayer holds an open journal lock and journal_lock_request names that open request. An existing mandate without the required scope returns 403 mandate_action_missing.
       x-access-policy:
         roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: owner_or_staff_scoped
@@ -4803,7 +4804,7 @@ paths:
       operationId: get_api_v1_taxpayers_taxpayer_reference_account_balance
       tags: [Accounting]
       summary: Read a taxpayer's consolidated journal balance
-      description: Returns all accounts at one inclusive recording cutoff and its statutory day. Positive balances are debits. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
+      description: Returns all accounts at one inclusive recording cutoff and its statutory day. Positive balances are debits. journal_lock_held shows whether the taxpayer holds an open journal lock and journal_lock_request names that open request. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
       x-access-policy:
         roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: owner_or_staff_scoped
@@ -4827,6 +4828,7 @@ paths:
                 balance: '12.34'
                 collectable_arrears: '12.34'
                 refundable_net_credit: '0.00'
+                journal_lock_held: false
                 accounts:
                   - account_reference: ACC-1
                     registration_reference: CLREG-0000000000000001
@@ -5601,7 +5603,7 @@ paths:
       operationId: post_api_v1_accounting_requests_request_submission
       tags: [Accounting]
       summary: Submit a draft or corrected request for approval
-      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. A stale revision returns 409 revision_conflict. Penalty validation returns 422 for penalty_kind_unknown at /penalty_kind, amount_above_cap at /amount or evidence_required at /evidence_sha256. Revenue budgets reject account_not_revenue and month_outside_year at the affected line fields with 422, and budget_version_stale with 409.
+      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. Submitting a locking kind while the taxpayer has another open root request answers 409 journal_lock_active naming the open request; automatic postings are never refused and a system-spawned child does not count. A stale revision returns 409 revision_conflict. Penalty validation returns 422 for penalty_kind_unknown at /penalty_kind, amount_above_cap at /amount or evidence_required at /evidence_sha256. Revenue budgets reject account_not_revenue and month_outside_year at the affected line fields with 422, and budget_version_stale with 409.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -6022,7 +6024,9 @@ paths:
         Claims a credit_sweep job for one taxpayer or for every taxpayer. Credit that a sweep
         or a reallocation journal generated is marked and left out; preview lists what the
         sweep would allocate and the count of generated credits it left out without posting.
-        One run of the kind is active at a time, so a second start returns 409 job_running.
+        A taxpayer holding an open journal lock is skipped and counted in journal_lock_skipped
+        until a later run. One run of the kind is active at a time, so a second start returns
+        409 job_running.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -6060,6 +6064,7 @@ paths:
                 preview: true
                 allocations: []
                 generated_left_out: 0
+                journal_lock_skipped: 0
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -6109,6 +6114,7 @@ paths:
                     amount: '300.00'
                     kind: allocation
                 generated_left_out: 1
+                journal_lock_skipped: 0
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -14846,7 +14852,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/TaxpayerAccount'
         - type: object
-          required: [components]
+          required: [components, journal_lock_held]
           properties:
             components:
               type: array
@@ -14858,6 +14864,8 @@ components:
                   debit: { type: string, example: '123.45' }
                   credit: { type: string, example: '23.45' }
                   balance: { type: string, example: '100.00' }
+            journal_lock_held: { type: boolean, description: Whether the taxpayer currently holds an open journal lock. }
+            journal_lock_request: { type: string, description: Reference of the open root request holding the lock. }
     LiabilityComponent:
       type: object
       required: [component, assessed, cleared, open]
@@ -15175,7 +15183,7 @@ components:
         revision: { type: integer, minimum: 1 }
     ConsolidatedBalance:
       type: object
-      required: [taxpayer_reference, currency, cutoff, accounts, balance, collectable_arrears, refundable_net_credit]
+      required: [taxpayer_reference, currency, cutoff, accounts, balance, collectable_arrears, refundable_net_credit, journal_lock_held]
       properties:
         taxpayer_reference: { type: string }
         currency: { type: string }
@@ -15184,6 +15192,8 @@ components:
         balance: { type: string, description: Signed debits less credits across all accounts. }
         collectable_arrears: { type: string, description: Sum of positive collectable period balances. }
         refundable_net_credit: { type: string, description: 'Eligible unreserved credit less collectable debt across all accounts of the taxpayer, never below zero.' }
+        journal_lock_held: { type: boolean, description: Whether the taxpayer currently holds an open journal lock. }
+        journal_lock_request: { type: string, description: Reference of the open root request holding the lock. }
     BalanceSnapshot:
       type: object
       required: [account_reference, registration_reference, tax_type, currency, revision, cutoff, debit, credit, reserved_credit, available_credit, kind, amount, unpaid]
@@ -15591,7 +15601,7 @@ components:
         kind: { type: string, enum: [allocation, reallocation] }
     CreditSweepRun:
       type: object
-      required: [id, kind, as_of, cutoff, pack_version, state, processed, failed, checkpoint, started_at, revision, preview, allocations, generated_left_out]
+      required: [id, kind, as_of, cutoff, pack_version, state, processed, failed, checkpoint, started_at, revision, preview, allocations, generated_left_out, journal_lock_skipped]
       properties:
         id: { type: integer, format: int64, minimum: 1 }
         kind: { type: string }
@@ -15611,6 +15621,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/CreditSweepAllocation' }
         generated_left_out: { type: integer, format: int64, minimum: 0 }
+        journal_lock_skipped: { type: integer, format: int64, minimum: 0, description: Account items skipped because the taxpayer holds an open journal lock. }
     ReconciliationRun:
       type: object
       required: [id, kind, as_of, cutoff, pack_version, state, processed, failed, checkpoint, started_at, revision, differences]
@@ -15654,6 +15665,7 @@ components:
         - budget_not_approved
         - budget_version_stale
         - credit_reserved
+        - journal_lock_active
         - statement_already_loaded
         - suspense_not_unallocated
         - entry_already_reversed

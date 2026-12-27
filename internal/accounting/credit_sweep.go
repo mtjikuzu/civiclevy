@@ -39,17 +39,19 @@ type SweepAllocation struct {
 
 // CreditSweepResult is the committed report of one credit sweep run.
 type CreditSweepResult struct {
-	Allocations      []SweepAllocation `json:"allocations"`
-	GeneratedLeftOut int64             `json:"generated_left_out"`
+	Allocations        []SweepAllocation `json:"allocations"`
+	GeneratedLeftOut   int64             `json:"generated_left_out"`
+	JournalLockSkipped int64             `json:"journal_lock_skipped"`
 }
 
 // CreditSweepRun is one credit sweep run and its report.
 type CreditSweepRun struct {
 	JobRun
-	TaxpayerReference string            `json:"taxpayer_reference,omitempty"`
-	Preview           bool              `json:"preview"`
-	Allocations       []SweepAllocation `json:"allocations"`
-	GeneratedLeftOut  int64             `json:"generated_left_out"`
+	TaxpayerReference  string            `json:"taxpayer_reference,omitempty"`
+	Preview            bool              `json:"preview"`
+	Allocations        []SweepAllocation `json:"allocations"`
+	GeneratedLeftOut   int64             `json:"generated_left_out"`
+	JournalLockSkipped int64             `json:"journal_lock_skipped"`
 }
 
 type sweepParams struct {
@@ -176,6 +178,17 @@ func sweepOneAccount(ctx context.Context, tx pgx.Tx, poster journalPoster,
 	if err := lockPostingAccounts(ctx, tx, []int64{account.ID}, pack.Currency); err != nil {
 		return "", err
 	}
+	openRef, err := openJournalRequest(ctx, tx, account.Taxpayer, 0)
+	if err != nil {
+		return "", err
+	}
+	if openRef != "" {
+		skipped := CreditSweepResult{Allocations: []SweepAllocation{}, JournalLockSkipped: 1}
+		if err := appendSweepResult(ctx, tx, run.ID, skipped); err != nil {
+			return "", err
+		}
+		return strconv.FormatInt(account.ID, 10), nil
+	}
 	sweeper := accountSweeper{
 		pack: pack, tx: tx, run: run, params: params, account: account,
 		poster:           poster,
@@ -191,7 +204,7 @@ func sweepOneAccount(ctx context.Context, tx pgx.Tx, poster journalPoster,
 	if err := sweeper.process(ctx); err != nil {
 		return "", err
 	}
-	if len(sweeper.result.Allocations) > 0 || sweeper.result.GeneratedLeftOut > 0 {
+	if len(sweeper.result.Allocations) > 0 || sweeper.result.GeneratedLeftOut > 0 || sweeper.result.JournalLockSkipped > 0 {
 		if err := appendSweepResult(ctx, tx, run.ID, sweeper.result); err != nil {
 			return "", err
 		}
@@ -592,8 +605,9 @@ func appendSweepResult(ctx context.Context, tx pgx.Tx, runID int64, result Credi
 	}
 	_, err = tx.Exec(ctx, `UPDATE accounting.job_run AS jr SET result = jsonb_build_object(
 		'allocations', coalesce(jr.result->'allocations','[]'::jsonb) || $2::jsonb,
-		'generated_left_out', coalesce((jr.result->>'generated_left_out')::bigint,0) + $3)
-		WHERE jr.id=$1`, runID, allocations, result.GeneratedLeftOut)
+		'generated_left_out', coalesce((jr.result->>'generated_left_out')::bigint,0) + $3,
+		'journal_lock_skipped', coalesce((jr.result->>'journal_lock_skipped')::bigint,0) + $4)
+		WHERE jr.id=$1`, runID, allocations, result.GeneratedLeftOut, result.JournalLockSkipped)
 	return err
 }
 
@@ -626,5 +640,6 @@ func loadCreditSweepRun(ctx context.Context, db store.DBTX, id int64) (CreditSwe
 		run.Allocations = []SweepAllocation{}
 	}
 	run.GeneratedLeftOut = result.GeneratedLeftOut
+	run.JournalLockSkipped = result.JournalLockSkipped
 	return run, nil
 }
