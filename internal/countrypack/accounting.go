@@ -37,9 +37,32 @@ type AccountingPolicy struct {
 	BankReconciliation BankReconciliationPolicy `json:"bankReconciliation"`
 	PostingRules       []PostingRule            `json:"postingRules"`
 	Allocation         AllocationPolicy         `json:"allocation"`
+	Locks              LockPolicy               `json:"locks"`
 	Reports            ReportsPolicy            `json:"reports"`
 
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
+}
+
+// LockPolicy lists the request kinds the one-open-journal lock covers.
+type LockPolicy struct {
+	OneOpenJournalPerTaxpayer []string `json:"oneOpenJournalPerTaxpayer"`
+}
+
+const lockSetting = "accounting.locks.oneOpenJournalPerTaxpayer"
+
+func (l LockPolicy) validate() error {
+	if len(l.OneOpenJournalPerTaxpayer) == 0 {
+		return invalid(lockSetting, reasonMissingCode)
+	}
+	if err := unique(lockSetting, l.OneOpenJournalPerTaxpayer, strings.TrimSpace); err != nil {
+		return err
+	}
+	for _, kind := range l.OneOpenJournalPerTaxpayer {
+		if !lowerCodePattern.MatchString(kind) {
+			return invalid(lockSetting, reasonInconsistentFormat)
+		}
+	}
+	return nil
 }
 
 // ReportsPolicy configures the age bands used by the Accounting age reports.
@@ -69,6 +92,18 @@ func (r ReportsPolicy) validate() error {
 		return invalid(setting, reasonImpossibleRange)
 	}
 	return nil
+}
+
+// Covers reports whether an officer request kind holds the taxpayer journal lock.
+func (l LockPolicy) Covers(kind string) bool {
+	return slices.Contains(l.OneOpenJournalPerTaxpayer, kind)
+}
+
+func (p *Pack) checkAccountingLocksAndSetOff() error {
+	if err := p.Accounting.Locks.validate(); err != nil {
+		return err
+	}
+	return p.checkSetOff()
 }
 
 func (r ReportsPolicy) validCodes() bool {
@@ -232,7 +267,7 @@ func (p *Pack) checkAccounting() error {
 	if err := p.Accounting.Allocation.validate(p.Accounting.Chart); err != nil {
 		return err
 	}
-	if err := p.checkSetOff(); err != nil {
+	if err := p.checkAccountingLocksAndSetOff(); err != nil {
 		return err
 	}
 	if err := p.checkPostingRules(accounts); err != nil {
