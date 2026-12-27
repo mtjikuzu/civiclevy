@@ -68,6 +68,10 @@ func publishRefusal(ctx context.Context, tx pgx.Tx, id string, at time.Time, r a
 	return simulated.AppendReply(ctx, tx, "instruction-refused-"+id, simulated.ActionInstructionRefused, r.Reference, at, r)
 }
 
+func publishReserved(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundReserved) error {
+	return simulated.AppendReply(ctx, tx, "refund-reserved-"+id, "refund_reserved", r.RefundReference, at, r)
+}
+
 func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack, realHandoffs bool) (*accounting.Service, error) {
 	hasRule := func(kind string) bool {
 		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
@@ -89,9 +93,9 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 }
 
 // Check ownership before routing other sources to the Filing handoff receiver.
-// Problem reports and verification releases have no posting rule.
+// Problem reports, verification releases and reservations have no posting rule.
 func accountingMessages(handoffs delivery.EventSender, service *accounting.Service,
-	problems accounting.ProblemReceiver, holds accounting.Holds,
+	problems accounting.ProblemReceiver, holds accounting.Holds, refunds accounting.RefundReservations,
 ) delivery.EventSender {
 	return delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		action, prefixed := strings.CutPrefix(event.Type, paymentcontract.TypePrefix)
@@ -109,6 +113,12 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 			return err
 		}
 		switch msg := in.(type) {
+		case *paymentcontract.RefundReservationRequested:
+			return refunds.Reserve(ctx, event.ID, msg)
+		case *paymentcontract.Refund:
+			if action == "refund_cancelled" {
+				return refunds.Cancel(ctx, event.ID, msg.RefundReference)
+			}
 		case *paymentcontract.RefundHoldReleased:
 			return holds.ReleaseRefund(ctx, event.ID, msg.CreditReference)
 		case *paymentcontract.PaymentProblemReported:

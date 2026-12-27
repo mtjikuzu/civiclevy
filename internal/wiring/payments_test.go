@@ -50,9 +50,10 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 		t.Fatalf("disabled intake = %d %s", rec.Code, rec.Body)
 	}
 	svc, enabled := start("simulated")
-	assertInstructionDelivery(t, enabled, svc.Dispatcher)
 	assertTouristRefund(t, enabled, svc.Dispatcher, accounting)
+	assertInstructionDelivery(t, enabled, svc.Dispatcher)
 	assertReceiptIntake(t, enabled, svc.Dispatcher, accounting)
+	assertRefundReservation(t, enabled, svc.Dispatcher, accounting)
 	first := postPayment(t, enabled)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("intake = %d %s", first.Code, first.Body)
@@ -92,12 +93,12 @@ func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 		t.Fatalf("invalid envelope: %v, %v", event.PayloadError, err)
 	}
 	future := delivery.Event{Source: payments.Source, Type: payments.PaymentClearedType, Data: []byte(`{"schema_id":"PaymentCleared","schema_version":2}`)}
-	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
+	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
 		t.Fatalf("unsupported evidence version = %v", err)
 	}
 	incomplete := delivery.Event{Source: payments.Source, Type: "io.civiclevy.payments.tourist_refund_paid",
 		Data: []byte(`{"schema_id":"TouristRefundPaid","schema_version":1,"claim_reference":"CLM-1"}`)}
-	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
+	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("incomplete paid claim = %v", err)
 	}
 }
@@ -127,11 +128,15 @@ func postPaymentsMessage(t *testing.T, h http.Handler, body, key string) *httpte
 	return rec
 }
 
+const (
+	reserveRefund = `{"message":"refund_reservation_requested","refund_reference":"REF-1","account_reference":"ACC-1","amount":"3000"}`
+	cancelRefund  = `{"message":"refund_cancelled","refund_reference":"REF-1"}`
+)
+
 func assertInstructionDelivery(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher) {
 	t.Helper()
 	for _, body := range []string{
-		`{"message":"refund_reservation_requested","refund_reference":"REF-1","account_reference":"ACC-1","amount":"50"}`,
-		`{"message":"refund_cancelled","refund_reference":"REF-1"}`,
+		reserveRefund, cancelRefund,
 		`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.5"}`,
 		`{"message":"refund_disbursed","refund_reference":"REF-2","amount":"25.50","bank_account":"BANK-2"}`,
 		`{"message":"refund_failed","refund_reference":"REF-3"}`,
@@ -141,6 +146,34 @@ func assertInstructionDelivery(t *testing.T, h http.Handler, dispatcher *deliver
 		`{"message":"plan_terminated","plan_reference":"PLAN-1"}`,
 	} {
 		deliverInstruction(t, h, dispatcher, body)
+	}
+}
+
+// JL41 uses the simulated sender to reserve and release two credits.
+func assertRefundReservation(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, st *store.Store) {
+	t.Helper()
+	// Both instructions arrived before the account existed. Retry after two receipts.
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-1' AND
+		((data->>'message'='refund_reservation_requested' AND data->>'reason'='account_unknown')
+		OR (data->>'message'='refund_cancelled' AND data->>'reason'='reservation_unknown'))`) != 2 {
+		t.Fatal("missing refund refusals")
+	}
+	deliverInstruction(t, h, dispatcher, reserveRefund)
+	deliverInstruction(t, h, dispatcher, reserveRefund)
+	assertAccountingOutboxRows(t, st, "refund_reserved", 1)
+	var reply accounting.RefundReserved
+	err := st.QueryRow(t.Context(), `SELECT data FROM outbox WHERE subject='REF-1'
+		AND event_type='io.civiclevy.accounting.refund_reserved'`).Scan(&reply)
+	if err != nil || reply.Schema() != domain.VersionOne("RefundReserved") || reply.RefundReference != "REF-1" ||
+		reply.AccountReference != "ACC-1" || reply.Amount != "3000.00" {
+		t.Fatalf("refund reply = %+v, %v", reply, err)
+	}
+	if countRows(t, st, `SELECT count(*) FROM credit_balance WHERE available_minor=0 AND reserved_minor=150000`) != 2 {
+		t.Fatal("both credits must be reserved")
+	}
+	deliverInstruction(t, h, dispatcher, cancelRefund)
+	if countRows(t, st, `SELECT count(*) FROM credit_reservation WHERE reference='REF-1' AND state='released'`) != 2 {
+		t.Fatal("cancellation did not release both credits")
 	}
 }
 
@@ -221,7 +254,7 @@ func TestAccountingRejectsRefundApprovedFromAnotherSource(t *testing.T) {
 		t.Fatal("refund routed to Filing handoffs")
 		return nil
 	})
-	if err := accountingMessages(handoffs, nil, accounting.ProblemReceiver{}, accounting.Holds{}).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
+	if err := accountingMessages(handoffs, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
 		t.Fatalf("wrong source = %v, want source_not_authorised", err)
 	}
 }
