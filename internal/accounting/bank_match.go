@@ -54,7 +54,11 @@ func unmatchedStatementLines(ctx context.Context, tx pgx.Tx, bankAccount string)
 	rows, err := tx.Query(ctx, `SELECT l.id, to_char(l.value_on, 'YYYY-MM-DD'), l.amount_minor, l.reference_text
 		FROM bank_statement_line l
 		WHERE l.bank_account = $1
-		  AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.statement_line_id = l.id)
+		  AND l.state <> 'explained'
+		  AND NOT EXISTS (
+			SELECT 1 FROM bank_match m
+			WHERE m.statement_line_id = l.id
+			  AND NOT EXISTS (SELECT 1 FROM bank_match_removal r WHERE r.match_id = m.id))
 		ORDER BY l.id`, bankAccount)
 	if err != nil {
 		return nil, err
@@ -79,7 +83,10 @@ func (m bankMatcher) matchLine(ctx context.Context, line unmatchedStatementLine)
 		JOIN ledger_entry e ON e.id = l.entry_id
 		LEFT JOIN cash_reference r ON r.line_id = l.id
 		WHERE l.ledger_account = $1
-		  AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.ledger_line_id = l.id)
+		  AND NOT EXISTS (
+			SELECT 1 FROM bank_match bm
+			WHERE bm.ledger_line_id = l.id
+			  AND NOT EXISTS (SELECT 1 FROM bank_match_removal br WHERE br.match_id = bm.id))
 		  AND ((l.side = 'debit' AND l.amount_minor = $2) OR (l.side = 'credit' AND l.amount_minor = -$2))
 		  AND (r.bank_reference = $3 OR abs(e.effective_on - $4::text::date) <= $5::int)
 		ORDER BY l.id`, m.ledgerAccount, line.amountMinor, line.referenceText, line.valueOn, m.tolerance)
@@ -90,8 +97,10 @@ func (m bankMatcher) matchLine(ctx context.Context, line unmatchedStatementLine)
 	if err != nil || len(candidates) != 1 {
 		return err
 	}
-	_, err = m.tx.Exec(ctx, `INSERT INTO bank_match (statement_line_id, ledger_line_id, method, actor)
-		VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-		line.id, candidates[0], bankMatchAutomatic, m.actor)
-	return err
+	if _, err := m.tx.Exec(ctx, `INSERT INTO bank_match (statement_line_id, ledger_line_id, method, actor)
+		VALUES ($1, $2, $3, $4)`,
+		line.id, candidates[0], bankMatchAutomatic, m.actor); err != nil {
+		return bankMatchConflict(err)
+	}
+	return setStatementLineState(ctx, m.tx, line.id, bankStatementLineMatched)
 }

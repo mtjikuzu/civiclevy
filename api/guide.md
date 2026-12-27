@@ -474,6 +474,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `budget_not_approved`
 - `budget_version_stale`
 - `credit_reserved`
+- `journal_lock_active`
 - `statement_already_loaded`
 - `suspense_not_unallocated`
 - `entry_already_reversed`
@@ -682,6 +683,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/cash-lines/{line}/bank-reference` | `post_api_v1_cash_lines_line_bank_reference` |
 | POST | `/api/v1/bank-statements` | `post_api_v1_bank_statements` |
 | GET | `/api/v1/bank-statements/{statement}` | `get_api_v1_bank_statements_statement` |
+| POST | `/api/v1/bank-statement-lines/{line}/match` | `post_api_v1_bank_statement_lines_line_match` |
+| DELETE | `/api/v1/bank-statement-lines/{line}/match` | `delete_api_v1_bank_statement_lines_line_match` |
+| POST | `/api/v1/bank-statement-lines/{line}/explanation` | `post_api_v1_bank_statement_lines_line_explanation` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -1278,7 +1282,8 @@ debt across all the taxpayer's accounts, never below zero; a credit lot is not
 counted in both places. Each account shows its revision, unsigned net amount
 and side, reserved and available credit, and any active plan reference. For an
 overdue open debit, `payment_notice_date` records when the oldest such debit
-was first raised.
+was first raised. `journal_lock_held` says whether the taxpayer holds an open
+journal lock, and `journal_lock_request` names the open root request holding it.
 
 Officers with `read_account` permission and an assigned office can search
 accounts by refundable balance with
@@ -1401,9 +1406,12 @@ generated and left out of later sweeps.
 
 Set `preview` to `true` to run the job without posting: the finished run
 lists the allocations it would make and counts the generated credits it left
-out. A second start while a run of the kind is `claimed` or `running` returns
-`409` with `job_running`. Starting again after a sweep has finished posts
-nothing when no account still holds both sweepable credit and open debt.
+out. A taxpayer who holds an open journal lock is skipped and counted in
+`journal_lock_skipped`; a later sweep run picks that taxpayer up once the
+request completes. A second start while a run of the kind is `claimed` or
+`running` returns `409` with `job_running`. Starting again after a sweep has
+finished posts nothing when no account still holds both sweepable credit and
+open debt.
 
 ## Charges
 
@@ -2548,7 +2556,9 @@ taxpayer receives 404.
 `components`. Each component reports cumulative debits and credits through
 that revision. For example, a TAXLB debit of `123.45` and credit of `23.45`
 give a balance of `100.00`. A negative balance indicates a net credit.
-An account with no lines has an empty component list.
+An account with no lines has an empty component list. `journal_lock_held`
+shows whether the taxpayer holds an open journal lock, and
+`journal_lock_request` names the open root request holding it.
 
 Use `GET /api/v1/taxpayer-accounts/ACC-1/statement?from=2026-01-01&to=2026-12-31&as_of=2026-06-30&recorded_before=2026-06-30T00:00:00Z`
 for an interim statement. The inclusive effective-day range is `from` to `to`.
@@ -2694,6 +2704,25 @@ arrives first. A batch entry with two or more itemised transactions is split
 into item lines under the batch line, each naming it in
 `batch_entry_reference`, and totals count the batch amount once. Read a loaded
 bank file and its lines with `GET /api/v1/bank-statements/BS-1`.
+
+A treasury officer matches one statement line to one or several unmatched cash
+lines on the same bank account with
+`POST /api/v1/bank-statement-lines/{line}/match` and a `ledger_lines` body.
+The signed amounts of the cash lines must sum to the statement line amount;
+otherwise the answer is `422 match_amount_mismatch` at `/ledger_lines`. A
+statement line or cash line that already has a live match returns `409` with
+`line_already_matched`, and a line inside an approved reconciliation returns
+`409` with `reconciliation_locked`. The response carries the statement line as
+`matched` with its `ledger_lines`. A statement line with no cash line stays
+`unexplained` and creates no receipt.
+
+Remove a live match with `DELETE /api/v1/bank-statement-lines/{line}/match`.
+The match rows stay as history, the removal is appended, and the line returns
+to `unexplained`. Mark an unmatched line as an explained difference with
+`POST /api/v1/bank-statement-lines/{line}/explanation` and a `reason` body; the
+line then reads `explained` with its `explained_reason`. A matched line cannot
+be explained, and an approved reconciliation locks matching and explanation in
+its range.
 
 ## Register data quality
 
@@ -2980,6 +3009,15 @@ Failed submissions consume no number. Resubmission keeps the original number.
 
 After `409 revision_conflict`, read the current revision before retrying.
 Cancelling a pending request returns `409 invalid_state`.
+
+A taxpayer has at most one open root request of a locking kind. Submitting
+another locking request while one is open returns `409 journal_lock_active`
+and names the open request; the pack's `accounting.locks` lists the kinds
+covered. A system-spawned child request does not count. Automatic postings,
+such as payments and charges, are never blocked by the lock. The credit sweep
+skips a taxpayer who holds it and counts the skip for its next run. The account
+read and consolidated balance report `journal_lock_held` and
+`journal_lock_request`.
 
 Submission pins the amount and approval levels from `accounting.approvals`.
 An officer with `approve_accounting_request` and the next required role sends

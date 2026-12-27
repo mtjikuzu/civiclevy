@@ -23,6 +23,8 @@ type ConsolidatedBalance struct {
 	Balance             string            `json:"balance"`
 	CollectableArrears  string            `json:"collectable_arrears"`
 	RefundableNetCredit string            `json:"refundable_net_credit"`
+	JournalLockHeld     bool              `json:"journal_lock_held"`
+	JournalLockRequest  string            `json:"journal_lock_request,omitempty"`
 }
 
 func (s accountReader) consolidated(ctx context.Context, r AccountRead, cutoff time.Time) (ConsolidatedBalance, error) {
@@ -74,7 +76,15 @@ func (b *ConsolidatedBalance) load(ctx context.Context, tx pgx.Tx, s accountRead
 	if errors.Is(err, ErrBalanceIncomplete) {
 		return ErrBalanceIncomplete, nil
 	}
-	return nil, err
+	if err != nil {
+		return nil, err
+	}
+	lockRef, err := openJournalRequest(ctx, tx, b.Taxpayer, 0)
+	if err != nil {
+		return nil, err
+	}
+	b.JournalLockHeld, b.JournalLockRequest = lockRef != "", lockRef
+	return nil, nil
 }
 
 func (b *ConsolidatedBalance) audit(ctx context.Context, tx pgx.Tx, s accountReader, r AccountRead) error {

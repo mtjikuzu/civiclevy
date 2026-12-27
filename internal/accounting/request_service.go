@@ -123,7 +123,7 @@ func (s *Requests) change(ctx context.Context, c requestChange) (Request, error)
 		return err
 	})
 	if err != nil {
-		return Request{}, s.refuse(ctx, c, err)
+		return Request{}, s.refuse(ctx, c, s.resolveJournalLockError(ctx, err))
 	}
 	return result, nil
 }
@@ -236,7 +236,19 @@ func (s *Requests) submitDraft(ctx context.Context, tx pgx.Tx, r Request, c requ
 			return Request{}, err
 		}
 	}
-	var err error
+	taxpayer, err := s.journalLockTaxpayer(ctx, tx, r)
+	if err != nil {
+		return Request{}, err
+	}
+	if taxpayer != "" {
+		openRef, err := openJournalRequest(ctx, tx, taxpayer, r.ID)
+		if err != nil {
+			return Request{}, err
+		}
+		if openRef != "" {
+			return Request{}, journalLockActive(openRef)
+		}
+	}
 	c.schedule, err = s.pinApproval(r)
 	if err != nil {
 		return Request{}, err
@@ -245,7 +257,25 @@ func (s *Requests) submitDraft(ctx context.Context, tx pgx.Tx, r Request, c requ
 	if err != nil {
 		return Request{}, err
 	}
-	return s.updateRequest(ctx, tx, r, c)
+	updated, err := s.updateRequest(ctx, tx, r, c)
+	return updated, journalLockUpdateError(taxpayer, err)
+}
+
+// journalLockTaxpayer returns the taxpayer whose journal lock this submission
+// must acquire. A system-spawned child and a kind outside the pack's locks
+// list do not take the lock.
+func (s *Requests) journalLockTaxpayer(ctx context.Context, tx pgx.Tx, r Request) (string, error) {
+	if !s.pack.Accounting.Locks.Covers(r.Kind) {
+		return "", nil
+	}
+	var taxpayer string
+	var parent int64
+	err := tx.QueryRow(ctx, `SELECT coalesce(taxpayer_reference, ''), coalesce(parent_request_id, 0)
+		FROM request WHERE id=$1`, r.ID).Scan(&taxpayer, &parent)
+	if err != nil || parent != 0 {
+		return "", err
+	}
+	return taxpayer, nil
 }
 
 func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c requestChange) (Request, error) {
