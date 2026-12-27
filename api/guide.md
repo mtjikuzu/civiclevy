@@ -2719,6 +2719,8 @@ When `accounting.allocation.earmarking` is true, a liability or period target
 clears first in component order, then the rest follows the ordinary policy. A
 target the ledger cannot find still applies to the account and records
 `earmark_not_found` on the receipt.
+An `advance` purpose also names a period and waits as earmarked credit for
+that period's assessment instead of clearing other debt.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.
