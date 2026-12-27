@@ -217,7 +217,7 @@ func (d *Dispatcher) deliver(ctx context.Context, c claimedEvent, result *Result
 		return nil
 	}
 	errMsg := sendErr.Error()
-	outcome, next, err := d.fail(ctx, c, errMsg)
+	outcome, next, err := d.fail(ctx, c, sendErr)
 	if err != nil {
 		if errors.Is(err, ErrLeaseLost) {
 			d.logger.WarnContext(ctx, "event delivery failure lease lost",

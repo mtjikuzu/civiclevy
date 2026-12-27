@@ -1,6 +1,12 @@
 package wiring
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+	"strconv"
+
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
+)
 
 // AccountingMode names who answers Filing's handoffs at the dispatcher's
 // accounting destination.
@@ -63,10 +69,19 @@ func (s *Stores) SetAccountingMode(mode AccountingMode) {
 	}
 }
 
-// ReadinessDetails reports the selected Accounting mode alongside readiness.
-func (s *Stores) ReadinessDetails() map[string]string {
+// ReadinessDetails reports the selected mode and committed import progress.
+func (s *Stores) ReadinessDetails(ctx context.Context) (map[string]string, error) {
 	if s == nil || s.accountingMode == "" {
-		return nil
+		return nil, nil
 	}
-	return map[string]string{"accounting_mode": string(s.accountingMode)}
+	details := map[string]string{"accounting_mode": string(s.accountingMode)}
+	if s.Accounting != nil {
+		state, count, err := accounting.ImportReadiness(ctx, s.Accounting)
+		if err != nil {
+			return nil, err
+		}
+		details["accounting_import_state"] = state
+		details["accounting_handoffs_imported"] = strconv.FormatInt(count, 10)
+	}
+	return details, nil
 }

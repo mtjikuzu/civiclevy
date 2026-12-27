@@ -12,12 +12,13 @@ import (
 
 func TestPaymentsReleasesFilingRefundHold(t *testing.T) {
 	t.Parallel()
-	_, _, _, st := openAccountingModuleStores(t)
+	_, _, filingStore, st := openAccountingModuleStores(t)
 	c, pack := wiringPack(t)
 	ctx := t.Context()
 	if err := accounting.LoadChart(ctx, st, pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
+	finishHandoffImport(t, &Stores{Filing: filingStore, Accounting: st}, pack, c)
 	receiver, err := newAccountingReceiver(deliveryModuleStores{accounting: st, accountingMode: AccountingModeReal}, c, pack, nil)
 	if err != nil {
 		t.Fatal(err)

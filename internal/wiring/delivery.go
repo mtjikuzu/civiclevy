@@ -241,7 +241,8 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 	}
 	var handoffs delivery.EventSender
 	if realHandoffs {
-		handoffs = ledger.HandoffReceiver{Store: st, Service: service, Intake: ledger.HandoffIntake{Pack: pack, Clock: c}}
+		handoffs = ledger.HandoffReceiver{Store: st, Service: service, RequireImport: true,
+			Intake: ledger.HandoffIntake{Pack: pack, Clock: c}}
 	} else {
 		handoffs = accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
 	}

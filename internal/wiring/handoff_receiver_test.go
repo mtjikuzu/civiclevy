@@ -23,6 +23,7 @@ func TestRealAccountingRepublishesAcknowledgementThroughDispatcher(t *testing.T)
 	if err := accounting.LoadChart(t.Context(), ledger, pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
+	finishHandoffImport(t, &Stores{Filing: filingStore, Accounting: ledger}, pack, c)
 	stores := deliveryModuleStores{filing: filingStore, accounting: ledger, accountingMode: "real"}
 	dispatcher, err := buildEventDeliveryWithModules(registry, stores, c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {

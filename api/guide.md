@@ -1404,6 +1404,19 @@ as Accounting staff. Other authenticated callers receive `403` with
   journal reference will exceed every imported reference. Real delivery
   stays closed and the import makes no repairs.
 
+Starting with `CIVICLEVY_ACCOUNTING_MODE=real` runs a final import pass.
+If another worker already owns the import, it keeps the job. Until the
+closing check commits `finished`, handoffs stay `requested` in Filing.
+The dispatcher records failed attempts and keeps retrying with its usual
+backoff while the import is pending, running or stopped. Use the import
+command above to resume a stopped job. After the switch, a supervisor
+can retry a handoff the simulation refused.
+
+The public `/readyz` probe reports `accounting_mode`,
+`accounting_import_state` and `accounting_handoffs_imported` as strings.
+The count is cumulative across passes and starts at `"0"`. The probe can
+report a ready service while handoff delivery waits for the import.
+
 ### Reconciliation runs
 
 `GET /api/v1/reconciliation-runs/9` returns a reconciliation run and the

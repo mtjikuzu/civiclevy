@@ -132,6 +132,7 @@ func TestSimulatedAccountingModeRefusesAfterRealJournalMovedOn(t *testing.T) {
 	if err := acct.LoadChart(t.Context(), ledgerStore, pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
+	finishHandoffImport(t, &Stores{Filing: filingStore, Accounting: ledgerStore}, pack, c)
 	dispatcher, err := buildEventDeliveryWithModules(registry,
 		deliveryModuleStores{filing: filingStore, accounting: ledgerStore, accountingMode: AccountingModeReal},
 		c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
@@ -222,12 +223,21 @@ func assertAccountingModeReadiness(t *testing.T, tc accountingModeReadinessCase)
 		t.Fatalf("AccountingMode = %q, want %q", services.AccountingMode, tc.want)
 	}
 	stores := &Stores{Registry: registry, Filing: filingStore, Accounting: ledgerStore}
-	if details := stores.ReadinessDetails(); details != nil {
-		t.Fatalf("readiness details before selection = %v, want nil", details)
+	if details, err := stores.ReadinessDetails(t.Context()); details != nil || err != nil {
+		t.Fatalf("readiness details before selection = %v, %v, want nil", details, err)
 	}
 	stores.SetAccountingMode(services.AccountingMode)
 	h := NewHTTPServer(c, stores, logger,
 		auth.NewSyntheticResolver(DemoPrincipals()), Routes(pack, services)).Handler
+	state := "pending"
+	if tc.want == AccountingModeReal {
+		state = "finished"
+	}
+	assertCutoverReadiness(t, h, tc.want, state, "0")
+}
+
+func assertCutoverReadiness(t *testing.T, h http.Handler, mode AccountingMode, state, imported string) {
+	t.Helper()
 	rec := serve(t, h, http.MethodGet, "/readyz", "", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("/readyz = %d, want 200: %s", rec.Code, rec.Body.String())
@@ -236,7 +246,8 @@ func assertAccountingModeReadiness(t *testing.T, tc accountingModeReadinessCase)
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode readyz: %v", err)
 	}
-	if body["status"] != "ready" || body["accounting_mode"] != string(tc.want) {
-		t.Fatalf("readyz body = %v, want ready and accounting_mode %s", body, tc.want)
+	if body["status"] != "ready" || body["accounting_mode"] != string(mode) ||
+		body["accounting_import_state"] != state || body["accounting_handoffs_imported"] != imported {
+		t.Fatalf("readyz body = %v, want ready in %s with import %s and %s handoffs", body, mode, state, imported)
 	}
 }
