@@ -787,6 +787,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
+| GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
 | GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
@@ -1353,6 +1354,17 @@ committed checkpoint with the same as-of day, cutoff and pack version.
 `processed` counts committed items and `failed` counts failed attempts.
 Only a `finished` run has a finish time.
 
+## Accounting report snapshots
+
+Use `GET /api/v1/accounting-reports/arrears` to read the latest complete
+arrears age report snapshot. The daily job builds it from account snapshots
+at a frozen cutoff, with stock and flow by tax type and age band, split into
+`collectable`, `disputed`, `held` and `written_off`. A build in progress is
+never returned: the reply is the last complete snapshot with its cutoff, or
+`409` with `report_not_ready` when none exists. An unknown kind answers
+`422` with `report_kind_unknown` at `/kind`. Only officers with
+`read_account` permission may read a report.
+
 ### Handoff import
 
 `civiclevy accounting-import` with `DATABASE_URL` set to the migrated
@@ -1387,6 +1399,7 @@ both are decimal strings at the pack scale. A new difference is `open`.
 An open difference makes the affected account's balance answer `503` with
 `balance_incomplete`, and blocks that period's close until it is explained or
 repaired. Repairing a projection is a reviewed migration, not a job action.
+
 
 ## Credit sweep
 

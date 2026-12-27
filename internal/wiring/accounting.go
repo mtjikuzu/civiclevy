@@ -53,6 +53,14 @@ func accountingCreditSweepRoutes(st *store.Store, c clock.Clock, pack *countrypa
 	}
 }
 
+func accountingReportRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
+	if st == nil || pack == nil || c == nil {
+		return nil
+	}
+	h := accounting.NewReportHandler(st, pack, c)
+	return []server.Option{server.WithRoute(accounting.ReportsPath, h)}
+}
+
 func accountingChargeRunRoutes(st *store.Store, c clock.Clock) []server.Option {
 	if st == nil || c == nil {
 		return nil
