@@ -23,6 +23,7 @@ type MovementInstruction struct {
 	allocation         *allocationPosting
 	refund             *refundApproval
 	resolution         *refundResolution
+	plan               *planPosting
 	refundInterest     *refundInterestPosting
 	reallocation       *reallocationPosting
 	creditReallocation *creditReallocationPosting

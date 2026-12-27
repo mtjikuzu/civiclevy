@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -98,12 +101,12 @@ func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 		t.Fatalf("invalid envelope: %v, %v", event.PayloadError, err)
 	}
 	future := delivery.Event{Source: payments.Source, Type: payments.PaymentClearedType, Data: []byte(`{"schema_id":"PaymentCleared","schema_version":2}`)}
-	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
+	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}, accounting.PlanActivations{}).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
 		t.Fatalf("unsupported evidence version = %v", err)
 	}
 	incomplete := delivery.Event{Source: payments.Source, Type: "io.civiclevy.payments.tourist_refund_paid",
 		Data: []byte(`{"schema_id":"TouristRefundPaid","schema_version":1,"claim_reference":"CLM-1"}`)}
-	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
+	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}, accounting.PlanActivations{}).SendEvent(t.Context(), "accounting", incomplete); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("incomplete paid claim = %v", err)
 	}
 }
@@ -363,7 +366,7 @@ func TestAccountingRejectsRefundApprovedFromAnotherSource(t *testing.T) {
 		t.Fatal("refund routed to Filing handoffs")
 		return nil
 	})
-	if err := accountingMessages(handoffs, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
+	if err := accountingMessages(handoffs, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}, accounting.PlanActivations{}).SendEvent(t.Context(), "accounting", event); !errors.Is(err, accounting.ErrSourceNotAuthorised) {
 		t.Fatalf("wrong source = %v, want source_not_authorised", err)
 	}
 }
@@ -375,5 +378,22 @@ func TestPaymentsEnvelopeRejectsWrongSourceBeforeDelivery(t *testing.T) {
 	got, err := decodePaymentEnvelope(raw)
 	if err != nil || !errors.Is(got.PayloadError, accounting.ErrSourceNotAuthorised) {
 		t.Fatalf("decode = %+v, err=%v", got, err)
+	}
+}
+
+func TestPublishBookedRepliesToPayments(t *testing.T) {
+	t.Parallel()
+	_, _, _, st := openAccountingModuleStores(t)
+	reply := accounting.PlanBooked{PaymentReply: accounting.PaymentReply{PayloadSchema: domain.VersionOne("PlanBooked")},
+		PlanReference: "PLAN-9", InstalmentLiabilityReferences: []string{"LIAB-3", "LIAB-4"}}
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return publishBooked(ctx, tx, "evt-9", time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC), reply)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='PLAN-9' AND event_type='io.civiclevy.accounting.plan_booked'
+		AND data->'instalment_liability_references'=to_jsonb(ARRAY['LIAB-3','LIAB-4'])`) != 1 {
+		t.Fatal("plan_booked was not published for the plan")
 	}
 }

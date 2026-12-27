@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -72,6 +73,7 @@ type postingPart struct {
 	CreditAssessment bool
 	TaxType          string
 	Component        string
+	DebitComponent   string // Overrides Component on the debit line when set.
 	BankAccount      string
 	Debit, Credit    postingTarget
 	Earmark          *allocation.Earmark
@@ -203,6 +205,10 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 	if req.Entries[0].Kind == setOffKind {
 		return settleCredit(ctx, tx, j, j.EntryIDs[0], req.Entries[0].BusinessReference, setOffKind)
 	}
+	if req.Entries[0].Kind == planCapitalKind {
+		// Only the covered receivables settle. The instalment liabilities opened here stay open.
+		return settleCreditSide(ctx, tx, j, j.EntryIDs[0], req.Entries[0].BusinessReference, planCapitalKind, "credit")
+	}
 	if len(req.PaymentReleases) > 0 {
 		return recordPaymentReleases(ctx, tx, j, req.PaymentReleases)
 	}
@@ -323,7 +329,7 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 			if part.original != nil {
 				rule.Debit, rule.Credit = part.original.credit, part.original.debit
 			}
-			entry.lines = append(entry.lines, postingLine{part.Debit, rule.Debit, "debit", part.Component, part.BankAccount, part.TaxType, minor})
+			entry.lines = append(entry.lines, postingLine{part.Debit, rule.Debit, "debit", cmp.Or(part.DebitComponent, part.Component), part.BankAccount, part.TaxType, minor})
 			credits = append(credits, postingLine{part.Credit, rule.Credit, "credit", part.Component, part.BankAccount, part.TaxType, minor})
 		}
 		entry.lines = append(entry.lines, credits...)

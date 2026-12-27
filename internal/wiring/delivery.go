@@ -262,7 +262,8 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 	refunds := ledger.RefundReservations{Store: st, Pack: pack, Clock: c,
 		PublishReserved: publishReserved, PublishReady: publishReady, PublishSettled: publishSettled,
 		PublishReturned: publishReturned, PublishRefusal: publishRefusal}
-	return accountingMessages(moduleMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}, holds, refunds), nil
+	plans := ledger.PlanActivations{Store: st, Pack: pack, Clock: c, PublishBooked: publishBooked, PublishRefusal: publishRefusal}
+	return accountingMessages(moduleMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}, holds, refunds, plans), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,

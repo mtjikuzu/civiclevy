@@ -113,15 +113,20 @@ type settlementChange struct {
 // Recompute once per touched liability from all components, including any
 // component left untouched by this credit. The line triggers have run.
 func updateSettlements(ctx context.Context, tx pgx.Tx, entryID int64) ([]settlementChange, error) {
+	return updateSettlementsOnSide(ctx, tx, entryID, "")
+}
+
+// An empty side recomputes every liability the entry touches.
+func updateSettlementsOnSide(ctx context.Context, tx pgx.Tx, entryID int64, side string) ([]settlementChange, error) {
 	rows, err := tx.Query(ctx, `WITH touched AS (
 		SELECT DISTINCT l.id,l.revision FROM ledger_line a JOIN liability l ON l.id=a.liability_id
-		WHERE a.entry_id=$1
+		WHERE a.entry_id=$1 AND ($2='' OR a.side=$2)
 	)
 	UPDATE liability l SET revision=l.revision+1, settlement=CASE WHEN EXISTS (
 		SELECT FROM liability_balance WHERE liability_id=l.id AND debit_minor>credit_minor
 	) THEN 'part_settled' ELSE 'settled' END
 	FROM touched t WHERE l.id=t.id AND l.revision=t.revision
-	RETURNING l.liability_reference,old.settlement,l.settlement,l.revision`, entryID)
+	RETURNING l.liability_reference,old.settlement,l.settlement,l.revision`, entryID, side)
 	if err != nil {
 		return nil, err
 	}

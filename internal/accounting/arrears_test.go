@@ -169,9 +169,8 @@ func TestArrearsEscalationSkipsActivePlanAndIncompleteEvidence(t *testing.T) {
 	t.Parallel()
 	f := arrearsFixture(t)
 	admin := postingFixture{store: f.store}
-	runPrivileged(t, admin, `CREATE TABLE accounting.plan_marker (account_id bigint, plan_reference text, state text, activated_on date);
-		INSERT INTO accounting.plan_marker SELECT id,'PLAN-1','active','2026-02-01' FROM accounting.taxpayer_account;
-		GRANT SELECT ON accounting.plan_marker TO civiclevy_accounting_runtime`)
+	runPrivileged(t, admin, `INSERT INTO accounting.plan_marker (plan_reference,account_id,state,activated_on)
+		SELECT 'PLAN-1',id,'active','2026-02-01' FROM accounting.taxpayer_account`)
 	if events := f.escalate(t, 31); len(events) != 0 {
 		t.Fatalf("active plan published %+v", events)
 	}
