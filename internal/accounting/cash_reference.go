@@ -23,7 +23,6 @@ const CashLineBankReferencePath = "/api/v1/cash-lines/{line}/bank-reference"
 const (
 	bankReconciliationKind   = "bank_reconciliation"
 	bankReferencePresent     = "bank_reference_present"
-	reconciliationLocked     = "reconciliation_locked"
 	bankReferenceField       = "/bank_reference"
 	cashLineField            = "/line"
 	reconcileBankDescription = "Treasury officers with reconcile_bank permission add a late bank reference to a cash line in their assigned office."
@@ -125,12 +124,17 @@ func addCashReference(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, p 
 	if !ok {
 		return result, domain.ErrNotFound
 	}
-	locked, err := reconciliationCoversDate(ctx, tx, bank, effective.Format(time.DateOnly))
+	if err := lockBankAccount(ctx, tx, bank); err != nil {
+		return result, err
+	}
+	var locked bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM bank_reconciliation
+		WHERE bank_account=$1 AND state='approved_locked' AND $2::date BETWEEN from_on AND to_on)`, bank, effective).Scan(&locked)
 	if err != nil {
 		return result, err
 	}
 	if locked {
-		return result, domain.NewConflict(reconciliationLocked, cashLineField, "An approved reconciliation locks references in its range.")
+		return result, domain.NewConflict(domain.ReasonReconciliationLocked, cashLineField, "An approved reconciliation locks references in its range.")
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO cash_reference (line_id, bank_reference, added_by)
 		VALUES ($1, $2, $3) ON CONFLICT (line_id) DO NOTHING`, line, reference, string(p.ID))
@@ -153,19 +157,4 @@ func cashBankAccount(pack *countrypack.Pack, ledgerAccount string) (string, bool
 		}
 	}
 	return "", false
-}
-
-// A reconciliation is approved through the shared request model. Until the
-// bank_reconciliation table exists, an approved bank_reconciliation request is
-// the recorded approval and its payload names the bank account and date range.
-func reconciliationCoversDate(ctx context.Context, tx pgx.Tx, bank, day string) (bool, error) {
-	var covered bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM request
-		WHERE kind = $1
-		  AND state IN ('approved', 'completed')
-		  AND payload->>'bank_account' = $2
-		  AND payload->>'from_on' <= $3
-		  AND payload->>'to_on' >= $3)`, bankReconciliationKind, bank, day).Scan(&covered)
-	return covered, err
 }

@@ -82,6 +82,9 @@ info:
     - `credit_reserved`
     - `journal_lock_active`
     - `statement_already_loaded`
+    - `statement_sequence_incomplete`
+    - `unexplained_difference`
+    - `reconciliation_locked`
     - `suspense_not_unallocated`
     - `entry_already_reversed`
     - `not_allowed`
@@ -1485,6 +1488,95 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/bank-reconciliations:
+    post:
+      operationId: post_api_v1_bank_reconciliations
+      tags: [Accounting]
+      summary: Open a bank reconciliation and its approval request
+      description: Booked statements must cover the inclusive range without missing dates or sequence numbers. Otherwise the request returns 409 statement_sequence_incomplete.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers open bank reconciliations in their assigned office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BankReconciliationRequest' }
+            example: { bank_account: collections, from_on: '2026-02-16', to_on: '2026-02-22' }
+      responses:
+        '200':
+          description: Statement and draft request references
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankReconciliation' }
+              example:
+                reconciliation_reference: BR-7
+                request_reference: AR-7
+                request_revision: 1
+                bank_account: collections
+                from_on: '2026-02-16'
+                to_on: '2026-02-22'
+                state: open
+                book_balance: '0.00'
+                bank_balance: '250.00'
+                unexplained: '250.00'
+                matched_items: []
+                explained_differences: []
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/bank-reconciliations/{reconciliation}:
+    get:
+      operationId: get_api_v1_bank_reconciliations_reconciliation
+      tags: [Accounting]
+      summary: Read a bank reconciliation and the evidence for approval
+      description: Drafts reflect current matches and explanations. Submitted and locked statements show the evidence presented for approval.
+      parameters:
+        - { name: reconciliation, in: path, required: true, schema: { type: string }, example: BR-7 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: private_draft
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff see their own drafts and submitted bank reconciliations in their office.
+      responses:
+        '200':
+          description: Bank reconciliation with signed amounts and linked cash lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankReconciliation' }
+              example:
+                reconciliation_reference: BR-7
+                request_reference: AR-7
+                request_revision: 4
+                bank_account: collections
+                from_on: '2026-02-16'
+                to_on: '2026-02-22'
+                state: approved_locked
+                book_balance: '250.00'
+                bank_balance: '250.00'
+                unexplained: '0.00'
+                matched_items:
+                  - { line_reference: '1', entry_reference: E-001, value_on: '2026-02-16', amount: '250.00', reference_text: Deposit, state: matched, ledger_lines: ['3'], revision: 2 }
+                explained_differences: []
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/bank-statements:
@@ -5702,12 +5794,12 @@ paths:
       operationId: post_api_v1_accounting_requests_request_submission
       tags: [Accounting]
       summary: Submit a draft or corrected request for approval
-      description: Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. Submitting a locking kind while the taxpayer has another open root request answers 409 journal_lock_active naming the open request; automatic postings are never refused and a system-spawned child does not count. A stale revision returns 409 revision_conflict. Penalty validation returns 422 for penalty_kind_unknown at /penalty_kind, amount_above_cap at /amount or evidence_required at /evidence_sha256. Revenue budgets reject account_not_revenue and month_outside_year at the affected line fields with 422, and budget_version_stale with 409.
+      description: Bank reconciliations require reconcile_bank and return 409 unexplained_difference when the absolute difference exceeds the pack tolerance. Validates the saved payload, assigns a voucher number only on first submission and pins a fresh approval schedule for the amount. Submitting a locking kind while the taxpayer has another open root request answers 409 journal_lock_active naming the open request; automatic postings are never refused and a system-spawned child does not count. A stale revision returns 409 revision_conflict. Penalty validation returns 422 for penalty_kind_unknown at /penalty_kind, amount_above_cap at /amount or evidence_required at /evidence_sha256. Revenue budgets reject account_not_revenue and month_outside_year at the affected line fields with 422, and budget_version_stale with 409.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [accounting_officer]
+        roles: [accounting_officer, treasury_officer]
         ownership: maker
         office: staff_scope
         separation_of_duties: false
@@ -5799,7 +5891,7 @@ paths:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [accounting_officer]
+        roles: [accounting_officer, treasury_officer]
         ownership: maker
         office: staff_scope
         separation_of_duties: false
@@ -14888,6 +14980,34 @@ components:
                 type: array
                 minItems: 1
                 items: { $ref: '#/components/schemas/LedgerVoucherLine' }
+    BankReconciliationRequest:
+      type: object
+      additionalProperties: false
+      required: [bank_account, from_on, to_on]
+      properties:
+        bank_account: { type: string }
+        from_on: { type: string, format: date }
+        to_on: { type: string, format: date }
+    BankReconciliation:
+      type: object
+      required: [reconciliation_reference, request_reference, request_revision, bank_account, from_on, to_on, state, book_balance, bank_balance, unexplained, matched_items, explained_differences]
+      properties:
+        reconciliation_reference: { type: string }
+        request_reference: { type: string }
+        request_revision: { type: integer, minimum: 1 }
+        bank_account: { type: string }
+        from_on: { type: string, format: date }
+        to_on: { type: string, format: date }
+        state: { type: string, enum: [open, reconciling, pending_approval, approved_locked] }
+        book_balance: { type: string, description: Signed cash balance through to_on. }
+        bank_balance: { type: string, description: Closing balance on the final booked statement. }
+        unexplained: { type: string, description: Bank balance less book balance and signed explained differences. }
+        matched_items:
+          type: array
+          items: { $ref: '#/components/schemas/BankStatementLine' }
+        explained_differences:
+          type: array
+          items: { $ref: '#/components/schemas/BankStatementLine' }
     BankStatement:
       type: object
       required: [statement_reference, bank_account, kind, sequence_no, statement_on, file_sha256, state, revision, lines]
@@ -15799,6 +15919,9 @@ components:
         - credit_reserved
         - journal_lock_active
         - statement_already_loaded
+        - statement_sequence_incomplete
+        - unexplained_difference
+        - reconciliation_locked
         - suspense_not_unallocated
         - entry_already_reversed
         - not_allowed
