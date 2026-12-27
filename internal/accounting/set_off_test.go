@@ -154,13 +154,16 @@ func TestRefundSetOffRefusalsAndFullSpend(t *testing.T) {
 	refundDebt(t, p, "EXCESS", 21000_00)
 	var replies refundReplies
 	s := replies.receiver(f.service)
-	in := reserveForSetOff(t, p, s)
 	ctx := t.Context()
+	unknown := refundInput("missing", refundTotal)
+	_, err := s.Approve(ctx, p.service, "unknown", &unknown.RefundAmount)
+	replies.expectRefusal(t, err, "reservation_unknown")
+	in := reserveForSetOff(t, p, s)
 	if _, err := s.Approve(ctx, p.service, "", in); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("missing delivery ID: %v", err)
 	}
 	in.Amount = "1.001"
-	_, err := s.Approve(ctx, p.service, "scale", in)
+	_, err = s.Approve(ctx, p.service, "scale", in)
 	replies.expectRefusal(t, err, "amount_scale_invalid")
 	in.Amount = "1"
 	_, err = s.Approve(ctx, p.service, "wrong", in)
@@ -200,8 +203,13 @@ func TestRefundSetOffSkipsExcludedHoldAndRollsBackFailedPosting(t *testing.T) {
 	in := reserveForSetOff(t, p, s)
 	p.targetDebt(t, p.Registration, "FREE-DEBT", februaryStart, marchStart, 1000_00)
 	broken := *p.Pack
-	broken.Accounting.SetOff.ClearingAccount = "missing"
 	s.Pack = &broken
+	broken.Accounting.Vouchers.Types = nil
+	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err == nil {
+		t.Fatal("set-off posted without a voucher series")
+	}
+	broken.Accounting.Vouchers = p.Pack.Accounting.Vouchers
+	broken.Accounting.SetOff.ClearingAccount = "missing"
 	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err == nil {
 		t.Fatal("set-off posted without a clearing leaf")
 	}
@@ -211,4 +219,35 @@ func TestRefundSetOffSkipsExcludedHoldAndRollsBackFailedPosting(t *testing.T) {
 		t.Fatalf("retry after rollback: child %q, %v", child, err)
 	}
 	checkSetOff(t, p, 19000_00, 1)
+}
+
+func TestRefundSetOffRequiresActiveReservationAndInternalInstruction(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	ctx := t.Context()
+	err := p.service.DispatchMovement(ctx, MovementInstruction{Kind: setOffKind, Source: accountingSource})
+	if !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("direct set-off without a refund: %v", err)
+	}
+	p.post(t, p.Handoff(refundGrant, -20000_00))
+	refundDebt(t, p, "UNFUNDED", 7500_00)
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	in := reserveForSetOff(t, p, s)
+	err = p.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var id int64
+		if err := tx.QueryRow(ctx, "SELECT id FROM credit_reservation WHERE reference=$1", refundReference).Scan(&id); err != nil {
+			return err
+		}
+		reservations := CreditReservations{Clock: p.Clock, Actor: accountingSource}
+		if err := reservations.Release(ctx, tx, id, 1); err != nil {
+			return err
+		}
+		_, err := s.applyApproval(ctx, tx, p.service, approvalEvent, in)
+		return err
+	})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("approval with missing reserved credit: %v", err)
+	}
+	checkSetOff(t, p, 20000_00, 0)
 }
