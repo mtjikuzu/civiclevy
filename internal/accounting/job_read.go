@@ -12,6 +12,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const accountingJobTargetKind = "accounting_job"
+
 type jobReader struct {
 	db    *Store
 	clock clock.Clock
@@ -36,7 +38,8 @@ func (s jobReader) mayRead(p auth.Principal) bool {
 func (s jobReader) read(ctx context.Context, p auth.Principal, requestID string, q jobQuery) ([]JobRun, error) {
 	writer := audit.NewWriter(s.clock)
 	event := audit.Event{Actor: p.ID, Office: string(p.Office), Channel: audit.ChannelStaff,
-		Purpose: audit.PurposeReadProgress, Correlation: requestID, TargetKind: "accounting_job", Target: "accounting_job"}
+		Purpose: audit.PurposeReadProgress, Correlation: requestID,
+		TargetKind: accountingJobTargetKind, Target: accountingJobTargetKind}
 	allowed := s.mayRead(p)
 	var runs []JobRun
 	err := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {

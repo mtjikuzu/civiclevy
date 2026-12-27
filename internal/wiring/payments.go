@@ -65,6 +65,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 	handlers := []accounting.MovementHandler{
 		accounting.TouristRefundHandler(st, c, pack, publish),
 		accounting.AllocationHandler(),
+		accounting.ReallocationHandler(),
 	}
 	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publish)...)
 	handlers = append(handlers, accounting.ChargeHandlers(pack, c)...)
