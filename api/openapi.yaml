@@ -14509,6 +14509,7 @@ components:
       oneOf:
         - {$ref: '#/components/schemas/SimulatedPaymentMessage'}
         - {$ref: '#/components/schemas/SimulatedRefundReservationRequested'}
+        - {$ref: '#/components/schemas/SimulatedRefundHoldReleased'}
         - {$ref: '#/components/schemas/SimulatedRefundCancelled'}
         - {$ref: '#/components/schemas/SimulatedRefundApproved'}
         - {$ref: '#/components/schemas/SimulatedRefundDisbursed'}
@@ -14548,6 +14549,13 @@ components:
         refund_reference: {type: string, minLength: 1}
         account_reference: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+    SimulatedRefundHoldReleased:
+      type: object
+      additionalProperties: false
+      required: [message, credit_reference]
+      properties:
+        message: {type: string, const: refund_hold_released}
+        credit_reference: {type: string, minLength: 1}
     SimulatedRefundCancelled:
       type: object
       additionalProperties: false
