@@ -32,6 +32,8 @@ x-catalogue:
     - '#/channels/payment_instructions/messages/refund_recalled'
   refund_interest_due:
     - '#/channels/payment_instructions/messages/refund_interest_due'
+  payment_problem_reported:
+    - '#/channels/payment_instructions/messages/payment_problem_reported'
   tourist_refund_paid:
     - '#/channels/payment_instructions/messages/tourist_refund_paid'
   plan_activated:
@@ -123,6 +125,10 @@ channels:
         summary: Payments reports the cumulative delay in days.
         x-actions: [refund_interest_due]
         payload: {$ref: '#/components/schemas/RefundInterestDue'}
+      payment_problem_reported:
+        summary: Payments reports an attributed problem with a cleared payment.
+        x-actions: [payment_problem_reported]
+        payload: {$ref: '#/components/schemas/PaymentProblemReported'}
       tourist_refund_paid:
         summary: Payments confirms a tourist refund.
         x-actions: [tourist_refund_paid]
@@ -376,6 +382,15 @@ components:
         schema_version: {type: integer, const: 1}
         refund_reference: {type: string, minLength: 1}
         days_of_delay: {type: integer, minimum: 1}
+    PaymentProblemReported:
+      type: object
+      required: [schema_id, schema_version, payment_reference, class, source_party]
+      properties:
+        schema_id: {type: string, const: PaymentProblemReported}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        class: {type: string, enum: [dishonoured, unclaimed, written_back, fraudulent]}
+        source_party: {type: string, enum: [authority, taxpayer]}
     TouristRefundPaid:
       type: object
       required: [schema_id, schema_version, claim_reference, amount, bank_account]

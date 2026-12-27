@@ -19,6 +19,7 @@ const (
 	RequestsPath = "/api/v1/accounting-requests/"
 	WorkPath     = "/api/v1/accounting-work"
 	staffScope   = "staff_scope"
+	makerScope   = "maker"
 )
 
 // Handler exposes the common operations for registered kinds.
@@ -28,7 +29,7 @@ func (s *Requests) Handler() *httproute.Mux {
 		Description: "Accounting staff see submitted work in their office and their own drafts.",
 	})
 	write := httproute.POST(httproute.Access{
-		Roles: s.pack.Permissions[makeRequest], Ownership: "maker", Office: staffScope, RequiresPrincipal: true,
+		Roles: s.pack.Permissions[makeRequest], Ownership: makerScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Only the maker with permission for the kind can change a draft in scope.",
 	})
 	decide := httproute.POST(httproute.Access{

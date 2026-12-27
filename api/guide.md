@@ -665,6 +665,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
+| GET | `/api/v1/cash-journals/{bank_account}` | `get_api_v1_cash_journals_bank_account` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -750,6 +751,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
 | GET | `/api/v1/budget-execution` | `get_api_v1_budget_execution` |
 | POST | `/api/v1/ledger-vouchers` | `post_api_v1_ledger_vouchers` |
+| POST | `/api/v1/receipts/{receipt}/problem-reports` | `post_api_v1_receipts_receipt_problem_reports` |
+| GET | `/api/v1/problem-payments/{problem}` | `get_api_v1_problem_payments_problem` |
+| POST | `/api/v1/problem-payments/{problem}/verification` | `post_api_v1_problem_payments_problem_verification` |
 | POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
@@ -758,6 +762,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accounting-requests/{request}/decision` | `post_api_v1_accounting_requests_request_decision` |
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
+| GET | `/api/v1/taxpayers/{taxpayer_reference}/account-balance` | `get_api_v1_taxpayers_taxpayer_reference_account_balance` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
@@ -1229,6 +1234,28 @@ Operation families:
   missing required fields, malformed TINs, invalid identifiers, repeated
   identifiers within the batch and conflicts with the register. No business
   record is written.
+
+## Consolidated account balance
+
+`GET /api/v1/taxpayers/TP-1/account-balance?recorded_at=2026-03-06T12:00:00Z`
+reads the taxpayer's accounts from the journal. Omit `recorded_at` for the
+current instant. Each account uses the same inclusive recording cutoff and
+its pack-local effective day. Access is checked today for every account.
+The owner, an agent with a covering `read_account` mandate or an officer
+with permission in the relevant office can read the total. Officer reads
+are audited.
+
+The signed `balance` is debits less credits. An unassigned credit can reduce
+that balance to zero while `collectable_arrears` still includes an unpaid
+period. Each account shows its revision, unsigned net amount and side,
+reserved and available credit, and any active plan reference. For an
+overdue open debit, `payment_notice_date` records when the oldest such
+debit was first raised.
+
+An empty account returns zero at revision 0. An unfinished import or queued
+recalculation returns 503 with `balance_incomplete`. Unreadable evidence
+returns 503 with `balance_unavailable`. Neither response supplies a partial
+total. An unknown or out-of-scope taxpayer returns 404.
 
 ## Accounting periods
 
@@ -2479,6 +2506,22 @@ All figures and lists are complete through `through_journal_reference`.
 It is `null` until the totals worker commits its first batch. A missing or
 invalid `YYYY-MM` returns `422` with `period_invalid` at `/period`.
 
+## Cash journals
+
+Officers with `read_account` permission and an assigned office can call
+`GET /api/v1/cash-journals/collections` for the example pack's collection
+deposits or `GET /api/v1/cash-journals/cash` for cash on hand. Use the pack's
+bank code. An unknown code returns `422` with `bank_account_unknown` at
+`/bank_account`.
+
+The response identifies the bank, linked ledger account and currency.
+The `lines` array lists every posting to that account in recording order,
+oldest first. An unused account returns an empty array. Each line gives its
+reference, journal reference, recording time, side and amount. For a receipt
+that debits cash and credits three accounts, `opposite_accounts` lists all
+three credits in entry order, each with its ledger account, side and amount.
+Repeated postings to the same account stay separate.
+
 ## Register data quality
 
 Any authenticated principal can export anonymous counts with
@@ -2542,7 +2585,7 @@ if another officer repeats the command. An out-of-office reference returns 404.
 Only a `service` principal can `POST /api/v1/simulated-payments/messages`.
 Enable it with `CIVICLEVY_PAYMENTS_MODE=simulated`. An unset or different
 mode returns `403 simulated_sender_disabled`. The sender accepts clearance evidence,
-refund instructions and plan instructions. It does not capture or post money.
+problem reports, refund instructions and plan instructions. It does not capture or post money.
 
 ```json
 {
@@ -2574,7 +2617,7 @@ settlement is also absent, it publishes `instruction_refused` with
 `fx_rate_missing`. Excess settlement precision returns
 `422 amount_scale_invalid` at `/settled_amount`.
 
-For refund and plan instructions, use the fields below alongside `message`.
+Supply the fields for each message alongside `message`.
 The sender supplies the source and v1 schema markers shown in the
 [Accounting catalogue](asyncapi-accounting.yaml). Use decimal strings for
 all amounts and ISO calendar dates for instalments.
@@ -2586,6 +2629,7 @@ all amounts and ISO calendar dates for instalments.
 | `refund_approved` | `refund_reference`, `amount` |
 | `refund_disbursed` | `refund_reference`, `amount`, `bank_account` |
 | `refund_interest_due` | `refund_reference`, `days_of_delay` |
+| `payment_problem_reported` | `payment_reference`, `class`, `source_party` |
 | `tourist_refund_paid` | `claim_reference`, `amount`, `bank_account` |
 | `plan_activated` | `plan_reference`, `account_reference`, `covered_liabilities`, `instalments` |
 | `plan_terminated` | `plan_reference` and optional `penalty` |
@@ -2603,6 +2647,28 @@ all amounts and ISO calendar dates for instalments.
 A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
 Delivery to Accounting happens separately.
+
+## Problem payments
+
+An accounting officer reports a problem against a receipt in their office with
+`POST /api/v1/receipts/RCT-8/problem-reports` and a body such as
+`{"class":"fraudulent","source_party":"taxpayer"}`. Use `dishonoured`,
+`unclaimed`, `written_back` or `fraudulent` and identify either `authority` or
+`taxpayer` as the source party. Invalid values return 422 with `class_unknown`
+at `/class` or `source_party_required` at `/source_party`. A reversed receipt
+returns 409 with `receipt_already_reversed`.
+
+The response gives the `problem_reference` and revision. A Payments report
+uses the original `payment_reference` to find the receipt. Repeated delivery
+of the same class and source party for that payment opens one report.
+
+Read the report with `GET /api/v1/problem-payments/PP-7`. A different officer
+can post `{"revision":1,"decision":"verify"}` to
+`/api/v1/problem-payments/PP-7/verification` or close it there with
+`{"revision":1,"decision":"close","reason":"Bank confirmed clearance."}`.
+The reporter receives 403 with `reporter_is_verifier` for either decision.
+Verified fraud sets `audit_referral` to true. Neither action changes balances.
+Both writes accept an optional `Idempotency-Key`.
 
 ## General ledger vouchers
 
