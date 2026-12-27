@@ -186,7 +186,7 @@ func (w *JobWorker) startRecalculation(ctx context.Context, pack *countrypack.Pa
 
 func (s *Service) recalculationItem(pack *countrypack.Pack, c clock.Clock) JobItem {
 	return func(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) {
-		after, err := chargeCheckpoint(run.Checkpoint)
+		after, err := jobIDCheckpoint(run.Checkpoint)
 		if err != nil {
 			return "", err
 		}

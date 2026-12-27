@@ -392,3 +392,32 @@ func TestLockedSweepLeavesRecalculationPending(t *testing.T) {
 	}
 	assertQuery(t, f, `SELECT count(*)=1 FROM recalculation WHERE done_at IS NULL`)
 }
+
+func TestRecalculationCombinesBackdatedHoldAndLift(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	postHoldAssessment(t, f, "HELD-DEBT", 1_000_000)
+	bringInterest(t, f, latePaymentCharges(t, f), holdThroughDay)
+	holds := Holds{Store: f.store, Pack: f.Pack, Clock: f.Clock}
+	const ref = "HELD-INTEREST"
+	_, err := holds.Place(t.Context(), HoldPlacement{
+		Source: holdAuditSource, Reference: ref, Kind: holdDisputeKind,
+		Account: f.firstAccountReference(t), Liability: timelineLiability,
+		EffectiveFrom: holdDay(t, holdStartDay),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holds.Lift(t.Context(), HoldLift{
+		Source: holdAuditSource, Reference: ref, EffectiveTo: holdDay(t, holdLiftDay),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if run := processRecalculation(t, f); run.State != finished || run.Processed != 1 {
+		t.Fatalf("hold recalculation = %+v", run)
+	}
+	assertQuery(t, f, `SELECT
+		(SELECT count(*)=2 AND count(done_at)=2 FROM recalculation)
+		AND (SELECT count(*) FROM ledger_entry WHERE kind='interest_reversal')=1
+		AND (SELECT sum(posted_minor)=8219 FROM charge WHERE component='INTRES')`)
+}
