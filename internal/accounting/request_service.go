@@ -118,6 +118,9 @@ func (s *Requests) change(ctx context.Context, c requestChange) (Request, error)
 		if current.ID != 0 && !current.editable() {
 			return domain.NewConflict(domain.ReasonInvalidState, "/state", "Only a draft or returned request can be changed.")
 		}
+		if _, err := adjustmentPeriod(ctx, tx, c.yearEnd); err != nil {
+			return err
+		}
 		if current.State == sentBackState && c.next == draftState {
 			c.next = sentBackState
 		}

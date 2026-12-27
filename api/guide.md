@@ -646,6 +646,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `upload_in_progress`
 - `job_running`
 - `totals_not_current`
+- `periods_not_closed`
+- `year_not_ended`
+- `year_close_not_open`
 - `period_not_ended`
 - `previous_period_open`
 - `difference_open`
@@ -807,6 +810,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/statement-issues` | `post_api_v1_statement_issues` |
 | GET | `/api/v1/statement-issues/{issue}` | `get_api_v1_statement_issues_issue` |
 | GET | `/api/v1/statement-issues/{issue}/verification` | `get_api_v1_statement_issues_issue_verification` |
+| GET | `/api/v1/fiscal-years/{year}` | `get_api_v1_fiscal_years_year` |
+| POST | `/api/v1/fiscal-years/{year}/closes` | `post_api_v1_fiscal_years_year_closes` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | POST | `/api/v1/accounting-periods/{period}/closes` | `post_api_v1_accounting_periods_period_closes` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
@@ -1387,6 +1392,34 @@ Approval seals the ordered journals, closes the month and publishes
 treasury code. The first seal starts with 32 zero bytes. Each later seal
 starts with the previous digest. A closed month cannot reopen. Post
 corrections in the open month with the original effective date.
+
+### Prepare the fiscal year close
+
+An accounting supervisor sends each stage to
+`POST /api/v1/fiscal-years/2026/closes`. Use the year in which the fiscal
+year ends. In the example pack the last day is 31 March.
+
+1. Send `{"stage":"pre_close"}` to fix the pre-close trial balance. The
+   response gives the close request reference and year revision. A running
+   year returns `409 year_not_ended`. If an earlier period is still open,
+   `409 periods_not_closed` names it. The last period must remain open.
+2. Read `GET /api/v1/fiscal-years/2026` and check the balance. The same
+   supervisor sends `{"stage":"adjusting","revision":1}` to accept it.
+3. For a year-end adjustment, include the close request reference, for
+   example `"year_end_adjustment":"AR-8"`, in the adjustment or ledger
+   voucher draft. Submit and approve it as usual. The close must still be
+   accepting adjustments at posting or the operation returns
+   `409 year_close_not_open`. An adjustment recorded on 20 April posts to
+   March and retains its April recording time. An ordinary payment recorded
+   that day posts to April.
+4. Once all adjustments have posted, send
+   `{"stage":"adjusted","revision":2}`. The year read now includes both
+   fixed trial balances and their SHA-256 digests. This leaves the final
+   month open and the close request pending.
+
+Both snapshots require current totals, matching debit and credit totals
+and agreement with taxpayer controls. If the totals job is behind,
+wait for it to catch up and retry with a new idempotency key.
 
 ## Balance source comparison
 

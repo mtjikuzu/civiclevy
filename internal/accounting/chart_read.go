@@ -161,6 +161,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return s.budgetExecution(ctx, tx, r)
 	case budgetKind:
 		return readBudget(ctx, tx, s.pack, r.key, r.actor.Office)
+	case yearCloseKind:
+		return readYearClose(ctx, tx, r.key)
 	case periodKind:
 		return readPeriod(ctx, tx, r.key)
 	case bankReconciliationKind:

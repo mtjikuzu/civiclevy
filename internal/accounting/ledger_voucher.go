@@ -21,8 +21,9 @@ const (
 )
 
 type ledgerVoucher struct {
-	Type  string        `json:"type"`
-	Lines []voucherLine `json:"lines"`
+	YearEnd *string       `json:"year_end_adjustment,omitempty"`
+	Type    string        `json:"type"`
+	Lines   []voucherLine `json:"lines"`
 }
 
 type voucherLine struct {
@@ -116,6 +117,10 @@ func (s *Requests) voucherLines(ctx context.Context, tx pgx.Tx, action RequestAc
 	}
 	if plan.debit == 0 || plan.debit != plan.credit || !s.matchesAmount(plan.debit, action.Request.Amount) {
 		return manualJournal{}, requestIssues{unbalancedJournal()}
+	}
+	plan.yearEndPeriod, err = adjustmentPeriod(ctx, tx, v.YearEnd)
+	if err != nil {
+		return manualJournal{}, err
 	}
 	accounts, err := voucherAccounts(ctx, tx, plan.lines)
 	if err != nil {

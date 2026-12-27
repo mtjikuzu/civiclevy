@@ -27,6 +27,7 @@ type adjustment struct {
 }
 
 type adjustmentForm struct {
+	YearEnd  *string          `json:"year_end_adjustment,omitempty"`
 	Reason   string           `json:"reason_code"`
 	Evidence string           `json:"evidence_sha256"`
 	Lines    []adjustmentLine `json:"lines"`
@@ -73,6 +74,7 @@ func checkEvidence(issues requestIssues, evidence string) requestIssues {
 
 type manualJournal struct {
 	reason, evidence string
+	yearEndPeriod    string
 	accountID        int64
 	lines, credits   []postingLine
 	debit, credit    int64
@@ -115,6 +117,10 @@ func (s *Requests) resolveAdjustment(ctx context.Context, tx pgx.Tx, action Requ
 		return manualJournal{}, err
 	}
 	plan := manualJournal{accountID: account.id, reason: a.Reason, evidence: a.Evidence}
+	plan.yearEndPeriod, err = adjustmentPeriod(ctx, tx, a.YearEnd)
+	if err != nil {
+		return manualJournal{}, err
+	}
 	issues := a.issues(s.pack)
 	for i, l := range a.Lines {
 		path := fmt.Sprintf("/lines/%d", i)

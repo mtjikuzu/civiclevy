@@ -54,6 +54,7 @@
     "adjustmentReasons": ["correction"],
     "extensions": {"maxPerLiability": 2, "multiplierPercent": [100, 50]},
     "approvals": {
+      "fiscal_year_close": {"chain": [{"role": "chief_accountant", "minimum": 1}]},
       "period_close": {"chain": [{"role": "chief_accountant", "minimum": 1}]},
       "bank_reconciliation": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "payment_extension": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
@@ -84,6 +85,7 @@
       "fiscalYearStartMonth": 4,
       "types": {
         "revenue_budget": "RB",
+        "fiscal_year_close": "YC",
         "period_close": "PC",
         "bank_reconciliation": "BR",
         "ledger_transfer": "TV", "ledger_receipt": "RV", "ledger_payment": "PV",
