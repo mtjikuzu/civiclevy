@@ -135,6 +135,9 @@ func TestCreditSweepSecondRunPostsNothing(t *testing.T) {
 	if len(second.Allocations) != 0 || second.Processed != 0 {
 		t.Fatalf("second sweep = %+v", second)
 	}
+	if again := processCreditSweep(t, f, second.ID); again.State != finished {
+		t.Fatalf("finished sweep reprocessed = %+v", again)
+	}
 	var after int
 	if err := f.store.QueryRow(t.Context(), `SELECT count(*) FROM ledger_entry`).Scan(&after); err != nil {
 		t.Fatal(err)
@@ -257,34 +260,38 @@ func TestCreditSweepCrossTaxReallocation(t *testing.T) {
 	openSweepAccount(t, f, "SWEEP-CROSS-B", f.Taxpayer, "paye")
 	paySweepCredit(t, f, "SWEEP-CROSS-A", "vat", "CROSS-CREDIT", 40_000)
 	postSweepDebt(t, f, "SWEEP-CROSS-B", f.Taxpayer, "paye", "paye_monthly",
-		"CROSS-DEBT", "2026-01-01", "2026-02-01", "2026-02-20", 25_000)
+		"CROSS-DEBT-NEW", "2026-01-01", "2026-02-01", "2026-02-20", 25_000)
+	postSweepDebt(t, f, "SWEEP-CROSS-B", f.Taxpayer, "paye", "paye_monthly",
+		"CROSS-DEBT-OLD", "2025-12-01", "2026-01-01", "2026-01-25", 10_000)
 	view := runCreditSweep(t, f, CreditSweepRequest{})
-	if len(view.Allocations) != 1 {
+	if len(view.Allocations) != 2 || view.Allocations[0].Amount != "100.00" ||
+		view.Allocations[1].Amount != "250.00" {
 		t.Fatalf("cross allocations = %+v", view.Allocations)
 	}
-	cross := view.Allocations[0]
-	if cross.Kind != reallocationMovementKind || cross.Amount != "250.00" ||
-		cross.SourceAccountReference == "" || cross.AccountReference == cross.SourceAccountReference {
-		t.Fatalf("cross allocation = %+v", cross)
+	for _, cross := range view.Allocations {
+		if cross.Kind != reallocationMovementKind ||
+			cross.SourceAccountReference == "" || cross.AccountReference == cross.SourceAccountReference {
+			t.Fatalf("cross allocation = %+v", cross)
+		}
 	}
 	var ok bool
 	err := f.store.QueryRow(t.Context(), `
 		SELECT (SELECT count(*) FROM ledger_entry WHERE kind='reallocation')=1
 		AND (SELECT count(*) FROM ledger_entry WHERE kind='allocation')=1
-		AND (SELECT l.settlement='settled' AND b.debit_minor=b.credit_minor
-			FROM liability l JOIN liability_balance b ON b.liability_id=l.id) = true
-		AND (SELECT spent_minor FROM credit_balance WHERE credit_id=$1)=25000
+		AND (SELECT count(*) FROM allocation)=2
+		AND (SELECT count(*) FROM liability WHERE settlement='settled')=2
+		AND (SELECT spent_minor FROM credit_balance WHERE credit_id=$1)=35000
 		AND EXISTS (
 			SELECT FROM credit c JOIN credit_balance b ON b.credit_id=c.id
 			WHERE c.origin='reallocation' AND c.swept
-				AND b.granted_minor=25000 AND b.spent_minor=25000)
+				AND b.granted_minor=35000 AND b.spent_minor=35000)
 		AND EXISTS (
 			SELECT FROM ledger_entry e
 			JOIN ledger_line dr ON dr.entry_id=e.id AND dr.side='debit'
 			JOIN ledger_line cr ON cr.entry_id=e.id AND cr.side='credit'
 			WHERE e.kind='reallocation'
-				AND dr.credit_id=$1 AND dr.account_id=$2 AND dr.amount_minor=25000
-				AND cr.account_id<>$2 AND cr.credit_id<>$1 AND cr.amount_minor=25000)`,
+				AND dr.credit_id=$1 AND dr.account_id=$2 AND dr.amount_minor=35000
+				AND cr.account_id<>$2 AND cr.credit_id<>$1 AND cr.amount_minor=35000)`,
 		givingCreditID(t, f, "CROSS-CREDIT"), giving.ID).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("cross reallocation state = %v, %v", ok, err)
@@ -369,6 +376,27 @@ func TestCreditSweepScopedToOneTaxpayer(t *testing.T) {
 		WHERE a.taxpayer_reference='TP-SCOPE-TWO' AND b.spent_minor=0)`).Scan(&untouched)
 	if err != nil || !untouched {
 		t.Fatalf("other taxpayer untouched = %v, %v", untouched, err)
+	}
+}
+
+func TestCreditSweepLeavesEarmarkedAdvanceCredit(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	olderDebtAndAdvance(t, f)
+	view := runCreditSweep(t, f, CreditSweepRequest{})
+	if len(view.Allocations) != 0 || view.Processed != 0 {
+		t.Fatalf("sweep touched earmarked advance: %+v", view)
+	}
+	var ok bool
+	err := f.store.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM allocation)=0
+		AND (SELECT b.spent_minor FROM credit_balance b JOIN credit c ON c.id=b.credit_id
+		     WHERE c.origin='advance')=0
+		AND (SELECT debit_minor-credit_minor FROM liability_balance b
+		     JOIN liability l ON l.id=b.liability_id
+		     WHERE l.period_start=$1 AND l.period_end=$2)=500000`,
+		olderPeriodStart, olderPeriodEnd).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("earmarked advance untouched = %v, %v", ok, err)
 	}
 }
 
