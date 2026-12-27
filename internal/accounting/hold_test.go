@@ -76,7 +76,7 @@ func TestHoldStopsInterestForHeldDays(t *testing.T) {
 	if first == 0 {
 		t.Fatal("interest before the hold posted nothing")
 	}
-	if held := bringInterest(t, f, charges, "2026-01-19"); held != 0 {
+	if bringInterest(t, f, charges, "2026-01-19") != 0 {
 		t.Fatal("the ten held days posted interest")
 	}
 	after := bringInterest(t, f, charges, holdThroughDay)
