@@ -91,6 +91,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 		accounting.AllocationHandler(),
 		accounting.SetOffHandler(),
 		accounting.RefundHandler(),
+		accounting.RefundInterestHandler(),
 		accounting.ReallocationHandler(),
 	}
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)
@@ -123,6 +124,8 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 		switch msg := in.(type) {
 		case *paymentcontract.RefundReservationRequested:
 			return refunds.Reserve(ctx, event.ID, msg)
+		case *paymentcontract.RefundInterestDue:
+			return refunds.CreditInterest(ctx, service, event.ID, event.Time, msg)
 		case *paymentcontract.RefundAmount:
 			_, err := refunds.Approve(ctx, service, event.ID, msg)
 			return err

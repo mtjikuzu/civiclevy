@@ -31,6 +31,7 @@ type AccountingPolicy struct {
 	Vouchers           VoucherPolicy            `json:"vouchers"`
 	WriteOffs          WriteOffPolicy           `json:"writeOffs"`
 	SetOff             SetOffPolicy             `json:"setOff"`
+	Refunds            RefundPolicy             `json:"refunds"`
 	Interest           InterestPolicy           `json:"interest"`
 	Penalties          []PenaltyPolicy          `json:"penalties"`
 	Chart              []ChartAccount           `json:"chart"`
@@ -338,6 +339,9 @@ func (a AccountingPolicy) validateExpanded(p *Pack) error {
 		return err
 	}
 	if err := a.Reports.validate(); err != nil {
+		return err
+	}
+	if err := a.Refunds.validate(p); err != nil {
 		return err
 	}
 	return a.Interest.validate(p)

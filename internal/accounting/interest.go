@@ -2,6 +2,8 @@ package accounting
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,7 +34,7 @@ func InterestDue(pack *countrypack.Pack, timeline PrincipalTimeline, through str
 	if len(periods) == 0 {
 		return charge.InterestResult{Amount: zero}, nil
 	}
-	return charge.EvaluateInterest(periods, interestRates(pack), interestPolicy(pack), zero)
+	return charge.EvaluateInterest(periods, interestRates(pack.Accounting.Interest.Rates), interestPolicy(pack), zero)
 }
 
 func interestPolicy(pack *countrypack.Pack) charge.InterestPolicy {
@@ -47,12 +49,13 @@ func interestPolicy(pack *countrypack.Pack) charge.InterestPolicy {
 	}
 }
 
-func interestRates(pack *countrypack.Pack) []charge.InterestRate {
-	rows := pack.Accounting.Interest.Rates
+func interestRates(rows countrypack.DatedTable[domain.Decimal]) []charge.InterestRate {
 	rates := make([]charge.InterestRate, 0, len(rows))
 	for _, row := range rows {
 		rates = append(rates, charge.InterestRate{From: row.From, Until: row.Until, Annual: row.Value})
 	}
+	// Dated tables validate in chronological order without mutating the pack.
+	slices.SortFunc(rates, func(a, b charge.InterestRate) int { return strings.Compare(a.From, b.From) })
 	return rates
 }
 

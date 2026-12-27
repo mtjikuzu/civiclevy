@@ -22,6 +22,7 @@ type MovementInstruction struct {
 	receipt            *receiptPosting
 	allocation         *allocationPosting
 	refund             *refundApproval
+	refundInterest     *refundInterestPosting
 	settlement         *refundSettlement
 	reallocation       *reallocationPosting
 	creditReallocation *creditReallocationPosting
@@ -89,7 +90,7 @@ func movementKinds() map[string]movementKind {
 	pair(dishonourKind, "dishonour_penalty_reversal", accounting)
 	pair(setOffKind, "set_off_reversal", accounting)
 	pair(refundKind, "refund_reversal", payments)
-	pair("refund_interest", "refund_interest_reversal", payments)
+	pair(refundInterestKind, "refund_interest_reversal", payments)
 	pair("tourist_refund", "tourist_refund_reversal", payments)
 	pair("plan_capital", "plan_capital_reversal", payments)
 	pair("plan_interest", "plan_interest_reversal", payments)

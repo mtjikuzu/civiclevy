@@ -82,3 +82,24 @@ func TestLoadRejectsInvalidInterestPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestRefundPolicy(t *testing.T) {
+	t.Parallel()
+	p, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	refunds := p.Accounting.Refunds
+	row, err := refunds.InterestRates.Lookup(p, p.ValidFrom)
+	if err != nil || refunds.AgeLimitDays != 30 || row.Value.String() != "0.10" {
+		t.Fatalf("reference refund policy = %+v, %v", refunds, err)
+	}
+	for field, value := range map[string]any{"ageLimitDays": 0, "interestRates": nil} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(obj(m, "accounting"), "refunds")[field] = value
+		})
+		if err == nil || !strings.Contains(err.Error(), "accounting.refunds."+field) {
+			t.Errorf("expected invalid refund %s, got %v", field, err)
+		}
+	}
+}
