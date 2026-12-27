@@ -170,6 +170,12 @@ func TestMonthlyPenaltyOverPrincipalTimeline(t *testing.T) {
 		{"stopped month is skipped", []PenaltyPeriod{
 			{From: "2026-01-01", Until: "2026-02-01", Unpaid: full, Stopped: true}, {From: "2026-02-01", Unpaid: full},
 		}, "2026-02-15", "1000.00", false},
+		{"held slice is excluded", []PenaltyPeriod{
+			{From: "2026-01-01", Unpaid: penaltyMoney(t, 5_000_000), HeldMinor: 3_500_000},
+		}, "2026-01-02", "1500.00", false},
+		{"held slice covering all is skipped", []PenaltyPeriod{
+			{From: "2026-01-01", Unpaid: full, HeldMinor: 1_000_000},
+		}, "2026-02-15", "0.00", false},
 		{"before the due date", []PenaltyPeriod{{From: "2026-02-01", Unpaid: full}}, "2026-01-31", "0.00", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -231,6 +237,8 @@ func TestMonthlyPenaltyRejectsInvalidInputs(t *testing.T) {
 		{"non-last open", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}, {From: "2026-02-01", Unpaid: full}}, "2026-02-05"},
 		{"bad until", base, []PenaltyPeriod{{From: "2026-01-01", Until: "2026-01-01", Unpaid: full}}, "2026-01-02"},
 		{"negative unpaid", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: penaltyMoney(t, -1)}}, "2026-01-02"},
+		{"negative held slice", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: full, HeldMinor: -1}}, "2026-01-02"},
+		{"held slice above unpaid", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: full, HeldMinor: 101}}, "2026-01-02"},
 		{"mixed currency", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: other}}, "2026-01-02"},
 		{"bad currency", func() Penalty { p := base; p.Currency = ""; return p }(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02"},
 		{"bad cap", func() Penalty { p := base; p.Rule.CapRatio = ""; return p }(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02"},

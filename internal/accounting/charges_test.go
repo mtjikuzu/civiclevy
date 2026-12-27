@@ -453,13 +453,13 @@ func TestChargesRunValidationAndConflicts(t *testing.T) {
 	if _, err := ProcessChargesRun(t.Context(), f.store, f.Clock, &withoutRules, active.ID); err == nil {
 		t.Fatal("run without posting rules succeeded")
 	}
-	if after, err := chargeCheckpoint("12"); err != nil || after != 12 {
+	if after, err := jobIDCheckpoint("12"); err != nil || after != 12 {
 		t.Fatalf("checkpoint = %d, %v", after, err)
 	}
-	if after, err := chargeCheckpoint(""); err != nil || after != 0 {
+	if after, err := jobIDCheckpoint(""); err != nil || after != 0 {
 		t.Fatalf("empty checkpoint = %d, %v", after, err)
 	}
-	if _, err := chargeCheckpoint("bad"); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := jobIDCheckpoint("bad"); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("bad checkpoint = %v", err)
 	}
 }

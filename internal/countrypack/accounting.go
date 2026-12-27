@@ -36,6 +36,7 @@ type AccountingPolicy struct {
 	BankReconciliation BankReconciliationPolicy `json:"bankReconciliation"`
 	PostingRules       []PostingRule            `json:"postingRules"`
 	Allocation         AllocationPolicy         `json:"allocation"`
+	Holds              map[string]HoldPolicy    `json:"holds"`
 
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
 }
@@ -146,6 +147,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := p.checkSetOff(); err != nil {
+		return err
+	}
+	if err := p.checkHolds(); err != nil {
 		return err
 	}
 	if err := p.checkPostingRules(accounts); err != nil {
