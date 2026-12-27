@@ -1403,12 +1403,34 @@ as Accounting staff. Other authenticated callers receive `403` with
   journal reference will exceed every imported reference. Real delivery
   stays closed and the import makes no repairs.
 
-### Projection reconciliation
+### Reconciliation runs
 
 `GET /api/v1/reconciliation-runs/9` returns a reconciliation run and the
 differences it recorded. The same accounting roles that read job progress may
 read it; other authenticated callers receive `403` with `role_missing`, and an
 unknown ID or a run of another kind returns `404`.
+
+The `four_stream_reconciliation` job checks each completed Monday to Sunday
+week in the pack's timezone. Its `as_of` is the Sunday. Find its run ID with
+`GET /api/v1/accounting-jobs?kind=four_stream_reconciliation`. A repeat for
+the same week reuses that run. The job only records differences. An officer
+can post a correcting journal separately.
+
+Each difference has an empty `side` and two signed decimal amounts at the
+pack scale. A missing total counts as zero. An empty `differences` array on
+a finished run means all four comparisons agreed.
+
+| Stream | Subject | Expected | Found |
+| --- | --- | --- | --- |
+| `assessments` | Tax type | Positive assessments posted this week | Tax receivable debits on assessment entries |
+| `receipts_refunds` | Tax type | Credited receipts less reversals and net refunds raised this week | Net taxpayer credit on those movements |
+| `cash` | Bank account | Net cash lines tagged for the account | Net debits on its chart account |
+| `bank_statement` | Bank account | Net cash on the books | Signed booked statement lines |
+
+Cash uses effective dates and bank lines use value dates. Cash on hand has
+no bank statement comparison. A booked batch counts once, even if its
+details arrived first in a notification. Approval of a bank reconciliation
+does not suppress a difference.
 
 The `projection_reconciliation` job rebuilds `liability_balance` and
 `credit_balance` from posted lines without changing either projection. Each
