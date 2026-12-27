@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -164,11 +165,11 @@ func TestBankStatementLoadsCamt053XML(t *testing.T) {
 		t.Fatalf("loaded statement = %+v", loaded)
 	}
 	want := []BankStatementLine{
-		{EntryReference: "EXAMPLE-E-001", ValueOn: "2026-02-10", Amount: "1200.00", ReferenceText: "Receipt from Example taxpayer", State: bankStatementLineUnmatched, Revision: 1},
-		{EntryReference: "EXAMPLE-E-002", ValueOn: "2026-02-11", Amount: "-150.00", ReferenceText: "Example bank fee", State: bankStatementLineUnmatched, Revision: 1},
+		{LineReference: "1", EntryReference: "EXAMPLE-E-001", ValueOn: "2026-02-10", Amount: "1200.00", ReferenceText: "Receipt from Example taxpayer", State: bankStatementLineUnexplained, Revision: 1},
+		{LineReference: "2", EntryReference: "EXAMPLE-E-002", ValueOn: "2026-02-11", Amount: "-150.00", ReferenceText: "Example bank fee", State: bankStatementLineUnexplained, Revision: 1},
 	}
 	for i, line := range loaded.Lines {
-		if line != want[i] {
+		if !reflect.DeepEqual(line, want[i]) {
 			t.Fatalf("line %d = %+v, want %+v", i, line, want[i])
 		}
 	}
@@ -268,11 +269,11 @@ func checkBankStatement(t *testing.T, loaded BankStatement) {
 		t.Fatalf("loaded statement = %+v", loaded)
 	}
 	want := []BankStatementLine{
-		{EntryReference: "E-001", ValueOn: "2026-02-10", Amount: "50.00", ReferenceText: "Receipt from TP-1", State: bankStatementLineUnmatched, Revision: 1},
-		{EntryReference: "E-002", ValueOn: "2026-02-11", Amount: "-4.50", ReferenceText: "Bank fee", State: bankStatementLineUnmatched, Revision: 1},
+		{LineReference: "1", EntryReference: "E-001", ValueOn: "2026-02-10", Amount: "50.00", ReferenceText: "Receipt from TP-1", State: bankStatementLineUnexplained, Revision: 1},
+		{LineReference: "2", EntryReference: "E-002", ValueOn: "2026-02-11", Amount: "-4.50", ReferenceText: "Bank fee", State: bankStatementLineUnexplained, Revision: 1},
 	}
 	for i, line := range loaded.Lines {
-		if line != want[i] {
+		if !reflect.DeepEqual(line, want[i]) {
 			t.Fatalf("line %d = %+v, want %+v", i, line, want[i])
 		}
 	}
