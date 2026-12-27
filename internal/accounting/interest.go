@@ -27,6 +27,7 @@ func InterestDue(pack *countrypack.Pack, timeline PrincipalTimeline, through str
 	if err != nil {
 		return charge.InterestResult{}, err
 	}
+	timeline = timeline.afterExtension(interestComponent)
 	periods := interestPeriods(timeline, date.AddDate(0, 0, 1).Format(time.DateOnly))
 	if len(periods) == 0 {
 		return charge.InterestResult{Amount: zero}, nil
@@ -102,14 +103,15 @@ func (s *Service) BringInterestUpToDate(ctx context.Context, tx pgx.Tx, pack *co
 	if err != nil {
 		return 0, err
 	}
-	basis, err := packMoney(pack, timeline[0].Unpaid.MinorUnits()-timeline[0].Held.Interest)
+	first := timeline.chargeStart(interestComponent, day)
+	basis, err := packMoney(pack, first.Unpaid.MinorUnits()-first.Held.Interest)
 	if err != nil {
 		return 0, err
 	}
 	return s.PostCharge(ctx, tx, ChargeRequest{
 		LiabilityReference: liabilityReference,
 		Component:          interestComponent,
-		CoversFrom:         timeline[0].From,
+		CoversFrom:         first.From,
 		CoversTo:           day,
 		Basis:              basis,
 		Due:                result.Amount,
