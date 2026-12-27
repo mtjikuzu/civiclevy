@@ -65,19 +65,22 @@ func (p InterestPolicy) start(due, until time.Time) time.Time {
 	return due
 }
 
-func (p InterestPolicy) cappedTotal(total *big.Rat, unpaid domain.Money) (domain.Money, error) {
+func (p InterestPolicy) cappedTotal(total *big.Rat, unpaid domain.Money) (domain.Money, bool, error) {
+	capped := false
 	if p.CapRatio != nil {
 		limit, ok := new(big.Rat).SetString(p.CapRatio.String())
 		if !ok {
-			return domain.Money{}, ErrInterestPolicy
+			return domain.Money{}, false, ErrInterestPolicy
 		}
 		limit.Mul(limit, new(big.Rat).SetInt64(unpaid.MinorUnits()))
 		// Only whole minor units fit below a fractional statutory ceiling.
 		whole := new(big.Int).Quo(limit.Num(), limit.Denom())
 		limit.SetInt(whole)
-		if total.Cmp(limit) > 0 {
+		if total.Sign() > 0 && total.Cmp(limit) >= 0 {
 			total = limit
+			capped = true
 		}
 	}
-	return unpaid.RoundMinorUnits(total, p.Rounding)
+	amount, err := unpaid.RoundMinorUnits(total, p.Rounding)
+	return amount, capped, err
 }

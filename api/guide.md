@@ -789,6 +789,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
 | GET | `/api/v1/credit-sweeps/{run}` | `get_api_v1_credit_sweeps_run` |
+| GET | `/api/v1/charge-runs/{run}` | `get_api_v1_charge_runs_run` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
@@ -1370,6 +1371,16 @@ request completes. A second start while a run of the kind is `claimed` or
 `running` returns `409` with `job_running`. Starting again after a sweep has
 finished posts nothing when no account still holds both sweepable credit and
 open debt.
+
+## Charges
+
+Use `GET /api/v1/charge-runs/{run}` to read a `charges` job run: its day,
+frozen cutoff, pack version, state and committed progress. The nightly run
+pages liabilities with unpaid tax past their due date by a stable ID and
+brings each liability's interest and late-payment penalty up to the run day,
+committing each liability with its checkpoint. An unfinished run resumes from
+its checkpoint at the original cutoff. Running the same day again posts
+nothing.
 
 ## Import a historical batch
 
