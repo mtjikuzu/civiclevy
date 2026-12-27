@@ -19,26 +19,11 @@ func TestRegistryBalanceAdapterDoesNotReadAccountSnapshot(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			if !adapterProductionFile(path, entry) {
 				return nil
 			}
 			scanned++
-			file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-			if err != nil {
-				return err
-			}
-			ast.Inspect(file, func(node ast.Node) bool {
-				literal, ok := node.(*ast.BasicLit)
-				if !ok || literal.Kind != token.STRING {
-					return true
-				}
-				value, err := strconv.Unquote(literal.Value)
-				if err == nil && strings.Contains(value, "account_snapshot") {
-					t.Errorf("%s references account_snapshot", path)
-				}
-				return true
-			})
-			return nil
+			return checkAdapterFile(t, path)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -47,4 +32,32 @@ func TestRegistryBalanceAdapterDoesNotReadAccountSnapshot(t *testing.T) {
 	if scanned == 0 {
 		t.Fatal("no registry or wiring production files scanned")
 	}
+}
+
+func adapterProductionFile(path string, entry fs.DirEntry) bool {
+	return !entry.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")
+}
+
+func checkAdapterFile(t *testing.T, path string) error {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		return err
+	}
+	ast.Inspect(file, func(node ast.Node) bool {
+		if snapshotLiteral(node) {
+			t.Errorf("%s references account_snapshot", path)
+		}
+		return true
+	})
+	return nil
+}
+
+func snapshotLiteral(node ast.Node) bool {
+	literal, ok := node.(*ast.BasicLit)
+	if !ok || literal.Kind != token.STRING {
+		return false
+	}
+	value, err := strconv.Unquote(literal.Value)
+	return err == nil && strings.Contains(value, "account_snapshot")
 }

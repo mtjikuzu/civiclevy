@@ -168,6 +168,59 @@ func TestAccountSnapshotUnchangedByLaterBackdatedPosting(t *testing.T) {
 	}
 }
 
+func localDayOf(t *testing.T, pack *countrypack.Pack, at time.Time) string {
+	t.Helper()
+	day, err := pack.LocalDay(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return day
+}
+
+func snapshotCount(t *testing.T, f postingFixture) int {
+	t.Helper()
+	var count int
+	if err := f.store.QueryRow(t.Context(), `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func requireSnapshot(t *testing.T, f postingFixture, account string, cutoff time.Time) AccountSnapshot {
+	t.Helper()
+	snapshot, err := ReadAccountSnapshot(t.Context(), f.store, account, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+func requireSnapshotRun(t *testing.T, w *JobWorker, f postingFixture, asOf string) JobRun {
+	t.Helper()
+	run, err := w.SnapshotAccounts(t.Context(), f.pack, asOf)
+	if err != nil || run.State != finished {
+		t.Fatalf("snapshot run = %+v, %v", run, err)
+	}
+	return run
+}
+
+func runPrivileged(t *testing.T, f postingFixture, statement string) {
+	t.Helper()
+	err := f.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, statement); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAccountSnapshotDailyChangedAndMonthEndAllAccounts(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
@@ -177,110 +230,67 @@ func TestAccountSnapshotDailyChangedAndMonthEndAllAccounts(t *testing.T) {
 	if _, err := f.post(ctx, f.entry("first")); err != nil {
 		t.Fatal(err)
 	}
-	emptyID := f.openSecondAccount(t)
-	asOf, err := f.pack.LocalDay(at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := jobWorker(t, f.store, at)
-	daily, err := w.SnapshotAccounts(ctx, f.pack, asOf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var count int
-	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("daily snapshots = %d, %v", count, err)
-	}
-	snapshot, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, daily.Cutoff)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertSnapshotMatchesBalance(t, f.pack, snapshot, snapshotBalanceAt(t, f, snapshotKey(f), daily.Cutoff))
-	if _, err := ReadAccountSnapshot(ctx, f.store, "ACC-2", daily.Cutoff); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("unchanged account snapshot = %v", err)
-	}
-	if emptyID == 0 {
+	if f.openSecondAccount(t) == 0 {
 		t.Fatal("missing empty account")
 	}
-	atEnd := time.Date(2026, 1, 31, 22, 0, 0, 0, time.UTC)
-	endWorker := jobWorker(t, f.store, atEnd)
-	monthEnd, err := endWorker.SnapshotAccounts(ctx, f.pack, "2026-01-31")
-	if err != nil || monthEnd.State != finished {
-		t.Fatalf("month end run = %+v, %v", monthEnd, err)
+	daily := requireSnapshotRun(t, jobWorker(t, f.store, at), f, localDayOf(t, f.pack, at))
+	assertDailySnapshot(t, f, daily)
+	monthEndAt := time.Date(2026, 1, 31, 22, 0, 0, 0, time.UTC)
+	monthEnd := requireSnapshotRun(t, jobWorker(t, f.store, monthEndAt), f, "2026-01-31")
+	assertMonthEndSnapshots(t, f, monthEnd)
+}
+
+func assertDailySnapshot(t *testing.T, f postingFixture, daily JobRun) {
+	t.Helper()
+	if count := snapshotCount(t, f); count != 1 {
+		t.Fatalf("daily snapshots = %d", count)
 	}
-	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 3 {
-		t.Fatalf("snapshots after month end = %d, %v", count, err)
+	snapshot := requireSnapshot(t, f, f.account.Reference, daily.Cutoff)
+	assertSnapshotMatchesBalance(t, f.pack, snapshot, snapshotBalanceAt(t, f, snapshotKey(f), daily.Cutoff))
+	if _, err := ReadAccountSnapshot(t.Context(), f.store, "ACC-2", daily.Cutoff); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unchanged account snapshot = %v", err)
 	}
-	emptySnapshot, err := ReadAccountSnapshot(ctx, f.store, "ACC-2", monthEnd.Cutoff)
-	if err != nil {
-		t.Fatal(err)
+}
+
+func assertMonthEndSnapshots(t *testing.T, f postingFixture, monthEnd JobRun) {
+	t.Helper()
+	if count := snapshotCount(t, f); count != 3 {
+		t.Fatalf("snapshots after month end = %d", count)
 	}
+	empty := requireSnapshot(t, f, "ACC-2", monthEnd.Cutoff)
 	emptyBalance := snapshotBalanceAt(t, f,
 		AccountKey{Registration: "reg-2", TaxType: "vat", Currency: f.pack.Currency}, monthEnd.Cutoff)
-	assertSnapshotMatchesBalance(t, f.pack, emptySnapshot, emptyBalance)
-	if emptySnapshot.DebitMinor != 0 || emptySnapshot.CreditMinor != 0 || emptySnapshot.CollectableArrearsMinor != 0 ||
-		emptySnapshot.Components == nil || len(emptySnapshot.Components) != 0 {
-		t.Fatalf("empty account month end snapshot = %+v", emptySnapshot)
+	assertSnapshotMatchesBalance(t, f.pack, empty, emptyBalance)
+	if empty.DebitMinor != 0 || empty.CreditMinor != 0 || empty.CollectableArrearsMinor != 0 ||
+		empty.Components == nil || len(empty.Components) != 0 {
+		t.Fatalf("empty account month end snapshot = %+v", empty)
 	}
-	changed, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, monthEnd.Cutoff)
-	if err != nil || changed.DebitMinor != 1234 {
-		t.Fatalf("changed account month end snapshot = %+v, %v", changed, err)
+	if changed := requireSnapshot(t, f, f.account.Reference, monthEnd.Cutoff); changed.DebitMinor != 1234 {
+		t.Fatalf("changed account month end snapshot = %+v", changed)
 	}
 }
 
 func TestAccountSnapshotWaitsForCompleteEvidence(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
-	ctx := t.Context()
-	if _, err := f.post(ctx, f.entry("first")); err != nil {
+	if _, err := f.post(t.Context(), f.entry("first")); err != nil {
 		t.Fatal(err)
 	}
-	err := f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `CREATE TABLE accounting.import_progress (state text);
-			INSERT INTO accounting.import_progress VALUES ('running');
-			GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	asOf, err := f.pack.LocalDay(f.clock.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	runPrivileged(t, f, `CREATE TABLE accounting.import_progress (state text);
+		INSERT INTO accounting.import_progress VALUES ('running');
+		GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime`)
+	asOf := localDayOf(t, f.pack, f.clock.Now())
 	w := jobWorker(t, f.store, f.clock.Now())
-	if _, err := w.SnapshotAccounts(ctx, f.pack, asOf); !errors.Is(err, ErrBalanceIncomplete) {
+	if _, err := w.SnapshotAccounts(t.Context(), f.pack, asOf); !errors.Is(err, ErrBalanceIncomplete) {
 		t.Fatalf("incomplete snapshot run = %v", err)
 	}
-	var count int
-	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("incomplete snapshots = %d, %v", count, err)
+	if count := snapshotCount(t, f); count != 0 {
+		t.Fatalf("incomplete snapshots = %d", count)
 	}
-	err = f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "UPDATE accounting.import_progress SET state='finished'"); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run, err := w.SnapshotAccounts(ctx, f.pack, asOf)
-	if err != nil || run.State != finished {
-		t.Fatalf("complete snapshot run = %+v, %v", run, err)
-	}
-	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("complete snapshots = %d, %v", count, err)
+	runPrivileged(t, f, "UPDATE accounting.import_progress SET state='finished'")
+	requireSnapshotRun(t, w, f, asOf)
+	if count := snapshotCount(t, f); count != 1 {
+		t.Fatalf("complete snapshots = %d", count)
 	}
 }
 
