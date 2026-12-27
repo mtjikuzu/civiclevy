@@ -475,6 +475,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `budget_version_stale`
 - `credit_reserved`
 - `statement_already_loaded`
+- `suspense_not_unallocated`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -662,6 +663,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | --- | --- | --- |
 | GET | `/api/v1/suspense-items` | `get_api_v1_suspense_items` |
 | GET | `/api/v1/suspense-items/{item}` | `get_api_v1_suspense_items_item` |
+| POST | `/api/v1/suspense-items/{item}/clearances` | `post_api_v1_suspense_items_item_clearances` |
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
 | GET | `/api/v1/taxpayer-accounts/{account}/liabilities` | `get_api_v1_taxpayer_accounts_account_liabilities` |
@@ -2678,6 +2680,28 @@ The daily `suspense_ageing` job sets `alerted_at` once when the pack-local
 date is more than `accounting.suspense.alertAfterDays` days after the value
 date. With the illustrative 30-day setting, a 1 March receipt first qualifies
 on 1 April. An alert leaves the item unallocated.
+
+## Suspense clearance
+
+An accounting officer names the taxpayer account that receives an unallocated
+item with `POST /api/v1/suspense-items/SUS-1/clearances`, for example
+`{"account_reference":"ACC-1"}`. The route saves a private draft at the item's
+amount. To replace a draft or correct a returned clearance, include
+`request_reference` and the current `revision`.
+
+Submit the saved request through the shared submission route. Submission
+returns `409 suspense_not_unallocated` when the item is not unallocated,
+including while another clearance is pending, and returns `422 account_unknown`
+at `/account_reference` when the account is not in the maker's office.
+A successful submission moves the item to `clearance_pending` and assigns the
+SC voucher number.
+
+A different officer approves the request. Completion debits suspense and
+credits taxpayer credit with the item's bank value date, creates the credit,
+allocates it and publishes `suspense_cleared`. The item becomes `cleared` and
+the receipt becomes `applied`. Rejection or cancellation returns the item to
+`unallocated`. Returning money to its sender is not built; it needs payout
+details that only Payments will have.
 
 ## Simulated Payments
 

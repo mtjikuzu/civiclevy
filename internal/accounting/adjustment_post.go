@@ -24,10 +24,11 @@ func (s *Requests) officerService() (*Service, error) {
 		return slices.ContainsFunc(s.pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
 			return rule.Kind == kind
 		})
-	}, MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment},
+	}, AllocationHandler(), MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment},
 		MovementHandler{Kind: penaltyKind, Handle: s.applyPenalty},
 		MovementHandler{Kind: waiverKind, Handle: s.applyWaiver},
-		MovementHandler{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher})
+		MovementHandler{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher},
+		MovementHandler{Kind: suspenseClearanceKind, Handle: s.applySuspenseClearance})
 }
 
 func (s *Service) postAdjustment(ctx context.Context, tx pgx.Tx, action RequestAction, a adjustment) error {
