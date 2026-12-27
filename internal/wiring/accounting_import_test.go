@@ -75,3 +75,18 @@ func TestAccountingImportRejectsMissingDependencies(t *testing.T) {
 		t.Fatal("import accepted a pack without posting rules")
 	}
 }
+
+func TestRealAccountingStartRefusesImportMismatch(t *testing.T) {
+	t.Parallel()
+	_, _, filing, ledger := openAccountingModuleStores(t)
+	_, pack := wiringPack(t)
+	_, err := ledger.Exec(t.Context(), `INSERT INTO import_progress (state,mismatch_business_reference)
+		VALUES ('import_mismatch','RET-BAD')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := buildOptions{filingStore: filing, accountingStore: ledger, accountingMode: AccountingModeReal}
+	if err := prepareModuleStores(t.Context(), config, pack); !errors.Is(err, accounting.ErrImportMismatch) {
+		t.Fatalf("real mode start = %v", err)
+	}
+}
