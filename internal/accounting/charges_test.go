@@ -471,13 +471,13 @@ func TestChargesRunValidationAndConflicts(t *testing.T) {
 
 func TestChargeCheckpoint(t *testing.T) {
 	t.Parallel()
-	if after, err := chargeCheckpoint("12"); err != nil || after != 12 {
+	if after, err := jobIDCheckpoint("12"); err != nil || after != 12 {
 		t.Fatalf("checkpoint = %d, %v", after, err)
 	}
-	if after, err := chargeCheckpoint(""); err != nil || after != 0 {
+	if after, err := jobIDCheckpoint(""); err != nil || after != 0 {
 		t.Fatalf("empty checkpoint = %d, %v", after, err)
 	}
-	if _, err := chargeCheckpoint("bad"); !errors.Is(err, domain.ErrInvalid) {
+	if _, err := jobIDCheckpoint("bad"); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("bad checkpoint = %v", err)
 	}
 }
