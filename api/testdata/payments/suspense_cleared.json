@@ -1,0 +1,7 @@
+{
+  "schema_id": "SuspenseCleared",
+  "schema_version": 1,
+  "suspense_reference": "SUS-1",
+  "account_reference": "ACC-1",
+  "journal_reference": "JRN-2"
+}
