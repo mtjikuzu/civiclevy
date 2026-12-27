@@ -94,7 +94,9 @@ func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, r
 	})
 }
 
-func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructionKey, r *receiptPosting, v receiptValue) error {
+// receiptPart resolves the account and, unless held in suspense, grants the
+// credit the payment line posts against.
+func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPosting, v *receiptValue) (postingPart, error) {
 	part := postingPart{Amount: v.amount, BankAccount: r.BankAccount}
 	var account paymentAccount
 	// Unquoted settlements are held even if the registration is known.
@@ -103,7 +105,7 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 		var err error
 		account, err = receiptAccount(ctx, tx, p.pack, r.Target)
 		if err != nil {
-			return err
+			return part, err
 		}
 		if account.id == 0 {
 			v.reason = "account_unknown"
@@ -111,17 +113,25 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 	}
 	if v.reason != "" {
 		part.Component = suspenseComponent
-	} else {
-		creditID, err := r.grantCredit(ctx, tx, account.id)
-		if err != nil {
-			return err
-		}
-		part.TaxType = account.taxType
-		part.Credit = postingTarget{AccountID: account.id, CreditID: creditID}
+		return part, nil
+	}
+	creditID, err := r.grantCredit(ctx, tx, account.id)
+	if err != nil {
+		return part, err
+	}
+	part.TaxType = account.taxType
+	part.Credit = postingTarget{AccountID: account.id, CreditID: creditID}
+	return part, nil
+}
+
+func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructionKey, r *receiptPosting, v receiptValue) error {
+	part, err := p.receiptPart(ctx, tx, r, &v)
+	if err != nil {
+		return err
 	}
 	j, err := p.postJournal(ctx, tx, journalRequest{
 		Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: r.entries(v, part),
-		AllocateCredits: part.Credit.CreditID != 0,
+		AllocateCredits: part.Credit.CreditID != 0 && !r.isAdvance(),
 	})
 	if err != nil {
 		return err

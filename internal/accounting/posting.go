@@ -34,8 +34,16 @@ type journalRequest struct {
 	Voucher, ReasonCode, Evidence string
 	NewLiabilities                []initialDueDate
 	AssessmentLiability           *assessedLiability
+	AdvanceApplication            *advanceApplication
 	AllocateCredits               bool
 	RequireOpenLiability          int64
+}
+
+// advanceApplication spends advance credits earmarked for one liability's
+// period, in credit order, when an assessment for that period posts.
+type advanceApplication struct {
+	accountID, liabilityID          int64
+	taxType, periodStart, periodEnd string
 }
 
 type postingEntry struct {
@@ -133,10 +141,8 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("record liability due dates: %w", err)
 	}
-	if req.AllocateCredits {
-		if err := p.allocateCredits(ctx, tx, j, &resolved); err != nil {
-			return postedJournal{}, fmt.Errorf("allocate credit: %w", err)
-		}
+	if err := p.applyDerivedPostings(ctx, tx, j, req, &resolved); err != nil {
+		return postedJournal{}, err
 	}
 	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
 		return postedJournal{}, err
@@ -156,15 +162,31 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
 	}
 	// Publish the state derived from all entries of a replacement together.
-	if req.AssessmentLiability != nil {
-		if err := req.AssessmentLiability.settle(ctx, tx, req.Correlation, j); err != nil {
-			return postedJournal{}, err
-		}
-	}
 	if err := publishSettlementChanges(ctx, tx, j, created, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish liability settlements: %w", err)
 	}
 	return j, nil
+}
+
+// Derived entries run before hashing the journal. Record the assessment's
+// own state before allocations bump its revision.
+func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, resolved *resolvedJournal) error {
+	if req.AssessmentLiability != nil {
+		if err := req.AssessmentLiability.settle(ctx, tx, req.Correlation, j); err != nil {
+			return err
+		}
+	}
+	if req.AdvanceApplication != nil {
+		if err := p.applyAdvances(ctx, tx, j, resolved, *req.AdvanceApplication); err != nil {
+			return fmt.Errorf("apply advance: %w", err)
+		}
+	}
+	if req.AllocateCredits {
+		if err := p.allocateCredits(ctx, tx, j, resolved); err != nil {
+			return fmt.Errorf("allocate credit: %w", err)
+		}
+	}
+	return nil
 }
 
 func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, req journalRequest, at time.Time, day string) (postedJournal, error) {

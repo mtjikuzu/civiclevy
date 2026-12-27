@@ -105,7 +105,10 @@ func TestPaymentTargetsAndRequiredFields(t *testing.T) {
 	if err := json.Unmarshal([]byte(clearedBody), &in); err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []Target{{PlanReference: "PLAN-1"}, {Purpose: "tax"}, {LiabilityReference: "LIA-1"}, {RegistrationReference: "REG-1", TaxType: "vat"}} {
+	for _, target := range []Target{
+		{PlanReference: "PLAN-1"}, {Purpose: "tax"}, {LiabilityReference: "LIA-1"}, {RegistrationReference: "REG-1", TaxType: "vat"},
+		{RegistrationReference: "REG-1", TaxType: "vat", Purpose: "advance", PeriodStart: "2026-01-01", PeriodEnd: "2027-01-01"},
+	} {
 		in.Target = &target
 		p, issues := BuildPaymentCleared(in, 2)
 		if len(issues) > 0 || p.Target == nil || *p.Target != target {
@@ -115,7 +118,10 @@ func TestPaymentTargetsAndRequiredFields(t *testing.T) {
 			t.Error("registration did not determine ordering")
 		}
 	}
-	for _, target := range []Target{{}, {RegistrationReference: "REG-1"}, {TaxType: "vat"}, {Purpose: " "}} {
+	for _, target := range []Target{
+		{}, {RegistrationReference: "REG-1"}, {TaxType: "vat"}, {Purpose: " "},
+		{RegistrationReference: "REG-1", TaxType: "vat", Purpose: "advance"},
+	} {
 		in.Target = &target
 		if _, issues := BuildPaymentCleared(in, 2); len(issues) != 1 || issues[0].Pointer != "/target" {
 			t.Errorf("target %+v: %v", target, issues)

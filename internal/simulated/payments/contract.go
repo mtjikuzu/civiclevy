@@ -23,13 +23,7 @@ const (
 )
 
 // Target identifies an account or gives more specific allocation instructions.
-type Target struct {
-	RegistrationReference string `json:"registration_reference,omitempty"`
-	TaxType               string `json:"tax_type,omitempty"`
-	LiabilityReference    string `json:"liability_reference,omitempty"`
-	PlanReference         string `json:"plan_reference,omitempty"`
-	Purpose               string `json:"purpose,omitempty"`
-}
+type Target = paymentcontract.PaymentTarget
 
 // Evidence is supplied by the caller. The sender owns the schema and envelope.
 type Evidence struct {
@@ -74,7 +68,7 @@ func BuildPaymentCleared(in Message, scale int) (PaymentCleared, []api.FieldErro
 	if _, err := time.Parse(time.DateOnly, in.ValueDate); err != nil {
 		issues = append(issues, api.FieldError{Pointer: "/value_date", Reason: "date_invalid", Detail: "Supply a valid calendar date."})
 	}
-	if in.Target != nil && !in.Target.valid() {
+	if in.Target != nil && !in.Target.Valid() {
 		issues = append(issues, api.FieldError{Pointer: "/target", Reason: "target_invalid", Detail: "Supply a registration and tax type, liability, plan or purpose."})
 	}
 	normalise := func(pointer, input string) string {
@@ -95,18 +89,6 @@ func BuildPaymentCleared(in Message, scale int) (PaymentCleared, []api.FieldErro
 		return PaymentCleared{}, issues
 	}
 	return PaymentCleared{PayloadSchema: domain.VersionOne(SchemaPaymentCleared), Evidence: in.Evidence}, nil
-}
-
-func (t Target) valid() bool {
-	if (t.RegistrationReference == "") != (t.TaxType == "") || t == (Target{}) {
-		return false
-	}
-	for _, field := range []string{t.RegistrationReference, t.TaxType, t.LiabilityReference, t.PlanReference, t.Purpose} {
-		if field != "" && strings.TrimSpace(field) == "" {
-			return false
-		}
-	}
-	return true
 }
 
 func (p PaymentCleared) subject() string {

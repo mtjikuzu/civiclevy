@@ -2648,6 +2648,9 @@ problem reports, refund instructions and plan instructions. It does not capture 
 
 Omit `target` for unidentified payments. A target may specify a registration
 and tax type together, `liability_reference`, `plan_reference` or `purpose`.
+An `advance` purpose also supplies `period_start` and `period_end`, and its
+credit waits earmarked for that period's assessment instead of clearing other
+debt.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.
