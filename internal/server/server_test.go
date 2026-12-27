@@ -154,6 +154,33 @@ func TestReadyzWhenReady(t *testing.T) {
 	}
 }
 
+type detailingReadiness map[string]string
+
+func (d detailingReadiness) Ready(context.Context) error {
+	return nil
+}
+
+func (d detailingReadiness) ReadinessDetails() map[string]string {
+	return d
+}
+
+func TestReadyzReportsReadinessDetails(t *testing.T) {
+	t.Parallel()
+	h := newTestHandler(t, detailingReadiness{"accounting_mode": "real"})
+	rec := doRequest(t, h, http.MethodGet, "/readyz")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /readyz status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode body: %v", err)
+	}
+	if body["status"] != "ready" || body["accounting_mode"] != "real" {
+		t.Fatalf("readyz body = %v, want ready and accounting_mode real", body)
+	}
+}
+
 func TestHealthzAndReadyzMethodNotAllowed(t *testing.T) {
 	t.Parallel()
 	h := newTestHandler(t, ReadinessFunc(func(context.Context) error { return nil }))
