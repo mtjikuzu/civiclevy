@@ -48,7 +48,16 @@ func (s *Requests) applyPaymentReversal(ctx context.Context, in MovementInstruct
 		return err
 	}
 	req.Actor, req.Office, req.Correlation = event.Actor, event.Office, event.Correlation
-	poster := journalPoster{service: s.movements, pack: s.pack, clock: s.clock}
+	at := s.clock.Now()
+	day, err := s.pack.LocalDay(at)
+	if err != nil {
+		return err
+	}
+	fee := dishonourPosting{tx: tx, receipt: receipt, reference: problem.Receipt, day: day, journal: &req}
+	if err := s.movements.DispatchMovement(ctx, MovementInstruction{Kind: dishonourKind, Source: accountingSource, dishonour: &fee}); err != nil {
+		return err
+	}
+	poster := journalPoster{service: s.movements, pack: s.pack, clock: clock.NewFixedClock(at)}
 	j, err := poster.postJournal(ctx, tx, req)
 	if err != nil {
 		return err
@@ -56,7 +65,7 @@ func (s *Requests) applyPaymentReversal(ctx context.Context, in MovementInstruct
 	if err := receipt.reverse(ctx, tx, j, event, problem.Receipt); err != nil {
 		return err
 	}
-	return receipt.publishReversed(ctx, tx, j, problem.Class, s.pack)
+	return receipt.publishReversed(ctx, tx, j, problem.Class, fee.amount)
 }
 
 // Release allocations before taking back the grant. A prior refund or set-off

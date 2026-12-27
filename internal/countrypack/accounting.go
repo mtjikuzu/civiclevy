@@ -43,6 +43,8 @@ type AccountingPolicy struct {
 	Locks              LockPolicy               `json:"locks"`
 	Reports            ReportsPolicy            `json:"reports"`
 
+	ProblemPayments DatedTable[[]DishonourBand] `json:"problemPayments"`
+
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
 }
 
@@ -323,6 +325,9 @@ func (p *Pack) checkAccounting() error {
 }
 
 func (a AccountingPolicy) validateExpanded(p *Pack) error {
+	if err := p.checkProblemPayments(); err != nil {
+		return err
+	}
 	if err := a.FX.validate(p); err != nil {
 		return err
 	}
@@ -400,7 +405,7 @@ func (a ChartAccount) valid() bool {
 // ACC-006 components. DUTIES is deferred until ad hoc duty returns are supported.
 func validComponent(code string) bool {
 	switch code {
-	case "", "TAXLB", "INTRES", "LPPEN", "LRPEN", "LFPEN", "RPPISTL", "RPPIN", "PROPA", "PROASS", "SUSPS":
+	case "", "TAXLB", "INTRES", "LPPEN", "LRPEN", "LFPEN", "RPPISTL", "RPPIN", "PROPA", "PROASS", "SUSPS", "FEE":
 		return true
 	}
 	return false

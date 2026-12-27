@@ -5346,7 +5346,7 @@ paths:
       operationId: post_api_v1_problem_payments_problem_verification
       tags: [Accounting]
       summary: Verify or close a problem payment
-      description: The reporter cannot review the report (reporter_is_verifier). Close requires a reason. Verification flags fraud for audit referral. For taxpayer-caused dishonour or fraud it reverses the receipt and releases its allocations. Verifying another report against a reversed receipt returns 409 (receipt_already_reversed).
+      description: The reporter cannot review the report (reporter_is_verifier). Close requires a reason. Verification flags fraud for audit referral. For taxpayer-caused dishonour or fraud it reverses the receipt, releases its allocations and posts the dated fee once per receipt. Close verified or reversed fraud through another officer (verifier_is_closer). Missing custody or referral evidence returns 422 (evidence_required at /evidence). Verifying another report against a reversed receipt returns 409 (receipt_already_reversed).
       parameters:
         - { name: problem, in: path, required: true, schema: { type: string }, example: PP-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -15802,6 +15802,7 @@ components:
         revision: {type: integer, minimum: 1}
         decision: {type: string, enum: [verify, close]}
         reason: {type: string, description: A nonblank reason is required to close a report.}
+        evidence: {type: string, description: Supply custody evidence for unclaimed instruments or the referral outcome for fraud when closing.}
     ProblemPayment:
       type: object
       additionalProperties: false
@@ -15816,7 +15817,9 @@ components:
         state: {type: string, enum: [reported, verified, reversed, closed]}
         revision: {type: integer, minimum: 1}
         reason: {type: string}
-        audit_referral: {type: boolean, description: True for verified fraud.}
+        closed_by: {type: string, description: Officer closing a verified or reversed report.}
+        evidence: {type: string}
+        audit_referral: {type: boolean, description: True while the verified fraud referral is open.}
     PenaltyDraft:
       type: object
       additionalProperties: false

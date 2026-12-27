@@ -54,7 +54,7 @@ func TestDishonourReopensDebtFromOriginalDueDate(t *testing.T) {
 		AND o.event_type='io.civiclevy.accounting.payment_reversed'`).Scan(&event)
 	if err != nil || event.Subject != "BOUNCED" || event.Data.PaymentReference != event.Subject ||
 		event.Revision != 2 || !event.Time.Equal(at) || event.Data.SchemaVersion != 1 ||
-		event.Data.Class != "dishonoured" || event.Data.PenaltyAmount != "0.00" {
+		event.Data.Class != "dishonoured" || event.Data.PenaltyAmount != "40.00" {
 		t.Fatalf("reversal event = %+v, %v", event, err)
 	}
 }
@@ -108,10 +108,11 @@ func TestDishonourLeavesRefundedAmountInDebit(t *testing.T) {
 	var ok bool
 	err := p.store.QueryRow(t.Context(), `SELECT available_minor=0 AND spent_minor=granted_minor
 		AND (SELECT sum(CASE side WHEN 'debit' THEN amount_minor ELSE -amount_minor END)
-			 FROM ledger_line WHERE account_id IS NOT NULL)=3500
+			 FROM ledger_line WHERE account_id IS NOT NULL AND liability_id IS NULL)=3500
+		AND (SELECT debit_minor FROM liability_balance WHERE component='FEE')=2500
 		AND NOT EXISTS (SELECT FROM recalculation) FROM credit_balance`).Scan(&ok)
 	if err != nil || !ok {
-		t.Fatalf("expected 35.00 debit with no spendable credit, %v", err)
+		t.Fatalf("expected a 35.00 debit plus 25.00 fee with no spendable credit, %v", err)
 	}
 }
 
@@ -161,6 +162,8 @@ func TestDishonourRollsBackAtomicallyAndPreservesOtherPayment(t *testing.T) {
 	// Fail each write in turn on the same disposable database. A retry must
 	// still see the original revision and fully settled debt every time.
 	for _, fault := range []struct{ name, block, restore string }{
+		{"fee", `ALTER TABLE accounting.liability ADD CONSTRAINT stop_fee CHECK (origin <> 'fee')`,
+			`ALTER TABLE accounting.liability DROP CONSTRAINT stop_fee`},
 		{"allocation release", `ALTER TABLE accounting.allocation ADD CONSTRAINT stop_release CHECK (reverses_allocation_id IS NULL)`,
 			`ALTER TABLE accounting.allocation DROP CONSTRAINT stop_release`},
 		{"recalculation", `ALTER TABLE accounting.recalculation ADD CONSTRAINT stop_queue CHECK (false)`,
@@ -181,7 +184,7 @@ func TestDishonourRollsBackAtomicallyAndPreservesOtherPayment(t *testing.T) {
 	var ok bool
 	problemResult(t, f.call(t, reviewer, path+verificationPath, verifyProblem, 200, ""), problemReversed)
 	err := p.store.QueryRow(ctx, `SELECT settlement='part_settled' AND debit_minor-credit_minor=5000
-		FROM liability JOIN liability_balance ON liability_id=id`).Scan(&ok)
+		FROM liability JOIN liability_balance ON liability_id=id WHERE origin='return'`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("other payment must remain allocated, %v", err)
 	}
@@ -227,6 +230,7 @@ func checkReversalRollback(t *testing.T, f requestFixture, path string) {
 	problemResult(t, f.call(t, f.maker, path, "", 200, ""), problemReported)
 	var ok bool
 	err := f.service.store.QueryRow(t.Context(), `SELECT settlement='settled' AND NOT EXISTS (SELECT FROM recalculation)
+		AND NOT EXISTS (SELECT FROM liability WHERE origin='fee')
 		AND NOT EXISTS (SELECT FROM receipt WHERE state='reversed')
 		AND NOT EXISTS (SELECT FROM allocation WHERE reverses_allocation_id IS NOT NULL)
 		AND NOT EXISTS (SELECT FROM accounting.outbox WHERE event_type='io.civiclevy.accounting.payment_reversed')
