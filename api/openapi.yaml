@@ -5697,6 +5697,44 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/charge-runs/{run}:
+    get:
+      operationId: get_api_v1_charge_runs_run
+      tags: [Accounting]
+      summary: Read one charges run
+      description: Returns the day, frozen cutoff, pack version and committed progress of one charges job run.
+      parameters:
+        - { name: run, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, example: 11 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff may inspect charges job runs.
+      responses:
+        '200':
+          description: Charges run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingJob' }
+              example:
+                id: 11
+                kind: charges
+                as_of: '2026-12-15'
+                cutoff: '2026-12-15T12:00:00Z'
+                pack_version: EXAMPLE-1
+                state: finished
+                processed: 50
+                failed: 0
+                checkpoint: '50'
+                started_at: '2026-12-15T12:00:00Z'
+                finished_at: '2026-12-15T12:00:01Z'
+                revision: 53
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/credit-sweeps:
     post:
       operationId: post_api_v1_credit_sweeps
