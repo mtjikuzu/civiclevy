@@ -1244,8 +1244,8 @@ paths:
     post:
       operationId: post_api_v1_bank_statements
       tags: [Accounting]
-      summary: Load a CSV bank statement for a pack bank account
-      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. The sequence number continues the bank account statement sequence from 1. The opening balance must equal the previous statement closing balance and the lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference answers 422 duplicate_entry_reference at /lines, and lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
+      summary: Load a CSV or ISO 20022 camt.053 XML bank statement for a pack bank account
+      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. An ISO 20022 camt.053 XML statement in a known camt.053 namespace must carry ElctrncSeqNb, booked balances OPBD and CLBD, and booked entries; an unknown namespace answers 422 file_format_unknown at /file and a missing or malformed element answers 422 file_malformed at /file. The sequence number continues the bank account statement sequence from 1. The opening balance must equal the previous statement closing balance and the lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference answers 422 duplicate_entry_reference at /lines, and lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -1263,7 +1263,7 @@ paths:
               required: [bank_account, file]
               properties:
                 bank_account: { type: string, description: Bank code from the pack. An unknown code gives bank_account_unknown at /bank_account. }
-                file: { type: string, format: binary, description: CSV statement file. }
+                file: { type: string, format: binary, description: CSV or ISO 20022 camt.053 XML statement file. }
             example:
               bank_account: collections
               file: |-
