@@ -54,11 +54,26 @@ func receiptAccount(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, targ
 	return account, err
 }
 
+func (r PaymentCleared) isAdvance() bool {
+	return r.Target != nil && r.Target.Purpose == paymentcontract.PurposeAdvance
+}
+
 func (r PaymentCleared) grantCredit(ctx context.Context, tx pgx.Tx, accountID int64) (int64, error) {
+	origin, start, end, earmark := "payment", "", "", ""
+	if r.isAdvance() {
+		origin, start, end = "advance", r.Target.PeriodStart, r.Target.PeriodEnd
+		earmark = periodEarmark(start, end)
+	}
 	var id int64
-	err := tx.QueryRow(ctx, `INSERT INTO credit (account_id,origin,origin_reference,effective_on)
-		VALUES ($1,'payment',$2,$3::text::date) RETURNING id`, accountID, r.PaymentReference, r.ValueDate).Scan(&id)
+	err := tx.QueryRow(ctx, `INSERT INTO credit
+		(account_id,origin,origin_reference,effective_on,period_start,period_end,earmark)
+		VALUES ($1,$2,$3,$4::text::date,NULLIF($5,'')::text::date,NULLIF($6,'')::text::date,NULLIF($7,''))
+		RETURNING id`, accountID, origin, r.PaymentReference, r.ValueDate, start, end, earmark).Scan(&id)
 	return id, err
+}
+
+func periodEarmark(start, end string) string {
+	return "period:" + start + "/" + end
 }
 
 func (r PaymentCleared) insertReceipt(ctx context.Context, tx pgx.Tx, entryID, creditID int64, v receiptValue, earmarkResult string) (string, error) {

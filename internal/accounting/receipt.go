@@ -94,6 +94,8 @@ func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, r
 	})
 }
 
+// receiptPart resolves the account and, unless held in suspense, grants the
+// credit the payment line posts against.
 func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPosting, v *receiptValue) (postingPart, earmarkDecision, error) {
 	part := postingPart{Amount: v.amount, BankAccount: r.BankAccount}
 	var account paymentAccount
@@ -114,12 +116,15 @@ func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPos
 		part.Component = suspenseComponent
 		return part, earmark, nil
 	}
-	var err error
-	earmark, err = r.resolveEarmark(ctx, tx, p.pack, account.id)
-	if err != nil {
-		return part, earmark, err
+	// Advance credit waits earmarked for its period instead of clearing now.
+	if !r.isAdvance() {
+		var err error
+		earmark, err = r.resolveEarmark(ctx, tx, p.pack, account.id)
+		if err != nil {
+			return part, earmark, err
+		}
+		part.Earmark = earmark.target
 	}
-	part.Earmark = earmark.target
 	creditID, err := r.grantCredit(ctx, tx, account.id)
 	if err != nil {
 		return part, earmark, err
@@ -136,7 +141,7 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 	}
 	j, err := p.postJournal(ctx, tx, journalRequest{
 		Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: r.entries(v, part),
-		AllocateCredits: part.Credit.CreditID != 0,
+		AllocateCredits: part.Credit.CreditID != 0 && !r.isAdvance(),
 	})
 	if err != nil {
 		return err

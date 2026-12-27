@@ -48,8 +48,8 @@ type SpendableCredit struct {
 	Available domain.Money
 }
 
-// SpendableCredits locks the account and excludes reserved funds from the
-// inputs to allocation, sweep and reallocation in this transaction.
+// SpendableCredits locks the account and excludes reserved or earmarked funds
+// from the inputs to allocation, sweep and reallocation in this transaction.
 func SpendableCredits(ctx context.Context, tx pgx.Tx, accountID int64, pack *countrypack.Pack) ([]SpendableCredit, error) {
 	if err := lockPostingAccounts(ctx, tx, []int64{accountID}, pack.Currency); err != nil {
 		return nil, err
@@ -59,7 +59,7 @@ func SpendableCredits(ctx context.Context, tx pgx.Tx, accountID int64, pack *cou
 
 func spendableCredits(ctx context.Context, tx pgx.Tx, accountID int64, pack *countrypack.Pack) ([]SpendableCredit, error) {
 	rows, err := tx.Query(ctx, `SELECT c.id,b.available_minor FROM credit c JOIN credit_balance b ON b.credit_id=c.id
-		WHERE c.account_id=$1 AND b.available_minor>0
+		WHERE c.account_id=$1 AND c.earmark IS NULL AND b.available_minor>0
 		AND (NOT $2 OR NOT c.swept)
 		ORDER BY c.effective_on,c.id`, accountID, pack.Accounting.Allocation.Sweep.ExcludeGenerated)
 	if err != nil {

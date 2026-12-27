@@ -24,6 +24,7 @@ type allocationPosting struct {
 	day, effective string
 	grant          postingPart
 	rules          []string
+	liabilityID    int64
 }
 
 // AllocationHandler spends only a new grant in its originating journal.
@@ -88,6 +89,29 @@ func (p journalPoster) allocateCredits(ctx context.Context, tx pgx.Tx, j postedJ
 	return nil
 }
 
+// applyAdvances spends advance credits earmarked for the assessment's period
+// against that liability, oldest credit first.
+func (p journalPoster) applyAdvances(ctx context.Context, tx pgx.Tx, j postedJournal, resolved *resolvedJournal, a advanceApplication) error {
+	credits, err := advanceCredits(ctx, tx, p.pack, a)
+	if err != nil {
+		return err
+	}
+	for _, credit := range credits {
+		post := allocationPosting{
+			poster: p, tx: tx, journal: j, day: resolved.day, effective: credit.effectiveOn,
+			grant: postingPart{Amount: credit.available, TaxType: a.taxType,
+				Credit: postingTarget{AccountID: a.accountID, CreditID: credit.id}},
+			liabilityID: a.liabilityID,
+		}
+		err := p.service.DispatchMovement(ctx, MovementInstruction{Kind: allocationKind, Source: accountingSource, allocation: &post})
+		if err != nil {
+			return err
+		}
+		resolved.rules = append(resolved.rules, post.rules...)
+	}
+	return nil
+}
+
 func (a *allocationPosting) openTargetComponents(ctx context.Context) ([]allocation.Component, map[string]int64, error) {
 	open, ids, err := a.openComponents(ctx)
 	if err != nil || a.grant.TargetPeriod == nil {
@@ -123,7 +147,7 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	}
 	entry := postingEntry{
 		MovementInstruction: MovementInstruction{Kind: allocationKind, Source: accountingSource},
-		BusinessReference:   fmt.Sprintf("allocation/CR-%d", a.grant.Credit.CreditID), EffectiveOn: a.effective,
+		BusinessReference:   fmt.Sprintf("allocation/CR-%d/%d", a.grant.Credit.CreditID, a.journal.ID), EffectiveOn: a.effective,
 	}
 	for _, item := range result.Allocations {
 		entry.Parts = append(entry.Parts, postingPart{
