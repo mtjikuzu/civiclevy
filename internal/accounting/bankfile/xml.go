@@ -9,7 +9,11 @@ import (
 	"time"
 )
 
-const camt053NamespacePrefix = "urn:iso:std:iso:20022:tech:xsd:camt.053.001."
+const (
+	camt053NamespacePrefix = "urn:iso:std:iso:20022:tech:xsd:camt.053.001."
+	statementXMLPrefix     = "statement XML "
+	entryPrefix            = "entry "
+)
 
 type camtDocument struct {
 	XMLName       xml.Name
@@ -214,7 +218,7 @@ func camtBalanceLabel(code string) string {
 func readCamtBalance(balance camtBalance, code, label string, scale int) (camtBalanceValue, error) {
 	minor, detail := camtSignedAmount(balance.Amount, balance.CreditDebitIndicator, label+" "+code, scale)
 	if detail != "" {
-		return camtBalanceValue{}, issue(pointerFile, ReasonFileMalformed, "statement XML "+detail)
+		return camtBalanceValue{}, issue(pointerFile, ReasonFileMalformed, statementXMLPrefix+detail)
 	}
 	return camtBalanceValue{minor: minor, date: balance.Date, found: true}, nil
 }
@@ -267,11 +271,11 @@ func parseCamtEntries(entries []camtEntry, scale int) ([]Line, error) {
 		}
 		valueOn, detail := camtEntryDate(entry.ValueDate, entry.BookingDate, reference)
 		if detail != "" {
-			return nil, issue(pointerFile, ReasonFileMalformed, "statement XML "+detail)
+			return nil, issue(pointerFile, ReasonFileMalformed, statementXMLPrefix+detail)
 		}
-		amount, detail := camtSignedAmount(entry.Amount, entry.CreditDebitIndicator, "entry "+reference, scale)
+		amount, detail := camtSignedAmount(entry.Amount, entry.CreditDebitIndicator, entryPrefix+reference, scale)
 		if detail != "" {
-			return nil, issue(pointerFile, ReasonFileMalformed, "statement XML "+detail)
+			return nil, issue(pointerFile, ReasonFileMalformed, statementXMLPrefix+detail)
 		}
 		lines = append(lines, Line{
 			EntryReference: reference, ValueOn: valueOn,
@@ -334,12 +338,12 @@ func camtEntryDate(valueDate, bookingDate camtDateChoice, reference string) (str
 			}
 			day, err := parseCamtDate(text)
 			if err != nil {
-				return "", "entry " + reference + " element ValDt must be a date in YYYY-MM-DD or ISO 8601 date-time format"
+				return "", entryPrefix + reference + " element ValDt must be a date in YYYY-MM-DD or ISO 8601 date-time format"
 			}
 			return day, ""
 		}
 	}
-	return "", "entry " + reference + " is missing element ValDt or BookgDt"
+	return "", entryPrefix + reference + " is missing element ValDt or BookgDt"
 }
 
 func parseCamtDate(text string) (string, error) {
