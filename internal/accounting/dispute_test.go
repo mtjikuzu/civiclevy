@@ -27,6 +27,9 @@ func TestDisputedPrincipalBalanceAndAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if run := processRecalculation(t, f); run.Processed != 1 || run.Failed != 0 {
+		t.Fatalf("dispute recalculation: %+v", run)
+	}
 	t.Run("balance shows the disputed slice separately", func(t *testing.T) {
 		lookup := func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
 			return "owner", nil, nil
@@ -47,6 +50,9 @@ func TestDisputedPrincipalBalanceAndAllocation(t *testing.T) {
 	if err != nil || spent != 1_500_000 || available != 500_000 {
 		t.Errorf("spent %d, credit %d, %v", spent, available, err)
 	}
+	if sweep := runCreditSweep(t, f, CreditSweepRequest{}); len(sweep.Allocations) != 0 {
+		t.Fatalf("sweep spent the remaining credit on disputed debt: %+v", sweep.Allocations)
+	}
 	if err := f.payEarmarked(t, "DEPOSIT", 1_000_000, acctest.Payload{"liability_reference": timelineLiability}); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +68,8 @@ func TestDisputeReceiverAndHistoricalCutoffs(t *testing.T) {
 	placed := f.Clock.Now().Add(time.Hour)
 	lifted := placed.Add(time.Hour)
 	holds := Holds{Store: f.store, Pack: f.Pack, Clock: clock.NewFixedClock(placed)}
-	change := disputecontract.Change{HoldReference: "D-2", LiabilityReference: timelineLiability, Amount: "35000.00", EffectiveAt: f.Clock.Now()}
+	const disputed = "35000.00"
+	change := disputecontract.Change{HoldReference: "D-2", LiabilityReference: timelineLiability, Amount: disputed, EffectiveAt: f.Clock.Now()}
 	const conflict = "instruction_reference_conflict"
 	var refusal string
 	publish := func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, r InstructionRefused) error {
@@ -85,13 +92,15 @@ func TestDisputeReceiverAndHistoricalCutoffs(t *testing.T) {
 	receive(disputecontract.Placed, "")
 	change.Amount = "1"
 	receive(disputecontract.Lifted, conflict)
-	change.Amount = "35000.00"
+	change.Amount = disputed
 	change.EffectiveAt = lifted
 	receive(disputecontract.Placed, conflict)
 	receive(disputecontract.Lifted, "")
 	receive(disputecontract.Lifted, "")
+	f.Clock = clock.NewFixedClock(placed)
+	processRecalculation(t, f)
 	q := RefundableBalanceQuery{Store: f.store, Pack: f.Pack}
-	for at, want := range map[time.Time]string{f.Clock.Now(): "0.00", placed: "35000.00", lifted: "0.00"} {
+	for at, want := range map[time.Time]string{placed.Add(-time.Hour): "0.00", placed: disputed, lifted: "0.00"} {
 		b, err := q.RefundableBalance(t.Context(), f.Taxpayer, at)
 		if err != nil || b.DisputedAmount != want {
 			t.Fatalf("at %v, disputed %q, want %s, %v", at, b.DisputedAmount, want, err)

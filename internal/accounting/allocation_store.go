@@ -44,22 +44,22 @@ func advanceCredits(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, a ad
 // An earmark only releases the dispute on its own target. Other collection
 // holds still apply. The account lock serializes this read with placement.
 const allocatableComponents = `
- CROSS JOIN LATERAL (
-  SELECT coalesce(sum(h.amount_minor),0) AS disputed,
-   coalesce(bool_or(h.kind <> 'dispute' OR h.amount_minor IS NULL),false) AS blocked
-  FROM accounting.hold h
-  WHERE h.account_id=l.account_id AND (h.liability_id IS NULL OR h.liability_id=l.id)
-   AND h.stops_collection AND h.effective_from <= $1
-   AND (h.effective_to IS NULL OR h.effective_to > $1)
- ) holds
- CROSS JOIN LATERAL (
-  SELECT component, greatest(0,least(balance, running-holds.disputed))::bigint AS available, balance
-  FROM (
-   SELECT component,debit_minor-credit_minor AS balance,
-    sum(debit_minor-credit_minor) OVER (ORDER BY (component='TAXLB') DESC,component) AS running
-   FROM liability_balance WHERE liability_id=l.id AND debit_minor>credit_minor
-  ) amounts
- ) b `
+		CROSS JOIN LATERAL (
+			SELECT coalesce(sum(h.amount_minor),0) AS disputed,
+				coalesce(bool_or(h.kind <> 'dispute' OR h.amount_minor IS NULL),false) AS blocked
+			FROM accounting.hold h
+			WHERE h.account_id=l.account_id AND (h.liability_id IS NULL OR h.liability_id=l.id)
+				AND h.stops_collection AND h.effective_from <= $1
+				AND (h.effective_to IS NULL OR h.effective_to > $1)
+		) holds
+		CROSS JOIN LATERAL (
+			SELECT component, greatest(0,least(balance, running-holds.disputed))::bigint AS available, balance
+			FROM (
+				SELECT component, debit_minor-credit_minor AS balance,
+					sum(debit_minor-credit_minor) OVER (ORDER BY (component='TAXLB') DESC,component) AS running
+				FROM liability_balance WHERE liability_id=l.id AND debit_minor>credit_minor
+			) amounts
+		) b `
 
 func (a *allocationPosting) openComponents(ctx context.Context) ([]allocation.Component, map[string]int64, error) {
 	var target allocation.Earmark

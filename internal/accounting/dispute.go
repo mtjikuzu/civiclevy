@@ -13,25 +13,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const disputeKind = "dispute"
+
 // ReceiveDispute accepts only versioned Audit instructions. A refusal and its
 // reply commit together without reserving the hold reference.
 func (h Holds) ReceiveDispute(ctx context.Context, source, eventID, action, subject string, raw []byte, publish publishRefusal) error {
 	if source != disputecontract.Source {
 		return ErrSourceNotAuthorised
 	}
-	schema := disputecontract.Schema(action)
-	if schema == "" {
-		return ErrKindUnknown
-	}
-	var change disputecontract.Payload
-	if json.Unmarshal(raw, &change) != nil || change.SchemaID == "" {
-		return domain.ErrMalformedPayload
-	}
-	if err := change.CheckSchema(schema); err != nil {
+	change, err := readDispute(action, subject, raw)
+	if err != nil {
 		return err
-	}
-	if strings.TrimSpace(change.HoldReference) == "" || strings.TrimSpace(subject) == "" || change.LiabilityReference != subject || change.EffectiveAt.IsZero() {
-		return domain.ErrMalformedPayload
 	}
 	_, minor, err := domain.ParseMoneyInput(change.Amount, h.Pack.FractionalDigits)
 	if err != nil || minor <= 0 {
@@ -44,7 +36,7 @@ func (h Holds) ReceiveDispute(ctx context.Context, source, eventID, action, subj
 	key := instructionKey{source, action, change.HoldReference}
 	return h.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		at := h.Clock.Now()
-		err := h.applyDispute(ctx, tx, action, change.Change, amount, at)
+		err := h.applyDispute(ctx, tx, action, change, amount, at)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			return key.refuse(ctx, tx, eventID, "liability_unknown", holdTargetKind, at, publish)
@@ -56,24 +48,42 @@ func (h Holds) ReceiveDispute(ctx context.Context, source, eventID, action, subj
 	})
 }
 
+func readDispute(action, subject string, raw []byte) (disputecontract.Change, error) {
+	schema := disputecontract.Schema(action)
+	if schema == "" {
+		return disputecontract.Change{}, ErrKindUnknown
+	}
+	var change disputecontract.Payload
+	if json.Unmarshal(raw, &change) != nil || change.SchemaID == "" {
+		return disputecontract.Change{}, domain.ErrMalformedPayload
+	}
+	if err := change.CheckSchema(schema); err != nil {
+		return disputecontract.Change{}, err
+	}
+	if strings.TrimSpace(change.HoldReference) == "" || strings.TrimSpace(subject) == "" || change.LiabilityReference != subject || change.EffectiveAt.IsZero() {
+		return disputecontract.Change{}, domain.ErrMalformedPayload
+	}
+	return change.Change, nil
+}
+
 func (h Holds) applyDispute(ctx context.Context, tx pgx.Tx, action string, in disputecontract.Change, amount domain.Money, at time.Time) error {
 	var account string
 	var liability int64
 	err := tx.QueryRow(ctx, `SELECT a.account_reference,l.id FROM taxpayer_account a
- JOIN liability l ON l.account_id=a.id WHERE l.liability_reference=$1 FOR NO KEY UPDATE OF a`, in.LiabilityReference).Scan(&account, &liability)
+		JOIN liability l ON l.account_id=a.id WHERE l.liability_reference=$1 FOR NO KEY UPDATE OF a`, in.LiabilityReference).Scan(&account, &liability)
 	if err != nil {
 		return err
 	}
 	row, err := findHold(ctx, tx, h.Pack, disputecontract.Source, in.HoldReference)
 	if errors.Is(err, domain.ErrNotFound) && action == disputecontract.Placed {
-		_, err = placeHold(ctx, tx, h.Pack, HoldPlacement{Source: disputecontract.Source, Reference: in.HoldReference, Kind: "dispute",
+		_, err = placeHold(ctx, tx, h.Pack, HoldPlacement{Source: disputecontract.Source, Reference: in.HoldReference, Kind: disputeKind,
 			Account: account, Liability: in.LiabilityReference, Amount: &amount, EffectiveFrom: in.EffectiveAt}, at)
 		return err
 	}
 	if err != nil {
 		return err
 	}
-	if row.Kind != "dispute" || !sameOptional(row.LiabilityID, &liability) || !sameOptional(row.Amount, &amount) {
+	if row.Kind != disputeKind || !sameOptional(row.LiabilityID, &liability) || !sameOptional(row.Amount, &amount) {
 		return domain.ErrConflict
 	}
 	if action == disputecontract.Lifted {
