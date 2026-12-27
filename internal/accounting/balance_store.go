@@ -24,13 +24,24 @@ type balanceMovement struct {
 // The recording cutoff selects revisions. Only effective lines move amounts.
 // Period credit participates in CE-04, unassigned credit only in the net.
 // A credit lot is marked so CE-05 separates held credit from debt.
+//
+// A tax is effective on its due date, a payment and its allocation on the
+// value date, and a credit on its own effective day. Counting only the lines
+// effective by the cutoff day would show an allocation without the tax it
+// settles (a false credit) or a refund without the credit it draws (a false
+// debit). Each group therefore counts the opposite side as far as the lines
+// already effective on this side reach: a liability counts its recorded debit
+// up to the credit applied to it, and a credit lot counts its recorded credit
+// up to the debit spent from it. The excess stays out until it is effective.
 func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff time.Time, day string) ([]balanceMovement, error) {
-	rows, err := tx.Query(ctx, `WITH movements AS (
+	rows, err := tx.Query(ctx, `WITH recorded AS (
 		SELECT l.liability_id, l.credit_id IS NOT NULL AS credit_lot,
 			coalesce(d.period_start,c.period_start) AS starts,
 			coalesce(d.period_end,c.period_end) AS ends, max(h.revision) AS revision,
-			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='debit' AND e.effective_on <= $3::text::date),0)::bigint AS debit,
-			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='credit' AND e.effective_on <= $3::text::date),0)::bigint AS credit,
+			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='debit' AND e.effective_on <= $3::text::date),0)::bigint AS effective_debit,
+			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='credit' AND e.effective_on <= $3::text::date),0)::bigint AS effective_credit,
+			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='debit'),0)::bigint AS recorded_debit,
+			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='credit'),0)::bigint AS recorded_credit,
 			min(j.recorded_at) FILTER (WHERE l.side='debit' AND e.effective_on <= $3::text::date) AS raised
 		FROM taxpayer_account a JOIN account_chain h ON h.account_id=a.id
 		JOIN ledger_journal j ON j.id=h.journal_id
@@ -41,6 +52,14 @@ func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff tim
 		WHERE a.account_reference=$1 AND j.recorded_at <= $2
 		GROUP BY l.liability_id, l.credit_id IS NOT NULL,
 			coalesce(d.period_start,c.period_start), coalesce(d.period_end,c.period_end)
+	), movements AS (
+		SELECT liability_id, credit_lot, starts, ends, revision, raised,
+			CASE WHEN liability_id IS NOT NULL
+				THEN least(recorded_debit, greatest(effective_debit, effective_credit))
+				ELSE effective_debit END AS debit,
+			CASE WHEN credit_lot THEN least(recorded_credit, greatest(effective_credit, effective_debit))
+				ELSE effective_credit END AS credit
+		FROM recorded
 	)
 	SELECT coalesce(starts::text,''), coalesce(ends::text,''), revision, debit, credit, credit_lot,
 		coalesce((SELECT due_on::text FROM liability_due_date WHERE liability_id=m.liability_id
