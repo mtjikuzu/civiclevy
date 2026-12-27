@@ -1012,6 +1012,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/owner-notices` | `listOwnerNotices` |
 | POST | `/api/v1/owner-notices/{id}/retry` | `retryOwnerNotice` |
 | POST | `/api/v1/owner-notices/{id}/callback` | `reportOwnerNotice` |
+| POST | `/api/v1/simulated-audit/messages` | `sendSimulatedAudit` |
 | POST | `/api/v1/simulated-payments/messages` | `sendSimulatedPayment` |
 | GET | `/api/v1/frequency-changes` | `listFrequencyChanges` |
 | POST | `/api/v1/frequency-changes` | `proposeFrequencyChange` |
@@ -1286,7 +1287,8 @@ are audited.
 
 The signed `balance` is debits less credits. An unassigned credit can reduce
 that balance to zero while `collectable_arrears` still includes an unpaid
-period. `refundable_net_credit` is eligible unreserved credit less collectable
+period. `disputed_amount` shows the open amount excluded from collection
+by dispute holds at that cutoff. `refundable_net_credit` is eligible unreserved credit less collectable
 debt across all the taxpayer's accounts, never below zero; a credit lot is not
 counted in both places. Each account shows its revision, unsigned net amount
 and side, reserved and available credit, and any active plan reference. For an
@@ -2868,6 +2870,33 @@ allocates it and publishes `suspense_cleared`. The item becomes `cleared` and
 the receipt becomes `applied`. Rejection or cancellation returns the item to
 `unallocated`. Returning money to its sender is not built; it needs payout
 details that only Payments will have.
+
+## Simulated Audit and Appeals
+
+A `service` principal can `POST /api/v1/simulated-audit/messages` when
+`CIVICLEVY_AUDIT_MODE=simulated`. Any other mode, including an unset value,
+returns `403 simulated_sender_disabled`.
+
+```json
+{
+  "message": "dispute_hold_placed",
+  "hold_reference": "D-14",
+  "liability_reference": "LIAB-1",
+  "amount": "35000.00",
+  "effective_at": "2026-12-12T10:00:00Z"
+}
+```
+
+A `201` response gives the outbox `event_id`. Accounting consumes the
+event asynchronously. An unknown liability produces `instruction_refused`
+with reason `liability_unknown`. To end the hold, send `dispute_hold_lifted`
+with the same references and amount and set `effective_at` to the exclusive
+end instant. The pack determines which charges and collection the hold stops.
+
+For example, disputing 35,000.00 of 50,000.00 leaves 15,000.00 collectable
+when the hold stops collection. An ordinary payment of 20,000.00 clears
+that part and leaves 5,000.00 as credit. A payment earmarked for this
+liability or its period can reach the disputed part when the pack allows it.
 
 ## Simulated Payments
 

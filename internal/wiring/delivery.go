@@ -16,11 +16,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/disputecontract"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -96,6 +98,7 @@ type deliveryModuleStores struct {
 	accounting    *store.Store
 	enforcement   *store.Store
 	payments      *store.Store
+	audit         *store.Store
 
 	// accountingMode is resolved at startup; its zero value selects simulated.
 	accountingMode AccountingMode
@@ -217,6 +220,9 @@ func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
 	if moduleStores.enforcement != nil {
 		options = append(options, delivery.WithSource(enforcementOutboxSource(moduleStores.enforcement)))
 	}
+	if moduleStores.audit != nil {
+		options = append(options, delivery.WithSource(auditOutboxSource(moduleStores.audit)))
+	}
 	if moduleStores.payments != nil {
 		options = append(options, delivery.WithSource(paymentsOutboxSource(moduleStores.payments)))
 	}
@@ -245,6 +251,9 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		if event.Type == ledger.ReliefHoldPlacedType || event.Type == ledger.ReliefHoldLiftedType {
 			return holds.ReceiveRelief(ctx, event)
 		}
+		if action, ok := strings.CutPrefix(event.Type, disputecontract.TypePrefix); ok {
+			return holds.ReceiveDispute(ctx, event.Source, event.ID, action, event.Subject, event.Data, publishRefusal)
+		}
 		if event.Type != filing.EventType(filing.ActionObligationDueDateChanged) {
 			return handoffs.SendEvent(ctx, dest, event)
 		}
@@ -272,6 +281,8 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 	subscriptions = append(subscriptions,
 		delivery.Subscription{Source: enforcement.SourceName, EventType: ledger.ReliefHoldPlacedType},
 		delivery.Subscription{Source: enforcement.SourceName, EventType: ledger.ReliefHoldLiftedType},
+		delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + disputecontract.Placed},
+		delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + disputecontract.Lifted},
 		delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType},
 	)
 	for action := range paymentcontract.Instructions() {
@@ -391,9 +402,10 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 	}
 	sort.Strings(actions)
 	subscriptions := make([]delivery.Subscription, 0, len(actions))
+	// All charge notice families share one Accounting subscription.
+	subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("charge_posted")})
 	for _, action := range actions {
-		if action == registration.PenaltyNoticeFamily {
-			subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("charge_posted")})
+		if registration.IsChargeNoticeFamily(action) {
 			continue
 		}
 		if action == registration.StatementNoticeFamily {
@@ -413,7 +425,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		Subscriptions: subscriptions,
 		Grant: auth.Principal{Fields: []string{
 			"/amount", "/channel", "/component", "/covers_from", "/covers_to", "/cutoff", "/document",
-			"/document_sha256", "/from", "/issue_reference", "/liability_reference", "/penalty_kind",
+			"/document_sha256", "/from", "/interest_due", "/issue_reference", "/liability_reference", "/penalty_kind",
 			"/statement_type", "/to",
 			"/action", "/assessed_tax_due", "/assessment_notice_number", "/change_summary",
 			"/changed_fields", "/changes", "/corrections", "/currency", "/declared_tax_due",
@@ -430,7 +442,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 				if event.Type == accounting.EventType("statement_issued") {
 					return receiver.ReceiveStatementNotice(ctx, destination, event)
 				}
-				return receiver.ReceivePenaltyNotice(ctx, destination, event)
+				return receiver.ReceiveChargeNotice(ctx, destination, event)
 			}
 			return receiver.SendEvent(ctx, destination, event)
 		}),

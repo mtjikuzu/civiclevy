@@ -175,6 +175,9 @@ func TestRefundableNetCreditIgnoresDebtUnderDisputeHold(t *testing.T) {
 		Line{TaxType: "A", Period: jan, Side: Credit, Amount: money(t, 20_000_00), CreditLot: true},
 		Line{TaxType: "B", Period: jan, Side: Debit, Amount: money(t, 7_500_00), ExcludedFromCollection: true},
 	)
+	if held, err := book.ExcludedDebt(); err != nil || held != money(t, 7_500_00) {
+		t.Fatalf("excluded debt = %v, %v, want 7500.00", held, err)
+	}
 	got, err := book.RefundableNetCredit(money(t, 0))
 	if err != nil || got != money(t, 20_000_00) {
 		t.Fatalf("refundable net credit with disputed debt = %v, %v, want 20000.00", got, err)

@@ -31,6 +31,9 @@ func TestNoticeRulesFailClosed(t *testing.T) {
 	}
 	for _, change := range []func(map[string]any){
 		func(m map[string]any) { delete(m, noticeSetting) },
+		func(m map[string]any) { delete(obj(m, noticeSetting), NoticePenalty) },
+		func(m map[string]any) { delete(obj(m, noticeSetting), NoticeInterest) },
+		func(m map[string]any) { delete(obj(m, noticeSetting), NoticePenaltyCorrection) },
 		func(m map[string]any) { delete(obj(m, noticeSetting), "filing_draft_discarded") },
 		func(m map[string]any) { obj(m, noticeSetting)["*"] = map[string]any{} },
 		func(m map[string]any) {
