@@ -56,7 +56,7 @@ func (p *refundApproval) approve(ctx context.Context) error {
 	}
 	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
 		Target: p.root.reference, TargetKind: requestTarget, TargetRevision: p.root.revision + 1,
-		PreviousRevision: p.root.revision, PreviousState: p.root.state, NextState: next, Action: "refund_ready",
+		PreviousRevision: p.root.revision, PreviousState: p.root.state, NextState: next, Action: "refund_" + next,
 		Actor: paymentcontract.Source, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: p.eventID, Metadata: map[string]any{voucherNumberKey: voucher, "net_residual": p.ready.NetResidual},
 	})
