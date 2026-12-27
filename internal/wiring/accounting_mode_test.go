@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 func TestAccountingModeNormalizesAndDefaults(t *testing.T) {
@@ -34,40 +35,49 @@ func TestAccountingModeNormalizesAndDefaults(t *testing.T) {
 	}
 }
 
+type accountingModeRefusalCase struct {
+	name string
+	mode AccountingMode
+	env  string
+}
+
 func TestAccountingModeRefusesUnknownValue(t *testing.T) {
 	t.Parallel()
 	_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
-	c, pack := wiringPack(t)
 	base := fullEnvironment(t)
-	for _, tc := range []struct {
-		name string
-		mode AccountingMode
-		env  string
-	}{
+	for _, tc := range []accountingModeRefusalCase{
 		{name: "option", mode: "other"},
 		{name: "environment", env: "other"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			env := maps.Clone(base)
-			if tc.env != "" {
-				env[AccountingModeEnv] = tc.env
-			}
-			opts := []BuildOption{WithFilingStore(filingStore), WithAccountingStore(ledgerStore)}
-			if tc.mode != "" {
-				opts = append(opts, WithAccountingMode(tc.mode))
-			}
-			services, err := Build(registry, pack, c, func(key string) string { return env[key] },
-				slog.New(slog.DiscardHandler), opts...)
-			if err == nil || services != nil {
-				t.Fatalf("Build = %v, %v; want refusal", services, err)
-			}
-			for _, allowed := range []string{`"simulated"`, `"real"`} {
-				if !strings.Contains(err.Error(), allowed) {
-					t.Fatalf("Build error = %q, want it to name %s", err, allowed)
-				}
-			}
+			assertAccountingModeRefused(t, registry, filingStore, ledgerStore, base, tc)
 		})
+	}
+}
+
+func assertAccountingModeRefused(t *testing.T, registry, filingStore, ledgerStore *store.Store,
+	base map[string]string, tc accountingModeRefusalCase,
+) {
+	t.Helper()
+	c, pack := wiringPack(t)
+	env := maps.Clone(base)
+	if tc.env != "" {
+		env[AccountingModeEnv] = tc.env
+	}
+	opts := []BuildOption{WithFilingStore(filingStore), WithAccountingStore(ledgerStore)}
+	if tc.mode != "" {
+		opts = append(opts, WithAccountingMode(tc.mode))
+	}
+	services, err := Build(registry, pack, c, func(key string) string { return env[key] },
+		slog.New(slog.DiscardHandler), opts...)
+	if err == nil || services != nil {
+		t.Fatalf("Build = %v, %v; want refusal", services, err)
+	}
+	for _, allowed := range []string{`"simulated"`, `"real"`} {
+		if !strings.Contains(err.Error(), allowed) {
+			t.Fatalf("Build error = %q, want it to name %s", err, allowed)
+		}
 	}
 }
 
@@ -175,51 +185,58 @@ func TestAccountingModeKeepsTaskRoutingOnLocalRouter(t *testing.T) {
 	}
 }
 
+type accountingModeReadinessCase struct {
+	name string
+	env  string
+	want AccountingMode
+}
+
 func TestAccountingModeReadinessReportsSelectedMode(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		env  string
-		want AccountingMode
-	}{
+	for _, tc := range []accountingModeReadinessCase{
 		{name: "default", want: AccountingModeSimulated},
 		{name: "real", env: string(AccountingModeReal), want: AccountingModeReal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
-			c, pack := wiringPack(t)
-			env := fullEnvironment(t)
-			if tc.env != "" {
-				env[AccountingModeEnv] = tc.env
-			}
-			logger := slog.New(slog.DiscardHandler)
-			services, err := Build(registry, pack, c, func(key string) string { return env[key] }, logger,
-				WithFilingStore(filingStore), WithAccountingStore(ledgerStore))
-			if err != nil {
-				t.Fatalf("Build: %v", err)
-			}
-			if services.AccountingMode != tc.want {
-				t.Fatalf("AccountingMode = %q, want %q", services.AccountingMode, tc.want)
-			}
-			stores := &Stores{Registry: registry, Filing: filingStore, Accounting: ledgerStore}
-			if details := stores.ReadinessDetails(); details != nil {
-				t.Fatalf("readiness details before selection = %v, want nil", details)
-			}
-			stores.SetAccountingMode(services.AccountingMode)
-			h := NewHTTPServer(c, stores, logger,
-				auth.NewSyntheticResolver(DemoPrincipals()), Routes(pack, services)).Handler
-			rec := serve(t, h, http.MethodGet, "/readyz", "", "")
-			if rec.Code != http.StatusOK {
-				t.Fatalf("/readyz = %d, want 200: %s", rec.Code, rec.Body.String())
-			}
-			var body map[string]string
-			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-				t.Fatalf("decode readyz: %v", err)
-			}
-			if body["status"] != "ready" || body["accounting_mode"] != string(tc.want) {
-				t.Fatalf("readyz body = %v, want ready and accounting_mode %s", body, tc.want)
-			}
+			assertAccountingModeReadiness(t, tc)
 		})
+	}
+}
+
+func assertAccountingModeReadiness(t *testing.T, tc accountingModeReadinessCase) {
+	t.Helper()
+	_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
+	c, pack := wiringPack(t)
+	env := fullEnvironment(t)
+	if tc.env != "" {
+		env[AccountingModeEnv] = tc.env
+	}
+	logger := slog.New(slog.DiscardHandler)
+	services, err := Build(registry, pack, c, func(key string) string { return env[key] }, logger,
+		WithFilingStore(filingStore), WithAccountingStore(ledgerStore))
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	if services.AccountingMode != tc.want {
+		t.Fatalf("AccountingMode = %q, want %q", services.AccountingMode, tc.want)
+	}
+	stores := &Stores{Registry: registry, Filing: filingStore, Accounting: ledgerStore}
+	if details := stores.ReadinessDetails(); details != nil {
+		t.Fatalf("readiness details before selection = %v, want nil", details)
+	}
+	stores.SetAccountingMode(services.AccountingMode)
+	h := NewHTTPServer(c, stores, logger,
+		auth.NewSyntheticResolver(DemoPrincipals()), Routes(pack, services)).Handler
+	rec := serve(t, h, http.MethodGet, "/readyz", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("/readyz = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode readyz: %v", err)
+	}
+	if body["status"] != "ready" || body["accounting_mode"] != string(tc.want) {
+		t.Fatalf("readyz body = %v, want ready and accounting_mode %s", body, tc.want)
 	}
 }
