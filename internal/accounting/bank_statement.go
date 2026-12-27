@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -18,12 +19,14 @@ import (
 )
 
 const (
-	bankStatementKind          = "bank_statement"
-	bankStatementLoaded        = "loaded"
-	bankStatementLineUnmatched = "unmatched"
-	reconcileBank              = "reconcile_bank"
-	reasonSequenceGap          = "sequence_gap"
-	reasonOpeningBalanceChange = "opening_balance_mismatch"
+	bankStatementKind            = "bank_statement"
+	bankStatementLoaded          = "loaded"
+	bankStatementLineUnexplained = "unexplained"
+	bankStatementLineMatched     = "matched"
+	bankStatementLineExplained   = "explained"
+	reconcileBank                = "reconcile_bank"
+	reasonSequenceGap            = "sequence_gap"
+	reasonOpeningBalanceChange   = "opening_balance_mismatch"
 )
 
 // BankStatement is a loaded bank file with its entry lines. Statements carry
@@ -43,15 +46,19 @@ type BankStatement struct {
 }
 
 // BankStatementLine is one signed entry from a bank file. BatchEntryReference
-// names the batch entry that an itemised line belongs to.
+// names the batch entry that an itemised line belongs to. LedgerLines lists the
+// cash lines currently matched to it.
 type BankStatementLine struct {
-	EntryReference      string `json:"entry_reference"`
-	BatchEntryReference string `json:"batch_entry_reference,omitempty"`
-	ValueOn             string `json:"value_on"`
-	Amount              string `json:"amount"`
-	ReferenceText       string `json:"reference_text"`
-	State               string `json:"state"`
-	Revision            int    `json:"revision"`
+	LineReference       string   `json:"line_reference"`
+	EntryReference      string   `json:"entry_reference"`
+	BatchEntryReference string   `json:"batch_entry_reference,omitempty"`
+	ValueOn             string   `json:"value_on"`
+	Amount              string   `json:"amount"`
+	ReferenceText       string   `json:"reference_text"`
+	State               string   `json:"state"`
+	ExplainedReason     string   `json:"explained_reason,omitempty"`
+	LedgerLines         []string `json:"ledger_lines,omitempty"`
+	Revision            int      `json:"revision"`
 }
 
 type bankStatements struct {
@@ -87,7 +94,11 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, c
 		if err != nil || parsed.Kind != bankfile.KindStatement {
 			return err
 		}
-		return matchBankAccount(ctx, tx, s.pack, bankAccount, actorID)
+		if err := matchBankAccount(ctx, tx, s.pack, bankAccount, actorID); err != nil {
+			return err
+		}
+		result, err = s.selectStatement(ctx, tx, result.Reference)
+		return err
 	})
 	return result, err
 }
@@ -229,9 +240,10 @@ func (s bankStatements) insertLines(ctx context.Context, tx pgx.Tx, statementID 
 		}
 		ids[line.EntryReference] = id
 		result.Lines = append(result.Lines, BankStatementLine{
+			LineReference:  strconv.FormatInt(id, 10),
 			EntryReference: line.EntryReference, BatchEntryReference: line.BatchEntryReference,
 			ValueOn: line.ValueOn, Amount: amount, ReferenceText: line.ReferenceText,
-			State: bankStatementLineUnmatched, Revision: 1,
+			State: bankStatementLineUnexplained, Revision: 1,
 		})
 	}
 	return nil
@@ -348,22 +360,53 @@ func (s bankStatements) selectStatement(ctx context.Context, tx pgx.Tx, ref stri
 			return BankStatement{}, err
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT l.entry_reference, to_char(l.value_on, 'YYYY-MM-DD'),
-		l.amount_minor, l.reference_text, l.state, l.revision, COALESCE(p.entry_reference, '')
+	result.Lines, err = s.selectStatementLines(ctx, tx, id)
+	return result, err
+}
+
+func (s bankStatements) selectStatementLines(ctx context.Context, tx pgx.Tx, statementID int64) ([]BankStatementLine, error) {
+	matches, err := statementLiveMatches(ctx, tx, statementID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT l.id, l.entry_reference, to_char(l.value_on, 'YYYY-MM-DD'),
+		l.amount_minor, l.reference_text, l.state, l.revision, COALESCE(p.entry_reference, ''),
+		COALESCE(l.explained_reason, '')
 		FROM bank_statement_line l
 		LEFT JOIN bank_statement_line p ON p.id = l.parent_line_id
-		WHERE l.statement_id=$1 ORDER BY l.id`, id)
+		WHERE l.statement_id=$1 ORDER BY l.id`, statementID)
 	if err != nil {
-		return BankStatement{}, err
+		return nil, err
 	}
-	result.Lines, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (BankStatementLine, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (BankStatementLine, error) {
 		var line BankStatementLine
-		var amount int64
-		if err := row.Scan(&line.EntryReference, &line.ValueOn, &amount,
-			&line.ReferenceText, &line.State, &line.Revision, &line.BatchEntryReference); err != nil {
+		var id, amount int64
+		if err := row.Scan(&id, &line.EntryReference, &line.ValueOn, &amount,
+			&line.ReferenceText, &line.State, &line.Revision, &line.BatchEntryReference,
+			&line.ExplainedReason); err != nil {
 			return line, err
 		}
+		line.LineReference = strconv.FormatInt(id, 10)
+		line.LedgerLines = matches[id]
 		return line, formatLedgerAmounts(s.pack, ledgerAmount{amount, &line.Amount})
 	})
-	return result, err
+}
+
+func statementLiveMatches(ctx context.Context, tx pgx.Tx, statementID int64) (map[int64][]string, error) {
+	rows, err := tx.Query(ctx, `SELECT m.statement_line_id, m.ledger_line_id
+		FROM bank_match m
+		JOIN bank_statement_line l ON l.id = m.statement_line_id
+		WHERE l.statement_id = $1
+		  AND NOT EXISTS (SELECT 1 FROM bank_match_removal r WHERE r.match_id = m.id)
+		ORDER BY m.id`, statementID)
+	if err != nil {
+		return nil, err
+	}
+	matches := make(map[int64][]string)
+	var lineID, ledgerLineID int64
+	_, err = pgx.ForEachRow(rows, []any{&lineID, &ledgerLineID}, func() error {
+		matches[lineID] = append(matches[lineID], strconv.FormatInt(ledgerLineID, 10))
+		return nil
+	})
+	return matches, err
 }

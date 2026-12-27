@@ -415,6 +415,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_liabilities_liability_penalties",
 		"post_api_v1_accounting_requests_request_decision", "post_api_v1_ledger_vouchers",
 		"post_api_v1_cash_lines_line_bank_reference",
+		"post_api_v1_bank_statement_lines_line_match", "delete_api_v1_bank_statement_lines_line_match",
+		"post_api_v1_bank_statement_lines_line_explanation",
 		"post_api_v1_accounting_requests_request_submission", "post_api_v1_accounting_requests_request_cancellation":
 		want = true
 	}
@@ -682,6 +684,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	}{
 		"CreateDraftRequest":                    {createReqType, []string{"kind", "purpose", "profile"}},
 		"BankReferenceRequest":                  {reflect.TypeOf(accounting.BankReferenceRequest{}), []string{"bank_reference"}},
+		"BankStatementLineMatchRequest":         {reflect.TypeOf(accounting.BankStatementLineMatchRequest{}), []string{"ledger_lines"}},
+		"BankStatementLineExplanationRequest":   {reflect.TypeOf(accounting.BankStatementLineExplanationRequest{}), []string{"reason"}},
 		"CreditSweepRequest":                    {reflect.TypeOf(accounting.CreditSweepRequest{}), nil},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
