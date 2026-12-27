@@ -31,6 +31,10 @@
     "suspense": {"alertAfterDays": 30},
     "statements": {"credentialType": "StatementOfAccountCredential", "deliveryChannels": ["portal", "email", "post", "print"]},
     "reports": {
+      "refundAgeBands": [
+        {"code": "0-30", "fromDays": 0, "toDays": 30},
+        {"code": "over-30", "fromDays": 31}
+      ],
       "arrearsAgeBands": [
         {"code": "0-30", "fromDays": 0, "toDays": 30},
         {"code": "31-60", "fromDays": 31, "toDays": 60},

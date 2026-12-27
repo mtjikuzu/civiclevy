@@ -17,6 +17,10 @@ func TestAccountingReportsValidateAgeBands(t *testing.T) {
 	}{
 		{"missing bands", func(a map[string]any) { delete(a, "reports") }},
 		{"empty bands", func(a map[string]any) { obj(a, "reports")["arrearsAgeBands"] = []any{} }},
+		{"missing refund bands", func(a map[string]any) { delete(obj(a, "reports"), "refundAgeBands") }},
+		{"refund gap", func(a map[string]any) {
+			arr(obj(a, "reports"), "refundAgeBands")[1].(map[string]any)["fromDays"] = 40
+		}},
 		{"bad code", func(a map[string]any) { ageBands(a)[0].(map[string]any)["code"] = "Bad Code" }},
 		{"duplicate code", func(a map[string]any) {
 			ageBands(a)[1].(map[string]any)["code"] = ageBands(a)[0].(map[string]any)["code"]

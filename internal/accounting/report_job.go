@@ -16,7 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-// ReportSnapshots builds the daily arrears age report off the request path.
+// ReportSnapshots builds the daily arrears and refund age reports off the request path.
 type ReportSnapshots struct {
 	Store *Store
 	Pack  *countrypack.Pack
@@ -27,7 +27,7 @@ type ReportSnapshots struct {
 func (ReportSnapshots) Name() string { return reportSnapshotsKind }
 
 // RunDaily resumes an unfinished build at its own cutoff, then builds the
-// report for the most recently ended local day.
+// reports for the most recently ended local day.
 func (r ReportSnapshots) RunDaily(ctx context.Context, _ string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -85,7 +85,7 @@ func (r ReportSnapshots) item() JobItem {
 			return "", err
 		}
 		if !found {
-			return "", completeReportSnapshot(ctx, tx, snap, r.Clock.Now())
+			return "", r.finishReports(ctx, tx, snap, run.AsOf[:7])
 		}
 		added, err := r.accountRows(ctx, tx, account, snap.Cutoff)
 		if err != nil {
@@ -97,6 +97,14 @@ func (r ReportSnapshots) item() JobItem {
 		}
 		return strconv.FormatInt(account.ID, 10), nil
 	}
+}
+
+// Publish both kinds atomically with the final job checkpoint.
+func (r ReportSnapshots) finishReports(ctx context.Context, tx pgx.Tx, arrears reportSnapshotRecord, month string) error {
+	if err := r.publishRefundReport(ctx, tx, arrears.Cutoff, month); err != nil {
+		return err
+	}
+	return completeReportSnapshot(ctx, tx, arrears, r.Clock.Now())
 }
 
 func (r ReportSnapshots) openBuildingSnapshot(ctx context.Context, tx pgx.Tx, run JobRun) (reportSnapshotRecord, error) {
@@ -578,10 +586,14 @@ func ageBandFor(day, refDay string, bands []countrypack.AgeBand) (string, error)
 	if age < 0 {
 		age = 0
 	}
+	return reportBandCode(age, bands), nil
+}
+
+func reportBandCode(age int, bands []countrypack.AgeBand) string {
 	for _, band := range bands {
 		if age >= band.FromDays && (band.ToDays == nil || age <= *band.ToDays) {
-			return band.Code, nil
+			return band.Code
 		}
 	}
-	return bands[len(bands)-1].Code, nil
+	return bands[len(bands)-1].Code
 }

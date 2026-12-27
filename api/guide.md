@@ -1534,8 +1534,27 @@ Only a `finished` run has a finish time.
 Use `GET /api/v1/accounting-reports/arrears` to read the latest complete
 arrears age report snapshot. The daily job builds it from account snapshots
 at a frozen cutoff, with stock and flow by tax type and age band, split into
-`collectable`, `disputed`, `held` and `written_off`. A build in progress is
-never returned: the reply is the last complete snapshot with its cutoff, or
+`collectable`, `disputed`, `held` and `written_off`.
+
+Use `GET /api/v1/accounting-reports/refund` for refund payables at the same
+cutoff. Each `open` stock row identifies one payable. Its `amount` includes
+the cumulative `refund.delay_interest` credited to it. Compare `total` with
+the refund payable balance in the trial balance at that cutoff.
+
+The job counts local calendar days from approval to settlement or cutoff.
+It groups each payable using `accounting.reports.refundAgeBands` and sets
+`refund.beyond_limit` when `refund.age_days` exceeds `age_limit_days` from
+`accounting.refunds.ageLimitDays`. With the illustrative 30-day limit, day
+30 is within the limit and day 35 falls in `over-30`. Age alone never
+triggers an interest credit.
+
+Refund `flow_month` is the month of the last ended local day, so a run on
+the first of a month includes the previous day's settlements. For each
+refund with movements that month, `raised` includes new principal and
+interest credits and `cleared` shows payments. A settled refund appears
+in flow as `settled` and leaves stock.
+
+For either kind, the reply is the last complete snapshot with its cutoff, or
 `409` with `report_not_ready` when none exists. An unknown kind answers
 `422` with `report_kind_unknown` at `/kind`. Only officers with
 `read_account` permission may read a report.

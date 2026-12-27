@@ -31,16 +31,17 @@ const (
 	categoryWrittenOff  = "written_off"
 )
 
-// ReportView is the published arrears age report at its cutoff.
+// ReportView is a published age report at its cutoff.
 type ReportView struct {
-	Kind      string           `json:"kind"`
-	Currency  string           `json:"currency"`
-	Cutoff    time.Time        `json:"cutoff"`
-	FlowMonth string           `json:"flow_month"`
-	AgeBands  []ReportAgeBand  `json:"age_bands"`
-	Stock     []ReportStockRow `json:"stock"`
-	Flow      []ReportFlowRow  `json:"flow"`
-	Total     string           `json:"total"`
+	Kind         string           `json:"kind"`
+	Currency     string           `json:"currency"`
+	Cutoff       time.Time        `json:"cutoff"`
+	FlowMonth    string           `json:"flow_month"`
+	AgeLimitDays int              `json:"age_limit_days,omitempty"`
+	AgeBands     []ReportAgeBand  `json:"age_bands"`
+	Stock        []ReportStockRow `json:"stock"`
+	Flow         []ReportFlowRow  `json:"flow"`
+	Total        string           `json:"total"`
 }
 
 // ReportAgeBand is one inclusive age band measured in days.
@@ -52,30 +53,34 @@ type ReportAgeBand struct {
 
 // ReportStockRow is one category's stock for a tax type and age band.
 type ReportStockRow struct {
-	TaxType  string `json:"tax_type"`
-	AgeBand  string `json:"age_band"`
-	Category string `json:"category"`
-	Amount   string `json:"amount"`
+	TaxType  string        `json:"tax_type"`
+	AgeBand  string        `json:"age_band"`
+	Category string        `json:"category"`
+	Amount   string        `json:"amount"`
+	Refund   *ReportRefund `json:"refund,omitempty"`
 }
 
 // ReportFlowRow is one category's movement in the flow month.
 type ReportFlowRow struct {
-	TaxType  string `json:"tax_type"`
-	AgeBand  string `json:"age_band"`
-	Category string `json:"category"`
-	Raised   string `json:"raised"`
-	Cleared  string `json:"cleared"`
+	TaxType  string        `json:"tax_type"`
+	AgeBand  string        `json:"age_band"`
+	Category string        `json:"category"`
+	Raised   string        `json:"raised"`
+	Cleared  string        `json:"cleared"`
+	Refund   *ReportRefund `json:"refund,omitempty"`
 }
 
 // reportRow is the stored row shape in report_snapshot.rows.
 type reportRow struct {
-	Section      string `json:"section"`
-	TaxType      string `json:"tax_type"`
-	AgeBand      string `json:"age_band"`
-	Category     string `json:"category"`
-	AmountMinor  int64  `json:"amount_minor,omitempty"`
-	RaisedMinor  int64  `json:"raised_minor,omitempty"`
-	ClearedMinor int64  `json:"cleared_minor,omitempty"`
+	Section      string              `json:"section"`
+	TaxType      string              `json:"tax_type"`
+	AgeBand      string              `json:"age_band"`
+	Category     string              `json:"category"`
+	AmountMinor  int64               `json:"amount_minor,omitempty"`
+	RaisedMinor  int64               `json:"raised_minor,omitempty"`
+	ClearedMinor int64               `json:"cleared_minor,omitempty"`
+	Refund       *ReportRefund       `json:"refund,omitempty"`
+	Policy       *refundReportPolicy `json:"policy,omitempty"`
 }
 
 type reportSnapshotRecord struct {
@@ -114,28 +119,51 @@ func scanReportSnapshot(row pgx.Row) (reportSnapshotRecord, error) {
 	return snap, nil
 }
 
-func formatReportView(pack *countrypack.Pack, snap reportSnapshotRecord) (ReportView, error) {
+func reportHeader(pack *countrypack.Pack, snap reportSnapshotRecord) (ReportView, error) {
+	report := ReportView{
+		Kind: snap.Kind, Currency: pack.Currency, Cutoff: snap.Cutoff,
+		Stock: []ReportStockRow{}, Flow: []ReportFlowRow{},
+	}
+	if snap.Kind == refundKind {
+		if len(snap.Rows) == 0 || snap.Rows[0].Section != refundPolicySection || snap.Rows[0].Policy == nil {
+			return ReportView{}, errors.New("missing refund report policy")
+		}
+		policy := snap.Rows[0].Policy
+		report.AgeBands, report.AgeLimitDays, report.FlowMonth = policy.Bands, policy.Limit, policy.Month
+		return report, nil
+	}
 	day, err := pack.LocalDay(snap.Cutoff)
 	if err != nil {
 		return ReportView{}, err
 	}
-	report := ReportView{
-		Kind: snap.Kind, Currency: pack.Currency, Cutoff: snap.Cutoff,
-		FlowMonth: day[:7], AgeBands: reportAgeBands(pack),
-		Stock: []ReportStockRow{}, Flow: []ReportFlowRow{},
+	report.FlowMonth = day[:7]
+	report.AgeBands = reportAgeBands(pack.Accounting.Reports.ArrearsAgeBands)
+	return report, nil
+}
+
+func formatReportView(pack *countrypack.Pack, snap reportSnapshotRecord) (ReportView, error) {
+	report, err := reportHeader(pack, snap)
+	if err != nil {
+		return ReportView{}, err
 	}
-	var total int64
+	total, err := packMoney(pack, 0)
+	if err != nil {
+		return ReportView{}, err
+	}
 	for _, row := range snap.Rows {
 		switch row.Section {
 		case reportStockSection:
-			amount, err := reportAmount(pack, row.AmountMinor)
+			amount, err := packMoney(pack, row.AmountMinor)
+			if err != nil {
+				return ReportView{}, err
+			}
+			total, err = total.Add(amount)
 			if err != nil {
 				return ReportView{}, err
 			}
 			report.Stock = append(report.Stock, ReportStockRow{
-				TaxType: row.TaxType, AgeBand: row.AgeBand, Category: row.Category, Amount: amount,
+				TaxType: row.TaxType, AgeBand: row.AgeBand, Category: row.Category, Amount: amount.String(), Refund: row.Refund,
 			})
-			total += row.AmountMinor
 		case reportFlowSection:
 			flow, err := formatFlowRow(pack, row)
 			if err != nil {
@@ -144,8 +172,8 @@ func formatReportView(pack *countrypack.Pack, snap reportSnapshotRecord) (Report
 			report.Flow = append(report.Flow, flow)
 		}
 	}
-	report.Total, err = reportAmount(pack, total)
-	return report, err
+	report.Total = total.String()
+	return report, nil
 }
 
 func formatFlowRow(pack *countrypack.Pack, row reportRow) (ReportFlowRow, error) {
@@ -156,7 +184,7 @@ func formatFlowRow(pack *countrypack.Pack, row reportRow) (ReportFlowRow, error)
 	}
 	return ReportFlowRow{
 		TaxType: row.TaxType, AgeBand: row.AgeBand, Category: row.Category,
-		Raised: raised, Cleared: cleared,
+		Raised: raised, Cleared: cleared, Refund: row.Refund,
 	}, nil
 }
 
@@ -166,8 +194,7 @@ func reportAmount(pack *countrypack.Pack, minor int64) (string, error) {
 	return amount, err
 }
 
-func reportAgeBands(pack *countrypack.Pack) []ReportAgeBand {
-	bands := pack.Accounting.Reports.ArrearsAgeBands
+func reportAgeBands(bands []countrypack.AgeBand) []ReportAgeBand {
 	out := make([]ReportAgeBand, 0, len(bands))
 	for _, band := range bands {
 		item := ReportAgeBand{Code: band.Code, FromDays: band.FromDays}

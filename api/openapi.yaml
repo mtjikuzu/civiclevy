@@ -6477,9 +6477,9 @@ paths:
       operationId: get_api_v1_accounting_reports_kind
       tags: [Accounting]
       summary: Read the latest complete Accounting report snapshot
-      description: Returns the last complete arrears age report snapshot with its cutoff. Reads never build or recompute a snapshot and never return a part-built one. An unknown kind answers 422 report_kind_unknown at /kind; when no complete snapshot exists the reply is 409 report_not_ready.
+      description: Returns the last complete arrears or refund age report snapshot with its cutoff. The refund report lists each open payable in stock and movements in the month of the most recently ended local day in flow. Reads never build or recompute a snapshot and never return a part-built one. An unknown kind answers 422 report_kind_unknown at /kind; when no complete snapshot exists the reply is 409 report_not_ready.
       parameters:
-        - { name: kind, in: path, required: true, schema: { type: string }, example: arrears }
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [arrears, refund] }, example: arrears }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
@@ -16424,7 +16424,8 @@ components:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]
       properties:
-        kind: { type: string, enum: [arrears] }
+        kind: { type: string, enum: [arrears, refund] }
+        age_limit_days: { type: integer, minimum: 1, description: Inclusive age limit for refund payables. }
         currency: { type: string }
         cutoff: { type: string, format: date-time }
         flow_month: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
@@ -16445,13 +16446,22 @@ components:
         code: { type: string }
         from_days: { type: integer, minimum: 0 }
         to_days: { type: integer, minimum: 0, description: Inclusive upper bound; absent for the oldest open-ended band. }
+    AccountingReportRefund:
+      type: object
+      required: [refund_reference, age_days, beyond_limit, delay_interest]
+      properties:
+        refund_reference: { type: string }
+        age_days: { type: integer, minimum: 0, description: Local calendar days from approval to settlement or cutoff. }
+        beyond_limit: { type: boolean, description: True when age_days exceeds age_limit_days. }
+        delay_interest: { type: string, description: Cumulative delay interest already included in the payable. }
     AccountingReportStock:
       type: object
       required: [tax_type, age_band, category, amount]
       properties:
         tax_type: { type: string }
         age_band: { type: string }
-        category: { type: string, enum: [collectable, disputed, held, written_off] }
+        category: { type: string, enum: [collectable, disputed, held, written_off, open] }
+        refund: { $ref: '#/components/schemas/AccountingReportRefund' }
         amount: { type: string, description: Amount in the pack currency at the pack scale. }
     AccountingReportFlow:
       type: object
@@ -16459,9 +16469,10 @@ components:
       properties:
         tax_type: { type: string }
         age_band: { type: string }
-        category: { type: string, enum: [collectable, disputed, held, written_off] }
-        raised: { type: string, description: Debit movements recorded in the flow month. }
-        cleared: { type: string, description: Credit movements recorded in the flow month. }
+        category: { type: string, enum: [collectable, disputed, held, written_off, open, settled] }
+        refund: { $ref: '#/components/schemas/AccountingReportRefund' }
+        raised: { type: string, description: Arrears debits or refund payable credits recorded in the flow month. }
+        cleared: { type: string, description: Arrears credits or refund settlements recorded in the flow month. }
     AccountingImport:
       type: object
       required: [state, handoff_reference, journal_reference, handoffs_imported, entries_imported, simulated_handoffs, simulated_entries, simulated_acknowledgements, real_handoffs, real_entries, real_acknowledgements, revision]
