@@ -80,6 +80,10 @@ func publishSettled(ctx context.Context, tx pgx.Tx, id string, at time.Time, r a
 	return accountingcontract.AppendReply(ctx, tx, "refund-settled-"+id, "refund_settled", r.RefundReference, at, r)
 }
 
+func publishBooked(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.PlanBooked) error {
+	return accountingcontract.AppendReply(ctx, tx, "plan-booked-"+id, "plan_booked", r.PlanReference, at, r)
+}
+
 func publishReturned(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundJournal) error {
 	return accountingcontract.AppendReply(ctx, tx, "refund-returned-"+id, "refund_returned", r.RefundReference, at, r)
 }
@@ -99,6 +103,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 		accounting.RefundInterestHandler(),
 		accounting.ReallocationHandler(),
 	}
+	handlers = append(handlers, accounting.PlanHandlers()...)
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)
 	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publishRefusal)...)
 	handlers = append(handlers, accounting.ChargeHandlers(pack, c)...)
@@ -109,7 +114,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 // Check ownership before routing other sources to the Filing handoff receiver.
 // Problem reports, verification releases and reservations have no posting rule.
 func accountingMessages(handoffs delivery.EventSender, service *accounting.Service,
-	problems accounting.ProblemReceiver, holds accounting.Holds, refunds accounting.RefundReservations,
+	problems accounting.ProblemReceiver, holds accounting.Holds, refunds accounting.RefundReservations, plans accounting.PlanActivations,
 ) delivery.EventSender {
 	return delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		action, prefixed := strings.CutPrefix(event.Type, paymentcontract.TypePrefix)
@@ -140,6 +145,8 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 			return refunds.Return(ctx, service, event.ID, action, msg.RefundReference)
 		case *paymentcontract.RefundHoldReleased:
 			return holds.ReleaseRefund(ctx, event.ID, msg.CreditReference)
+		case *paymentcontract.PlanActivated:
+			return plans.Activate(ctx, service, event.ID, msg)
 		case *paymentcontract.PaymentProblemReported:
 			return problems.Receive(ctx, event.ID, msg)
 		case *paymentcontract.TouristRefundPaid:

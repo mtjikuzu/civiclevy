@@ -167,7 +167,12 @@ func (a *allocationPosting) post(ctx context.Context) error {
 }
 
 func settleCredit(ctx context.Context, tx pgx.Tx, journal postedJournal, id int64, reference, action string) error {
-	changes, err := updateSettlements(ctx, tx, id)
+	return settleCreditSide(ctx, tx, journal, id, reference, action, "")
+}
+
+// A side limits the recomputation to the liabilities that the entry credits or debits.
+func settleCreditSide(ctx context.Context, tx pgx.Tx, journal postedJournal, id int64, reference, action, side string) error {
+	changes, err := updateSettlementsOnSide(ctx, tx, id, side)
 	if err != nil {
 		return err
 	}

@@ -45,6 +45,7 @@ func (f *assessmentFixture) setupAssessmentStore(t *testing.T, c clock.Clock, st
 		RefundHandler(), RefundReversalHandler(), RefundInterestHandler())
 	handlers = append(handlers, AssessmentHandlers(f.Pack, c)...)
 	handlers = append(handlers, ChargeHandlers(f.Pack, c)...)
+	handlers = append(handlers, PlanHandlers()...)
 	s, err := NewService(func(kind string) bool {
 		_, err := f.Pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, f.Pack.ValidFrom)
 		return err == nil
