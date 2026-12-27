@@ -122,9 +122,8 @@ func TestBalanceRequiresCompleteJournalEvidence(t *testing.T) {
 		t.Fatalf("reserve = %+v", r)
 	}
 	f.balanceFixtureSQL(t, `
-		CREATE TABLE accounting.import_progress (state text);
 		CREATE TABLE accounting.plan_marker (account_id bigint, plan_reference text, state text, activated_on date);
-		INSERT INTO accounting.import_progress VALUES ('running');
+		INSERT INTO accounting.import_progress (state) VALUES ('running');
 		INSERT INTO accounting.recalculation (liability_id, from_day, cause, queued_at, done_at)
 		VALUES (42,'2026-01-01','test','2026-01-30','2026-02-02');
 		INSERT INTO accounting.plan_marker SELECT id,'PLAN-1','active','2026-02-01' FROM accounting.taxpayer_account;

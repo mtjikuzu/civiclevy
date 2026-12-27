@@ -184,9 +184,7 @@ func TestRefundableSearchUnavailableAndIncomplete(t *testing.T) {
 		t.Fatalf("unavailable = %+v", p)
 	}
 	h = NewAccountHandler(f.store, f.pack, f.clock, nil)
-	f.balanceFixtureSQL(t, `CREATE TABLE accounting.import_progress (state text);
-		GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime;
-		INSERT INTO accounting.import_progress VALUES ('running');`)
+	f.balanceFixtureSQL(t, `INSERT INTO accounting.import_progress (state) VALUES ('running')`)
 	getLedgerResource(t, h, accountOfficer(), refundableSearchURL+"?minimum=0.00", http.StatusServiceUnavailable, &p)
 	if len(p.Errors) != 1 || p.Errors[0].Reason != "balance_incomplete" {
 		t.Fatalf("incomplete = %+v", p)
@@ -366,9 +364,7 @@ func TestRefundableBalanceQueryRejectsInvalidInputAndIncompleteEvidence(t *testi
 	if _, err := q.RefundableBalance(t.Context(), "tp-1", time.Time{}); !errors.Is(err, ErrBalanceUnavailable) {
 		t.Fatalf("zero cutoff = %v", err)
 	}
-	f.balanceFixtureSQL(t, `CREATE TABLE accounting.import_progress (state text);
-		GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime;
-		INSERT INTO accounting.import_progress VALUES ('running');`)
+	f.balanceFixtureSQL(t, `INSERT INTO accounting.import_progress (state) VALUES ('running')`)
 	if _, err := q.RefundableBalance(t.Context(), "tp-1", cutoff); !errors.Is(err, ErrBalanceIncomplete) {
 		t.Fatalf("incomplete evidence = %v", err)
 	}

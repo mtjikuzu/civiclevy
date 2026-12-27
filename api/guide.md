@@ -801,6 +801,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
+| GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
 | GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
@@ -1379,6 +1380,19 @@ never returned: the reply is the last complete snapshot with its cutoff, or
 `409` with `report_not_ready` when none exists. An unknown kind answers
 `422` with `report_kind_unknown` at `/kind`. Only officers with
 `read_account` permission may read a report.
+
+### Handoff import
+
+`civiclevy accounting-import` with `DATABASE_URL` set to the migrated
+deployment database prints the job run as JSON. Repeat
+the command to resume after a stop or catch up with new acknowledgements.
+
+`GET /api/v1/accounting-import` returns the cutover import watermark,
+committed counts and state. The import job pages the simulation's
+acknowledged handoffs in acknowledgement order and applies each through
+the real handoff handlers with the simulation's journal reference,
+publishing nothing. Accounting staff may read the progress.
+Other authenticated callers receive `403` with `role_missing`.
 
 ### Projection reconciliation
 
