@@ -10,13 +10,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
-const payableRaised = "raised"
+const (
+	payableRaised   = "raised"
+	refundApproved  = "refund_approved"
+	refundDisbursed = "refund_disbursed"
+)
 
 // RefundHandler owns both legs of a refund. Only approval spends taxpayer credit.
 func RefundHandler() MovementHandler {
 	return MovementHandler{Kind: refundKind, Handle: func(ctx context.Context, in MovementInstruction) error {
-		if in.settlement != nil {
-			return in.settlement.post(ctx)
+		if in.resolution != nil {
+			return in.resolution.disburse(ctx)
 		}
 		if in.refund == nil {
 			return domain.ErrMalformedPayload
@@ -95,7 +99,7 @@ func (p *refundApproval) postJournal(ctx context.Context, kind, source, voucher 
 	}
 	ref := p.reference
 	if kind == refundKind {
-		ref = refundEntryReference("refund_approved", ref)
+		ref = refundEntryReference(refundApproved, ref)
 	}
 	entry := postingEntry{MovementInstruction: MovementInstruction{Kind: kind, Source: source},
 		BusinessReference: ref, EffectiveOn: day, Parts: parts}
@@ -107,7 +111,7 @@ func (p *refundApproval) postJournal(ctx context.Context, kind, source, voucher 
 // Both legs share the refund movement kind. Keep plain approval references
 // and qualify any that could otherwise be mistaken for a settlement key.
 func refundEntryReference(message, ref string) string {
-	if message == "refund_approved" && !strings.Contains(ref, ":") {
+	if message == refundApproved && !strings.Contains(ref, ":") {
 		return ref
 	}
 	return message + ":" + ref

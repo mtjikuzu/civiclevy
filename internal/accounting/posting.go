@@ -76,7 +76,11 @@ type postingPart struct {
 	Debit, Credit    postingTarget
 	Earmark          *allocation.Earmark
 	TargetPeriod     *allocation.Earmark
-	original         *assessmentAccounts
+	original         *originalAccounts
+}
+
+type originalAccounts struct {
+	debit, credit string
 }
 
 type postingTarget struct {
@@ -314,7 +318,7 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 			if minor == 0 {
 				continue
 			}
-			// An assessment reversal must mirror the recorded chart leaves,
+			// A reversal must mirror the recorded chart leaves,
 			// including a credit grant or a rule from an earlier edition.
 			if part.original != nil {
 				rule.Debit, rule.Credit = part.original.credit, part.original.debit

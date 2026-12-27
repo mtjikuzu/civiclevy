@@ -40,7 +40,7 @@ func (s RefundReservations) applyApproval(ctx context.Context, tx pgx.Tx, servic
 		return "", err
 	}
 	at := s.Clock.Now().UTC().Truncate(time.Microsecond)
-	key := instructionKey{paymentcontract.Source, "refund_approved", in.RefundReference}
+	key := instructionKey{paymentcontract.Source, refundApproved, in.RefundReference}
 	refuse := func(reason string) (string, error) {
 		return "", key.refuse(ctx, tx, eventID, reason, refundKind, at, s.PublishRefusal)
 	}

@@ -22,6 +22,7 @@ type RefundReservations struct {
 	PublishReserved func(context.Context, pgx.Tx, string, time.Time, RefundReserved) error
 	PublishReady    func(context.Context, pgx.Tx, string, time.Time, RefundReady) error
 	PublishSettled  func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error
+	PublishReturned func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error
 	PublishRefusal  publishRefusal
 }
 
@@ -105,34 +106,27 @@ func (s RefundReservations) reserveCredits(ctx context.Context, tx pgx.Tx, event
 	return refundRefusal(reservationRefusal)
 }
 
-// Cancel releases only this refund's reservations. A repeated cancellation
-// cannot affect a subsequent journal for the taxpayer.
-func (s RefundReservations) Cancel(ctx context.Context, eventID, reference string) error {
-	if eventID == "" || !paymentcontract.Valid(&paymentcontract.Refund{RefundReference: reference}) {
-		return domain.ErrMalformedPayload
+// A pre-approval cancellation only releases reservations. A repeated
+// cancellation cannot affect a subsequent journal for the taxpayer.
+func (s RefundReservations) cancelReservation(ctx context.Context, p *refundResolution) error {
+	if p.root.state == cancelledState {
+		return nil
 	}
-	key := instructionKey{paymentcontract.Source, "refund_cancelled", reference}
-	return s.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		request, err := lockRefund(ctx, tx, reference)
-		if err != nil || request.state == cancelledState {
+	parts, err := activeRefundParts(ctx, p.tx, p.key.reference, p.root.account)
+	if err != nil {
+		return err
+	}
+	at := p.poster.clock.Now()
+	if p.root.state != approvedState || len(parts) == 0 {
+		return p.key.refuse(ctx, p.tx, p.eventID, "reservation_unknown", refundKind, at, s.PublishRefusal)
+	}
+	reservations := CreditReservations{Clock: p.poster.clock, Actor: paymentcontract.Source}
+	for _, part := range parts {
+		if err := reservations.Release(ctx, p.tx, part.ID, part.Revision); err != nil {
 			return err
 		}
-		at := s.Clock.Now()
-		parts, err := activeRefundParts(ctx, tx, reference, request.account)
-		if err != nil {
-			return err
-		}
-		if request.state != approvedState || len(parts) == 0 {
-			return key.refuse(ctx, tx, eventID, "reservation_unknown", refundKind, at, s.PublishRefusal)
-		}
-		reservations := CreditReservations{Clock: clock.NewFixedClock(at), Actor: paymentcontract.Source}
-		for _, part := range parts {
-			if err := reservations.Release(ctx, tx, part.ID, part.Revision); err != nil {
-				return err
-			}
-		}
-		return request.change(ctx, tx, cancelledState, eventID, at)
-	})
+	}
+	return p.root.change(ctx, p.tx, cancelledState, p.eventID, at)
 }
 
 // Approval here concerns the system reservation only. The refund claim and

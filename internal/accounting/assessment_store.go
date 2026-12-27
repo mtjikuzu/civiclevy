@@ -93,15 +93,10 @@ func (l assessedLiability) recordAssessment(ctx context.Context, tx pgx.Tx, r Li
 	return tx.SendBatch(ctx, &batch).Close()
 }
 
-// Each nonzero assessment posts one debit and one credit.
-type assessmentAccounts struct {
-	debit, credit string
-}
-
 func (l assessedLiability) reverseAssessment(ctx context.Context, tx pgx.Tx, accountID int64, ref string, entry *postingEntry) error {
 	var id, minor, creditID int64
 	var effective time.Time
-	var original assessmentAccounts
+	var original originalAccounts
 	err := tx.QueryRow(ctx, `SELECT e.id,e.effective_on,a.amount_minor,
 		coalesce(d.ledger_account,''),coalesce(c.ledger_account,''),coalesce(c.credit_id,0)
 		FROM ledger_entry e JOIN assessment a ON a.entry_id=e.id

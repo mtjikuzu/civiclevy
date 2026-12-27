@@ -77,6 +77,20 @@ func TestRefundDisbursementSettlesNetPayableOnce(t *testing.T) {
 	if open, err := openJournalRequest(ctx, p.store, p.Taxpayer, 0); err != nil || open != "" {
 		t.Fatalf("open journal after settlement = %q, %v", open, err)
 	}
+	replies.expectRefusal(t, s.Return(ctx, p.service, "late-failure", refundFailed, refundReference), "reservation_unknown")
+	if err := s.Return(ctx, p.service, "unclaimed", refundRecalled, refundReference); err != nil {
+		t.Fatal(err)
+	}
+	replies.expectRefusal(t, s.Return(ctx, p.service, "again", refundRecalled, refundReference), "refund_already_returned")
+	var returned bool
+	err := p.store.QueryRow(ctx, `SELECT f.state='returned' AND f.revision=3 AND
+		(SELECT count(*) FROM ledger_entry WHERE kind='refund_reversal')=2 AND
+		(SELECT count(*) FROM liability WHERE settlement='settled')=1 AND
+		(SELECT available_minor FROM credit_balance)=f.amount_minor
+		FROM refund_payable f WHERE f.refund_reference=$1`, refundReference).Scan(&returned)
+	if err != nil || !returned || len(replies.returned) != 1 {
+		t.Fatalf("expected one recall with intact set-off, returns = %+v, %v", replies.returned, err)
+	}
 }
 
 func assertUnpaid(t *testing.T, p assessmentFixture, ready RefundReady) {

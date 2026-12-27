@@ -71,13 +71,13 @@ func TestRefundSetOffSettlesOtherTaxOnce(t *testing.T) {
 	checkSetOff(t, p, 0, 1)
 	assertSetOffVoucher(t, p, child)
 	assertRefundPayable(t, p, assertReady(t, replies, "12500.00", 1))
-	if err := s.Cancel(ctx, "cancel", refundReference); err != nil {
+	if err := s.Return(ctx, p.service, "cancel", refundCancelled, refundReference); err != nil {
 		t.Fatal(err)
 	}
 	var available int64
 	err = p.store.QueryRow(ctx, "SELECT available_minor FROM credit_balance").Scan(&available)
-	if err != nil || available != 0 {
-		t.Fatalf("available after reservation consumption = %d, %v", available, err)
+	if err != nil || available != 12500_00 || len(replies.returned) != 1 {
+		t.Fatalf("available after cancellation = %d, returns = %+v, %v", available, replies.returned, err)
 	}
 }
 

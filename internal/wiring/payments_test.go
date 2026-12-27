@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,6 +81,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertRefundReady(t, enabled, svc.Dispatcher, accounting)
 	assertRefundInterest(t, enabled, svc.Dispatcher, accounting)
 	assertRefundSettled(t, enabled, svc.Dispatcher, accounting)
+	assertRefundRecalled(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -235,6 +237,52 @@ func assertRefundSettled(t *testing.T, h http.Handler, dispatcher *delivery.Disp
 	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-2'
 		AND data->>'message'='refund_disbursed' AND data->>'reason'='reservation_unknown'`) != 1 {
 		t.Fatal("missing refusal for disbursement without a payable")
+	}
+}
+
+// JL40 and JL41 recall a paid cheque funded by two original credits.
+func assertRefundRecalled(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, st *store.Store) {
+	t.Helper()
+	const recall = `{"message":"refund_recalled","refund_reference":"REF-41"}`
+	// A prior allocation has spent part of one receipt. Only the amount
+	// consumed by this refund should become available again.
+	var want []int64
+	err := st.QueryRow(t.Context(), `SELECT array_agg(b.available_minor+r.amount_minor ORDER BY r.credit_id)
+		FROM credit_reservation r JOIN credit_balance b USING (credit_id)
+		WHERE r.reference='REF-41' AND r.state='consumed'`).Scan(&want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliverInstruction(t, h, dispatcher, recall)
+	deliverInstruction(t, h, dispatcher, recall)
+	assertAccountingOutboxRows(t, st, "refund_returned", 1)
+	var reply accounting.RefundJournal
+	err = st.QueryRow(t.Context(), `SELECT o.data FROM outbox o
+		JOIN ledger_journal j ON j.journal_reference=o.data->>'journal_reference'
+		WHERE o.subject='REF-41' AND o.event_type='io.civiclevy.accounting.refund_returned'
+		AND (SELECT count(DISTINCT e.journal_id) FROM ledger_entry e WHERE e.kind='refund_reversal')=1
+		AND (SELECT count(*) FROM ledger_entry e JOIN ledger_entry original ON original.id=e.reverses_entry_id
+			WHERE e.journal_id=j.id AND original.kind='refund' AND e.kind='refund_reversal'
+			AND e.source=$1 AND e.reason='refund_recalled')=3
+		AND (SELECT b.available_minor FROM credit c JOIN credit_balance b ON b.credit_id=c.id
+			WHERE c.origin='refund_interest' AND c.origin_reference=o.subject)=2466`, payments.Source).Scan(&reply)
+	if err != nil || reply.Schema() != domain.VersionOne("RefundReturned") || reply.RefundReference != "REF-41" {
+		t.Fatalf("refund recall = %+v, %v", reply, err)
+	}
+	var cash, available []int64
+	err = st.QueryRow(t.Context(), `SELECT array_agg(l.amount_minor),
+		(SELECT array_agg(b.available_minor ORDER BY r.credit_id)
+			FROM credit_reservation r JOIN credit_balance b USING (credit_id)
+			WHERE r.reference='REF-41' AND r.state='consumed' AND b.reserved_minor=0)
+		FROM ledger_line l JOIN ledger_entry e ON e.id=l.entry_id
+		WHERE e.kind='refund_reversal' AND l.ledger_account='1020' AND l.side='debit'
+		AND l.bank_account='refunds'`).Scan(&cash, &available)
+	if err != nil || len(cash) != 1 || cash[0] != 302466 || len(available) != 2 || !slices.Equal(available, want) {
+		t.Fatalf("cash=%v want [302466], available=%v want %v, %v", cash, available, want, err)
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-41'
+		AND data->>'message'='refund_recalled' AND data->>'reason'='refund_already_returned'`) != 1 {
+		t.Fatal("second recall was not refused")
 	}
 }
 
