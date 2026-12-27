@@ -23,6 +23,23 @@ type excessAllocation struct {
 	effectiveOn  string
 }
 
+type allocationReversal struct {
+	journal            postedJournal
+	resolved           *resolvedJournal
+	liabilityID        int64
+	accountID          int64
+	taxType, component string
+	row                excessAllocation
+}
+
+type returnedCreditReallocation struct {
+	journal         postedJournal
+	resolved        *resolvedJournal
+	accountID       int64
+	taxType         string
+	creditID, minor int64
+}
+
 const allocationReversalKind = "allocation_reversal"
 
 // releaseExcessAllocations returns money allocated beyond the assessed amount
@@ -49,7 +66,9 @@ func (p journalPoster) releaseExcessAllocations(ctx context.Context, tx pgx.Tx, 
 			return err
 		}
 		for _, row := range rows {
-			if err := p.reverseAllocation(ctx, tx, j, resolved, liabilityID, accountID, taxType, item.component, row); err != nil {
+			if err := p.reverseAllocation(ctx, tx, allocationReversal{journal: j, resolved: resolved,
+				liabilityID: liabilityID, accountID: accountID, taxType: taxType,
+				component: item.component, row: row}); err != nil {
 				return err
 			}
 			returned[row.creditID] += row.amount
@@ -61,7 +80,9 @@ func (p journalPoster) releaseExcessAllocations(ctx context.Context, tx pgx.Tx, 
 	}
 	slices.Sort(credits)
 	for _, creditID := range credits {
-		if err := p.reallocateReturnedCredit(ctx, tx, j, resolved, accountID, taxType, creditID, returned[creditID]); err != nil {
+		req := returnedCreditReallocation{journal: j, resolved: resolved, accountID: accountID,
+			taxType: taxType, creditID: creditID, minor: returned[creditID]}
+		if err := p.reallocateReturnedCredit(ctx, tx, req); err != nil {
 			return err
 		}
 	}
@@ -114,54 +135,50 @@ func excessAllocations(ctx context.Context, tx pgx.Tx, liabilityID int64, compon
 	return selected, nil
 }
 
-func (p journalPoster) reverseAllocation(ctx context.Context, tx pgx.Tx, j postedJournal, resolved *resolvedJournal,
-	liabilityID, accountID int64, taxType, component string, row excessAllocation,
-) error {
-	amount, err := domain.NewMoney(p.pack.Currency, p.pack.FractionalDigits, row.amount)
+func (p journalPoster) reverseAllocation(ctx context.Context, tx pgx.Tx, req allocationReversal) error {
+	amount, err := domain.NewMoney(p.pack.Currency, p.pack.FractionalDigits, req.row.amount)
 	if err != nil {
 		return err
 	}
-	entryID, rules, err := p.appendEntry(ctx, tx, j.ID, resolved.day, postingEntry{
+	entryID, rules, err := p.appendEntry(ctx, tx, req.journal.ID, req.resolved.day, postingEntry{
 		MovementInstruction: MovementInstruction{Kind: allocationReversalKind, Source: accountingSource},
-		BusinessReference:   fmt.Sprintf("allocation/reversal/%d", row.id),
-		EffectiveOn:         row.effectiveOn,
+		BusinessReference:   fmt.Sprintf("allocation/reversal/%d", req.row.id),
+		EffectiveOn:         req.row.effectiveOn,
 		Parts: []postingPart{{
-			Amount: amount, TaxType: taxType, Component: component,
-			Debit:  postingTarget{AccountID: accountID, LiabilityID: liabilityID},
-			Credit: postingTarget{AccountID: accountID, CreditID: row.creditID},
+			Amount: amount, TaxType: req.taxType, Component: req.component,
+			Debit:  postingTarget{AccountID: req.accountID, LiabilityID: req.liabilityID},
+			Credit: postingTarget{AccountID: req.accountID, CreditID: req.row.creditID},
 		}},
 	})
 	if err != nil {
 		return err
 	}
-	resolved.rules = append(resolved.rules, rules...)
+	req.resolved.rules = append(req.resolved.rules, rules...)
 	_, err = tx.Exec(ctx, `INSERT INTO allocation
 		(entry_id,credit_id,liability_id,component,amount_minor,policy,reverses_allocation_id)
 		VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)`,
-		entryID, row.creditID, liabilityID, component, row.amount, row.policy, row.id)
+		entryID, req.row.creditID, req.liabilityID, req.component, req.row.amount, req.row.policy, req.row.id)
 	return err
 }
 
-func (p journalPoster) reallocateReturnedCredit(ctx context.Context, tx pgx.Tx, j postedJournal, resolved *resolvedJournal,
-	accountID int64, taxType string, creditID, minor int64,
-) error {
+func (p journalPoster) reallocateReturnedCredit(ctx context.Context, tx pgx.Tx, req returnedCreditReallocation) error {
 	var effective string
-	if err := tx.QueryRow(ctx, `SELECT effective_on::text FROM credit WHERE id=$1`, creditID).Scan(&effective); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT effective_on::text FROM credit WHERE id=$1`, req.creditID).Scan(&effective); err != nil {
 		return err
 	}
-	amount, err := domain.NewMoney(p.pack.Currency, p.pack.FractionalDigits, minor)
+	amount, err := domain.NewMoney(p.pack.Currency, p.pack.FractionalDigits, req.minor)
 	if err != nil {
 		return err
 	}
 	post := allocationPosting{
-		poster: p, tx: tx, journal: j, day: resolved.day, effective: effective,
-		reference: fmt.Sprintf("allocation/CR-%d/%s", creditID, j.Reference),
-		grant: postingPart{Amount: amount, TaxType: taxType,
-			Credit: postingTarget{AccountID: accountID, CreditID: creditID}},
+		poster: p, tx: tx, journal: req.journal, day: req.resolved.day, effective: effective,
+		reference: fmt.Sprintf("allocation/CR-%d/%s", req.creditID, req.journal.Reference),
+		grant: postingPart{Amount: amount, TaxType: req.taxType,
+			Credit: postingTarget{AccountID: req.accountID, CreditID: req.creditID}},
 	}
 	if err := post.post(ctx); err != nil {
 		return err
 	}
-	resolved.rules = append(resolved.rules, post.rules...)
+	req.resolved.rules = append(req.resolved.rules, post.rules...)
 	return nil
 }

@@ -206,17 +206,24 @@ func TestReallocationHelpersRejectUnknownTargetsAndBadMoney(t *testing.T) {
 		if err := poster.releaseExcessAllocations(ctx, tx, postedJournal{}, &resolvedJournal{}, 999_999); err == nil {
 			t.Error("unknown liability accepted")
 		}
-		if err := poster.reallocateReturnedCredit(ctx, tx, postedJournal{Reference: "JRN-X"},
-			&resolvedJournal{day: "2026-02-16"}, accountID, "vat", 999_999, 100); err == nil {
+		if err := poster.reallocateReturnedCredit(ctx, tx, returnedCreditReallocation{
+			journal: postedJournal{Reference: "JRN-X"}, resolved: &resolvedJournal{day: "2026-02-16"},
+			accountID: accountID, taxType: "vat", creditID: 999_999, minor: 100,
+		}); err == nil {
 			t.Error("unknown credit accepted")
 		}
 		bad := journalPoster{service: f.service, pack: &countrypack.Pack{Currency: "XTS", FractionalDigits: -1}, clock: f.Clock}
-		if err := bad.reverseAllocation(ctx, tx, postedJournal{}, &resolvedJournal{}, 1, accountID, "vat", "TAXLB",
-			excessAllocation{id: 1, creditID: creditID, amount: 100}); err == nil {
+		if err := bad.reverseAllocation(ctx, tx, allocationReversal{
+			journal: postedJournal{}, resolved: &resolvedJournal{}, liabilityID: 1,
+			accountID: accountID, taxType: "vat", component: "TAXLB",
+			row: excessAllocation{id: 1, creditID: creditID, amount: 100},
+		}); err == nil {
 			t.Error("invalid money unit accepted in reversal")
 		}
-		if err := bad.reallocateReturnedCredit(ctx, tx, postedJournal{Reference: "JRN-X"},
-			&resolvedJournal{day: "2026-02-16"}, accountID, "vat", creditID, 100); err == nil {
+		if err := bad.reallocateReturnedCredit(ctx, tx, returnedCreditReallocation{
+			journal: postedJournal{Reference: "JRN-X"}, resolved: &resolvedJournal{day: "2026-02-16"},
+			accountID: accountID, taxType: "vat", creditID: creditID, minor: 100,
+		}); err == nil {
 			t.Error("invalid money unit accepted in reallocation")
 		}
 		return nil
