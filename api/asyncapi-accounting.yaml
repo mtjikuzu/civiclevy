@@ -16,6 +16,8 @@ x-catalogue:
     - '#/channels/balances/messages/account_balance_changed'
   liability_settlement_changed:
     - '#/channels/balances/messages/liability_settlement_changed'
+  arrears_escalated:
+    - '#/channels/arrears/messages/arrears_escalated'
   payment_cleared:
     - '#/channels/payments/messages/payment_cleared'
   refund_reservation_requested:
@@ -93,6 +95,14 @@ channels:
         summary: A liability was created or a component's open amount changed. The subject is the liability reference.
         x-actions: [liability_settlement_changed]
         payload: {$ref: '#/components/schemas/LiabilitySettlementChanged'}
+  arrears:
+    address: accounting.arrears
+    x-source: urn:civiclevy:accounting
+    messages:
+      arrears_escalated:
+        summary: Collectable debt on an account passed a pack age band. The subject is the account reference.
+        x-actions: [arrears_escalated]
+        payload: {$ref: '#/components/schemas/ArrearsEscalated'}
   payments:
     address: payments.clearances
     x-source: urn:civiclevy:payments
@@ -228,6 +238,9 @@ operations:
   balances:
     action: send
     channel: {$ref: '#/channels/balances'}
+  arrears:
+    action: send
+    channel: {$ref: '#/channels/arrears'}
   payments:
     action: receive
     channel: {$ref: '#/channels/payments'}
@@ -262,6 +275,7 @@ components:
             - {$ref: '#/components/schemas/AccountBalanceChanged'}
             - {$ref: '#/components/schemas/LiabilitySettlementChanged'}
             - {$ref: '#/components/schemas/ChargePosted'}
+            - {$ref: '#/components/schemas/ArrearsEscalated'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
@@ -291,6 +305,18 @@ components:
         capped: {type: boolean}
         penalty_kind: {type: string, description: Pack kind on an officer-imposed penalty.}
         taxpayer_reference: {type: string, description: Owner for the officer-imposed penalty notice.}
+    ArrearsEscalated:
+      type: object
+      description: Collectable debt past a payment notice age band. Published once per account and band until paid and raised again.
+      required: [schema_id, schema_version, account_reference, amount, oldest_due_date, payment_notice_date, age_band_days]
+      properties:
+        schema_id: {type: string, const: ArrearsEscalated}
+        schema_version: {type: integer, const: 1}
+        account_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/BalanceAmount'}
+        oldest_due_date: {type: string, format: date}
+        payment_notice_date: {type: string, format: date}
+        age_band_days: {type: integer, minimum: 1}
     AccountBalanceChanged:
       type: object
       description: Cumulative debit and credit through the new account revision, with available credit in the same currency.

@@ -145,6 +145,7 @@ var schemasByAction = map[string]string{
 	"payment_reversed":                 "PaymentReversed",
 	"suspense_cleared":                 "SuspenseCleared",
 	"account_balance_changed":          "AccountBalanceChanged",
+	"arrears_escalated":                "ArrearsEscalated",
 	"refund_reserved":                  "RefundReserved",
 	"refund_ready":                     "RefundReady",
 	"refund_settled":                   "RefundSettled",
