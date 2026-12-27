@@ -8,9 +8,9 @@ ALTER TABLE accounting.bank_statement_line
     ADD COLUMN explained_reason text,
     ADD COLUMN explained_by text,
     ADD CONSTRAINT bank_statement_line_explained_reason_blank
-        CHECK (explained_reason IS NULL OR btrim(explained_reason) <> ''),
+        CHECK (explained_reason IS NULL OR explained_reason ~ '[^[:space:]]'),
     ADD CONSTRAINT bank_statement_line_explained_by_blank
-        CHECK (explained_by IS NULL OR btrim(explained_by) <> ''),
+        CHECK (explained_by IS NULL OR explained_by ~ '[^[:space:]]'),
     ADD CONSTRAINT bank_statement_line_explained_pair
         CHECK ((state = 'explained') = (explained_reason IS NOT NULL)),
     ADD CONSTRAINT bank_statement_line_explained_actor
@@ -24,7 +24,7 @@ ALTER TABLE accounting.bank_match
 
 CREATE TABLE accounting.bank_match_removal (
     match_id bigint PRIMARY KEY REFERENCES accounting.bank_match(id),
-    actor text NOT NULL CHECK (btrim(actor) <> '')
+    actor text NOT NULL CHECK (actor ~ '[^[:space:]]')
 );
 
 CREATE TRIGGER bank_match_removal_append_only
