@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/allocation"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
@@ -9,10 +10,14 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
-// RefundHandler applies the approved reservation. Only the internal child
-// journal can settle debts, and it must finish before the payable is raised.
+const payableRaised = "raised"
+
+// RefundHandler owns both legs of a refund. Only approval spends taxpayer credit.
 func RefundHandler() MovementHandler {
 	return MovementHandler{Kind: refundKind, Handle: func(ctx context.Context, in MovementInstruction) error {
+		if in.settlement != nil {
+			return in.settlement.post(ctx)
+		}
 		if in.refund == nil {
 			return domain.ErrMalformedPayload
 		}
@@ -69,12 +74,18 @@ func (p *refundApproval) raisePayable(ctx context.Context) error {
 	if err := p.insertPayable(ctx); err != nil {
 		return err
 	}
-	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
-		Target: p.reference, TargetKind: "refund_payable", TargetRevision: 1,
-		NextState: "raised", Action: "refund_payable_raised", BasisReference: p.root.reference,
+	record := payableHistory(p.reference, p.eventID, p.root.reference, "", payableRaised, 1)
+	record.Metadata = map[string]any{voucherNumberKey: p.ready.VoucherNumber, "amount_minor": p.plan.Residual.MinorUnits()}
+	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, record)
+}
+
+func payableHistory(reference, eventID, basis, previous, next string, revision int) audit.HistoryRecord {
+	return audit.HistoryRecord{
+		Target: reference, TargetKind: "refund_payable", TargetRevision: revision, PreviousRevision: revision - 1,
+		PreviousState: previous, NextState: next, Action: "refund_payable_" + next,
 		Actor: paymentcontract.Source, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
-		CorrelationReference: p.eventID, Metadata: map[string]any{voucherNumberKey: p.ready.VoucherNumber, "amount_minor": p.plan.Residual.MinorUnits()},
-	})
+		CorrelationReference: eventID, BasisReference: basis,
+	}
 }
 
 func (p *refundApproval) postJournal(ctx context.Context, kind, source, voucher string, parts []postingPart) error {
@@ -82,11 +93,24 @@ func (p *refundApproval) postJournal(ctx context.Context, kind, source, voucher 
 	if err != nil {
 		return err
 	}
+	ref := p.reference
+	if kind == refundKind {
+		ref = refundEntryReference("refund_approved", ref)
+	}
 	entry := postingEntry{MovementInstruction: MovementInstruction{Kind: kind, Source: source},
-		BusinessReference: p.reference, EffectiveOn: day, Parts: parts}
+		BusinessReference: ref, EffectiveOn: day, Parts: parts}
 	_, err = p.poster.postJournal(ctx, p.tx, journalRequest{Actor: domain.PrincipalID(source), Office: p.root.office,
 		Correlation: p.eventID, Voucher: voucher, Entries: []postingEntry{entry}})
 	return err
+}
+
+// Both legs share the refund movement kind. Keep plain approval references
+// and qualify any that could otherwise be mistaken for a settlement key.
+func refundEntryReference(message, ref string) string {
+	if message == "refund_approved" && !strings.Contains(ref, ":") {
+		return ref
+	}
+	return message + ":" + ref
 }
 
 // Payments receives one total per liability in order of first allocation,

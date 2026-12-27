@@ -78,6 +78,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	t.Run("JL40 problem payments", func(t *testing.T) { assertProblemPayments(t, enabled, svc.Dispatcher, accounting) })
 	assertFXReceipts(t, enabled, svc.Dispatcher, accounting)
 	assertRefundReady(t, enabled, svc.Dispatcher, accounting)
+	assertRefundSettled(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -195,6 +196,28 @@ func assertRefundReady(t *testing.T, h http.Handler, dispatcher *delivery.Dispat
 	if err != nil || reply.Schema() != domain.VersionOne("RefundReady") || reply.RefundReference != "REF-41" ||
 		reply.NetResidual != "3000.00" || reply.SetOffs == nil || len(reply.SetOffs) != 0 || reply.VoucherNumber == "" {
 		t.Fatalf("refund ready = %+v, %v", reply, err)
+	}
+}
+
+func assertRefundSettled(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, st *store.Store) {
+	t.Helper()
+	const paid = `{"message":"refund_disbursed","refund_reference":"REF-41","amount":"3000.00","bank_account":"refunds"}`
+	deliverInstruction(t, h, dispatcher, paid)
+	deliverInstruction(t, h, dispatcher, paid)
+	assertAccountingOutboxRows(t, st, "refund_settled", 1)
+	var reply accounting.RefundJournal
+	err := st.QueryRow(t.Context(), `SELECT o.data FROM outbox o
+		JOIN ledger_journal j ON j.journal_reference=o.data->>'journal_reference'
+		JOIN ledger_entry e ON e.journal_id=j.id JOIN ledger_line l ON l.entry_id=e.id
+		WHERE o.subject='REF-41' AND o.event_type='io.civiclevy.accounting.refund_settled'
+		AND e.kind='refund' AND e.source=$1 AND l.bank_account='refunds' AND l.side='credit'
+		AND l.amount_minor=300000`, payments.Source).Scan(&reply)
+	if err != nil || reply.Schema() != domain.VersionOne("RefundSettled") || reply.RefundReference != "REF-41" {
+		t.Fatalf("refund settlement = %+v, %v", reply, err)
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-2'
+		AND data->>'message'='refund_disbursed' AND data->>'reason'='reservation_unknown'`) != 1 {
+		t.Fatal("missing refusal for disbursement without a payable")
 	}
 }
 
