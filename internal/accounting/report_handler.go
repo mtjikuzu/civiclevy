@@ -76,13 +76,13 @@ func writeReportKindUnknown(w http.ResponseWriter, r *http.Request) {
 	api.WriteProblem(w, r, api.Problem{
 		Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()),
 		Errors: []api.FieldError{{
-			Pointer: "/kind", Reason: "report_kind_unknown", Detail: "Choose the arrears report kind.",
+			Pointer: "/kind", Reason: "report_kind_unknown", Detail: "Choose the arrears or refund report kind.",
 		}},
 	})
 }
 
 func knownReportKind(kind string) bool {
-	return kind == reportKindArrears
+	return kind == reportKindArrears || kind == refundKind
 }
 
 func (h reportHandler) read(ctx context.Context, principal auth.Principal,

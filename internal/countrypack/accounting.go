@@ -74,6 +74,7 @@ func (l LockPolicy) validate() error {
 // ReportsPolicy configures the age bands used by the Accounting age reports.
 type ReportsPolicy struct {
 	ArrearsAgeBands []AgeBand `json:"arrearsAgeBands"`
+	RefundAgeBands  []AgeBand `json:"refundAgeBands"`
 }
 
 // AgeBand is an inclusive day range measured back from a report cutoff.
@@ -87,14 +88,20 @@ type AgeBand struct {
 var ageBandCodePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 func (r ReportsPolicy) validate() error {
-	const setting = "accounting.reports"
-	if len(r.ArrearsAgeBands) == 0 {
+	if err := validateAgeBands("accounting.reports.arrearsAgeBands", r.ArrearsAgeBands); err != nil {
+		return err
+	}
+	return validateAgeBands("accounting.reports.refundAgeBands", r.RefundAgeBands)
+}
+
+func validateAgeBands(setting string, bands []AgeBand) error {
+	if len(bands) == 0 {
 		return invalid(setting, reasonMissingCode)
 	}
-	if !r.validCodes() {
+	if !validAgeBandCodes(bands) {
 		return invalid(setting, reasonInconsistentFormat)
 	}
-	if !r.validRanges() {
+	if !validAgeBandRanges(bands) {
 		return invalid(setting, reasonImpossibleRange)
 	}
 	return nil
@@ -116,9 +123,9 @@ func (p *Pack) checkAccountingLocksAndSetOff(accounts map[string]*ChartAccount) 
 	return p.checkSetOff()
 }
 
-func (r ReportsPolicy) validCodes() bool {
-	seen := make(map[string]bool, len(r.ArrearsAgeBands))
-	for _, band := range r.ArrearsAgeBands {
+func validAgeBandCodes(bands []AgeBand) bool {
+	seen := make(map[string]bool, len(bands))
+	for _, band := range bands {
 		if !ageBandCodePattern.MatchString(band.Code) || seen[band.Code] {
 			return false
 		}
@@ -127,9 +134,9 @@ func (r ReportsPolicy) validCodes() bool {
 	return true
 }
 
-func (r ReportsPolicy) validRanges() bool {
-	last := len(r.ArrearsAgeBands) - 1
-	for i, band := range r.ArrearsAgeBands {
+func validAgeBandRanges(bands []AgeBand) bool {
+	last := len(bands) - 1
+	for i, band := range bands {
 		if band.FromDays < 0 || (band.ToDays == nil) != (i == last) {
 			return false
 		}
@@ -142,7 +149,7 @@ func (r ReportsPolicy) validRanges() bool {
 			}
 			continue
 		}
-		previous := r.ArrearsAgeBands[i-1].ToDays
+		previous := bands[i-1].ToDays
 		if previous == nil || band.FromDays != *previous+1 {
 			return false
 		}

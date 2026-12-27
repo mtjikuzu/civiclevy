@@ -139,9 +139,10 @@ func TestReportViewReadRequiresCompleteSnapshotAndKnownKind(t *testing.T) {
 	if body := reportRequest(t, h, http.MethodGet, "arrears", officer, http.StatusConflict); !strings.Contains(body, "report_not_ready") {
 		t.Fatalf("missing snapshot = %s", body)
 	}
-	if body := reportRequest(t, h, http.MethodGet, "refund", officer, http.StatusUnprocessableEntity); !strings.Contains(body, "report_kind_unknown") || !strings.Contains(body, "/kind") {
+	if body := reportRequest(t, h, http.MethodGet, "unknown", officer, http.StatusUnprocessableEntity); !strings.Contains(body, "report_kind_unknown") || !strings.Contains(body, "/kind") {
 		t.Fatalf("unknown kind = %s", body)
 	}
+	reportRequest(t, h, http.MethodGet, "refund", officer, http.StatusConflict)
 	reportRequest(t, h, http.MethodGet, "arrears", "", http.StatusUnauthorized)
 	reportRequest(t, h, http.MethodGet, "arrears", auth.RoleApplicant, http.StatusForbidden)
 	reportRequest(t, h, http.MethodPost, "arrears", officer, http.StatusMethodNotAllowed)
