@@ -24,7 +24,7 @@ const ReconciliationRunsPath = "/api/v1/reconciliation-runs/{run}"
 func NewReconciliationHandler(db *Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
 	mux := httproute.NewMux()
 	access := httproute.Access{
-		Roles:     []string{"accounting_officer", "accounting_supervisor", "chief_accountant", "treasury_officer"},
+		Roles:     accountingJobRoles,
 		Ownership: noRouteScope, Office: noRouteScope, RequiresPrincipal: true,
 		Description: "Accounting staff may inspect reconciliation results across the module.",
 	}

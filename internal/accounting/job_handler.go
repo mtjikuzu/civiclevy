@@ -16,11 +16,15 @@ import (
 // JobsPath is the collection of Accounting job runs.
 const JobsPath = "/api/v1/accounting-jobs"
 
+var accountingJobRoles = []string{
+	"accounting_officer", "accounting_supervisor", "chief_accountant", "treasury_officer",
+}
+
 // NewJobHandler exposes operational metadata for all Accounting job kinds.
 func NewJobHandler(db *Store, c clock.Clock) http.Handler {
 	mux := httproute.NewMux()
 	access := httproute.Access{
-		Roles:     []string{"accounting_officer", "accounting_supervisor", "chief_accountant", "treasury_officer"},
+		Roles:     accountingJobRoles,
 		Ownership: noRouteScope, Office: noRouteScope, RequiresPrincipal: true,
 		Description: "Accounting staff may inspect job progress across the module.",
 	}
