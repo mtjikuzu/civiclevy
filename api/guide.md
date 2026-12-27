@@ -2647,7 +2647,12 @@ problem reports, refund instructions and plan instructions. It does not capture 
 ```
 
 Omit `target` for unidentified payments. A target may specify a registration
-and tax type together, `liability_reference`, `plan_reference` or `purpose`.
+and tax type together, `liability_reference`, a period (`period_start` and
+`period_end` beside the registration and tax type), `plan_reference` or `purpose`.
+When `accounting.allocation.earmarking` is true, a liability or period target
+clears first in component order, then the rest follows the ordinary policy. A
+target the ledger cannot find still applies to the account and records
+`earmark_not_found` on the receipt.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.
