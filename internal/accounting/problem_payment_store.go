@@ -80,3 +80,13 @@ func (p *problemPayment) saveDecision(ctx context.Context, tx pgx.Tx) error {
 	}
 	return err
 }
+
+func (p *problemPayment) markReversed(ctx context.Context, tx pgx.Tx) error {
+	err := tx.QueryRow(ctx, `UPDATE problem_payment SET state='reversed', revision=revision+1
+        WHERE problem_reference=$1 AND state='verified' AND revision=$2
+        RETURNING state, revision, audit_referral`, p.Reference, p.Revision).Scan(&p.State, &p.Revision, &p.AuditReferral)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return revisionConflict()
+	}
+	return err
+}

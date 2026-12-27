@@ -409,7 +409,7 @@ func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx
 	if err := writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
 		Target: done.receiptReference, TargetKind: receiptTargetKind, Action: receiptAppliedAction,
 		PreviousRevision: done.receiptRevision, TargetRevision: done.receiptRevision + 1,
-		PreviousState: "suspense", NextState: "applied",
+		PreviousState: "suspense", NextState: receiptApplied,
 		Actor: action.Actor.ID, Office: string(action.Actor.Office), Channel: requestChannel(action.Actor),
 		CorrelationReference: action.Correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
 	}); err != nil {

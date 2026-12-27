@@ -23,6 +23,7 @@ func TestAccountingActionsRequireTheirOwnVersionedSchema(t *testing.T) {
 	for action, schema := range map[string]string{
 		"account_balance_changed":      "AccountBalanceChanged",
 		"liability_settlement_changed": "LiabilitySettlementChanged",
+		"payment_reversed":             "PaymentReversed",
 		"refund_reserved":              "RefundReserved",
 		"refund_ready":                 "RefundReady",
 		"refund_settled":               "RefundSettled",
