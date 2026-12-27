@@ -28,6 +28,7 @@ func TestReliefHoldsSuspendChargesUntilLiftDay(t *testing.T) {
 	if err := accounting.LoadChart(ctx, ledger, pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
+	finishHandoffImport(t, &Stores{Filing: filing, Accounting: ledger}, pack, c)
 	stores := deliveryModuleStores{filing: filing, accounting: ledger, enforcement: source, accountingMode: AccountingModeReal}
 	dispatcher, err := buildEventDeliveryWithModules(registry, stores, c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {

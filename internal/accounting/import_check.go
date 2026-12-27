@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -18,16 +20,31 @@ var ErrImportMismatch = errors.New(importMismatch)
 
 // CheckImportMismatch keeps a failed comparison closed across restarts.
 func CheckImportMismatch(ctx context.Context, db store.DBTX) error {
-	var reference string
-	err := db.QueryRow(ctx, `SELECT mismatch_business_reference FROM import_progress
-		WHERE state=$1`, importMismatch).Scan(&reference)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	return checkImport(ctx, db, false)
+}
+
+func checkImport(ctx context.Context, db store.DBTX, requireFinished bool) error {
+	var state, reference string
+	err := db.QueryRow(ctx, `SELECT state, mismatch_business_reference FROM import_progress
+		WHERE singleton FOR SHARE`).Scan(&state, &reference)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	return fmt.Errorf("%w: %s", ErrImportMismatch, reference)
+	if state == importMismatch {
+		return fmt.Errorf("%w: %s", ErrImportMismatch, reference)
+	}
+	// Only a successful comparison commits finished, in the same transaction
+	// as the job. A missing progress row also means the check is outstanding.
+	if requireFinished && state != finished {
+		return fmt.Errorf("accounting import: %w: %w", delivery.ErrReceiverStarting, domain.ErrUnavailable)
+	}
+	return nil
+}
+
+// ImportReadiness exposes only the public cutover state and cumulative count.
+func ImportReadiness(ctx context.Context, db store.DBTX) (string, int64, error) {
+	p, err := readImportProgress(ctx, db)
+	return p.State, p.HandoffsImported, err
 }
 
 // A failed item rolls back. Carry its comparison to the fenced job stop so
