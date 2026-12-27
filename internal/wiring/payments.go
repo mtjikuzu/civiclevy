@@ -67,6 +67,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 		accounting.AllocationHandler(),
 	}
 	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publish)...)
+	handlers = append(handlers, accounting.ChargeHandlers(pack, c)...)
 	if realHandoffs {
 		handlers = append(handlers, accounting.AssessmentHandlers(pack, c)...)
 	}

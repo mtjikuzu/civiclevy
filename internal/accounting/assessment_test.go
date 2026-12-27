@@ -32,6 +32,7 @@ func newAssessmentFixture(t *testing.T) assessmentFixture {
 	}
 	handlers := append(ReceiptHandlers(st, f.Clock, f.Pack, nil), AllocationHandler())
 	handlers = append(handlers, AssessmentHandlers(f.Pack, f.Clock)...)
+	handlers = append(handlers, ChargeHandlers(f.Pack, f.Clock)...)
 	s, err := NewService(func(kind string) bool {
 		_, err := f.Pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, f.Pack.ValidFrom)
 		return err == nil
@@ -99,7 +100,7 @@ func TestAssessmentOpensLiabilityOnDueDate(t *testing.T) {
 		AND a.return_reference='RET-1' AND a.version_no=1 AND a.amount_minor=100000
 		AND a.filed_on='2026-02-16' AND a.first_filed_on=a.filed_on AND a.cause='first_posting'
 		AND a.days_late=22 AND a.late_filings_in_lookback=3 AND a.deemed AND NOT a.nil
-		FROM liability l JOIN liability_balance b ON b.liability_id=l.id
+		FROM liability l JOIN liability_balance b ON b.liability_id=l.id AND b.component='TAXLB'
 		JOIN liability_due_date d USING (liability_id) JOIN assessment a USING (liability_id)
 		JOIN ledger_entry e ON e.id=a.entry_id JOIN ledger_journal j ON j.id=e.journal_id
 		JOIN core.history_record h ON h.target=l.liability_reference
