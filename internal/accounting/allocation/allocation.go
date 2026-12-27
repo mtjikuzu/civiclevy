@@ -41,6 +41,20 @@ type Component struct {
 	Open               domain.Money
 }
 
+// Earmark names the liability or period a credit clears first.
+type Earmark struct {
+	LiabilityReference string
+	PeriodStart        string
+	PeriodEnd          string
+}
+
+func (e Earmark) matches(c Component) bool {
+	if e.LiabilityReference != "" {
+		return c.LiabilityReference == e.LiabilityReference
+	}
+	return e.PeriodStart != "" && c.PeriodStart == e.PeriodStart && c.PeriodEnd == e.PeriodEnd
+}
+
 // Allocation spends a positive amount on one component.
 type Allocation struct {
 	AccountReference   string
@@ -67,6 +81,26 @@ func Allocate(open []Component, credit domain.Money, policy Policy) (Result, err
 	return allocateOrdered(ordered, credit)
 }
 
+// AllocateEarmarked clears the components matching the earmark first in
+// component order, then applies the ordinary policy to the rest.
+func AllocateEarmarked(open []Component, credit domain.Money, policy Policy, earmark Earmark) (Result, error) {
+	ranks, err := policy.validate(open, credit)
+	if err != nil {
+		return Result{}, err
+	}
+	var matched, rest []Component
+	for _, c := range open {
+		if earmark.matches(c) {
+			matched = append(matched, c)
+		} else {
+			rest = append(rest, c)
+		}
+	}
+	policy.sortComponents(matched, ranks, true)
+	policy.sortComponents(rest, ranks, false)
+	return allocateOrdered(append(matched, rest...), credit)
+}
+
 func allocateOrdered(ordered []Component, credit domain.Money) (Result, error) {
 	result := Result{Remainder: credit}
 	for _, c := range ordered {
@@ -85,7 +119,7 @@ func allocateOrdered(ordered []Component, credit domain.Money) (Result, error) {
 	return result, nil
 }
 
-func (policy Policy) order(open []Component, credit domain.Money) ([]Component, error) {
+func (policy Policy) validate(open []Component, credit domain.Money) (map[string]int, error) {
 	if credit.MinorUnits() < 0 || credit == (domain.Money{}) {
 		return nil, errors.New("invalid allocation credit")
 	}
@@ -96,8 +130,26 @@ func (policy Policy) order(open []Component, credit domain.Money) ([]Component, 
 	if err := validateBalances(open, credit, ranks); err != nil {
 		return nil, err
 	}
+	return ranks, nil
+}
+
+func (policy Policy) order(open []Component, credit domain.Money) ([]Component, error) {
+	ranks, err := policy.validate(open, credit)
+	if err != nil {
+		return nil, err
+	}
 	ordered := slices.Clone(open)
+	policy.sortComponents(ordered, ranks, false)
+	return ordered, nil
+}
+
+func (policy Policy) sortComponents(ordered []Component, ranks map[string]int, componentFirst bool) {
 	slices.SortFunc(ordered, func(a, b Component) int {
+		if componentFirst {
+			if order := cmp.Compare(ranks[a.Code], ranks[b.Code]); order != 0 {
+				return order
+			}
+		}
 		for _, tier := range policy.Tiers {
 			if order := tier.compare(a, b); order != 0 {
 				return order
@@ -105,8 +157,6 @@ func (policy Policy) order(open []Component, credit domain.Money) ([]Component, 
 		}
 		return cmp.Or(cmp.Compare(ranks[a.Code], ranks[b.Code]), cmp.Compare(a.LiabilityReference, b.LiabilityReference))
 	})
-
-	return ordered, nil
 }
 
 // Subtract one balance at a time. The total debt may exceed the money range.
