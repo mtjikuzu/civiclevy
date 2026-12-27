@@ -62,15 +62,28 @@ func insertSystemChildRequest(t *testing.T, st *Store, parent int64, kind, taxpa
 
 func TestJournalLockRefusesSecondSubmissionAndPaymentStillPosts(t *testing.T) {
 	t.Parallel()
-	f, p, route := adjustmentSetup(t)
-	pending := insertPendingLockRequest(t, p.store, "credit_reallocation", "tp-1")
-	payload := acctest.New(t).OfficerRequest("LIAB-42", 1000)
-	draft := adjustmentDraft(t, f, route, payload)
-	path := RequestsPath + draft.Reference
+	f, p := creditReallocationSetup(t)
+	ctx := t.Context()
+	p.post(t, p.Handoff("LOCK-SOURCE-CREDIT", -80000))
+	p.targetDebt(t, p.Registration, "LOCK-TARGET-DEBT", februaryStart, marchStart, 50000)
+	account, _ := accountByRegistration(t, p, p.Registration)
+	route := reallocationRouteFor(account)
+	reallocation := saveReallocation(t, f, route, acctest.Payload{
+		"amount": reallocationAmount, "target_period_start": februaryStart, "target_period_end": marchStart,
+	})
+	openPath := RequestsPath + reallocation.Reference
+	f.submitVoucher(t, openPath, revOne, firstReallocationVoucher)
 
+	adjustmentRoute := "/api/v1/taxpayer-accounts/" + account + "/adjustments"
+	raw := f.call(t, f.maker, adjustmentRoute, adjustmentJSON(t, acctest.New(t).OfficerRequest("LIAB-1", 1000)), 200, "")
+	var draft Request
+	if err := json.Unmarshal([]byte(raw), &draft); err != nil || draft.Kind != adjustmentKind || draft.State != draftState {
+		t.Fatalf("adjustment draft = %s, %v", raw, err)
+	}
+	path := RequestsPath + draft.Reference
 	got := f.call(t, f.maker, path+submitPath, revOne, 409, "journal_lock_active")
-	if !strings.Contains(got, pending.reference) {
-		t.Fatalf("lock refusal did not name %q: %s", pending.reference, got)
+	if !strings.Contains(got, reallocation.Reference) {
+		t.Fatalf("lock refusal did not name %q: %s", reallocation.Reference, got)
 	}
 	var problem api.Problem
 	if err := json.Unmarshal([]byte(got), &problem); err != nil || len(problem.Errors) != 1 ||
@@ -79,17 +92,17 @@ func TestJournalLockRefusesSecondSubmissionAndPaymentStillPosts(t *testing.T) {
 	}
 	f.assertRequest(t, f.maker, path, draftState, 1, "10.00")
 	var vouchers int
-	if err := p.store.QueryRow(t.Context(), `SELECT count(*) FROM voucher_counter`).Scan(&vouchers); err != nil || vouchers != 0 {
-		t.Fatalf("refused submission consumed a voucher: %d, %v", vouchers, err)
+	if err := p.store.QueryRow(ctx, `SELECT count(*) FROM voucher_counter WHERE type='AD'`).Scan(&vouchers); err != nil || vouchers != 0 {
+		t.Fatalf("refused submission consumed an adjustment voucher: %d, %v", vouchers, err)
 	}
 
-	if _, err := p.post(t.Context(), p.payment()); err != nil {
-		t.Fatalf("payment blocked by journal lock: %v", err)
+	paySweepCredit(t, p, p.Registration, "LOCK-PAYMENT", 5_000)
+	var payments int
+	if err := p.store.QueryRow(ctx, `SELECT count(*) FROM ledger_entry WHERE kind='payment'`).Scan(&payments); err != nil || payments != 1 {
+		t.Fatalf("payment blocked by journal lock: %d, %v", payments, err)
 	}
 
-	if _, err := p.store.Exec(t.Context(), `UPDATE request SET state='completed', revision=3 WHERE id=$1`, pending.id); err != nil {
-		t.Fatal(err)
-	}
+	f.call(t, checker(firstSigner, supervisorRole), openPath+decisionPath, approveTwo, 200, "")
 	f.submitVoucher(t, path, revOne, firstVoucher)
 }
 
