@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -215,6 +217,36 @@ func TestA1rAccountingBalanceSourceSeesPostedReturnDebit(t *testing.T) {
 		if got := check.Detail[field]; got != want {
 			t.Fatalf("gate detail %s = %v, want %s", field, got, want)
 		}
+	}
+}
+
+func TestA8rRegistryBalanceAdapterReadsNoReportSnapshot(t *testing.T) {
+	t.Parallel()
+	_, ledger := a1rStores(t)
+	c, pack := a1rPack(t)
+	a1rPostReturn(t, ledger, c, pack)
+	err := ledger.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "REVOKE SELECT ON accounting.report_snapshot FROM civiclevy_accounting_runtime"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
+		return err
+	})
+	if err != nil {
+		t.Fatalf("revoke report snapshot: %v", err)
+	}
+	balance, err := newAccountingBalanceAdapter(ledger, pack).Balance(t.Context(), registration.BalanceQuery{
+		Registration: wiringRegistration, TaxType: "vat", Currency: pack.Currency,
+		Cutoff: c.Now(), FractionalDigits: pack.FractionalDigits,
+	})
+	if err != nil {
+		t.Fatalf("registry balance = %+v, %v", balance, err)
+	}
+	if balance.Kind != registration.BalanceKindDebit || balance.Amount != wiringAmount {
+		t.Fatalf("balance = %+v, want debit %s", balance, wiringAmount)
 	}
 }
 
