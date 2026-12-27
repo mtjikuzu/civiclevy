@@ -22,9 +22,10 @@ func lockCreditAccount(ctx context.Context, tx pgx.Tx, creditID int64) error {
 
 func (r *creditReservation) lookup(ctx context.Context, tx pgx.Tx) (int64, error) {
 	var available, amount int64
-	err := tx.QueryRow(ctx, `SELECT b.available_minor,coalesce(r.id,0),coalesce(r.state,''),coalesce(r.revision,0),coalesce(r.amount_minor,0)
+	err := tx.QueryRow(ctx, `SELECT b.available_minor,coalesce(r.id,0),coalesce(r.state,''),coalesce(r.revision,0),coalesce(r.amount_minor,0),
+		EXISTS (SELECT FROM accounting.hold h WHERE h.credit_id=b.credit_id AND h.state='active')
 		FROM credit_balance b LEFT JOIN credit_reservation r ON r.credit_id=b.credit_id AND r.purpose=$2 AND r.reference=$3
-		WHERE b.credit_id=$1`, r.creditID, r.purpose, r.reference).Scan(&available, &r.ID, &r.State, &r.Revision, &amount)
+		WHERE b.credit_id=$1`, r.creditID, r.purpose, r.reference).Scan(&available, &r.ID, &r.State, &r.Revision, &amount, &r.refundHeld)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil
 	}

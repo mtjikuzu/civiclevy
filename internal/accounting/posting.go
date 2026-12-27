@@ -197,13 +197,8 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 	if len(req.PaymentReleases) > 0 {
 		return recordPaymentReleases(ctx, tx, j, req.PaymentReleases)
 	}
-	if req.AssessmentLiability != nil && req.ReleaseAllocations {
-		if err := p.releaseExcessAllocations(ctx, tx, j, resolved, req.AssessmentLiability.id); err != nil {
-			return fmt.Errorf("release excess allocations: %w", err)
-		}
-	}
 	if req.AssessmentLiability != nil {
-		if err := req.AssessmentLiability.settle(ctx, tx, req.Correlation, j); err != nil {
+		if err := p.settleAssessment(ctx, tx, j, req, resolved); err != nil {
 			return err
 		}
 	}
@@ -218,6 +213,18 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 		}
 	}
 	return nil
+}
+
+func (p journalPoster) settleAssessment(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, resolved *resolvedJournal) error {
+	if req.ReleaseAllocations {
+		if err := p.releaseExcessAllocations(ctx, tx, j, resolved, req.AssessmentLiability.id); err != nil {
+			return fmt.Errorf("release excess allocations: %w", err)
+		}
+	}
+	if err := p.placeRefundHolds(ctx, tx, req, j); err != nil {
+		return err
+	}
+	return req.AssessmentLiability.settle(ctx, tx, req.Correlation, j)
 }
 
 func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, req journalRequest, at time.Time, day string) (postedJournal, error) {
