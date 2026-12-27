@@ -25,6 +25,7 @@ func (s *Requests) officerService() (*Service, error) {
 			return rule.Kind == kind
 		})
 	}, AllocationHandler(), MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment},
+		MovementHandler{Kind: reallocationMovementKind, Handle: s.applyReallocation},
 		MovementHandler{Kind: penaltyKind, Handle: s.applyPenalty},
 		MovementHandler{Kind: waiverKind, Handle: s.applyWaiver},
 		MovementHandler{Kind: writeOffKind, Handle: s.applyWriteOff},

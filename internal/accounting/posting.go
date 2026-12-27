@@ -70,6 +70,7 @@ type postingPart struct {
 	BankAccount      string
 	Debit, Credit    postingTarget
 	Earmark          *allocation.Earmark
+	TargetPeriod     *allocation.Earmark
 	original         *assessmentAccounts
 }
 

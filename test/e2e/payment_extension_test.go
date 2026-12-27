@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 func TestJL39TaxpayerRequestsPaymentExtension(t *testing.T) {
@@ -40,7 +41,11 @@ func seedExtensionAssessment(t *testing.T, a *app, owner maintenanceTaxpayer) {
 	handoff := fx.Handoff("JL39", 100)
 	handoff["due_date"] = "2026-03-25"
 	raw := []byte(journeyBody(t, "assessment", handoff))
-	service, err := accounting.NewService(func(kind string) bool { return kind == "assessment" }, accounting.AssessmentHandler(a.pack, a.clock))
+	handlers := append(accounting.ChargeHandlers(a.pack, a.clock), accounting.AssessmentHandler(a.pack, a.clock))
+	service, err := accounting.NewService(func(kind string) bool {
+		_, err := a.pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, a.pack.ValidFrom)
+		return err == nil
+	}, handlers...)
 	if err != nil {
 		t.Fatal(err)
 	}
