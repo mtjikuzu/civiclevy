@@ -2952,8 +2952,17 @@ can post `{"revision":1,"decision":"verify"}` to
 `/api/v1/problem-payments/PP-7/verification` or close it there with
 `{"revision":1,"decision":"close","reason":"Bank confirmed clearance."}`.
 The reporter receives 403 with `reporter_is_verifier` for either decision.
-Verified fraud sets `audit_referral` to true. Neither action changes balances.
 Both writes accept an optional `Idempotency-Key`.
+
+When the source is `taxpayer` and the class is `dishonoured` or `fraudulent`,
+verification moves the report through `verified` to `reversed` at revision 3.
+The receipt becomes `reversed`. One journal releases its allocations and
+reverses the payment. Each affected liability keeps its due date, and
+Accounting queues recalculation from that date and publishes `payment_reversed`.
+Amounts already refunded or set off remain as account debits. Verifying
+another report against that receipt returns 409 with `receipt_already_reversed`.
+Verified fraud keeps `audit_referral` set to true. Other verifications and
+closing a report leave balances unchanged.
 
 ## General ledger vouchers
 

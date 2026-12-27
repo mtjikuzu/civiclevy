@@ -62,6 +62,8 @@ x-catalogue:
     - '#/channels/instructions/messages/payment_held_in_suspense'
   payment_allocated:
     - '#/channels/instructions/messages/payment_allocated'
+  payment_reversed:
+    - '#/channels/instructions/messages/payment_reversed'
   suspense_cleared:
     - '#/channels/instructions/messages/suspense_cleared'
   instruction_refused:
@@ -203,6 +205,10 @@ channels:
         summary: Accounting applied a receipt and reports where it cleared debt. The subject is the payment reference.
         x-actions: [payment_allocated]
         payload: {$ref: '#/components/schemas/PaymentAllocated'}
+      payment_reversed:
+        summary: Accounting reversed a receipt after a verified problem payment. The subject is the payment reference.
+        x-actions: [payment_reversed]
+        payload: {$ref: '#/components/schemas/PaymentReversed'}
       suspense_cleared:
         summary: Accounting cleared a suspense item to a taxpayer account. The subject is the suspense reference.
         x-actions: [suspense_cleared]
@@ -281,6 +287,7 @@ components:
             - {$ref: '#/components/schemas/InstructionRefused'}
             - {$ref: '#/components/schemas/PaymentHeldInSuspense'}
             - {$ref: '#/components/schemas/PaymentAllocated'}
+            - {$ref: '#/components/schemas/PaymentReversed'}
             - {$ref: '#/components/schemas/SuspenseCleared'}
             - {$ref: '#/components/schemas/RefundReserved'}
             - {$ref: '#/components/schemas/RefundReady'}
@@ -578,6 +585,17 @@ components:
         liability_reference: {type: string, minLength: 1}
         component: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/InstructionAmount'}
+    PaymentReversed:
+      type: object
+      description: A verified problem reversed the receipt and reopened the liabilities its credit had settled.
+      required: [schema_id, schema_version, payment_reference, class, penalty_amount, journal_reference]
+      properties:
+        schema_id: {type: string, const: PaymentReversed}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        class: {type: string, enum: [dishonoured, unclaimed, written_back, fraudulent]}
+        penalty_amount: {$ref: '#/components/schemas/InstructionAmount'}
+        journal_reference: {type: string, minLength: 1}
     SuspenseCleared:
       type: object
       required: [schema_id, schema_version, suspense_reference, account_reference, journal_reference]

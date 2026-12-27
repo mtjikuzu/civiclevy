@@ -22,6 +22,7 @@ type adjustmentPosting struct {
 func (s *Requests) officerService() (*Service, error) {
 	handlers := []MovementHandler{
 		AllocationHandler(),
+		{Kind: paymentReversalKind, Handle: s.applyPaymentReversal},
 		{Kind: adjustmentKind, Handle: s.applyAdjustment},
 		{Kind: reallocationMovementKind, Handle: s.applyReallocation},
 		{Kind: penaltyKind, Handle: s.applyPenalty},
