@@ -28,6 +28,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Hosted runners differ in CPU model, and the same suite runs up to
+      # 1.9 times longer on the slower ones. Record it beside the timings.
+      - name: Record runner CPU
+        run: grep -m1 'model name' /proc/cpuinfo | sed 's/^.*: /Runner CPU: /' | tee -a "$GITHUB_STEP_SUMMARY"
+
       # The database is disposable and tests create and drop a database per
       # test. Run it on tmpfs with durability off and enough connections for the
       # parallel packages, so template clones and deletes stay in memory.
@@ -116,17 +121,21 @@ jobs:
             exit 1
           fi
 
-      # Build, vet and lint need no database. Most of the job's time goes to
-      # tests and the Sonar scan, which use the runner's four CPUs unevenly: the
-      # tests saturate them, while the scan leaves two or more idle. So these
+      # Vet and lint need no database. Most of the job's time goes to tests and
+      # the Sonar scan, which use the runner's four CPUs unevenly: the tests
+      # saturate them, while the scan leaves two or more idle. So vet and lint
       # run in the background while the scan runs, and a later step fails the
-      # job if any failed. Nothing is skipped; they only move out of the
+      # job if either failed. Nothing is skipped; they only move out of the
       # serial path.
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
           install-only: true
+
+      # The database image is still pulling here; build while it does.
+      - name: go build
+        run: go build ./...
 
       - name: Wait for throwaway test database
         run: |
@@ -195,19 +204,16 @@ jobs:
           ' coverage.out
 
       # Runs while the Sonar scan below does. The scan reads sources and
-      # coverage.out only, so these checks cannot change what it analyzes. They
-      # run at the lowest priority so that they use the CPUs the scan leaves
-      # idle instead of slowing the scan, which is the job's critical path.
-      - name: Start go build, go vet and golangci-lint
+      # coverage.out only, so these checks cannot change what it analyzes.
+      - name: Start go vet and golangci-lint
         id: static-checks
         if: ${{ !cancelled() }}
         run: |
-          nohup nice -n 19 bash -c '
+          nohup bash -c '
             SECONDS=0
-            go build ./... > "$RUNNER_TEMP/vet.log" 2>&1 &&
-              go vet ./... >> "$RUNNER_TEMP/vet.log" 2>&1
+            go vet ./... > "$RUNNER_TEMP/vet.log" 2>&1
             echo $? > "$RUNNER_TEMP/vet.rc"
-            echo "go build and go vet exited $(cat "$RUNNER_TEMP/vet.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/vet.log"
+            echo "go vet exited $(cat "$RUNNER_TEMP/vet.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/vet.log"
             golangci-lint config verify > "$RUNNER_TEMP/lint.log" 2>&1 &&
               golangci-lint run --output.text.colors=false >> "$RUNNER_TEMP/lint.log" 2>&1
             echo $? > "$RUNNER_TEMP/lint.rc"
@@ -222,7 +228,7 @@ jobs:
           args: >
             -Dsonar.qualitygate.wait=true
 
-      - name: Wait for go build, go vet and golangci-lint
+      - name: Wait for go vet and golangci-lint
         if: ${{ !cancelled() && steps.static-checks.outcome == 'success' }}
         run: |
           failed=0
