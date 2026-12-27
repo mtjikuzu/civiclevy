@@ -66,7 +66,12 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	for _, tier := range policy.Tiers {
 		order.Tiers = append(order.Tiers, allocation.Tier(tier))
 	}
-	result, err := allocation.Allocate(open, a.grant.Amount, order)
+	var result allocation.Result
+	if a.grant.Earmark != nil {
+		result, err = allocation.AllocateEarmarked(open, a.grant.Amount, order, *a.grant.Earmark)
+	} else {
+		result, err = allocation.Allocate(open, a.grant.Amount, order)
+	}
 	if err != nil || len(result.Allocations) == 0 {
 		return err
 	}

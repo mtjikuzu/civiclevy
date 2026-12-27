@@ -27,6 +27,8 @@ type Target struct {
 	RegistrationReference string `json:"registration_reference,omitempty"`
 	TaxType               string `json:"tax_type,omitempty"`
 	LiabilityReference    string `json:"liability_reference,omitempty"`
+	PeriodStart           string `json:"period_start,omitempty"`
+	PeriodEnd             string `json:"period_end,omitempty"`
 	PlanReference         string `json:"plan_reference,omitempty"`
 	Purpose               string `json:"purpose,omitempty"`
 }
@@ -75,7 +77,7 @@ func BuildPaymentCleared(in Message, scale int) (PaymentCleared, []api.FieldErro
 		issues = append(issues, api.FieldError{Pointer: "/value_date", Reason: "date_invalid", Detail: "Supply a valid calendar date."})
 	}
 	if in.Target != nil && !in.Target.valid() {
-		issues = append(issues, api.FieldError{Pointer: "/target", Reason: "target_invalid", Detail: "Supply a registration and tax type, liability, plan or purpose."})
+		issues = append(issues, api.FieldError{Pointer: "/target", Reason: "target_invalid", Detail: "Supply a registration and tax type, liability, period, plan or purpose."})
 	}
 	normalise := func(pointer, input string) string {
 		_, minor, err := domain.ParseMoneyInput(input, scale)
@@ -98,15 +100,8 @@ func BuildPaymentCleared(in Message, scale int) (PaymentCleared, []api.FieldErro
 }
 
 func (t Target) valid() bool {
-	if (t.RegistrationReference == "") != (t.TaxType == "") || t == (Target{}) {
-		return false
-	}
-	for _, field := range []string{t.RegistrationReference, t.TaxType, t.LiabilityReference, t.PlanReference, t.Purpose} {
-		if field != "" && strings.TrimSpace(field) == "" {
-			return false
-		}
-	}
-	return true
+	return paymentcontract.ValidTarget(t.RegistrationReference, t.TaxType, t.LiabilityReference,
+		t.PeriodStart, t.PeriodEnd, t.PlanReference, t.Purpose)
 }
 
 func (p PaymentCleared) subject() string {

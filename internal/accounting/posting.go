@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting/allocation"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -58,6 +59,7 @@ type postingPart struct {
 	Component        string
 	BankAccount      string
 	Debit, Credit    postingTarget
+	Earmark          *allocation.Earmark
 	original         *assessmentAccounts
 }
 
