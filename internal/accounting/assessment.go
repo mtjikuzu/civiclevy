@@ -215,19 +215,20 @@ func (l assessedLiability) targetAssessments(ctx context.Context, tx pgx.Tx, acc
 }
 
 // These facts also determine the business replay identity. Two deliveries of
-// the same entry must agree on the evidence used to calculate late charges.
+// the same entry must agree on late charge evidence and refund verification.
 type assessmentFacts struct {
 	StatutoryDueDate      string
 	FiledOn, FirstFiledOn string
 	FiledAt               time.Time
 	Lateness              LiabilityHandoffLateness
+	RefundVerifyHold      bool `json:",omitempty"`
 }
 
 // The initial settlement follows the amounts that generate receivable lines.
 // Filing's nil flag is evidence for penalties, not a posting instruction.
 func assessmentEntries(pack *countrypack.Pack, r LiabilityHandoffRequested) ([]postingEntry, string, error) {
 	facts := &assessmentFacts{StatutoryDueDate: r.StatutoryDueDate, FiledOn: r.FiledOn, FirstFiledOn: r.FirstFiledOn,
-		FiledAt: r.FiledAt.UTC(), Lateness: r.Lateness}
+		FiledAt: r.FiledAt.UTC(), Lateness: r.Lateness, RefundVerifyHold: r.RefundVerifyHold}
 	entries := make([]postingEntry, len(r.Entries))
 	settlement := liabilityVoid
 	for i, e := range r.Entries {
