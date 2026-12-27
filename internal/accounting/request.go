@@ -105,6 +105,7 @@ type Requests struct {
 	penalties          *Drafts[penaltyImposition]
 	waivers            *Drafts[waiver]
 	writeOffs          *Drafts[writeOff]
+	reinstatements     *Drafts[writeOff]
 	ledgerVouchers     *Drafts[ledgerVoucher]
 	suspenseClearances *Drafts[suspenseClearance]
 	reversals          *Drafts[reversal]
@@ -182,6 +183,7 @@ type requestChange struct {
 	kind        string
 	account     string
 	liability   string
+	writeOff    string
 	suspense    string
 	journal     string
 	taxpayer    string

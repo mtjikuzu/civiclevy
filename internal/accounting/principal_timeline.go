@@ -76,7 +76,7 @@ func BuildPrincipalTimeline(ctx context.Context, db store.DBTX, pack *countrypac
 	if err != nil || dueDay == "" {
 		return PrincipalTimeline{}, err
 	}
-	changes, err := principalChangesAt(ctx, db, liabilityID, dueDay, cutoff)
+	changes, err := principalChangesAt(ctx, db, liabilityID, dueDay, cutoff, pack.Accounting.WriteOffs.AccrueDuringWriteOff)
 	if err != nil {
 		return nil, err
 	}
@@ -109,19 +109,22 @@ func liabilityDueDayAt(ctx context.Context, db store.DBTX, liabilityID int64, cu
 	return day, err
 }
 
-func principalChangesAt(ctx context.Context, db store.DBTX, liabilityID int64, dueDay string, cutoff time.Time) ([]principalChange, error) {
-	rows, err := db.Query(ctx, `SELECT e.kind, to_char(e.effective_on,'YYYY-MM-DD'),
+func principalChangesAt(ctx context.Context, db store.DBTX, liabilityID int64, dueDay string, cutoff time.Time, accrueDuringWriteOff bool) ([]principalChange, error) {
+	// Only an explicit opt-in cancels the two principal changes on the
+	// original day. Neither statement dates nor the recording cutoff move.
+	rows, err := db.Query(ctx, `SELECT e.kind, to_char(coalesce(original.effective_on,e.effective_on),'YYYY-MM-DD'),
 		coalesce(to_char(ac.credit_day,'YYYY-MM-DD'),''), l.side, l.amount_minor
 		FROM ledger_line l
 		JOIN ledger_entry e ON e.id=l.entry_id
 		JOIN ledger_journal j ON j.id=e.journal_id
+		LEFT JOIN ledger_entry original ON $3 AND e.kind='write_off_reinstatement' AND original.id=e.reverses_entry_id
 		LEFT JOIN LATERAL (
 			SELECT c.effective_on AS credit_day
 			FROM allocation a JOIN credit c ON c.id=a.credit_id
 			WHERE a.entry_id=e.id AND a.liability_id=l.liability_id AND a.component=l.component
 			ORDER BY a.id LIMIT 1
 		) ac ON true
-		WHERE l.liability_id=$1 AND l.component='TAXLB' AND j.recorded_at <= $2`, liabilityID, cutoff)
+		WHERE l.liability_id=$1 AND l.component='TAXLB' AND j.recorded_at <= $2`, liabilityID, cutoff, accrueDuringWriteOff)
 	if err != nil {
 		return nil, err
 	}

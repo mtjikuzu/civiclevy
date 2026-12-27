@@ -72,6 +72,7 @@
       }
     },
     "writeOffs": {
+      "accrueDuringWriteOff": false,
       "tiers": {
         "W1": {"extinguishes": false, "statuteBarYears": 6, "chain": [{"role": "accounting_supervisor", "minimum": 1}]},
         "W2": {"extinguishes": false, "statuteBarYears": 10, "chain": [{"role": "accounting_supervisor", "minimum": 1}]},
@@ -110,7 +111,7 @@
       "sweep": {"crossTax": false, "excludeGenerated": true}
     },
     "locks": {
-      "oneOpenJournalPerTaxpayer": ["credit_reallocation", "adjustment", "reversal", "penalty", "waiver", "write_off", "suspense_clearance", "refund", "set_off"]
+      "oneOpenJournalPerTaxpayer": ["credit_reallocation", "adjustment", "reversal", "penalty", "waiver", "write_off", "reinstatement", "suspense_clearance", "refund", "set_off"]
     },
     "chart": [
       {"code": "0", "name": "Net position", "level": 1, "class": "net_assets", "normalSide": "credit", "gfsCode": "6", "active": true},
