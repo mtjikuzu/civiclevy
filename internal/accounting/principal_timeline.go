@@ -152,7 +152,7 @@ func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.
 	rows, err := db.Query(ctx, `SELECT kind, effective_from, effective_to, amount_minor,
 		stops_interest, stops_penalty, stops_collection
 		FROM hold h
-		WHERE (liability_id=$1 OR (liability_id IS NULL AND account_id=$2))
+		WHERE (liability_id=$1 OR (liability_id IS NULL AND credit_id IS NULL AND account_id=$2))
 			AND (state='active' OR effective_to IS NOT NULL)
 			AND (kind <> 'extension' OR source <> $3 OR EXISTS (
 				SELECT FROM payment_extension e JOIN request r ON r.id=e.request_id

@@ -131,6 +131,7 @@ func TestPaymentsInstructionsReachAccounting(t *testing.T) {
 	for _, tc := range []struct{ action, subject, fields string }{
 		{"refund_reservation_requested", refundRef, `"refund_reference":"REF-2","account_reference":"ACC-1","amount":"25.5"`},
 		{"refund_cancelled", refundRef, referenceOnly},
+		{"refund_hold_released", "CR-1", `"credit_reference":"CR-1"`},
 		{"refund_approved", refundRef, `"refund_reference":"REF-2","amount":"25.50"`},
 		{"refund_disbursed", refundRef, `"refund_reference":"REF-2","amount":"15.5","bank_account":"BANK-2"`},
 		{"refund_failed", refundRef, referenceOnly},
