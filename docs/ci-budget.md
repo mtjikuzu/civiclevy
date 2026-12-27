@@ -96,11 +96,100 @@ CPU, about a quarter of its CPU time in a local Registration run, while the
 checkpoints those statements force cost little. Cutting that needs fewer
 clones or fewer relations per template, which changes tests or the schema.
 
+## Release 4 recovery (P0b)
+
+On 27 December 2026 the ten latest successful runs on `main` took 348, 414,
+448, 485, 487, 489, 516, 523, 525 and 545 seconds, a median of 488 and over
+the trip wire of 480 below. The two runs after the suite speed work in
+[#585](https://github.com/mtjikuzu/civiclevy/pull/585) took 545 and 525.
+
+| Step (seconds) | Median of ten | Range |
+| --- | ---: | ---: |
+| Full job | 488 | 348 to 545 |
+| `go vet` | 32 | 10 to 62 |
+| golangci-lint | 64 | 20 to 71 |
+| `go test` | 241 | 176 to 303 |
+| SonarQube Cloud scan | 121 | 101 to 146 |
+
+**Where the time goes.** The four-CPU runner is the limit, and the same
+commit runs for very different times on it. The runner CPU model is the
+largest source of the spread: the `go test` step took 164 seconds on an Intel
+Xeon 6975P runner, 224 to 237 on Xeon 8573C runners and 283 to 319 on AMD EPYC
+7763 runners in the runs below, for the same code. On an EPYC runner the full suite used about 800 CPU
+seconds in PostgreSQL and 210 in Go. In the `internal/registration` package,
+which starts last and then runs alone for 90 to 140 seconds, a per-process sample
+of the database server showed 152 of 255 CPU seconds in the backends that
+serve tests (594,000 statements, about 110,000 of them audit-chain appends),
+72 in the backends that run `CREATE DATABASE` and `DROP DATABASE` for 1,416
+clones, and 11 in the checkpointer. A test that only creates a registry
+clone, runs one transaction and drops it costs the server 46 milliseconds of
+CPU. Cutting more of that needs fewer clones, fewer relations per template or
+cheaper audit appends, which change tests, the schema or production SQL.
+
+**What changed.** Nothing was skipped, retried or moved to another job.
+`go vet` and golangci-lint now start in the background after the tests and
+coverage check, run while the SonarQube Cloud scan runs, and a later step
+fails the job if either failed. The scan waits on downloads, its report
+upload and the quality gate, so it does not use all four CPUs all the time,
+and the two checks use what it leaves. `go build` runs while the
+database image pulls, and the keyboard journey driver installs in the
+background. The summary now records the runner CPU model.
+
+**What did not help**, measured so that nobody repeats it:
+
+- Starting the longest packages first (`registration`, `filing`,
+  `accounting`, `test/e2e`) left the step at 283 seconds against 282. The
+  runner is saturated for the whole step, so the order does not matter.
+- `-parallel` of 2, 3 and 4 against 8, run one after another on the full
+  suite on one EPYC runner, took 311, 288 and 284 seconds against 279 and 319
+  for 8. The lowest value cut database CPU by 8% and none shortened the wall
+  time. On the registration package alone, total CPU fell 12% to 24% from 8
+  to 4, with the same or a longer wall time.
+- PostgreSQL settings: `io_method=sync`, `wal_level=minimal`, 32 MB and 1 GB
+  `shared_buffers`, `track_counts=off`, an unconfined seccomp profile.
+  Each left the roughly 295 CPU seconds of the registration run within 5%.
+- `STRATEGY = WAL_LOG` for clones costs more than twice the CPU of
+  `FILE_COPY`.
+- Running vet and lint at the lowest priority during the tests, instead of
+  after them, slowed the test step from 224 to 366 seconds on the same
+  runner model.
+- `GOGC=400` cut golangci-lint's CPU by 45% but raised its peak memory from
+  4.5 to 10 GB, too much beside the database and the scan. It cut the Go
+  CPU of a registration test run by only 7%.
+
+**Measured after the change**, on pull request
+[#592](https://github.com/mtjikuzu/civiclevy/pull/592). Pull requests restore
+but never save caches and skip the cache trim, so a run on `main` takes
+roughly eight to ten seconds longer than the same run here.
+
+| Run | Runner CPU | Change in the commit | Full job | `go test` | Scan |
+| --- | --- | --- | ---: | ---: | ---: |
+| [1](https://github.com/mtjikuzu/civiclevy/actions/runs/52177695071/attempts/1) | AMD EPYC 7763 | workflow only | 409 | 286 | 93 |
+| [2](https://github.com/mtjikuzu/civiclevy/actions/runs/52177695071/attempts/2) | AMD EPYC 7763 | workflow only | 404 | 283 | 84 |
+| [3](https://github.com/mtjikuzu/civiclevy/actions/runs/52181129511/attempts/1) | Intel Xeon 8573C | `internal/countrypack` API | 383 | 224 | 123 |
+| [4](https://github.com/mtjikuzu/civiclevy/actions/runs/52181129511/attempts/2) | AMD EPYC 7763 | `internal/countrypack` API | 504 | 319 | 149 |
+| [5](https://github.com/mtjikuzu/civiclevy/actions/runs/52184147888/attempts/1) | AMD EPYC 7763 | merged `main` | 460 | 304 | 120 |
+| [6](https://github.com/mtjikuzu/civiclevy/actions/runs/52184147888/attempts/2) | Intel Xeon 8573C | merged `main` | 355 | 237 | 85 |
+| [7](https://github.com/mtjikuzu/civiclevy/actions/runs/52184147888/attempts/3) | Intel Xeon 6975P | merged `main` | 259 | 164 | 66 |
+
+Runs 3 and 4 changed a package that most others import, so vet and lint redid
+their work: vet took 23 to 30 seconds and lint 103 to 130 in the background,
+and the scan slowed by 40 to 60 seconds while sharing the CPUs. Earlier
+revisions of this change, with `go build` also in the background, took 274,
+286 and 285 seconds with test steps of 169 to 193 seconds and 396 to 402
+seconds with test steps of 282 and 283, all with a warm cache and no code
+change.
+
+**Not yet shown.** The test is ten consecutive runs on `main` after this
+merges: a median of 430 seconds or less and none at 500. Run 4, a core change
+on the slower runner model, took 504 here, so a slow runner and a core change
+together can still reach the limit. If the median is above 430 or any run
+reaches 500, the next recovery has to cut database work in tests, as above.
+
 ## Test budget
 
-Bring `go test` to **230 seconds or less before adding any ledger tests**.
-Release 3 may add at most **45 seconds** to that step, for a ceiling of
-275 seconds.
+Release 3 had to bring `go test` to **230 seconds or less before adding any
+ledger tests** and could add at most **45 seconds**, for a ceiling of 275.
 
 | Release 3 tests | Additional seconds |
 | --- | ---: |
@@ -109,12 +198,32 @@ Release 3 may add at most **45 seconds** to that step, for a ceiling of
 | Database and job | 15 |
 | Journeys | 17 |
 
-Record the job duration and the change in test time in each ledger pull
-request. The job summary and the `ci-times.json` file in the `ci-times`
+### Release 4
+
+Release 4 may add at most **40 seconds** to the `go test` step, measured from
+the base in the table of runs above: 164 to 237 seconds on Intel runners and
+283 to 319 on AMD EPYC runners, at 259 to 504 seconds for the full job.
+
+| Release 4 tests | Additional seconds |
+| --- | ---: |
+| Pure and guard | 5 |
+| Handler and event | 7 |
+| Database and job | 13 |
+| Journeys | 15 |
+
+Each Payments pull request states in its description the seconds it adds to
+`go test` and the family each belongs to. Take them from the `ci-times`
+artifact of the pull request run and the latest `main` run, on the same runner
+CPU model, which the job summary now records.
+
+Record the job duration and the change in test time in each pull request that
+adds tests. The job summary and the `ci-times.json` file in the `ci-times`
 artifact list the steps through database cleanup and the ten slowest Go
 packages. Packages can run concurrently, so their times do not add up to
-the test step's wall time. The full job time also includes reporting and
-post-job cleanup.
+the test step's wall time. The vet and lint checks now run beside the scan,
+so their time shows in the scan step and the `Wait for go vet and
+golangci-lint` step rather than in steps of their own. The full job time also
+includes reporting and post-job cleanup.
 
 ## Trip wires
 
