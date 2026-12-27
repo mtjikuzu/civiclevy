@@ -316,7 +316,61 @@ func TestRecalculationRefusesIncompleteConfiguration(t *testing.T) {
 		t.Fatal("started recalculation without posting rules")
 	}
 	assertQuery(t, f, `SELECT count(*)=1 FROM recalculation WHERE done_at IS NULL`)
-	if run := processRecalculation(t, f); run.Processed != 1 || run.State != finished {
+	// The claimed run must remain resumable when it cannot read prior charges.
+	admin := postingFixture{store: f.store}
+	runPrivileged(t, admin, "REVOKE SELECT ON accounting.charge FROM civiclevy_accounting_runtime")
+	if _, err := worker.ProcessRecalculation(t.Context(), f.Pack); err == nil {
+		t.Fatal("completed a run without access to posted charges")
+	}
+	runPrivileged(t, admin, "GRANT SELECT ON accounting.charge TO civiclevy_accounting_runtime")
+	if run := processRecalculation(t, f); run.Processed != 1 || run.State != finished || run.Failed != 1 {
 		t.Fatalf("retry after configuration repair = %+v", run)
 	}
+}
+
+func TestRecalculationQueueFailureRollsBackPaymentAndSweep(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	openSweepAccount(t, f, f.Registration, f.Taxpayer, "vat")
+	f.payValue(t, "SWEEP-INPUT", backdatedValueDay, 30_000)
+	latePaymentAssessment(t, f, "QUEUE-FAILURE", recalculationStart)
+	bringInterest(t, f, latePaymentCharges(t, f), "2026-01-20")
+	ctx := t.Context()
+	before := ledgerEntryCount(t, f)
+	admin := postingFixture{store: f.store}
+	const ref = "QUEUE-RETRY"
+	payment := f.ClearedPayment(ref, 40_000)
+	payment["value_date"] = backdatedValueDay
+	raw := handoffJSON(t, payment)
+	run, err := StartCreditSweep(ctx, f.store, f.Clock, f.Pack, CreditSweepRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := jobWorker(t, f.store, f.Clock.Now())
+	// Deny the enqueue first, then the pre-allocation read. Neither failure
+	// may consume the credit or record a receipt that a retry would replay.
+	for _, revoke := range []string{
+		"REVOKE INSERT ON accounting.recalculation FROM civiclevy_accounting_runtime",
+		"REVOKE SELECT ON accounting.recalculation FROM civiclevy_accounting_runtime",
+	} {
+		runPrivileged(t, admin, revoke)
+		if err := f.service.ReceivePayment(ctx, paymentcontract.Source, ref, raw); err == nil {
+			t.Fatal("payment committed with an unavailable queue")
+		}
+		if _, err := worker.RunCreditSweep(ctx, f.Pack, run.ID); err == nil {
+			t.Fatal("sweep committed with an unavailable queue")
+		}
+		if ledgerEntryCount(t, f) != before {
+			t.Fatal("incomplete allocation left journal entries")
+		}
+	}
+	runPrivileged(t, admin, "GRANT INSERT, SELECT ON accounting.recalculation TO civiclevy_accounting_runtime")
+	assertQuery(t, f, `SELECT NOT EXISTS (SELECT FROM recalculation)
+		AND NOT EXISTS (SELECT FROM allocation)
+		AND NOT EXISTS (SELECT FROM receipt WHERE payment_reference='QUEUE-RETRY')`)
+	f.payValue(t, ref, backdatedValueDay, 40_000)
+	if done := processCreditSweep(t, f, run.ID); done.State != finished || done.Failed != 2 {
+		t.Fatalf("sweep retry = %+v", done)
+	}
+	assertQuery(t, f, `SELECT count(*)=2 AND count(done_at)=1 FROM recalculation`)
 }
