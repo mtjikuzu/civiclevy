@@ -143,7 +143,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	config := applyBuildOptions(buildOpts)
-	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
+	balanceSource, err := resolveBuildBalanceSource(config, getenv)
+	if err != nil {
 		return nil, err
 	}
 	if config.filingStore == nil {
@@ -239,6 +240,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	)
 	regOpts = withFilingReadPorts(regOpts, config.filingStore, pack, c)
 	regOpts = withFilingPreparePort(regOpts, config.filingStore, pack, c)
+	regOpts = withBalancePort(regOpts, balanceSource, config.accountingStore, pack)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	requests.SetExtensionAuthority(regSvc)
