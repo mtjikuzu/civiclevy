@@ -167,7 +167,7 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	if err := s.authorize(c.actor, makeRequest); err != nil {
 		return Request{}, err
 	}
-	if r, ok, err := s.namedDraft(ctx, tx, c); ok {
+	if r, ok, err := s.kindDraft(ctx, tx, c); ok {
 		return r, err
 	}
 	r := Request{Kind: c.kind}
@@ -188,7 +188,7 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	return r, s.authorize(c.actor, kind.Permission)
 }
 
-func (s *Requests) namedDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, bool, error) {
+func (s *Requests) kindDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, bool, error) {
 	switch {
 	case c.kind == adjustmentKind && c.account != "":
 		r, err := s.adjustmentDraft(ctx, tx, *c)
@@ -202,6 +202,9 @@ func (s *Requests) namedDraft(ctx context.Context, tx pgx.Tx, c *requestChange) 
 	case c.kind == waiverKind:
 		r, err := s.waiverDraft(ctx, tx, c)
 		return r, true, err
+	case c.kind == suspenseClearanceKind:
+		r, err := s.suspenseClearanceDraft(ctx, tx, c)
+		return r, true, err
 	}
 	return Request{}, false, nil
 }
@@ -214,18 +217,30 @@ func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestCha
 		return s.insertDraft(ctx, tx, c)
 	}
 	if c.next == pendingState && r.editable() {
-		if err := s.kinds[r.Kind].Validate(ctx, tx, RequestAction{r, c.actor, c.correlation}, r.Payload); err != nil {
+		return s.submitDraft(ctx, tx, r, c, at)
+	}
+	return s.updateRequest(ctx, tx, r, c)
+}
+
+func (s *Requests) submitDraft(ctx context.Context, tx pgx.Tx, r Request, c requestChange, at time.Time) (Request, error) {
+	rules := s.kinds[r.Kind]
+	action := RequestAction{Request: r, Actor: c.actor, Correlation: c.correlation}
+	if err := rules.Validate(ctx, tx, action, r.Payload); err != nil {
+		return Request{}, err
+	}
+	if rules.Submit != nil {
+		if err := rules.Submit(ctx, tx, action, r.Payload); err != nil {
 			return Request{}, err
 		}
-		var err error
-		c.schedule, err = s.pinApproval(r)
-		if err != nil {
-			return Request{}, err
-		}
-		r.VoucherNumber, err = s.submissionVoucher(ctx, tx, r, at)
-		if err != nil {
-			return Request{}, err
-		}
+	}
+	var err error
+	c.schedule, err = s.pinApproval(r)
+	if err != nil {
+		return Request{}, err
+	}
+	r.VoucherNumber, err = s.submissionVoucher(ctx, tx, r, at)
+	if err != nil {
+		return Request{}, err
 	}
 	return s.updateRequest(ctx, tx, r, c)
 }
@@ -244,7 +259,7 @@ func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c re
 	if current.VoucherNumber == "" && result.VoucherNumber != "" {
 		metadata = map[string]any{"voucher_number": result.VoucherNumber, packVersionKey: s.pack.Edition}
 	}
-	return result, audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+	err = audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
 		Metadata: metadata,
 		Target:   result.Reference, TargetKind: requestTarget, Action: action,
 		PreviousRevision: current.Revision, TargetRevision: result.Revision,
@@ -252,6 +267,15 @@ func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c re
 		Actor: c.actor.ID, Office: string(c.actor.Office), Channel: requestChannel(c.actor),
 		CorrelationReference: c.correlation, Outcome: audit.OutcomeSuccess,
 	})
+	if err != nil {
+		return result, err
+	}
+	if result.State == rejectedState || result.State == cancelledState {
+		if release := s.kinds[result.Kind].Release; release != nil {
+			err = release(ctx, tx, RequestAction{Request: result, Actor: c.actor, Correlation: c.correlation}, result.Payload)
+		}
+	}
+	return result, err
 }
 
 func (s *Requests) submissionVoucher(ctx context.Context, tx pgx.Tx, r Request, at time.Time) (string, error) {

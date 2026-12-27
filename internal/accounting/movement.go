@@ -28,6 +28,7 @@ type MovementInstruction struct {
 	penalty      *penaltyPosting
 	voucher      *voucherPosting
 	reallocation *reallocationPosting
+	suspense     *suspensePosting
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register

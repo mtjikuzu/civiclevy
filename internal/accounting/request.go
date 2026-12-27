@@ -57,6 +57,10 @@ type RequestKind[T any] struct {
 	Permission string
 	Validate   func(context.Context, pgx.Tx, RequestAction, T) error
 	Post       func(context.Context, pgx.Tx, RequestAction, T) error
+	// Submit moves a linked resource when the request enters approval.
+	Submit func(context.Context, pgx.Tx, RequestAction, T) error
+	// Release returns a linked resource when the request is rejected or cancelled.
+	Release func(context.Context, pgx.Tx, RequestAction, T) error
 	// VoucherType selects the pack key when a kind has several series.
 	VoucherType func(T) (string, error)
 }
@@ -88,15 +92,16 @@ func withPayload[T any](handle func(context.Context, pgx.Tx, RequestAction, T) e
 
 // Requests owns the shared work queue and lifecycle, with no generic draft route.
 type Requests struct {
-	store          *Store
-	pack           *countrypack.Pack
-	clock          clock.Clock
-	kinds          map[string]requestRules
-	adjustments    *Drafts[adjustment]
-	reallocations  *Drafts[creditReallocation]
-	penalties      *Drafts[penaltyImposition]
-	waivers        *Drafts[waiver]
-	ledgerVouchers *Drafts[ledgerVoucher]
+	store              *Store
+	pack               *countrypack.Pack
+	clock              clock.Clock
+	kinds              map[string]requestRules
+	adjustments        *Drafts[adjustment]
+	reallocations      *Drafts[creditReallocation]
+	penalties          *Drafts[penaltyImposition]
+	waivers            *Drafts[waiver]
+	ledgerVouchers     *Drafts[ledgerVoucher]
+	suspenseClearances *Drafts[suspenseClearance]
 
 	extensionAuthority ExtensionAuthority
 }
@@ -121,6 +126,12 @@ func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], erro
 		Name: k.Name, Permission: k.Permission,
 		Validate: withPayload(k.Validate), Post: withPayload(k.Post),
 	}
+	if k.Submit != nil {
+		rules.Submit = withPayload(k.Submit)
+	}
+	if k.Release != nil {
+		rules.Release = withPayload(k.Release)
+	}
 	if k.VoucherType != nil {
 		rules.VoucherType = func(raw json.RawMessage) (string, error) {
 			var payload T
@@ -143,6 +154,7 @@ type requestChange struct {
 	kind        string
 	account     string
 	liability   string
+	suspense    string
 	taxpayer    string
 	amount      int64
 	payload     json.RawMessage
