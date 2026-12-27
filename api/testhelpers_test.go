@@ -107,7 +107,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	accountingService.SetExtensionAuthority(regSvc)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
-	statementIssues := accounting.NewStatementIssueHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
+	statementIssues := accounting.NewStatementIssueHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService), signer)
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	deliveryHandler := delivery.NewHandler(delivery.NewDispatcher(st, c, delivery.DefaultConfig(), nil))
 	resolver := auth.NewSyntheticResolver(tokens)
@@ -152,6 +152,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.ConsolidatedStatementPath, accounts),
 		server.WithRoute(accounting.StatementIssuesPath, statementIssues),
 		server.WithRoute(accounting.StatementIssuePath, statementIssues),
+		server.WithPublicRoute(accounting.StatementVerificationPath, statementIssues),
 		server.WithRoute(accounting.JournalPath, accounts),
 		server.WithRoute(accounting.RevenueBudgetsPath, accountingRequests),
 		server.WithRoute(accounting.RevenueBudgetPath, accountingRequests),

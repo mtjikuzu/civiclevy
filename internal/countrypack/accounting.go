@@ -234,16 +234,18 @@ type BankAccount struct {
 	StatementFormat string `json:"statementFormat"`
 }
 
-// StatementPolicy lists the delivery channels a statement may use. Delivery
-// channel names are pack content; the statement credential type arrives with
-// the signed statement item.
+// StatementPolicy selects the delivery channels and optional statement proof type.
 type StatementPolicy struct {
+	CredentialType   string   `json:"credentialType,omitempty"`
 	DeliveryChannels []string `json:"deliveryChannels"`
 }
 
 var statementChannels = []string{"portal", ContactEmail, "post", "print"}
 
 func (s StatementPolicy) validate() error {
+	if strings.TrimSpace(s.CredentialType) != s.CredentialType || s.CredentialType == "VerifiableCredential" {
+		return invalid("accounting.statements.credentialType", "expected a distinct statement credential type")
+	}
 	const setting = "accounting.statements.deliveryChannels"
 	if len(s.DeliveryChannels) == 0 {
 		return invalid(setting, reasonMissingCode)

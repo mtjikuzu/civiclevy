@@ -5195,6 +5195,55 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/statement-issues/{issue}/verification:
+    get:
+      operationId: get_api_v1_statement_issues_issue_verification
+      tags: [Accounting]
+      summary: Verify a signed statement and its PDF
+      description: Checks the signature and the SHA-256 of the stored PDF. Supply the digest of a copy to check it too. Invalid results contain only valid set to false.
+      security: []
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: false
+        description: Anonymous statement verification under the public lookup limits.
+      parameters:
+        - { name: issue, in: path, required: true, description: Verification code printed on the statement., schema: { type: string }, example: SI-BVFOGE7RJYDDAXY2OLS5DAHW3E }
+        - name: document_sha256
+          in: query
+          description: Lowercase hexadecimal SHA-256 of the PDF being checked.
+          schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+          example: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StatementVerification' }
+              example:
+                valid: true
+                cutoff: '2026-06-30T00:00:00Z'
+                closing_balance: '123.45'
+                document_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The statement has no signed proof (credential_not_issued at /issue).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429':
+          description: Public lookup limit reached.
+          headers:
+            Retry-After:
+              description: Seconds until another attempt.
+              schema: { type: integer }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-periods/{period}:
     get:
       operationId: get_api_v1_accounting_periods_period
@@ -15497,6 +15546,16 @@ components:
         channel: { type: string, enum: [portal, email, post, print] }
         document_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
         document: { type: string, format: byte, description: 'Base64-encoded PDF document bytes.' }
+        credential: { type: string, description: Compact JOSE verifiable credential when signed. }
+    StatementVerification:
+      type: object
+      required: [valid]
+      additionalProperties: false
+      properties:
+        valid: { type: boolean }
+        cutoff: { type: string, format: date-time }
+        closing_balance: { type: string }
+        document_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     PostedJournal:
       type: object
       required: [journal_reference, recorded_at, posting_period, actor, pack_version, entries]

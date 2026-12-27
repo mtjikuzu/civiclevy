@@ -279,10 +279,10 @@ func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[st
 			t.Error("public validity must allow anonymous access")
 		}
 	}
-	if item.OpID == "get_api_v1_filing_receipts_reference_verification" {
+	if item.OpID == "get_api_v1_filing_receipts_reference_verification" || item.OpID == statementVerificationOperation {
 		requiredCodes = []string{"404", "429", "500", "503"}
 		if security, ok := item.Op["security"]; !ok || len(asSlice(t, security)) != 0 || statuses["401"] || statuses["403"] {
-			t.Error("public receipt verification must allow anonymous access")
+			t.Error("public verification must allow anonymous access")
 		}
 	}
 	for _, required := range requiredCodes {
@@ -340,8 +340,9 @@ func assertSuccessStatus(t *testing.T, item specOperation, statuses map[string]b
 }
 
 const (
-	trialBalanceOperation = "get_api_v1_accounting_periods_period_trial_balance"
-	executionOperation    = "get_api_v1_budget_execution"
+	statementVerificationOperation = "get_api_v1_statement_issues_issue_verification"
+	trialBalanceOperation          = "get_api_v1_accounting_periods_period_trial_balance"
+	executionOperation             = "get_api_v1_budget_execution"
 )
 
 func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
@@ -355,9 +356,9 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 		}
 		return
 	}
-	// Reports can require current totals or approval. Other bodyless
+	// Reports can require totals or approval and verification requires a credential. Other bodyless
 	// conflicts come from keyed writes.
-	if item.OpID == trialBalanceOperation || item.OpID == executionOperation {
+	if item.OpID == trialBalanceOperation || item.OpID == executionOperation || item.OpID == statementVerificationOperation {
 		if !statuses["409"] {
 			t.Errorf("%s must document its read conflict", item.OpID)
 		}
@@ -407,7 +408,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_taxpayers_taxpayer_reference_account_balance",
 		"get_api_v1_refundable_balances",
 		"get_api_v1_taxpayers_taxpayer_reference_account_statement",
-		"post_api_v1_statement_issues", "get_api_v1_statement_issues_issue",
+		"post_api_v1_statement_issues", "get_api_v1_statement_issues_issue", statementVerificationOperation,
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
 		"post_api_v1_taxpayer_accounts_account_adjustments", "post_api_v1_taxpayer_accounts_account_credit_reallocations", "post_api_v1_liabilities_liability_waivers",
 		"post_api_v1_liabilities_liability_write_offs",
@@ -513,6 +514,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ConsolidatedStatementAccount":      reflect.TypeOf(accounting.ConsolidatedStatementAccount{}),
 		"StatementWriteOff":                 reflect.TypeOf(accounting.StatementWriteOff{}),
 		"StatementIssue":                    reflect.TypeOf(accounting.StatementIssue{}),
+		"StatementVerification":             reflect.TypeOf(accounting.StatementVerification{}),
 		"AccountingPeriod":                  reflect.TypeOf(accounting.Period{}),
 		"BudgetExecution":                   reflect.TypeOf(accounting.BudgetExecution{}),
 		"BudgetExecutionLine":               reflect.TypeOf(accounting.BudgetExecutionLine{}),
