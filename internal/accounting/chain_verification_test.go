@@ -222,3 +222,43 @@ func TestChainVerificationResumesFrozenRevisions(t *testing.T) {
 		t.Fatalf("resumed run = %+v, %v", resumed, err)
 	}
 }
+
+func TestChainVerificationFailsClosedAndRetriesUnreadableEvidence(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	f.registerOffice(t, "reg-1", "vat", "tp-1", "A")
+	f.mustPost(t, f.entry(firstPosting))
+	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
+	path := "/api/v1/account-chains/" + f.account.Reference + "/verification"
+	for _, privilege := range []string{
+		"SELECT ON accounting.taxpayer_account",
+		"SELECT ON accounting.registration_view",
+		"INSERT ON core.history_record",
+	} {
+		f.balanceFixtureSQL(t, "REVOKE "+privilege+" FROM civiclevy_accounting_runtime")
+		getLedgerResource(t, h, accountOfficer(), path, http.StatusInternalServerError, nil)
+		f.balanceFixtureSQL(t, "GRANT "+privilege+" TO civiclevy_accounting_runtime")
+	}
+
+	// A worker error must stop the run without reporting a broken chain.
+	// Once evidence is readable, the same run must finish from its checkpoint.
+	job := ChainVerification{Store: f.store, Pack: f.pack, Clock: f.clock}
+	for _, privilege := range []string{
+		"SELECT ON accounting.job_run",
+		"INSERT ON accounting.job_run",
+		"SELECT ON accounting.ledger_line",
+		"SELECT ON accounting.verification_target",
+	} {
+		f.balanceFixtureSQL(t, "REVOKE "+privilege+" FROM civiclevy_accounting_runtime")
+		requireChainError(t, job.RunDaily(t.Context(), "test"), "42501")
+		f.balanceFixtureSQL(t, "GRANT "+privilege+" TO civiclevy_accounting_runtime")
+	}
+	ctx := t.Context()
+	if err := job.RunDaily(ctx, "retry"); err != nil {
+		t.Fatal(err)
+	}
+	run, err := scanJob(f.store.QueryRow(ctx, "SELECT "+jobColumns+" FROM accounting.job_run WHERE kind=$1", job.Name()))
+	if err != nil || run.State != finished || run.Processed != 1 || run.Failed != 2 || differenceCount(t, f.store, run.ID) != 0 {
+		t.Fatalf("retried run = %+v, %v", run, err)
+	}
+}
