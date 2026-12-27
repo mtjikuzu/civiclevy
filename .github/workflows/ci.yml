@@ -19,7 +19,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CIVICLEVY_TEST_DATABASE_URL: postgres://postgres@localhost:5432/postgres?sslmode=disable
       CIVICLEVY_REQUIRE_DB: "1"
     steps:
       - name: Checkout
@@ -30,10 +29,14 @@ jobs:
       # The database is disposable and tests create and drop a database per
       # test. Run it on tmpfs with durability off and enough connections for the
       # parallel packages, so template clones and deletes stay in memory.
+      # Share the Unix socket with the runner to avoid Docker TCP forwarding
+      # on every query and keep the trust-authenticated database off the network.
       - name: Start throwaway test database
         run: |
+          mkdir "$RUNNER_TEMP/pg"
           docker run --detach --name civiclevy-pg \
-            --publish 5432:5432 \
+            --network none \
+            --mount "type=bind,source=$RUNNER_TEMP/pg,target=/var/run/postgresql" \
             --tmpfs /var/lib/postgresql:rw,size=4g \
             --env POSTGRES_USER=postgres \
             --env POSTGRES_HOST_AUTH_METHOD=trust \
@@ -43,6 +46,7 @@ jobs:
             -c fsync=off \
             -c synchronous_commit=off \
             -c full_page_writes=off
+          echo "CIVICLEVY_TEST_DATABASE_URL=postgres://postgres@/postgres?host=$RUNNER_TEMP/pg&sslmode=disable" >> "$GITHUB_ENV"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

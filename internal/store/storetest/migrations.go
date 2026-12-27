@@ -20,10 +20,20 @@ type module struct {
 	files  fs.FS
 }
 
+type templateScope uint8
+
+const (
+	allModules templateScope = iota
+	registryOnly
+)
+
 // The registry establishes the shared roles and core schema first. Keep the
 // remaining sets in startup order for both hashing and migration. Import only
 // the SQL packages so module tests can use storetest without import cycles.
-func templateModules() []module {
+func (scope templateScope) modules() []module {
+	if scope == registryOnly {
+		return nil
+	}
 	return []module{
 		{filing.Schema, filing.Files()},
 		{accounting.Schema, accounting.Files()},
@@ -35,11 +45,15 @@ func templateModules() []module {
 
 // TemplateName identifies a sealed database by all its embedded migrations.
 func TemplateName() (string, error) {
+	return allModules.name()
+}
+
+func (scope templateScope) name() (string, error) {
 	registry, err := store.MigrationsDigest()
 	if err != nil {
 		return "", err
 	}
-	return templateName(registry, templateModules())
+	return templateName(registry, scope.modules())
 }
 
 func templateName(registry string, modules []module) (string, error) {

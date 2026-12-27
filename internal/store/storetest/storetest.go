@@ -3,8 +3,8 @@
 // t.Cleanup, so callers can run with t.Parallel.
 //
 // Migrated databases are cloned from a shared template database instead of
-// replaying every migration per test. The template is named after all
-// modules' migration digests, built once per migration set under a PostgreSQL
+// replaying every migration per test. Each template is named after the
+// included migration digests, built once per migration set under a PostgreSQL
 // advisory lock so concurrently running test binaries never race to build it,
 // and kept between runs so later runs skip the build. A changed migration set
 // gets a new template; obsolete civiclevy_test_template_* databases are
@@ -58,7 +58,7 @@ func New(t *testing.T) *store.Store {
 // failures.
 func Setup(t *testing.T) (*store.Store, error) {
 	t.Helper()
-	return setup(t)
+	return allModules.setup(t)
 }
 
 // NewAdmin returns the same fresh migrated database as New, but leaves the
@@ -77,12 +77,23 @@ func NewAdmin(t *testing.T) *store.Store {
 // SetupAdmin is the error-returning form of NewAdmin.
 func SetupAdmin(t *testing.T) (*store.Store, error) {
 	t.Helper()
-	return setup(t, store.WithoutRuntimeRole())
+	return allModules.setup(t, store.WithoutRuntimeRole())
 }
 
-func setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
+// NewRegistry clones just the registry and core schemas for tests that use
+// no other module's tables. As with New, each clone is private to the test.
+func NewRegistry(t *testing.T, opts ...store.Option) *store.Store {
 	t.Helper()
-	u, err := provisionMigrated(t, baseURL(t))
+	s, err := registryOnly.setup(t, opts...)
+	if err != nil {
+		t.Fatalf(fatalFormat, err)
+	}
+	return s
+}
+
+func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
+	t.Helper()
+	u, err := scope.provisionMigrated(t, baseURL(t))
 	if err != nil {
 		return nil, err
 	}
@@ -98,16 +109,16 @@ func setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
 // Use URL for tests that need a blank database.
 func MigratedURL(t *testing.T) string {
 	t.Helper()
-	u, err := provisionMigrated(t, baseURL(t))
+	u, err := allModules.provisionMigrated(t, baseURL(t))
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
 	return u
 }
 
-func provisionMigrated(t *testing.T, base string) (string, error) {
+func (scope templateScope) provisionMigrated(t *testing.T, base string) (string, error) {
 	t.Helper()
-	tmpl, err := migratedTemplate(t.Context(), base)
+	tmpl, err := scope.migratedTemplate(t.Context(), base)
 	if err != nil {
 		return "", err
 	}
@@ -276,7 +287,7 @@ func CreateDatabase(ctx context.Context, base, name, template string, limit time
 // per-database schema and grants, while the roles themselves are cluster-wide
 // and already created by the template migration.
 func CreateMigratedDatabase(ctx context.Context, base, name string, limit time.Duration) error {
-	template, err := migratedTemplate(ctx, base)
+	template, err := allModules.migratedTemplate(ctx, base)
 	if err != nil {
 		return fmt.Errorf("prepare migrated template: %w", err)
 	}
@@ -365,28 +376,34 @@ func adminPool(ctx context.Context, base string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+type templateKey struct {
+	base  string
+	scope templateScope
+}
+
 var (
 	templateMu    sync.Mutex
-	templateReady = map[string]string{} // base URL -> ready template name
+	templateReady = map[templateKey]string{}
 )
 
 // migratedTemplate returns the name of the migrated template database on the
 // server behind base, building it first when no test binary has yet. Only
 // success is cached, so a transient failure is retried by the next caller.
-func migratedTemplate(ctx context.Context, base string) (string, error) {
+func (scope templateScope) migratedTemplate(ctx context.Context, base string) (string, error) {
 	templateMu.Lock()
 	defer templateMu.Unlock()
-	if name, ok := templateReady[base]; ok {
+	key := templateKey{base, scope}
+	if name, ok := templateReady[key]; ok {
 		return name, nil
 	}
-	name, err := TemplateName()
+	name, err := scope.name()
 	if err != nil {
 		return "", err
 	}
-	if err := ensureTemplate(ctx, base, name); err != nil {
+	if err := scope.ensureTemplate(ctx, base, name); err != nil {
 		return "", fmt.Errorf("prepare migrated template %s: %w", name, err)
 	}
-	templateReady[base] = name
+	templateReady[key] = name
 	return name, nil
 }
 
@@ -397,7 +414,7 @@ func migratedTemplate(ctx context.Context, base string) (string, error) {
 // always fully migrated; a staging database left by an interrupted build is
 // dropped and rebuilt. Connections to the finished template are disallowed so
 // a stray session can never block cloning it.
-func ensureTemplate(ctx context.Context, base, name string) error {
+func (scope templateScope) ensureTemplate(ctx context.Context, base, name string) error {
 	admin, err := pgx.Connect(ctx, base)
 	if err != nil {
 		return err
@@ -428,7 +445,7 @@ func ensureTemplate(ctx context.Context, base, name string) error {
 	); err != nil {
 		return err
 	}
-	if err := migrate(ctx, base, name+"_staging"); err != nil {
+	if err := scope.migrate(ctx, base, name+"_staging"); err != nil {
 		return err
 	}
 	return execAll(ctx, admin,
@@ -447,12 +464,11 @@ func execAll(ctx context.Context, conn *pgx.Conn, stmts ...string) error {
 	return nil
 }
 
-// migrate applies every embedded migration to the named database and closes
-// its connections again.
-func migrate(ctx context.Context, base, name string) error {
+// migrate applies the template's migrations and closes its connections.
+func (scope templateScope) migrate(ctx context.Context, base, name string) error {
 	u, err := DatabaseURL(base, name)
 	if err != nil {
 		return err
 	}
-	return migrateModules(ctx, u, templateModules())
+	return migrateModules(ctx, u, scope.modules())
 }
