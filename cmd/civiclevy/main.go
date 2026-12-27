@@ -95,7 +95,10 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	if len(loaders) > 0 && loaders[0] != nil {
 		loadPack = loaders[0]
 	}
-	c := clock.RealClock{}
+	c, err := serviceClock(getenv)
+	if err != nil {
+		return err
+	}
 	pack, err := loadPack(c)
 	if err != nil {
 		return fmt.Errorf("load country pack: %w", err)
@@ -117,11 +120,10 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 
 	opts := wiring.Routes(pack, nil)
 	if stores != nil {
-		storeOpts, err := wireStoreServices(ctx, stores, pack, c, getenv, logger)
+		opts, err = wireStoreServices(ctx, stores, pack, c, getenv, logger)
 		if err != nil {
 			return err
 		}
-		opts = append(opts, storeOpts...)
 		reporting, err := store.New(ctx, envOr(getenv, "DATABASE_URL", ""), store.ReportingPool())
 		if err != nil {
 			return err
@@ -138,9 +140,10 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	return serveHTTP(ctx, logger, l, srv)
 }
 
-// wireStoreServices builds the database-backed slice services, returns their
-// routes and starts the background work that depends on them: the daily
-// scheduler and the event dispatcher with its after-poll hooks.
+// wireStoreServices builds the database-backed slice services, returns the
+// complete route set (the pack routes, Filing and the slices) and starts the
+// background work that depends on them: the daily scheduler and the event
+// dispatcher with its after-poll hooks.
 func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *countrypack.Pack, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
 	services, err := wiring.BuildContext(ctx, stores.Registry, pack, c, getenv, logger,
@@ -186,7 +189,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)
 	go wiring.RunAccountingRegistrationFill(ctx, stores, pack, c, logger)
-	return services.Routes, nil
+	return wiring.Routes(pack, services), nil
 }
 
 // startEventDelivery runs the dispatcher loop; afterPoll hooks run after each
@@ -196,6 +199,31 @@ func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher, af
 		return
 	}
 	go dispatcher.Run(ctx, afterPoll...)
+}
+
+// demoClockFileEnv names a file holding an RFC 3339 instant that replaces the
+// system clock, for the local demonstration only. It is honoured only when the
+// synthetic principals are enabled, so it cannot move time on a service that
+// accepts real credentials.
+const demoClockFileEnv = "CIVICLEVY_DEMO_CLOCK_FILE"
+
+// serviceClock returns the system clock, or the demonstration clock when
+// demoClockFileEnv is set. Setting it without the synthetic principals is a
+// startup error, never a silent fallback to either clock.
+func serviceClock(getenv func(string) string) (clock.Clock, error) {
+	path := envOr(getenv, demoClockFileEnv, "")
+	if path == "" {
+		return clock.RealClock{}, nil
+	}
+	if !wiring.SyntheticPrincipalsEnabled(getenv) {
+		return nil, fmt.Errorf("%s needs %s=enabled: the demonstration clock is for local evaluation only",
+			demoClockFileEnv, wiring.SyntheticPrincipalsEnv)
+	}
+	c, err := clock.NewFileClock(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", demoClockFileEnv, err)
+	}
+	return c, nil
 }
 
 func serveHTTP(ctx context.Context, logger *slog.Logger, l net.Listener, srv *http.Server) error {

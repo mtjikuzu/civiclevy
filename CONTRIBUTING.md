@@ -63,6 +63,12 @@ The single CI job has a 10-minute limit. Aim for seven minutes or less by reduci
 
 CI turns off durability and autovacuum on its throwaway PostgreSQL server. To do the same on a disposable local server, add `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c autovacuum=off` to the `docker run` command above.
 
+### The demo
+
+`make demo` builds [`demo/Dockerfile`](demo/Dockerfile), starts the stack in [`demo/compose.yaml`](demo/compose.yaml) and runs the walkthrough in [`internal/demo`](internal/demo). It needs only Docker with the compose plugin. The walkthrough is a client of the HTTP API, so a change that breaks a step it takes breaks it.
+
+CI runs the same walkthrough as `TestDemoWalkthroughRunsToTheEnd` in `test/e2e`, against the production wiring and the shared test database. It takes about a second beside the other journeys. CI does not build the image or start the compose stack, because that would add minutes to the single job, so run `make demo` yourself when you change `demo/`, the `Makefile` or `CIVICLEVY_DEMO_CLOCK_FILE` handling. Keep demo-only settings out of the service's defaults: the demonstration clock and the synthetic principals must stay opt-in.
+
 ## Style and checks
 
 Run all of these and make them pass before you open a pull request:

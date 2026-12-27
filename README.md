@@ -35,6 +35,37 @@ The [Registry event catalogue](api/asyncapi.yaml) links outbox events, destinati
 
 Architecture and contributor rules are in [`ARCHITECTURE.md`](ARCHITECTURE.md). The build specification is [`specs/registry-build-pack.md`](specs/registry-build-pack.md), and the product requirements are under [`specs/`](specs/).
 
+## Try the demo
+
+One command starts PostgreSQL and CivicLevy in Docker, then walks a fictional taxpayer through the real HTTP API. You need Docker with the compose plugin and `make`. Nothing else is installed on your machine.
+
+```sh
+make demo
+```
+
+The first run builds the image, which downloads the base images and the Go modules and takes a few minutes. The walkthrough then prints nine steps in plain language, each with the key fields the service answered:
+
+1. Check the service is ready and name the country pack (the fictional Republic of Example).
+2. Register a taxpayer (a synthetic applicant) and approve the registration, which issues a permanent TIN.
+3. Activate VAT, requested by the taxpayer and approved by an independent checker.
+4. Move the demo clock from 15 December 2026 to 5 January 2027, so the first VAT period has closed, and run the daily work that opens it for filing.
+5. File the VAT return and receive a signed receipt. Accounting posts the liability.
+6. Read the ledger balance: the tax is posted and not yet due.
+7. Record a payment through the simulated Payments sender and read the settled balance.
+8. Propose and approve closing the registration. The registry reads the ledger balance before it clears the closure.
+9. Look the TIN up anonymously, as anyone could: it is now deregistered.
+
+It exits non-zero, and the service log is printed, if any step fails. When it succeeds the service keeps running on `http://localhost:8080`, so you can send your own requests with the synthetic tokens in the [API guide](api/guide.md#running-the-documented-surface). `make demo-down` stops it and deletes its data. Run `make demo` again for a clean start: the walkthrough registers the same fictional person each time, so it needs an empty database. Set `CIVICLEVY_DEMO_PORT` to use another port.
+
+The demo is for local evaluation only. Its compose file switches on things that must never be on for real data:
+
+- Synthetic principals: a request header chooses which fictional officer you are, with no password.
+- A demonstration clock the walkthrough moves forward, so a month of VAT takes seconds. The service refuses to start with it unless synthetic principals are also on.
+- The simulated Payments sender, and a stand-in virus scanner that reports every upload clean. ClamAV is not part of the demo image.
+- PostgreSQL with no password and its data in memory. The database has no published port, and the service is published on the loopback interface only.
+
+None of these is on by default anywhere else, and the compose file holds no secrets. The demo image is built from [`demo/Dockerfile`](demo/Dockerfile) and started from [`demo/compose.yaml`](demo/compose.yaml). The walkthrough lives in [`internal/demo`](internal/demo), and CI runs it against the service on every change.
+
 ## Quick start
 
 You need Go (the version in [`go.mod`](go.mod)) and a PostgreSQL database. For example, a throwaway local one with Docker:

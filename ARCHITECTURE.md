@@ -37,6 +37,9 @@ cmd/civiclevy/            service entry: main() delegates to run(ctx, ...), whic
 cmd/civiclevy-field/      offline capture and signed queue synchronisation
 cmd/civiclevy-migrate/    migration client for the HTTP API
 cmd/civiclevy-verify/     offline registration QR verifier with optional live status check
+cmd/civiclevy-demo/       guided walkthrough and health check for the local demo (demo/)
+internal/demo/            the walkthrough: one fictional taxpayer driven through the HTTP API
+demo/                     Dockerfile and compose file for `make demo`; local evaluation only
 internal/wiring/          composition root: builds every slice service and the handler set that
                           cmd/civiclevy and test/e2e both serve
 internal/clock/           Clock interface, RealClock, FixedClock; the only place time.Now is called

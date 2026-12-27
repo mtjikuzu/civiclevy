@@ -470,3 +470,57 @@ func migratedDatabaseURL(t *testing.T, seed string) string {
 	}
 	return url
 }
+
+func TestServiceClockDefaultsToTheSystemClock(t *testing.T) {
+	t.Parallel()
+	c, err := serviceClock(func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("serviceClock: %v", err)
+	}
+	if _, ok := c.(clock.RealClock); !ok {
+		t.Fatalf("serviceClock() = %T, want the system clock", c)
+	}
+}
+
+func TestServiceClockUsesTheDemonstrationFileWithSyntheticPrincipals(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir() + "/clock"
+	if err := os.WriteFile(path, []byte("2026-12-15T12:00:00Z"), 0o600); err != nil {
+		t.Fatalf("write clock file: %v", err)
+	}
+	c, err := serviceClock(func(key string) string {
+		return map[string]string{demoClockFileEnv: path, "CIVICLEVY_SYNTHETIC_PRINCIPALS": "enabled"}[key]
+	})
+	if err != nil {
+		t.Fatalf("serviceClock: %v", err)
+	}
+	if got := c.Now(); got.Year() != 2026 || got.Month() != time.December || got.Day() != 15 {
+		t.Fatalf("Now() = %v, want the demonstration day 2026-12-15", got)
+	}
+}
+
+func TestServiceClockRefusesTheDemonstrationFileWithoutSyntheticPrincipals(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir() + "/clock"
+	if err := os.WriteFile(path, []byte("2026-12-15T12:00:00Z"), 0o600); err != nil {
+		t.Fatalf("write clock file: %v", err)
+	}
+	for _, synthetic := range []string{"", "disabled", "true"} {
+		_, err := serviceClock(func(key string) string {
+			return map[string]string{demoClockFileEnv: path, "CIVICLEVY_SYNTHETIC_PRINCIPALS": synthetic}[key]
+		})
+		if err == nil || !strings.Contains(err.Error(), "local evaluation only") {
+			t.Fatalf("serviceClock with synthetic principals %q = %v, want a local-evaluation refusal", synthetic, err)
+		}
+	}
+}
+
+func TestServiceClockRefusesAnUnreadableDemonstrationFile(t *testing.T) {
+	t.Parallel()
+	_, err := serviceClock(func(key string) string {
+		return map[string]string{demoClockFileEnv: t.TempDir() + "/absent", "CIVICLEVY_SYNTHETIC_PRINCIPALS": "enabled"}[key]
+	})
+	if err == nil || !strings.Contains(err.Error(), demoClockFileEnv) {
+		t.Fatalf("serviceClock with a missing file = %v, want an error naming %s", err, demoClockFileEnv)
+	}
+}
