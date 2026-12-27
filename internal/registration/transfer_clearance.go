@@ -50,10 +50,10 @@ func (s *Service) evaluateTransferClearanceTx(ctx context.Context, db store.DBTX
 	if len(cases)+len(returns)+len(periods) > 0 {
 		return nil, &TransferBlockedError{OpenCases: sortedKeys(cases), UnpostedReturns: sortedKeys(returns), OverduePeriods: sortedKeys(periods)}
 	}
-	return s.transferWarnings(ctx, db, taxpayer, types, regs, now), nil
+	return s.transferWarnings(ctx, taxpayer, types, regs, now), nil
 }
 
-func (s *Service) transferWarnings(ctx context.Context, db store.DBTX, taxpayer TaxpayerSummary, types []string, regs []TypeRegistration, now time.Time) []TransferWarning {
+func (s *Service) transferWarnings(ctx context.Context, taxpayer TaxpayerSummary, types []string, regs []TypeRegistration, now time.Time) []TransferWarning {
 	registrations := map[string]string{}
 	for _, reg := range regs {
 		if reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended {
@@ -67,7 +67,7 @@ func (s *Service) transferWarnings(ctx context.Context, db store.DBTX, taxpayer 
 		if registrations[taxType] == "" {
 			continue
 		}
-		if warning, ok := s.balanceWarning(ctx, db, s.balanceQuery(registrations[taxType], taxType, now)); ok {
+		if warning, ok := s.balanceWarning(ctx, s.balanceQuery(registrations[taxType], taxType, now)); ok {
 			warnings = append(warnings, warning)
 		}
 	}
@@ -116,17 +116,27 @@ func (s *Service) draftWarnings(ctx context.Context, q FilingQuery) []TransferWa
 	return warnings
 }
 
-func (s *Service) balanceWarning(ctx context.Context, db store.DBTX, q BalanceQuery) (TransferWarning, bool) {
+func (s *Service) balanceWarning(ctx context.Context, q BalanceQuery) (TransferWarning, bool) {
 	w := TransferWarning{Source: "balance", TaxType: q.TaxType, Unavailable: true}
-	balance, err := s.readBalance(ctx, db, q)
+	balance, err := s.readBalance(ctx, q)
 	if err != nil {
 		return w, true
 	}
-	if balance.Kind == BalanceKindNone {
+	notYetDue, err := s.hasNotYetDue(balance)
+	if err != nil {
+		return w, true
+	}
+	if balance.Kind == BalanceKindNone && !notYetDue {
 		return TransferWarning{}, false
 	}
 	w.Unavailable = false
-	w.Amount = balance.Amount
-	w.BalanceKind = balance.Kind
+	if balance.Kind != BalanceKindNone {
+		w.Amount = balance.Amount
+		w.BalanceKind = balance.Kind
+	}
+	if notYetDue {
+		// Posted tax that is not yet due does not block a transfer; the officer sees it.
+		w.NotYetDue = balance.NotYetDue
+	}
 	return w, true
 }

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -90,13 +89,7 @@ func newA1xRealRoute(t *testing.T, a *app) *a1xRealRoute {
 func (r *a1xRealRoute) deliver(t *testing.T, handoffRef string) []a1xReply {
 	t.Helper()
 	marker := r.send(t, handoffRef)
-	return r.readReplies(t, handoffRef, marker, true)
-}
-
-func (r *a1xRealRoute) deliverToReceiver(t *testing.T, handoffRef string) []a1xReply {
-	t.Helper()
-	marker := r.send(t, handoffRef)
-	return r.readReplies(t, handoffRef, marker, false)
+	return r.readReplies(t, handoffRef, marker)
 }
 
 func (r *a1xRealRoute) send(t *testing.T, handoffRef string) int64 {
@@ -114,9 +107,7 @@ func (r *a1xRealRoute) send(t *testing.T, handoffRef string) int64 {
 	return marker
 }
 
-func (r *a1xRealRoute) readReplies(t *testing.T, handoffRef string, marker int64,
-	feedInbox bool,
-) []a1xReply {
+func (r *a1xRealRoute) readReplies(t *testing.T, handoffRef string, marker int64) []a1xReply {
 	t.Helper()
 	ctx := t.Context()
 	rows, err := r.a.accountingStore.Query(ctx,
@@ -138,13 +129,11 @@ func (r *a1xRealRoute) readReplies(t *testing.T, handoffRef string, marker int64
 		if err := rows.Scan(&reply.EventID, &source, &reply.Type, &subject, &reply.Time, &data); err != nil {
 			t.Fatalf("scan accounting reply: %v", err)
 		}
-		if feedInbox {
-			if err := r.inbox.Receive(ctx, filing.Destination, filing.Event{
-				ID: reply.EventID, Source: source, Type: reply.Type,
-				Subject: subject, Time: reply.Time, Data: data,
-			}); err != nil {
-				t.Fatalf("apply accounting reply %s: %v", reply.EventID, err)
-			}
+		if err := r.inbox.Receive(ctx, filing.Destination, filing.Event{
+			ID: reply.EventID, Source: source, Type: reply.Type,
+			Subject: subject, Time: reply.Time, Data: data,
+		}); err != nil {
+			t.Fatalf("apply accounting reply %s: %v", reply.EventID, err)
 		}
 		if reply.Type == filing.EventTypeLiabilityHandoffRefused {
 			refusal, err := filing.ReadLiabilityHandoffRefused(data)
@@ -411,21 +400,12 @@ func TestA1xRefusedReplacementRetriedThroughFilingAPI(t *testing.T) {
 	}
 
 	a1xAssertAcknowledged(t, route.deliver(t, setup.cancelRef))
-	retryResp := a1xAttemptRetry(t, a, setup.replacementRef)
-	if retryResp.Status != http.StatusInternalServerError {
-		t.Fatalf("retry refused replacement status = %d, want 500 from Filing's retry builder; body=%s",
-			retryResp.Status, string(retryResp.Body))
-	}
-	_, retryErr := filing.NewHandoffService(a.filingStore, a.pack, a.clock).Retry(
-		t.Context(), journeyPrincipals()["supervisor-a"], setup.replacementRef)
-	if retryErr == nil || !strings.Contains(retryErr.Error(), "business reference") ||
-		!strings.Contains(retryErr.Error(), "disagrees with") {
-		t.Fatalf("Filing retry error = %v, want business reference mismatch", retryErr)
-	}
-	if got := a1xReadHandoff(t, a, setup.replacementRef); got.State != filing.HandoffStateRefused ||
-		got.Attempts != 0 || got.RefusalReason != a1xReversalTargetNotPosted {
-		t.Fatalf("handoff after failed Filing retry = %+v, want unchanged refused", got)
-	}
+	retryAt := a.clock.Now().Add(time.Hour)
+	a.clock.Set(retryAt)
+	retried := a1xRetryHandoff(t, a, setup.replacementRef)
+	a1xAssertRequestedView(t, retried, retryAt)
+	a1xAssertSameInstruction(t, a1xFilingHandoffPayload(t, a, setup.replacementRef),
+		setup.replacementEntry)
 	var retryEvents int
 	if err := a.filingStore.QueryRow(t.Context(),
 		`SELECT count(*) FROM filing.outbox
@@ -435,25 +415,18 @@ func TestA1xRefusedReplacementRetriedThroughFilingAPI(t *testing.T) {
 		Scan(&retryEvents); err != nil {
 		t.Fatalf("count emitted retry events: %v", err)
 	}
-	if retryEvents != 0 {
-		t.Fatalf("failed Filing retry emitted %d handoff events, want 0", retryEvents)
+	if retryEvents != 1 {
+		t.Fatalf("Filing retry emitted %d handoff events, want 1", retryEvents)
 	}
 
-	ack := a1xAssertAcknowledged(t, route.deliverToReceiver(t, setup.replacementRef))
-	if len(ack.BusinessReferences) != 2 ||
-		ack.BusinessReferences[0] != setup.replacementEntry.Entries[0].BusinessReference ||
-		ack.BusinessReferences[1] != setup.replacementEntry.Entries[1].BusinessReference {
-		t.Fatalf("same-instruction retry acknowledgement references = %v, want %+v",
-			ack.BusinessReferences, setup.replacementEntry.Entries)
+	a.dispatchPass(t)
+	a.dispatchPass(t)
+	got := a1xReadHandoff(t, a, setup.replacementRef)
+	if got.State != filing.HandoffStateAcknowledged || got.JournalReference == "" {
+		t.Fatalf("replacement view after dispatcher retry = %+v, want acknowledged; refusal event was %s",
+			got, refused.EventID)
 	}
 	a1xAssertJournalHoldsReplacement(t, a, setup.replacementEntry.Entries)
-	refusedView := a1xReadHandoff(t, a, setup.replacementRef)
-	if refusedView.State != filing.HandoffStateRefused ||
-		refusedView.RefusalReason != a1xReversalTargetNotPosted ||
-		refusedView.Attempts != 0 {
-		t.Fatalf("replacement view after same-instruction receiver retry = %+v; refusal event was %s",
-			refusedView, refused.EventID)
-	}
 	if got := a1xHandoffRef(t, a, setup.returnRef, filing.HandoffCauseSupersede, 3); got != setup.replacementRef {
 		t.Fatalf("replacement handoff reference changed to %s, want %s", got, setup.replacementRef)
 	}
@@ -484,9 +457,8 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 		restored.Entries[1].VersionNo != 1 || restored.Entries[1].Amount != "-60000.00" {
 		t.Fatalf("restored cancellation handoff entries = %+v", restored.Entries)
 	}
-	foundHold := restored.RefundVerifyHold
-	if foundHold {
-		t.Fatalf("restored refund handoff refund_verify_hold = true; Filing defect expected false")
+	if !restored.RefundVerifyHold {
+		t.Fatalf("restored refund handoff refund_verify_hold = false, want true like the original")
 	}
 	var refundFlag bool
 	if err := a.filingStore.QueryRow(t.Context(),
@@ -509,8 +481,18 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 		t.Fatalf("count restored credits: %v", err)
 	}
 	if creditRefs != 1 {
-		t.Fatalf("restored assessment credits = %d, want 1; refund_verify_hold found %t",
-			creditRefs, foundHold)
+		t.Fatalf("restored assessment credits = %d, want 1", creditRefs)
+	}
+	var activeHolds int
+	if err := a.accountingStore.QueryRow(t.Context(),
+		`SELECT count(*) FROM accounting.hold h
+		 JOIN accounting.credit c ON c.id = h.credit_id
+		 WHERE c.origin_reference = $1 AND h.kind = 'refund_verify' AND h.state = 'active'`,
+		restored.Entries[1].BusinessReference).Scan(&activeHolds); err != nil {
+		t.Fatalf("count restored refund holds: %v", err)
+	}
+	if activeHolds != 1 {
+		t.Fatalf("restored refund credit active verification holds = %d, want 1", activeHolds)
 	}
 }
 

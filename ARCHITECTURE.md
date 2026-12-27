@@ -172,16 +172,15 @@ in each table.
 
 ```text
 type_registration.reference
-  |-- registration_balance_snapshot.registration     Accounting evidence
   |-- type_registration_status_request.registration  proposed change
   `-- suspension_case.registration                   clearance and decision
 ```
 
-[Migration 00197](internal/store/migrations/00197_registration_balance_snapshot.sql)
-stores append-only snapshots. Amounts are in minor units. The combination of
-registration, currency and source revision identifies a replay. For each
-registration and currency the service reads the highest `id`, not the largest
-`cutoff`. It then checks freshness. A stale latest post is not a zero balance.
+The registry stores no balances. It asks the Accounting ledger for each
+registration's balance at the evaluation instant, and a clearance counts the
+answer only when its cutoff falls on the evaluation day. An unreadable or
+incomplete answer is never a zero balance. Migration 00206 dropped the table of
+pushed snapshots that migration 00197 created.
 
 [Migration 00198](internal/store/migrations/00198_type_status_suspension_terms.sql)
 stores `reason_code`, `end_date` and `evidence_references` on the proposal.

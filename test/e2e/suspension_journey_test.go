@@ -101,21 +101,6 @@ type journeyPublicValidity struct {
 	ConsultationRef string `json:"consultation_reference"`
 }
 
-type journeyBalanceSnapshot struct {
-	Registration    string `json:"registration"`
-	TaxType         string `json:"tax_type"`
-	Currency        string `json:"currency"`
-	Cutoff          string `json:"cutoff"`
-	SourceRevision  string `json:"source_revision"`
-	Debit           string `json:"debit"`
-	Credit          string `json:"credit"`
-	ReservedCredit  string `json:"reserved_credit"`
-	AvailableCredit string `json:"available_credit"`
-	Amount          string `json:"amount"`
-	Kind            string `json:"kind"`
-	ReceivedAt      string `json:"received_at"`
-}
-
 // suspensionJourneyState is the durable state checked after every step.
 type suspensionJourneyState struct {
 	TaxpayerStatus          string
@@ -125,8 +110,7 @@ type suspensionJourneyState struct {
 	IncomeState             string
 	Membership              string
 	StatusRequests          string
-	BalanceSnapshots        int64
-	BalanceRows             string
+	LedgerJournals          int64
 	CaseCount               int64
 	CaseState               string
 	CaseRevision            int64
@@ -268,8 +252,7 @@ func (j *suspensionJourney) snapshot() suspensionJourneyState {
 		IncomeState:       readJSONString(t, j.app.store, `SELECT state FROM type_registration WHERE reference = $1`, j.income.Reference),
 		Membership:        journeyMembershipStates(t, j.app, j.fx.TIN, j.today),
 		StatusRequests:    readJSONString(t, j.app.store, `SELECT COALESCE(string_agg(proposed_state || ':' || decision_state, ',' ORDER BY proposed_state, decision_state), '') FROM type_registration_status_request WHERE registration = $1`, j.vatRef),
-		BalanceSnapshots:  readJSONCount(t, j.app.store, `SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, j.vatRef),
-		BalanceRows:       readJSONString(t, j.app.store, `SELECT COALESCE(string_agg(source_revision || ':' || debit_minor || ':' || credit_minor || ':' || reserved_credit_minor, ',' ORDER BY id), '') FROM registration_balance_snapshot WHERE registration = $1`, j.vatRef),
+		LedgerJournals:    ledgerJournals(t, j.app, j.vatRef),
 		CaseCount:         readJSONCount(t, j.app.store, `SELECT count(*) FROM suspension_case`),
 		CaseState:         readJSONString(t, j.app.store, `SELECT COALESCE((SELECT state FROM suspension_case LIMIT 1), '')`),
 		CaseRevision:      readJSONCount(t, j.app.store, `SELECT COALESCE(max(revision), 0) FROM suspension_case`),
@@ -330,8 +313,7 @@ func suspensionExpectedStates(today string) suspensionExpected {
 	twoGates := oneGate
 	twoGates.Gates = "open_cases:passed,unposted_returns:passed"
 	withBalance := twoGates
-	withBalance.BalanceSnapshots = 1
-	withBalance.BalanceRows = "acct-suspension-journey-1:0:0:0"
+	withBalance.LedgerJournals = 2
 	clearedCase := withBalance
 	clearedCase.CaseState = "cleared"
 	clearedCase.CaseRevision = 3
@@ -556,26 +538,9 @@ func (j *suspensionJourney) stepUnpostedReturnsGate() {
 	}
 }
 
-func (j *suspensionJourney) stepPostBalanceSnapshot() {
-	t := j.t
-	cutoff := j.app.clock.Now().UTC().Format(time.RFC3339Nano)
-	rec := journeyCall(t, j.app, "post balance snapshot", http.MethodPost,
-		"/api/v1/registrations/"+j.vatRef+"/balance-snapshots", testTokenService,
-		journeyBody(t, "post balance snapshot", map[string]any{
-			"currency": "example", "cutoff": cutoff,
-			"source_revision": "acct-suspension-journey-1",
-			"debit":           "0.00", "credit": "0.00", "reserved_credit": "0.00",
-		}))
-	journeyStatus(t, "post balance snapshot", rec, http.StatusOK)
-	var balance journeyBalanceSnapshot
-	journeyDecode(t, "post balance snapshot", rec, &balance)
-	if balance.Registration != j.vatRef || balance.TaxType != "vat" || balance.Currency != "example" ||
-		balance.Cutoff != cutoff || balance.SourceRevision != "acct-suspension-journey-1" ||
-		balance.Debit != "0.00" || balance.Credit != "0.00" || balance.ReservedCredit != "0.00" ||
-		balance.AvailableCredit != "0.00" || balance.Amount != "0.00" || balance.Kind != "none" ||
-		balance.ReceivedAt == "" {
-		t.Fatalf("recorded balance snapshot = %+v", balance)
-	}
+func (j *suspensionJourney) stepPostNilReturn() {
+	ledgerPostThenNilReplace(j.t, j.app, j.vatRef, "SUSPENSION-JOURNEY")
+	requireLedgerZero(j.t, j.app, j.vatRef)
 }
 
 func (j *suspensionJourney) stepBalancesGate() {
@@ -596,7 +561,8 @@ func (j *suspensionJourney) stepBalancesGate() {
 	}
 	balances := c.Checks[2]
 	if balances.Kind != "balances" ||
-		balances.Detail["source_revision"] != "acct-suspension-journey-1" ||
+		balances.Detail["source_revision"] != "2" ||
+		balances.Detail["debit"] != "1200.00" || balances.Detail["credit"] != "1200.00" ||
 		balances.Detail["kind"] != "none" || balances.Detail["amount"] != "0.00" ||
 		balances.Detail["available_credit"] != "0.00" || balances.Detail["currency"] != "example" {
 		t.Fatalf("balances gate detail = %+v", balances.Detail)
@@ -789,7 +755,7 @@ func TestSuspendAndReinstateOneTaxTypeThroughProductionBuild(t *testing.T) {
 		{name: "the final decision is refused before the clearance gates pass naming every pending gate", run: j.stepRefusePrematureFinal, want: expected.openedCase},
 		{name: "the open-cases gate passes independently and repeating it is idempotent", run: j.stepOpenCasesGate, want: expected.oneGate},
 		{name: "the unposted-returns gate passes as the second independent check", run: j.stepUnpostedReturnsGate, want: expected.twoGates},
-		{name: "Accounting posts a dated zero balance for the VAT registration", run: j.stepPostBalanceSnapshot, want: expected.withBalance},
+		{name: "Accounting posts a return and replaces it with a nil return, and the ledger answers a zero balance for the VAT registration", run: j.stepPostNilReturn, want: expected.withBalance},
 		{name: "the balances gate passes from the dated snapshot and clears the case for an independent checker", run: j.stepBalancesGate, want: expected.clearedCase},
 		{name: "the supervisor who opened the case cannot take the final decision", run: j.stepRefuseSameActor, want: expected.clearedCase},
 		{name: "the independent checker executes the suspension of VAT only", run: j.stepExecuteSuspension, want: expected.suspended},

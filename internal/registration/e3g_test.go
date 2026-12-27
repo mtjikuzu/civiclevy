@@ -264,7 +264,7 @@ func TestE3gPaidDebitPastDay30NoEnforcementTask(t *testing.T) {
 		fx := newE3bFixture(t, "000000806", "Sami", "Stone")
 		clk := useMutableClock(t, fx.s)
 		clk.Set(fixedInstant)
-		seedBalance(t, fx.s, fx.vat.Reference, BalanceSnapshotRequest{Debit: "90.00", PaymentNoticeDate: fixedInstant.AddDate(0, 0, -30).Format("2006-01-02")})
+		seedBalance(t, fx.s, fx.vat.Reference, seededBalance{Debit: "90.00", PaymentNoticeDate: fixedInstant.AddDate(0, 0, -30).Format("2006-01-02")})
 		c := e3bOpenCase(t, fx, "paid debit past day 30")
 		e3gRunDaily(t, fx, "req-e3g-paid-debit")
 		if got := e3gTaskCount(t, fx, SuspensionTaskDestinationEnforcement, SuspensionTaskActionEnforcement); got != 0 {
@@ -289,7 +289,7 @@ func TestE3gPaidDebitPastDay30NoEnforcementTask(t *testing.T) {
 		if got := e3gTaskCount(t, fx, SuspensionTaskDestinationEnforcement, SuspensionTaskActionEnforcement); got != 1 {
 			t.Fatalf("enforcement tasks on day 30 = %d, want 1", got)
 		}
-		seedBalance(t, fx.s, fx.vat.Reference, BalanceSnapshotRequest{Debit: "90.00", PaymentNoticeDate: notice.Format("2006-01-02")})
+		seedBalance(t, fx.s, fx.vat.Reference, seededBalance{Debit: "90.00", PaymentNoticeDate: notice.Format("2006-01-02")})
 		clk.Set(notice.AddDate(0, 0, 31))
 		e3gRunDaily(t, fx, "req-e3g-settled-day-31")
 		if got := e3gTaskCount(t, fx, SuspensionTaskDestinationEnforcement, SuspensionTaskActionEnforcement); got != 1 {

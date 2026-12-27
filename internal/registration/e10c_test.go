@@ -64,7 +64,7 @@ func (f *successionFixture) approve(t *testing.T, actor string, want int) {
 func TestE10cPurchaseMayFirstAlertsComplianceOnceForUnpaidDebt(t *testing.T) {
 	t.Parallel()
 	f := newSuccessionFixture(t, "acquisition")
-	seedBalance(t, f.testServer, f.registration, BalanceSnapshotRequest{Debit: "50.00", Unpaid: true})
+	seedBalance(t, f.testServer, f.registration, seededBalance{Debit: "50.00", Unpaid: true})
 	f.record(t)
 	f.record(t)
 	if n := scalarInt(t, f.store, `SELECT count(*) FROM domain_events_outbox WHERE data->>'destination'='compliance' AND data->>'case_reference'=$1 AND data->>'taxpayer_reference'=$2`, f.ref, f.old.Taxpayer.Reference); n != 1 {

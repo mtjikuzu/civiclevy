@@ -38,7 +38,6 @@ var appendOnlyTables = []string{
 	"profile_effective_change",
 	"profile_effective_interval",
 	"profile_field_change",
-	"registration_balance_snapshot",
 	"risk_assessment",
 	"segmentation_decision",
 	"submission_evidence_catalogue",

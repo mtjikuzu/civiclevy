@@ -7,10 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/mtjikuzu/civiclevy/internal/domain"
-	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // BalanceQuery identifies one registration at the evaluation instant.
@@ -29,6 +26,9 @@ func (s *Service) balanceQuery(registration, taxType string, now time.Time) Bala
 }
 
 // TaxTypeBalance carries unsigned components. Kind gives the side of the net Amount.
+// NotYetDue is the assessed tax posted but not yet due and not yet settled. It is
+// outside Debit, Amount and Kind until its due date, and an empty value from a
+// source that does not report it reads as zero.
 type TaxTypeBalance struct {
 	Registration      string    `json:"registration"`
 	TaxType           string    `json:"tax_type"`
@@ -44,6 +44,7 @@ type TaxTypeBalance struct {
 	Kind              string    `json:"kind"`
 	Unpaid            bool      `json:"unpaid,omitempty"`
 	PaymentNoticeDate string    `json:"payment_notice_date,omitempty"`
+	NotYetDue         string    `json:"not_yet_due"`
 }
 
 const (
@@ -59,43 +60,6 @@ var (
 	ErrBalanceIncomplete = errors.New(balanceIncomplete)
 	errStaleBalance      = errors.New(balanceStale)
 )
-
-// LocalBalanceAdapter answers from the dated snapshots the simulated
-// Accounting module posts through the balance snapshot route. The latest post
-// for a registration and currency supersedes earlier ones.
-type LocalBalanceAdapter struct {
-	store *store.Store
-}
-
-// NewLocalBalanceAdapter reads posted snapshots from st. Until Accounting
-// posts one, every registration's balance is unavailable.
-func NewLocalBalanceAdapter(st *store.Store) *LocalBalanceAdapter {
-	return &LocalBalanceAdapter{store: st}
-}
-
-// Balance validates the latest posted snapshot against the query.
-func (a *LocalBalanceAdapter) Balance(ctx context.Context, q BalanceQuery) (TaxTypeBalance, error) {
-	if a == nil || a.store == nil {
-		return TaxTypeBalance{}, ErrBalanceUnavailable
-	}
-	return a.balanceIn(ctx, a.store, q)
-}
-
-// balanceIn reads inside the caller's transaction so a clearance never needs a
-// second pool connection while it holds one.
-func (a *LocalBalanceAdapter) balanceIn(ctx context.Context, db store.DBTX, q BalanceQuery) (TaxTypeBalance, error) {
-	if err := ctx.Err(); err != nil {
-		return TaxTypeBalance{}, err
-	}
-	b, err := latestBalanceSnapshot(ctx, db, q.Registration, q.Currency, q.FractionalDigits)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return TaxTypeBalance{}, ErrBalanceUnavailable
-	}
-	if err != nil {
-		return TaxTypeBalance{}, err
-	}
-	return q.snapshot(b.TaxTypeBalance)
-}
 
 func (q BalanceQuery) incomplete(b TaxTypeBalance) bool {
 	return strings.TrimSpace(q.Registration) == "" || strings.TrimSpace(q.Currency) == "" || strings.TrimSpace(q.TaxType) == "" ||
@@ -113,9 +77,15 @@ func (q BalanceQuery) snapshot(b TaxTypeBalance) (TaxTypeBalance, error) {
 	_, debit, dErr := domain.ParseMoneyInput(b.Debit, q.FractionalDigits)
 	_, credit, cErr := domain.ParseMoneyInput(b.Credit, q.FractionalDigits)
 	_, reserved, rErr := domain.ParseMoneyInput(b.ReservedCredit, q.FractionalDigits)
-	if dErr != nil || cErr != nil || rErr != nil {
+	var notYetDue int64
+	var nErr error
+	if strings.TrimSpace(b.NotYetDue) != "" {
+		_, notYetDue, nErr = domain.ParseMoneyInput(b.NotYetDue, q.FractionalDigits)
+	}
+	if dErr != nil || cErr != nil || rErr != nil || nErr != nil {
 		return TaxTypeBalance{}, ErrBalanceIncomplete
 	}
+	b.NotYetDue = q.decimal(notYetDue)
 	// Both components are nonnegative int64 values, so their difference fits.
 	net := debit - credit
 	spendable := max(-net, 0)
@@ -165,19 +135,12 @@ func (q BalanceQuery) decimal(minor int64) string {
 	return digits[:point] + "." + digits[point:]
 }
 
-// Validate even a remote adapter's result before routing or clearing a balance.
-// db is the caller's transaction; the local adapter reads through it.
-func (s *Service) readBalance(ctx context.Context, db store.DBTX, q BalanceQuery) (TaxTypeBalance, error) {
+// readBalance validates the port's answer before routing or clearing a balance.
+func (s *Service) readBalance(ctx context.Context, q BalanceQuery) (TaxTypeBalance, error) {
 	if s.balances == nil {
 		return TaxTypeBalance{}, ErrBalanceUnavailable
 	}
-	var b TaxTypeBalance
-	var err error
-	if local, ok := s.balances.(*LocalBalanceAdapter); ok && db != nil {
-		b, err = local.balanceIn(ctx, db, q)
-	} else {
-		b, err = s.balances.Balance(ctx, q)
-	}
+	b, err := s.balances.Balance(ctx, q)
 	if err != nil {
 		return TaxTypeBalance{}, err
 	}

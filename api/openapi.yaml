@@ -145,7 +145,6 @@ info:
     - `suspension_case_closed`
     - `suspension_state_refused`
     - `clearance_blocked`
-    - `balance_snapshot_conflict`
     - `check_not_exhausted`
     - `check_stale`
     - `check_result_conflict`
@@ -5027,6 +5026,7 @@ paths:
                     amount: '12.34'
                     unpaid: true
                     payment_notice_date: '2026-01-20'
+                    not_yet_due: '0.00'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -6544,64 +6544,6 @@ paths:
                 real_entries: 200
                 real_acknowledgements: 200
                 revision: 202
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '500': { $ref: '#/components/responses/Internal' }
-  /api/v1/balance-source-comparisons:
-    get:
-      operationId: get_api_v1_balance_source_comparisons
-      tags: [Accounting]
-      summary: Compare the registry's pushed balance snapshots with the ledger
-      description: Lists the latest pushed snapshot for each registration, tax type and currency beside the ledger's balance answer at the same cutoff. A pair agrees when amounts, active plan, unpaid flag and payment notice date match; otherwise it is differ, with ledger_reason when the ledger cannot answer.
-      x-access-policy:
-        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
-        ownership: none
-        office: none
-        separation_of_duties: false
-        requires_principal: true
-        description: Officers with read_account permission may compare the registry's pushed balance snapshots with the ledger; no office or ownership match runs in the handler.
-      responses:
-        '200':
-          description: Latest pushed snapshot beside the ledger answer at the same cutoff
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/BalanceSourceComparison' }
-              example:
-                - registration_reference: CLREG-0000000000000001
-                  tax_type: vat
-                  currency: example
-                  cutoff: '2026-12-15T12:00:00Z'
-                  result: differ
-                  pushed:
-                    registration_reference: CLREG-0000000000000001
-                    tax_type: vat
-                    currency: example
-                    cutoff: '2026-12-15T12:00:00Z'
-                    source_revision: acct-1
-                    debit: '1000.00'
-                    credit: '0.00'
-                    reserved_credit: '0.00'
-                    available_credit: '0.00'
-                    amount: '1000.00'
-                    kind: debit
-                    unpaid: false
-                    received_at: '2026-12-15T12:00:01Z'
-                  ledger:
-                    account_reference: ACC-1
-                    registration_reference: CLREG-0000000000000001
-                    tax_type: vat
-                    currency: example
-                    revision: 1
-                    cutoff: '2026-12-15T12:00:00Z'
-                    debit: '1200.00'
-                    credit: '0.00'
-                    reserved_credit: '0.00'
-                    available_credit: '0.00'
-                    kind: debit
-                    amount: '1200.00'
-                    unpaid: false
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
@@ -10210,45 +10152,6 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '422': { $ref: '#/components/responses/Validation' }
-        '500': { $ref: '#/components/responses/Internal' }
-  /api/v1/registrations/{registration_reference}/balance-snapshots:
-    post:
-      operationId: postRegistrationBalanceSnapshot
-      tags: [Tax types]
-      summary: Post one registration's dated balance snapshot from Accounting
-      description: The simulated Accounting module posts debit, credit and reserved credit components for one canonical registration as at a cutoff. The registry derives the net amount, side and available credit, and refuses inconsistent components. The latest post for a registration and currency supersedes earlier ones. Replaying a source revision with the same content returns the stored snapshot, and changed content for that revision conflicts. A suspension or closure balance gate counts a snapshot only when its cutoff falls on the evaluation day and is not after the evaluation instant; otherwise the gate reports balance_stale, and with no snapshot it reports balance_unavailable. Each accepted post and each refusal is audited.
-      parameters:
-        - { name: registration_reference, in: path, required: true, schema: { type: string } }
-        - $ref: '#/components/parameters/IdempotencyKey'
-      x-access-policy:
-        roles: [service]
-        ownership: staff_same_office
-        office: party_same_office
-        separation_of_duties: false
-        requires_principal: true
-        description: A service assigned to the serving office and taxpayer segment.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/BalanceSnapshotRequest' }
-            examples:
-              example: { $ref: '#/components/examples/BalanceSnapshotRequestExample' }
-      responses:
-        '200':
-          description: The stored snapshot with its derived totals
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/RecordedBalanceSnapshot' }
-              examples:
-                example: { $ref: '#/components/examples/RecordedBalanceSnapshotExample' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '401': { $ref: '#/components/responses/Unauthorized' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
-        '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/registrations/{registration_reference}/refund-settlements:
@@ -15929,7 +15832,7 @@ components:
         journal_lock_request: { type: string, description: Reference of the open root request holding the lock. }
     BalanceSnapshot:
       type: object
-      required: [account_reference, registration_reference, tax_type, currency, revision, cutoff, debit, credit, reserved_credit, available_credit, kind, amount, unpaid]
+      required: [account_reference, registration_reference, tax_type, currency, revision, cutoff, debit, credit, reserved_credit, available_credit, kind, amount, unpaid, not_yet_due]
       properties:
         account_reference: { type: string }
         registration_reference: { type: string }
@@ -15946,39 +15849,7 @@ components:
         amount: { type: string, description: Unsigned net amount on the indicated side. }
         unpaid: { type: boolean, description: An open debit is past its due date. }
         payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
-    BalanceSourceComparison:
-      type: object
-      description: One registry pushed snapshot beside the ledger answer at the same cutoff.
-      required: [registration_reference, tax_type, currency, cutoff, result, pushed]
-      properties:
-        registration_reference: { type: string }
-        tax_type: { type: string }
-        currency: { type: string }
-        cutoff: { type: string, format: date-time }
-        result: { type: string, enum: [agree, differ] }
-        pushed: { $ref: '#/components/schemas/PushedBalance' }
-        ledger: { $ref: '#/components/schemas/BalanceSnapshot' }
-        ledger_reason: { type: string, description: 'Why the ledger could not answer when ledger is absent.' }
-    PushedBalance:
-      type: object
-      description: The registry's latest pushed balance snapshot with derived totals at the pack scale.
-      required: [registration_reference, tax_type, currency, cutoff, source_revision, debit, credit, reserved_credit, available_credit, amount, kind, unpaid, received_at]
-      properties:
-        registration_reference: { type: string }
-        tax_type: { type: string }
-        currency: { type: string }
-        cutoff: { type: string, format: date-time }
-        source_revision: { type: string }
-        debit: { type: string }
-        credit: { type: string }
-        reserved_credit: { type: string }
-        available_credit: { type: string }
-        active_plan: { type: string, description: Reference of the active instalment plan. }
-        amount: { type: string, description: Unsigned net amount on the indicated side. }
-        kind: { type: string, enum: [none, debit, credit] }
-        unpaid: { type: boolean, description: An open debit is past its due date. }
-        payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
-        received_at: { type: string, format: date-time }
+        not_yet_due: { type: string, description: 'Assessed tax posted but not yet due and not yet settled. It is outside debit, amount and kind until its due date.' }
     RefundableBalance:
       type: object
       required: [account_reference, registration_reference, taxpayer_reference, tax_type, currency, credit, reserved_credit, available_credit, collectable_debt, refundable_net_credit]
@@ -16637,7 +16508,6 @@ components:
         - suspension_case_closed
         - suspension_state_refused
         - clearance_blocked
-        - balance_snapshot_conflict
         - check_not_exhausted
         - check_stale
         - check_result_conflict
@@ -17577,43 +17447,6 @@ components:
         monitor_closed_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
-    BalanceSnapshotRequest:
-      type: object
-      description: One dated snapshot from Accounting. Amounts are nonnegative decimals at the pack scale. Amount, kind and available credit are optional; when given they must agree with the components.
-      required: [currency, cutoff, source_revision, debit, credit, reserved_credit]
-      properties:
-        currency: { type: string, description: Must be the pack currency. }
-        cutoff: { type: string, format: date-time, description: The instant the balance is stated at. }
-        source_revision: { type: string, description: Accounting's identifier for this post. }
-        debit: { type: string }
-        credit: { type: string }
-        reserved_credit: { type: string, description: Credit reserved for another use. It cannot exceed the net credit. }
-        active_plan: { type: string }
-        amount: { type: string }
-        kind: { type: string, enum: [none, credit, debit] }
-        available_credit: { type: string }
-        unpaid: { type: boolean }
-        payment_notice_date: { type: string, format: date }
-    RecordedBalanceSnapshot:
-      type: object
-      description: A stored snapshot. Amount is the unsigned net, kind its side, and available credit the net credit less the reservation.
-      required: [registration, tax_type, currency, cutoff, source_revision, debit, credit, reserved_credit, available_credit, amount, kind, received_at]
-      properties:
-        registration: { type: string }
-        tax_type: { type: string }
-        currency: { type: string }
-        cutoff: { type: string, format: date-time }
-        source_revision: { type: string }
-        debit: { type: string }
-        credit: { type: string }
-        reserved_credit: { type: string }
-        available_credit: { type: string }
-        active_plan: { type: string }
-        amount: { type: string }
-        kind: { type: string, enum: [none, credit, debit] }
-        unpaid: { type: boolean }
-        payment_notice_date: { type: string, format: date }
-        received_at: { type: string, format: date-time }
     RefundSettlementRequest:
       type: object
       description: Accounting's confirmation that it paid the refund a closure case's refund clearance task named. Delivery status is deliberately absent.
@@ -19688,6 +19521,7 @@ components:
         reference: { type: string, description: Draft return reference. }
         balance_kind: { type: string, enum: [credit, debit], description: Kind of a non-zero balance. }
         amount: { type: string, description: Balance amount as a decimal string. }
+        not_yet_due: { type: string, description: 'Assessed tax posted but not yet due and not yet settled. It does not block the transfer.' }
         unavailable: { type: boolean, description: True when the source could not be read. }
     TransferCase:
       type: object
@@ -22602,28 +22436,6 @@ components:
         fields:
           crs_classification: active_nfe
           ultimate_parent_lei: TEST00SYNTHETICAAA22
-    BalanceSnapshotRequestExample:
-      value:
-        currency: example
-        cutoff: '2026-12-15T12:00:00Z'
-        source_revision: acct-rev-1
-        debit: '0'
-        credit: '100.00'
-        reserved_credit: '30.00'
-    RecordedBalanceSnapshotExample:
-      value:
-        registration: typereg-example1234
-        tax_type: vat
-        currency: example
-        cutoff: '2026-12-15T12:00:00Z'
-        source_revision: acct-rev-1
-        debit: '0.00'
-        credit: '100.00'
-        reserved_credit: '30.00'
-        available_credit: '70.00'
-        amount: '100.00'
-        kind: credit
-        received_at: '2026-12-15T12:00:01Z'
     RefundSettlementRequestExample:
       value:
         case_reference: taxpayerstat-ex1

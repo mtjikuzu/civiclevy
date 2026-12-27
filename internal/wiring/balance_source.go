@@ -12,51 +12,16 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-// BalanceSourceEnv names the setting that selects who answers the registry's
-// balance question.
-const BalanceSourceEnv = "CIVICLEVY_BALANCE_SOURCE"
-
-// BalanceSource names the source of the registry's balance answers.
-type BalanceSource string
-
-const (
-	// BalanceSourceLocal keeps the registry's local snapshot adapter.
-	BalanceSourceLocal BalanceSource = ""
-	// BalanceSourceAccounting answers from the Accounting journal balance query.
-	BalanceSourceAccounting BalanceSource = "accounting"
-)
-
-func resolveBalanceSource(getenv func(string) string) (BalanceSource, error) {
-	source := BalanceSource(envOr(getenv, BalanceSourceEnv, ""))
-	switch source {
-	case BalanceSourceLocal, BalanceSourceAccounting:
-		return source, nil
-	default:
-		return "", fmt.Errorf("configure balance source: unsupported source %q", source)
-	}
-}
-
-func resolveBuildBalanceSource(config buildOptions, getenv func(string) string) (BalanceSource, error) {
-	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
-		return "", err
-	}
-	return resolveBalanceSource(getenv)
-}
-
-// withBalancePort selects the registry's balance adapter. The default leaves
-// the local snapshot adapter in place; accounting replaces it without a
-// fallback to the pushed snapshots.
-func withBalancePort(opts []registration.Option, source BalanceSource,
-	st *store.Store, pack *countrypack.Pack,
-) []registration.Option {
-	if source != BalanceSourceAccounting {
-		return opts
-	}
+// withBalancePort makes the Accounting journal the registry's only balance
+// source. The registry never reads balances pushed to it: nothing in the
+// service pushes one, and the registry's clearances and transfers need the
+// answer the ledger gives at their own cutoff.
+func withBalancePort(opts []registration.Option, st *store.Store, pack *countrypack.Pack) []registration.Option {
 	return append(opts, registration.WithBalancePort(newAccountingBalanceAdapter(st, pack)))
 }
 
 // accountingBalanceAdapter implements the registry's BalancePort over the
-// Accounting balance snapshot query. It never consults pushed snapshots.
+// Accounting balance snapshot query.
 type accountingBalanceAdapter struct {
 	query accounting.BalanceQuery
 }
@@ -95,5 +60,6 @@ func (a *accountingBalanceAdapter) Balance(ctx context.Context, q registration.B
 		Kind:              b.Kind,
 		Unpaid:            b.Unpaid,
 		PaymentNoticeDate: b.PaymentNoticeDate,
+		NotYetDue:         b.NotYetDue,
 	}, nil
 }

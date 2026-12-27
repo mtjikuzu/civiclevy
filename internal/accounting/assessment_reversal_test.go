@@ -189,3 +189,30 @@ func TestReversalCannotChangeAmountOrPeriod(t *testing.T) {
 	f.checkReversalRefusal(t, change, "reversal_target_not_posted", 1)
 	f.checkTax(t, liabilityOpen, 100)
 }
+
+// An amended assessment leaves only the replacement posted and not yet due:
+// the reversal of the first version takes that version out of the figure.
+func TestBalanceNotYetDueFollowsAnAmendedAssessment(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	f.deliverHandoff(t, f.Handoff(returnToAmend, 5000000))
+	query := BalanceQuery{Store: f.store, Pack: f.Pack}
+	key := AccountKey{Registration: f.Registration, TaxType: "vat", Currency: f.Pack.Currency}
+	read := func() BalanceSnapshot {
+		t.Helper()
+		b, err := query.Balance(t.Context(), key, f.Clock.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if b := read(); b.NotYetDue != "50000.00" || b.Kind != "none" || b.Debit != "0.00" || b.Unpaid {
+		t.Fatalf("posted before its due day = %+v, want 50000.00 not yet due and no debit", b)
+	}
+	change := f.amendment(amendCause, 5000000, 4500000)
+	change["due_date"] = "2026-03-01"
+	f.deliverHandoff(t, change)
+	if b := read(); b.NotYetDue != "45000.00" || b.Kind != "none" || b.Debit != "0.00" {
+		t.Fatalf("after the amendment = %+v, want only the 45000.00 replacement not yet due", b)
+	}
+}

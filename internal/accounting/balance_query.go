@@ -43,9 +43,13 @@ type BalanceSnapshot struct {
 	Kind              string    `json:"kind"`
 	Unpaid            bool      `json:"unpaid"`
 	PaymentNoticeDate string    `json:"payment_notice_date,omitempty"`
+	// NotYetDue is the assessed tax posted but not yet effective and not yet
+	// settled. It is outside Debit, Amount and Kind until its due date (D6).
+	NotYetDue string `json:"not_yet_due"`
 
 	oldestDueDate                                          string `json:"-"`
 	debitMinor, creditMinor, reservedMinor, availableMinor int64  `json:"-"`
+	notYetDueMinor                                         int64  `json:"-"`
 }
 
 // Balance reads a single account at an inclusive recording cutoff. Only an
@@ -97,7 +101,7 @@ func (b *BalanceSnapshot) read(ctx context.Context, tx pgx.Tx, pack *countrypack
 	if err != nil {
 		return ledger, err
 	}
-	var debit, credit int64
+	var debit, credit, notYetDue int64
 	for _, g := range groups {
 		b.Revision = max(b.Revision, g.revision)
 		if !b.Unpaid && g.due != "" && g.due < day && g.debit > g.credit {
@@ -110,10 +114,12 @@ func (b *BalanceSnapshot) read(ctx context.Context, tx pgx.Tx, pack *countrypack
 		}
 		debit += g.debit
 		credit += g.credit
-		if debit < 0 || credit < 0 {
+		notYetDue += g.notYetDue
+		if debit < 0 || credit < 0 || notYetDue < 0 {
 			return ledger, ErrBalanceUnavailable
 		}
 	}
+	b.notYetDueMinor = notYetDue
 	return ledger, b.totals(pack, ledger, debit, credit, reserved)
 }
 
@@ -133,5 +139,6 @@ func (b *BalanceSnapshot) totals(pack *countrypack.Pack, ledger calc.Ledger, deb
 	b.debitMinor, b.creditMinor, b.reservedMinor, b.availableMinor = debit, credit, reserved, funds.AvailableMinor
 	return formatLedgerAmounts(pack,
 		ledgerAmount{debit, &b.Debit}, ledgerAmount{credit, &b.Credit}, ledgerAmount{max(n, -n), &b.Amount},
-		ledgerAmount{funds.ReservedMinor, &b.ReservedCredit}, ledgerAmount{funds.AvailableMinor, &b.AvailableCredit})
+		ledgerAmount{funds.ReservedMinor, &b.ReservedCredit}, ledgerAmount{funds.AvailableMinor, &b.AvailableCredit},
+		ledgerAmount{b.notYetDueMinor, &b.NotYetDue})
 }

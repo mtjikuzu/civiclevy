@@ -75,23 +75,6 @@ type j30HistoryEntry struct {
 	Metadata map[string]any `json:"metadata"`
 }
 
-// j30BalanceSnapshot is the recorded balance snapshot response Accounting
-// receives.
-type j30BalanceSnapshot struct {
-	Registration    string `json:"registration"`
-	TaxType         string `json:"tax_type"`
-	Currency        string `json:"currency"`
-	Cutoff          string `json:"cutoff"`
-	SourceRevision  string `json:"source_revision"`
-	Debit           string `json:"debit"`
-	Credit          string `json:"credit"`
-	ReservedCredit  string `json:"reserved_credit"`
-	AvailableCredit string `json:"available_credit"`
-	Amount          string `json:"amount"`
-	Kind            string `json:"kind"`
-	ReceivedAt      string `json:"received_at"`
-}
-
 type j30VerificationResult struct {
 	SignatureValid bool `json:"signature_valid"`
 	Lapsed         bool `json:"lapsed"`
@@ -106,7 +89,7 @@ type j30Fixture struct {
 }
 
 // j30State is the durable state checked after every named step: both tax type
-// accounts, the closure request, its reservation, balance gate, snapshots,
+// accounts, the closure request, its reservation, balance gate, ledger journals,
 // Filing instruction, the three credentials, closure documents and closure
 // evidence.
 type j30State struct {
@@ -115,7 +98,7 @@ type j30State struct {
 	request                string
 	reservations           int64
 	balanceGate            string
-	snapshots              int64
+	journals               int64
 	truncations            int64
 	vatCredential          string
 	incomeCredential       string
@@ -138,11 +121,13 @@ type j30Journey struct {
 
 // TestJ30CloseOneTaxTypeJourney follows one taxpayer closing VAT while income
 // tax stays active, on the production build. The owner and an incomplete
-// proposal are refused, the maker submits documentary closure evidence, the
-// service role posts stale and then current balance evidence, the daily
-// recheck clears the balance gate, an independent checker finalises the
-// closure, only the VAT credential is revoked and the owner downloads the
-// closure certificate and notice.
+// proposal are refused and the maker submits documentary closure evidence. The
+// ledger holds nothing for the registration yet, so it reads a zero balance.
+// Accounting then posts a return with tax due, which fails the balance gate,
+// and a nil return that replaces it, which clears the gate on the daily
+// recheck. An independent checker finalises the closure, only the VAT
+// credential is revoked and the owner downloads the closure certificate and
+// notice.
 func TestJ30CloseOneTaxTypeJourney(t *testing.T) {
 	t.Parallel()
 	a := startAppWithEventDelivery(t, newTestDatabase(t, "j30").url)
@@ -162,14 +147,14 @@ func TestJ30CloseOneTaxTypeJourney(t *testing.T) {
 	proposed := ready
 	proposed.request = "pending"
 	proposed.reservations = 1
-	proposed.balanceGate = "failed:balance_unavailable"
+	proposed.balanceGate = "passed:zero_balance"
 	proposed.truncations = 1
-	stale := proposed
-	stale.balanceGate = "failed:balance_stale"
-	stale.snapshots = 1
-	cleared := stale
+	unpaid := proposed
+	unpaid.balanceGate = "failed:debit_above_tolerance"
+	unpaid.journals = 1
+	cleared := unpaid
 	cleared.balanceGate = "passed:zero_balance"
-	cleared.snapshots = 2
+	cleared.journals = 2
 	closed := cleared
 	closed.vat = "state=closed end=" + today + " archived=" + today + " terminal=" + today + " years=10 until=2036-12-15"
 	closed.request = "approved"
@@ -189,10 +174,9 @@ func TestJ30CloseOneTaxTypeJourney(t *testing.T) {
 		{"a closure request without a supporting reference is refused naming the field", journey.missingSupportingReferenceRefused, ready},
 		{"a closure request with a future event date is refused naming the field", journey.futureEventDateRefused, ready},
 		{"the maker requests closure of VAT with documentary evidence", journey.makerRequestsClosure, proposed},
-		{"approval before Accounting balance evidence is refused naming the balance gate", journey.approvalBeforeBalanceEvidenceRefused, proposed},
-		{"a prior-day snapshot is stale and the daily recheck leaves the gate failed", journey.staleSnapshotLeavesGateFailed, stale},
-		{"approval with stale balance evidence is refused naming the balance gate", journey.staleApprovalRefused, stale},
-		{"Accounting posts today's confirmed zero snapshot and the daily recheck clears the gate", journey.zeroSnapshotClearsGate, cleared},
+		{"Accounting posts the VAT return with tax due and the daily recheck leaves the gate failed", journey.unpaidReturnLeavesGateFailed, unpaid},
+		{"approval with an unpaid debit is refused naming the balance gate", journey.unpaidApprovalRefused, unpaid},
+		{"Accounting replaces the return with a nil return and the daily recheck clears the gate", journey.nilReplacementClearsGate, cleared},
 		{"the proposing maker cannot finalise the closure", journey.makerCannotFinalise, cleared},
 		{"an independent checker finalises the closure of VAT only", journey.checkerFinalisesClosure, closed},
 		{"the archived type and untouched income type read back with the closure record", journey.readsBackArchivedTypes, closed},
@@ -214,7 +198,7 @@ func j30ReadyState() j30State {
 		request:                "",
 		reservations:           0,
 		balanceGate:            "none",
-		snapshots:              0,
+		journals:               0,
 		truncations:            0,
 		vatCredential:          "valid:",
 		incomeCredential:       "valid:",
@@ -301,53 +285,29 @@ func (j *j30Journey) makerRequestsClosure() {
 	j30AssertTruncation(t, a, fx, requestRef, j.today)
 }
 
-func (j *j30Journey) approvalBeforeBalanceEvidenceRefused() {
+func (j *j30Journey) unpaidReturnLeavesGateFailed() {
 	j.t.Helper()
-	resp := j30Post(j.t, j.a, testTokenCheckerA, j.approvePath(),
-		map[string]any{"revision": 1, "reason": "Independent closure review"})
-	j30AssertBlocked(j.t, resp, "balances:balance_unavailable")
-}
-
-func (j *j30Journey) staleSnapshotLeavesGateFailed() {
-	j.t.Helper()
-	snapshot := j30PostBalance(j.t, j.a, j.fx.vatRef, map[string]any{
-		"currency": "example", "cutoff": testInstant.AddDate(0, 0, -1).Format(time.RFC3339Nano),
-		"source_revision": "acct-j30-stale",
-		"debit":           "0", "credit": "0", "reserved_credit": "0",
-	})
-	j30Require(j.t, "stale snapshot response",
-		snapshot.Registration == j.fx.vatRef && snapshot.TaxType == "vat" &&
-			snapshot.Currency == "example" && snapshot.SourceRevision == "acct-j30-stale" &&
-			snapshot.Debit == "0.00" && snapshot.Credit == "0.00" && snapshot.ReservedCredit == "0.00" &&
-			snapshot.AvailableCredit == "0.00" && snapshot.Amount == "0.00" && snapshot.Kind == "none" &&
-			snapshot.Cutoff == testInstant.AddDate(0, 0, -1).Format(time.RFC3339) &&
-			snapshot.ReceivedAt == testInstant.Format(time.RFC3339),
-		"snapshot=%+v", snapshot)
+	vat := ledgerRegistration(j.t, j.a, j.fx.vatRef)
+	a1sApplyHandoff(j.t, j.a, vat.firstPosting("J30", 120000, ""))
+	account := ledgerBalance(j.t, j.a, j.fx.vatRef)
+	j30Require(j.t, "ledger balance with tax due",
+		account.Kind == a1sKindDebit && account.Amount == a1sDebitAmount && account.Unpaid,
+		"account=%+v", account)
 	j30DailyRun(j.t, j.a, j.today)
 }
 
-func (j *j30Journey) staleApprovalRefused() {
+func (j *j30Journey) unpaidApprovalRefused() {
 	j.t.Helper()
 	resp := j30Post(j.t, j.a, testTokenCheckerA, j.approvePath(),
 		map[string]any{"revision": 1, "reason": "Independent closure review"})
-	j30AssertBlocked(j.t, resp, "balances:balance_stale")
+	j30AssertBlocked(j.t, resp, "balances:debit_above_tolerance")
 }
 
-func (j *j30Journey) zeroSnapshotClearsGate() {
+func (j *j30Journey) nilReplacementClearsGate() {
 	j.t.Helper()
-	snapshot := j30PostBalance(j.t, j.a, j.fx.vatRef, map[string]any{
-		"currency": "example", "cutoff": testInstant.Format(time.RFC3339Nano),
-		"source_revision": "acct-j30-zero",
-		"debit":           "0", "credit": "0", "reserved_credit": "0",
-	})
-	j30Require(j.t, "cleared snapshot response",
-		snapshot.Registration == j.fx.vatRef && snapshot.TaxType == "vat" &&
-			snapshot.Currency == "example" && snapshot.SourceRevision == "acct-j30-zero" &&
-			snapshot.Debit == "0.00" && snapshot.Credit == "0.00" && snapshot.ReservedCredit == "0.00" &&
-			snapshot.AvailableCredit == "0.00" && snapshot.Amount == "0.00" && snapshot.Kind == "none" &&
-			snapshot.Cutoff == testInstant.Format(time.RFC3339) &&
-			snapshot.ReceivedAt == testInstant.Format(time.RFC3339),
-		"snapshot=%+v", snapshot)
+	vat := ledgerRegistration(j.t, j.a, j.fx.vatRef)
+	a1sApplyHandoff(j.t, j.a, vat.nilReplacement("J30", 120000))
+	requireLedgerZero(j.t, j.a, j.fx.vatRef)
 	j30DailyRun(j.t, j.a, j.today)
 }
 
@@ -511,6 +471,14 @@ func j30PrepareTaxpayer(t *testing.T, a *app) j30Fixture {
 			        OR (kind = 'tax_type' AND tax_type IN ('vat', 'income_tax')))`, taxpayer).Scan(&count)
 		return count == 3, err
 	})
+	// Accounting opens each ledger account from the activation event, so the
+	// closure's balance gate reads a balance only once the VAT account exists.
+	j30WaitFor(t, "VAT ledger account", func() (bool, error) {
+		var count int64
+		err := a.accountingStore.QueryRow(t.Context(),
+			`SELECT count(*) FROM taxpayer_account WHERE registration_reference = $1`, fx.vatRef).Scan(&count)
+		return count == 1, err
+	})
 	return fx
 }
 
@@ -526,7 +494,7 @@ func j30Snapshot(t *testing.T, a *app, fx j30Fixture, request string) j30State {
 		request:                j30Scalar(t, a, `SELECT COALESCE((SELECT decision_state FROM type_registration_status_request WHERE reference = $1), '')`, request),
 		reservations:           j30Count(t, a, `SELECT count(*) FROM registration_reservation WHERE registration = $1 AND holder_kind = 'closure'`, fx.vatRef),
 		balanceGate:            j30Scalar(t, a, `SELECT COALESCE((SELECT outcome || ':' || reason FROM deregistration_clearance_gate WHERE case_ref = $1 AND gate_kind = 'balances'), 'none')`, request),
-		snapshots:              j30Count(t, a, `SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, fx.vatRef),
+		journals:               ledgerJournals(t, a, fx.vatRef),
 		truncations:            storedFilingInstructionCount(t, a, "truncate", request, "", ""),
 		vatCredential:          j30Credential(t, a, fx.taxpayerRef, "tax_type", "vat"),
 		incomeCredential:       j30Credential(t, a, fx.taxpayerRef, "tax_type", "income_tax"),
@@ -665,16 +633,6 @@ func j30AssertBlocked(t *testing.T, resp httpResult, want string) {
 		problem.Errors[0].Pointer == "/clearance" && problem.Errors[0].Reason == "clearance_blocked" &&
 			problem.Errors[0].Detail == want,
 		"issue=%+v, want /clearance clearance_blocked %s", problem.Errors[0], want)
-}
-
-func j30PostBalance(t *testing.T, a *app, registration string, body map[string]any) j30BalanceSnapshot {
-	t.Helper()
-	resp := j30Post(t, a, testTokenService,
-		"/api/v1/registrations/"+registration+"/balance-snapshots", body)
-	j30ExpectStatus(t, "post balance snapshot", resp, http.StatusOK)
-	var snapshot j30BalanceSnapshot
-	j30Decode(t, resp, &snapshot)
-	return snapshot
 }
 
 func j30DailyRun(t *testing.T, a *app, day string) {
