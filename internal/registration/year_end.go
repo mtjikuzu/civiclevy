@@ -121,3 +121,5 @@ func periodWarnings(months, standard int, active, open bool) []string {
 	}
 	return warnings
 }
+
+// TEMPORARY cache probe: measures a change to this package.
