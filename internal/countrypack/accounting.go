@@ -19,6 +19,7 @@ const (
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
 	Extensions        ExtensionPolicy  `json:"extensions"`
+	Suspense          SuspensePolicy   `json:"suspense"`
 	FX                FXPolicy         `json:"fx"`
 	AdjustmentReasons []string         `json:"adjustmentReasons"`
 	Vouchers          VoucherPolicy    `json:"vouchers"`
@@ -45,6 +46,11 @@ func (e ExtensionPolicy) validate() error {
 		return invalid("accounting.extensions", reasonImpossibleRange)
 	}
 	return nil
+}
+
+// SuspensePolicy sets the bank value date age beyond which an alert is due.
+type SuspensePolicy struct {
+	AlertAfterDays int `json:"alertAfterDays"`
 }
 
 // VoucherPolicy sets the fiscal calendar and the voucher type for each request kind.
@@ -99,6 +105,9 @@ func (p *Pack) checkAccounting() error {
 	accounts, err := checkChart(p.Accounting.Chart)
 	if err != nil {
 		return err
+	}
+	if p.Accounting.Suspense.AlertAfterDays < 1 {
+		return invalid("accounting.suspense.alertAfterDays", reasonImpossibleRange)
 	}
 	const reasons = "accounting.adjustmentReasons"
 	if len(p.Accounting.AdjustmentReasons) == 0 {
