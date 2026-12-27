@@ -1,0 +1,278 @@
+package accounting
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/accounting/bankfile"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const (
+	bankStatementKind          = "bank_statement"
+	bankStatementLoaded        = "loaded"
+	bankStatementLineUnmatched = "unmatched"
+	reconcileBank              = "reconcile_bank"
+	reasonSequenceGap          = "sequence_gap"
+	reasonOpeningBalanceChange = "opening_balance_mismatch"
+)
+
+// BankStatement is a loaded bank statement with its entry lines.
+type BankStatement struct {
+	Reference      string              `json:"statement_reference"`
+	BankAccount    string              `json:"bank_account"`
+	SequenceNo     int                 `json:"sequence_no"`
+	StatementOn    string              `json:"statement_on"`
+	FileSHA256     string              `json:"file_sha256"`
+	OpeningBalance string              `json:"opening_balance"`
+	ClosingBalance string              `json:"closing_balance"`
+	State          string              `json:"state"`
+	Revision       int                 `json:"revision"`
+	Lines          []BankStatementLine `json:"lines"`
+}
+
+// BankStatementLine is one signed entry from a statement.
+type BankStatementLine struct {
+	EntryReference string `json:"entry_reference"`
+	ValueOn        string `json:"value_on"`
+	Amount         string `json:"amount"`
+	ReferenceText  string `json:"reference_text"`
+	State          string `json:"state"`
+	Revision       int    `json:"revision"`
+}
+
+type bankStatements struct {
+	store  *Store
+	pack   *countrypack.Pack
+	writer *audit.Writer
+}
+
+func (s bankStatements) knownBank(code string) bool {
+	for _, bank := range s.pack.Accounting.BankAccounts {
+		if bank.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func (s bankStatements) load(ctx context.Context, bankAccount string, content []byte) (BankStatement, error) {
+	if !s.knownBank(bankAccount) {
+		return BankStatement{}, requestIssues{{
+			Pointer: "/bank_account", Reason: errUnknownBank.Error(), Detail: "Choose a bank account from the pack.",
+		}}
+	}
+	parsed, err := bankfile.ParseCSV(content, s.pack.FractionalDigits)
+	if err != nil {
+		return BankStatement{}, statementFileIssue(err)
+	}
+	digest := fmt.Sprintf("%x", sha256.Sum256(content))
+	var result BankStatement
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		result, err = s.insert(ctx, tx, bankAccount, parsed, digest)
+		return err
+	})
+	return result, err
+}
+
+func statementFileIssue(err error) error {
+	var issue *bankfile.Error
+	if errors.As(err, &issue) {
+		return requestIssues{{Pointer: issue.Pointer, Reason: issue.Reason, Detail: issue.Detail}}
+	}
+	return err
+}
+
+func (s bankStatements) insert(ctx context.Context, tx pgx.Tx, bankAccount string,
+	parsed bankfile.Statement, digest string,
+) (BankStatement, error) {
+	loaded, err := statementFileLoaded(ctx, tx, bankAccount, digest)
+	if err != nil || loaded {
+		return BankStatement{}, err
+	}
+	lastSequence, lastClosing, hasPrevious, err := lastStatement(ctx, tx, bankAccount)
+	if err != nil {
+		return BankStatement{}, err
+	}
+	expected := 1
+	if hasPrevious {
+		expected = lastSequence + 1
+	}
+	if parsed.SequenceNo != expected {
+		return BankStatement{}, requestIssues{{
+			Pointer: "/sequence_no", Reason: reasonSequenceGap,
+			Detail: fmt.Sprintf("Load the next statement in sequence, %d.", expected),
+		}}
+	}
+	if hasPrevious && parsed.OpeningBalance != lastClosing {
+		return BankStatement{}, requestIssues{{
+			Pointer: "/opening_balance", Reason: reasonOpeningBalanceChange,
+			Detail: "The opening balance must equal the previous statement's closing balance.",
+		}}
+	}
+	return s.insertRow(ctx, tx, bankAccount, parsed, digest)
+}
+
+func statementFileLoaded(ctx context.Context, tx pgx.Tx, bankAccount, digest string) (bool, error) {
+	var loaded bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT FROM bank_statement WHERE bank_account=$1 AND file_sha256=$2)`,
+		bankAccount, digest).Scan(&loaded)
+	if err == nil && loaded {
+		err = domain.NewConflict(domain.ReasonStatementAlreadyLoaded, "/file",
+			"The statement file has already been loaded.")
+	}
+	return loaded, err
+}
+
+func lastStatement(ctx context.Context, tx pgx.Tx, bankAccount string) (int, int64, bool, error) {
+	var sequence int
+	var closing int64
+	err := tx.QueryRow(ctx, `SELECT sequence_no, closing_balance_minor FROM bank_statement
+		WHERE bank_account=$1 ORDER BY sequence_no DESC LIMIT 1`, bankAccount).Scan(&sequence, &closing)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, 0, false, nil
+	}
+	return sequence, closing, err == nil, err
+}
+
+func (s bankStatements) insertRow(ctx context.Context, tx pgx.Tx, bankAccount string,
+	parsed bankfile.Statement, digest string,
+) (BankStatement, error) {
+	result := BankStatement{
+		BankAccount: bankAccount, SequenceNo: parsed.SequenceNo, StatementOn: parsed.StatementOn,
+		FileSHA256: digest, State: bankStatementLoaded, Revision: 1,
+		Lines: make([]BankStatementLine, 0, len(parsed.Lines)),
+	}
+	if err := formatLedgerAmounts(s.pack,
+		ledgerAmount{parsed.OpeningBalance, &result.OpeningBalance},
+		ledgerAmount{parsed.ClosingBalance, &result.ClosingBalance}); err != nil {
+		return BankStatement{}, err
+	}
+	var id int64
+	err := tx.QueryRow(ctx, `INSERT INTO bank_statement
+		(bank_account, sequence_no, statement_on, file_sha256, opening_balance_minor, closing_balance_minor)
+		VALUES ($1, $2, $3::text::date, $4, $5, $6)
+		RETURNING id, statement_reference`,
+		bankAccount, parsed.SequenceNo, parsed.StatementOn, digest,
+		parsed.OpeningBalance, parsed.ClosingBalance).Scan(&id, &result.Reference)
+	if err != nil {
+		return BankStatement{}, bankStatementConflict(err)
+	}
+	for _, line := range parsed.Lines {
+		var amount string
+		if err := formatLedgerAmounts(s.pack, ledgerAmount{line.Amount, &amount}); err != nil {
+			return BankStatement{}, err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO bank_statement_line
+			(statement_id, bank_account, sequence_no, entry_reference, value_on, amount_minor, reference_text)
+			VALUES ($1, $2, $3, $4, $5::text::date, $6, $7)`,
+			id, bankAccount, parsed.SequenceNo, line.EntryReference, line.ValueOn, line.Amount, line.ReferenceText)
+		if err != nil {
+			return BankStatement{}, bankStatementConflict(err)
+		}
+		result.Lines = append(result.Lines, BankStatementLine{
+			EntryReference: line.EntryReference, ValueOn: line.ValueOn, Amount: amount,
+			ReferenceText: line.ReferenceText, State: bankStatementLineUnmatched, Revision: 1,
+		})
+	}
+	return result, nil
+}
+
+func bankStatementConflict(err error) error {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		return err
+	}
+	switch pgErr.ConstraintName {
+	case "bank_statement_account_file":
+		return domain.NewConflict(domain.ReasonStatementAlreadyLoaded, "/file",
+			"The statement file has already been loaded.")
+	case "bank_statement_account_sequence":
+		return requestIssues{{
+			Pointer: "/sequence_no", Reason: reasonSequenceGap,
+			Detail: "The statement sequence number repeats or skips ahead.",
+		}}
+	case "bank_statement_line_entry_key":
+		return requestIssues{{
+			Pointer: "/lines", Reason: bankfile.ReasonDuplicateEntryReference,
+			Detail: "Each statement line must have a unique entry_reference.",
+		}}
+	}
+	return err
+}
+
+func (s bankStatements) read(ctx context.Context, actor auth.Principal, correlation, ref string) (BankStatement, error) {
+	event := audit.Event{
+		Actor: actor.ID, Office: string(actor.Office), Channel: audit.ChannelStaff,
+		Correlation: correlation, TargetKind: bankStatementKind, Target: ref,
+		Purpose: "read_bank_statement", Reason: reconcileBank,
+	}
+	var result BankStatement
+	var denied error
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		result, err = s.selectStatement(ctx, tx, ref)
+		if errors.Is(err, domain.ErrNotFound) {
+			denied = err
+			event.Target = bankStatementKind
+			event.Reason = string(domain.CodeNotFound)
+			return s.writer.RecordReadDenied(ctx, tx, event)
+		}
+		if err != nil {
+			return err
+		}
+		return s.writer.RecordRead(ctx, tx, event)
+	})
+	if err != nil || denied != nil {
+		return BankStatement{}, errors.Join(err, denied)
+	}
+	return result, nil
+}
+
+func (s bankStatements) selectStatement(ctx context.Context, tx pgx.Tx, ref string) (BankStatement, error) {
+	result := BankStatement{Lines: []BankStatementLine{}}
+	var id, opening, closing int64
+	err := tx.QueryRow(ctx, `SELECT id, statement_reference, bank_account, sequence_no,
+		to_char(statement_on, 'YYYY-MM-DD'), file_sha256,
+		opening_balance_minor, closing_balance_minor, state, revision
+		FROM bank_statement WHERE statement_reference=$1`, ref).
+		Scan(&id, &result.Reference, &result.BankAccount, &result.SequenceNo, &result.StatementOn,
+			&result.FileSHA256, &opening, &closing, &result.State, &result.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return BankStatement{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return BankStatement{}, err
+	}
+	if err := formatLedgerAmounts(s.pack,
+		ledgerAmount{opening, &result.OpeningBalance},
+		ledgerAmount{closing, &result.ClosingBalance}); err != nil {
+		return BankStatement{}, err
+	}
+	rows, err := tx.Query(ctx, `SELECT entry_reference, to_char(value_on, 'YYYY-MM-DD'),
+		amount_minor, reference_text, state, revision
+		FROM bank_statement_line WHERE statement_id=$1 ORDER BY id`, id)
+	if err != nil {
+		return BankStatement{}, err
+	}
+	result.Lines, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (BankStatementLine, error) {
+		var line BankStatementLine
+		var amount int64
+		if err := row.Scan(&line.EntryReference, &line.ValueOn, &amount,
+			&line.ReferenceText, &line.State, &line.Revision); err != nil {
+			return line, err
+		}
+		return line, formatLedgerAmounts(s.pack, ledgerAmount{amount, &line.Amount})
+	})
+	return result, err
+}
