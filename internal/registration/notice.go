@@ -48,8 +48,8 @@ type renderedNotice struct {
 	attachment                       []byte
 }
 
-// noticeInput is one notice event normalised from a registry or Filing
-// envelope. Contact fields are never taken from an event.
+// noticeInput is one notice event normalised from a registry, Filing or
+// Accounting envelope. Contact fields are never taken from an event.
 type noticeInput struct {
 	id, subject, eventType, family string
 	time                           time.Time
@@ -63,9 +63,8 @@ type noticeInput struct {
 	attachment                     []byte
 }
 
-// NoticeReceiver is the shared owner notice receiver. It accepts registry
-// lifecycle events through Receive and Filing events through SendEvent, and
-// deduplicates both in one receiver namespace.
+// NoticeReceiver deduplicates registry, Filing and Accounting owner notices
+// in one receiver namespace.
 type NoticeReceiver struct {
 	store *store.Store
 	clock clock.Clock
@@ -207,7 +206,7 @@ func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFa
 		fields[key] = value
 	}
 	// Recipient contact always comes from the registry's taxpayer profile,
-	// never from a Filing or registry event payload.
+	// never from an event payload.
 	fields["tin"] = o.tin
 	fields["phone"] = phone
 	fields[channelEmail] = email

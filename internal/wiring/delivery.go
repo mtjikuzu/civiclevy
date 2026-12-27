@@ -402,9 +402,10 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 	}
 	sort.Strings(actions)
 	subscriptions := make([]delivery.Subscription, 0, len(actions))
+	// All charge notice families share one Accounting subscription.
+	subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("charge_posted")})
 	for _, action := range actions {
-		if action == registration.PenaltyNoticeFamily {
-			subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("charge_posted")})
+		if registration.IsChargeNoticeFamily(action) {
 			continue
 		}
 		if action == registration.StatementNoticeFamily {
@@ -424,7 +425,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		Subscriptions: subscriptions,
 		Grant: auth.Principal{Fields: []string{
 			"/amount", "/channel", "/component", "/covers_from", "/covers_to", "/cutoff", "/document",
-			"/document_sha256", "/from", "/issue_reference", "/liability_reference", "/penalty_kind",
+			"/document_sha256", "/from", "/interest_due", "/issue_reference", "/liability_reference", "/penalty_kind",
 			"/statement_type", "/to",
 			"/action", "/assessed_tax_due", "/assessment_notice_number", "/change_summary",
 			"/changed_fields", "/changes", "/corrections", "/currency", "/declared_tax_due",
@@ -441,7 +442,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 				if event.Type == accounting.EventType("statement_issued") {
 					return receiver.ReceiveStatementNotice(ctx, destination, event)
 				}
-				return receiver.ReceivePenaltyNotice(ctx, destination, event)
+				return receiver.ReceiveChargeNotice(ctx, destination, event)
 			}
 			return receiver.SendEvent(ctx, destination, event)
 		}),
