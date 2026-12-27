@@ -527,7 +527,8 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 	clearance := deregistrationClearanceInput{actor: actor, requestID: requestID, statusReq: statusReq, cctx: cctx, now: now}
 	currency := s.packCurrency()
 	entries := make([]map[string]any, 0, len(cctx.types))
-	reasons := make(map[string]bool)
+	passedReasons := make(map[string]bool)
+	failedReasons := make(map[string]bool)
 	outcome := SuspensionCheckPassed
 	for _, taxType := range cctx.types {
 		q := s.balanceQuery(cctx.registrationByType[taxType], taxType, now)
@@ -535,7 +536,7 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 		if err != nil {
 			detail, reason := q.failure(err)
 			entries = append(entries, detail)
-			reasons[reason] = true
+			failedReasons[reason] = true
 			outcome = mergeDeregistrationGateOutcome(outcome, SuspensionCheckFailed)
 			continue
 		}
@@ -546,12 +547,19 @@ func (s *Service) evaluateDeregistrationBalancesTx(ctx context.Context, tx pgx.T
 			return DeregistrationGate{}, err
 		}
 		entries = append(entries, entry)
-		if entryReason != "" {
-			reasons[entryReason] = true
+		if entryOutcome == SuspensionCheckPassed {
+			if entryReason != "" {
+				passedReasons[entryReason] = true
+			}
+		} else if entryReason != "" {
+			failedReasons[entryReason] = true
 		}
 		outcome = mergeDeregistrationGateOutcome(outcome, entryOutcome)
 	}
-	gateReason := joinSortedUnique(reasons)
+	gateReason := joinSortedUnique(passedReasons)
+	if outcome != SuspensionCheckPassed {
+		gateReason = joinSortedUnique(failedReasons)
+	}
 	if outcome == SuspensionCheckPassed && gateReason == "" {
 		gateReason = DeregistrationReasonZeroBalance
 	}

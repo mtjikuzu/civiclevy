@@ -56,6 +56,8 @@ x-catalogue:
     - '#/channels/instructions/messages/plan_unwound'
   payment_held_in_suspense:
     - '#/channels/instructions/messages/payment_held_in_suspense'
+  payment_allocated:
+    - '#/channels/instructions/messages/payment_allocated'
   suspense_cleared:
     - '#/channels/instructions/messages/suspense_cleared'
   instruction_refused:
@@ -181,6 +183,10 @@ channels:
         summary: Accounting held unidentified funds. The subject is the payment reference.
         x-actions: [payment_held_in_suspense]
         payload: {$ref: '#/components/schemas/PaymentHeldInSuspense'}
+      payment_allocated:
+        summary: Accounting applied a receipt and reports where it cleared debt. The subject is the payment reference.
+        x-actions: [payment_allocated]
+        payload: {$ref: '#/components/schemas/PaymentAllocated'}
       suspense_cleared:
         summary: Accounting cleared a suspense item to a taxpayer account. The subject is the suspense reference.
         x-actions: [suspense_cleared]
@@ -254,6 +260,7 @@ components:
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
             - {$ref: '#/components/schemas/PaymentHeldInSuspense'}
+            - {$ref: '#/components/schemas/PaymentAllocated'}
             - {$ref: '#/components/schemas/SuspenseCleared'}
             - {$ref: '#/components/schemas/RefundReserved'}
             - {$ref: '#/components/schemas/RefundReady'}
@@ -511,6 +518,27 @@ components:
         schema_version: {type: integer, const: 1}
         payment_reference: {type: string, minLength: 1}
         suspense_reference: {type: string, minLength: 1}
+    PaymentAllocated:
+      type: object
+      description: Where an applied receipt cleared debt, with the credit left on that receipt.
+      required: [schema_id, schema_version, payment_reference, account_reference, allocations, unspent_credit, journal_reference]
+      properties:
+        schema_id: {type: string, const: PaymentAllocated}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        allocations:
+          type: array
+          items: {$ref: '#/components/schemas/PaymentAllocation'}
+        unspent_credit: {$ref: '#/components/schemas/BalanceAmount'}
+        journal_reference: {type: string, minLength: 1}
+    PaymentAllocation:
+      type: object
+      required: [liability_reference, component, amount]
+      properties:
+        liability_reference: {type: string, minLength: 1}
+        component: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
     SuspenseCleared:
       type: object
       required: [schema_id, schema_version, suspense_reference, account_reference, journal_reference]

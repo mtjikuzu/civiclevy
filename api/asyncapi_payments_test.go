@@ -29,6 +29,7 @@ func TestAccountingPaymentsCatalogue(t *testing.T) {
 	assertSchema(t, spec, accounting.SchemaPaymentCleared, reflect.TypeFor[accounting.PaymentCleared](), nil, true)
 	assertSchema(t, spec, "PaymentTarget", reflect.TypeFor[accounting.PaymentTarget](), nil, true)
 	assertSchema(t, spec, accounting.SchemaInstructionRefused, reflect.TypeFor[accounting.InstructionRefused](), nil, true)
+	assertSchema(t, spec, "PaymentAllocation", reflect.TypeFor[accounting.PaymentAllocation](), nil, true)
 	httpSpec, _ := validateDocument(t)
 	assertSchema(t, httpSpec, "SimulatedPaymentMessage", reflect.TypeFor[payments.Message](), nil, true)
 	assertSchema(t, httpSpec, "PaymentTarget", reflect.TypeFor[payments.Target](), nil, true)
@@ -164,6 +165,7 @@ func paymentReplies() map[string]simulated.Payload {
 	}
 	return map[string]simulated.Payload{
 		"payment_held_in_suspense": accounting.PaymentHeldInSuspense{PaymentReply: header("PaymentHeldInSuspense"), PaymentReference: "PAY-12", SuspenseReference: "SUS-1"},
+		"payment_allocated":        accounting.PaymentAllocated{PaymentReply: header("PaymentAllocated"), PaymentReference: "PAY-12", AccountReference: "ACC-1", Allocations: []accounting.PaymentAllocation{{LiabilityReference: "LIA-1", Component: "TAXLB", Amount: "25.50"}}, UnspentCredit: "0.00", JournalReference: "JRN-2"},
 		"suspense_cleared":         accounting.SuspenseCleared{PaymentReply: header("SuspenseCleared"), SuspenseReference: "SUS-1", AccountReference: "ACC-1", JournalReference: "JRN-2"},
 		"refund_reserved":          accounting.RefundReserved{PaymentReply: header("RefundReserved"), RefundReference: refundRef, AccountReference: "ACC-1", Amount: "25.50"},
 		"refund_ready":             accounting.RefundReady{PaymentReply: header("RefundReady"), RefundReference: refundRef, SetOffs: []paymentcontract.LiabilityAmount{{LiabilityReference: "LIA-7", Amount: "10.00"}}, NetResidual: "15.50", VoucherNumber: "NP-1"},

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -311,6 +312,18 @@ func (f suspenseClearanceFixture) checkClearedEvent(t *testing.T, receiptReferen
 		data.SuspenseReference != f.item || data.AccountReference != f.account ||
 		data.JournalReference == "" || receiptReference == "" {
 		t.Fatalf("event data = %+v, %v", data, err)
+	}
+	var allocated accountingEvent[PaymentAllocated]
+	err = f.store.QueryRow(ctx, `SELECT envelope FROM accounting.outbox WHERE event_type=$1`,
+		paymentAllocatedEventType).Scan(&allocated)
+	wantAllocations := []PaymentAllocation{
+		{LiabilityReference: "LIAB-1", Component: "INTRES", Amount: "2.50"},
+		{LiabilityReference: "LIAB-1", Component: "TAXLB", Amount: "100.00"},
+	}
+	if err != nil || allocated.Subject != "PAY-12" || allocated.Revision != 2 ||
+		allocated.Data.PaymentReference != "PAY-12" || allocated.Data.AccountReference != f.account ||
+		allocated.Data.UnspentCredit != "22.50" || !slices.Equal(allocated.Data.Allocations, wantAllocations) {
+		t.Fatalf("payment_allocated event = %+v, %v", allocated, err)
 	}
 	var histories []string
 	err = f.store.QueryRow(ctx, `SELECT array_agg(action ORDER BY id) FROM core.history_record

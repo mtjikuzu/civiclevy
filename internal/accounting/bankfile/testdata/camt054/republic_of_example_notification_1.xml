@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.054.001.08">
+  <BkToCstmrDbtCdtNtfctn>
+    <GrpHdr>
+      <MsgId>EXAMPLE-CAMT054-20260228-001</MsgId>
+      <CreDtTm>2026-02-28T10:00:00Z</CreDtTm>
+    </GrpHdr>
+    <Ntfctn>
+      <Id>EXAMPLE-NTF-1</Id>
+      <ElctrncSeqNb>1</ElctrncSeqNb>
+      <CreDtTm>2026-02-28T10:00:00Z</CreDtTm>
+      <Acct>
+        <Id>
+          <IBAN>EX00EXAMPLE0000000001</IBAN>
+        </Id>
+        <Ccy>example</Ccy>
+      </Acct>
+      <Ntry>
+        <NtryRef>EXAMPLE-E-001</NtryRef>
+        <Amt Ccy="example">1200.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts>
+          <Cd>BOOK</Cd>
+        </Sts>
+        <ValDt>
+          <Dt>2026-02-10</Dt>
+        </ValDt>
+        <AcctSvcrRef>EXAMPLE-E-001</AcctSvcrRef>
+        <AddtlNtryInf>Receipt from Example taxpayer</AddtlNtryInf>
+      </Ntry>
+      <Ntry>
+        <NtryRef>EXAMPLE-E-002</NtryRef>
+        <Amt Ccy="example">150.00</Amt>
+        <CdtDbtInd>DBIT</CdtDbtInd>
+        <Sts>
+          <Cd>BOOK</Cd>
+        </Sts>
+        <ValDt>
+          <Dt>2026-02-11</Dt>
+        </ValDt>
+        <AcctSvcrRef>EXAMPLE-E-002</AcctSvcrRef>
+        <AddtlNtryInf>Example bank fee</AddtlNtryInf>
+      </Ntry>
+    </Ntfctn>
+  </BkToCstmrDbtCdtNtfctn>
+</Document>
