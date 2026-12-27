@@ -85,9 +85,12 @@ func saveOwnerNotice(ctx context.Context, db store.DBTX, input noticeInput, pack
 	if err != nil || n.channel != letterChannel {
 		return err
 	}
-	pdf, err := letterPDF(language, n.recipient, n.body, pack.Credential.Issuer)
-	if err != nil {
-		return err
+	pdf := n.attachment
+	if len(pdf) == 0 {
+		pdf, err = letterPDF(language, n.recipient, n.body, pack.Credential.Issuer)
+		if err != nil {
+			return err
+		}
 	}
 	sealed, err := store.ProfileKey(db).Seal(pdf)
 	if err != nil {

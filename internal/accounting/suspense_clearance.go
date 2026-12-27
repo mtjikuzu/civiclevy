@@ -365,6 +365,7 @@ func (s *Requests) applySuspenseClearance(ctx context.Context, in MovementInstru
 	j, err := poster.postJournal(ctx, tx, journalRequest{
 		Actor: action.Actor.ID, Office: string(action.Actor.Office), Correlation: action.Correlation,
 		Voucher: request.VoucherNumber, Entries: []postingEntry{entry}, AllocateCredits: true,
+		RecalculationCause: suspenseClearanceKind,
 	})
 	if err != nil {
 		return err
@@ -395,9 +396,6 @@ func (s *Requests) finishSuspenseClearance(ctx context.Context, tx pgx.Tx, j pos
 	if err := s.recordSuspenseClearanceHistory(ctx, tx, j, action, done); err != nil {
 		return err
 	}
-	if err := s.queueSuspenseRecalculation(ctx, tx, j, done.item.valueOn); err != nil {
-		return err
-	}
 	if err := s.publishSuspenseCleared(ctx, tx, j, done.item, done.acct, done.clearedRevision); err != nil {
 		return err
 	}
@@ -409,7 +407,7 @@ func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx
 	if err := writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
 		Target: done.receiptReference, TargetKind: receiptTargetKind, Action: receiptAppliedAction,
 		PreviousRevision: done.receiptRevision, TargetRevision: done.receiptRevision + 1,
-		PreviousState: "suspense", NextState: "applied",
+		PreviousState: "suspense", NextState: receiptApplied,
 		Actor: action.Actor.ID, Office: string(action.Actor.Office), Channel: requestChannel(action.Actor),
 		CorrelationReference: action.Correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
 	}); err != nil {
@@ -422,17 +420,6 @@ func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx
 		Actor: action.Actor.ID, Office: string(action.Actor.Office), Channel: requestChannel(action.Actor),
 		CorrelationReference: action.Correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
 	})
-}
-
-func (s *Requests) queueSuspenseRecalculation(ctx context.Context, tx pgx.Tx, j postedJournal, fromDay string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO recalculation (liability_id, from_day, cause, queued_at)
-		SELECT DISTINCT a.liability_id, $2::text::date, 'suspense_clearance', $3::timestamptz
-		FROM allocation a JOIN ledger_entry e ON e.id=a.entry_id
-		WHERE e.journal_id=$1
-		  AND EXISTS (SELECT FROM charge c WHERE c.liability_id=a.liability_id AND c.covers_to >= $2::text::date)
-		  AND NOT EXISTS (SELECT FROM recalculation r WHERE r.liability_id=a.liability_id AND r.done_at IS NULL)`,
-		j.ID, fromDay, j.RecordedAt)
-	return err
 }
 
 func (s *Requests) publishSuspenseCleared(ctx context.Context, tx pgx.Tx, j postedJournal, item suspenseItemRow, acct suspenseAccount, revision int) error {

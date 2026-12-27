@@ -4957,6 +4957,105 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/statement-issues:
+    post:
+      operationId: post_api_v1_statement_issues
+      tags: [Accounting]
+      summary: Fix and deliver a statement of account
+      description: Fixes a consolidated or interim statement at the recording cutoff (defaulting to the issue instant), renders it as a PDF document, stores its SHA-256 digest and bytes, and publishes the statement for delivery on the chosen channel from the pack's accounting.statements.deliveryChannels. A missing subject answers 422 subject_required at /taxpayer_reference and an unknown channel answers 422 channel_unknown at /channel. A service principal may identify the subject by registration_reference instead of taxpayer_reference. A from after to returns 422 range_invalid at /from and a future cutoff returns 422 cutoff_in_future at /recorded_before.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer, applicant, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for every tax type today, an officer with read_account in every account's office, or a service principal issuing for a registration.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StatementIssueRequest' }
+            example:
+              taxpayer_reference: TP-1
+              from: '2026-01-01'
+              to: '2026-12-31'
+              recorded_before: '2026-06-30T00:00:00Z'
+              channel: post
+      responses:
+        '200':
+          description: Fixed statement issue with its document digest and bytes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StatementIssue' }
+              example:
+                issue_reference: SI-1
+                statement_type: consolidated
+                taxpayer_reference: TP-1
+                from: '2026-01-01'
+                to: '2026-12-31'
+                cutoff: '2026-06-30T00:00:00Z'
+                opening_balance: '0.00'
+                closing_balance: '123.45'
+                channel: post
+                document_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                document: JVBERi0xLjcK
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/statement-issues/{issue}:
+    parameters:
+      - name: issue
+        in: path
+        required: true
+        description: Statement issue reference returned when it was issued.
+        schema: { type: string }
+        example: SI-1
+    get:
+      operationId: get_api_v1_statement_issues_issue
+      tags: [Accounting]
+      summary: Fetch an issued statement and its stored document
+      description: Returns the stored statement issue with the unchanged document bytes and digest, or the PDF bytes with Accept application/pdf. Another taxpayer or an officer outside the account offices receives 404. Officer reads are protected reads.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer, applicant, service]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for every tax type today, an officer with read_account in every account's office, or a service principal issuing for a registration.
+      responses:
+        '200':
+          description: Stored statement issue and its document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StatementIssue' }
+              example:
+                issue_reference: SI-1
+                statement_type: consolidated
+                taxpayer_reference: TP-1
+                from: '2026-01-01'
+                to: '2026-12-31'
+                cutoff: '2026-06-30T00:00:00Z'
+                opening_balance: '0.00'
+                closing_balance: '123.45'
+                channel: post
+                document_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                document: JVBERi0xLjcK
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-periods/{period}:
     get:
       operationId: get_api_v1_accounting_periods_period
@@ -5108,7 +5207,7 @@ paths:
       operationId: post_api_v1_problem_payments_problem_verification
       tags: [Accounting]
       summary: Verify or close a problem payment
-      description: The reporter cannot review the report (reporter_is_verifier). Close requires a reason. Verification flags fraudulent payments for audit referral. Neither decision posts entries.
+      description: The reporter cannot review the report (reporter_is_verifier). Close requires a reason. Verification flags fraud for audit referral. For taxpayer-caused dishonour or fraud it reverses the receipt and releases its allocations. Verifying another report against a reversed receipt returns 409 (receipt_already_reversed).
       parameters:
         - { name: problem, in: path, required: true, schema: { type: string }, example: PP-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -5138,8 +5237,8 @@ paths:
                 source_party: taxpayer
                 reported_by: principal-accounting-a
                 decided_by: principal-accounting-supervisor-a
-                state: verified
-                revision: 2
+                state: reversed
+                revision: 3
                 audit_referral: true
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -14963,7 +15062,7 @@ components:
         channel: { type: string, example: bank_transfer }
         bank_account: { type: string, example: collections }
         purpose: { type: string }
-        state: { type: string, enum: [applied, suspense] }
+        state: { type: string, enum: [applied, suspense, reversed] }
         revision: { type: integer, minimum: 1 }
     ReceiptAllocation:
       type: object
@@ -14988,7 +15087,7 @@ components:
         channel: { type: string, example: bank_transfer }
         bank_account: { type: string, example: collections }
         purpose: { type: string }
-        state: { type: string, enum: [applied, suspense] }
+        state: { type: string, enum: [applied, suspense, reversed] }
         revision: { type: integer, minimum: 1 }
         source: { type: string, example: 'urn:civiclevy:payments' }
         registration_reference: { type: string }
@@ -15084,6 +15183,39 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AccountStatementLine' }
         closing_balance: { type: string, example: '123.45' }
+    StatementIssueRequest:
+      type: object
+      required: [from, to, channel]
+      properties:
+        taxpayer_reference: { type: string, description: 'Statement subject. Supply this or registration_reference; a missing subject answers 422 subject_required at /taxpayer_reference.' }
+        registration_reference: { type: string, description: 'Registration whose taxpayer receives the statement, for a service caller.' }
+        statement_type: { type: string, enum: [interim, consolidated] }
+        tax_type: { type: string }
+        account_reference: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        as_of: { type: string, format: date }
+        recorded_before: { type: string, format: date-time, description: 'Fixed recording cutoff. Defaults to the issue instant.' }
+        cutoff: { type: string, format: date-time, description: 'Alternate name for recorded_before.' }
+        channel: { type: string, enum: [portal, email, post, print], description: 'Delivery channel from the pack accounting.statements.deliveryChannels. An unknown channel answers 422 channel_unknown at /channel.' }
+    StatementIssue:
+      type: object
+      required: [issue_reference, statement_type, taxpayer_reference, from, to, cutoff, opening_balance, closing_balance, channel, document_sha256, document]
+      properties:
+        issue_reference: { type: string, example: SI-1 }
+        statement_type: { type: string, enum: [interim, consolidated] }
+        taxpayer_reference: { type: string, example: TP-1 }
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        as_of: { type: string, format: date }
+        cutoff: { type: string, format: date-time }
+        opening_balance: { type: string, example: '0.00' }
+        closing_balance: { type: string, example: '123.45' }
+        channel: { type: string, enum: [portal, email, post, print] }
+        document_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        document: { type: string, format: byte, description: 'Base64-encoded PDF document bytes.' }
     PostedJournal:
       type: object
       required: [journal_reference, recorded_at, posting_period, actor, pack_version, entries]
@@ -15399,7 +15531,7 @@ components:
         source_party: {$ref: '#/components/schemas/PaymentProblemSource'}
         reported_by: {type: string}
         decided_by: {type: string}
-        state: {type: string, enum: [reported, verified, closed]}
+        state: {type: string, enum: [reported, verified, reversed, closed]}
         revision: {type: integer, minimum: 1}
         reason: {type: string}
         audit_referral: {type: boolean, description: True for verified fraud.}

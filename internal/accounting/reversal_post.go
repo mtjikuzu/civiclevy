@@ -88,15 +88,12 @@ func (s *Requests) applyReversal(ctx context.Context, in MovementInstruction) er
 	j, err := poster.recordJournal(ctx, tx, journalRequest{
 		Actor: action.Actor.ID, Office: string(action.Actor.Office),
 		Correlation: action.Correlation, Voucher: action.Request.VoucherNumber,
-		Entries: postings,
+		Entries: postings, RecalculationCause: reversalKind,
 	}, resolved)
 	if err != nil {
 		return reversalPostingError(err)
 	}
-	if err := s.recordReversalAllocations(ctx, tx, j, allocationRows); err != nil {
-		return err
-	}
-	return queueReversalRecalculation(ctx, tx, j, target, releases)
+	return s.recordReversalAllocations(ctx, tx, j, allocationRows)
 }
 
 func (s *Requests) prepareReversalTarget(ctx context.Context, tx pgx.Tx, kind string,
@@ -397,6 +394,10 @@ func recordReversedSettlement(ctx context.Context, tx pgx.Tx, j postedJournal, e
 	if err != nil {
 		return err
 	}
+	return recordReleaseHistory(ctx, tx, j, changes)
+}
+
+func recordReleaseHistory(ctx context.Context, tx pgx.Tx, j postedJournal, changes []settlementChange) error {
 	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
 	for _, change := range changes {
 		err := writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
@@ -410,41 +411,6 @@ func recordReversedSettlement(ctx context.Context, tx pgx.Tx, j postedJournal, e
 		}
 	}
 	return nil
-}
-
-func queueReversalRecalculation(ctx context.Context, tx pgx.Tx, j postedJournal, target reversalTarget, releases []allocationRelease) error {
-	days := make(map[int64]string)
-	for _, l := range target.lines {
-		addRecalculationDay(days, l.liabilityID, target.effectiveOn)
-	}
-	for _, rel := range releases {
-		addRecalculationDay(days, rel.liabilityID, rel.effectiveOn)
-	}
-	ids := make([]int64, 0, len(days))
-	for id := range days {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, liabilityID := range ids {
-		_, err := tx.Exec(ctx, `INSERT INTO recalculation (liability_id,from_day,cause,queued_at)
-			SELECT $1,$2::text::date,$3,$4
-			WHERE EXISTS (SELECT FROM charge c WHERE c.liability_id=$1 AND c.covers_to >= $2::text::date)
-			  AND NOT EXISTS (SELECT FROM recalculation r WHERE r.liability_id=$1 AND r.done_at IS NULL)`,
-			liabilityID, days[liabilityID], reversalKind, j.RecordedAt)
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func addRecalculationDay(days map[int64]string, liabilityID int64, day string) {
-	if liabilityID == 0 {
-		return
-	}
-	if existing, ok := days[liabilityID]; !ok || day < existing {
-		days[liabilityID] = day
-	}
 }
 
 func reversalPostingError(err error) error {

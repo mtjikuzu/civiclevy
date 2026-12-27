@@ -150,12 +150,12 @@ func TestOutboundContractCoversSubscriptionsProducersAndPacks(t *testing.T) {
 
 func noticeGaps(t *testing.T, registry outboundCatalogue, action string, bodies []string) []string {
 	t.Helper()
-	if !registration.IsChargeNoticeFamily(action) {
+	if !registration.IsChargeNoticeFamily(action) && action != registration.StatementNoticeFamily {
 		return registry.gaps([]string{outbox.EventType(action)}, nil, bodies)
 	}
 	spec := readEventCatalogue(t, accountingCatalogue)
-	message := contractObject(t, spec, "#/channels/charges/messages/charge_posted")
-	if !slices.Contains(stringList(t, message["x-notice-families"]), action) {
+	message := accountingNoticeMessage(t, spec, action)
+	if message == nil {
 		return []string{"missing Accounting notice family " + action}
 	}
 	c := outboundCatalogue{fields: map[string]bool{}}
@@ -163,6 +163,19 @@ func noticeGaps(t *testing.T, registry outboundCatalogue, action string, bodies 
 		c.fields[key] = true
 	}
 	return c.gaps(nil, nil, bodies)
+}
+
+func accountingNoticeMessage(t *testing.T, spec map[string]any, action string) map[string]any {
+	t.Helper()
+	for _, channel := range asMap(t, spec["channels"]) {
+		for _, raw := range asMap(t, asMap(t, channel)["messages"]) {
+			message := asMap(t, raw)
+			if message["x-notice-family"] == action || slices.Contains(stringList(t, message["x-notice-families"]), action) {
+				return message
+			}
+		}
+	}
+	return nil
 }
 
 func readCatalogue(t *testing.T, spec map[string]any) outboundCatalogue {

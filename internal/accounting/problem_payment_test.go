@@ -49,10 +49,18 @@ func TestProblemPayment(t *testing.T) {
 	path := "/api/v1/receipts/" + receipt + "/problem-reports"
 	// Exercise the whole lifecycle against one receipt, ending with the reversal guard.
 	checkProblemAttribution(t, f, path)
-	checkFraudReport(t, f, path)
 	checkProblemClosure(t, f, path)
 	checkProblemEvidence(t, r)
-	checkReversedReceipt(t, f, path)
+	for _, body := range []string{
+		`{"class":"dishonoured","source_party":"authority"}`,
+		`{"class":"unclaimed","source_party":"taxpayer"}`,
+	} {
+		report := problemResult(t, f.call(t, maker, path, body, 200, ""), problemReported)
+		problemResult(t, f.call(t, other, ProblemPaymentsPath+report.Reference+verificationPath, verifyProblem, 200, ""), problemVerified)
+	}
+	pending := problemResult(t, f.call(t, maker, path, dishonourReport, 200, ""), problemReported)
+	checkFraudReport(t, f, path)
+	checkReversedReceipt(t, f, path, pending)
 }
 
 func checkProblemAttribution(t *testing.T, f requestFixture, path string) {
@@ -106,20 +114,21 @@ func checkFraudReport(t *testing.T, f requestFixture, path string) {
 	reviewer.Roles = []auth.Role{supervisorRole}
 	f.key = "check"
 	for range 2 {
-		verified := problemResult(t, f.call(t, reviewer, verify, verifyProblem, 200, ""), problemVerified)
-		if !verified.AuditReferral || verified.Revision != 2 {
+		verified := problemResult(t, f.call(t, reviewer, verify, verifyProblem, 200, ""), problemReversed)
+		if !verified.AuditReferral || verified.Revision != 3 {
 			t.Fatal(verified)
 		}
 	}
 	f.key = ""
-	f.call(t, reviewer, verify, `{"decision":"verify","revision":2}`, 409, "invalid_state")
-	saved := problemResult(t, f.call(t, f.maker, detail, "", 200, ""), problemVerified)
+	f.call(t, reviewer, verify, `{"decision":"verify","revision":3}`, 409, "invalid_state")
+	saved := problemResult(t, f.call(t, f.maker, detail, "", 200, ""), problemReversed)
 	if !saved.AuditReferral || saved.DecidedBy != reviewer.ID || saved.ReportedBy != f.maker.ID {
 		t.Fatal(saved)
 	}
 	f.call(t, checker("elsewhere", officer), detail, "", 404, "")
 	history, err := audit.ReadHistory(t.Context(), f.service.store, p.Reference)
-	if err != nil || len(history) != 2 || history[0].NextState != problemReported || history[1].NextState != problemVerified {
+	if err != nil || len(history) != 3 || history[0].NextState != problemReported ||
+		history[1].NextState != problemVerified || history[2].NextState != problemReversed {
 		t.Fatalf("problem history = %+v, %v", history, err)
 	}
 }
@@ -147,17 +156,18 @@ func checkProblemEvidence(t *testing.T, r receiptFixture) {
 	}
 }
 
-func checkReversedReceipt(t *testing.T, f requestFixture, path string) {
+func checkReversedReceipt(t *testing.T, f requestFixture, path string, pending problemPayment) {
 	t.Helper()
-	p := problemResult(t, f.call(t, f.maker, path, fraudReport, 200, ""), problemReported)
-	// Model an existing reversal link without exercising a reversal writer.
-	_, err := f.service.store.Exec(t.Context(), `INSERT INTO ledger_entry
-		(journal_id,source,kind,business_reference,content_sha256,effective_on,currency,nil,reverses_entry_id)
-		SELECT journal_id,source,'payment_reversal','reversed',content_sha256,effective_on,currency,true,id
-		FROM ledger_entry WHERE kind='payment'`)
-	if err != nil {
-		t.Fatal(err)
-	}
 	f.call(t, f.maker, path, fraudReport, 409, "receipt_already_reversed")
-	f.call(t, f.other, ProblemPaymentsPath+p.Reference+verificationPath, verifyProblem, 409, "receipt_already_reversed")
+	detail := ProblemPaymentsPath + pending.Reference
+	f.call(t, f.other, detail+verificationPath, verifyProblem, 409, "receipt_already_reversed")
+	problemResult(t, f.call(t, f.maker, detail, "", 200, ""), problemReported)
+	var ok bool
+	err := f.service.store.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM ledger_journal)=2
+		AND (SELECT count(*) FROM ledger_entry WHERE kind='payment_reversal')=1
+		AND (SELECT count(*) FROM accounting.outbox WHERE event_type='io.civiclevy.accounting.payment_reversed')=1
+		AND (SELECT available_minor=0 FROM credit_balance)`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("expected one reversal and no remaining credit, %v", err)
+	}
 }

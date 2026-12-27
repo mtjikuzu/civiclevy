@@ -56,7 +56,7 @@ func (r *NoticeReceiver) ReceiveChargeNotice(ctx context.Context, destination st
 		family: family, taxpayerReference: data.Taxpayer,
 		fields: map[string]string{noticeReferenceField: data.Liability, fieldKind: strings.ReplaceAll(data.Kind, "_", " "),
 			"amount": amount, "component": data.Component, noticeFieldCurrency: r.pack.Currency,
-			"period_start": data.From, "period_end": data.To},
+			noticeFieldStart: data.From, noticeFieldEnd: data.To},
 	})
 }
 
