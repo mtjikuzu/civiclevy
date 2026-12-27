@@ -564,7 +564,7 @@ func TestPrincipalTimelineMarksHoldSlices(t *testing.T) {
 func TestOverlappingHoldsAccumulateSeparatelyByStop(t *testing.T) {
 	t.Parallel()
 	first, second := int64(30), int64(50)
-	stops, held := holdMarksOn("2026-01-10", []holdWindow{
+	stops, held, _ := holdMarksOn("2026-01-10", []holdWindow{
 		{from: "2026-01-01", amount: &first, stops: HoldStops{StopsInterest: true, StopsPenalty: true}},
 		{from: "2026-01-10", amount: &second, stops: HoldStops{StopsInterest: true, StopsCollection: true}},
 	}, 75)

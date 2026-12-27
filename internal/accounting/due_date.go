@@ -64,12 +64,14 @@ func (r DueDateReceiver) Receive(ctx context.Context, id, registration string, r
 			return err
 		}
 		// A first handoff can already include the change by the time a
-		// delivery retries. Preserve the statutory date from that history.
+		// delivery retries. Compare only with Filing's history, even if a
+		// payment extension has already granted the same date.
 		_, err = tx.Exec(ctx, `WITH claimed AS (
 			INSERT INTO inbox_event (event_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING event_id
 		), latest AS (
 			SELECT liability_id,due_on,statutory_due_on FROM liability_due_date
-			WHERE liability_id=$2 ORDER BY recorded_at DESC,id DESC LIMIT 1
+			WHERE liability_id=$2 AND cause <> 'payment_extension'
+			ORDER BY recorded_at DESC,id DESC LIMIT 1
 		)
 		INSERT INTO liability_due_date (liability_id,due_on,statutory_due_on,cause,recorded_at)
 		SELECT liability_id,$3::text::date,statutory_due_on,$4,$5 FROM latest

@@ -36,6 +36,7 @@ type PrincipalSegment struct {
 	Unpaid      domain.Money
 	Stops       HoldStops
 	Held        HoldSlices
+	extension   HoldStops
 }
 
 // PrincipalTimeline is a liability's unpaid tax by effective day.
@@ -50,6 +51,7 @@ type holdWindow struct {
 	from, until string
 	amount      *int64
 	stops       HoldStops
+	extension   bool
 }
 
 type timelinePoint struct {
@@ -78,7 +80,7 @@ func BuildPrincipalTimeline(ctx context.Context, db store.DBTX, pack *countrypac
 	if err != nil {
 		return nil, err
 	}
-	holds, err := liabilityHoldWindows(ctx, db, pack, accountID, liabilityID)
+	holds, err := liabilityHoldWindows(ctx, db, pack, accountID, liabilityID, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +96,12 @@ func findTimelineLiability(ctx context.Context, db store.DBTX, reference string)
 	return id, accountID, err
 }
 
+// Payment grants move individual charges through their recorded hold policy.
+// The underlying timeline and nightly selection still start at Filing's date.
 func liabilityDueDayAt(ctx context.Context, db store.DBTX, liabilityID int64, cutoff time.Time) (string, error) {
 	var day string
 	err := db.QueryRow(ctx, `SELECT to_char(due_on,'YYYY-MM-DD') FROM liability_due_date
-		WHERE liability_id=$1 AND recorded_at <= $2
+		WHERE liability_id=$1 AND recorded_at <= $2 AND cause <> 'payment_extension'
 		ORDER BY recorded_at DESC, id DESC LIMIT 1`, liabilityID, cutoff).Scan(&day)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
@@ -142,13 +146,20 @@ func principalChangesAt(ctx context.Context, db store.DBTX, liabilityID int64, d
 	})
 }
 
-func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.Pack, accountID, liabilityID int64) ([]holdWindow, error) {
+func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.Pack, accountID, liabilityID int64, cutoff time.Time) ([]holdWindow, error) {
+	// A grant and its due-date row share a transaction. Use that row's
+	// recording time so a resumed run cannot see a later approval.
 	rows, err := db.Query(ctx, `SELECT effective_from, effective_to, amount_minor,
-		stops_interest, stops_penalty, stops_collection
-		FROM hold
+		stops_interest, stops_penalty, stops_collection, kind='extension'
+		FROM hold h
 		WHERE (liability_id=$1 OR (liability_id IS NULL AND account_id=$2))
 			AND (state='active' OR effective_to IS NOT NULL)
-		ORDER BY id`, liabilityID, accountID)
+			AND (kind <> 'extension' OR source <> $3 OR EXISTS (
+				SELECT FROM payment_extension e JOIN request r ON r.id=e.request_id
+				JOIN liability_due_date d ON d.liability_id=e.liability_id AND d.due_on=e.due_on
+				WHERE e.liability_id=h.liability_id AND r.request_reference=h.hold_reference
+					AND d.cause='payment_extension' AND d.recorded_at <= $4))
+		ORDER BY id`, liabilityID, accountID, accountingSource, cutoff)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +168,7 @@ func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.
 		var until *time.Time
 		var window holdWindow
 		if err := row.Scan(&from, &until, &window.amount, &window.stops.StopsInterest,
-			&window.stops.StopsPenalty, &window.stops.StopsCollection); err != nil {
+			&window.stops.StopsPenalty, &window.stops.StopsCollection, &window.extension); err != nil {
 			return window, err
 		}
 		window.from, window.until, err = holdWindowDays(pack, from, until)
@@ -213,9 +224,9 @@ func assemblePrincipalTimeline(pack *countrypack.Pack, dueDay string, changes []
 		if err != nil {
 			return nil, err
 		}
-		stops, held := holdMarksOn(day, holds, points[pointIndex].minor)
+		stops, held, extension := holdMarksOn(day, holds, points[pointIndex].minor)
 		timeline = appendSegment(timeline, PrincipalSegment{
-			From: day, Until: until, Unpaid: unpaid, Stops: stops, Held: held,
+			From: day, Until: until, Unpaid: unpaid, Stops: stops, Held: held, extension: extension,
 		})
 	}
 	return timeline, nil
@@ -266,12 +277,15 @@ func (w holdWindow) covers(day string) bool {
 	return w.from <= day && (w.until == "" || day < w.until) && (w.amount == nil || *w.amount > 0)
 }
 
-func holdMarksOn(day string, holds []holdWindow, unpaid int64) (HoldStops, HoldSlices) {
-	var stops HoldStops
+func holdMarksOn(day string, holds []holdWindow, unpaid int64) (HoldStops, HoldSlices, HoldStops) {
+	var stops, extension HoldStops
 	var held HoldSlices
 	for _, window := range holds {
 		if !window.covers(day) {
 			continue
+		}
+		if window.extension && window.amount == nil && window.until != "" {
+			extension = window.stops
 		}
 		slice := unpaid
 		if window.amount != nil {
@@ -290,15 +304,46 @@ func holdMarksOn(day string, holds []holdWindow, unpaid int64) (HoldStops, HoldS
 			held.Collection += min(slice, unpaid-held.Collection)
 		}
 	}
-	return stops, held
+	return stops, held, extension
 }
 
 func appendSegment(timeline PrincipalTimeline, next PrincipalSegment) PrincipalTimeline {
 	if last := len(timeline) - 1; last >= 0 && timeline[last].Until == next.From &&
 		timeline[last].Unpaid == next.Unpaid && timeline[last].Stops == next.Stops &&
-		timeline[last].Held == next.Held {
+		timeline[last].Held == next.Held && timeline[last].extension == next.extension {
 		timeline[last].Until = next.Until
 		return timeline
 	}
 	return append(timeline, next)
+}
+
+// A payment extension moves the starting point of a stopped charge. Other
+// holds only suspend accrual within the original calendar and grace period.
+func (t PrincipalTimeline) afterExtension(component string) PrincipalTimeline {
+	switch component {
+	case latePaymentPenaltyComponent:
+		// Filing can move its date in either direction. The latest grant
+		// still sets a floor even if the timeline now starts before it.
+		for i := len(t) - 2; i >= 0; i-- {
+			if t[i].extension.StopsPenalty {
+				return t[i+1:]
+			}
+		}
+	case interestComponent:
+		// A later grant cannot erase interest earned under an earlier one.
+		for len(t) > 1 && t[0].extension.StopsInterest {
+			t = t[1:]
+		}
+	}
+	return t
+}
+
+// A recalculation before the new due date can reverse an earlier posting.
+// In that case the reversal covers the original period, not a future one.
+func (t PrincipalTimeline) chargeStart(component, through string) PrincipalSegment {
+	first := t.afterExtension(component)[0]
+	if first.From > through {
+		return t[0]
+	}
+	return first
 }

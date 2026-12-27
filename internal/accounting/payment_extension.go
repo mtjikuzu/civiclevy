@@ -195,5 +195,21 @@ func (s *Requests) postExtension(ctx context.Context, tx pgx.Tx, a RequestAction
 	if state.due.Format(time.DateOnly) != p.Previous {
 		return revisionConflict()
 	}
-	return grantExtension(ctx, tx, t.id, a.Request.ID, p, state.statutory, s.clock.Now())
+	from, _, err := s.pack.LocalDayBounds(p.Previous)
+	if err != nil {
+		return err
+	}
+	until, _, err := s.pack.LocalDayBounds(p.Due)
+	if err != nil {
+		return err
+	}
+	at := s.clock.Now()
+	if err := grantExtension(ctx, tx, t.id, a.Request.ID, p, state.statutory, at); err != nil {
+		return err
+	}
+	_, err = placeHold(ctx, tx, s.pack, HoldPlacement{
+		Source: accountingSource, Reference: a.Request.Reference, Kind: "extension",
+		Account: p.Account, Liability: p.Liability, EffectiveFrom: from, EffectiveTo: &until,
+	}, at)
+	return err
 }
