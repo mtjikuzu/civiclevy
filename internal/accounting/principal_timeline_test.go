@@ -501,18 +501,19 @@ func TestPrincipalTimelineHoldWindowDays(t *testing.T) {
 	midnight := time.Date(2026, 2, 24, 22, 0, 0, 0, time.UTC)
 	midday := time.Date(2026, 2, 25, 5, 0, 0, 0, time.UTC)
 	cases := []struct {
-		name, from, until string
-		window            *time.Time
-		empty             bool
+		name, kind, from, until string
+		window                  *time.Time
+		empty                   bool
 	}{
-		{"midnight end is exclusive", "2026-02-23", "2026-02-25", &midnight, false},
-		{"midday end covers the day", "2026-02-23", "2026-02-26", &midday, false},
-		{"open ended", "2026-02-23", "", nil, false},
-		{"empty window", "", "", &from, true},
+		{"midnight end is exclusive", holdDisputeKind, "2026-02-23", "2026-02-25", &midnight, false},
+		{"midday end covers the day", holdDisputeKind, "2026-02-23", "2026-02-26", &midday, false},
+		{"relief resumes on lift day", reliefKind, "2026-02-23", "2026-02-25", &midday, false},
+		{"open ended", holdDisputeKind, "2026-02-23", "", nil, false},
+		{"empty window", holdDisputeKind, "", "", &from, true},
 	}
 	for _, tc := range cases {
 		window := tc.window
-		gotFrom, gotUntil, err := holdWindowDays(pack, from, window)
+		gotFrom, gotUntil, err := holdWindowDays(pack, tc.kind, from, window)
 		if err != nil {
 			t.Fatal(err)
 		}
