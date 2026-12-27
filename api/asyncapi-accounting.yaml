@@ -102,7 +102,7 @@ channels:
       charge_posted:
         summary: A charge changed the amount due. The subject is the liability reference.
         x-actions: [charge_posted]
-        x-notice-family: penalty_notice
+        x-notice-families: [penalty_notice, interest_notice, penalty_correction_notice]
         x-notice-fields: [reference, kind, component, period_start, period_end, amount, currency]
         payload: {$ref: '#/components/schemas/ChargePosted'}
   statements:
@@ -384,7 +384,7 @@ components:
         document: {type: string, format: byte, description: Base64-encoded statement document bytes.}
     ChargePosted:
       type: object
-      description: Signed remainder posted for an inclusive range of pack days. Negative amounts reduce previous charges.
+      description: Signed remainder posted for an inclusive range of pack days. Negative amounts reduce previous charges. A full penalty reversal identifies the days of the charge it removes.
       required: [schema_id, schema_version, liability_reference, component, amount, covers_from, covers_to, capped]
       properties:
         schema_id: {type: string, const: ChargePosted}
@@ -395,8 +395,9 @@ components:
         covers_from: {type: string, format: date}
         covers_to: {type: string, format: date}
         capped: {type: boolean}
-        penalty_kind: {type: string, description: Pack kind on an officer-imposed penalty.}
-        taxpayer_reference: {type: string, description: Owner for the officer-imposed penalty notice.}
+        penalty_kind: {type: string, description: Pack kind on a first penalty posting or a full reversal.}
+        interest_due: {type: string, description: Cumulative interest for the covered days on a positive interest posting.}
+        taxpayer_reference: {type: string, description: Owner for notice delivery. Omitted on partial penalty changes and interest reversals.}
     ArrearsEscalated:
       type: object
       description: Collectable debt past a payment notice age band. Published once per account and band until paid and raised again.
