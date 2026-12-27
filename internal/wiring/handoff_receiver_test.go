@@ -24,7 +24,7 @@ func TestRealAccountingRepublishesAcknowledgementThroughDispatcher(t *testing.T)
 		t.Fatal(err)
 	}
 	finishHandoffImport(t, &Stores{Filing: filingStore, Accounting: ledger}, pack, c)
-	stores := deliveryModuleStores{filing: filingStore, accounting: ledger, accountingMode: "real"}
+	stores := deliveryModuleStores{filing: filingStore, accounting: ledger}
 	dispatcher, err := buildEventDeliveryWithModules(registry, stores, c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)

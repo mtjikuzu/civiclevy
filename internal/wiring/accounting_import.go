@@ -26,7 +26,7 @@ func RunAccountingImport(ctx context.Context, stores *Stores, pack *countrypack.
 		return accounting.JobRun{}, domain.ErrUnavailable
 	}
 	history := filingHandoffHistory{service: filing.NewHandoffService(stores.Filing, pack, c)}
-	service, err := accountingMovements(stores.Accounting, c, pack, true)
+	service, err := accountingMovements(stores.Accounting, c, pack)
 	if err != nil {
 		return accounting.JobRun{}, err
 	}

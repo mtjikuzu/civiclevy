@@ -38,7 +38,7 @@ func j20Snapshot(t *testing.T, a *app) j20GateSnapshot {
 func j20StartApp(t *testing.T, name, accountingDir string) *app {
 	t.Helper()
 	return startAppWithDelivery(t, newTestDatabase(t, name).url, nil, deliveryStepped,
-		map[string]string{"CIVICLEVY_ACCOUNTING_DIR": accountingDir})
+		map[string]string{accountingFixtureDir: accountingDir})
 }
 
 func j20RegisterVAT(t *testing.T, a *app, setup registrationSetup,

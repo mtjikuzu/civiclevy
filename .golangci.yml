@@ -106,6 +106,14 @@ linters:
               desc: standard net/http only
             - pkg: github.com/gorilla/mux
               desc: standard net/http only
+        accounting_simulation:
+          list-mode: lax
+          files:
+            - $all
+            - "!$test"
+          deny:
+            - pkg: github.com/mtjikuzu/civiclevy/internal/simulated/accounting
+              desc: the simulated Accounting receiver is a test double only
         approval_isolation:
           list-mode: strict
           files:

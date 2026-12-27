@@ -20,10 +20,12 @@ import (
 
 func TestAccountingModeNormalizesAndDefaults(t *testing.T) {
 	t.Parallel()
+	if err := ValidateAccountingMode(nil); err != nil {
+		t.Fatalf("default mode = %v", err)
+	}
 	for input, want := range map[AccountingMode]AccountingMode{
-		"":                      AccountingModeSimulated,
-		AccountingModeSimulated: AccountingModeSimulated,
-		AccountingModeReal:      AccountingModeReal,
+		"":                 AccountingModeReal,
+		AccountingModeReal: AccountingModeReal,
 	} {
 		got, err := normalizeAccountingMode(input)
 		if err != nil || got != want {
@@ -41,11 +43,13 @@ type accountingModeRefusalCase struct {
 	env  string
 }
 
-func TestAccountingModeRefusesUnknownValue(t *testing.T) {
+func TestAccountingModeRefusesSimulationAndUnknownValues(t *testing.T) {
 	t.Parallel()
 	_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
 	base := fullEnvironment(t)
 	for _, tc := range []accountingModeRefusalCase{
+		{name: "simulated option", mode: AccountingModeSimulated},
+		{name: "simulated environment", env: string(AccountingModeSimulated)},
 		{name: "option", mode: "other"},
 		{name: "environment", env: "other"},
 	} {
@@ -74,14 +78,12 @@ func assertAccountingModeRefused(t *testing.T, registry, filingStore, ledgerStor
 	if err == nil || services != nil {
 		t.Fatalf("Build = %v, %v; want refusal", services, err)
 	}
-	for _, allowed := range []string{`"simulated"`, `"real"`} {
-		if !strings.Contains(err.Error(), allowed) {
-			t.Fatalf("Build error = %q, want it to name %s", err, allowed)
-		}
+	if !strings.Contains(err.Error(), "unsupported mode") || !strings.Contains(err.Error(), "Accounting") {
+		t.Fatalf("Build error = %q, want Accounting mode refusal", err)
 	}
 }
 
-func TestRealAccountingModeDeliversHandoffToRealJournalOnly(t *testing.T) {
+func TestDefaultAccountingModeDeliversHandoffToRealJournalOnly(t *testing.T) {
 	t.Parallel()
 	_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
@@ -91,7 +93,6 @@ func TestRealAccountingModeDeliversHandoffToRealJournalOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := fullEnvironment(t)
-	env[AccountingModeEnv] = string(AccountingModeReal)
 	services, err := BuildContext(t.Context(), registry, pack, c,
 		func(key string) string { return env[key] }, slog.New(slog.DiscardHandler),
 		WithFilingStore(filingStore), WithAccountingStore(ledgerStore))
@@ -134,7 +135,7 @@ func TestSimulatedAccountingModeRefusesAfterRealJournalMovedOn(t *testing.T) {
 	}
 	finishHandoffImport(t, &Stores{Filing: filingStore, Accounting: ledgerStore}, pack, c)
 	dispatcher, err := buildEventDeliveryWithModules(registry,
-		deliveryModuleStores{filing: filingStore, accounting: ledgerStore, accountingMode: AccountingModeReal},
+		deliveryModuleStores{filing: filingStore, accounting: ledgerStore},
 		c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -156,33 +157,28 @@ func TestSimulatedAccountingModeRefusesAfterRealJournalMovedOn(t *testing.T) {
 
 func TestAccountingModeKeepsTaskRoutingOnLocalRouter(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []AccountingMode{AccountingModeSimulated, AccountingModeReal} {
-		t.Run(string(mode), func(t *testing.T) {
-			t.Parallel()
-			_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
-			instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
-			c := clock.NewFixedClock(instant)
-			dispatcher, err := buildEventDeliveryWithModules(registry,
-				deliveryModuleStores{filing: filingStore, accounting: ledgerStore, accountingMode: mode},
-				c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			event := appendAccountingTaskEvent(t, registry, instant)
-			assertAccountingDispatch(t, dispatcher, 1, 0)
-			applied := countRows(t, registry,
-				`SELECT count(*) FROM receiver_applied_change WHERE receiver = $1 AND event_id = $2`,
-				outbox.TaskDestinationAccounting, event.ID)
-			if applied != 1 {
-				t.Fatalf("task applied rows = %d, want 1", applied)
-			}
-			if got := accountingJournalCount(t, ledgerStore); got != 0 {
-				t.Fatalf("simulated journal rows = %d, want 0", got)
-			}
-			if got := countRows(t, ledgerStore, `SELECT count(*) FROM ledger_journal`); got != 0 {
-				t.Fatalf("real journal rows = %d, want 0", got)
-			}
-		})
+	_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
+	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
+	c := clock.NewFixedClock(instant)
+	dispatcher, err := buildEventDeliveryWithModules(registry,
+		deliveryModuleStores{filing: filingStore, accounting: ledgerStore},
+		c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := appendAccountingTaskEvent(t, registry, instant)
+	assertAccountingDispatch(t, dispatcher, 1, 0)
+	applied := countRows(t, registry,
+		`SELECT count(*) FROM receiver_applied_change WHERE receiver = $1 AND event_id = $2`,
+		outbox.TaskDestinationAccounting, event.ID)
+	if applied != 1 {
+		t.Fatalf("task applied rows = %d, want 1", applied)
+	}
+	if got := accountingJournalCount(t, ledgerStore); got != 0 {
+		t.Fatalf("simulated journal rows = %d, want 0", got)
+	}
+	if got := countRows(t, ledgerStore, `SELECT count(*) FROM ledger_journal`); got != 0 {
+		t.Fatalf("real journal rows = %d, want 0", got)
 	}
 }
 
@@ -195,7 +191,7 @@ type accountingModeReadinessCase struct {
 func TestAccountingModeReadinessReportsSelectedMode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []accountingModeReadinessCase{
-		{name: "default", want: AccountingModeSimulated},
+		{name: "default", want: AccountingModeReal},
 		{name: "real", env: string(AccountingModeReal), want: AccountingModeReal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,11 +225,7 @@ func assertAccountingModeReadiness(t *testing.T, tc accountingModeReadinessCase)
 	stores.SetAccountingMode(services.AccountingMode)
 	h := NewHTTPServer(c, stores, logger,
 		auth.NewSyntheticResolver(DemoPrincipals()), Routes(pack, services)).Handler
-	state := "pending"
-	if tc.want == AccountingModeReal {
-		state = "finished"
-	}
-	assertCutoverReadiness(t, h, tc.want, state, "0")
+	assertCutoverReadiness(t, h, tc.want, "finished", "0")
 }
 
 func assertCutoverReadiness(t *testing.T, h http.Handler, mode AccountingMode, state, imported string) {

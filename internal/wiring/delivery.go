@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	ledger "github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -21,7 +22,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
@@ -100,8 +100,7 @@ type deliveryModuleStores struct {
 	payments      *store.Store
 	audit         *store.Store
 
-	// accountingMode is resolved at startup; its zero value selects simulated.
-	accountingMode AccountingMode
+	handoffDouble delivery.EventSender
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -136,7 +135,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	if err != nil {
 		return nil, fmt.Errorf("configure event delivery: %w", err)
 	}
-	accountingReceiver, err := newAccountingReceiver(moduleStores, c, pack, getenv)
+	accountingReceiver, err := newAccountingReceiver(moduleStores, c, pack)
 	if err != nil {
 		return nil, fmt.Errorf("configure accounting receiver: %w", err)
 	}
@@ -229,22 +228,19 @@ func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
 	return options
 }
 
-func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *countrypack.Pack, getenv func(string) string) (delivery.EventSender, error) {
+func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *countrypack.Pack) (delivery.EventSender, error) {
 	st := stores.accounting
 	if st == nil {
 		return nil, nil
 	}
-	realHandoffs := stores.accountingMode == AccountingModeReal
-	service, err := accountingMovements(st, c, pack, realHandoffs)
+	service, err := accountingMovements(st, c, pack)
 	if err != nil {
 		return nil, err
 	}
-	var handoffs delivery.EventSender
-	if realHandoffs {
+	handoffs := stores.handoffDouble
+	if handoffs == nil {
 		handoffs = ledger.HandoffReceiver{Store: st, Service: service, RequireImport: true,
 			Intake: ledger.HandoffIntake{Pack: pack, Clock: c}}
-	} else {
-		handoffs = accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
 	}
 	dates := ledger.DueDateReceiver{Store: st, Clock: c, ObligationReference: filing.ObligationReference}
 	holds := ledger.Holds{Store: st, Pack: pack, Clock: c}
@@ -406,13 +402,13 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 	sort.Strings(actions)
 	subscriptions := make([]delivery.Subscription, 0, len(actions))
 	// All charge notice families share one Accounting subscription.
-	subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("charge_posted")})
+	subscriptions = append(subscriptions, delivery.Subscription{Source: accountingcontract.SourceName, EventType: accountingcontract.EventType("charge_posted")})
 	for _, action := range actions {
 		if registration.IsChargeNoticeFamily(action) {
 			continue
 		}
 		if action == registration.StatementNoticeFamily {
-			subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("statement_issued")})
+			subscriptions = append(subscriptions, delivery.Subscription{Source: accountingcontract.SourceName, EventType: accountingcontract.EventType("statement_issued")})
 			continue
 		}
 		if strings.HasPrefix(action, "filing_") {
@@ -441,8 +437,8 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		}},
 		Sender: delivery.NewReceiverSender(receiver),
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, destination string, event delivery.Event) error {
-			if event.Source == accounting.Source {
-				if event.Type == accounting.EventType("statement_issued") {
+			if event.Source == accountingcontract.Source {
+				if event.Type == accountingcontract.EventType("statement_issued") {
 					return receiver.ReceiveStatementNotice(ctx, destination, event)
 				}
 				return receiver.ReceiveChargeNotice(ctx, destination, event)

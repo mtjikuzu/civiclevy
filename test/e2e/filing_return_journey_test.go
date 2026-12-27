@@ -207,11 +207,9 @@ func filingAssertJ04NoticesAndHandoff(t *testing.T, a *app,
 		 WHERE h."return" = $1`, version.Return); amount != "0" {
 		t.Fatalf("nil handoff entry amount = %s, want 0", amount)
 	}
-	journal := readJSONString(t, a.accountingStore,
-		`SELECT COALESCE(string_agg(kind || ':' || amount || ':' || currency, ',' ORDER BY id), '')
-		 FROM accounting.journal`)
-	if journal != "post:0.00:example" {
-		t.Fatalf("Accounting journal = %q, want one zero posting", journal)
+	assertFilingAssessmentEntry(t, a, version.Return, 1, 0)
+	if n := readJSONCount(t, a.accountingStore, filingPostCount); n != 1 {
+		t.Fatalf("nil return postings = %d, want 1", n)
 	}
 	if got := readJSONCount(t, a.filingStore,
 		`SELECT count(*) FROM filing.return_draft WHERE "return" = $1`,

@@ -285,14 +285,7 @@ func a1sRemoveAccount(t *testing.T, a *app, registration string) {
 
 func a1sMarkImportUnfinished(t *testing.T, a *app) {
 	t.Helper()
-	err := a.accountingStore.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `INSERT INTO handoff_acknowledgement
-			(handoff_reference, source, request_digest, business_references, journal_reference, acknowledged_at)
-			VALUES ('HO-A1S-IMPORT', 'urn:civiclevy:filing', repeat('a', 64), '["x"]'::jsonb, 'JRN-A1S', $1)`,
-			a.clock.Now())
-		return err
-	})
-	if err != nil {
+	if _, err := a.accountingStore.Exec(t.Context(), "UPDATE import_progress SET state='stopped'"); err != nil {
 		t.Fatalf("mark import unfinished: %v", err)
 	}
 }

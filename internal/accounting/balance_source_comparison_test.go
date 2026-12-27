@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 type staticArchive struct {
@@ -142,6 +143,9 @@ func TestBalanceSourceComparisonReportsLedgerFailure(t *testing.T) {
 	if len(rows) != 1 || rows[0].Result != BalanceSourcesDiffer || rows[0].Ledger != nil ||
 		rows[0].LedgerReason != ErrBalanceUnavailable.Error() {
 		t.Fatalf("unavailable ledger = %+v", rows)
+	}
+	if err := storetest.EnableAccountingSimulation(t.Context(), f.store); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := f.store.Exec(t.Context(), `INSERT INTO accounting.handoff_acknowledgement
 		(handoff_reference, source, request_digest, business_references, journal_reference, acknowledged_at)

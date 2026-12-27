@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -14,7 +15,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -261,12 +261,12 @@ func filingDestinationSetup(subscriptions []delivery.Subscription, router delive
 				EventType: filing.EventTypeReliefHoldLifted,
 			},
 			delivery.Subscription{
-				Source:    accounting.SourceName,
-				EventType: accounting.EventType(accounting.ActionLiabilityHandoffAcknowledged),
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(accountingcontract.ActionLiabilityHandoffAcknowledged),
 			},
 			delivery.Subscription{
-				Source:    accounting.SourceName,
-				EventType: accounting.EventType(accounting.ActionLiabilityHandoffRefused),
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(accountingcontract.ActionLiabilityHandoffRefused),
 			},
 		)
 	}
