@@ -8,6 +8,8 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,6 +130,80 @@ func (f bankFixture) counts(t *testing.T) (int, int) {
 		t.Fatal(err)
 	}
 	return statements, lines
+}
+
+func camtFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("bankfile", "testdata", "camt053", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func bankProblemDetail(t *testing.T, body string) string {
+	t.Helper()
+	var problem api.Problem
+	if err := json.Unmarshal([]byte(body), &problem); err != nil || len(problem.Errors) == 0 {
+		t.Fatalf("problem = %s, %v", body, err)
+	}
+	return problem.Errors[0].Detail
+}
+
+func TestBankStatementLoadsCamt053XML(t *testing.T) {
+	t.Parallel()
+	f := bankSetup(t)
+	created := f.upload(t, f.actor, "collections",
+		camtFixture(t, "republic_of_example_statement_1.xml"), http.StatusOK, "", "")
+	var loaded BankStatement
+	if err := json.Unmarshal([]byte(created), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	if loaded.SequenceNo != 1 || loaded.StatementOn != "2026-02-28" ||
+		loaded.OpeningBalance != "1000.00" || loaded.ClosingBalance != "2050.00" || len(loaded.Lines) != 2 {
+		t.Fatalf("loaded statement = %+v", loaded)
+	}
+	want := []BankStatementLine{
+		{EntryReference: "EXAMPLE-E-001", ValueOn: "2026-02-10", Amount: "1200.00", ReferenceText: "Receipt from Example taxpayer", State: bankStatementLineUnmatched, Revision: 1},
+		{EntryReference: "EXAMPLE-E-002", ValueOn: "2026-02-11", Amount: "-150.00", ReferenceText: "Example bank fee", State: bankStatementLineUnmatched, Revision: 1},
+	}
+	for i, line := range loaded.Lines {
+		if line != want[i] {
+			t.Fatalf("line %d = %+v, want %+v", i, line, want[i])
+		}
+	}
+	if statements, lines := f.counts(t); statements != 1 || lines != 2 {
+		t.Fatalf("stored after load = %d statements, %d lines", statements, lines)
+	}
+
+	f.upload(t, f.actor, "collections", camtFixture(t, "republic_of_example_statement_3_gap.xml"),
+		http.StatusUnprocessableEntity, "sequence_gap", "/sequence_no")
+	if statements, lines := f.counts(t); statements != 1 || lines != 2 {
+		t.Fatalf("stored after gap = %d statements, %d lines", statements, lines)
+	}
+
+	f.upload(t, f.actor, "collections", camtFixture(t, "republic_of_example_statement_2.xml"),
+		http.StatusOK, "", "")
+	if statements, lines := f.counts(t); statements != 2 || lines != 3 {
+		t.Fatalf("stored after next statement = %d statements, %d lines", statements, lines)
+	}
+}
+
+func TestBankStatementRefusesMalformedCamt053XML(t *testing.T) {
+	t.Parallel()
+	f := bankSetup(t)
+	missing := f.upload(t, f.actor, "collections",
+		camtFixture(t, "republic_of_example_missing_closing_balance.xml"),
+		http.StatusUnprocessableEntity, "file_malformed", "/file")
+	if detail := bankProblemDetail(t, missing); !strings.Contains(detail, "CLBD") {
+		t.Fatalf("missing closing detail = %q, want it to name CLBD", detail)
+	}
+	f.upload(t, f.actor, "collections",
+		camtFixture(t, "republic_of_example_unknown_namespace.xml"),
+		http.StatusUnprocessableEntity, "file_format_unknown", "/file")
+	if statements, lines := f.counts(t); statements != 0 || lines != 0 {
+		t.Fatalf("stored after malformed files = %d statements, %d lines", statements, lines)
+	}
 }
 
 func TestBankStatementSequenceAndOpeningBalance(t *testing.T) {
