@@ -317,7 +317,8 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/deemed-assessments") {
 		return "201"
 	}
-	if item.Method == "POST" && item.Path == "/api/v1/returns/{return}/schedule-uploads" {
+	if item.Method == "POST" && (item.Path == "/api/v1/returns/{return}/schedule-uploads" ||
+		item.Path == "/api/v1/credit-sweeps") {
 		return "202"
 	}
 	return "200"
@@ -516,6 +517,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
 		"ReconciliationRun":                 reflect.TypeOf(accounting.ReconciliationRun{}),
 		"ReconciliationDifference":          reflect.TypeOf(accounting.ReconciliationDifference{}),
+		"CreditSweepRun":                    reflect.TypeOf(accounting.CreditSweepRun{}),
+		"CreditSweepAllocation":             reflect.TypeOf(accounting.SweepAllocation{}),
 		"CashReference":                     reflect.TypeOf(accounting.CashReference{}),
 		"BankStatement":                     reflect.TypeOf(accounting.BankStatement{}),
 		"BankStatementLine":                 reflect.TypeOf(accounting.BankStatementLine{}),
@@ -672,6 +675,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	}{
 		"CreateDraftRequest":                    {createReqType, []string{"kind", "purpose", "profile"}},
 		"BankReferenceRequest":                  {reflect.TypeOf(accounting.BankReferenceRequest{}), []string{"bank_reference"}},
+		"CreditSweepRequest":                    {reflect.TypeOf(accounting.CreditSweepRequest{}), nil},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
 		"SubmitRequest":                         {reflect.TypeOf(registration.SubmitRequest{}), []string{"revision"}},

@@ -35,6 +35,17 @@ func accountingReconciliationRoutes(st *store.Store, pack *countrypack.Pack, c c
 	return []server.Option{server.WithRoute(accounting.ReconciliationRunsPath, h)}
 }
 
+func accountingCreditSweepRoutes(st *store.Store, c clock.Clock, pack *countrypack.Pack) []server.Option {
+	if st == nil || pack == nil || c == nil {
+		return nil
+	}
+	h := accounting.NewCreditSweepHandler(st, pack, c)
+	return []server.Option{
+		server.WithRoute(accounting.CreditSweepsPath, h),
+		server.WithRoute(accounting.CreditSweepsPath+"/", h),
+	}
+}
+
 // accountingOutboxSource describes the accounting outbox to the shared
 // delivery dispatcher.
 func accountingOutboxSource(st *store.Store) delivery.Source {
