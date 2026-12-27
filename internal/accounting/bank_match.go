@@ -1,0 +1,97 @@
+package accounting
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+)
+
+const bankMatchAutomatic = "automatic"
+
+type unmatchedStatementLine struct {
+	id            int64
+	valueOn       string
+	amountMinor   int64
+	referenceText string
+}
+
+// matchBankAccount runs automatic matching for every unmatched statement line
+// of one bank account. A statement line matches one unmatched cash line on the
+// same bank account with the same signed amount and either the same reference
+// or a value date within the pack tolerance. A line with no single candidate is
+// left for an officer.
+func matchBankAccount(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, bankAccount, actor string) error {
+	ledgerAccount, ok := bankLedgerAccount(pack, bankAccount)
+	if !ok {
+		return errUnknownBank
+	}
+	lines, err := unmatchedStatementLines(ctx, tx, bankAccount)
+	if err != nil {
+		return err
+	}
+	matcher := bankMatcher{tx: tx, ledgerAccount: ledgerAccount,
+		tolerance: pack.Accounting.BankReconciliation.DateToleranceDays, actor: actor}
+	for _, line := range lines {
+		if err := matcher.matchLine(ctx, line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func bankLedgerAccount(pack *countrypack.Pack, code string) (string, bool) {
+	for _, bank := range pack.Accounting.BankAccounts {
+		if bank.Code == code {
+			return bank.ChartAccount, true
+		}
+	}
+	return "", false
+}
+
+func unmatchedStatementLines(ctx context.Context, tx pgx.Tx, bankAccount string) ([]unmatchedStatementLine, error) {
+	rows, err := tx.Query(ctx, `SELECT l.id, to_char(l.value_on, 'YYYY-MM-DD'), l.amount_minor, l.reference_text
+		FROM bank_statement_line l
+		WHERE l.bank_account = $1
+		  AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.statement_line_id = l.id)
+		ORDER BY l.id`, bankAccount)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (unmatchedStatementLine, error) {
+		var line unmatchedStatementLine
+		err := row.Scan(&line.id, &line.valueOn, &line.amountMinor, &line.referenceText)
+		return line, err
+	})
+}
+
+type bankMatcher struct {
+	tx            pgx.Tx
+	ledgerAccount string
+	tolerance     int
+	actor         string
+}
+
+func (m bankMatcher) matchLine(ctx context.Context, line unmatchedStatementLine) error {
+	rows, err := m.tx.Query(ctx, `SELECT l.id
+		FROM ledger_line l
+		JOIN ledger_entry e ON e.id = l.entry_id
+		LEFT JOIN cash_reference r ON r.line_id = l.id
+		WHERE l.ledger_account = $1
+		  AND NOT EXISTS (SELECT 1 FROM bank_match m WHERE m.ledger_line_id = l.id)
+		  AND ((l.side = 'debit' AND l.amount_minor = $2) OR (l.side = 'credit' AND l.amount_minor = -$2))
+		  AND (r.bank_reference = $3 OR abs(e.effective_on - $4::text::date) <= $5::int)
+		ORDER BY l.id`, m.ledgerAccount, line.amountMinor, line.referenceText, line.valueOn, m.tolerance)
+	if err != nil {
+		return err
+	}
+	candidates, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil || len(candidates) != 1 {
+		return err
+	}
+	_, err = m.tx.Exec(ctx, `INSERT INTO bank_match (statement_line_id, ledger_line_id, method, actor)
+		VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+		line.id, candidates[0], bankMatchAutomatic, m.actor)
+	return err
+}
