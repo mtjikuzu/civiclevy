@@ -38,6 +38,7 @@ type AccountingPolicy struct {
 	PostingRules       []PostingRule            `json:"postingRules"`
 	Allocation         AllocationPolicy         `json:"allocation"`
 	Statements         StatementPolicy          `json:"statements"`
+	Holds              map[string]HoldPolicy    `json:"holds"`
 	Locks              LockPolicy               `json:"locks"`
 	Reports            ReportsPolicy            `json:"reports"`
 
@@ -300,6 +301,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := p.checkAccountingLocksAndSetOff(); err != nil {
+		return err
+	}
+	if err := p.checkHolds(); err != nil {
 		return err
 	}
 	if err := p.checkPostingRules(accounts); err != nil {

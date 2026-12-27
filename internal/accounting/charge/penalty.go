@@ -106,11 +106,13 @@ func (p Penalty) total(start, end time.Time, tax int64) (*big.Rat, error) {
 var ErrPenaltyPeriod = errors.New("invalid penalty periods")
 
 // PenaltyPeriod gives the unpaid tax during an inclusive range [From, Until)
-// of pack-local days. Stopped is true when a hold stops the penalty.
+// of pack-local days. Stopped is true when a hold stops the penalty. HeldMinor
+// is the part of Unpaid a hold excludes on a stated slice.
 type PenaltyPeriod struct {
 	From, Until string
 	Unpaid      domain.Money
 	Stopped     bool
+	HeldMinor   int64
 }
 
 // MonthlyPenalty evaluates percent_per_month_unpaid over a principal timeline
@@ -174,7 +176,8 @@ func (p Penalty) validPeriods(zero domain.Money, periods []PenaltyPeriod) (time.
 
 func validPenaltyPeriod(zero domain.Money, period PenaltyPeriod, last bool) error {
 	day, err := time.Parse(time.DateOnly, period.From)
-	if err != nil || period.Unpaid.MinorUnits() < 0 {
+	if err != nil || period.Unpaid.MinorUnits() < 0 ||
+		period.HeldMinor < 0 || period.HeldMinor > period.Unpaid.MinorUnits() {
 		return ErrPenaltyPeriod
 	}
 	if _, err := period.Unpaid.Compare(zero); err != nil {
@@ -202,7 +205,7 @@ func (p Penalty) monthlyTotal(periods []PenaltyPeriod, due, through time.Time) (
 		if !ok {
 			return nil, ErrPenaltyPeriod
 		}
-		if stopped || unpaid.MinorUnits() == 0 {
+		if stopped || unpaid == 0 {
 			continue
 		}
 		rate, err := p.RateOn(first)
@@ -213,18 +216,18 @@ func (p Penalty) monthlyTotal(periods []PenaltyPeriod, due, through time.Time) (
 		if !ok {
 			return nil, errors.New("missing penalty rate")
 		}
-		total.Add(total, r.Mul(r, new(big.Rat).SetInt64(unpaid.MinorUnits())))
+		total.Add(total, r.Mul(r, new(big.Rat).SetInt64(unpaid)))
 	}
 	return total, nil
 }
 
-func penaltyBasis(periods []PenaltyPeriod, day string) (domain.Money, bool, bool) {
+func penaltyBasis(periods []PenaltyPeriod, day string) (int64, bool, bool) {
 	for _, period := range periods {
 		if day >= period.From && (period.Until == "" || day < period.Until) {
-			return period.Unpaid, period.Stopped, true
+			return period.Unpaid.MinorUnits() - period.HeldMinor, period.Stopped, true
 		}
 	}
-	return domain.Money{}, false, false
+	return 0, false, false
 }
 
 // The rule has already been validated at this scale.
