@@ -40,6 +40,7 @@ type journalRequest struct {
 	ReleaseAllocations            bool
 	PaymentReleases               []int64
 	RequireOpenLiability          int64
+	WrittenOffLiability           int64
 	JournalReference              string
 	Silent                        bool
 	RecalculationCause            string
@@ -211,6 +212,9 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 		if err := p.allocateCredits(ctx, tx, j, resolved); err != nil {
 			return fmt.Errorf("allocate credit: %w", err)
 		}
+	}
+	if err := p.settleWrittenOffLiability(ctx, tx, j, req.WrittenOffLiability, req.Entries[0].BusinessReference); err != nil {
+		return err
 	}
 	return nil
 }
