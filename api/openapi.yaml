@@ -5588,6 +5588,64 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/balance-source-comparisons:
+    get:
+      operationId: get_api_v1_balance_source_comparisons
+      tags: [Accounting]
+      summary: Compare the registry's pushed balance snapshots with the ledger
+      description: Lists the latest pushed snapshot for each registration, tax type and currency beside the ledger's balance answer at the same cutoff. A pair agrees when amounts, active plan, unpaid flag and payment notice date match; otherwise it is differ, with ledger_reason when the ledger cannot answer.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission may compare the registry's pushed balance snapshots with the ledger; no office or ownership match runs in the handler.
+      responses:
+        '200':
+          description: Latest pushed snapshot beside the ledger answer at the same cutoff
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BalanceSourceComparison' }
+              example:
+                - registration_reference: CLREG-0000000000000001
+                  tax_type: vat
+                  currency: example
+                  cutoff: '2026-12-15T12:00:00Z'
+                  result: differ
+                  pushed:
+                    registration_reference: CLREG-0000000000000001
+                    tax_type: vat
+                    currency: example
+                    cutoff: '2026-12-15T12:00:00Z'
+                    source_revision: acct-1
+                    debit: '1000.00'
+                    credit: '0.00'
+                    reserved_credit: '0.00'
+                    available_credit: '0.00'
+                    amount: '1000.00'
+                    kind: debit
+                    unpaid: false
+                    received_at: '2026-12-15T12:00:01Z'
+                  ledger:
+                    account_reference: ACC-1
+                    registration_reference: CLREG-0000000000000001
+                    tax_type: vat
+                    currency: example
+                    revision: 1
+                    cutoff: '2026-12-15T12:00:00Z'
+                    debit: '1200.00'
+                    credit: '0.00'
+                    reserved_credit: '0.00'
+                    available_credit: '0.00'
+                    kind: debit
+                    amount: '1200.00'
+                    unpaid: false
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/credit-sweeps:
     post:
       operationId: post_api_v1_credit_sweeps
@@ -14755,6 +14813,39 @@ components:
         amount: { type: string, description: Unsigned net amount on the indicated side. }
         unpaid: { type: boolean, description: An open debit is past its due date. }
         payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
+    BalanceSourceComparison:
+      type: object
+      description: One registry pushed snapshot beside the ledger answer at the same cutoff.
+      required: [registration_reference, tax_type, currency, cutoff, result, pushed]
+      properties:
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        cutoff: { type: string, format: date-time }
+        result: { type: string, enum: [agree, differ] }
+        pushed: { $ref: '#/components/schemas/PushedBalance' }
+        ledger: { $ref: '#/components/schemas/BalanceSnapshot' }
+        ledger_reason: { type: string, description: 'Why the ledger could not answer when ledger is absent.' }
+    PushedBalance:
+      type: object
+      description: The registry's latest pushed balance snapshot with derived totals at the pack scale.
+      required: [registration_reference, tax_type, currency, cutoff, source_revision, debit, credit, reserved_credit, available_credit, amount, kind, unpaid, received_at]
+      properties:
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        cutoff: { type: string, format: date-time }
+        source_revision: { type: string }
+        debit: { type: string }
+        credit: { type: string }
+        reserved_credit: { type: string }
+        available_credit: { type: string }
+        active_plan: { type: string, description: Reference of the active instalment plan. }
+        amount: { type: string, description: Unsigned net amount on the indicated side. }
+        kind: { type: string, enum: [none, debit, credit] }
+        unpaid: { type: boolean, description: An open debit is past its due date. }
+        payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
+        received_at: { type: string, format: date-time }
     RefundableBalance:
       type: object
       required: [account_reference, registration_reference, taxpayer_reference, tax_type, currency, credit, reserved_credit, available_credit, collectable_debt, refundable_net_credit]
