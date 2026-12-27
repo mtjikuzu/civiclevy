@@ -23,7 +23,7 @@ func seedReservationTaxpayer(ctx context.Context, t *testing.T, tx pgx.Tx, refer
 
 func TestReservationReserveAccountAndWholeTaxpayerConflicts(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		seedReservationTaxpayer(ctx, t, tx, "taxpayer-res-a", "RESA001")
@@ -74,7 +74,7 @@ func TestReservationReserveAccountAndWholeTaxpayerConflicts(t *testing.T) {
 
 func TestReservationReleaseIsIdempotentAndScopesByHolder(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		seedReservationTaxpayer(ctx, t, tx, "taxpayer-res-b", "RESB001")
@@ -100,16 +100,19 @@ func TestReservationReleaseIsIdempotentAndScopesByHolder(t *testing.T) {
 		if _, found, err := ActiveReservation(ctx, tx, "taxpayer-res-b", ""); err != nil || found {
 			return errors.New("reservation still active after release")
 		}
-		// Validation guards reject incomplete reservations.
-		if err := Reserve(ctx, tx, Reservation{Taxpayer: "taxpayer-res-b"}, fixedInstant); err == nil {
-			return errors.New("reserve without holder id returned nil")
-		}
-		if err := Reserve(ctx, tx, Reservation{}, fixedInstant); err == nil {
-			return errors.New("reserve without taxpayer returned nil")
-		}
-		return nil
+		return checkIncompleteReservationsRejected(ctx, tx, r.Taxpayer)
 	})
 	if err != nil {
 		t.Fatalf("release scenario: %v", err)
 	}
+}
+
+func checkIncompleteReservationsRejected(ctx context.Context, tx pgx.Tx, taxpayer string) error {
+	if err := Reserve(ctx, tx, Reservation{Taxpayer: taxpayer}, fixedInstant); err == nil {
+		return errors.New("reserve without holder id returned nil")
+	}
+	if err := Reserve(ctx, tx, Reservation{}, fixedInstant); err == nil {
+		return errors.New("reserve without taxpayer returned nil")
+	}
+	return nil
 }

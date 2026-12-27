@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
 )
@@ -28,7 +29,7 @@ func newE3dServerAt(t *testing.T, at time.Time, opts ...Option) *testServer {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistry(t, store.WithoutRuntimeRole())
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
 	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
