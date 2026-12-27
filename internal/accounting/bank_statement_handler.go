@@ -75,7 +75,7 @@ func (h bankStatementHandler) serveCollection(w http.ResponseWriter, r *http.Req
 		writeRequestResult(w, r, nil, issues)
 		return
 	}
-	result, err := h.statements.load(r.Context(), bankAccount, upload.content)
+	result, err := h.statements.load(r.Context(), string(actor.ID), bankAccount, upload.content)
 	writeRequestResult(w, r, result, err)
 }
 
