@@ -193,6 +193,9 @@ func (s *Requests) kindDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	case c.kind == adjustmentKind && c.account != "":
 		r, err := s.adjustmentDraft(ctx, tx, *c)
 		return r, true, err
+	case c.kind == creditReallocationKind:
+		r, err := s.creditReallocationDraft(ctx, tx, *c)
+		return r, true, err
 	case c.kind == penaltyKind && c.liability != "":
 		r, err := s.penaltyDraft(ctx, tx, c)
 		return r, true, err

@@ -102,7 +102,7 @@ func TestParseXMLUnknownNamespace(t *testing.T) {
 	t.Parallel()
 	_, err := Parse(readCamtFixture(t, "republic_of_example_unknown_namespace.xml"), 2)
 	assertIssue(t, "unknown namespace", err, xmlFilePointer, ReasonFileFormatUnknown)
-	assertIssueDetail(t, "unknown namespace", err, "camt.054.001.08")
+	assertIssueDetail(t, "unknown namespace", err, "camt.999.001.08")
 }
 
 func TestParseXMLRefusesMalformedDocuments(t *testing.T) {

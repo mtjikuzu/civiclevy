@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.052.001.08">
+  <BkToCstmrAcctRpt>
+    <GrpHdr>
+      <MsgId>EXAMPLE-CAMT052-20260228-001</MsgId>
+      <CreDtTm>2026-02-28T13:00:00Z</CreDtTm>
+    </GrpHdr>
+    <Rpt>
+      <Id>EXAMPLE-RPT-2</Id>
+      <ElctrncSeqNb>2</ElctrncSeqNb>
+      <CreDtTm>2026-02-28T13:00:00Z</CreDtTm>
+      <Acct>
+        <Id>
+          <IBAN>EX00EXAMPLE0000000001</IBAN>
+        </Id>
+        <Ccy>example</Ccy>
+      </Acct>
+      <Bal>
+        <Tp>
+          <CdOrPrtry>
+            <Cd>ITBD</Cd>
+          </CdOrPrtry>
+        </Tp>
+        <Amt Ccy="example">1500.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt>
+          <DtTm>2026-02-28T13:00:00Z</DtTm>
+        </Dt>
+      </Bal>
+      <Bal>
+        <Tp>
+          <CdOrPrtry>
+            <Cd>ITAV</Cd>
+          </CdOrPrtry>
+        </Tp>
+        <Amt Ccy="example">1500.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt>
+          <DtTm>2026-02-28T13:00:00Z</DtTm>
+        </Dt>
+      </Bal>
+      <Ntry>
+        <NtryRef>EXAMPLE-I-001</NtryRef>
+        <Amt Ccy="example">500.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts>
+          <Cd>BOOK</Cd>
+        </Sts>
+        <ValDt>
+          <Dt>2026-02-28</Dt>
+        </ValDt>
+        <AcctSvcrRef>EXAMPLE-I-001</AcctSvcrRef>
+        <AddtlNtryInf>Intraday receipt</AddtlNtryInf>
+      </Ntry>
+    </Rpt>
+  </BkToCstmrAcctRpt>
+</Document>
