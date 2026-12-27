@@ -5,7 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 CivicLevy is in early development and is not ready for live data. The only country pack shipped is the fictional Republic of Example.
 
-## [0.3.0] - Unreleased
+## [Unreleased]
+
+## [0.3.0] - 2026-12-28
 
 The first tagged release. It covers three working modules in one service: the Registry, Filing and Returns, and the Accounting ledger. Everything before this release was developed on `main` without tags.
 
@@ -52,4 +54,5 @@ Cross-module fixes merged on 27 and 28 December 2026:
 - Recording the suspension balances gate a second time no longer leaves routed tasks that disagree with the stored check (#599).
 - Money-path journey tests run registration, Filing, simulated payment, the real ledger and registry closure end to end on the production wiring (#598).
 
+[Unreleased]: https://github.com/mtjikuzu/civiclevy/compare/v0.3.0...HEAD
 [0.3.0]: https://github.com/mtjikuzu/civiclevy/releases/tag/v0.3.0

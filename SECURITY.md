@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-CivicLevy is in early development and has no tagged releases. Only the current `main` branch is supported; security fixes land there.
+CivicLevy is in early development. The first tagged release is 0.3.0, and the 0.3.x series is supported: security fixes are released as 0.3.x patch versions. The `main` branch is development and fixes land there first, so it is not a supported release.
 The project is not ready for live data, and the demonstration country pack is fictional.
 
 ## Reporting a vulnerability
