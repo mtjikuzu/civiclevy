@@ -68,6 +68,7 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 		return nil, err
 	}
 	s.reversals = reversals
+	s.movements = movements
 	s.adjustments = drafts
 	s.reallocations = reallocations
 	mux := s.Handler()

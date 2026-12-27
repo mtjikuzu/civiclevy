@@ -103,6 +103,7 @@ type Requests struct {
 	ledgerVouchers     *Drafts[ledgerVoucher]
 	suspenseClearances *Drafts[suspenseClearance]
 	reversals          *Drafts[reversal]
+	movements          *Service
 
 	extensionAuthority ExtensionAuthority
 }
