@@ -21,7 +21,12 @@ import (
 // NoticeDestination identifies the durable owner notice receiver.
 const NoticeDestination = "owner_notices"
 
-const letterChannel = "letter"
+const (
+	letterChannel    = "letter"
+	portalChannel    = "portal"
+	noticeFieldStart = "period_start"
+	noticeFieldEnd   = "period_end"
+)
 
 const addressPostalUse = "postal"
 
@@ -40,6 +45,7 @@ type noticeBatch struct {
 type renderedNotice struct {
 	channel, recipient, body, reason string
 	version                          int
+	attachment                       []byte
 }
 
 // noticeInput is one notice event normalised from a registry or Filing
@@ -53,6 +59,8 @@ type noticeInput struct {
 	registryTarget                 string
 	registryRevision               int
 	fields                         map[string]string
+	forcedChannel                  string
+	attachment                     []byte
 }
 
 // NoticeReceiver is the shared owner notice receiver. It accepts registry
@@ -204,8 +212,11 @@ func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFa
 	fields["phone"] = phone
 	fields[channelEmail] = email
 	recipients := map[string]string{
-		channelEmail: email, channelSMS: phone, "portal": o.owner,
+		channelEmail: email, channelSMS: phone, portalChannel: o.owner,
 		letterChannel: noticeAddress(o.profile.Addresses),
+	}
+	if input.forcedChannel != "" {
+		return language, forcedNotice(input, family, templates, recipients, fields)
 	}
 	var notices []renderedNotice
 	for channel, t := range templates {
@@ -219,6 +230,27 @@ func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFa
 		return language, []renderedNotice{{reason: "no_recipient"}}
 	}
 	return language, notices
+}
+
+func forcedNotice(input noticeInput, family countrypack.NoticeFamily,
+	templates map[string]countrypack.NoticeTemplate, recipients, fields map[string]string,
+) []renderedNotice {
+	t, ok := templates[input.forcedChannel]
+	if !ok {
+		return []renderedNotice{{reason: "no_template"}}
+	}
+	recipient := strings.TrimSpace(recipients[input.forcedChannel])
+	if recipient == "" {
+		return []renderedNotice{{reason: "no_recipient"}}
+	}
+	notice := renderedNotice{
+		channel: input.forcedChannel, recipient: recipient, version: t.Version,
+		body: family.Render(t, fields),
+	}
+	if input.forcedChannel == letterChannel {
+		notice.attachment = input.attachment
+	}
+	return []renderedNotice{notice}
 }
 
 func prefersChannel(preference, channel string) bool {

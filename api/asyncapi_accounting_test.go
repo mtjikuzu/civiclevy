@@ -12,11 +12,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 )
 
 const (
 	accountingCatalogue = "asyncapi-accounting.yaml"
 	accountingChannel   = "accounting"
+	enforcementChannel  = "enforcement"
 )
 
 func readEventCatalogue(t *testing.T, file string) map[string]any {
@@ -53,7 +55,7 @@ func TestAsyncAPISourcesHaveOneAccountingOwner(t *testing.T) {
 	}
 }
 
-func TestAccountingCatalogueMatchesHandoffContracts(t *testing.T) {
+func TestAccountingCatalogueMatchesHandoffAndReliefContracts(t *testing.T) {
 	t.Parallel()
 	spec := readEventCatalogue(t, accountingCatalogue)
 	if spec["asyncapi"] != "3.1.0" {
@@ -65,23 +67,25 @@ func TestAccountingCatalogueMatchesHandoffContracts(t *testing.T) {
 	assertSchema(t, spec, "Event", reflect.TypeOf(simulated.OutboxEvent{}), nil, true)
 	filingSpec := filingDocument(t)
 	for name, dto := range map[string]any{
-		"LiabilityHandoffRequested":    accounting.LiabilityHandoffRequested{},
-		"LiabilityHandoffEntry":        accounting.LiabilityHandoffEntry{},
-		"LiabilityHandoffLateness":     accounting.LiabilityHandoffLateness{},
-		"LiabilityHandoffAcknowledged": accounting.LiabilityHandoffAcknowledged{},
-		"LiabilityHandoffRefused":      accounting.LiabilityHandoffRefused{},
+		enforcement.SchemaReliefHoldPlaced: accounting.ReliefHoldEvent{},
+		enforcement.SchemaReliefHoldLifted: accounting.ReliefHoldEvent{},
+		"LiabilityHandoffRequested":        accounting.LiabilityHandoffRequested{},
+		"LiabilityHandoffEntry":            accounting.LiabilityHandoffEntry{},
+		"LiabilityHandoffLateness":         accounting.LiabilityHandoffLateness{},
+		"LiabilityHandoffAcknowledged":     accounting.LiabilityHandoffAcknowledged{},
+		"LiabilityHandoffRefused":          accounting.LiabilityHandoffRefused{},
 	} {
 		assertSchema(t, spec, name, reflect.TypeOf(dto), nil, true)
 		if !reflect.DeepEqual(schemaMap(t, spec, name), schemaMap(t, filingSpec, name)) {
 			t.Errorf("Accounting and Filing disagree on %s", name)
 		}
 	}
-	checkHandoffChannels(t, spec, filingSpec)
+	checkSharedChannels(t, spec, filingSpec)
 }
 
-func checkHandoffChannels(t *testing.T, spec, filingSpec map[string]any) {
+func checkSharedChannels(t *testing.T, spec, filingSpec map[string]any) {
 	t.Helper()
-	for channel, direction := range map[string]string{accountingChannel: "send", "handoff": "receive"} {
+	for channel, direction := range map[string]string{accountingChannel: "send", "handoff": "receive", enforcementChannel: "receive"} {
 		op := contractObject(t, spec, "#/operations/"+channel)
 		if op["action"] != direction || asMap(t, op["channel"])["$ref"] != "#/channels/"+channel {
 			t.Errorf("expected %s on %s channel, got %v", direction, channel, op)
@@ -90,6 +94,8 @@ func checkHandoffChannels(t *testing.T, spec, filingSpec map[string]any) {
 	for _, tc := range []struct {
 		action, channel, source, schema string
 	}{
+		{enforcement.ActionReliefHoldPlaced, enforcementChannel, enforcement.Source, enforcement.SchemaReliefHoldPlaced},
+		{enforcement.ActionReliefHoldLifted, enforcementChannel, enforcement.Source, enforcement.SchemaReliefHoldLifted},
 		{filing.ActionLiabilityHandoffRequested, "handoff", filing.Source, filing.SchemaLiabilityHandoffRequested},
 		{simulated.ActionLiabilityHandoffAcknowledged, accountingChannel, simulated.Source, filing.SchemaLiabilityHandoffAcknowledged},
 		{simulated.ActionLiabilityHandoffRefused, accountingChannel, simulated.Source, filing.SchemaLiabilityHandoffRefused},
@@ -222,6 +228,19 @@ func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, pa
 		t.Fatal(err)
 	}
 	checkAccountingFixture(t, "balances", action, map[string]any{"outbox": event.Data})
+}
+
+func TestStatementIssuedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "statement_issued"
+	var payload accounting.StatementIssued
+	readPublishedFixture(t, "statements", action, "StatementIssued", &payload)
+	event, err := simulated.NewEvent("statement", action, payload.TaxpayerReference, 1, 1,
+		time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, "statements", action, map[string]any{"outbox": event.Data})
 }
 
 func TestChargePostedCatalogue(t *testing.T) {

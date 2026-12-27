@@ -143,7 +143,7 @@ func principalChangesAt(ctx context.Context, db store.DBTX, liabilityID int64, d
 }
 
 func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.Pack, accountID, liabilityID int64) ([]holdWindow, error) {
-	rows, err := db.Query(ctx, `SELECT effective_from, effective_to, amount_minor,
+	rows, err := db.Query(ctx, `SELECT kind, effective_from, effective_to, amount_minor,
 		stops_interest, stops_penalty, stops_collection
 		FROM hold
 		WHERE (liability_id=$1 OR (liability_id IS NULL AND credit_id IS NULL AND account_id=$2))
@@ -153,14 +153,15 @@ func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.
 		return nil, err
 	}
 	windows, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (holdWindow, error) {
+		var kind string
 		var from time.Time
 		var until *time.Time
 		var window holdWindow
-		if err := row.Scan(&from, &until, &window.amount, &window.stops.StopsInterest,
+		if err := row.Scan(&kind, &from, &until, &window.amount, &window.stops.StopsInterest,
 			&window.stops.StopsPenalty, &window.stops.StopsCollection); err != nil {
 			return window, err
 		}
-		window.from, window.until, err = holdWindowDays(pack, from, until)
+		window.from, window.until, err = holdWindowDays(pack, kind, from, until)
 		return window, err
 	})
 	if err != nil {
@@ -169,7 +170,7 @@ func liabilityHoldWindows(ctx context.Context, db store.DBTX, pack *countrypack.
 	return slices.DeleteFunc(windows, func(window holdWindow) bool { return window.from == "" }), nil
 }
 
-func holdWindowDays(pack *countrypack.Pack, from time.Time, until *time.Time) (string, string, error) {
+func holdWindowDays(pack *countrypack.Pack, kind string, from time.Time, until *time.Time) (string, string, error) {
 	if until != nil && !until.After(from) {
 		return "", "", nil
 	}
@@ -178,7 +179,8 @@ func holdWindowDays(pack *countrypack.Pack, from time.Time, until *time.Time) (s
 		return fromDay, "", nil
 	}
 	untilDay := countrypack.StatutoryDay(pack, *until)
-	if countrypack.StatutoryDay(pack, until.Add(-time.Nanosecond)) == untilDay {
+	// Relief resumes on the lift day even when the effective instant is after midnight.
+	if kind != reliefKind && countrypack.StatutoryDay(pack, until.Add(-time.Nanosecond)) == untilDay {
 		date, err := time.Parse(time.DateOnly, untilDay)
 		if err != nil {
 			return "", "", err
