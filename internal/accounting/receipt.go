@@ -150,6 +150,11 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 	if err != nil {
 		return err
 	}
+	if part.Credit.CreditID != 0 {
+		if err := publishPaymentAllocated(ctx, tx, j, part.Credit.CreditID, p.pack); err != nil {
+			return err
+		}
+	}
 	if err := key.recordApplied(ctx, tx, r.digest, j.ID, j.RecordedAt); err != nil {
 		return err
 	}

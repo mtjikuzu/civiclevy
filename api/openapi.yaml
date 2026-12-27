@@ -1490,8 +1490,8 @@ paths:
     post:
       operationId: post_api_v1_bank_statements
       tags: [Accounting]
-      summary: Load a CSV or ISO 20022 camt.053 XML bank statement for a pack bank account
-      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. An ISO 20022 camt.053 XML statement in a known camt.053 namespace must carry ElctrncSeqNb, booked balances OPBD and CLBD, and booked entries; an unknown namespace answers 422 file_format_unknown at /file and a missing or malformed element answers 422 file_malformed at /file. The sequence number continues the bank account statement sequence from 1. The opening balance must equal the previous statement closing balance and the lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference answers 422 duplicate_entry_reference at /lines, and lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
+      summary: Load a CSV or ISO 20022 bank statement, notification or intraday report for a pack bank account
+      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. An ISO 20022 camt.053 booked end-of-day statement carries ElctrncSeqNb, booked balances OPBD and CLBD, and booked entries. An ISO 20022 camt.054 debit and credit notification or camt.052 intraday report carries ElctrncSeqNb, CreDtTm and entries and adds lines only, without balances and without changing any statement balance. An unknown namespace answers 422 file_format_unknown at /file and a missing or malformed element answers 422 file_malformed at /file. A line is deduplicated against the statement by bank_account, sequence_no and entry_reference, whichever file arrives first, and a batch entry with two or more itemised transactions is split into item lines under the batch line while totals count the money once. Statement sequence numbers continue the bank account statement sequence from 1, the opening balance must equal the previous statement closing balance and the statement lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a statement skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference in one file answers 422 duplicate_entry_reference at /lines, and statement lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -1509,7 +1509,7 @@ paths:
               required: [bank_account, file]
               properties:
                 bank_account: { type: string, description: Bank code from the pack. An unknown code gives bank_account_unknown at /bank_account. }
-                file: { type: string, format: binary, description: CSV or ISO 20022 camt.053 XML statement file. }
+                file: { type: string, format: binary, description: 'CSV or ISO 20022 camt.052, camt.053 or camt.054 bank file.' }
             example:
               bank_account: collections
               file: |-
@@ -1527,6 +1527,7 @@ paths:
               example:
                 statement_reference: BS-1
                 bank_account: collections
+                kind: statement
                 sequence_no: 1
                 statement_on: '2026-02-28'
                 file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
@@ -1549,8 +1550,8 @@ paths:
     get:
       operationId: get_api_v1_bank_statements_statement
       tags: [Accounting]
-      summary: Read a loaded bank statement and its lines
-      description: Returns the stored statement with its balances, file digest and signed lines in file order. An unknown statement answers 404 not_found.
+      summary: Read a loaded bank statement, notification or intraday report and its lines
+      description: Returns the stored bank file with its kind, file digest and signed lines in file order. A statement also carries its decimal balances; a notification or intraday report omits them. An unknown reference answers 404 not_found.
       parameters:
         - name: statement
           in: path
@@ -1574,6 +1575,7 @@ paths:
               example:
                 statement_reference: BS-1
                 bank_account: collections
+                kind: statement
                 sequence_no: 1
                 statement_on: '2026-02-28'
                 file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
@@ -14466,15 +14468,16 @@ components:
                 items: { $ref: '#/components/schemas/LedgerVoucherLine' }
     BankStatement:
       type: object
-      required: [statement_reference, bank_account, sequence_no, statement_on, file_sha256, opening_balance, closing_balance, state, revision, lines]
+      required: [statement_reference, bank_account, kind, sequence_no, statement_on, file_sha256, state, revision, lines]
       properties:
         statement_reference: { type: string }
         bank_account: { type: string, example: collections }
+        kind: { type: string, enum: [statement, notification, intraday] }
         sequence_no: { type: integer, minimum: 1 }
         statement_on: { type: string, format: date }
         file_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
-        opening_balance: { type: string, example: '100.00' }
-        closing_balance: { type: string, example: '145.50' }
+        opening_balance: { type: string, example: '100.00', description: Present on a statement; omitted on a notification or intraday report. }
+        closing_balance: { type: string, example: '145.50', description: Present on a statement; omitted on a notification or intraday report. }
         state: { type: string, enum: [loaded] }
         revision: { type: integer, minimum: 1 }
         lines:
@@ -14485,6 +14488,7 @@ components:
       required: [entry_reference, value_on, amount, reference_text, state, revision]
       properties:
         entry_reference: { type: string }
+        batch_entry_reference: { type: string, description: Entry reference of the batch line that an itemised line belongs to. }
         value_on: { type: string, format: date }
         amount: { type: string, description: Signed decimal amount at the pack scale. }
         reference_text: { type: string }

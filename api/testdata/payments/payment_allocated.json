@@ -1,0 +1,15 @@
+{
+  "schema_id": "PaymentAllocated",
+  "schema_version": 1,
+  "payment_reference": "PAY-12",
+  "account_reference": "ACC-1",
+  "allocations": [
+    {
+      "liability_reference": "LIA-1",
+      "component": "TAXLB",
+      "amount": "25.50"
+    }
+  ],
+  "unspent_credit": "0.00",
+  "journal_reference": "JRN-2"
+}

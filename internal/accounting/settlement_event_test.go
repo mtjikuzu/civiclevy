@@ -1,10 +1,13 @@
 package accounting
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -119,6 +122,59 @@ func settlementMoney(t *testing.T, f postingFixture, amount string) domain.Money
 		t.Fatal(err)
 	}
 	return m
+}
+
+func TestAllocationReversalPublishesReopenedSettlement(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t, "allocation", "allocation_reversal")
+	ctx := t.Context()
+	if _, err := f.post(ctx, f.entry("return")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.post(ctx, f.payment()); err != nil {
+		t.Fatal(err)
+	}
+	alloc := f.entry("allocation")
+	alloc.Kind, alloc.Source = allocationKind, accountingSource
+	alloc.Parts = []postingPart{{Amount: f.amount, TaxType: "vat", Component: "TAXLB",
+		Debit:  postingTarget{AccountID: f.account.ID, CreditID: 7},
+		Credit: postingTarget{AccountID: f.account.ID, LiabilityID: 42}}}
+	if _, err := f.post(ctx, alloc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Exec(ctx, `UPDATE liability SET settlement='settled', revision=revision+1 WHERE id=42`); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := f.pack.Money("2.00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversal := f.entry("reversal")
+	reversal.Kind, reversal.Source = "allocation_reversal", accountingSource
+	reversal.Parts = []postingPart{{Amount: reopened, TaxType: "vat", Component: "TAXLB",
+		Debit:  postingTarget{AccountID: f.account.ID, LiabilityID: 42},
+		Credit: postingTarget{AccountID: f.account.ID, CreditID: 7}}}
+	err = f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE liability SET settlement='part_settled', revision=revision+1 WHERE id=42`); err != nil {
+			return err
+		}
+		_, err := f.postJournal(ctx, tx, journalRequest{Actor: "worker", Correlation: "reversal", Entries: []postingEntry{reversal}})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matches bool
+	err = f.store.QueryRow(ctx, `SELECT data->>'settlement'='part_settled'
+		AND data->'open_by_component'->>'TAXLB'='2.00'
+		AND (data->>'revision')::int=a.revision
+		FROM accounting.outbox o
+		JOIN taxpayer_account a ON a.account_reference=data->>'account_reference'
+		WHERE o.event_type=$1 AND o.subject='LIAB-42' ORDER BY o.id DESC LIMIT 1`,
+		settlementEventType).Scan(&matches)
+	if err != nil || !matches {
+		t.Fatalf("reopened settlement event = %t, %v", matches, err)
+	}
 }
 
 func TestSettlementIncludesUnchangedComponentsAtLatestDueDate(t *testing.T) {

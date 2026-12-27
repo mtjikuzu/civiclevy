@@ -141,15 +141,7 @@ func (a *allocationPosting) post(ctx context.Context) error {
 }
 
 func (a *allocationPosting) appendEntry(ctx context.Context, entry postingEntry) (int64, error) {
-	entries := []postingEntry{entry}
-	digests, err := a.poster.postingDigests(entries)
-	if err != nil {
-		return 0, err
-	}
-	resolved, rules, err := a.poster.resolveEntries(entries, a.day)
-	if err != nil {
-		return 0, err
-	}
+	id, rules, err := a.poster.appendEntry(ctx, a.tx, a.journal.ID, a.day, entry)
 	a.rules = rules
-	return insertPostingEntry(ctx, a.tx, a.journal.ID, resolved[0], a.poster.pack.Currency, digests[0])
+	return id, err
 }
