@@ -17,7 +17,7 @@ import (
 
 func realHandoffDispatcher(t *testing.T, stores *Stores, c clock.Clock) *delivery.Dispatcher {
 	t.Helper()
-	modules := deliveryModuleStores{filing: stores.Filing, accounting: stores.Accounting, accountingMode: AccountingModeReal}
+	modules := deliveryModuleStores{filing: stores.Filing, accounting: stores.Accounting}
 	d, err := buildEventDeliveryWithModules(stores.Registry, modules, c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)

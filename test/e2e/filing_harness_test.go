@@ -135,7 +135,22 @@ func filingRouteSnapshot(t *testing.T, a *app) string {
 	return snapshotBody(resp)
 }
 
-// filingAccountingSnapshot counts the simulated Accounting receiver's journal
+const filingPostCount = `SELECT count(*) FROM accounting.ledger_entry WHERE kind='assessment'`
+
+func assertFilingAssessmentEntry(t *testing.T, a *app, ref string, version int, minor int64) {
+	t.Helper()
+	var matches bool
+	err := a.accountingStore.QueryRow(t.Context(), `SELECT count(*)=1 AND bool_and(
+		e.kind='assessment' AND e.currency=$2 AND a.version_no=$3 AND a.amount_minor=$4)
+		FROM accounting.ledger_entry e
+		JOIN accounting.assessment a ON a.entry_id=coalesce(e.reverses_entry_id,e.id)
+		WHERE a.return_reference=$1`, ref, a.pack.Currency, version, minor).Scan(&matches)
+	if err != nil || !matches {
+		t.Fatalf("want one assessment for %s version %d with %d minor units: %v", ref, version, minor, err)
+	}
+}
+
+// filingAccountingSnapshot counts the real and simulated journals'
 // rows by kind so a refused step is shown to leave the journal unchanged.
 func filingAccountingSnapshot(t *testing.T, a *app) string {
 	t.Helper()
@@ -144,7 +159,9 @@ func filingAccountingSnapshot(t *testing.T, a *app) string {
 	}
 	return readJSONString(t, a.accountingStore,
 		`SELECT COALESCE(string_agg(kind || '=' || total, ',' ORDER BY kind), '')
-		 FROM (SELECT kind, count(*)::text AS total FROM accounting.journal GROUP BY kind) s`)
+		 FROM (SELECT kind, count(*)::text AS total FROM (
+		     SELECT kind FROM accounting.journal UNION ALL SELECT kind FROM accounting.ledger_entry
+		 ) entries GROUP BY kind) s`)
 }
 
 // restartSettings is the configuration carried across a restart. Options
@@ -237,9 +254,14 @@ func TestHarnessFilingSnapshotReadsRoutesAndNeighbourCounts(t *testing.T) {
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingsnapshot").url)
 	before := filingSnapshot(t, a)
 	if before.Routes == "" || before.InboxEvents != "" || before.NoticesByFamily != "" ||
-		before.HistoryRows != 0 || before.OutboxEvents != "" || before.Deliveries != "" ||
+		before.HistoryRows != 3 || before.OutboxEvents != "" || before.Deliveries != "" ||
 		before.DeadLetters != 0 || before.Accounting != "" {
-		t.Fatalf("empty app snapshot = %+v, want route definitions and zero counts", before)
+		t.Fatalf("initial snapshot = %+v, want only route definitions and import history", before)
+	}
+
+	if states := readJSONString(t, a.store, `SELECT string_agg(next_state, ',' ORDER BY id)
+		FROM history_record WHERE target_kind='accounting_job' AND action='job_state'`); states != "claimed,running,finished" {
+		t.Fatalf("startup import history = %q", states)
 	}
 
 	registerTaxpayerWithVAT(t, a, registrationSetup{})

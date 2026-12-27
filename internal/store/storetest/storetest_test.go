@@ -744,3 +744,23 @@ func TestRandomSlotInRange(t *testing.T) {
 		}
 	}
 }
+
+func TestEnableAccountingSimulationKeepsRuntimeRole(t *testing.T) {
+	t.Parallel()
+	st, err := wiring.OpenAccountingStore(t.Context(), MigratedURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := EnableAccountingSimulation(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	var ok bool
+	err = st.QueryRow(t.Context(), `SELECT current_user='civiclevy_accounting_runtime'
+		AND has_table_privilege('accounting.journal','INSERT')
+		AND has_table_privilege('accounting.handoff_acknowledgement','INSERT')
+		AND NOT has_table_privilege('accounting.journal','UPDATE')`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("simulation role and grants = %t, %v", ok, err)
+	}
+}

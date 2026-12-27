@@ -1,4 +1,5 @@
-package accounting
+// Package accountingcontract defines the outbox shared by Accounting and its test double.
+package accountingcontract
 
 import (
 	"encoding/json"
@@ -17,13 +18,6 @@ const (
 	Source = "urn:civiclevy:accounting"
 	// SpecVersion is the CloudEvents version accounting writes to its outbox.
 	SpecVersion = "1.0"
-	// FilingSource is the CloudEvents source of handoff requests accounting consumes.
-	FilingSource = "urn:civiclevy:filing"
-	// FilingHandoffRequestedType is the CloudEvents type of a handoff request.
-	FilingHandoffRequestedType = "io.civiclevy.filing.liability_handoff_requested"
-	// Destination is the dispatcher destination for handoff requests.
-	Destination = "accounting"
-
 	// ActionInstructionRefused names an unapplied non-Filing instruction.
 	ActionInstructionRefused = "instruction_refused"
 	// SchemaInstructionRefused identifies the refusal payload.
@@ -83,16 +77,6 @@ func (e OutboxEvent) Action() string {
 
 // NewEvent builds and validates one accounting envelope from a typed payload.
 func NewEvent(id, action, subject string, revision, sequence int, at time.Time, payload Payload) (OutboxEvent, error) {
-	if payload == nil {
-		return OutboxEvent{}, errors.New("accounting event payload is required")
-	}
-	if payload.Schema() != domain.VersionOne(expectedSchema(action)) {
-		return OutboxEvent{}, fmt.Errorf("invalid accounting payload for action %q", action)
-	}
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return OutboxEvent{}, fmt.Errorf("encode accounting payload: %w", err)
-	}
 	event := OutboxEvent{
 		SpecVersion: SpecVersion,
 		ID:          id,
@@ -102,12 +86,30 @@ func NewEvent(id, action, subject string, revision, sequence int, at time.Time, 
 		Time:        at.UTC(),
 		Sequence:    sequence,
 		Revision:    revision,
-		Data:        data,
 	}
+	data, err := encodePayload(action, payload)
+	if err != nil {
+		return OutboxEvent{}, err
+	}
+	event.Data = data
 	if err := event.Validate(); err != nil {
 		return OutboxEvent{}, err
 	}
 	return event, nil
+}
+
+func encodePayload(action string, payload Payload) (json.RawMessage, error) {
+	if payload == nil {
+		return nil, errors.New("accounting event payload is required")
+	}
+	if payload.Schema() != domain.VersionOne(expectedSchema(action)) {
+		return nil, fmt.Errorf("invalid accounting payload for action %q", action)
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("encode accounting payload: %w", err)
+	}
+	return data, nil
 }
 
 // Validate checks the envelope and payload marker.

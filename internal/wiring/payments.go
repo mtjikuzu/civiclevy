@@ -10,12 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
-	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/sender"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -65,14 +65,14 @@ func decodeSenderEnvelope(raw []byte, prefix string) (delivery.Event, error) {
 }
 
 func publishRefusal(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.InstructionRefused) error {
-	return simulated.AppendReply(ctx, tx, "instruction-refused-"+id, simulated.ActionInstructionRefused, r.Reference, at, r)
+	return accountingcontract.AppendReply(ctx, tx, "instruction-refused-"+id, accountingcontract.ActionInstructionRefused, r.Reference, at, r)
 }
 
 func publishReserved(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundReserved) error {
-	return simulated.AppendReply(ctx, tx, "refund-reserved-"+id, "refund_reserved", r.RefundReference, at, r)
+	return accountingcontract.AppendReply(ctx, tx, "refund-reserved-"+id, "refund_reserved", r.RefundReference, at, r)
 }
 
-func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack, realHandoffs bool) (*accounting.Service, error) {
+func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack) (*accounting.Service, error) {
 	hasRule := func(kind string) bool {
 		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
 			return rule.Kind == kind
@@ -87,9 +87,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)
 	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publishRefusal)...)
 	handlers = append(handlers, accounting.ChargeHandlers(pack, c)...)
-	if realHandoffs {
-		handlers = append(handlers, accounting.AssessmentHandlers(pack, c)...)
-	}
+	handlers = append(handlers, accounting.AssessmentHandlers(pack, c)...)
 	return accounting.NewService(hasRule, handlers...)
 }
 

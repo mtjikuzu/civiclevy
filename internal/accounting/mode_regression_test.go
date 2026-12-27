@@ -3,6 +3,8 @@ package accounting
 import (
 	"errors"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func TestCheckSimulatedModeStartAllowsSimulationAhead(t *testing.T) {
@@ -19,6 +21,9 @@ func TestCheckSimulatedModeStartRefusesUnknownRealHandoff(t *testing.T) {
 	f.post(t, f.Handoff("MODE-REG", 1200))
 	if err := CheckSimulatedModeStart(t.Context(), f.store); !errors.Is(err, ErrAccountingModeRegression) {
 		t.Fatalf("check after real handoff = %v, want %v", err, ErrAccountingModeRegression)
+	}
+	if err := storetest.EnableAccountingSimulation(t.Context(), f.store); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := f.store.Exec(t.Context(), `INSERT INTO accounting.journal
 		(source, kind, business_reference, handoff_reference, return_reference,

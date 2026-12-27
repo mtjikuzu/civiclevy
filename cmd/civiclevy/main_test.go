@@ -204,6 +204,16 @@ func TestEnvOrNilGetter(t *testing.T) {
 	}
 }
 
+func TestStartRefusesSimulatedAccountingBeforeListening(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{"CIVICLEVY_ACCOUNTING_MODE": "simulated", "CIVICLEVY_ADDR": "invalid"}
+	var output bytes.Buffer
+	code := start(t.Context(), func(key string) string { return env[key] }, &output)
+	if code != 1 || !strings.Contains(output.String(), "configure Accounting mode") {
+		t.Fatalf("start = %d, %s, want Accounting mode refusal", code, output.String())
+	}
+}
+
 func TestStartStartupFailureLogsAndReturnsOne(t *testing.T) {
 	t.Parallel()
 	getenv := func(key string) string {

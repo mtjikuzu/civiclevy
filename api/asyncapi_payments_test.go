@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/disputecontract"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
-	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 )
 
@@ -36,7 +36,7 @@ func TestAccountingPaymentsCatalogue(t *testing.T) {
 	assertSchema(t, httpSpec, "PaymentTarget", reflect.TypeFor[payments.Target](), nil, true)
 	messages := []paymentMessage{
 		{payments.SourceName, "receive", payments.Source, payments.ActionPaymentCleared, payments.SchemaPaymentCleared},
-		{"instructions", "send", simulated.Source, simulated.ActionInstructionRefused, simulated.SchemaInstructionRefused},
+		{"instructions", "send", accountingcontract.Source, accountingcontract.ActionInstructionRefused, accountingcontract.SchemaInstructionRefused},
 	}
 	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {
 		schema := disputecontract.Schema(action)
@@ -53,7 +53,7 @@ func TestAccountingPaymentsCatalogue(t *testing.T) {
 	}
 	for action, reply := range paymentReplies() {
 		schema := reply.Schema().SchemaID
-		messages = append(messages, paymentMessage{"instructions", "send", simulated.Source, action, schema})
+		messages = append(messages, paymentMessage{"instructions", "send", accountingcontract.Source, action, schema})
 		assertPaymentSchema(t, spec, schema, reply)
 		assertPaymentVariant(t, contractObject(t, spec, "#/components/schemas/Event/properties/data"), schema)
 	}
@@ -98,7 +98,7 @@ func TestPaymentsEvidenceAndRefusalFixtures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	event, err := simulated.NewEvent("evt-refused", simulated.ActionInstructionRefused, payment.PaymentReference, 0, 1, time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC), refusal)
+	event, err := accountingcontract.NewEvent("evt-refused", accountingcontract.ActionInstructionRefused, payment.PaymentReference, 0, 1, time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC), refusal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,11 +166,11 @@ func TestPaymentsInstructionsReachAccounting(t *testing.T) {
 	}
 }
 
-func paymentReplies() map[string]simulated.Payload {
+func paymentReplies() map[string]accountingcontract.Payload {
 	header := func(id string) accounting.PaymentReply {
 		return accounting.PaymentReply{PayloadSchema: domain.VersionOne(id)}
 	}
-	return map[string]simulated.Payload{
+	return map[string]accountingcontract.Payload{
 		"payment_held_in_suspense": accounting.PaymentHeldInSuspense{PaymentReply: header("PaymentHeldInSuspense"), PaymentReference: "PAY-12", SuspenseReference: "SUS-1"},
 		"payment_allocated":        accounting.PaymentAllocated{PaymentReply: header("PaymentAllocated"), PaymentReference: "PAY-12", AccountReference: "ACC-1", Allocations: []accounting.PaymentAllocation{{LiabilityReference: "LIA-1", Component: "TAXLB", Amount: "25.50"}}, UnspentCredit: "0.00", JournalReference: "JRN-2"},
 		"payment_reversed":         accounting.PaymentReversed{PaymentReply: header("PaymentReversed"), PaymentReference: "PAY-12", Class: "dishonoured", PenaltyAmount: "0.00", JournalReference: "JRN-2"},
@@ -188,7 +188,7 @@ func paymentReplies() map[string]simulated.Payload {
 func TestPaymentsReplyFixtures(t *testing.T) {
 	t.Parallel()
 	for action, reply := range paymentReplies() {
-		event, err := simulated.NewEvent("evt-"+action, action, "subject", 0, 1, time.Unix(1, 0), reply)
+		event, err := accountingcontract.NewEvent("evt-"+action, action, "subject", 0, 1, time.Unix(1, 0), reply)
 		if err != nil {
 			t.Fatal(err)
 		}

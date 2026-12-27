@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
 )
 
 // AccountingMode names who answers Filing's handoffs at the dispatcher's
@@ -13,8 +15,7 @@ import (
 type AccountingMode string
 
 const (
-	// AccountingModeSimulated is the simulated receiver. It is the default
-	// until the cutover makes real the default.
+	// AccountingModeSimulated is retained to diagnose retired configurations.
 	AccountingModeSimulated AccountingMode = "simulated"
 	// AccountingModeReal answers Filing's handoffs from the real journal.
 	AccountingModeReal AccountingMode = "real"
@@ -23,9 +24,25 @@ const (
 )
 
 // WithAccountingMode selects the receiver behind the accounting destination.
-// An unset mode selects simulated.
+// An unset mode selects the real ledger.
 func WithAccountingMode(mode AccountingMode) BuildOption {
 	return func(o *buildOptions) { o.accountingMode = mode }
+}
+
+// WithHandoffDoubleForTest lets Filing journeys script replies without
+// making the simulated receiver a dependency of the service.
+func WithHandoffDoubleForTest(sender delivery.EventSender) BuildOption {
+	if !testing.Testing() {
+		panic("handoff doubles require a test binary")
+	}
+	return func(o *buildOptions) { o.handoffDouble = sender }
+}
+
+// ValidateAccountingMode rejects retired configurations even when no
+// database is configured and the service would only serve health routes.
+func ValidateAccountingMode(getenv func(string) string) error {
+	_, err := resolveAccountingMode("", getenv)
+	return err
 }
 
 func resolveAccountingMode(mode AccountingMode, getenv func(string) string) (AccountingMode, error) {
@@ -35,10 +52,8 @@ func resolveAccountingMode(mode AccountingMode, getenv func(string) string) (Acc
 	return normalizeAccountingMode(mode)
 }
 
-// resolveBuildModes resolves the balance source and Accounting mode at startup,
-// recording the resolved Accounting mode on config.
-func resolveBuildModes(config *buildOptions, getenv func(string) string) (BalanceSource, AccountingMode, error) {
-	balanceSource, err := resolveBuildBalanceSource(*config, getenv)
+func resolveBuildModes(config buildOptions, getenv func(string) string) (BalanceSource, AccountingMode, error) {
+	balanceSource, err := resolveBuildBalanceSource(config, getenv)
 	if err != nil {
 		return "", "", err
 	}
@@ -46,19 +61,18 @@ func resolveBuildModes(config *buildOptions, getenv func(string) string) (Balanc
 	if err != nil {
 		return "", "", err
 	}
-	config.accountingMode = mode
 	return balanceSource, mode, nil
 }
 
 func normalizeAccountingMode(mode AccountingMode) (AccountingMode, error) {
 	switch mode {
-	case "", AccountingModeSimulated:
-		return AccountingModeSimulated, nil
-	case AccountingModeReal:
+	case "", AccountingModeReal:
 		return AccountingModeReal, nil
+	case AccountingModeSimulated:
+		return "", fmt.Errorf("configure Accounting mode: unsupported mode %q; simulation is a test double only: %w",
+			mode, accounting.ErrAccountingModeRegression)
 	default:
-		return "", fmt.Errorf("configure Accounting mode: unsupported mode %q; allowed values are %q and %q",
-			mode, AccountingModeSimulated, AccountingModeReal)
+		return "", fmt.Errorf("configure Accounting mode: unsupported mode %q; expected %q", mode, AccountingModeReal)
 	}
 }
 
