@@ -102,6 +102,131 @@ func (p Penalty) total(start, end time.Time, tax int64) (*big.Rat, error) {
 	return total.Mul(total, basis), nil
 }
 
+// ErrPenaltyPeriod identifies invalid principal period inputs.
+var ErrPenaltyPeriod = errors.New("invalid penalty periods")
+
+// PenaltyPeriod gives the unpaid tax during an inclusive range [From, Until)
+// of pack-local days. Stopped is true when a hold stops the penalty.
+type PenaltyPeriod struct {
+	From, Until string
+	Unpaid      domain.Money
+	Stopped     bool
+}
+
+// MonthlyPenalty evaluates percent_per_month_unpaid over a principal timeline
+// through an inclusive day. Each calendar month begun with unpaid tax adds the
+// rate in force on its first day applied to the unpaid tax at the later of that
+// day and the first period's start. Exact charges are summed, capped once on
+// the first period's unpaid tax, and rounded once.
+func (p Penalty) MonthlyPenalty(periods []PenaltyPeriod, through string) (Result, error) {
+	if err := p.Rule.Validate(p.Scale); err != nil {
+		return Result{}, err
+	}
+	start, err := time.Parse(time.DateOnly, through)
+	if err != nil || p.RateOn == nil || len(periods) == 0 {
+		return Result{}, errors.New("invalid penalty inputs")
+	}
+	zero, err := domain.NewMoney(p.Currency, p.Scale, 0)
+	if err != nil {
+		return Result{}, err
+	}
+	due, err := p.validPeriods(zero, periods)
+	if err != nil {
+		return Result{}, err
+	}
+	if start.Before(due) {
+		return Result{Amount: zero}, nil
+	}
+	total, err := p.monthlyTotal(periods, due, start)
+	if err != nil {
+		return Result{}, err
+	}
+	limit := p.limit(periods[0].Unpaid.MinorUnits())
+	capped := total.Sign() > 0 && total.Cmp(limit) >= 0
+	if capped {
+		total = limit
+	}
+	amount, err := zero.RoundMinorUnits(total, p.Rounding)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Amount: amount, Capped: capped}, nil
+}
+
+func (p Penalty) validPeriods(zero domain.Money, periods []PenaltyPeriod) (time.Time, error) {
+	if p.Rule.Formula != domain.PercentPerMonthUnpaid {
+		return time.Time{}, errors.New("expected a monthly unpaid penalty")
+	}
+	due, err := time.Parse(time.DateOnly, periods[0].From)
+	if err != nil {
+		return time.Time{}, ErrPenaltyPeriod
+	}
+	for i, period := range periods {
+		if i > 0 && period.From != periods[i-1].Until {
+			return time.Time{}, ErrPenaltyPeriod
+		}
+		if err := validPenaltyPeriod(zero, period, i == len(periods)-1); err != nil {
+			return time.Time{}, err
+		}
+	}
+	return due, nil
+}
+
+func validPenaltyPeriod(zero domain.Money, period PenaltyPeriod, last bool) error {
+	day, err := time.Parse(time.DateOnly, period.From)
+	if err != nil || period.Unpaid.MinorUnits() < 0 {
+		return ErrPenaltyPeriod
+	}
+	if _, err := period.Unpaid.Compare(zero); err != nil {
+		return err
+	}
+	if period.Until == "" {
+		if !last {
+			return ErrPenaltyPeriod
+		}
+		return nil
+	}
+	until, err := time.Parse(time.DateOnly, period.Until)
+	if err != nil || !until.After(day) {
+		return ErrPenaltyPeriod
+	}
+	return nil
+}
+
+func (p Penalty) monthlyTotal(periods []PenaltyPeriod, due, through time.Time) (*big.Rat, error) {
+	dueDay := due.Format(time.DateOnly)
+	total := new(big.Rat)
+	for month := time.Date(due.Year(), due.Month(), 1, 0, 0, 0, 0, time.UTC); !month.After(through); month = month.AddDate(0, 1, 0) {
+		first := month.Format(time.DateOnly)
+		unpaid, stopped, ok := penaltyBasis(periods, max(first, dueDay))
+		if !ok {
+			return nil, ErrPenaltyPeriod
+		}
+		if stopped || unpaid.MinorUnits() == 0 {
+			continue
+		}
+		rate, err := p.RateOn(first)
+		if err != nil {
+			return nil, err
+		}
+		r, ok := new(big.Rat).SetString(rate.String())
+		if !ok {
+			return nil, errors.New("missing penalty rate")
+		}
+		total.Add(total, r.Mul(r, new(big.Rat).SetInt64(unpaid.MinorUnits())))
+	}
+	return total, nil
+}
+
+func penaltyBasis(periods []PenaltyPeriod, day string) (domain.Money, bool, bool) {
+	for _, period := range periods {
+		if day >= period.From && (period.Until == "" || day < period.Until) {
+			return period.Unpaid, period.Stopped, true
+		}
+	}
+	return domain.Money{}, false, false
+}
+
 // The rule has already been validated at this scale.
 func (p Penalty) limit(tax int64) *big.Rat {
 	if p.Rule.CapAmount != "" {

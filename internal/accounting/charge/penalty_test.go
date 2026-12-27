@@ -138,6 +138,133 @@ func TestPenaltyRejectsInvalidPolicyAndOverflow(t *testing.T) {
 	}
 }
 
+func penaltyMoney(t *testing.T, minor int64) domain.Money {
+	t.Helper()
+	m, err := domain.NewMoney("ABC", 2, minor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestMonthlyPenaltyOverPrincipalTimeline(t *testing.T) {
+	t.Parallel()
+	full, half := penaltyMoney(t, 1_000_000), penaltyMoney(t, 600_000)
+	p := examplePenalty(domain.PercentPerMonthUnpaid, "0.10")
+	for _, tc := range []struct {
+		name    string
+		periods []PenaltyPeriod
+		through string
+		want    string
+		capped  bool
+	}{
+		{"one day past due", []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02", "1000.00", false},
+		{"partial first month and later month start", []PenaltyPeriod{
+			{From: "2026-01-20", Until: "2026-02-01", Unpaid: full}, {From: "2026-02-01", Unpaid: half},
+		}, "2026-02-10", "1600.00", false},
+		{"paid before the second month", []PenaltyPeriod{
+			{From: "2026-01-01", Until: "2026-02-01", Unpaid: full}, {From: "2026-02-01", Unpaid: penaltyMoney(t, 0)},
+		}, "2026-02-15", "1000.00", false},
+		{"cap reached", []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-10-01", "10000.00", true},
+		{"capped month adds nothing", []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-11-01", "10000.00", true},
+		{"stopped month is skipped", []PenaltyPeriod{
+			{From: "2026-01-01", Until: "2026-02-01", Unpaid: full, Stopped: true}, {From: "2026-02-01", Unpaid: full},
+		}, "2026-02-15", "1000.00", false},
+		{"before the due date", []PenaltyPeriod{{From: "2026-02-01", Unpaid: full}}, "2026-01-31", "0.00", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := p.MonthlyPenalty(tc.periods, tc.through)
+			if err != nil || got.Amount.String() != tc.want || got.Capped != tc.capped {
+				t.Fatalf("got %+v, %v, want %s capped=%t", got, err, tc.want, tc.capped)
+			}
+		})
+	}
+}
+
+func TestMonthlyPenaltyUsesMonthFirstRateAndRoundsOnce(t *testing.T) {
+	t.Parallel()
+	p := examplePenalty(domain.PercentPerMonthUnpaid, "0.10")
+	p.RateOn = func(day string) (domain.Decimal, error) {
+		if day < "2026-02-15" {
+			return domain.ParseDecimal("0.10", 9)
+		}
+		return domain.ParseDecimal("0.20", 9)
+	}
+	got, err := p.MonthlyPenalty([]PenaltyPeriod{{From: "2026-01-31", Unpaid: penaltyMoney(t, 1_000_000)}}, "2026-03-05")
+	if err != nil || got.Amount.String() != "4000.00" {
+		t.Fatalf("rate slices = %+v, %v, want 4000.00", got, err)
+	}
+	p = examplePenalty(domain.PercentPerMonthUnpaid, "0.10")
+	p.Rounding = domain.HalfEven
+	got, err = p.MonthlyPenalty([]PenaltyPeriod{{From: "2026-01-01", Unpaid: penaltyMoney(t, 5)}}, "2026-03-31")
+	if err != nil || got.Amount.MinorUnits() != 2 || got.Capped {
+		t.Fatalf("single rounding = %+v, %v, want 2 minor units", got, err)
+	}
+}
+
+func TestMonthlyPenaltyRejectsInvalidInputs(t *testing.T) {
+	t.Parallel()
+	full := penaltyMoney(t, 100)
+	base := examplePenalty(domain.PercentPerMonthUnpaid, "0.10")
+	closed := func(p Penalty) Penalty { p.Rule.Formula = domain.PercentOfTax; return p }
+	other := func() domain.Money {
+		m, err := domain.NewMoney("XYZ", 2, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}()
+	missing := errors.New("missing rate")
+	for _, tc := range []struct {
+		name    string
+		penalty Penalty
+		periods []PenaltyPeriod
+		through string
+	}{
+		{"formula", closed(base), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02"},
+		{"nil rate", func() Penalty { p := base; p.RateOn = nil; return p }(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02"},
+		{"empty periods", base, nil, "2026-01-02"},
+		{"bad start", base, []PenaltyPeriod{{From: "not-a-day", Unpaid: full}}, "2026-01-02"},
+		{"bad through", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "not-a-day"},
+		{"gap", base, []PenaltyPeriod{{From: "2026-01-01", Until: "2026-02-01", Unpaid: full}, {From: "2026-02-02", Unpaid: full}}, "2026-02-05"},
+		{"non-last open", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}, {From: "2026-02-01", Unpaid: full}}, "2026-02-05"},
+		{"bad until", base, []PenaltyPeriod{{From: "2026-01-01", Until: "2026-01-01", Unpaid: full}}, "2026-01-02"},
+		{"negative unpaid", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: penaltyMoney(t, -1)}}, "2026-01-02"},
+		{"mixed currency", base, []PenaltyPeriod{{From: "2026-01-01", Unpaid: other}}, "2026-01-02"},
+		{"bad currency", func() Penalty { p := base; p.Currency = ""; return p }(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02"},
+		{"bad cap", func() Penalty { p := base; p.Rule.CapRatio = ""; return p }(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02"},
+		{"closed tail", base, []PenaltyPeriod{{From: "2026-01-01", Until: "2026-02-01", Unpaid: full}}, "2026-02-02"},
+		{"missing later rate", func() Penalty {
+			p := base
+			p.RateOn = func(day string) (domain.Decimal, error) {
+				if day == "2026-01-01" {
+					return domain.ParseDecimal("0.10", 9)
+				}
+				return domain.Decimal{}, missing
+			}
+			return p
+		}(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-02-02"},
+		{"bad rate", func() Penalty {
+			p := base
+			p.RateOn = func(string) (domain.Decimal, error) { return domain.Decimal{}, nil }
+			return p
+		}(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: full}}, "2026-01-02"},
+		{"overflow", func() Penalty {
+			p := examplePenalty(domain.PercentPerMonthUnpaid, "2")
+			p.Rule.CapRatio = "2"
+			return p
+		}(), []PenaltyPeriod{{From: "2026-01-01", Unpaid: penaltyMoney(t, math.MaxInt64)}}, "2026-01-02"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := tc.penalty.MonthlyPenalty(tc.periods, tc.through); err == nil {
+				t.Fatalf("accepted %+v", tc)
+			}
+		})
+	}
+}
+
 func TestPenaltyCapRoundsWithoutEvaluatingRate(t *testing.T) {
 	t.Parallel()
 	p := examplePenalty(domain.PercentOfTax, "")
