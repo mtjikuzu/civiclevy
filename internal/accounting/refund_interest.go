@@ -95,17 +95,22 @@ func (p *refundInterestPosting) apply(ctx context.Context) error {
 	if delta.MinorUnits() < 0 {
 		return errors.New("refund interest decreased for a longer delay")
 	}
+	fields := []string{"delay_days"}
+	if p.previousDays == 0 {
+		fields = append(fields, "interest_from")
+	}
 	if delta.MinorUnits() > 0 {
 		if err := p.post(ctx, result.CoversTo, delta); err != nil {
 			return err
 		}
+		fields = append(fields, "amount_minor", "interest_minor")
 	}
 	if err := p.update(ctx, result.Due.MinorUnits()); err != nil {
 		return err
 	}
 	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
 		Target: p.reference, TargetKind: "refund_payable", TargetRevision: p.revision + 1, PreviousRevision: p.revision,
-		PreviousState: refundRaisedState, NextState: refundRaisedState, Action: "refund_interest_credited",
+		ChangedFields: fields, Action: "refund_interest_credited",
 		Actor: paymentcontract.Source, Office: p.office, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: p.eventID, Metadata: map[string]any{packVersionKey: pack.Edition,
 			"days_of_delay": p.days, "interest_from": result.CoversFrom, "interest_minor": result.Due.MinorUnits(),
