@@ -267,6 +267,8 @@
       {"id": "reverse-plan-capital", "kind": "plan_capital_reversal", "debit": "1100", "credit": "1160"},
       {"id": "plan-interest", "kind": "plan_interest", "debit": "1170", "credit": "2400"},
       {"id": "reverse-plan-interest", "kind": "plan_interest_reversal", "debit": "2400", "credit": "1170"},
+      {"id": "recognise-plan-interest", "kind": "plan_interest_recognition", "debit": "2400", "credit": "4110"},
+      {"id": "reverse-recognise-plan-interest", "kind": "plan_interest_recognition_reversal", "debit": "4110", "credit": "2400"},
       {"id": "ledger-voucher", "kind": "ledger_voucher", "debit": "5100", "credit": "4100"},
       {"id": "reverse-ledger-voucher", "kind": "ledger_voucher_reversal", "debit": "4100", "credit": "5100"},
       {"id": "fx-difference", "kind": "fx_difference", "debit": "1010", "credit": "4140"},

@@ -17,6 +17,7 @@ const (
 
 type earmarkDecision struct {
 	target *allocation.Earmark
+	plan   string
 	result string
 }
 
@@ -24,10 +25,27 @@ func (t *PaymentTarget) earmarks() bool {
 	return t != nil && (t.LiabilityReference != "" || t.PeriodStart != "" || t.PeriodEnd != "")
 }
 
+// A payment for a plan is directed whatever the pack says about earmarking: it
+// is part of the plan. A plan that is not active on the account is treated as
+// an unknown target.
+func resolvePlanEarmark(ctx context.Context, tx pgx.Tx, accountID int64, plan string) (earmarkDecision, error) {
+	found, err := activePlan(ctx, tx, accountID, plan)
+	switch {
+	case err != nil:
+		return earmarkDecision{}, err
+	case !found:
+		return earmarkDecision{result: earmarkNotFound}, nil
+	}
+	return earmarkDecision{plan: plan, result: earmarkApplied}, nil
+}
+
 // An unknown target and a pack without earmarking both fall back to the
 // ordinary policy; the receipt records why.
 func (r *receiptPosting) resolveEarmark(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, accountID int64) (earmarkDecision, error) {
 	t := r.Target
+	if t != nil && t.PlanReference != "" {
+		return resolvePlanEarmark(ctx, tx, accountID, t.PlanReference)
+	}
 	if !t.earmarks() {
 		return earmarkDecision{}, nil
 	}

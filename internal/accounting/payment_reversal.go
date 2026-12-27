@@ -73,15 +73,20 @@ func (s *Requests) applyPaymentReversal(ctx context.Context, in MovementInstruct
 // credit cannot go negative and the full receipt still comes out of cash.
 func (r appliedReceipt) reversalJournal(pack *countrypack.Pack, in MovementInstruction, releases []allocationRelease) (journalRequest, error) {
 	var req journalRequest
+	var recognised []postingEntry
 	for _, rel := range releases {
 		entry, err := allocationReversalEntry(pack, rel)
 		if err != nil {
 			return req, err
 		}
 		req.Entries = append(req.Entries, entry)
+		recognised = append(recognised, recognitionReversal(entry, rel)...)
 		req.PaymentReleases = append(req.PaymentReleases, rel.allocationID)
 		r.unspent += rel.amountMinor
 	}
+	// The release rows are matched to the first entries by position, so the
+	// revenue taken back with them follows all of the allocation reversals.
+	req.Entries = append(req.Entries, recognised...)
 	payment := postingEntry{
 		MovementInstruction: in, BusinessReference: r.payment, EffectiveOn: r.valueOn,
 		ReversesEntryID: &r.entryID, Reason: in.paymentReversal.problem.Class,

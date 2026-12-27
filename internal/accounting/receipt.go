@@ -123,7 +123,7 @@ func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPos
 		if err != nil {
 			return part, earmark, err
 		}
-		part.Earmark = earmark.target
+		part.Earmark, part.Plan = earmark.target, earmark.plan
 	}
 	creditID, err := r.grantCredit(ctx, tx, account.id)
 	if err != nil {

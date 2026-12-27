@@ -31,6 +31,7 @@ var movementKinds = []string{
 	"tourist_refund", "tourist_refund_reversal",
 	"plan_capital", "plan_capital_reversal",
 	"plan_interest", "plan_interest_reversal",
+	"plan_interest_recognition", "plan_interest_recognition_reversal",
 	"ledger_voucher", "ledger_voucher_reversal",
 	fxKind, "fx_difference_reversal",
 	"impairment", "impairment_reversal",

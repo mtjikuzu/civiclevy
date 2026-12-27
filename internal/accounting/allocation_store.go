@@ -69,13 +69,15 @@ func (a *allocationPosting) openComponents(ctx context.Context) ([]allocation.Co
 	rows, err := a.tx.Query(ctx, `SELECT l.id,l.liability_reference,l.origin,l.period_start::text,l.period_end::text,
 		(SELECT due_on::text FROM liability_due_date WHERE liability_id=l.id ORDER BY recorded_at DESC,id DESC LIMIT 1),
 		b.component, eligible.amount
-		FROM liability l `+allocatableComponents+`
+		FROM liability l `+planAllocatableComponents+`
 		CROSS JOIN LATERAL (SELECT CASE WHEN $3::bigint<>0 OR l.liability_reference=$4
 			OR (l.period_start::text=$5 AND l.period_end::text=$6)
 			THEN b.balance ELSE b.available END AS amount) eligible
 		WHERE l.account_id=$2 AND eligible.amount>0 AND NOT holds.blocked
-		AND ($3::bigint=0 OR l.id=$3)`,
-		a.journal.RecordedAt, a.grant.Credit.AccountID, a.liabilityID, target.LiabilityReference, target.PeriodStart, target.PeriodEnd)
+		AND ($3::bigint=0 OR l.id=$3)
+		AND ($7='' OR (l.origin='plan' AND l.origin_reference=$7))`,
+		a.journal.RecordedAt, a.grant.Credit.AccountID, a.liabilityID, target.LiabilityReference, target.PeriodStart, target.PeriodEnd,
+		a.grant.Plan)
 	if err != nil {
 		return nil, nil, err
 	}

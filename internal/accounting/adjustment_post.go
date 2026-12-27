@@ -32,6 +32,7 @@ func (s *Requests) officerService() (*Service, error) {
 		{Kind: reinstatementMovement, Handle: s.applyReinstatement},
 		{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher},
 		{Kind: closingKind, Handle: s.applyClosing},
+		planRecognitionReversalHandler(),
 		{Kind: suspenseClearanceKind, Handle: s.applySuspenseClearance},
 	}
 	var reversals []string
