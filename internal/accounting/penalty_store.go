@@ -63,9 +63,10 @@ func (s *Requests) penaltyDraft(ctx context.Context, tx pgx.Tx, c *requestChange
 }
 
 // A one-off account charge has its own one-day liability, due on imposition.
-func (c *chargePosting) createPenaltyLiability(ctx context.Context, ref string) error {
-	return c.tx.QueryRow(ctx, `INSERT INTO liability(account_id,origin,origin_reference,period_start,period_end,settlement)
-        VALUES ($1,'penalty',$2,$3::text::date,$3::text::date+1,'open')
-        RETURNING id,liability_reference`, c.target.AccountID, ref, c.CoversFrom).
-		Scan(&c.target.LiabilityID, &c.LiabilityReference)
+func createOneOffLiability(ctx context.Context, tx pgx.Tx, target *postingTarget, origin, ref, day string) (string, error) {
+	var liability string
+	err := tx.QueryRow(ctx, `INSERT INTO liability(account_id,origin,origin_reference,period_start,period_end,settlement)
+        VALUES ($1,$2,$3,$4::text::date,$4::text::date+1,'open')
+        RETURNING id,liability_reference`, target.AccountID, origin, ref, day).Scan(&target.LiabilityID, &liability)
+	return liability, err
 }

@@ -95,7 +95,7 @@
     },
     "allocation": {
       "tiers": ["due_date", "liability_type", "tax_type", "period"],
-      "componentOrder": ["INTRES", "RPPIN", "LPPEN", "LFPEN", "LRPEN", "TAXLB", "RPPISTL", "SUSPS"],
+      "componentOrder": ["INTRES", "RPPIN", "LPPEN", "LFPEN", "LRPEN", "FEE", "TAXLB", "RPPISTL", "SUSPS"],
       "earmarking": true,
       "sweep": {"crossTax": false, "excludeGenerated": true}
     },
@@ -113,7 +113,7 @@
       {"code": "1120", "name": "Late payment penalty receivable", "parent": "1000", "level": 3, "class": "asset", "normalSide": "debit", "gfsCode": "6208", "active": true, "taxpayerLevel": true, "component": "LPPEN"},
       {"code": "1130", "name": "Late filing penalty receivable", "parent": "1000", "level": 3, "class": "asset", "normalSide": "debit", "gfsCode": "6208", "active": true, "taxpayerLevel": true, "component": "LFPEN"},
       {"code": "1140", "name": "Other penalties receivable", "parent": "1000", "level": 3, "class": "asset", "normalSide": "debit", "gfsCode": "6208", "active": true, "taxpayerLevel": true, "component": "LRPEN"},
-      {"code": "1150", "name": "Fees receivable", "parent": "1000", "level": 3, "class": "asset", "normalSide": "debit", "gfsCode": "6208", "active": true, "taxpayerLevel": true},
+      {"code": "1150", "name": "Fees receivable", "parent": "1000", "level": 3, "class": "asset", "normalSide": "debit", "gfsCode": "6208", "active": true, "taxpayerLevel": true, "component": "FEE"},
       {"code": "1160", "name": "Plan capital receivable", "parent": "1000", "level": 3, "class": "asset", "normalSide": "debit", "gfsCode": "6208", "active": true, "taxpayerLevel": true, "component": "RPPISTL"},
       {"code": "1170", "name": "Plan interest receivable", "parent": "1000", "level": 3, "class": "asset", "normalSide": "debit", "gfsCode": "6208", "active": true, "taxpayerLevel": true, "component": "RPPIN"},
       {"code": "1180", "name": "Impairment allowance", "parent": "1000", "level": 3, "class": "asset", "normalSide": "credit", "gfsCode": "6208", "active": true},
@@ -149,6 +149,9 @@
       "graceDays": 5, "graceRunsFrom": "due_date", "capRatio": "1",
       "rates": [{"id": "late-payment-interest", "from": "2026-01-01", "value": "0.12"}]
     },
+    "problemPayments": [
+      {"id": "dishonour", "from": "2026-01-01", "value": [{"from": "0", "rate": "0.02", "floor": "25.00"}]}
+    ],
     "penalties": [
       {"kind": "late_filing", "formula": "percent_of_tax", "capRatio": "1", "waiveFirst": 1,
        "rates": [{"id": "late-filing", "from": "2026-01-01", "value": "0.05"}]},
@@ -181,6 +184,8 @@
       {"id": "reverse-allocate-lfpen", "kind": "allocation_reversal", "component": "LFPEN", "debit": "1130", "credit": "2100"},
       {"id": "allocate-lrpen", "kind": "allocation", "component": "LRPEN", "debit": "2100", "credit": "1140"},
       {"id": "reverse-allocate-lrpen", "kind": "allocation_reversal", "component": "LRPEN", "debit": "1140", "credit": "2100"},
+      {"id": "allocate-fee", "kind": "allocation", "component": "FEE", "debit": "2100", "credit": "1150"},
+      {"id": "reverse-allocate-fee", "kind": "allocation_reversal", "component": "FEE", "debit": "1150", "credit": "2100"},
       {"id": "allocate-rppistl", "kind": "allocation", "component": "RPPISTL", "debit": "2100", "credit": "1160"},
       {"id": "reverse-allocate-rppistl", "kind": "allocation_reversal", "component": "RPPISTL", "debit": "1160", "credit": "2100"},
       {"id": "allocate-rppin", "kind": "allocation", "component": "RPPIN", "debit": "2100", "credit": "1170"},
