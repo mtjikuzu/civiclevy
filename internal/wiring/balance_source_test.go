@@ -113,7 +113,7 @@ func a1rPostReturn(t *testing.T, ledger *store.Store, c clock.Clock, pack *count
 	if err := accounting.LoadChart(t.Context(), ledger, pack.Accounting.Chart); err != nil {
 		t.Fatalf("load accounting chart: %v", err)
 	}
-	service, err := accountingMovements(ledger, c, pack, true)
+	service, err := accountingMovements(ledger, c, pack)
 	if err != nil {
 		t.Fatalf("build accounting service: %v", err)
 	}
@@ -256,6 +256,9 @@ func TestA1rIncompleteLedgerFailsBalanceGate(t *testing.T) {
 	c, pack := a1rPack(t)
 	at := c.Now()
 	a1rSeedCase(t, registry, pack, at)
+	if err := storetest.EnableAccountingSimulation(t.Context(), ledger); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := ledger.Exec(t.Context(), `INSERT INTO accounting.handoff_acknowledgement
 		(handoff_reference, source, request_digest, business_references, journal_reference, acknowledged_at)
 		VALUES ('HO-A1R', 'urn:civiclevy:filing', repeat('a', 64), '["x"]'::jsonb, 'JRN-A1R', $1)`, at); err != nil {

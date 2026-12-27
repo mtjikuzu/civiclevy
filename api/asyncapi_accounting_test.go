@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
-	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 )
 
@@ -65,7 +65,7 @@ func TestAccountingCatalogueMatchesHandoffAndReliefContracts(t *testing.T) {
 	for name, raw := range contractObject(t, spec, "#/components/schemas") {
 		validateSchema(spec, asMap(t, raw), name, 0, map[string]bool{}, t.Errorf)
 	}
-	assertSchema(t, spec, "Event", reflect.TypeOf(simulated.OutboxEvent{}), nil, true)
+	assertSchema(t, spec, "Event", reflect.TypeOf(accountingcontract.OutboxEvent{}), nil, true)
 	filingSpec := filingDocument(t)
 	for name, dto := range map[string]any{
 		enforcement.SchemaReliefHoldPlaced: accounting.ReliefHoldEvent{},
@@ -98,8 +98,8 @@ func checkSharedChannels(t *testing.T, spec, filingSpec map[string]any) {
 		{enforcement.ActionReliefHoldPlaced, enforcementChannel, enforcement.Source, enforcement.SchemaReliefHoldPlaced},
 		{enforcement.ActionReliefHoldLifted, enforcementChannel, enforcement.Source, enforcement.SchemaReliefHoldLifted},
 		{filing.ActionLiabilityHandoffRequested, "handoff", filing.Source, filing.SchemaLiabilityHandoffRequested},
-		{simulated.ActionLiabilityHandoffAcknowledged, accountingChannel, simulated.Source, filing.SchemaLiabilityHandoffAcknowledged},
-		{simulated.ActionLiabilityHandoffRefused, accountingChannel, simulated.Source, filing.SchemaLiabilityHandoffRefused},
+		{accountingcontract.ActionLiabilityHandoffAcknowledged, accountingChannel, accountingcontract.Source, filing.SchemaLiabilityHandoffAcknowledged},
+		{accountingcontract.ActionLiabilityHandoffRefused, accountingChannel, accountingcontract.Source, filing.SchemaLiabilityHandoffRefused},
 	} {
 		channel := contractObject(t, spec, "#/channels/"+tc.channel)
 		if channel["x-source"] != tc.source || channel["address"] != contractObject(t, filingSpec, "#/channels/"+tc.channel)["address"] {
@@ -151,7 +151,7 @@ func TestAccountingRepliesReachFiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ackEvent, err := simulated.NewEvent("evt-ack", simulated.ActionLiabilityHandoffAcknowledged, handoff, 1, 1, at, ack)
+	ackEvent, err := accountingcontract.NewEvent("evt-ack", accountingcontract.ActionLiabilityHandoffAcknowledged, handoff, 1, 1, at, ack)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestAccountingRepliesReachFiling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refusalEvent, err := simulated.NewEvent("evt-refusal", simulated.ActionLiabilityHandoffRefused, handoff, 1, 2, at, refusal)
+	refusalEvent, err := accountingcontract.NewEvent("evt-refusal", accountingcontract.ActionLiabilityHandoffRefused, handoff, 1, 2, at, refusal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,9 +221,9 @@ func TestLiabilitySettlementChangedCatalogue(t *testing.T) {
 	checkBalanceEnvelope(t, action, payload.LiabilityReference, payload.Revision, payload)
 }
 
-func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, payload simulated.Payload) {
+func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, payload accountingcontract.Payload) {
 	t.Helper()
-	event, err := simulated.NewEvent("balance", action, subject, revision, 1,
+	event, err := accountingcontract.NewEvent("balance", action, subject, revision, 1,
 		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)
@@ -236,7 +236,7 @@ func TestStatementIssuedCatalogue(t *testing.T) {
 	const action = "statement_issued"
 	var payload accounting.StatementIssued
 	readPublishedFixture(t, "statements", action, "StatementIssued", &payload)
-	event, err := simulated.NewEvent("statement", action, payload.TaxpayerReference, 1, 1,
+	event, err := accountingcontract.NewEvent("statement", action, payload.TaxpayerReference, 1, 1,
 		time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestChargePostedCatalogue(t *testing.T) {
 	const action = "charge_posted"
 	var payload accounting.ChargePosted
 	readPublishedFixture(t, "charges", action, "ChargePosted", &payload)
-	event, err := simulated.NewEvent("charge", action, payload.LiabilityReference, 2, 1,
+	event, err := accountingcontract.NewEvent("charge", action, payload.LiabilityReference, 2, 1,
 		time.Date(2026, 1, 31, 23, 30, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)
@@ -262,7 +262,7 @@ func TestArrearsEscalatedCatalogue(t *testing.T) {
 	const action = "arrears_escalated"
 	var payload accounting.ArrearsEscalated
 	readPublishedFixture(t, "arrears", action, "ArrearsEscalated", &payload)
-	event, err := simulated.NewEvent("arrears", action, payload.AccountReference, 3, 1,
+	event, err := accountingcontract.NewEvent("arrears", action, payload.AccountReference, 3, 1,
 		time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +275,7 @@ func readPublishedFixture[T any](t *testing.T, channel, action, schema string, p
 	link := "#/channels/" + channel
 	spec := readEventCatalogue(t, accountingCatalogue)
 	op := contractObject(t, spec, "#/operations/"+channel)
-	if op["action"] != "send" || asMap(t, op["channel"])["$ref"] != link || contractObject(t, spec, link)["x-source"] != simulated.Source {
+	if op["action"] != "send" || asMap(t, op["channel"])["$ref"] != link || contractObject(t, spec, link)["x-source"] != accountingcontract.Source {
 		t.Errorf("incorrect %s channel or operation %v", channel, op)
 	}
 	ref := link + "/messages/" + action
@@ -303,7 +303,7 @@ func TestPeriodClosedCatalogue(t *testing.T) {
 	var payload accounting.PeriodClosed
 	readPublishedFixture(t, channel, action, "PeriodClosed", &payload)
 	assertSchema(t, readEventCatalogue(t, accountingCatalogue), "TreasuryTotal", reflect.TypeFor[accounting.TreasuryTotal](), nil, true)
-	event, err := simulated.NewEvent("close", action, payload.Period, 3, 1, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), payload)
+	event, err := accountingcontract.NewEvent("close", action, payload.Period, 3, 1, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestFiscalYearClosedCatalogue(t *testing.T) {
 	const channel = "periods"
 	var payload accounting.FiscalYearClosed
 	readPublishedFixture(t, channel, action, "FiscalYearClosed", &payload)
-	event, err := simulated.NewEvent("year", action, strconv.Itoa(payload.FiscalYear), 4, 1, time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC), payload)
+	event, err := accountingcontract.NewEvent("year", action, strconv.Itoa(payload.FiscalYear), 4, 1, time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -49,9 +49,9 @@ func inspectSourcePaths(t *testing.T, paths []string, inventory *messageInventor
 }
 
 func producerName(pkg, name string) bool {
-	// Protected reads and refusals are audit-only. Filing publishes through
-	// its own outbox catalogue, not the registry's.
-	if pkg == "audit" || pkg == "filing" {
+	// Protected reads and refusals are audit-only. Filing and Accounting
+	// each publish through their own independently checked catalogue.
+	if pkg == "audit" || pkg == "filing" || pkg == "accountingcontract" {
 		return false
 	}
 	return strings.HasPrefix(name, "Action") || strings.HasPrefix(name, "HistoryAction") ||

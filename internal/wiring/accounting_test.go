@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	ledger "github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -22,6 +23,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 const (
@@ -68,10 +70,14 @@ func openAccountingModuleStores(t *testing.T) (string, *store.Store, *store.Stor
 func newAccountingDispatcher(t *testing.T, dir string, c clock.Clock) (*store.Store, *store.Store, *store.Store, *delivery.Dispatcher) {
 	t.Helper()
 	_, registryStore, filingStore, accountingStore := openAccountingModuleStores(t)
-	env := map[string]string{"CIVICLEVY_ACCOUNTING_DIR": dir}
+	if err := storetest.EnableAccountingSimulation(t.Context(), accountingStore); err != nil {
+		t.Fatal(err)
+	}
+	double := accounting.NewReceiver(accountingStore, c, accounting.WithFixtureDirectory(dir))
+	config := applyBuildOptions([]BuildOption{WithHandoffDoubleForTest(double)})
 	dispatcher, err := buildEventDeliveryWithModules(registryStore,
-		deliveryModuleStores{filing: filingStore, accounting: accountingStore},
-		c, func(key string) string { return env[key] }, slog.New(slog.DiscardHandler), nil)
+		deliveryModuleStores{filing: filingStore, accounting: accountingStore, handoffDouble: config.handoffDouble},
+		c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatalf("build event delivery: %v", err)
 	}
@@ -258,7 +264,7 @@ func insertAccountingAcknowledgement(t *testing.T, st *store.Store,
 	if err := st.QueryRow(t.Context(), `SELECT nextval('accounting.outbox_sequence_seq')`).Scan(&sequence); err != nil {
 		t.Fatalf("next accounting outbox sequence: %v", err)
 	}
-	event, err := accounting.NewEvent(eventID, accounting.ActionLiabilityHandoffAcknowledged,
+	event, err := accountingcontract.NewEvent(eventID, accounting.ActionLiabilityHandoffAcknowledged,
 		handoffRef, 1, sequence, at, accounting.LiabilityHandoffAcknowledged{
 			SchemaID:           accounting.SchemaLiabilityHandoffAcknowledged,
 			SchemaVersion:      1,
@@ -299,7 +305,7 @@ func accountingOutboxCount(t *testing.T, st *store.Store, action string) int {
 	var count int
 	if err := st.QueryRow(t.Context(),
 		`SELECT count(*) FROM accounting.outbox WHERE event_type = $1`,
-		accounting.EventType(action)).Scan(&count); err != nil {
+		accountingcontract.EventType(action)).Scan(&count); err != nil {
 		t.Fatalf("count accounting outbox: %v", err)
 	}
 	return count
@@ -430,7 +436,7 @@ func countRows(t *testing.T, st *store.Store, query string, args ...any) int64 {
 func assertAccountingSourceDescriptor(t *testing.T, accountingStore *store.Store) {
 	t.Helper()
 	source := accountingOutboxSource(accountingStore)
-	if source.Name != accounting.SourceName || source.CloudEventsSource != accounting.Source ||
+	if source.Name != accountingcontract.SourceName || source.CloudEventsSource != accountingcontract.Source ||
 		source.Store != accountingStore ||
 		source.Tables.Outbox != "accounting.outbox" ||
 		source.Tables.Deliveries != "accounting.event_delivery" ||
@@ -455,7 +461,7 @@ func assertAccountingAckEnvelope(t *testing.T, accountingStore *store.Store, sou
 	if err != nil {
 		t.Fatalf("Decode accounting envelope: %v", err)
 	}
-	if decoded.ID == "" || decoded.Source != accounting.Source ||
+	if decoded.ID == "" || decoded.Source != accountingcontract.Source ||
 		decoded.Action != accounting.ActionLiabilityHandoffAcknowledged || decoded.PayloadError != nil {
 		t.Fatalf("decoded accounting event = %+v", decoded)
 	}
@@ -535,7 +541,7 @@ func assertFixtureRefusal(t *testing.T, dispatcher *delivery.Dispatcher, account
 	var refusalData []byte
 	if err := accountingStore.QueryRow(t.Context(),
 		`SELECT data FROM accounting.outbox WHERE event_type = $1`,
-		accounting.EventType(accounting.ActionLiabilityHandoffRefused)).Scan(&refusalData); err != nil {
+		accountingcontract.EventType(accounting.ActionLiabilityHandoffRefused)).Scan(&refusalData); err != nil {
 		t.Fatalf("read refusal payload: %v", err)
 	}
 	var refusal accounting.LiabilityHandoffRefused

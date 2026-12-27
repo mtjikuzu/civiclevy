@@ -19,7 +19,7 @@ func TestPaymentsReleasesFilingRefundHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	finishHandoffImport(t, &Stores{Filing: filingStore, Accounting: st}, pack, c)
-	receiver, err := newAccountingReceiver(deliveryModuleStores{accounting: st, accountingMode: AccountingModeReal}, c, pack, nil)
+	receiver, err := newAccountingReceiver(deliveryModuleStores{accounting: st}, c, pack)
 	if err != nil {
 		t.Fatal(err)
 	}

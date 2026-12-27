@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 var twinInstant = time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
@@ -335,9 +337,12 @@ func TestHandoffContractTwin(t *testing.T) {
 	if err := accounting.LoadChart(t.Context(), st, pack.Accounting.Chart); err != nil {
 		t.Fatalf("load chart: %v", err)
 	}
-	service, err := accountingMovements(st, c, pack, true)
+	service, err := accountingMovements(st, c, pack)
 	if err != nil {
 		t.Fatalf("configure accounting movements: %v", err)
+	}
+	if err := storetest.EnableAccountingSimulation(t.Context(), st); err != nil {
+		t.Fatal(err)
 	}
 	simulatedReceiver := simulated.NewReceiver(st, c)
 	realReceiver := accounting.HandoffReceiver{
@@ -455,8 +460,8 @@ func realHandoffReply(t *testing.T, st *store.Store, mark int64, sequence, step 
 	rows, err := st.Query(t.Context(), `SELECT event_type, data FROM accounting.outbox
 		WHERE id > $1 AND event_type IN ($2, $3) ORDER BY id`,
 		mark,
-		simulated.EventType(simulated.ActionLiabilityHandoffAcknowledged),
-		simulated.EventType(simulated.ActionLiabilityHandoffRefused))
+		accountingcontract.EventType(simulated.ActionLiabilityHandoffAcknowledged),
+		accountingcontract.EventType(simulated.ActionLiabilityHandoffRefused))
 	if err != nil {
 		t.Fatalf("%s/%s: read real reply: %v", sequence, step, err)
 	}
@@ -485,7 +490,7 @@ func realHandoffReply(t *testing.T, st *store.Store, mark int64, sequence, step 
 
 func decodeHandoffTwinReply(eventType string, data []byte) (handoffTwinReply, error) {
 	switch eventType {
-	case simulated.EventType(simulated.ActionLiabilityHandoffAcknowledged):
+	case accountingcontract.EventType(simulated.ActionLiabilityHandoffAcknowledged):
 		var acknowledged accounting.LiabilityHandoffAcknowledged
 		if err := json.Unmarshal(data, &acknowledged); err != nil {
 			return handoffTwinReply{}, err
@@ -495,7 +500,7 @@ func decodeHandoffTwinReply(eventType string, data []byte) (handoffTwinReply, er
 			Outcome:          simulated.OutcomeAcknowledged,
 			Applied:          acknowledged.BusinessReferences,
 		}, nil
-	case simulated.EventType(simulated.ActionLiabilityHandoffRefused):
+	case accountingcontract.EventType(simulated.ActionLiabilityHandoffRefused):
 		var refused accounting.LiabilityHandoffRefused
 		if err := json.Unmarshal(data, &refused); err != nil {
 			return handoffTwinReply{}, err

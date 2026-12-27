@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 type handoffImportAck struct {
@@ -32,6 +33,14 @@ func (h mapHandoffHistory) HandoffRequest(_ context.Context, reference string) (
 }
 
 func seedImportAcknowledgements(t *testing.T, st *Store, acks []handoffImportAck) {
+	t.Helper()
+	if err := storetest.EnableAccountingSimulation(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	writeImportAcknowledgements(t, st, acks)
+}
+
+func writeImportAcknowledgements(t *testing.T, st *Store, acks []handoffImportAck) {
 	t.Helper()
 	at := time.Date(2026, 2, 16, 12, 0, 0, 0, time.UTC)
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {

@@ -77,12 +77,12 @@ func TestLateFilingAndInterestChargesNotifyOwnerAndReversalCorrects(t *testing.T
 	}
 	seedAccountingOwner(t, registry, instant)
 	dispatcher, err := buildEventDeliveryWithModules(registry,
-		deliveryModuleStores{accounting: accountingStore, accountingMode: AccountingModeReal},
+		deliveryModuleStores{accounting: accountingStore},
 		c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := accountingMovements(accountingStore, c, pack, true)
+	service, err := accountingMovements(accountingStore, c, pack)
 	if err != nil {
 		t.Fatal(err)
 	}
