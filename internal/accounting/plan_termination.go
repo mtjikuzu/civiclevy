@@ -75,14 +75,11 @@ func (s PlanActivations) unwind(ctx context.Context, tx pgx.Tx, service *Service
 	}
 	admitted.poster = journalPoster{service, s.Pack, clock.NewFixedClock(at)}
 	admitted.tx, admitted.eventID, admitted.reference, admitted.penalty = tx, eventID, in.PlanReference, penalty
-	if err := service.DispatchMovement(ctx, MovementInstruction{Kind: planCapitalReversalKind, Source: paymentcontract.Source, unwind: &admitted}); err != nil {
-		return err
+	err := service.DispatchMovement(ctx, MovementInstruction{Kind: planCapitalReversalKind, Source: paymentcontract.Source, unwind: &admitted})
+	if err == nil {
+		err = s.finish(ctx, tx, admitted, key, at)
 	}
-	digest, _ := json.Marshal([2]any{in.PlanReference, penalty}) // A string and an integer always encode.
-	if err := key.recordApplied(ctx, tx, fmt.Sprintf("%x", sha256.Sum256(digest)), admitted.journal.ID, at); err != nil {
-		return err
-	}
-	if err := s.closePlan(ctx, tx, admitted, at); err != nil {
+	if err != nil {
 		return err
 	}
 	return s.PublishUnwound(ctx, tx, eventID, at, PlanJournal{PaymentReply: PaymentReply{domain.VersionOne("PlanUnwound")},
@@ -98,23 +95,17 @@ func (s PlanActivations) admitUnwind(ctx context.Context, tx pgx.Tx, key instruc
 	if _, err := key.lookup(ctx, tx); err != nil { // Serialises two terminations of one plan.
 		return planUnwinding{}, "", err
 	}
-	var accountID int64
-	err := tx.QueryRow(ctx, `SELECT account_id FROM plan_marker WHERE plan_reference=$1`, key.reference).Scan(&accountID)
+	// Row locks follow the order of the tables, so the account is locked before the marker, as activation does.
+	var admitted planUnwinding
+	var state string
+	err := tx.QueryRow(ctx, `SELECT a.id,a.taxpayer_reference,a.tax_type,a.account_reference,m.state
+		FROM taxpayer_account a JOIN plan_marker m ON m.account_id=a.id WHERE m.plan_reference=$1
+		FOR NO KEY UPDATE OF a FOR UPDATE OF m`, key.reference).
+		Scan(&admitted.account.id, &admitted.account.taxpayer, &admitted.account.taxType, &admitted.account.accountReference, &state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return planUnwinding{}, planUnknown, nil
 	}
 	if err != nil {
-		return planUnwinding{}, "", err
-	}
-	admitted := planUnwinding{account: planAccount{id: accountID}}
-	err = tx.QueryRow(ctx, `SELECT taxpayer_reference,tax_type,account_reference FROM taxpayer_account
-		WHERE id=$1 FOR NO KEY UPDATE`, accountID).
-		Scan(&admitted.account.taxpayer, &admitted.account.taxType, &admitted.account.accountReference)
-	if err != nil {
-		return planUnwinding{}, "", err
-	}
-	var state string
-	if err := tx.QueryRow(ctx, `SELECT state FROM plan_marker WHERE plan_reference=$1 FOR UPDATE`, key.reference).Scan(&state); err != nil {
 		return planUnwinding{}, "", err
 	}
 	if state != planStateActive {
@@ -135,29 +126,45 @@ func (s PlanActivations) admitUnwind(ctx context.Context, tx pgx.Tx, key instruc
 	return admitted, "", nil
 }
 
-// closePlan lifts the plan hold and moves the marker to unwound.
-func (s PlanActivations) closePlan(ctx context.Context, tx pgx.Tx, done planUnwinding, at time.Time) error {
-	hold, err := findHold(ctx, tx, s.Pack, paymentcontract.Source, done.reference)
-	if err != nil {
-		return err
-	}
-	if hold.State != holdStateLifted {
-		if _, err := hold.lift(ctx, tx, s.Pack, at, paymentcontract.Source, done.eventID, at); err != nil {
+// finish records the applied instruction, lifts the plan hold and moves the
+// marker to unwound.
+func (s PlanActivations) finish(ctx context.Context, tx pgx.Tx, done planUnwinding, key instructionKey, at time.Time) error {
+	digest, _ := json.Marshal([2]any{done.reference, done.penalty}) // A string and an integer always encode.
+	for _, step := range []func() error{
+		func() error {
+			return key.recordApplied(ctx, tx, fmt.Sprintf("%x", sha256.Sum256(digest)), done.journal.ID, at)
+		},
+		func() error { return s.liftHold(ctx, tx, done, at) },
+		func() error { return s.markUnwound(ctx, tx, done, at) },
+	} {
+		if err := step(); err != nil {
 			return err
 		}
 	}
-	var revision int
-	err = tx.QueryRow(ctx, `UPDATE plan_marker SET state=$2, revision=revision+1
-		WHERE plan_reference=$1 AND state=$3 RETURNING revision`, done.reference, planStateUnwound, planStateActive).Scan(&revision)
-	if err != nil {
-		return err
+	return nil
+}
+
+func (s PlanActivations) liftHold(ctx context.Context, tx pgx.Tx, done planUnwinding, at time.Time) error {
+	hold, err := findHold(ctx, tx, s.Pack, paymentcontract.Source, done.reference)
+	if err == nil && hold.State != holdStateLifted {
+		_, err = hold.lift(ctx, tx, s.Pack, at, paymentcontract.Source, done.eventID, at)
 	}
-	return audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: done.reference, TargetKind: planMarkerKind, TargetRevision: revision, PreviousRevision: revision - 1,
-		PreviousState: planStateActive, NextState: planStateUnwound, Action: planTerminated, Actor: paymentcontract.Source,
-		Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess, CorrelationReference: done.eventID,
-		BasisReference: done.journal.Reference,
-	})
+	return err
+}
+
+func (s PlanActivations) markUnwound(ctx context.Context, tx pgx.Tx, done planUnwinding, at time.Time) error {
+	var revision int
+	err := tx.QueryRow(ctx, `UPDATE plan_marker SET state=$2, revision=revision+1
+		WHERE plan_reference=$1 AND state=$3 RETURNING revision`, done.reference, planStateUnwound, planStateActive).Scan(&revision)
+	if err == nil {
+		err = audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+			Target: done.reference, TargetKind: planMarkerKind, TargetRevision: revision, PreviousRevision: revision - 1,
+			PreviousState: planStateActive, NextState: planStateUnwound, Action: planTerminated, Actor: paymentcontract.Source,
+			Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess, CorrelationReference: done.eventID,
+			BasisReference: done.journal.Reference,
+		})
+	}
+	return err
 }
 
 // unpaidInstalment is what an instalment liability still owes.
