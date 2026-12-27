@@ -20,6 +20,7 @@ type MovementInstruction struct {
 	EventID    string
 	Payment    paymentcontract.Instruction
 	receipt    *receiptPosting
+	allocation *allocationPosting
 	charge     *chargePosting
 	waiver     *waiverPosting
 	assessment *assessmentPosting
@@ -56,9 +57,9 @@ func movementKinds() map[string]movementKind {
 		kinds[kind] = movementKind{source: source, reversal: reversal}
 		kinds[reversal] = movementKind{source: source}
 	}
-	pair("assessment", "assessment_reversal", filing)
+	pair(assessmentKind, assessmentReversalKind, filing)
 	pair(paymentKind, "payment_reversal", payments)
-	pair("allocation", "allocation_reversal", accounting)
+	pair(allocationKind, "allocation_reversal", accounting)
 	pair("reallocation", "reallocation_reversal", accounting)
 	pair("interest", "interest_reversal", accounting)
 	pair("late_payment_penalty", "late_payment_penalty_reversal", accounting)

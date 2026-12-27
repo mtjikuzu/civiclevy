@@ -160,6 +160,8 @@ const (
 	ReasonRegistrationViewNotReady         Code = "registration_view_not_ready"
 	ReasonReturnAlreadyExists              Code = "return_already_exists"
 	ReasonRuleMissing                      Code = "rule_missing"
+	ReasonExtensionAlreadyOpen             Code = "extension_already_open"
+	ReasonLiabilitySettled                 Code = "liability_settled"
 	ReasonExtensionLimitReached            Code = "extension_limit_reached"
 	ReasonHandoffNotRefused                Code = "handoff_not_refused"
 	ReasonExtensionAlreadyPending          Code = "extension_already_pending"
@@ -185,16 +187,18 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
 
-	ReasonJobRunning         Code = "job_running"
-	ReasonTotalsNotCurrent   Code = "totals_not_current"
-	ReasonAlreadyVoted       Code = "already_voted"
-	ReasonBudgetNotApproved  Code = "budget_not_approved"
-	ReasonBudgetVersionStale Code = "budget_version_stale"
-	ReasonCreditReserved     Code = "credit_reserved"
+	ReasonJobRunning             Code = "job_running"
+	ReasonTotalsNotCurrent       Code = "totals_not_current"
+	ReasonAlreadyVoted           Code = "already_voted"
+	ReasonBudgetNotApproved      Code = "budget_not_approved"
+	ReasonBudgetVersionStale     Code = "budget_version_stale"
+	ReasonCreditReserved         Code = "credit_reserved"
+	ReasonStatementAlreadyLoaded Code = "statement_already_loaded"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
 	ReasonApprovalLevelMissing    Code = "approval_level_missing"
+	ReasonMandateActionMissing    Code = "mandate_action_missing"
 	ReasonMandateScopeMissing     Code = "mandate_scope_missing"
 	ReasonOfficeScope             Code = "office_scope"
 	ReasonRoleMissing             Code = "role_missing"
@@ -253,7 +257,7 @@ func AllConflictReasons() []Code {
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
-		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
+		ReasonExtensionAlreadyOpen, ReasonLiabilitySettled, ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonChannelNotAllowed,
 		ReasonBatchNotComplete,
 		ReasonDraftMissing, ReasonDraftNotValid, ReasonElectronicFilingRequired,
@@ -268,6 +272,7 @@ func AllConflictReasons() []Code {
 		ReasonReplayUnavailable,
 		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
+		ReasonStatementAlreadyLoaded,
 	}
 }
 
@@ -275,5 +280,5 @@ func AllConflictReasons() []Code {
 // the OpenAPI contract.
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
-		ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled, ReasonMakerIsApprover, ReasonApprovalLevelMissing}
+		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled, ReasonMakerIsApprover, ReasonApprovalLevelMissing}
 }

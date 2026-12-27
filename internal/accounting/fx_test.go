@@ -79,19 +79,30 @@ func TestForeignReceiptPinsRateAndHoldsUnquotedCash(t *testing.T) {
 	payment["value_date"] = quoteDay
 	payment["settled_amount"] = "1850.02"
 	deliver("gain")
+	unidentified := f.ClearedPayment("quoted-unknown", 10000)
+	unidentified["currency"], unidentified["value_date"] = foreignUnit, quoteDay
+	delete(unidentified, "target")
+	if err := f.deliver(t, "quoted", unidentified); err != nil {
+		t.Fatal(err)
+	}
 	delete(f.Pack.Accounting.FX.Rates[foreignUnit], quoteDay)
 	deliver("replay")
 	payment["payment_reference"] = "held-fx"
 	delete(payment, "target")
 	deliver("suspense")
 	deliver("duplicate")
-	var credits, gains, holds int
+	var credits, gains, holds, items int
 	err := f.st.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM credit),
 		(SELECT count(*) FROM ledger_line l JOIN ledger_entry e ON l.entry_id=e.id
 		 WHERE e.kind='fx_difference' AND l.amount_minor=2 AND l.ledger_account='4140' AND l.side='credit'),
-		(SELECT count(*) FROM receipt WHERE state='suspense' AND credit_id IS NULL AND amount_minor=185002)`).
-		Scan(&credits, &gains, &holds)
-	if err != nil || credits != 1 || gains != 1 || holds != 1 {
-		t.Fatalf("credits=%d gains=%d holds=%d, %v", credits, gains, holds, err)
+		(SELECT count(*) FROM receipt WHERE state='suspense' AND credit_id IS NULL AND amount_minor=185002),
+		(SELECT count(*) FROM suspense_item i JOIN receipt r ON r.id=i.receipt_id
+		 JOIN outbox o ON o.subject=r.payment_reference AND o.data->>'suspense_reference'=i.suspense_reference
+		 WHERE o.event_type='io.civiclevy.accounting.payment_held_in_suspense'
+		   AND ((r.payment_reference='held-fx' AND i.amount_minor=185002 AND r.fx_rate IS NULL)
+		     OR (r.payment_reference='quoted-unknown' AND i.amount_minor=185000 AND r.fx_rate IS NOT NULL)))`).
+		Scan(&credits, &gains, &holds, &items)
+	if err != nil || credits != 1 || gains != 1 || holds != 1 || items != 2 {
+		t.Fatalf("credits=%d gains=%d holds=%d items=%d, %v", credits, gains, holds, items, err)
 	}
 }

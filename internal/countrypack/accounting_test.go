@@ -108,6 +108,7 @@ func TestAccountingRejectsInvalidSettings(t *testing.T) {
 		change func(*AccountingPolicy)
 		want   string
 	}{
+		{"missing suspense age", func(a *AccountingPolicy) { a.Suspense.AlertAfterDays = 0 }, "alertAfterDays"},
 		{"missing reasons", func(a *AccountingPolicy) { a.AdjustmentReasons = nil }, "adjustmentReasons"},
 		{"duplicate reasons", func(a *AccountingPolicy) { a.AdjustmentReasons = []string{"correction", "correction"} }, "adjustmentReasons"},
 		{"duplicate account", func(a *AccountingPolicy) { a.Chart[1].Code = a.Chart[0].Code }, chartSetting},
@@ -210,6 +211,16 @@ func TestAccountingRequiresVoucherTypesByKind(t *testing.T) {
 		})
 		if err == nil || !strings.Contains(err.Error(), "accounting.vouchers.types") {
 			t.Errorf("types %v: got %v", types, err)
+		}
+	}
+}
+
+func TestAccountingExtensionBounds(t *testing.T) {
+	t.Parallel()
+	for _, policy := range []ExtensionPolicy{{}, {3, []int{100, 50, 25}}, {2, []int{100}}, {2, []int{100, 0}}, {1, []int{101}}} {
+		_, err := loadMutated(t, func(m map[string]any) { obj(m, "accounting")["extensions"] = policy })
+		if err == nil || !strings.Contains(err.Error(), "accounting.extensions") {
+			t.Fatalf("policy %+v: %v", policy, err)
 		}
 	}
 }

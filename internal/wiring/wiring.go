@@ -157,12 +157,14 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	writer := audit.NewWriter(c)
-	accountingRequests, err := accounting.NewRequests(config.accountingStore, pack, c).OfficerHandler()
+	requests := accounting.NewRequests(config.accountingStore, pack, c)
+	accountingRequests, err := requests.OfficerHandler()
 	if err != nil {
 		return nil, err
 	}
 	chart := accounting.NewChartHandler(config.accountingStore, pack, writer)
 	periods := accounting.NewPeriodHandler(config.accountingStore, pack, writer)
+	bankStatements := accounting.NewBankStatementHandler(config.accountingStore, pack, c)
 	svc := party.NewService(st, pack, writer, c)
 	if err := svc.SetFieldKeys(getenv("CIVICLEVY_FIELD_KEYS")); err != nil {
 		return nil, err
@@ -182,6 +184,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
+		server.WithRoute(accounting.PaymentExtensionsPath, accountingRequests),
 		server.WithRoute(accounting.PenaltiesPath, accountingRequests),
 		server.WithRoute(accounting.WaiversPath, accountingRequests),
 		server.WithRoute(accounting.ProblemReportsPath, accountingRequests),
@@ -194,7 +197,11 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithRoute(accounting.LedgerInquiryPath, chart),
+		server.WithRoute(accounting.SuspenseItemsPath, chart),
+		server.WithRoute(accounting.SuspenseItemPath, chart),
 		server.WithRoute(accounting.CashJournalPath, chart),
+		server.WithRoute(accounting.BankStatementsPath, bankStatements),
+		server.WithRoute(accounting.BankStatementPath, bankStatements),
 		server.WithRoute(accounting.PeriodPath, periods),
 		server.WithRoute(accounting.TrialBalancePath, periods),
 		server.WithStatusList(signer.StatusHandler(st, c)),
@@ -233,6 +240,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	regOpts = withFilingPreparePort(regOpts, config.filingStore, pack, c)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
+	requests.SetExtensionAuthority(regSvc)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(config.accountingStore, pack, c, AccountScope(regSvc.AccountScopeForService))
 	timelineSvc := audit.NewTimelineService(st, writer, c)

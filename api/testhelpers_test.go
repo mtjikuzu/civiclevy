@@ -79,12 +79,14 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	_, st, accountingStore := apiStores(t)
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
-	accountingRequests, err := accounting.NewRequests(accountingStore, pack, c).OfficerHandler()
+	accountingService := accounting.NewRequests(accountingStore, pack, c)
+	accountingRequests, err := accountingService.OfficerHandler()
 	if err != nil {
 		t.Fatal(err)
 	}
 	chart := accounting.NewChartHandler(accountingStore, pack, writer)
 	periods := accounting.NewPeriodHandler(accountingStore, pack, writer)
+	bankStatements := accounting.NewBankStatementHandler(accountingStore, pack, c)
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	migrationSvc := migration.NewService(st, pack, writer, c)
@@ -96,6 +98,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	regSvc := registration.NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c,
 		registration.WithFilingSimulation(simulatedfiling.NewLocalFilingSimulation()),
 		registration.WithSuspensionFilingPort(simulatedfiling.NewLocalSuspensionFilingAdapter()))
+	accountingService.SetExtensionAuthority(regSvc)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	timelineSvc := audit.NewTimelineService(st, writer, c)
@@ -124,6 +127,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		resolver,
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
+		server.WithRoute(accounting.PaymentExtensionsPath, accountingRequests),
 		server.WithRoute(accounting.PenaltiesPath, accountingRequests),
 		server.WithRoute(accounting.WaiversPath, accountingRequests),
 		server.WithRoute(accounting.WorkPath, accountingRequests),
@@ -140,7 +144,11 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.LedgerAccountsPath, chart),
 		server.WithRoute(accounting.LedgerAccountPath, chart),
 		server.WithRoute(accounting.LedgerInquiryPath, chart),
+		server.WithRoute(accounting.SuspenseItemsPath, chart),
+		server.WithRoute(accounting.SuspenseItemPath, chart),
 		server.WithRoute(accounting.CashJournalPath, chart),
+		server.WithRoute(accounting.BankStatementsPath, bankStatements),
+		server.WithRoute(accounting.BankStatementPath, bankStatements),
 		server.WithRoute(accounting.PeriodPath, periods),
 		server.WithRoute(accounting.TrialBalancePath, periods),
 		server.WithRoute(accounting.JobsPath, jobHandler),

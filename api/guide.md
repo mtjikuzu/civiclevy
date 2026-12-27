@@ -474,6 +474,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `budget_not_approved`
 - `budget_version_stale`
 - `credit_reserved`
+- `statement_already_loaded`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -601,6 +602,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `obligation_not_open`
 - `obligation_waived`
 - `return_already_exists`
+- `extension_already_open`
+- `liability_settled`
 - `extension_limit_reached`
 - `handoff_not_refused`
 - `extension_already_pending`
@@ -639,6 +642,7 @@ Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
 is the `ForbiddenReason` enum in `openapi.yaml`):
 
+- `mandate_action_missing`
 - `mandate_scope_missing`
 - `office_scope`
 - `role_missing`
@@ -656,6 +660,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 
 | Method | Path | operationId |
 | --- | --- | --- |
+| GET | `/api/v1/suspense-items` | `get_api_v1_suspense_items` |
+| GET | `/api/v1/suspense-items/{item}` | `get_api_v1_suspense_items_item` |
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
 | GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
@@ -664,6 +670,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
 | GET | `/api/v1/cash-journals/{bank_account}` | `get_api_v1_cash_journals_bank_account` |
+| POST | `/api/v1/bank-statements` | `post_api_v1_bank_statements` |
+| GET | `/api/v1/bank-statements/{statement}` | `get_api_v1_bank_statements_statement` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -745,6 +753,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/parties/drafts/{id}/evidence` | `post_api_v1_parties_drafts_id_evidence` |
 | POST | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `reviewEvidence` |
 | GET | `/api/v1/parties/drafts/{id}/evidence/{reference}` | `downloadEvidence` |
+| POST | `/api/v1/liabilities/{liability}/payment-extensions` | `post_api_v1_liabilities_liability_payment_extensions` |
 | POST | `/api/v1/revenue-budgets` | `post_api_v1_revenue_budgets` |
 | GET | `/api/v1/revenue-budgets/{budget}` | `get_api_v1_revenue_budgets_budget` |
 | GET | `/api/v1/budget-execution` | `get_api_v1_budget_execution` |
@@ -2532,6 +2541,25 @@ that debits cash and credits three accounts, `opposite_accounts` lists all
 three credits in entry order, each with its ledger account, side and amount.
 Repeated postings to the same account stay separate.
 
+## Bank statements
+
+Treasury officers with `reconcile_bank` permission and an assigned office load
+a CSV statement with `POST /api/v1/bank-statements` as a multipart request
+carrying `bank_account` and a `file` part. The CSV starts with
+`sequence_no,statement_on,opening_balance,closing_balance` and one statement
+row, then `entry_reference,value_on,amount,reference_text` and one row per
+entry. Signed amounts are decimal strings at the pack scale.
+
+Each bank account loads statements in sequence from 1. An already loaded file
+returns `409 statement_already_loaded`; a skipped or repeated sequence returns
+`422 sequence_gap` at `/sequence_no`; an opening balance that differs from the
+previous closing balance returns `422 opening_balance_mismatch` at
+`/opening_balance`; a repeated entry reference returns
+`422 duplicate_entry_reference` at `/lines`; and lines that do not sum from
+opening to closing return `422 statement_total_mismatch` at `/closing_balance`
+without storing a row. Read a loaded statement and its lines with
+`GET /api/v1/bank-statements/BS-1`.
+
 ## Register data quality
 
 Any authenticated principal can export anonymous counts with
@@ -2590,6 +2618,23 @@ to that path. Downloads leave the queue unchanged. After printing, POST
 The letter leaves the pending list and the first batch stays on record even
 if another officer repeats the command. An out-of-office reference returns 404.
 
+## Suspense queue
+
+When cleared evidence identifies no account, Accounting debits the bank's cash
+account, credits suspense and publishes `payment_held_in_suspense` v1 with the
+payment and suspense references. The receipt and unallocated item retain the
+bank value date and any optional `payer_text`. Replaying the payment creates
+no second item.
+
+Officers with `read_account` and an assigned office can read the shared queue.
+`GET /api/v1/suspense-items` returns up to 100 unallocated items, oldest bank
+value date first. Pass the last `suspense_reference` as `?after=SUS-1` for the
+next page. Use `GET /api/v1/suspense-items/SUS-1` for one item.
+The daily `suspense_ageing` job sets `alerted_at` once when the pack-local
+date is more than `accounting.suspense.alertAfterDays` days after the value
+date. With the illustrative 30-day setting, a 1 March receipt first qualifies
+on 1 April. An alert leaves the item unallocated.
+
 ## Simulated Payments
 
 Only a `service` principal can `POST /api/v1/simulated-payments/messages`.
@@ -2605,7 +2650,8 @@ problem reports, refund instructions and plan instructions. It does not capture 
   "currency": "example",
   "value_date": "2026-12-12",
   "channel": "bank_transfer",
-  "bank_account": "BANK-1",
+  "bank_account": "collections",
+  "payer_text": "Example remittance",
   "target": {"registration_reference": "CLREG-0000000000000001", "tax_type": "vat"}
 }
 ```
@@ -2657,6 +2703,36 @@ all amounts and ISO calendar dates for instalments.
 A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
 Delivery to Accounting happens separately.
+
+## Payment due-date extensions
+
+A taxpayer, an agent with a current `request_extension` mandate for the tax
+type, or an accounting officer in the account office can send
+`POST /api/v1/liabilities/LIAB-1/payment-extensions` with an optional
+`Idempotency-Key` and the next sequence number.
+
+```json
+{"sequence":1,"reason":"Awaiting a remittance"}
+```
+
+The response contains a submitted `payment_extension` request at revision 2.
+Its payload shows `previous_due_on`, the proposed `due_on` and the percentage
+of the tax period. A supervisor uses the accounting request decision route.
+Only final approval appends the payment date. The statutory and filing dates
+stay unchanged. To correct a returned request, include its `request_reference`
+and current `revision` with the corrected reason on the same route.
+
+In the illustrative Example pack, `accounting.extensions` allows two grants.
+For a monthly liability due on 25 March, 100% moves payment to 25 April.
+The next 50% adds 15 days, to 10 May. Whole months clamp to the last day
+of a shorter month. A fractional month uses the actual days to the next
+monthly anniversary, rounding a partial day up. A non-calendar period
+uses its actual day count.
+
+A second open request returns `409 extension_already_open`. Rejection
+frees that sequence. After two grants the response is
+`409 extension_limit_reached`. With no outstanding amount it is
+`409 liability_settled`. A blank reason returns `422 reason_required`.
 
 ## Problem payments
 
