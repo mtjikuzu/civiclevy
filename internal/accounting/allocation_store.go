@@ -114,7 +114,7 @@ type settlementChange struct {
 // component left untouched by this credit. The line triggers have run.
 func updateSettlements(ctx context.Context, tx pgx.Tx, entryID int64) ([]settlementChange, error) {
 	rows, err := tx.Query(ctx, `WITH touched AS (
-		SELECT DISTINCT l.id,l.revision FROM allocation a JOIN liability l ON l.id=a.liability_id
+		SELECT DISTINCT l.id,l.revision FROM ledger_line a JOIN liability l ON l.id=a.liability_id
 		WHERE a.entry_id=$1
 	)
 	UPDATE liability l SET revision=l.revision+1, settlement=CASE WHEN EXISTS (
