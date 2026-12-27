@@ -161,6 +161,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		dailyJobs = append(dailyJobs,
 			accounting.SuspenseAgeing{Store: stores.Accounting, Pack: pack, Clock: c},
 			accounting.ProjectionReconciliation{Store: stores.Accounting, Pack: pack, Clock: c},
+			accounting.FourStreamReconciliation{Store: stores.Accounting, Pack: pack, Clock: c},
 			accounting.Charges{Store: stores.Accounting, Pack: pack, Clock: c},
 			accounting.HoldExpiry{Store: stores.Accounting, Pack: pack, Clock: c},
 			accounting.ArrearsEscalation{Store: stores.Accounting, Pack: pack, Clock: c},
