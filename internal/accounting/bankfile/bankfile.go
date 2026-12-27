@@ -36,6 +36,16 @@ const (
 	ReasonStatementTotalMismatch  = "statement_total_mismatch"
 )
 
+// JSON pointers carried by a parse error.
+const (
+	pointerFile           = "/file"
+	pointerLines          = "/lines"
+	pointerSequenceNo     = "/sequence_no"
+	pointerStatementOn    = "/statement_on"
+	pointerOpeningBalance = "/opening_balance"
+	pointerClosingBalance = "/closing_balance"
+)
+
 // Error reports a statement file that cannot be loaded, with its field pointer
 // and stable reason.
 type Error struct {
@@ -59,10 +69,10 @@ func ParseCSV(data []byte, scale int) (Statement, error) {
 	reader.FieldsPerRecord = len(statementHeader)
 	records, err := reader.ReadAll()
 	if err != nil || len(records) < 3 {
-		return Statement{}, issue("/file", ReasonFileMalformed, "statement file must be a readable CSV with a statement row and a line header")
+		return Statement{}, issue(pointerFile, ReasonFileMalformed, "statement file must be a readable CSV with a statement row and a line header")
 	}
 	if !sameFields(records[0], statementHeader) || !sameFields(records[2], lineHeader) {
-		return Statement{}, issue("/file", ReasonFileMalformed, "statement file header does not match the statement column layout")
+		return Statement{}, issue(pointerFile, ReasonFileMalformed, "statement file header does not match the statement column layout")
 	}
 	result, err := parseStatementRow(records[1], scale)
 	if err != nil {
@@ -80,19 +90,19 @@ func ParseCSV(data []byte, scale int) (Statement, error) {
 func parseStatementRow(row []string, scale int) (Statement, error) {
 	sequence, err := strconv.ParseInt(strings.TrimSpace(row[0]), 10, 32)
 	if err != nil || sequence < 1 {
-		return Statement{}, issue("/sequence_no", ReasonFileMalformed, "statement sequence_no must be a positive integer")
+		return Statement{}, issue(pointerSequenceNo, ReasonFileMalformed, "statement sequence_no must be a positive integer")
 	}
 	statementOn, err := parseDate(row[1])
 	if err != nil {
-		return Statement{}, issue("/statement_on", ReasonFileMalformed, "statement_on must be a date in YYYY-MM-DD format")
+		return Statement{}, issue(pointerStatementOn, ReasonFileMalformed, "statement_on must be a date in YYYY-MM-DD format")
 	}
 	opening, err := parseMoney(row[2], scale)
 	if err != nil {
-		return Statement{}, issue("/opening_balance", ReasonFileMalformed, "opening_balance must be a decimal at the pack scale")
+		return Statement{}, issue(pointerOpeningBalance, ReasonFileMalformed, "opening_balance must be a decimal at the pack scale")
 	}
 	closing, err := parseMoney(row[3], scale)
 	if err != nil {
-		return Statement{}, issue("/closing_balance", ReasonFileMalformed, "closing_balance must be a decimal at the pack scale")
+		return Statement{}, issue(pointerClosingBalance, ReasonFileMalformed, "closing_balance must be a decimal at the pack scale")
 	}
 	return Statement{
 		SequenceNo: int(sequence), StatementOn: statementOn,
@@ -109,7 +119,7 @@ func parseLines(rows [][]string, scale int) ([]Line, error) {
 			return nil, err
 		}
 		if references[line.EntryReference] {
-			return nil, issue("/lines", ReasonDuplicateEntryReference, "each statement line must have a unique entry_reference")
+			return nil, issue(pointerLines, ReasonDuplicateEntryReference, "each statement line must have a unique entry_reference")
 		}
 		references[line.EntryReference] = true
 		lines = append(lines, line)
@@ -120,15 +130,15 @@ func parseLines(rows [][]string, scale int) ([]Line, error) {
 func parseLine(row []string, scale int) (Line, error) {
 	reference := strings.TrimSpace(row[0])
 	if reference == "" {
-		return Line{}, issue("/lines", ReasonFileMalformed, "entry_reference must not be blank")
+		return Line{}, issue(pointerLines, ReasonFileMalformed, "entry_reference must not be blank")
 	}
 	valueOn, err := parseDate(row[1])
 	if err != nil {
-		return Line{}, issue("/lines", ReasonFileMalformed, "value_on must be a date in YYYY-MM-DD format")
+		return Line{}, issue(pointerLines, ReasonFileMalformed, "value_on must be a date in YYYY-MM-DD format")
 	}
 	amount, err := parseSignedMoney(row[2], scale)
 	if err != nil {
-		return Line{}, issue("/lines", ReasonFileMalformed, "amount must be a signed decimal at the pack scale")
+		return Line{}, issue(pointerLines, ReasonFileMalformed, "amount must be a signed decimal at the pack scale")
 	}
 	return Line{
 		EntryReference: reference, ValueOn: valueOn,
@@ -142,11 +152,11 @@ func (s Statement) check() error {
 	for _, line := range s.Lines {
 		var ok bool
 		if total, ok = addChecked(total, line.Amount); !ok {
-			return issue("/closing_balance", ReasonFileMalformed, "statement amounts exceed the supported range")
+			return issue(pointerClosingBalance, ReasonFileMalformed, "statement amounts exceed the supported range")
 		}
 	}
 	if total != s.ClosingBalance {
-		return issue("/closing_balance", ReasonStatementTotalMismatch, "statement lines must sum from the opening to the closing balance")
+		return issue(pointerClosingBalance, ReasonStatementTotalMismatch, "statement lines must sum from the opening to the closing balance")
 	}
 	return nil
 }
