@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	problemKind     = "problem_payment"
-	problemReported = "reported"
-	problemVerified = "verified"
-	problemReversed = "reversed"
-	problemClosed   = "closed"
+	problemKind            = "problem_payment"
+	problemDecisionPointer = "/decision"
+	problemReported        = "reported"
+	problemVerified        = "verified"
+	problemReversed        = "reversed"
+	problemClosed          = "closed"
 )
 
 type problemPayment struct {
@@ -31,6 +32,8 @@ type problemPayment struct {
 	State         string             `json:"state"`
 	Revision      int                `json:"revision"`
 	Reason        string             `json:"reason,omitempty"`
+	Evidence      string             `json:"evidence,omitempty"`
+	ClosedBy      domain.PrincipalID `json:"closed_by,omitempty"`
 	AuditReferral bool               `json:"audit_referral"`
 	reversed      bool
 }
@@ -39,6 +42,7 @@ type problemDecision struct {
 	Revision int    `json:"revision"`
 	Decision string `json:"decision"`
 	Reason   string `json:"reason"`
+	Evidence string `json:"evidence"`
 }
 
 func alreadyReversed() error {
@@ -48,31 +52,27 @@ func alreadyReversed() error {
 func (p problemPayment) decide(actor domain.PrincipalID, d problemDecision) (problemPayment, error) {
 	switch {
 	case actor == p.ReportedBy:
-		return p, domain.NewForbidden("reporter_is_verifier", "/decision", "A different officer must review the report.")
+		return p, domain.NewForbidden("reporter_is_verifier", problemDecisionPointer, "A different officer must review the report.")
 	case d.Revision < 1:
 		return p, requestIssues{{Pointer: "/revision", Reason: string(domain.CodeInvalid), Detail: "Supply a positive revision."}}
 	case p.Revision != d.Revision:
 		return p, revisionConflict()
-	case p.State != problemReported:
-		return p, domain.NewConflict(domain.ReasonInvalidState, "/state", "Only a reported problem can be reviewed.")
+	case p.State != problemReported && (d.Decision != "close" || !p.canClose()):
+		return p, domain.NewConflict(domain.ReasonInvalidState, "/state", "This decision is unavailable in the current state.")
 	}
 	p.Reason = strings.TrimSpace(d.Reason)
-	p.DecidedBy = actor
 	switch d.Decision {
 	case "verify":
 		if p.reversed {
 			return p, alreadyReversed()
 		}
-		p.State = problemVerified
+		p.DecidedBy, p.State = actor, problemVerified
+		return p, nil
 	case "close":
-		if p.Reason == "" {
-			return p, requestIssues{missingReason("Explain why the report is closed.")}
-		}
-		p.State = problemClosed
+		return p.close(actor, strings.TrimSpace(d.Evidence))
 	default:
-		return p, requestIssues{{Pointer: "/decision", Reason: string(domain.CodeInvalid), Detail: "Choose verify or close."}}
+		return p, requestIssues{{Pointer: problemDecisionPointer, Reason: string(domain.CodeInvalid), Detail: "Choose verify or close."}}
 	}
-	return p, nil
 }
 
 func (p problemPayment) record(ctx context.Context, tx pgx.Tx, c clock.Clock, event audit.Event, previous string) error {
@@ -183,7 +183,7 @@ func (s *Requests) reviewProblem(ctx context.Context, tx pgx.Tx, event audit.Eve
 	if err != nil {
 		return p, err
 	}
-	if err := p.saveDecision(ctx, tx); err != nil {
+	if err := p.saveDecision(ctx, tx, current.State); err != nil {
 		return p, err
 	}
 	if err := p.record(ctx, tx, s.clock, event, current.State); err != nil {
@@ -208,4 +208,27 @@ func (s *Requests) reviewProblem(ctx context.Context, tx pgx.Tx, event audit.Eve
 func (p problemPayment) requiresReversal() bool {
 	return p.State == problemVerified && p.SourceParty == "taxpayer" &&
 		(p.Class == "dishonoured" || p.Class == "fraudulent")
+}
+
+func (p problemPayment) canClose() bool {
+	return p.State == problemReversed || (p.State == problemVerified && p.Class != "written_back" && !p.requiresReversal())
+}
+
+func (p problemPayment) close(actor domain.PrincipalID, evidence string) (problemPayment, error) {
+	if p.Reason == "" {
+		return p, requestIssues{missingReason("Explain why the report is closed.")}
+	}
+	if p.AuditReferral && actor == p.DecidedBy {
+		return p, domain.NewForbidden("verifier_is_closer", problemDecisionPointer, "Another officer must record the referral outcome.")
+	}
+	if (p.Class == "unclaimed" || p.Class == "fraudulent") && evidence == "" {
+		return p, requestIssues{{Pointer: "/evidence", Reason: "evidence_required", Detail: "Supply custody evidence or the outcome of the fraud referral."}}
+	}
+	if p.State == problemReported {
+		p.DecidedBy = actor
+	} else {
+		p.ClosedBy = actor
+	}
+	p.Evidence, p.State = evidence, problemClosed
+	return p, nil
 }

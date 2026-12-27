@@ -14,7 +14,7 @@ func TestReferenceAllocationPolicy(t *testing.T) {
 	}
 	got := p.Accounting.Allocation
 	tiers := []string{"due_date", "liability_type", "tax_type", "period"}
-	components := []string{interestComponent, "RPPIN", "LPPEN", "LFPEN", "LRPEN", "TAXLB", "RPPISTL", "SUSPS"}
+	components := []string{interestComponent, "RPPIN", "LPPEN", "LFPEN", "LRPEN", "FEE", "TAXLB", "RPPISTL", "SUSPS"}
 	if !slices.Equal(got.Tiers, tiers) || !slices.Equal(got.ComponentOrder, components) {
 		t.Errorf("unexpected allocation order: %+v", got)
 	}
