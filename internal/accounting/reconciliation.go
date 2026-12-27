@@ -27,7 +27,7 @@ type ReconciliationDifference struct {
 }
 
 func isReconciliationKind(kind string) bool {
-	return kind == projectionReconciliationKind
+	return kind == projectionReconciliationKind || kind == fourStreamKind
 }
 
 func readReconciliationRun(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, id int64) (ReconciliationRun, error) {

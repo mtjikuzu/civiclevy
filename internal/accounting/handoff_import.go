@@ -22,14 +22,21 @@ type HandoffHistory interface {
 	HandoffRequest(ctx context.Context, handoffReference string) ([]byte, error)
 }
 
-// ImportProgress counts committed handoffs and their Filing entries across runs.
+// ImportProgress combines the replay watermark with the closing comparison.
 type ImportProgress struct {
-	State            string `json:"state"`
-	HandoffReference string `json:"handoff_reference"`
-	JournalReference string `json:"journal_reference"`
-	HandoffsImported int64  `json:"handoffs_imported"`
-	EntriesImported  int64  `json:"entries_imported"`
-	Revision         int    `json:"revision"`
+	State                     string `json:"state"`
+	HandoffReference          string `json:"handoff_reference"`
+	JournalReference          string `json:"journal_reference"`
+	HandoffsImported          int64  `json:"handoffs_imported"`
+	EntriesImported           int64  `json:"entries_imported"`
+	SimulatedHandoffs         int64  `json:"simulated_handoffs"`
+	SimulatedEntries          int64  `json:"simulated_entries"`
+	SimulatedAcknowledgements int64  `json:"simulated_acknowledgements"`
+	RealHandoffs              int64  `json:"real_handoffs"`
+	RealEntries               int64  `json:"real_entries"`
+	RealAcknowledgements      int64  `json:"real_acknowledgements"`
+	MismatchBusinessReference string `json:"mismatch_business_reference,omitempty"`
+	Revision                  int    `json:"revision"`
 }
 
 type acknowledgedHandoff struct {
@@ -59,16 +66,23 @@ func (r HandoffReceiver) Import(ctx context.Context, history HandoffHistory) (Jo
 }
 
 func (r HandoffReceiver) importRun(ctx context.Context, w *JobWorker) (JobRun, error) {
+	if err := CheckImportMismatch(ctx, w.db); err != nil {
+		return JobRun{}, err
+	}
 	last, err := scanJob(w.db.QueryRow(ctx, "SELECT "+jobColumns+
 		" FROM accounting.job_run WHERE kind=$1 ORDER BY id DESC LIMIT 1", handoffImportKind))
 	if err == nil {
 		if last.State != finished {
 			return last, nil
 		}
-		var pending bool
-		err = w.db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM handoff_acknowledgement a WHERE "+unimported+")",
-			handoffSource, handoffMessage, w.clock.Now()).Scan(&pending)
-		if err != nil || !pending {
+		// Recheck even an idle import. The simulation may have committed
+		// evidence behind the watermark, or this run may predate the check.
+		report, err := r.compareImport(ctx, w.db, w.clock.Now())
+		if err != nil {
+			return JobRun{}, err
+		}
+		progress, err := readImportProgress(ctx, w.db)
+		if err != nil || (report.MismatchBusinessReference == "" && progress.State == finished) {
 			return last, err
 		}
 	} else if !errors.Is(err, domain.ErrNotFound) {
@@ -85,8 +99,14 @@ func (r HandoffReceiver) importRun(ctx context.Context, w *JobWorker) (JobRun, e
 // The worker fences each state change and commits it with the job transition.
 // A competing importer cannot mark a live run stopped.
 func setImportState(ctx context.Context, tx pgx.Tx, state string) error {
+	if state == finished {
+		_, err := tx.Exec(ctx, `UPDATE import_progress SET state=$1, revision=revision+1 WHERE singleton`, state)
+		return err
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO import_progress (state) VALUES ($1)
 		ON CONFLICT (singleton) DO UPDATE SET state=excluded.state,
+		simulated_handoffs=0, simulated_entries=0, simulated_acknowledgements=0,
+		real_handoffs=0, real_entries=0, real_acknowledgements=0,
 		revision=import_progress.revision+1`, state)
 	return err
 }
@@ -94,8 +114,12 @@ func setImportState(ctx context.Context, tx pgx.Tx, state string) error {
 func readImportProgress(ctx context.Context, q store.DBTX) (ImportProgress, error) {
 	var p ImportProgress
 	err := q.QueryRow(ctx, `SELECT state, handoff_reference, journal_reference, handoffs_imported,
-		entries_imported, revision FROM import_progress WHERE singleton`).Scan(&p.State, &p.HandoffReference,
-		&p.JournalReference, &p.HandoffsImported, &p.EntriesImported, &p.Revision)
+		entries_imported, revision, simulated_handoffs, simulated_entries, simulated_acknowledgements,
+		real_handoffs, real_entries, real_acknowledgements, mismatch_business_reference
+		FROM import_progress WHERE singleton`).Scan(&p.State, &p.HandoffReference,
+		&p.JournalReference, &p.HandoffsImported, &p.EntriesImported, &p.Revision,
+		&p.SimulatedHandoffs, &p.SimulatedEntries, &p.SimulatedAcknowledgements,
+		&p.RealHandoffs, &p.RealEntries, &p.RealAcknowledgements, &p.MismatchBusinessReference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ImportProgress{State: importPending}, nil
 	}
@@ -107,7 +131,7 @@ func (r HandoffReceiver) importItem(history HandoffHistory) JobItem {
 	return func(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) {
 		if len(page) == 0 {
 			var err error
-			page, err = acknowledgementPage(ctx, tx, run)
+			page, err = r.nextImportPage(ctx, tx, run)
 			if err != nil || len(page) == 0 {
 				return "", err
 			}

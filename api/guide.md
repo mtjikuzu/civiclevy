@@ -1387,19 +1387,52 @@ never returned: the reply is the last complete snapshot with its cutoff, or
 deployment database prints the job run as JSON. Repeat
 the command to resume after a stop or catch up with new acknowledgements.
 
-`GET /api/v1/accounting-import` returns the cutover import watermark,
-committed counts and state. The import job pages the simulation's
-acknowledged handoffs in acknowledgement order and applies each through
-the real handoff handlers with the simulation's journal reference,
-publishing nothing. Accounting staff may read the progress.
-Other authenticated callers receive `403` with `role_missing`.
+Before switching to real Accounting, read `GET /api/v1/accounting-import`
+as Accounting staff. Other authenticated callers receive `403` with
+`role_missing`. Check the report after each pass.
 
-### Projection reconciliation
+- Wait for `finished`. While replay is running, `handoff_reference` and
+  `journal_reference` mark the last commit. The cumulative counters
+  `handoffs_imported` and `entries_imported` include earlier passes.
+- Compare the `simulated_` and `real_` counts for handoffs, entries and
+  acknowledgements. These six counts are zero until the closing check.
+  They describe the same cutoff even if the simulation has since moved on.
+  A real acknowledgement counts an applied instruction with the original
+  digest and journal reference. Replay publishes no replies.
+- On `import_mismatch`, stop the cutover and investigate
+  `mismatch_business_reference`. Equal counts alone cannot prove matching
+  amounts or journal references. The check also verifies that the next
+  journal reference will exceed every imported reference. Real delivery
+  stays closed and the import makes no repairs.
+
+### Reconciliation runs
 
 `GET /api/v1/reconciliation-runs/9` returns a reconciliation run and the
 differences it recorded. The same accounting roles that read job progress may
 read it; other authenticated callers receive `403` with `role_missing`, and an
 unknown ID or a run of another kind returns `404`.
+
+The `four_stream_reconciliation` job checks each completed Monday to Sunday
+week in the pack's timezone. Its `as_of` is the Sunday. Find its run ID with
+`GET /api/v1/accounting-jobs?kind=four_stream_reconciliation`. A repeat for
+the same week reuses that run. The job only records differences. An officer
+can post a correcting journal separately.
+
+Each difference has an empty `side` and two signed decimal amounts at the
+pack scale. A missing total counts as zero. An empty `differences` array on
+a finished run means all four comparisons agreed.
+
+| Stream | Subject | Expected | Found |
+| --- | --- | --- | --- |
+| `assessments` | Tax type | Positive assessments posted this week | Tax receivable debits on assessment entries |
+| `receipts_refunds` | Tax type | Credited receipts less reversals and net refunds raised this week | Net taxpayer credit on those movements |
+| `cash` | Bank account | Net cash lines tagged for the account | Net debits on its chart account |
+| `bank_statement` | Bank account | Net cash on the books | Signed booked statement lines |
+
+Cash uses effective dates and bank lines use value dates. Cash on hand has
+no bank statement comparison. A booked batch counts once, even if its
+details arrived first in a notification. Approval of a bank reconciliation
+does not suppress a difference.
 
 The `projection_reconciliation` job rebuilds `liability_balance` and
 `credit_balance` from posted lines without changing either projection. Each
