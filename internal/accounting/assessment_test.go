@@ -22,7 +22,11 @@ type assessmentFixture struct {
 
 func newAssessmentFixture(t *testing.T) assessmentFixture {
 	t.Helper()
-	f := acctest.New(t)
+	return assessmentFixtureFor(t, acctest.New(t))
+}
+
+func assessmentFixtureFor(t *testing.T, f acctest.Fixtures) assessmentFixture {
+	t.Helper()
 	st := accountStore(t)
 	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatal(err)
