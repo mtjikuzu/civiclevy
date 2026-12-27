@@ -121,6 +121,7 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 	}
 	j, err := p.postJournal(ctx, tx, journalRequest{
 		Actor: paymentcontract.Source, Correlation: r.PaymentReference, Entries: r.entries(v, part),
+		AllocateCredits: part.Credit.CreditID != 0,
 	})
 	if err != nil {
 		return err
