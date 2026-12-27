@@ -25,6 +25,7 @@ type AccountingPolicy struct {
 	Extensions         ExtensionPolicy          `json:"extensions"`
 	Suspense           SuspensePolicy           `json:"suspense"`
 	Impairment         ImpairmentPolicy         `json:"impairment"`
+	Arrears            ArrearsPolicy            `json:"arrears"`
 	FX                 FXPolicy                 `json:"fx"`
 	AdjustmentReasons  []string                 `json:"adjustmentReasons"`
 	Vouchers           VoucherPolicy            `json:"vouchers"`
@@ -121,6 +122,28 @@ func (e ExtensionPolicy) validate() error {
 // SuspensePolicy sets the bank value date age beyond which an alert is due.
 type SuspensePolicy struct {
 	AlertAfterDays int `json:"alertAfterDays"`
+}
+
+// ArrearsPolicy lists the age bands in days at which unpaid collectable debt
+// escalates to Enforcement.
+type ArrearsPolicy struct {
+	EscalationAges []int `json:"escalationAges"`
+}
+
+func (a ArrearsPolicy) validate() error {
+	const setting = "accounting.arrears.escalationAges"
+	if len(a.EscalationAges) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	for i, age := range a.EscalationAges {
+		if age < 1 {
+			return invalid(setting, reasonImpossibleRange)
+		}
+		if i > 0 && age <= a.EscalationAges[i-1] {
+			return invalid(setting, "expected strictly increasing ages")
+		}
+	}
+	return nil
 }
 
 // VoucherPolicy sets the fiscal calendar and the voucher type for each request kind.
@@ -237,6 +260,9 @@ func (a AccountingPolicy) validateExpanded(p *Pack) error {
 func (p *Pack) checkAccountingSettings() error {
 	if p.Accounting.Suspense.AlertAfterDays < 1 {
 		return invalid("accounting.suspense.alertAfterDays", reasonImpossibleRange)
+	}
+	if err := p.Accounting.Arrears.validate(); err != nil {
+		return err
 	}
 	if err := p.Accounting.Impairment.validate(); err != nil {
 		return err
