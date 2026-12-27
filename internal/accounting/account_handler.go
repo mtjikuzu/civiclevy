@@ -20,6 +20,7 @@ const (
 	TaxpayerAccountPath          = "/api/v1/taxpayer-accounts/{account}"
 	TaxpayerAccountStatementPath = "/api/v1/taxpayer-accounts/{account}/statement"
 	JournalPath                  = "/api/v1/journals/{journal_reference}"
+	ChainVerificationPath        = "/api/v1/account-chains/{account}/verification"
 )
 
 // ScopeLookup returns current registry authority for a self-service read.
@@ -52,6 +53,12 @@ func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup 
 		Description: "Officers with read_account permission and an assigned office can search accounts by refundable balance.",
 	}))
 	mux.Handle(ConsolidatedStatementPath, accounts.serveConsolidatedStatement, access)
+	chains := journals
+	chains.kind = chainKind
+	mux.Handle(ChainVerificationPath, chains.serve, httproute.GET(httproute.Access{
+		Roles: roles, Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
+		Description: "Officers with read_account in the account's registration office.",
+	}))
 	mux.Handle(JournalPath, journals.serve, httproute.GET(httproute.Access{
 		Roles: roles, Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Officers with read_account and an assigned office covering every taxpayer account in the journal.",
