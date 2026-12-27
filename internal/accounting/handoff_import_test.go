@@ -17,7 +17,7 @@ import (
 
 type handoffImportAck struct {
 	handoff, journal, business string
-	payload                    []byte
+	payload, simulated         []byte
 	offset                     time.Duration
 }
 
@@ -41,7 +41,22 @@ func seedImportAcknowledgements(t *testing.T, st *Store, acks []handoffImportAck
 			if err != nil {
 				return err
 			}
-			refs := `["` + ack.business + `"]`
+			raw := ack.simulated
+			if raw == nil {
+				raw = ack.payload
+			}
+			request, err := ReadLiabilityHandoffRequested(raw)
+			if err != nil {
+				return err
+			}
+			var refs []string
+			for _, entry := range request.Entries {
+				refs = append(refs, entry.BusinessReference)
+				batch.Queue(`INSERT INTO journal
+					(source,kind,business_reference,handoff_reference,return_reference,version_no,amount,currency,reverses,recorded_at)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, handoffSource, entry.Kind, entry.BusinessReference,
+					ack.handoff, request.ReturnReference, entry.VersionNo, entry.Amount, entry.Currency, entry.Reverses, at.Add(ack.offset))
+			}
 			batch.Queue(`INSERT INTO handoff_acknowledgement
 				(handoff_reference, source, request_digest, business_references, journal_reference, acknowledged_at)
 				VALUES ($1, $2, $3, $4::jsonb, $5, $6)`,
@@ -52,6 +67,10 @@ func seedImportAcknowledgements(t *testing.T, st *Store, acks []handoffImportAck
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The simulation issues every acknowledgement from the shared sequence.
+	runPrivileged(t, postingFixture{store: st}, `SELECT setval('journal_reference_seq',
+		greatest(max(substring(journal_reference FROM 5)::bigint),
+			(SELECT last_value FROM journal_reference_seq))) FROM handoff_acknowledgement`)
 }
 
 func buildImportHandoffs(t *testing.T, f assessmentFixture, firstBatch, returns int) (mapHandoffHistory, []handoffImportAck) {
