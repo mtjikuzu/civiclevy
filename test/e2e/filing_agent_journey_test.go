@@ -103,7 +103,7 @@ func j9Start(t *testing.T) (*app, string) {
 	writePracticeRecord(t, dir, j9PracticeKind, j9PracticeNumber, true)
 	a := startAppWithDelivery(t, newTestDatabase(t, "filingj09agent").url, nil,
 		deliveryStepped, map[string]string{
-			"CIVICLEVY_PRACTICE_DIR": dir, "CIVICLEVY_EID_DIR": dir, accountingFixtureDir: "",
+			"CIVICLEVY_PRACTICE_DIR": dir, "CIVICLEVY_EID_DIR": dir,
 		})
 	return a, dir
 }
@@ -269,7 +269,7 @@ func j9FileT1Single(t *testing.T, a *app, client approvedTaxpayer, obligation fi
 		t.Fatalf("posted T1 version = %+v", posted)
 	}
 	if got := readJSONCount(t, a.accountingStore,
-		`SELECT count(*) FROM accounting.journal WHERE kind = 'post'`); got != 1 {
+		filingPostCount); got != 1 {
 		t.Fatalf("T1 postings = %d, want 1", got)
 	}
 	return version
@@ -528,17 +528,17 @@ func j9AssertBatchPostings(t *testing.T, a *app, clients []approvedTaxpayer,
 		}
 	}
 	postingsAfter := readJSONCount(t, a.accountingStore,
-		`SELECT count(*) FROM accounting.journal WHERE kind = 'post'`)
+		filingPostCount)
 	if postingsAfter-postingsBefore != 2 {
 		t.Fatalf("new postings = %d, want exactly 2", postingsAfter-postingsBefore)
 	}
 	if got := readJSONCount(t, a.accountingStore,
-		`SELECT count(*) FROM accounting.journal WHERE kind = 'reverse'`); got != 0 {
+		`SELECT count(*) FROM accounting.ledger_entry WHERE kind = 'assessment_reversal'`); got != 0 {
 		t.Fatalf("reverse postings = %d, want 0", got)
 	}
 	if got := readJSONCount(t, a.accountingStore,
-		`SELECT count(*) FROM accounting.journal
-		 WHERE kind = 'post' AND return_reference IN ($1, $2)`,
+		`SELECT count(*) FROM accounting.ledger_entry e JOIN accounting.assessment a ON a.entry_id=e.id
+		 WHERE e.kind = 'assessment' AND a.return_reference IN ($1, $2)`,
 		t2ReturnRef, t3ReturnRef); got != 2 {
 		t.Fatalf("batch postings in journal = %d, want 2", got)
 	}
@@ -674,7 +674,7 @@ func TestFilingJ09AgentBulkFilingThroughHTTP(t *testing.T) {
 	j9ReplayMainBatch(t, a, first, view, mainItems)
 
 	postingsBefore := readJSONCount(t, a.accountingStore,
-		`SELECT count(*) FROM accounting.journal WHERE kind = 'post'`)
+		filingPostCount)
 	j9AssertBatchPostings(t, a, clients, t2Return, t3Return, postingsBefore)
 	j9AssertOversizedBatchRefused(t, a, clients)
 	j9AssertMalformedBatchOutcomes(t, a, clk, clients)

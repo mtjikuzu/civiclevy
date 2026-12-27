@@ -81,7 +81,7 @@ func filingJ30Snapshot(t *testing.T, a *app, ref string) string {
 func TestFilingJ30ArithmeticAutoCorrectionThroughHTTP(t *testing.T) {
 	t.Parallel()
 	a := startAppWithDelivery(t, newTestDatabase(t, "filingj30").url,
-		filingJ30Pack, deliveryStepped, map[string]string{accountingFixtureDir: ""})
+		filingJ30Pack, deliveryStepped, nil)
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
 	vat := activateVAT(t, a, fx, "", "")
 	a.dispatchPass(t)
@@ -114,7 +114,7 @@ func TestFilingJ30ArithmeticAutoCorrectionThroughHTTP(t *testing.T) {
 				`SELECT count(*) FROM owner_notice WHERE family = 'filing_correction_appendix'`) == 1
 	})
 	filingJ30AssertNotices(t, a, ref, obligation)
-	filingJ30AssertAccounting(t, a, ref)
+	assertFilingAssessmentEntry(t, a, ref, 2, 600000)
 	filingJ30AssertOutsideToleranceRefused(t, a, clk, vat.Reference)
 }
 
@@ -245,17 +245,6 @@ func filingJ30AssertNotices(t *testing.T, a *app, ref string,
 		`SELECT count(*) FROM filing.outbox WHERE event_type = $1`,
 		filing.EventType(filing.ActionFilingCorrectionAppendix)); got != 1 {
 		t.Fatalf("filing_correction_appendix events = %d, want 1", got)
-	}
-}
-
-func filingJ30AssertAccounting(t *testing.T, a *app, ref string) {
-	t.Helper()
-	journal := readJSONString(t, a.accountingStore,
-		`SELECT COALESCE(string_agg(kind || ':' || version_no::text || ':' || amount || ':' ||
-		        currency, ',' ORDER BY id), '')
-		 FROM accounting.journal WHERE return_reference = $1`, ref)
-	if journal != "post:2:6000.00:example" {
-		t.Fatalf("Accounting journal = %s, want one posting for 6000.00", journal)
 	}
 }
 

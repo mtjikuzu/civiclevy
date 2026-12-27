@@ -47,7 +47,7 @@ func TestFilingJ28RejectionAndCorrectionThroughHTTP(t *testing.T) {
 		t.Fatalf("corrected submission = %+v", version)
 	}
 	filingJ30DispatchUntil(t, a, "corrected version posts", func() bool { return filingJ30VersionState(t, a, ref, 2) == filing.ReturnStatePosted })
-	filingJ30AssertAccounting(t, a, ref)
+	assertFilingAssessmentEntry(t, a, ref, 2, 600000)
 	if filingJ30VersionState(t, a, ref, 1) != filing.ReturnStateReplaced || readJSONCount(t, a.store, j28Notice) != 1 {
 		t.Fatal("expected the failed version to be replaced without another rejection notice")
 	}

@@ -401,7 +401,7 @@ func TestFilingJ14PaperPathThroughHTTP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := startAppWithDelivery(t, newTestDatabase(t, "filingj14").url, j14Form, deliveryStepped, map[string]string{accountingFixtureDir: ""})
+			a := startAppWithDelivery(t, newTestDatabase(t, "filingj14").url, j14Form, deliveryStepped, nil)
 			clk := newFilingClock(t, a)
 			doc, draft := j14Receipt(t, a, clk, tc.stamp)
 			j14Batch(t, a, doc.Reference)
@@ -473,10 +473,7 @@ func j14Post(t *testing.T, a *app, ref, stamp string) {
 	filingJ30DispatchUntil(t, a, "counter acknowledgement", func() bool {
 		return filingJ30VersionState(t, a, ref, 1) == filing.ReturnStatePosted
 	})
-	if journal := readJSONString(t, a.accountingStore,
-		`SELECT string_agg(kind || ':' || version_no || ':' || amount, ',') FROM accounting.journal WHERE return_reference = $1`, ref); journal != "post:1:15000.00" {
-		t.Fatalf("counter journal = %q", journal)
-	}
+	assertFilingAssessmentEntry(t, a, ref, 1, 1500000)
 	for _, table := range []string{"filing_receipt", "return_version", "assessment", "liability_handoff"} {
 		if n := readJSONCount(t, a.filingStore, "SELECT count(*) FROM "+table); n != 1 {
 			t.Fatalf("%s rows = %d, want 1", table, n)
