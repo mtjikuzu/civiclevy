@@ -81,6 +81,7 @@ info:
     - `budget_version_stale`
     - `credit_reserved`
     - `statement_already_loaded`
+    - `suspense_not_unallocated`
     - `not_allowed`
     - `already_resolved`
     - `taxpayer_not_active`
@@ -908,6 +909,52 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/suspense-items/{item}/clearances:
+    post:
+      operationId: post_api_v1_suspense_items_item_clearances
+      tags: [Accounting]
+      summary: Save a suspense clearance draft
+      description: Names the taxpayer account that receives an unallocated suspense item. Submission returns 409 suspense_not_unallocated when the item is not unallocated, returns 422 account_unknown at /account_reference when the account is not known in the maker's office, and moves the item to clearance_pending. Final approval posts the suspense clearance, creates and allocates the credit on the item's bank value date and publishes suspense_cleared.
+      parameters:
+        - { name: item, in: path, required: true, schema: { type: string }, example: SUS-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspenseClearanceDraft' }
+            example: { account_reference: ACC-1 }
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: suspense_clearance
+                maker: principal-accounting-a
+                amount: '125.25'
+                state: draft
+                taxpayer_reference: TP-1
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/registrations/{registration_reference}/taxpayer-accounts:
@@ -4585,6 +4632,7 @@ paths:
                 cutoff: '2026-03-06T12:00:00Z'
                 balance: '12.34'
                 collectable_arrears: '12.34'
+                refundable_net_credit: '0.00'
                 accounts:
                   - account_reference: ACC-1
                     registration_reference: CLREG-0000000000000001
@@ -4603,6 +4651,50 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refundable-balances:
+    get:
+      operationId: get_api_v1_refundable_balances
+      tags: [Accounting]
+      summary: Search accounts by refundable net credit
+      description: Returns every account of each taxpayer in the officer's assigned office whose refundable net credit (CE-05) is at least the minimum. Every account of a taxpayer must belong to that office. An unfinished import or pending recalculation returns 503 balance_incomplete. Unreadable evidence returns 503 balance_unavailable.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can search accounts by refundable balance.
+      parameters:
+        - name: minimum
+          in: query
+          required: true
+          description: Smallest refundable net credit to include, as a non-negative decimal at the pack scale. A missing, malformed, negative or over-scale value gives 422 range_invalid at /minimum.
+          schema: { type: string }
+          example: '10000.00'
+      responses:
+        '200':
+          description: Accounts of in-scope taxpayers at or above the refundable minimum
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RefundableBalance' }
+              example:
+                - account_reference: ACC-1
+                  registration_reference: CLREG-0000000000000001
+                  taxpayer_reference: TP-1
+                  tax_type: vat
+                  currency: example
+                  credit: '20000.00'
+                  reserved_credit: '0.00'
+                  available_credit: '20000.00'
+                  collectable_debt: '7500.00'
+                  refundable_net_credit: '12500.00'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -13798,7 +13890,7 @@ components:
         currency: {type: string}
         value_on: {type: string, format: date}
         payer_text: {type: string}
-        state: {type: string, const: unallocated}
+        state: {type: string, enum: [unallocated, clearance_pending, cleared]}
         revision: {type: integer, minimum: 1}
         alerted_at: {type: string, format: date-time}
     SimulatedPaymentMessage:
@@ -14635,7 +14727,7 @@ components:
         revision: { type: integer, minimum: 1 }
     ConsolidatedBalance:
       type: object
-      required: [taxpayer_reference, currency, cutoff, accounts, balance, collectable_arrears]
+      required: [taxpayer_reference, currency, cutoff, accounts, balance, collectable_arrears, refundable_net_credit]
       properties:
         taxpayer_reference: { type: string }
         currency: { type: string }
@@ -14643,6 +14735,7 @@ components:
         accounts: { type: array, items: { $ref: '#/components/schemas/BalanceSnapshot' } }
         balance: { type: string, description: Signed debits less credits across all accounts. }
         collectable_arrears: { type: string, description: Sum of positive collectable period balances. }
+        refundable_net_credit: { type: string, description: 'Eligible unreserved credit less collectable debt across all accounts of the taxpayer, never below zero.' }
     BalanceSnapshot:
       type: object
       required: [account_reference, registration_reference, tax_type, currency, revision, cutoff, debit, credit, reserved_credit, available_credit, kind, amount, unpaid]
@@ -14662,6 +14755,20 @@ components:
         amount: { type: string, description: Unsigned net amount on the indicated side. }
         unpaid: { type: boolean, description: An open debit is past its due date. }
         payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
+    RefundableBalance:
+      type: object
+      required: [account_reference, registration_reference, taxpayer_reference, tax_type, currency, credit, reserved_credit, available_credit, collectable_debt, refundable_net_credit]
+      properties:
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        credit: { type: string }
+        reserved_credit: { type: string }
+        available_credit: { type: string }
+        collectable_debt: { type: string, description: Sum of collectable period balances across every account of the taxpayer. }
+        refundable_net_credit: { type: string, description: 'Eligible unreserved credit less collectable debt across all accounts of the taxpayer, never below zero.' }
     TrialBalance:
       type: object
       required: [period, currency, complete_through_journal, totals_current, total_debit, total_credit, accounts]
@@ -14867,6 +14974,14 @@ components:
         ledger_account: { type: string }
         side: { type: string, enum: [debit, credit] }
         amount: { type: string, description: Positive decimal amount at the pack scale. }
+    SuspenseClearanceDraft:
+      type: object
+      additionalProperties: false
+      description: Drafts may be incomplete. Submission requires a taxpayer account in the maker's office.
+      properties:
+        request_reference: { type: string, description: Supply with revision to replace a returned clearance. }
+        revision: { type: integer, minimum: 1 }
+        account_reference: { type: string, description: Existing taxpayer account in the maker's office. }
     AccountingRequestRevision:
       type: object
       additionalProperties: false
@@ -14968,6 +15083,7 @@ components:
         - budget_version_stale
         - credit_reserved
         - statement_already_loaded
+        - suspense_not_unallocated
         - not_allowed
         - already_resolved
         - taxpayer_not_active
