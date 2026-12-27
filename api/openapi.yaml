@@ -6161,7 +6161,7 @@ paths:
       operationId: get_api_v1_accounting_import
       tags: [Accounting]
       summary: Read handoff import cutover progress
-      description: Returns the handoff import watermark, committed counts and state. The import replays the simulation's acknowledged handoffs into the real journal with the references the simulation issued, without publishing events.
+      description: Returns the handoff import watermark, committed counts, state and closing comparison. The import replays the simulation's acknowledged handoffs into the real journal with the references the simulation issued, without publishing events.
       x-access-policy:
         roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: none
@@ -6181,6 +6181,12 @@ paths:
                 journal_reference: JRN-000200
                 handoffs_imported: 200
                 entries_imported: 200
+                simulated_handoffs: 200
+                simulated_entries: 200
+                simulated_acknowledgements: 200
+                real_handoffs: 200
+                real_entries: 200
+                real_acknowledgements: 200
                 revision: 202
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -15934,9 +15940,16 @@ components:
         cleared: { type: string, description: Credit movements recorded in the flow month. }
     AccountingImport:
       type: object
-      required: [state, handoff_reference, journal_reference, handoffs_imported, entries_imported, revision]
+      required: [state, handoff_reference, journal_reference, handoffs_imported, entries_imported, simulated_handoffs, simulated_entries, simulated_acknowledgements, real_handoffs, real_entries, real_acknowledgements, revision]
       properties:
-        state: { type: string, enum: [pending, running, stopped, finished] }
+        state: { type: string, enum: [pending, running, stopped, finished, import_mismatch] }
+        simulated_handoffs: { type: integer, format: int64, minimum: 0, description: Distinct handoffs in the simulated journal at the run cutoff. }
+        simulated_entries: { type: integer, format: int64, minimum: 0, description: Simulated journal entries at the cutoff. }
+        simulated_acknowledgements: { type: integer, format: int64, minimum: 0, description: Acknowledgements issued by the simulation at the cutoff. }
+        real_handoffs: { type: integer, format: int64, minimum: 0, description: Applied instructions for those acknowledgements. }
+        real_entries: { type: integer, format: int64, minimum: 0, description: Filing entries in the corresponding real journals. }
+        real_acknowledgements: { type: integer, format: int64, minimum: 0, description: Applied instructions with the original digest and journal reference. }
+        mismatch_business_reference: { type: string, description: Business reference that failed the closing comparison. Present only for import_mismatch. }
         handoff_reference: { type: string, description: Last imported handoff reference. Empty before the first. }
         journal_reference: { type: string, description: Last imported simulation journal reference. Empty before the first. }
         handoffs_imported: { type: integer, format: int64, minimum: 0, description: Handoffs committed to the real journal. }

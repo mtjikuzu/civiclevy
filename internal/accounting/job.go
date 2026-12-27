@@ -208,6 +208,12 @@ func (w *JobWorker) stop(ctx context.Context, lease *jobs.Lease, run JobRun, cau
 		if !errors.Is(cause, ErrStopJob) {
 			run.Failed++
 		}
-		return changeJob(ctx, tx, &run, stopped, w.clock.Now())
+		if err := changeJob(ctx, tx, &run, stopped, w.clock.Now()); err != nil {
+			return err
+		}
+		if failure, ok := errors.AsType[*failedImportCheck](cause); ok {
+			return failure.report.saveComparison(ctx, tx)
+		}
+		return nil
 	})
 }
