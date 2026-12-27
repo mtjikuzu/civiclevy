@@ -297,3 +297,26 @@ func TestRecalculationAfterSweepLeavesClosedPeriodsIntact(t *testing.T) {
 			FROM ledger_entry e JOIN ledger_journal j ON j.id=e.journal_id WHERE e.kind='interest_reversal')
 		AND (SELECT sum(posted_minor)=2959 FROM charge WHERE component='INTRES')`)
 }
+
+func TestRecalculationRefusesIncompleteConfiguration(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	latePaymentAssessment(t, f, "CONFIG", recalculationStart)
+	bringInterest(t, f, latePaymentCharges(t, f), "2026-01-20")
+	f.payValue(t, "CONFIG-PAY", backdatedValueDay, 400_000)
+	worker := jobWorker(t, f.store, f.Clock.Now())
+	pack := *f.Pack
+	pack.Timezone = ""
+	if _, err := worker.ProcessRecalculation(t.Context(), &pack); err == nil {
+		t.Fatal("started a run without a statutory day")
+	}
+	pack = *f.Pack
+	pack.Accounting.PostingRules = nil
+	if _, err := worker.ProcessRecalculation(t.Context(), &pack); err == nil {
+		t.Fatal("started recalculation without posting rules")
+	}
+	assertQuery(t, f, `SELECT count(*)=1 FROM recalculation WHERE done_at IS NULL`)
+	if run := processRecalculation(t, f); run.Processed != 1 || run.State != finished {
+		t.Fatalf("retry after configuration repair = %+v", run)
+	}
+}

@@ -16,6 +16,22 @@ import (
 
 const recalculationKind = "recalculation"
 
+// A first debit assessment and its earmarked advances only touch the
+// new liability. A credit assessment can allocate against older debt.
+func (req journalRequest) onlyNewPrincipal() bool {
+	if req.AssessmentLiability == nil || !req.AssessmentLiability.created {
+		return false
+	}
+	for _, entry := range req.Entries {
+		for _, part := range entry.Parts {
+			if part.Credit.CreditID != 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Read the completed journal, including derived allocations and releases.
 // Assessments follow the current due date. Allocation entries carry the
 // credit's value date. Equal and opposite changes on one day cancel out.
