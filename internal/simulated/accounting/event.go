@@ -134,37 +134,25 @@ func (e OutboxEvent) ValidatePayload() error {
 	return validatePayloadSchema(e.Data, expectedSchema(action))
 }
 
+var schemasByAction = map[string]string{
+	ActionLiabilityHandoffAcknowledged: SchemaLiabilityHandoffAcknowledged,
+	ActionInstructionRefused:           SchemaInstructionRefused,
+	ActionLiabilityHandoffRefused:      SchemaLiabilityHandoffRefused,
+	"liability_settlement_changed":     "LiabilitySettlementChanged",
+	"charge_posted":                    "ChargePosted",
+	"payment_held_in_suspense":         "PaymentHeldInSuspense",
+	"account_balance_changed":          "AccountBalanceChanged",
+	"refund_reserved":                  "RefundReserved",
+	"refund_ready":                     "RefundReady",
+	"refund_settled":                   "RefundSettled",
+	"refund_returned":                  "RefundReturned",
+	"plan_booked":                      "PlanBooked",
+	"plan_settled":                     "PlanSettled",
+	"plan_unwound":                     "PlanUnwound",
+}
+
 func expectedSchema(action string) string {
-	switch action {
-	case ActionLiabilityHandoffAcknowledged:
-		return SchemaLiabilityHandoffAcknowledged
-	case ActionInstructionRefused:
-		return SchemaInstructionRefused
-	case ActionLiabilityHandoffRefused:
-		return SchemaLiabilityHandoffRefused
-	case "liability_settlement_changed":
-		return "LiabilitySettlementChanged"
-	case "charge_posted":
-		return "ChargePosted"
-	case "account_balance_changed":
-		return "AccountBalanceChanged"
-	case "refund_reserved":
-		return "RefundReserved"
-	case "refund_ready":
-		return "RefundReady"
-	case "refund_settled":
-		return "RefundSettled"
-	case "refund_returned":
-		return "RefundReturned"
-	case "plan_booked":
-		return "PlanBooked"
-	case "plan_settled":
-		return "PlanSettled"
-	case "plan_unwound":
-		return "PlanUnwound"
-	default:
-		return ""
-	}
+	return schemasByAction[action]
 }
 
 func validatePayloadSchema(raw json.RawMessage, wantSchema string) error {
