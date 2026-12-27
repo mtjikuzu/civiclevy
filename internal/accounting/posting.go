@@ -155,7 +155,8 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err := p.applyDerivedPostings(ctx, tx, j, req, &resolved); err != nil {
 		return postedJournal{}, err
 	}
-	if !req.onlyNewPrincipal() {
+	// Receipt reversals already queued every released liability from its due date.
+	if len(req.PaymentReleases) == 0 && !req.onlyNewPrincipal() {
 		if err := queueJournalRecalculation(ctx, tx, j, req.RecalculationCause); err != nil {
 			return postedJournal{}, fmt.Errorf("queue recalculation: %w", err)
 		}

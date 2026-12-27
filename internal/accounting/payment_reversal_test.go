@@ -235,3 +235,16 @@ func checkReversalRollback(t *testing.T, f requestFixture, path string) {
 		t.Fatalf("reversal did not roll back: %v", err)
 	}
 }
+
+func TestDishonourQueuesChargedDebtOnlyOnce(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	latePaymentAssessment(t, p, "CHARGED", recalculationStart)
+	p.payValue(t, "PART-PAY", backdatedValueDay, 500000)
+	if bringInterest(t, p, latePaymentCharges(t, p), "2026-01-30") == 0 {
+		t.Fatal("expected interest on the unpaid principal")
+	}
+	verifyDishonour(t, f)
+	assertQuery(t, p, `SELECT count(*)=1 AND bool_and(cause='payment_reversal'
+		AND from_day='2026-01-01' AND done_at IS NULL) FROM recalculation`)
+}
