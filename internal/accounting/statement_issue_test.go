@@ -202,11 +202,18 @@ func TestStatementIssueInterimOwnerOfficerAndRequestBranches(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	f.clock = clock.NewFixedClock(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
-	ctx := t.Context()
 	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup())
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	service := auth.Principal{ID: "service", Roles: []auth.Role{auth.RoleService}, Office: "A", Offices: []auth.Office{"A"}}
+	byAccount := assertStatementInterimIssuance(t, f, h, owner, service)
+	assertStatementRequestBranches(t, f, h, owner, service, byAccount.IssueReference)
+	assertStatementOfficerAndUnavailableBranches(t, f, h, owner, byAccount.IssueReference)
+}
 
+func assertStatementInterimIssuance(t *testing.T, f postingFixture,
+	h http.Handler, owner, service auth.Principal,
+) StatementIssue {
+	t.Helper()
 	byTaxType := decodeStatementIssue(t, statementIssueCall(t, h, owner, http.MethodPost, StatementIssuesPath,
 		`{"taxpayer_reference":"tp-1","tax_type":"vat","from":"2026-01-01","to":"2026-12-31","channel":"email"}`, ""))
 	if byTaxType.StatementType != statementInterim || byTaxType.TaxType != "vat" ||
@@ -222,37 +229,54 @@ func TestStatementIssueInterimOwnerOfficerAndRequestBranches(t *testing.T) {
 	if rec := statementIssueCall(t, h, service, http.MethodGet, StatementIssuesPath+"/"+byAccount.IssueReference, "", ""); rec.Code != http.StatusOK {
 		t.Fatalf("service read = %d %s", rec.Code, rec.Body)
 	}
-	if rec := statementIssueCall(t, h, auth.Principal{}, http.MethodPost, StatementIssuesPath,
-		`{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"post"}`, ""); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated POST = %d", rec.Code)
+	return byAccount
+}
+
+func assertStatementRequestBranches(t *testing.T, f postingFixture,
+	h http.Handler, owner, service auth.Principal, issueReference string,
+) {
+	t.Helper()
+	path := StatementIssuesPath + "/" + issueReference
+	cases := []struct {
+		name            string
+		actor           auth.Principal
+		method, target  string
+		body, accept    string
+		want            int
+		wantContentType string
+	}{
+		{"unauthenticated POST", auth.Principal{}, http.MethodPost, StatementIssuesPath,
+			`{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"post"}`, "", http.StatusUnauthorized, ""},
+		{"unauthenticated GET", auth.Principal{}, http.MethodGet, path, "", "", http.StatusUnauthorized, ""},
+		{"malformed POST", owner, http.MethodPost, StatementIssuesPath, `{`, "", http.StatusBadRequest, ""},
+		{"q=0 GET", owner, http.MethodGet, path, "", "application/pdf;q=0", http.StatusOK, "application/json"},
 	}
-	if rec := statementIssueCall(t, h, auth.Principal{}, http.MethodGet, StatementIssuesPath+"/"+byAccount.IssueReference, "", ""); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("unauthenticated GET = %d", rec.Code)
+	for _, tc := range cases {
+		rec := statementIssueCall(t, h, tc.actor, tc.method, tc.target, tc.body, tc.accept)
+		if rec.Code != tc.want || (tc.wantContentType != "" && rec.Header().Get("Content-Type") != tc.wantContentType) {
+			t.Fatalf("%s = %d %q %s", tc.name, rec.Code, rec.Header().Get("Content-Type"), rec.Body)
+		}
 	}
-	if rec := statementIssueCall(t, h, owner, http.MethodPost, StatementIssuesPath, `{`, ""); rec.Code != http.StatusBadRequest {
-		t.Fatalf("malformed POST = %d", rec.Code)
-	}
-	rec := statementIssueCall(t, h, owner, http.MethodGet, StatementIssuesPath+"/"+byAccount.IssueReference, "", "application/pdf;q=0")
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
-		t.Fatalf("q=0 read = %d %q", rec.Code, rec.Header().Get("Content-Type"))
-	}
-	// A registration without an account falls back to registration_view and then 404s.
-	if _, err := f.store.Exec(ctx, `INSERT INTO registration_view VALUES ('reg-view','vat','tp-1','A','active','active',1)`); err != nil {
+	if _, err := f.store.Exec(t.Context(), `INSERT INTO registration_view VALUES ('reg-view','vat','tp-1','A','active','active',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if rec := statementIssueCall(t, h, service, http.MethodPost, StatementIssuesPath,
-		`{"registration_reference":"reg-view","from":"2026-01-01","to":"2026-12-31","channel":"post"}`, ""); rec.Code != http.StatusNotFound {
-		t.Fatalf("registration view fallback = %d %s", rec.Code, rec.Body)
+	for _, registration := range []string{"reg-view", "missing"} {
+		body := `{"registration_reference":"` + registration + `","from":"2026-01-01","to":"2026-12-31","channel":"post"}`
+		if rec := statementIssueCall(t, h, service, http.MethodPost, StatementIssuesPath, body, ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("registration %s = %d %s", registration, rec.Code, rec.Body)
+		}
 	}
-	if rec := statementIssueCall(t, h, service, http.MethodPost, StatementIssuesPath,
-		`{"registration_reference":"missing","from":"2026-01-01","to":"2026-12-31","channel":"post"}`, ""); rec.Code != http.StatusNotFound {
-		t.Fatalf("missing registration = %d", rec.Code)
-	}
+}
+
+func assertStatementOfficerAndUnavailableBranches(t *testing.T, f postingFixture,
+	h http.Handler, owner auth.Principal, issueReference string,
+) {
+	t.Helper()
+	ctx := t.Context()
 	if _, err := f.store.Exec(ctx, `INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1)`); err != nil {
 		t.Fatal(err)
 	}
-	officer := accountOfficer()
-	issued := decodeStatementIssue(t, statementIssueCall(t, h, officer, http.MethodPost, StatementIssuesPath,
+	issued := decodeStatementIssue(t, statementIssueCall(t, h, accountOfficer(), http.MethodPost, StatementIssuesPath,
 		`{"taxpayer_reference":"tp-1","statement_type":"interim","account_reference":"`+f.account.Reference+
 			`","from":"2026-01-01","to":"2026-12-31","channel":"post"}`, ""))
 	if issued.IssueReference == "" {
@@ -261,23 +285,27 @@ func TestStatementIssueInterimOwnerOfficerAndRequestBranches(t *testing.T) {
 	if count := countAuditReads(t, f, f.account.Reference); count != 1 {
 		t.Fatalf("officer interim protected reads = %d", count)
 	}
+	path := StatementIssuesPath + "/" + issueReference
 	noLookup := NewStatementIssueHandler(f.store, f.pack, f.clock, nil)
-	if rec := statementIssueCall(t, noLookup, owner, http.MethodPost, StatementIssuesPath,
-		`{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"post"}`, ""); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("nil lookup POST = %d", rec.Code)
-	}
-	if rec := statementIssueCall(t, noLookup, owner, http.MethodGet, StatementIssuesPath+"/"+byAccount.IssueReference, "", ""); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("nil lookup GET = %d", rec.Code)
-	}
 	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil)
-	if rec := statementIssueCall(t, unavailable, owner, http.MethodPost, StatementIssuesPath, `{}`, ""); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("nil store POST = %d", rec.Code)
-	}
-	if rec := statementIssueCall(t, unavailable, owner, http.MethodGet, StatementIssuesPath+"/"+byAccount.IssueReference, "", ""); rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("nil store GET = %d", rec.Code)
+	for _, tc := range []struct {
+		name           string
+		handler        http.Handler
+		method, target string
+		body           string
+	}{
+		{"nil lookup POST", noLookup, http.MethodPost, StatementIssuesPath,
+			`{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"post"}`},
+		{"nil lookup GET", noLookup, http.MethodGet, path, ""},
+		{"nil store POST", unavailable, http.MethodPost, StatementIssuesPath, `{}`},
+		{"nil store GET", unavailable, http.MethodGet, path, ""},
+	} {
+		if rec := statementIssueCall(t, tc.handler, owner, tc.method, tc.target, tc.body, ""); rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s = %d", tc.name, rec.Code)
+		}
 	}
 	f.pack.FractionalDigits = -1
-	if rec := statementIssueCall(t, h, owner, http.MethodGet, StatementIssuesPath+"/"+byAccount.IssueReference, "", ""); rec.Code != http.StatusInternalServerError {
+	if rec := statementIssueCall(t, h, owner, http.MethodGet, path, "", ""); rec.Code != http.StatusInternalServerError {
 		t.Fatalf("bad pack scale read = %d", rec.Code)
 	}
 }

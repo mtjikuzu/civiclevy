@@ -25,6 +25,7 @@ type AccountingPolicy struct {
 	Extensions         ExtensionPolicy          `json:"extensions"`
 	Suspense           SuspensePolicy           `json:"suspense"`
 	Impairment         ImpairmentPolicy         `json:"impairment"`
+	Arrears            ArrearsPolicy            `json:"arrears"`
 	FX                 FXPolicy                 `json:"fx"`
 	AdjustmentReasons  []string                 `json:"adjustmentReasons"`
 	Vouchers           VoucherPolicy            `json:"vouchers"`
@@ -37,9 +38,32 @@ type AccountingPolicy struct {
 	PostingRules       []PostingRule            `json:"postingRules"`
 	Allocation         AllocationPolicy         `json:"allocation"`
 	Statements         StatementPolicy          `json:"statements"`
+	Locks              LockPolicy               `json:"locks"`
 	Reports            ReportsPolicy            `json:"reports"`
 
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
+}
+
+// LockPolicy lists the request kinds the one-open-journal lock covers.
+type LockPolicy struct {
+	OneOpenJournalPerTaxpayer []string `json:"oneOpenJournalPerTaxpayer"`
+}
+
+const lockSetting = "accounting.locks.oneOpenJournalPerTaxpayer"
+
+func (l LockPolicy) validate() error {
+	if len(l.OneOpenJournalPerTaxpayer) == 0 {
+		return invalid(lockSetting, reasonMissingCode)
+	}
+	if err := unique(lockSetting, l.OneOpenJournalPerTaxpayer, strings.TrimSpace); err != nil {
+		return err
+	}
+	for _, kind := range l.OneOpenJournalPerTaxpayer {
+		if !lowerCodePattern.MatchString(kind) {
+			return invalid(lockSetting, reasonInconsistentFormat)
+		}
+	}
+	return nil
 }
 
 // ReportsPolicy configures the age bands used by the Accounting age reports.
@@ -69,6 +93,18 @@ func (r ReportsPolicy) validate() error {
 		return invalid(setting, reasonImpossibleRange)
 	}
 	return nil
+}
+
+// Covers reports whether an officer request kind holds the taxpayer journal lock.
+func (l LockPolicy) Covers(kind string) bool {
+	return slices.Contains(l.OneOpenJournalPerTaxpayer, kind)
+}
+
+func (p *Pack) checkAccountingLocksAndSetOff() error {
+	if err := p.Accounting.Locks.validate(); err != nil {
+		return err
+	}
+	return p.checkSetOff()
 }
 
 func (r ReportsPolicy) validCodes() bool {
@@ -122,6 +158,28 @@ func (e ExtensionPolicy) validate() error {
 // SuspensePolicy sets the bank value date age beyond which an alert is due.
 type SuspensePolicy struct {
 	AlertAfterDays int `json:"alertAfterDays"`
+}
+
+// ArrearsPolicy lists the age bands in days at which unpaid collectable debt
+// escalates to Enforcement.
+type ArrearsPolicy struct {
+	EscalationAges []int `json:"escalationAges"`
+}
+
+func (a ArrearsPolicy) validate() error {
+	const setting = "accounting.arrears.escalationAges"
+	if len(a.EscalationAges) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	for i, age := range a.EscalationAges {
+		if age < 1 {
+			return invalid(setting, reasonImpossibleRange)
+		}
+		if i > 0 && age <= a.EscalationAges[i-1] {
+			return invalid(setting, "expected strictly increasing ages")
+		}
+	}
+	return nil
 }
 
 // VoucherPolicy sets the fiscal calendar and the voucher type for each request kind.
@@ -241,7 +299,7 @@ func (p *Pack) checkAccounting() error {
 	if err := p.validateAllocationAndStatements(); err != nil {
 		return err
 	}
-	if err := p.checkSetOff(); err != nil {
+	if err := p.checkAccountingLocksAndSetOff(); err != nil {
 		return err
 	}
 	if err := p.checkPostingRules(accounts); err != nil {
@@ -269,6 +327,9 @@ func (a AccountingPolicy) validateExpanded(p *Pack) error {
 func (p *Pack) checkAccountingSettings() error {
 	if p.Accounting.Suspense.AlertAfterDays < 1 {
 		return invalid("accounting.suspense.alertAfterDays", reasonImpossibleRange)
+	}
+	if err := p.Accounting.Arrears.validate(); err != nil {
+		return err
 	}
 	if err := p.Accounting.Impairment.validate(); err != nil {
 		return err

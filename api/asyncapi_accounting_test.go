@@ -250,6 +250,19 @@ func TestChargePostedCatalogue(t *testing.T) {
 	checkAccountingFixture(t, "charges", action, map[string]any{"outbox": event.Data})
 }
 
+func TestArrearsEscalatedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "arrears_escalated"
+	var payload accounting.ArrearsEscalated
+	readPublishedFixture(t, "arrears", action, "ArrearsEscalated", &payload)
+	event, err := simulated.NewEvent("arrears", action, payload.AccountReference, 3, 1,
+		time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, "arrears", action, map[string]any{"outbox": event.Data})
+}
+
 func readPublishedFixture[T any](t *testing.T, channel, action, schema string, payload *T) {
 	t.Helper()
 	link := "#/channels/" + channel
