@@ -10,6 +10,10 @@ info:
     a new version. Instants are in UTC and days follow the pack time zone.
 defaultContentType: application/json
 x-catalogue:
+  relief_hold_lifted:
+    - '#/channels/enforcement/messages/relief_hold_lifted'
+  relief_hold_placed:
+    - '#/channels/enforcement/messages/relief_hold_placed'
   charge_posted:
     - '#/channels/charges/messages/charge_posted'
   account_balance_changed:
@@ -71,6 +75,18 @@ x-catalogue:
   liability_handoff_requested:
     - '#/channels/handoff/messages/liability_handoff_requested'
 channels:
+  enforcement:
+    address: enforcement.relief_holds
+    x-source: urn:civiclevy:enforcement
+    description: |
+      Relief hold placements and lifts consumed from Enforcement.
+    messages:
+      relief_hold_lifted:
+        x-actions: [relief_hold_lifted]
+        payload: {$ref: '#/components/schemas/ReliefHoldLifted'}
+      relief_hold_placed:
+        x-actions: [relief_hold_placed]
+        payload: {$ref: '#/components/schemas/ReliefHoldPlaced'}
   charges:
     address: accounting.charges
     x-source: urn:civiclevy:accounting
@@ -226,6 +242,9 @@ channels:
         x-actions: [liability_handoff_requested]
         payload: {$ref: '#/components/schemas/LiabilityHandoffRequested'}
 operations:
+  enforcement:
+    action: receive
+    channel: {$ref: '#/channels/enforcement'}
   charges:
     action: send
     channel: {$ref: '#/channels/charges'}
@@ -252,6 +271,28 @@ operations:
     channel: {$ref: '#/channels/handoff'}
 components:
   schemas:
+    ReliefHoldLifted:
+      type: object
+      required: [schema_id, schema_version, hold_reference, effective_at]
+      properties:
+        schema_id: {type: string, const: ReliefHoldLifted}
+        schema_version: {type: integer, const: 1}
+        hold_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        effective_at: {type: string, format: date-time}
+    ReliefHoldPlaced:
+      type: object
+      required: [schema_id, schema_version, hold_reference, effective_at]
+      properties:
+        schema_id: {type: string, const: ReliefHoldPlaced}
+        schema_version: {type: integer, const: 1}
+        hold_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        effective_at: {type: string, format: date-time}
     Event:
       type: object
       required: [specversion, id, source, type, subject, time, sequence, data]

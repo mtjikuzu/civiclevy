@@ -21,6 +21,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -239,7 +240,11 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		handoffs = accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
 	}
 	dates := ledger.DueDateReceiver{Store: st, Clock: c, ObligationReference: filing.ObligationReference}
-	filingMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
+	holds := ledger.Holds{Store: st, Pack: pack, Clock: c}
+	moduleMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
+		if event.Type == ledger.ReliefHoldPlacedType || event.Type == ledger.ReliefHoldLiftedType {
+			return holds.ReceiveRelief(ctx, event)
+		}
 		if event.Type != filing.EventType(filing.ActionObligationDueDateChanged) {
 			return handoffs.SendEvent(ctx, dest, event)
 		}
@@ -248,7 +253,7 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		}
 		return dates.Receive(ctx, event.ID, event.Subject, event.Data)
 	})
-	return accountingMessages(filingMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}), nil
+	return accountingMessages(moduleMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,
@@ -264,7 +269,11 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 		Source:    filing.SourceName,
 		EventType: filing.EventType(filing.ActionObligationDueDateChanged),
 	})
-	subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType})
+	subscriptions = append(subscriptions,
+		delivery.Subscription{Source: enforcement.SourceName, EventType: ledger.ReliefHoldPlacedType},
+		delivery.Subscription{Source: enforcement.SourceName, EventType: ledger.ReliefHoldLiftedType},
+		delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType},
+	)
 	for action := range paymentcontract.Instructions() {
 		subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: paymentcontract.TypePrefix + action})
 	}
