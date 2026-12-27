@@ -32,6 +32,11 @@ func (f ReadinessFunc) Ready(ctx context.Context) error {
 	return f(ctx)
 }
 
+// ReadinessReporter optionally adds fields to a successful readiness answer.
+type ReadinessReporter interface {
+	ReadinessDetails() map[string]string
+}
+
 // Server handles HTTP requests.
 type Server struct {
 	clock        clock.Clock
@@ -179,9 +184,15 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
+	body := map[string]string{
 		statusKey: "ready",
-	})
+	}
+	if reporter, ok := s.ready.(ReadinessReporter); ok {
+		for key, value := range reporter.ReadinessDetails() {
+			body[key] = value
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) handleNotFound(w http.ResponseWriter, r *http.Request) {
