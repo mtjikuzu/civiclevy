@@ -61,20 +61,21 @@ func (p *problemPayment) insert(ctx context.Context, tx pgx.Tx, receiptID int64)
 func readProblem(ctx context.Context, tx pgx.Tx, ref string, office auth.Office) (problemPayment, error) {
 	var p problemPayment
 	err := tx.QueryRow(ctx, `SELECT p.problem_reference,r.receipt_reference,p.class,p.source_party,p.reported_by,
-		coalesce(p.decided_by,''),p.reason,p.state,p.revision,p.audit_referral,`+receiptReversed+
+		coalesce(p.decided_by,''),coalesce(p.closed_by,''),p.evidence,p.reason,p.state,p.revision,p.audit_referral,`+receiptReversed+
 		` FROM problem_payment p JOIN receipt r ON r.id=p.receipt_id `+receiptOffice+
 		` WHERE p.problem_reference=$1 AND v.office=$2 FOR SHARE OF v`, ref, office).
-		Scan(&p.Reference, &p.Receipt, &p.Class, &p.SourceParty, &p.ReportedBy, &p.DecidedBy, &p.Reason, &p.State, &p.Revision, &p.AuditReferral, &p.reversed)
+		Scan(&p.Reference, &p.Receipt, &p.Class, &p.SourceParty, &p.ReportedBy, &p.DecidedBy, &p.ClosedBy, &p.Evidence, &p.Reason, &p.State, &p.Revision, &p.AuditReferral, &p.reversed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, domain.ErrNotFound
 	}
 	return p, err
 }
 
-func (p *problemPayment) saveDecision(ctx context.Context, tx pgx.Tx) error {
-	err := tx.QueryRow(ctx, `UPDATE problem_payment SET state=$3,decided_by=$4,reason=$5,revision=revision+1
-		WHERE problem_reference=$1 AND revision=$2 AND state='reported' RETURNING revision,audit_referral`,
-		p.Reference, p.Revision, p.State, p.DecidedBy, p.Reason).Scan(&p.Revision, &p.AuditReferral)
+func (p *problemPayment) saveDecision(ctx context.Context, tx pgx.Tx, previous string) error {
+	err := tx.QueryRow(ctx, `UPDATE problem_payment SET state=$3,decided_by=$4,reason=$5,
+		evidence=$6,closed_by=nullif($7,''),revision=revision+1
+		WHERE problem_reference=$1 AND revision=$2 AND state=$8 RETURNING revision,audit_referral`,
+		p.Reference, p.Revision, p.State, p.DecidedBy, p.Reason, p.Evidence, p.ClosedBy, previous).Scan(&p.Revision, &p.AuditReferral)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return revisionConflict()
 	}

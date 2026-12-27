@@ -5,7 +5,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -18,13 +17,9 @@ type PaymentReversed struct {
 	JournalReference string `json:"journal_reference"`
 }
 
-func (r appliedReceipt) publishReversed(ctx context.Context, tx pgx.Tx, j postedJournal, class string, pack *countrypack.Pack) error {
+func (r appliedReceipt) publishReversed(ctx context.Context, tx pgx.Tx, j postedJournal, class string, penalty domain.Money) error {
 	var sequence int
 	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
-		return err
-	}
-	penalty, err := domain.NewMoney(pack.Currency, pack.FractionalDigits, 0)
-	if err != nil {
 		return err
 	}
 	data := PaymentReversed{
