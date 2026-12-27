@@ -14,6 +14,8 @@ import (
 
 const noRouteScope = "none"
 
+const assignedOffice = "assigned"
+
 // Shared ledger reads for officers.
 const (
 	PeriodPath         = "/api/v1/accounting-periods/{period}"
@@ -60,7 +62,7 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 
 func (s ledgerReader) access(resource string) httproute.MethodAccess {
 	return httproute.GET(httproute.Access{
-		Roles: s.pack.Permissions[readAccount], Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
+		Roles: s.pack.Permissions[readAccount], Ownership: noRouteScope, Office: assignedOffice, RequiresPrincipal: true,
 		Description: "Officers with read_account permission and an assigned office can read " + resource + ".",
 	})
 }
