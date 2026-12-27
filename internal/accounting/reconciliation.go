@@ -27,7 +27,7 @@ type ReconciliationDifference struct {
 }
 
 func isReconciliationKind(kind string) bool {
-	return kind == projectionReconciliationKind || kind == fourStreamKind
+	return kind == projectionReconciliationKind || kind == fourStreamKind || kind == verificationKind
 }
 
 func readReconciliationRun(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, id int64) (ReconciliationRun, error) {
@@ -45,12 +45,16 @@ func readReconciliationRun(ctx context.Context, tx pgx.Tx, pack *countrypack.Pac
 	}
 	differences, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ReconciliationDifference, error) {
 		var d ReconciliationDifference
-		var expected, found int64
+		var expected, found *int64
 		if err := row.Scan(&d.ID, &d.Stream, &d.Subject, &d.Side, &expected, &found, &d.State); err != nil {
 			return d, err
 		}
+		if expected == nil || found == nil {
+			d.Expected, d.Found = "intact", "broken"
+			return d, nil
+		}
 		err := formatLedgerAmounts(pack,
-			ledgerAmount{expected, &d.Expected}, ledgerAmount{found, &d.Found})
+			ledgerAmount{*expected, &d.Expected}, ledgerAmount{*found, &d.Found})
 		return d, err
 	})
 	if err != nil {
