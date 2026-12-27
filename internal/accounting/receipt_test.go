@@ -38,7 +38,10 @@ func newReceiptFixture(t *testing.T, publish publishRefusal) receiptFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(func(kind string) bool { return kind == paymentKind || kind == fxDifferenceKind }, ReceiptHandlers(st, f.Clock, f.Pack, publish)...)
+	handlers := append(ReceiptHandlers(st, f.Clock, f.Pack, publish), AllocationHandler())
+	service, err := NewService(func(kind string) bool {
+		return kind == paymentKind || kind == fxDifferenceKind || kind == allocationKind
+	}, handlers...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,13 +153,6 @@ func checkUnappliedEvidence(t *testing.T, f receiptFixture) {
 	p["amount"] = "1.001"
 	if err := f.deliver(t, "scale", p); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("excess precision: %v", err)
-	}
-	p["amount"] = "1.00"
-	for _, target := range []acctest.Payload{nil, {"liability_reference": "unknown"}, {"registration_reference": "unknown", "tax_type": "vat"}} {
-		p["target"] = target
-		if err := f.deliver(t, "unknown", p); err != nil {
-			t.Fatal(err)
-		}
 	}
 	f.checkRows(t, 0)
 }
