@@ -53,8 +53,10 @@ const (
 )
 
 var (
-	errMissingBalance    = errors.New(balanceUnavailable)
-	errIncompleteBalance = errors.New(balanceIncomplete)
+	// ErrBalanceUnavailable reports that no balance evidence could be read.
+	ErrBalanceUnavailable = errors.New(balanceUnavailable)
+	// ErrBalanceIncomplete reports that the balance evidence cannot answer yet.
+	ErrBalanceIncomplete = errors.New(balanceIncomplete)
 	errStaleBalance      = errors.New(balanceStale)
 )
 
@@ -74,7 +76,7 @@ func NewLocalBalanceAdapter(st *store.Store) *LocalBalanceAdapter {
 // Balance validates the latest posted snapshot against the query.
 func (a *LocalBalanceAdapter) Balance(ctx context.Context, q BalanceQuery) (TaxTypeBalance, error) {
 	if a == nil || a.store == nil {
-		return TaxTypeBalance{}, errMissingBalance
+		return TaxTypeBalance{}, ErrBalanceUnavailable
 	}
 	return a.balanceIn(ctx, a.store, q)
 }
@@ -87,7 +89,7 @@ func (a *LocalBalanceAdapter) balanceIn(ctx context.Context, db store.DBTX, q Ba
 	}
 	b, err := latestBalanceSnapshot(ctx, db, q.Registration, q.Currency, q.FractionalDigits)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return TaxTypeBalance{}, errMissingBalance
+		return TaxTypeBalance{}, ErrBalanceUnavailable
 	}
 	if err != nil {
 		return TaxTypeBalance{}, err
@@ -103,7 +105,7 @@ func (q BalanceQuery) incomplete(b TaxTypeBalance) bool {
 
 func (q BalanceQuery) snapshot(b TaxTypeBalance) (TaxTypeBalance, error) {
 	if q.incomplete(b) {
-		return TaxTypeBalance{}, errIncompleteBalance
+		return TaxTypeBalance{}, ErrBalanceIncomplete
 	}
 	if !q.covers(b.Cutoff) {
 		return TaxTypeBalance{}, errStaleBalance
@@ -112,13 +114,13 @@ func (q BalanceQuery) snapshot(b TaxTypeBalance) (TaxTypeBalance, error) {
 	_, credit, cErr := domain.ParseMoneyInput(b.Credit, q.FractionalDigits)
 	_, reserved, rErr := domain.ParseMoneyInput(b.ReservedCredit, q.FractionalDigits)
 	if dErr != nil || cErr != nil || rErr != nil {
-		return TaxTypeBalance{}, errIncompleteBalance
+		return TaxTypeBalance{}, ErrBalanceIncomplete
 	}
 	// Both components are nonnegative int64 values, so their difference fits.
 	net := debit - credit
 	spendable := max(-net, 0)
 	if reserved > spendable {
-		return TaxTypeBalance{}, errIncompleteBalance
+		return TaxTypeBalance{}, ErrBalanceIncomplete
 	}
 	return q.withTotals(b, net, spendable-reserved)
 }
@@ -140,7 +142,7 @@ func (q BalanceQuery) withTotals(b TaxTypeBalance, net, free int64) (TaxTypeBala
 	amount := q.decimal(max(net, -net))
 	available := q.decimal(free)
 	if (b.Kind != "" && b.Kind != kind) || !q.matches(b.Amount, max(net, -net)) || !q.matches(b.AvailableCredit, free) {
-		return TaxTypeBalance{}, errIncompleteBalance
+		return TaxTypeBalance{}, ErrBalanceIncomplete
 	}
 	b.Kind, b.Amount, b.AvailableCredit = kind, amount, available
 	return b, nil
@@ -167,7 +169,7 @@ func (q BalanceQuery) decimal(minor int64) string {
 // db is the caller's transaction; the local adapter reads through it.
 func (s *Service) readBalance(ctx context.Context, db store.DBTX, q BalanceQuery) (TaxTypeBalance, error) {
 	if s.balances == nil {
-		return TaxTypeBalance{}, errMissingBalance
+		return TaxTypeBalance{}, ErrBalanceUnavailable
 	}
 	var b TaxTypeBalance
 	var err error
@@ -180,14 +182,14 @@ func (s *Service) readBalance(ctx context.Context, db store.DBTX, q BalanceQuery
 		return TaxTypeBalance{}, err
 	}
 	if b.Amount == "" || b.Kind == "" || b.AvailableCredit == "" {
-		return TaxTypeBalance{}, errIncompleteBalance
+		return TaxTypeBalance{}, ErrBalanceIncomplete
 	}
 	return q.snapshot(b)
 }
 
 func (q BalanceQuery) failure(err error) (map[string]any, string) {
 	reason := balanceUnavailable
-	if errors.Is(err, errIncompleteBalance) {
+	if errors.Is(err, ErrBalanceIncomplete) {
 		reason = balanceIncomplete
 	}
 	if errors.Is(err, errStaleBalance) {

@@ -96,16 +96,17 @@ func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, r
 
 // receiptPart resolves the account and, unless held in suspense, grants the
 // credit the payment line posts against.
-func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPosting, v *receiptValue) (postingPart, error) {
+func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPosting, v *receiptValue) (postingPart, earmarkDecision, error) {
 	part := postingPart{Amount: v.amount, BankAccount: r.BankAccount}
 	var account paymentAccount
+	var earmark earmarkDecision
 	// Unquoted settlements are held even if the registration is known.
 	// Never open a taxpayer account for such a receipt.
 	if v.reason == "" {
 		var err error
 		account, err = receiptAccount(ctx, tx, p.pack, r.Target)
 		if err != nil {
-			return part, err
+			return part, earmark, err
 		}
 		if account.id == 0 {
 			v.reason = "account_unknown"
@@ -113,19 +114,28 @@ func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPos
 	}
 	if v.reason != "" {
 		part.Component = suspenseComponent
-		return part, nil
+		return part, earmark, nil
+	}
+	// Advance credit waits earmarked for its period instead of clearing now.
+	if !r.isAdvance() {
+		var err error
+		earmark, err = r.resolveEarmark(ctx, tx, p.pack, account.id)
+		if err != nil {
+			return part, earmark, err
+		}
+		part.Earmark = earmark.target
 	}
 	creditID, err := r.grantCredit(ctx, tx, account.id)
 	if err != nil {
-		return part, err
+		return part, earmark, err
 	}
 	part.TaxType = account.taxType
 	part.Credit = postingTarget{AccountID: account.id, CreditID: creditID}
-	return part, nil
+	return part, earmark, nil
 }
 
 func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructionKey, r *receiptPosting, v receiptValue) error {
-	part, err := p.receiptPart(ctx, tx, r, &v)
+	part, earmark, err := p.receiptPart(ctx, tx, r, &v)
 	if err != nil {
 		return err
 	}
@@ -136,7 +146,7 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 	if err != nil {
 		return err
 	}
-	ref, err := r.insertReceipt(ctx, tx, j.EntryIDs[0], part.Credit.CreditID, v)
+	ref, err := r.insertReceipt(ctx, tx, j.EntryIDs[0], part.Credit.CreditID, v, earmark.result)
 	if err != nil {
 		return err
 	}

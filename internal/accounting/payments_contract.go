@@ -32,7 +32,15 @@ type PaymentCleared struct {
 }
 
 // PaymentTarget carries the sender's allocation instructions when known.
-type PaymentTarget = paymentcontract.PaymentTarget
+type PaymentTarget struct {
+	RegistrationReference string `json:"registration_reference,omitempty"`
+	TaxType               string `json:"tax_type,omitempty"`
+	LiabilityReference    string `json:"liability_reference,omitempty"`
+	PeriodStart           string `json:"period_start,omitempty"`
+	PeriodEnd             string `json:"period_end,omitempty"`
+	PlanReference         string `json:"plan_reference,omitempty"`
+	Purpose               string `json:"purpose,omitempty"`
+}
 
 // ReadPaymentCleared checks the wire contract only. Currency, pack precision
 // and the existence of any target are decisions for receipt intake.
@@ -68,7 +76,16 @@ func (p PaymentCleared) valid() bool {
 			return false
 		}
 	}
-	return p.Target.Valid()
+	return p.Target.valid()
+}
+
+func (target *PaymentTarget) valid() bool {
+	if target == nil {
+		return true
+	}
+	t := *target
+	return paymentcontract.ValidTarget(t.RegistrationReference, t.TaxType, t.LiabilityReference,
+		t.PeriodStart, t.PeriodEnd, t.PlanReference, t.Purpose)
 }
 
 // InstructionRefused identifies an unapplied instruction from a non-Filing source.

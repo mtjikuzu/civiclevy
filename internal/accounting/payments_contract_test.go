@@ -26,6 +26,11 @@ func TestReadPaymentClearedChecksContractBeforeReceiptIntake(t *testing.T) {
 		got.Target.Purpose != "advance" || got.Target.PeriodStart != "2026-01-01" || got.Target.PeriodEnd != "2027-01-01" {
 		t.Fatalf("advance target = %+v, err=%v", got.Target, err)
 	}
+	withPeriod := strings.Replace(raw, "}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-03-01","period_end":"2026-04-01"}}`, 1)
+	if got, err := ReadPaymentCleared([]byte(withPeriod)); err != nil || got.Target == nil ||
+		got.Target.PeriodStart != "2026-03-01" || got.Target.PeriodEnd != "2026-04-01" {
+		t.Fatalf("period target = %+v, err=%v", got.Target, err)
+	}
 	for _, tc := range []struct {
 		field, replacement string
 		want               error
@@ -39,11 +44,11 @@ func TestReadPaymentClearedChecksContractBeforeReceiptIntake(t *testing.T) {
 		{"2026-12-24", "2026-02-31", domain.ErrMalformedPayload},
 		{"}", `,"target":{"tax_type":"vat"}}`, domain.ErrMalformedPayload},
 		{"}", `,"target":{"purpose":" "}}`, domain.ErrMalformedPayload},
-		{"}", `,"target":{"registration_reference":"CLREG-1","tax_type":"vat","purpose":"advance"}}`, domain.ErrMalformedPayload},
-		{"}", `,"target":{"registration_reference":"CLREG-1","tax_type":"vat","purpose":"advance","period_start":"2026-01-01"}}`, domain.ErrMalformedPayload},
-		{"}", `,"target":{"registration_reference":"CLREG-1","tax_type":"vat","purpose":"advance","period_start":"2026-01-01","period_end":"2025-12-31"}}`, domain.ErrMalformedPayload},
-		{"}", `,"target":{"registration_reference":"CLREG-1","tax_type":"vat","purpose":"advance","period_start":"2026-02-31","period_end":"2027-01-01"}}`, domain.ErrMalformedPayload},
-		{"}", `,"target":{"purpose":"advance","period_start":"2026-01-01","period_end":"2027-01-01"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","purpose":"advance"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-03-01"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-04-01","period_end":"2026-03-01"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"period_start":"2026-03-01","period_end":"2026-04-01"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-02-31","period_end":"2026-04-01"}}`, domain.ErrMalformedPayload},
 	} {
 		_, err := ReadPaymentCleared([]byte(strings.Replace(raw, tc.field, tc.replacement, 1)))
 		if !errors.Is(err, tc.want) {
