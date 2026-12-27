@@ -52,7 +52,8 @@ func (s *Requests) applyPenalty(ctx context.Context, in MovementInstruction) err
 	journal := journalRequest{Actor: action.Actor.ID, Office: string(action.Actor.Office), Correlation: action.Correlation,
 		Voucher: r.VoucherNumber, ReasonCode: p.Kind, Evidence: p.Evidence}
 	if p.Liability == "" {
-		if err := c.createPenaltyLiability(ctx, r.Reference); err != nil {
+		c.LiabilityReference, err = createOneOffLiability(ctx, c.tx, &c.target, penaltyKind, r.Reference, day)
+		if err != nil {
 			return err
 		}
 		journal.NewLiabilities = []initialDueDate{{liabilityID: c.target.LiabilityID, dueOn: day, statutoryDueOn: day, cause: penaltyKind}}

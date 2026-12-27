@@ -3030,8 +3030,24 @@ reverses the payment. Each affected liability keeps its due date, and
 Accounting queues recalculation from that date and publishes `payment_reversed`.
 Amounts already refunded or set off remain as account debits. Verifying
 another report against that receipt returns 409 with `receipt_already_reversed`.
-Verified fraud keeps `audit_referral` set to true. Other verifications and
-closing a report leave balances unchanged.
+
+That journal also posts a `dishonour_penalty` fee once per receipt, due on
+the reversal day. The dated `accounting.problemPayments` band for that day
+applies to the whole payment. The illustrative pack charges 2% with a 25.00
+floor, capped at the payment. The event includes the fee in `penalty_amount`.
+Authority reports and unclaimed instruments incur no fee or reversal.
+
+Use the same endpoint with the current revision to close a reversed report,
+a verified unclaimed instrument or a verified authority dishonour or fraud.
+Closure leaves balances unchanged. Include a reason and, for unclaimed
+instruments, custody evidence. For example, send
+`{"revision":2,"decision":"close","reason":"Held in custody","evidence":"Custody-8"}`.
+For fraud, supply the referral outcome in `evidence`. Missing evidence for
+either class returns 422 with `evidence_required` at `/evidence`.
+After verification, fraud keeps `audit_referral` set until a different officer
+records the outcome. The verifier receives 403 with `verifier_is_closer`.
+The report retains the verifier in `decided_by` and records the officer who
+closed it in `closed_by` after verification or reversal.
 
 ## General ledger vouchers
 
