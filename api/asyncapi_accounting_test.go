@@ -294,3 +294,17 @@ func readPublishedFixture[T any](t *testing.T, channel, action, schema string, p
 		t.Fatal(err)
 	}
 }
+
+func TestPeriodClosedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "period_closed"
+	const channel = "periods"
+	var payload accounting.PeriodClosed
+	readPublishedFixture(t, channel, action, "PeriodClosed", &payload)
+	assertSchema(t, readEventCatalogue(t, accountingCatalogue), "TreasuryTotal", reflect.TypeFor[accounting.TreasuryTotal](), nil, true)
+	event, err := simulated.NewEvent("close", action, payload.Period, 3, 1, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, channel, action, map[string]any{"outbox": event.Data})
+}

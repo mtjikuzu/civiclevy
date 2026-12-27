@@ -21,6 +21,7 @@ func TestAccountingPermissionsAndPractitionerMandate(t *testing.T) {
 		read:                         {"accounting_officer", "accounting_supervisor", "chief_accountant", "treasury_officer"},
 		"make_accounting_request":    {"accounting_officer"},
 		"approve_accounting_request": {"accounting_supervisor", "chief_accountant"},
+		"close_period":               {"accounting_supervisor"},
 		"reconcile_bank":             {"treasury_officer"},
 	} {
 		if got := p.Permissions[permission]; !slices.Equal(got, roles) {

@@ -69,7 +69,7 @@ func (s *Requests) Handler() *httproute.Mux {
 	mux.Handle(detail, s.route(""), read)
 	mux.Handle(WorkPath, s.route(""), read)
 	maker := write
-	maker.Access.Roles = slices.Concat(write.Access.Roles, s.pack.Permissions[reconcileBank])
+	maker.Access.Roles = slices.Concat(write.Access.Roles, s.pack.Permissions[reconcileBank], s.pack.Permissions[closePeriod])
 	mux.Handle(detail+"/submission", s.route(pendingState), maker)
 	mux.Handle(detail+"/decision", s.route(approveRequest), decide)
 	mux.Handle(detail+"/cancellation", s.route(cancelledState), maker)
