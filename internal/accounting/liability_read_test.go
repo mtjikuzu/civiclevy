@@ -144,7 +144,7 @@ func seedHold(t *testing.T, st *Store, accountID int64, seed holdSeed) {
 		if _, err := tx.Exec(ctx, `INSERT INTO accounting.hold
 			(source, hold_reference, kind, account_id, liability_id, amount_minor,
 			 stops_interest, stops_penalty, stops_collection, effective_from, effective_to, state, revision)
-			VALUES ($1,$2,$3,$4,42,$5,$6,$7,$8,$9::text::date,NULLIF($10,'')::date,$11,1)`,
+			VALUES ($1,$2,$3,$4,42,$5,$6,$7,$8,$9::text::timestamptz,NULLIF($10,'')::text::timestamptz,$11,1)`,
 			seed.source, seed.reference, seed.kind, accountID, amountValue,
 			seed.stopsInterest, seed.stopsPenalty, seed.stopsCollection,
 			seed.from, toValue, seed.state); err != nil {
@@ -248,14 +248,14 @@ func TestLiabilityReadShowsDisputeHold(t *testing.T) {
 	seedHold(t, f.store, f.account.ID, holdSeed{
 		source: "urn:civiclevy:audit", reference: "DISPUTE-1", kind: "dispute", amount: &disputed,
 		stopsInterest: true, stopsPenalty: true, stopsCollection: true,
-		from: "2026-02-01", state: "active",
+		from: "2026-02-01T00:00:00Z", state: "active",
 	})
 	lifted := int64(5000)
-	liftedEnd := "2026-02-05"
+	liftedEnd := "2026-02-05T00:00:00Z"
 	seedHold(t, f.store, f.account.ID, holdSeed{
 		source: "urn:civiclevy:enforcement", reference: "RELIEF-1", kind: "relief", amount: &lifted,
 		stopsInterest: true, stopsPenalty: true, stopsCollection: false,
-		from: "2026-01-10", to: &liftedEnd, state: "lifted",
+		from: "2026-01-10T00:00:00Z", to: &liftedEnd, state: "lifted",
 	})
 	h := NewAccountHandler(f.store, f.pack, f.clock, nil)
 	detailPath := liabilityURL + "LIAB-42"
@@ -267,10 +267,10 @@ func TestLiabilityReadShowsDisputeHold(t *testing.T) {
 	wantHolds := []liabilityHold{
 		{Source: "urn:civiclevy:audit", Reference: "DISPUTE-1", Kind: "dispute", Amount: "35.00",
 			StopsInterest: true, StopsPenalty: true, StopsCollection: true,
-			EffectiveFrom: "2026-02-01", EffectiveTo: "", State: "active", Revision: 1},
+			EffectiveFrom: "2026-02-01T00:00:00Z", EffectiveTo: "", State: "active", Revision: 1},
 		{Source: "urn:civiclevy:enforcement", Reference: "RELIEF-1", Kind: "relief", Amount: "50.00",
 			StopsInterest: true, StopsPenalty: true, StopsCollection: false,
-			EffectiveFrom: "2026-01-10", EffectiveTo: "2026-02-05", State: "lifted", Revision: 1},
+			EffectiveFrom: "2026-01-10T00:00:00Z", EffectiveTo: "2026-02-05T00:00:00Z", State: "lifted", Revision: 1},
 	}
 	if !slices.Equal(detail.Holds, wantHolds) {
 		t.Fatalf("holds = %+v, want %+v", detail.Holds, wantHolds)
@@ -284,7 +284,7 @@ func TestLiabilityReadShowsDisputeHold(t *testing.T) {
 	seedHold(t, f.store, f.account.ID, holdSeed{
 		source: "urn:civiclevy:enforcement", reference: "RELIEF-2", kind: "relief",
 		stopsInterest: true, stopsPenalty: true, stopsCollection: true,
-		from: "2026-02-02", state: "active",
+		from: "2026-02-02T00:00:00Z", state: "active",
 	})
 	getLedgerResource(t, h, accountOfficer(), detailPath, http.StatusOK, &detail)
 	if detail.Held != "115.00" || detail.Collectable != "0.00" ||

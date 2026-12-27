@@ -339,8 +339,8 @@ func accountLiabilityHolds(ctx context.Context, tx pgx.Tx, account string) (map[
 }
 
 const liabilityHoldSelect = `SELECT h.liability_id, h.source, h.hold_reference, h.kind, h.amount_minor,
-	h.stops_interest, h.stops_penalty, h.stops_collection, to_char(h.effective_from,'YYYY-MM-DD'),
-	coalesce(to_char(h.effective_to,'YYYY-MM-DD'),''), h.state, h.revision
+	h.stops_interest, h.stops_penalty, h.stops_collection, h.effective_from,
+	h.effective_to, h.state, h.revision
 	FROM hold h JOIN liability l ON l.id=h.liability_id`
 
 func liabilityHolds(ctx context.Context, tx pgx.Tx, liabilityID int64) ([]liabilityHoldRecord, error) {
@@ -354,12 +354,18 @@ func liabilityHolds(ctx context.Context, tx pgx.Tx, liabilityID int64) ([]liabil
 func scanLiabilityHoldRow(row pgx.CollectableRow) (liabilityHoldRecord, error) {
 	var record liabilityHoldRecord
 	var amount pgtype.Int8
+	var effectiveFrom time.Time
+	var effectiveTo pgtype.Timestamptz
 	err := row.Scan(&record.liabilityID, &record.source, &record.reference, &record.kind, &amount,
 		&record.stopsInterest, &record.stopsPenalty, &record.stopsCollection,
-		&record.effectiveFrom, &record.effectiveTo, &record.state, &record.revision)
+		&effectiveFrom, &effectiveTo, &record.state, &record.revision)
 	if amount.Valid {
 		value := amount.Int64
 		record.amount = &value
+	}
+	record.effectiveFrom = effectiveFrom.UTC().Format(time.RFC3339Nano)
+	if effectiveTo.Valid {
+		record.effectiveTo = effectiveTo.Time.UTC().Format(time.RFC3339Nano)
 	}
 	return record, err
 }

@@ -13889,8 +13889,8 @@ components:
         stops_interest: { type: boolean }
         stops_penalty: { type: boolean }
         stops_collection: { type: boolean }
-        effective_from: { type: string, format: date }
-        effective_to: { type: string, format: date }
+        effective_from: { type: string, format: date-time }
+        effective_to: { type: string, format: date-time }
         state: { type: string, enum: [active, lifted] }
         revision: { type: integer, minimum: 0 }
     AccountStatement:
