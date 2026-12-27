@@ -80,6 +80,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	creditSweeps := accounting.NewCreditSweepHandler(accountingStore, pack, c)
 	reports := accounting.NewReportHandler(accountingStore, pack, c)
+	chargeRuns := accounting.NewChargeRunHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
 	accountingService := accounting.NewRequests(accountingStore, pack, c)
 	accountingRequests, err := accountingService.OfficerHandler()
@@ -157,6 +158,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.SuspenseItemsPath, chart),
 		server.WithRoute(accounting.SuspenseItemPath, chart),
 		server.WithRoute(accounting.SuspenseClearancesPath, accountingRequests),
+		server.WithRoute(accounting.ReversalsPath, accountingRequests),
 		server.WithRoute(accounting.CashJournalPath, chart),
 		server.WithRoute(accounting.CashLineBankReferencePath, chart),
 		server.WithRoute(accounting.BankStatementsPath, bankStatements),
@@ -168,6 +170,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
+		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),
+		server.WithRoute(accounting.ChargeRunsPath+"/", chargeRuns),
 		server.WithRoute(delivery.Path, deliveryHandler),
 		server.WithRoute(payments.Path, payments.NewHandler(nil, c, pack.FractionalDigits, "")),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),

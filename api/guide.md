@@ -476,6 +476,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `credit_reserved`
 - `statement_already_loaded`
 - `suspense_not_unallocated`
+- `entry_already_reversed`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -673,6 +674,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/liabilities/{liability}` | `get_api_v1_liabilities_liability` |
 | GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
+| POST | `/api/v1/journals/{journal_reference}/reversals` | `post_api_v1_journals_journal_reference_reversals` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
@@ -789,6 +791,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
 | GET | `/api/v1/credit-sweeps/{run}` | `get_api_v1_credit_sweeps_run` |
+| GET | `/api/v1/charge-runs/{run}` | `get_api_v1_charge_runs_run` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
@@ -1377,6 +1380,16 @@ lists the allocations it would make and counts the generated credits it left
 out. A second start while a run of the kind is `claimed` or `running` returns
 `409` with `job_running`. Starting again after a sweep has finished posts
 nothing when no account still holds both sweepable credit and open debt.
+
+## Charges
+
+Use `GET /api/v1/charge-runs/{run}` to read a `charges` job run: its day,
+frozen cutoff, pack version, state and committed progress. The nightly run
+pages liabilities with unpaid tax past their due date by a stable ID and
+brings each liability's interest and late-payment penalty up to the run day,
+committing each liability with its checkpoint. An unfinished run resumes from
+its checkpoint at the original cutoff. Running the same day again posts
+nothing.
 
 ## Import a historical batch
 
@@ -3096,6 +3109,31 @@ the journal, filter the ledger inquiry by `voucher_number` to read the AD
 voucher, reason code and evidence hash in the account's current office.
 Earlier votes stay on record and do not count toward the new approval.
 Each officer can vote only once on the request.
+
+### Reversal journals
+
+An accounting officer can save a private draft to reverse one entry of a
+posted journal with
+`POST /api/v1/journals/JRN-000001/reversals`:
+
+```json
+{"business_reference": "AR-7"}
+```
+
+To replace a draft or correct a returned request, include its
+`request_reference` and current `revision` with the full form. Submit through
+the shared submission route. Submission returns 422 for a business reference
+not in the journal (`entry_unknown` at `/business_reference`) or a kind that
+Accounting does not mark officer-reversible, including another reversal
+(`kind_not_reversible` at `/business_reference`). Submission returns 409 with
+`entry_already_reversed` when the entry has already been reversed. Entries
+owned by another source, such as an assessment or a payment, are reversed by
+their source.
+
+Final approval posts the paired reversal kind under an RJ voucher, with lines
+opposite to the original entry and the original effective day. Allocations
+that depended on the reversed entry are released and affected liabilities are
+queued for recalculation.
 
 ### Revenue budgets
 

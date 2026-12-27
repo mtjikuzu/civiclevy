@@ -60,14 +60,26 @@ func SimpleInterest(principal []PrincipalPeriod, rates []InterestRate, count Day
 // on this timeline compounds. The first From is the due date and the last
 // unpaid period ends at settlement or the calculation cutoff.
 func Interest(principal []PrincipalPeriod, rates []InterestRate, policy InterestPolicy, alreadyDue domain.Money) (domain.Money, error) {
+	result, err := EvaluateInterest(principal, rates, policy, alreadyDue)
+	return result.Amount, err
+}
+
+// InterestResult reports total interest due and whether the policy cap applied.
+type InterestResult struct {
+	Amount domain.Money
+	Capped bool
+}
+
+// EvaluateInterest returns total interest due and whether the cap applied.
+func EvaluateInterest(principal []PrincipalPeriod, rates []InterestRate, policy InterestPolicy, alreadyDue domain.Money) (InterestResult, error) {
 	if err := policy.validate(); err != nil {
-		return domain.Money{}, err
+		return InterestResult{}, err
 	}
 	if err := validateInterestRates(rates); err != nil {
-		return domain.Money{}, err
+		return InterestResult{}, err
 	}
 	if err := validatePrincipal(principal, alreadyDue); err != nil {
-		return domain.Money{}, err
+		return InterestResult{}, err
 	}
 	// Trailing settled days cannot extend grace or erase a pre-payment cap.
 	for len(principal) > 1 && principal[len(principal)-1].Unpaid.MinorUnits() == 0 {
@@ -81,11 +93,12 @@ func Interest(principal []PrincipalPeriod, rates []InterestRate, policy Interest
 	for _, period := range principal {
 		period.From = max(period.From, start)
 		if err := a.accruePeriod(period); err != nil {
-			return domain.Money{}, err
+			return InterestResult{}, err
 		}
 	}
 	total := new(big.Rat).SetInt64(alreadyDue.MinorUnits())
-	return policy.cappedTotal(total.Add(total, &a.earned), last.Unpaid)
+	amount, capped, err := policy.cappedTotal(total.Add(total, &a.earned), last.Unpaid)
+	return InterestResult{Amount: amount, Capped: capped}, err
 }
 
 func validatePrincipal(principal []PrincipalPeriod, alreadyDue domain.Money) error {
