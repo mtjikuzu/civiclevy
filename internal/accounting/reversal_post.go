@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	allocationReversalKind = "allocation_reversal"
-	allocationReversed     = "allocation_reversed" // Local liability history only.
-	liabilityTargetKind    = "liability"
+	allocationReversed  = "allocation_reversed" // Local liability history only.
+	liabilityTargetKind = "liability"
 )
 
 type reversalPosting struct {
