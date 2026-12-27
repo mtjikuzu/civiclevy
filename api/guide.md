@@ -683,6 +683,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayer-accounts/{account}/credits` | `get_api_v1_taxpayer_accounts_account_credits` |
 | GET | `/api/v1/liabilities/{liability}` | `get_api_v1_liabilities_liability` |
 | GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
+| GET | `/api/v1/account-chains/{account}/verification` | `get_api_v1_account_chains_account_verification` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
 | POST | `/api/v1/journals/{journal_reference}/reversals` | `post_api_v1_journals_journal_reference_reversals` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
@@ -1456,6 +1457,32 @@ The public `/readyz` probe reports `accounting_mode`,
 `accounting_import_state` and `accounting_handoffs_imported` as strings.
 The count is cumulative across passes and starts at `"0"`. The probe can
 report a ready service while handoff delivery waits for the import.
+
+### Chain verification
+
+An officer with `read_account` in the account's registration office can call
+`GET /api/v1/account-chains/ACC-1/verification`. This audited read checks
+the links in revision order. An intact three-link chain returns
+`{"intact":true,"links_checked":3}`. An empty chain has zero links.
+A mismatch also returns HTTP 200. For example, a change to the second
+journal's lines produces the following result.
+
+```json
+{"intact":false,"links_checked":2,"first_broken_link":2,"journal_reference":"JRN-000002"}
+```
+
+A missing link has no journal reference and does not count as a checked link.
+An unknown account or an account outside the officer's office returns `404`.
+
+The daily `chain_verification` job checks new and changed account revisions,
+including the general chain, and checks every chain on the first run of
+each local month. It also recomputes each closed month's seal from the
+journals and checks the link to the preceding seal. A resumed run uses its
+original revisions. Find the results through `/api/v1/reconciliation-runs/{run}`.
+An open difference names the chain and first broken revision in
+`account_chain` (for example `ACC-1/2` or `general/3`) or the month in
+`period_seal`. The expected value is `intact` and the observed value is
+`broken`. Verification never repairs the ledger.
 
 ### Reconciliation runs
 

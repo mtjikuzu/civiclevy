@@ -1275,6 +1275,39 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/account-chains/{account}/verification:
+    get:
+      operationId: get_api_v1_account_chains_account_verification
+      tags: [Accounting]
+      summary: Verify one taxpayer account's journal chain
+      description: Checks links in revision order against the posted lines. A broken chain is a successful verification request with intact set to false. No records are repaired.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account in the account's registration office.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+      responses:
+        '200':
+          description: Result through the first broken link or the end of the chain
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [intact, links_checked]
+                properties:
+                  intact: { type: boolean }
+                  links_checked: { type: integer, minimum: 0, description: Number of stored links examined including any mismatched link. }
+                  first_broken_link: { type: integer, minimum: 1, description: First missing or mismatched revision. }
+                  journal_reference: { type: string, description: Journal at the broken revision when present. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/journals/{journal_reference}:
     get:
       operationId: get_api_v1_journals_journal_reference
@@ -6101,7 +6134,7 @@ paths:
       operationId: get_api_v1_reconciliation_runs_run
       tags: [Accounting]
       summary: Read a reconciliation run and its differences
-      description: Returns the run and every difference it recorded. Weekly four_stream_reconciliation runs compare assessments and net receipts and refunds by tax type, and cash and booked bank lines by bank account. The as_of date is the last day of the week (Sunday). Repeating a week returns the same run. Projection runs rebuild the liability and credit projections from lines for accounts changed since the last finished run, and for every account on a Sunday; they only add difference rows. An open difference for an account makes its balance answer incomplete.
+      description: Returns the run and every difference it recorded. Weekly four_stream_reconciliation runs compare assessments and net receipts and refunds by tax type, and cash and booked bank lines by bank account. The as_of date is the last day of the week (Sunday). Repeating a week returns the same run. Projection runs rebuild the liability and credit projections from lines for accounts changed since the last finished run, and for every account on a Sunday; they only add difference rows. Chain verification runs check account links and period seals. An open difference for an account makes its balance answer incomplete.
       parameters:
         - { name: run, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, example: 9 }
       x-access-policy:
@@ -16109,7 +16142,7 @@ components:
         state: { type: string, enum: [claimed, running, stopped, finished] }
         processed: { type: integer, format: int64, minimum: 0, description: Committed items }
         failed: { type: integer, format: int64, minimum: 0, description: Failed item attempts }
-        checkpoint: { type: string, description: 'Last committed account ID or week ending date, empty before the first item' }
+        checkpoint: { type: string, description: 'Last committed account ID, week ending date or verification subject, empty before the first item' }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
@@ -16121,11 +16154,11 @@ components:
       required: [id, stream, subject, side, expected, found, state]
       properties:
         id: { type: integer, format: int64, minimum: 1 }
-        stream: { type: string, description: 'Projection table or weekly stream (assessments, receipts_refunds, cash, bank_statement).' }
-        subject: { type: string, description: 'Projection row identity, tax type or bank account code.' }
+        stream: { type: string, description: 'Projection table, weekly stream (assessments, receipts_refunds, cash, bank_statement) or integrity check (account_chain, period_seal).' }
+        subject: { type: string, description: 'Projection row identity, tax type, bank account code, chain name and revision (ACC-1/2 or general/3), or closed month.' }
         side: { type: string, description: 'Debit or credit side the figures compare; empty for stream totals.' }
-        expected: { type: string, description: Expected source total as a decimal string at the pack scale. }
-        found: { type: string, description: Observed projection or comparison total as a decimal string at the pack scale. }
+        expected: { type: string, description: Expected source total at the pack scale or intact for an integrity check. }
+        found: { type: string, description: Observed total at the pack scale or broken for an integrity check. }
         state: { type: string, enum: [open, explained] }
     ConflictReason:
       type: string
