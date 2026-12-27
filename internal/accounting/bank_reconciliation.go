@@ -124,6 +124,9 @@ func (s ledgerReader) readBankReconciliation(ctx context.Context, tx pgx.Tx, r l
 
 func (s *Requests) checkedEvidence(ctx context.Context, tx pgx.Tx, d BankReconciliationRequest) (bankEvidence, error) {
 	e, err := d.evidence(ctx, tx, s.pack)
+	if errors.Is(err, errUnknownBank) {
+		return e, unknownBankIssue()
+	}
 	if err != nil {
 		return e, err
 	}

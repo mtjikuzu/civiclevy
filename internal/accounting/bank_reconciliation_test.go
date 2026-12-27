@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -67,7 +68,7 @@ func TestBankReconciliationApprovalLocksMatchesAndReferences(t *testing.T) {
 	m.bank().upload(t, p, matchBank, file, 200, "", "")
 	m.key = "open-bank"
 	body := m.call(t, p, reconciliationPath, reconciliationDay, 200, "")
-	if replay := m.call(t, p, reconciliationPath, reconciliationDay, 200, ""); replay != body {
+	if m.call(t, p, reconciliationPath, reconciliationDay, 200, "") != body {
 		t.Fatal("replay changed the statement")
 	}
 	m.call(t, checker(matchTreasuryID, officer), reconciliationPath, reconciliationDay, 403, "")
@@ -117,6 +118,11 @@ func TestBankReconciliationRechecksEvidenceAndAllowsSendBack(t *testing.T) {
 	m.call(t, p, request+submitPath, revOne, 200, "")
 	runLine(t, m.statements, postLine(p, explanationPath(created.Lines[0].LineReference), `{"reason":"Charge"}`, 200, "", ""))
 	reviewer := checker(firstSigner, supervisorRole)
+	// The bank may have left the pack between submission and review.
+	banks := m.service.pack.Accounting.BankAccounts
+	m.service.pack.Accounting.BankAccounts = nil
+	m.call(t, reviewer, request+decisionPath, approveTwo, 422, "bank_account_unknown")
+	m.service.pack.Accounting.BankAccounts = banks
 	m.call(t, reviewer, request+decisionPath, approveTwo, 409, "revision_conflict")
 	m.call(t, reviewer, request+decisionPath, `{"revision":2,"decision":"send_back","reason":"Check charge"}`, 200, "")
 	returned := decodeReconciliation(t, m.call(t, p, reconciliationPath+"/"+b.Reference, "", 200, ""))
@@ -175,4 +181,23 @@ func TestBankReconciliationProtectsBothSidesOfAutomaticMatching(t *testing.T) {
 	m.useChart()
 	cash := cashRefByAmount(t, matchLines(t, m), matchSmall)
 	runLine(t, m.statements, postLine(p, matchLinePath(second.Lines[0].LineReference), fmt.Sprintf(`{"ledger_lines":[%q]}`, cash), 409, reconciliationLocked, ""))
+}
+
+func TestBankReconciliationRequiresApprovalPolicy(t *testing.T) {
+	t.Parallel()
+	fx := acctest.New(t)
+	delete(fx.Pack.Accounting.Approvals, bankReconciliationKind)
+	service := NewRequests(nil, fx.Pack, fx.Clock)
+	if _, err := service.OfficerHandler(); err == nil {
+		t.Fatal("registered bank reconciliation without a checker policy")
+	}
+}
+
+func TestBankReconciliationRejectsCorruptReplay(t *testing.T) {
+	t.Parallel()
+	fx := acctest.New(t)
+	service := NewRequests(nil, fx.Pack, fx.Clock)
+	if _, err := service.replayReconciliation(t.Context(), []byte("{")); err == nil {
+		t.Fatal("accepted truncated reconciliation evidence")
+	}
 }
