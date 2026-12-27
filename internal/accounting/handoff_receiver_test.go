@@ -3,6 +3,7 @@ package accounting
 import (
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,6 +11,31 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
+
+func TestRealHandoffRefusalReasons(t *testing.T) {
+	t.Parallel()
+	reasons := HandoffRefusalReasons()
+	if !slices.IsSorted(reasons) || slices.Contains(reasons, "") {
+		t.Fatalf("real handoff refusal reasons = %q, want sorted non-empty", reasons)
+	}
+	seen := map[string]bool{}
+	for _, reason := range reasons {
+		if seen[reason] {
+			t.Fatalf("real handoff refusal reason %q repeated", reason)
+		}
+		seen[reason] = true
+	}
+	for _, want := range []string{
+		handoffRefusalAmountScaleInvalid, handoffRefusalHandoffReference,
+		handoffRefusalPeriodInvalid, handoffRefusalTaxTypeUnknown,
+		ErrBusinessReferenceConflict.Error(), ErrCurrencyNotLedgerCurrency.Error(),
+		errReversalAlreadyApplied.Error(), errReversalTargetNotPosted.Error(),
+	} {
+		if !seen[want] {
+			t.Errorf("real handoff refusal reasons missing %q", want)
+		}
+	}
+}
 
 func (f assessmentFixture) receiver() HandoffReceiver {
 	return HandoffReceiver{Store: f.store, Intake: HandoffIntake{Pack: f.Pack, Clock: f.Clock}, Service: f.service}
