@@ -39,7 +39,7 @@ func queueJournalRecalculation(ctx context.Context, tx pgx.Tx, j postedJournal, 
 	_, err := tx.Exec(ctx, `WITH principal AS (
 		SELECT l.liability_id, e.kind, l.side, l.amount_minor,
 			CASE WHEN e.kind IN ('assessment','assessment_reversal') THEN
-				coalesce((SELECT due_on FROM liability_due_date WHERE liability_id=l.liability_id
+				coalesce((SELECT due_on FROM liability_due_date WHERE liability_id=l.liability_id AND cause <> 'payment_extension'
 					ORDER BY recorded_at DESC,id DESC LIMIT 1), e.effective_on)
 			ELSE e.effective_on END AS day
 		FROM ledger_entry e JOIN ledger_line l ON l.entry_id=e.id
@@ -61,7 +61,8 @@ func queueJournalRecalculation(ctx context.Context, tx pgx.Tx, j postedJournal, 
 // each change and let the worker group the ones it can satisfy.
 func queueDueDateRecalculation(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 	_, err := tx.Exec(ctx, `WITH latest AS (
-		SELECT due_on FROM liability_due_date WHERE liability_id=$1 ORDER BY recorded_at DESC,id DESC LIMIT 2
+		SELECT due_on FROM liability_due_date WHERE liability_id=$1 AND cause <> 'payment_extension'
+		ORDER BY recorded_at DESC,id DESC LIMIT 2
 	)
 	INSERT INTO recalculation (liability_id,from_day,cause,queued_at)
 	SELECT $1,min(due_on),'due_date_change',$2 FROM latest
