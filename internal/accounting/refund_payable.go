@@ -9,6 +9,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
+const refundRaisedState = "raised"
+
 // RefundHandler applies the approved reservation. Only the internal child
 // journal can settle debts, and it must finish before the payable is raised.
 func RefundHandler() MovementHandler {
@@ -71,7 +73,7 @@ func (p *refundApproval) raisePayable(ctx context.Context) error {
 	}
 	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
 		Target: p.reference, TargetKind: "refund_payable", TargetRevision: 1,
-		NextState: "raised", Action: "refund_payable_raised", BasisReference: p.root.reference,
+		NextState: refundRaisedState, Action: "refund_payable_raised", BasisReference: p.root.reference,
 		Actor: paymentcontract.Source, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: p.eventID, Metadata: map[string]any{voucherNumberKey: p.ready.VoucherNumber, "amount_minor": p.plan.Residual.MinorUnits()},
 	})

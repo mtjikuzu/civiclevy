@@ -78,6 +78,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	t.Run("JL40 problem payments", func(t *testing.T) { assertProblemPayments(t, enabled, svc.Dispatcher, accounting) })
 	assertFXReceipts(t, enabled, svc.Dispatcher, accounting)
 	assertRefundReady(t, enabled, svc.Dispatcher, accounting)
+	assertRefundInterest(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -195,6 +196,22 @@ func assertRefundReady(t *testing.T, h http.Handler, dispatcher *delivery.Dispat
 	if err != nil || reply.Schema() != domain.VersionOne("RefundReady") || reply.RefundReference != "REF-41" ||
 		reply.NetResidual != "3000.00" || reply.SetOffs == nil || len(reply.SetOffs) != 0 || reply.VoucherNumber == "" {
 		t.Fatalf("refund ready = %+v, %v", reply, err)
+	}
+}
+
+// JL18 and JL43 use the eligible days sent by Payments, including redelivery.
+func assertRefundInterest(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, st *store.Store) {
+	t.Helper()
+	const body = `{"message":"refund_interest_due","refund_reference":"REF-41","days_of_delay":30}`
+	deliverInstruction(t, h, dispatcher, body)
+	deliverInstruction(t, h, dispatcher, body)
+	if countRows(t, st, `SELECT count(*) FROM refund_payable WHERE refund_reference='REF-41'
+		AND state='raised' AND amount_minor=302466 AND revision=2`) != 1 {
+		t.Fatal("expected 24.66 interest on the raised refund exactly once")
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-4'
+		AND data->>'message'='refund_interest_due' AND data->>'reason'='reservation_unknown'`) != 1 {
+		t.Fatal("interest without a payable was not refused")
 	}
 }
 
