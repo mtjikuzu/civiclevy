@@ -131,7 +131,8 @@ func TestBalanceRequiresCompleteJournalEvidence(t *testing.T) {
 		REVOKE SELECT ON ALL TABLES IN SCHEMA accounting FROM civiclevy_accounting_runtime;
 		GRANT SELECT ON accounting.taxpayer_account, accounting.account_chain, accounting.ledger_journal,
 			accounting.ledger_entry, accounting.ledger_line, accounting.liability, accounting.liability_due_date,
-			accounting.credit, accounting.credit_reservation, accounting.import_progress, accounting.recalculation, accounting.plan_marker
+			accounting.credit, accounting.credit_reservation, accounting.import_progress, accounting.recalculation, accounting.plan_marker,
+			accounting.reconciliation_difference
 			TO civiclevy_accounting_runtime;`)
 	q, key := f.balanceRequest()
 	checkIncomplete := func(at time.Time) {

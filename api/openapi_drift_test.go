@@ -511,6 +511,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ConsolidatedBalance":               reflect.TypeOf(accounting.ConsolidatedBalance{}),
 		"BalanceSnapshot":                   reflect.TypeOf(accounting.BalanceSnapshot{}),
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
+		"ReconciliationRun":                 reflect.TypeOf(accounting.ReconciliationRun{}),
+		"ReconciliationDifference":          reflect.TypeOf(accounting.ReconciliationDifference{}),
 		"CashReference":                     reflect.TypeOf(accounting.CashReference{}),
 		"BankStatement":                     reflect.TypeOf(accounting.BankStatement{}),
 		"BankStatementLine":                 reflect.TypeOf(accounting.BankStatementLine{}),

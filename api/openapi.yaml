@@ -5429,6 +5429,52 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/reconciliation-runs/{run}:
+    get:
+      operationId: get_api_v1_reconciliation_runs_run
+      tags: [Accounting]
+      summary: Read a reconciliation run and its differences
+      description: Returns the run and every difference it recorded. Projection runs rebuild the liability and credit projections from lines for accounts changed since the last finished run, and for every account on a Sunday; they only add difference rows. An open difference for an account makes its balance answer incomplete.
+      parameters:
+        - { name: run, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, example: 9 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff may inspect reconciliation results across the module.
+      responses:
+        '200':
+          description: Reconciliation run with its recorded differences
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReconciliationRun' }
+              example:
+                id: 9
+                kind: projection_reconciliation
+                as_of: '2026-12-14'
+                cutoff: '2026-12-15T12:00:00Z'
+                pack_version: EXAMPLE-1
+                state: finished
+                processed: 1
+                failed: 0
+                checkpoint: '1'
+                started_at: '2026-12-15T12:00:00Z'
+                finished_at: '2026-12-15T12:00:01Z'
+                revision: 4
+                differences:
+                  - id: 3
+                    stream: liability_balance
+                    subject: LIAB-8/TAXLB
+                    side: debit
+                    expected: '123.45'
+                    found: '124.45'
+                    state: open
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accounting-jobs:
     get:
       operationId: get_api_v1_accounting_jobs
@@ -14816,6 +14862,36 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    ReconciliationRun:
+      type: object
+      required: [id, kind, as_of, cutoff, pack_version, state, processed, failed, checkpoint, started_at, revision, differences]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        kind: { type: string }
+        as_of: { type: string, format: date }
+        cutoff: { type: string, format: date-time }
+        pack_version: { type: string }
+        state: { type: string, enum: [claimed, running, stopped, finished] }
+        processed: { type: integer, format: int64, minimum: 0, description: Committed items }
+        failed: { type: integer, format: int64, minimum: 0, description: Failed item attempts }
+        checkpoint: { type: string, description: Last committed account ID or empty before the first item }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1 }
+        differences:
+          type: array
+          items: { $ref: '#/components/schemas/ReconciliationDifference' }
+    ReconciliationDifference:
+      type: object
+      required: [id, stream, subject, side, expected, found, state]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        stream: { type: string, description: 'Projection table or comparison stream, for example liability_balance or credit_balance.' }
+        subject: { type: string, description: 'Projection row identity, for example LIAB-8/TAXLB or CR-4.' }
+        side: { type: string, description: 'Debit or credit side the figures compare; empty for stream totals.' }
+        expected: { type: string, description: Decimal string rebuilt from the source lines at the pack scale. }
+        found: { type: string, description: Decimal string stored in the projection at the pack scale. }
+        state: { type: string, enum: [open, explained] }
     ConflictReason:
       type: string
       description: Stable machine reason for a 409 Conflict problem issue.
