@@ -66,38 +66,44 @@ func (q PlanFactsQuery) PlanFacts(ctx context.Context, account string, cutoff ti
 	}
 	var facts PlanFacts
 	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, balanceIsolation); err != nil {
-			return err
-		}
-		sources, err := readBalanceSources(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var b BalanceSnapshot
-		err = tx.QueryRow(ctx, `SELECT account_reference,registration_reference,tax_type,currency
-			FROM taxpayer_account WHERE account_reference=$1 AND currency=$2`,
-			account, q.Pack.Currency).Scan(&b.Reference, &b.Registration, &b.TaxType, &b.Currency)
-		if err != nil {
-			return err
-		}
-		if _, err := b.read(ctx, tx, q.Pack, cutoff, sources); err != nil {
-			return err
-		}
-		facts = PlanFacts{AccountReference: b.Reference, Currency: b.Currency, Cutoff: b.Cutoff,
-			Revision: b.Revision, ActivePlan: b.ActivePlan, Unpaid: b.Unpaid}
-		if facts.Liabilities, err = q.openLiabilities(ctx, tx, b); err != nil {
-			return err
-		}
-		facts.Holds, err = holdsInForce(ctx, tx, b)
+		var err error
+		facts, err = q.read(ctx, tx, account, cutoff)
 		return err
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PlanFacts{}, domain.ErrNotFound
+	}
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return PlanFacts{}, domain.ErrNotFound
-		}
 		return PlanFacts{}, balanceFailure(err)
 	}
 	return facts, nil
+}
+
+func (q PlanFactsQuery) read(ctx context.Context, tx pgx.Tx, account string, cutoff time.Time) (PlanFacts, error) {
+	if _, err := tx.Exec(ctx, balanceIsolation); err != nil {
+		return PlanFacts{}, err
+	}
+	sources, err := readBalanceSources(ctx, tx)
+	if err != nil {
+		return PlanFacts{}, err
+	}
+	var b BalanceSnapshot
+	err = tx.QueryRow(ctx, `SELECT account_reference,registration_reference,tax_type,currency
+		FROM taxpayer_account WHERE account_reference=$1 AND currency=$2`,
+		account, q.Pack.Currency).Scan(&b.Reference, &b.Registration, &b.TaxType, &b.Currency)
+	if err != nil {
+		return PlanFacts{}, err
+	}
+	if _, err := b.read(ctx, tx, q.Pack, cutoff, sources); err != nil {
+		return PlanFacts{}, err
+	}
+	facts := PlanFacts{AccountReference: b.Reference, Currency: b.Currency, Cutoff: b.Cutoff,
+		Revision: b.Revision, ActivePlan: b.ActivePlan, Unpaid: b.Unpaid}
+	if facts.Liabilities, err = q.openLiabilities(ctx, tx, b); err != nil {
+		return PlanFacts{}, err
+	}
+	facts.Holds, err = holdsInForce(ctx, tx, b)
+	return facts, err
 }
 
 // openLiabilities lists each liability whose components are still owed at the

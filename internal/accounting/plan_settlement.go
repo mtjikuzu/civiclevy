@@ -30,16 +30,7 @@ type settledPlan struct {
 // transaction. A journal that moved no instalment never reads the markers,
 // which an import into an older schema does not have.
 func (p journalPoster) settleCompletedPlans(ctx context.Context, tx pgx.Tx, j postedJournal) error {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT l.account_id, l.origin_reference
-		FROM ledger_entry e JOIN ledger_line n ON n.entry_id=e.id JOIN liability l ON l.id=n.liability_id
-		WHERE e.journal_id=$1 AND l.origin=$2`, j.ID, planKind)
-	if err != nil {
-		return err
-	}
-	touched, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (touchedPlan, error) {
-		var plan touchedPlan
-		return plan, row.Scan(&plan.accountID, &plan.reference)
-	})
+	touched, err := touchedPlans(ctx, tx, j)
 	if err != nil {
 		return err
 	}
@@ -56,6 +47,20 @@ func (p journalPoster) settleCompletedPlans(ctx context.Context, tx pgx.Tx, j po
 		}
 	}
 	return nil
+}
+
+// touchedPlans lists the plans that the journal posted an instalment line for.
+func touchedPlans(ctx context.Context, tx pgx.Tx, j postedJournal) ([]touchedPlan, error) {
+	rows, err := tx.Query(ctx, `SELECT DISTINCT l.account_id, l.origin_reference
+		FROM ledger_entry e JOIN ledger_line n ON n.entry_id=e.id JOIN liability l ON l.id=n.liability_id
+		WHERE e.journal_id=$1 AND l.origin=$2`, j.ID, planKind)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (touchedPlan, error) {
+		var plan touchedPlan
+		return plan, row.Scan(&plan.accountID, &plan.reference)
+	})
 }
 
 // touchedPlan is a plan that one journal posted an instalment line for.
