@@ -1,0 +1,214 @@
+package accounting
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+)
+
+const (
+	refundTotal   = "20000.00"
+	refundGrant   = "REFUND-GRANT"
+	approvalEvent = "approved"
+)
+
+func refundDebt(t *testing.T, f assessmentFixture, ref string, minor int64) {
+	t.Helper()
+	postSweepDebt(t, f, sweepDebt{
+		registration: "REFUND-PAYE", taxpayer: f.Taxpayer, taxType: "paye",
+		reference: ref, start: "2025-12-01", end: "2026-01-01", due: "2026-01-25", minor: minor,
+	})
+}
+
+func reserveForSetOff(t *testing.T, f assessmentFixture, s RefundReservations) *paymentcontract.RefundAmount {
+	t.Helper()
+	account, _ := accountByRegistration(t, f, f.Registration)
+	in := refundInput(account, refundTotal)
+	if err := s.Reserve(t.Context(), "reserve", in); err != nil {
+		t.Fatal(err)
+	}
+	return &in.RefundAmount
+}
+
+func checkSetOff(t *testing.T, f assessmentFixture, residual int64, settled int) {
+	t.Helper()
+	var reserved, spent, available int64
+	var count int
+	err := f.store.QueryRow(t.Context(), `SELECT sum(reserved_minor),sum(spent_minor),sum(available_minor),
+		(SELECT count(*) FROM liability WHERE settlement='settled') FROM credit_balance`).
+		Scan(&reserved, &spent, &available, &count)
+	if err != nil || reserved != residual || spent != 20000_00-residual || available != 0 || count != settled {
+		t.Fatalf("reserved=%d spent=%d available=%d settled=%d: %v", reserved, spent, available, count, err)
+	}
+	checkLiabilityProjection(t, f.store)
+}
+
+func TestRefundSetOffSettlesOtherTaxOnce(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -20000_00))
+	refundDebt(t, p, "DEBT", 7500_00)
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	in := reserveForSetOff(t, p, s)
+	ctx := t.Context()
+	child, err := s.Approve(ctx, p.service, "approval", in)
+	if err != nil || child == "" {
+		t.Fatalf("set-off child = %q, %v, refusals %v", child, err, replies.refused)
+	}
+	checkSetOff(t, p, 12500_00, 1)
+	p.targetDebt(t, p.Registration, "AFTER", februaryStart, marchStart, 500_00)
+	replay, err := s.Approve(ctx, p.service, "replay", in)
+	if err != nil || replay != child || len(replies.refused) != 0 {
+		t.Fatalf("replayed child = %q, %v, refusals %v", replay, err, replies.refused)
+	}
+	checkSetOff(t, p, 12500_00, 1)
+	assertSetOffVoucher(t, p, child)
+	if err := s.Cancel(ctx, "cancel", refundReference); err != nil {
+		t.Fatal(err)
+	}
+	var available int64
+	err = p.store.QueryRow(ctx, "SELECT available_minor FROM credit_balance").Scan(&available)
+	if err != nil || available != 12500_00 {
+		t.Fatalf("released residual = %d, %v", available, err)
+	}
+}
+
+func assertSetOffVoucher(t *testing.T, p assessmentFixture, child string) {
+	t.Helper()
+	var ok bool
+	err := p.store.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM ledger_journal WHERE voucher_number LIKE '__NP%')=1 AND
+		(SELECT count(*) FROM request WHERE kind='set_off')=1 AND count(*)=4 AND
+		count(*) FILTER (WHERE l.ledger_account='2100' AND l.side='debit' AND l.tax_type='vat' AND l.credit_id IS NOT NULL)=1 AND
+		count(*) FILTER (WHERE l.ledger_account='1100' AND l.side='credit' AND l.tax_type='paye' AND l.liability_id IS NOT NULL)=1 AND
+		count(*) FILTER (WHERE l.ledger_account='2500' AND l.side='credit' AND l.tax_type='vat')=1 AND
+		count(*) FILTER (WHERE l.ledger_account='2500' AND l.side='debit' AND l.tax_type='paye')=1
+		FROM request r JOIN request parent ON parent.id=r.parent_request_id
+		JOIN ledger_journal j ON j.voucher_number=r.voucher_number
+		JOIN ledger_entry e ON e.journal_id=j.id JOIN ledger_line l ON l.entry_id=e.id
+		WHERE parent.kind='refund' AND parent.state='approved' AND parent.locks_taxpayer
+		AND r.request_reference=$1 AND r.state='completed' AND r.maker=$2 AND r.amount_minor=750000
+		AND e.kind='set_off' AND e.source=$2 AND l.amount_minor=750000`, child, accountingSource).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("expected one completed NP child with balanced clearing legs: %v", err)
+	}
+}
+
+func TestRefundSetOffIncludesNewDebtAcrossReservedCredits(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff("FIRST", -5000_00))
+	p.post(t, p.Handoff("SECOND", -15000_00))
+	refundDebt(t, p, "BEFORE", 7500_00)
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	in := reserveForSetOff(t, p, s)
+	p.targetDebt(t, p.Registration, "NEW", februaryStart, marchStart, 500_00)
+	var children [2]string
+	postingFixture{store: p.store}.raceTransactions(t, func(ctx context.Context, tx pgx.Tx, i int) error {
+		var err error
+		children[i], err = s.applyApproval(ctx, tx, p.service, []string{approvalEvent, "duplicate"}[i], in)
+		return err
+	})
+	if children[0] == "" || children[0] != children[1] {
+		t.Fatalf("concurrent approvals returned different children: %v", children)
+	}
+	checkSetOff(t, p, 12000_00, 2)
+}
+
+func TestRefundSetOffWithoutDebtStaysEmptyOnReplay(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -20000_00))
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	in := reserveForSetOff(t, p, s)
+	for _, event := range []string{"original", "retry"} {
+		child, err := s.Approve(t.Context(), p.service, event, in)
+		if err != nil || child != "" || len(replies.refused) != 0 {
+			t.Fatalf("unexpected child %q, %v, refusals %v", child, err, replies.refused)
+		}
+		if event == "original" {
+			refundDebt(t, p, "LATER", 500_00)
+		}
+	}
+	var vouchers int
+	err := p.store.QueryRow(t.Context(), "SELECT count(*) FROM ledger_journal WHERE voucher_number IS NOT NULL").Scan(&vouchers)
+	if err != nil || vouchers != 0 {
+		t.Fatalf("vouchers without debt = %d, %v", vouchers, err)
+	}
+	checkSetOff(t, p, 20000_00, 0)
+}
+
+func TestRefundSetOffRefusalsAndFullSpend(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -20000_00))
+	refundDebt(t, p, "EXCESS", 21000_00)
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	in := reserveForSetOff(t, p, s)
+	ctx := t.Context()
+	if _, err := s.Approve(ctx, p.service, "", in); !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("missing delivery ID: %v", err)
+	}
+	in.Amount = "1.001"
+	_, err := s.Approve(ctx, p.service, "scale", in)
+	replies.expectRefusal(t, err, "amount_scale_invalid")
+	in.Amount = "1"
+	_, err = s.Approve(ctx, p.service, "wrong", in)
+	replies.expectRefusal(t, err, "refund_amount_mismatch")
+	checkSetOff(t, p, 20000_00, 0)
+	in.Amount = refundTotal
+	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err != nil {
+		t.Fatal(err)
+	}
+	in.Amount = "10"
+	_, err = s.Approve(ctx, p.service, "changed", in)
+	replies.expectRefusal(t, err, "instruction_reference_conflict")
+	checkSetOff(t, p, 0, 0)
+	var partial bool
+	err = p.store.QueryRow(ctx, "SELECT settlement='part_settled' FROM liability WHERE account_id=(SELECT id FROM taxpayer_account WHERE tax_type='paye')").Scan(&partial)
+	if err != nil || !partial {
+		t.Fatalf("expected partially settled debt: %v", err)
+	}
+}
+
+func TestRefundSetOffSkipsExcludedHoldAndRollsBackFailedPosting(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -20000_00))
+	refundDebt(t, p, "HELD-DEBT", 5000_00)
+	other := openSweepAccount(t, p, "REFUND-PAYE", p.Taxpayer, "paye")
+	ctx := t.Context()
+	// The dispute allows ordinary collection but the set-off policy excludes it.
+	holds := Holds{Store: p.store, Clock: p.Clock, Pack: holdPackWith(t, p.Pack, holdDisputeKind, countrypack.HoldPolicy{StopsInterest: true})}
+	_, err := holds.Place(ctx, HoldPlacement{Source: holdAuditSource, Reference: "DISPUTE-1",
+		Kind: holdDisputeKind, Account: other.Reference, EffectiveFrom: p.Clock.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	in := reserveForSetOff(t, p, s)
+	p.targetDebt(t, p.Registration, "FREE-DEBT", februaryStart, marchStart, 1000_00)
+	broken := *p.Pack
+	broken.Accounting.SetOff.ClearingAccount = "missing"
+	s.Pack = &broken
+	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err == nil {
+		t.Fatal("set-off posted without a clearing leaf")
+	}
+	checkSetOff(t, p, 20000_00, 0)
+	s.Pack = p.Pack
+	if child, err := s.Approve(ctx, p.service, approvalEvent, in); err != nil || child == "" {
+		t.Fatalf("retry after rollback: child %q, %v", child, err)
+	}
+	checkSetOff(t, p, 19000_00, 1)
+}

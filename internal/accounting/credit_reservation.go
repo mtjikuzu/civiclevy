@@ -108,20 +108,24 @@ func (s CreditReservations) finish(ctx context.Context, tx pgx.Tx, id int64, rev
 	if err != nil {
 		return err
 	}
+	if err := s.closeReservation(ctx, tx, r, revision, next); err != nil || post == nil {
+		return err
+	}
+	if err := post(ctx, tx); err != nil {
+		return err
+	}
+	return r.checkSpend(ctx, tx, spent)
+}
+
+// A multi-credit journal closes each part before posting and verifies
+// all debits together, while still holding the account locks.
+func (s CreditReservations) closeReservation(ctx context.Context, tx pgx.Tx, r creditReservation, revision int, next string) error {
 	if err := r.transition(revision, next); err != nil {
 		return err
 	}
 	at := s.Clock.Now()
 	if err := r.end(ctx, tx, at); err != nil {
 		return err
-	}
-	if post != nil {
-		if err := post(ctx, tx); err != nil {
-			return err
-		}
-		if err := r.checkSpend(ctx, tx, spent); err != nil {
-			return err
-		}
 	}
 	return s.history(ctx, tx, r, reservationActive, at)
 }

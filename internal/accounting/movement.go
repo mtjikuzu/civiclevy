@@ -21,6 +21,7 @@ type MovementInstruction struct {
 	Payment            paymentcontract.Instruction
 	receipt            *receiptPosting
 	allocation         *allocationPosting
+	setOff             *setOffPosting
 	reallocation       *reallocationPosting
 	creditReallocation *creditReallocationPosting
 	charge             *chargePosting
@@ -82,7 +83,7 @@ func movementKinds() map[string]movementKind {
 	pair("write_off", "write_off_reinstatement", accounting)
 	pair("suspense_clearance", "suspense_clearance_reversal", accounting)
 	pair(dishonourKind, "dishonour_penalty_reversal", accounting)
-	pair("set_off", "set_off_reversal", accounting)
+	pair(setOffKind, "set_off_reversal", accounting)
 	pair(refundKind, "refund_reversal", payments)
 	pair("refund_interest", "refund_interest_reversal", payments)
 	pair("tourist_refund", "tourist_refund_reversal", payments)

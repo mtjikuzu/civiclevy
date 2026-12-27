@@ -3,6 +3,7 @@ package countrypack
 // SetOffPolicy ranks taxpayer accounts by tax type and identifies hold kinds
 // that prevent an otherwise collectable debt from being set off.
 type SetOffPolicy struct {
+	ClearingAccount       string   `json:"clearingAccount"`
 	MandatoryBeforeRefund bool     `json:"mandatoryBeforeRefund"`
 	AccountOrder          []string `json:"accountOrder"`
 	ExcludedHolds         []string `json:"excludedHolds"`

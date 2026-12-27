@@ -195,6 +195,9 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 // own state after any excess allocations are released but before allocations
 // bump its revision.
 func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, resolved *resolvedJournal) error {
+	if req.Entries[0].Kind == setOffKind {
+		return settleCredit(ctx, tx, j, j.EntryIDs[0], req.Entries[0].BusinessReference, setOffKind)
+	}
 	if len(req.PaymentReleases) > 0 {
 		return recordPaymentReleases(ctx, tx, j, req.PaymentReleases)
 	}
@@ -326,6 +329,15 @@ func (p journalPoster) resolveRule(kind string, part postingPart, day string) (c
 		Kind: kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
 		CreditAssessment: part.CreditAssessment, FXLoss: part.FXLoss,
 	}, day)
+	if kind == setOffKind {
+		// Each tax balances against the same general ledger clearing leaf.
+		if part.Debit.AccountID == 0 {
+			rule.Debit = p.pack.Accounting.SetOff.ClearingAccount
+		}
+		if part.Credit.AccountID == 0 {
+			rule.Credit = p.pack.Accounting.SetOff.ClearingAccount
+		}
+	}
 	if err != nil || (kind != paymentKind && kind != fxDifferenceKind) {
 		return rule, err
 	}
