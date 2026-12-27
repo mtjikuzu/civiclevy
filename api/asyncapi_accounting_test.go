@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -303,6 +304,19 @@ func TestPeriodClosedCatalogue(t *testing.T) {
 	readPublishedFixture(t, channel, action, "PeriodClosed", &payload)
 	assertSchema(t, readEventCatalogue(t, accountingCatalogue), "TreasuryTotal", reflect.TypeFor[accounting.TreasuryTotal](), nil, true)
 	event, err := accountingcontract.NewEvent("close", action, payload.Period, 3, 1, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, channel, action, map[string]any{"outbox": event.Data})
+}
+
+func TestFiscalYearClosedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "fiscal_year_closed"
+	const channel = "periods"
+	var payload accounting.FiscalYearClosed
+	readPublishedFixture(t, channel, action, "FiscalYearClosed", &payload)
+	event, err := accountingcontract.NewEvent("year", action, strconv.Itoa(payload.FiscalYear), 4, 1, time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC), payload)
 	if err != nil {
 		t.Fatal(err)
 	}

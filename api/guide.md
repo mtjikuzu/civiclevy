@@ -1393,7 +1393,7 @@ treasury code. The first seal starts with 32 zero bytes. Each later seal
 starts with the previous digest. A closed month cannot reopen. Post
 corrections in the open month with the original effective date.
 
-### Prepare the fiscal year close
+### Close the fiscal year
 
 An accounting supervisor sends each stage to
 `POST /api/v1/fiscal-years/2026/closes`. Use the year in which the fiscal
@@ -1416,6 +1416,20 @@ year ends. In the example pack the last day is 31 March.
    `{"stage":"adjusted","revision":2}`. The year read now includes both
    fixed trial balances and their SHA-256 digests. This leaves the final
    month open and the close request pending.
+5. A different officer with the required approval role sends
+   `{"revision":2,"decision":"approve"}` to
+   `POST /api/v1/accounting-requests/{request}/decision` for a newly
+   submitted request. Use the current request revision for each vote.
+   Final approval checks the month-end conditions above and compares the
+   current balance with the accepted snapshot. A mismatch returns
+   `409 trial_balance_unbalanced` and leaves the vote unrecorded.
+
+Final approval moves every revenue and expense balance to accumulated
+surplus in one non-reversible `closing` journal dated the last day of the
+fiscal year. It seals the final month and sets the year to `closed_locked`.
+The `fiscal_year_closed` event carries that seal and the year's debit and
+credit totals by treasury code, including the closing entries. The two
+saved trial balances remain available unchanged.
 
 Both snapshots require current totals, matching debit and credit totals
 and agreement with taxpayer controls. If the totals job is behind,
