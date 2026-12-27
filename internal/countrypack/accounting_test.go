@@ -224,3 +224,32 @@ func TestAccountingExtensionBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountingLockKinds(t *testing.T) {
+	t.Parallel()
+	p, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Accounting.Locks.Covers("adjustment") || !p.Accounting.Locks.Covers("credit_reallocation") ||
+		p.Accounting.Locks.Covers("payment_extension") || p.Accounting.Locks.Covers("ledger_voucher") {
+		t.Fatalf("reference locks policy = %v", p.Accounting.Locks.OneOpenJournalPerTaxpayer)
+	}
+	for name, mutate := range map[string]func(map[string]any){
+		"missing": func(m map[string]any) { delete(obj(m, "accounting"), "locks") },
+		"empty": func(m map[string]any) {
+			obj(m, "accounting")["locks"] = map[string]any{"oneOpenJournalPerTaxpayer": []string{}}
+		},
+		"duplicate": func(m map[string]any) {
+			obj(m, "accounting")["locks"] = map[string]any{"oneOpenJournalPerTaxpayer": []string{"adjustment", "adjustment"}}
+		},
+		"format": func(m map[string]any) {
+			obj(m, "accounting")["locks"] = map[string]any{"oneOpenJournalPerTaxpayer": []string{"Adjustment"}}
+		},
+	} {
+		_, err := loadMutated(t, mutate)
+		if err == nil || !strings.Contains(err.Error(), "accounting.locks.oneOpenJournalPerTaxpayer") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}

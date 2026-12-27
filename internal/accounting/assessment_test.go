@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
@@ -22,10 +23,12 @@ type assessmentFixture struct {
 
 func newAssessmentFixture(t *testing.T) assessmentFixture {
 	t.Helper()
-	return assessmentFixtureFor(t, acctest.New(t))
+	f := assessmentFixture{Fixtures: acctest.New(t)}
+	f.setupAssessment(t, f.Clock)
+	return f
 }
 
-func assessmentFixtureFor(t *testing.T, f acctest.Fixtures) assessmentFixture {
+func (f *assessmentFixture) setupAssessment(t *testing.T, c clock.Clock) {
 	t.Helper()
 	st := accountStore(t)
 	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
@@ -34,9 +37,9 @@ func assessmentFixtureFor(t *testing.T, f acctest.Fixtures) assessmentFixture {
 	if err := LoadChart(t.Context(), st, f.Pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
-	handlers := append(ReceiptHandlers(st, f.Clock, f.Pack, nil), AllocationHandler(), ReallocationHandler())
-	handlers = append(handlers, AssessmentHandlers(f.Pack, f.Clock)...)
-	handlers = append(handlers, ChargeHandlers(f.Pack, f.Clock)...)
+	handlers := append(ReceiptHandlers(st, c, f.Pack, nil), AllocationHandler(), ReallocationHandler())
+	handlers = append(handlers, AssessmentHandlers(f.Pack, c)...)
+	handlers = append(handlers, ChargeHandlers(f.Pack, c)...)
 	s, err := NewService(func(kind string) bool {
 		_, err := f.Pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, f.Pack.ValidFrom)
 		return err == nil
@@ -44,7 +47,7 @@ func assessmentFixtureFor(t *testing.T, f acctest.Fixtures) assessmentFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return assessmentFixture{f, st, s}
+	f.store, f.service = st, s
 }
 
 func (f assessmentFixture) apply(t *testing.T, payload acctest.Payload) (HandoffResult, error) {

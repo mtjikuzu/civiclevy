@@ -41,13 +41,14 @@ func ledgerEntryCount(t *testing.T, f assessmentFixture) int {
 
 func principalFirstFixture(t *testing.T) assessmentFixture {
 	t.Helper()
-	fx := acctest.New(t)
-	fx.Clock = clock.NewFixedClock(time.Date(2026, 1, 30, 12, 0, 0, 0, time.UTC))
+	f := assessmentFixture{Fixtures: acctest.New(t)}
+	f.Clock = clock.NewFixedClock(time.Date(2026, 1, 30, 12, 0, 0, 0, time.UTC))
 	// This example pays principal in full even though interest is already posted.
-	fx.Pack.Accounting.Allocation.ComponentOrder = []string{
+	f.Pack.Accounting.Allocation.ComponentOrder = []string{
 		"TAXLB", "INTRES", "RPPIN", "LPPEN", "LFPEN", "LRPEN", "RPPISTL", "SUSPS",
 	}
-	return assessmentFixtureFor(t, fx)
+	f.setupAssessment(t, f.Clock)
+	return f
 }
 
 func TestRecalculationReversesInterestAfterBackdatedPayment(t *testing.T) {
@@ -373,4 +374,21 @@ func TestRecalculationQueueFailureRollsBackPaymentAndSweep(t *testing.T) {
 		t.Fatalf("sweep retry = %+v", done)
 	}
 	assertQuery(t, f, `SELECT count(*)=2 AND count(done_at)=1 FROM recalculation`)
+}
+
+func TestLockedSweepLeavesRecalculationPending(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	openSweepAccount(t, f, f.Registration, f.Taxpayer, "vat")
+	f.payValue(t, "UNALLOCATED", backdatedValueDay, 20_000)
+	latePaymentAssessment(t, f, "LOCKED", recalculationStart)
+	bringInterest(t, f, latePaymentCharges(t, f), "2026-01-20")
+	f.payValue(t, "LATE-EVIDENCE", backdatedValueDay, 40_000)
+	insertPendingLockRequest(t, f.store, "credit_reallocation", f.Taxpayer)
+	before := ledgerEntryCount(t, f)
+	skipped := runCreditSweep(t, f, CreditSweepRequest{})
+	if skipped.JournalLockSkipped != 1 || ledgerEntryCount(t, f) != before {
+		t.Fatalf("sweep posted despite open journal request: %+v", skipped)
+	}
+	assertQuery(t, f, `SELECT count(*)=1 FROM recalculation WHERE done_at IS NULL`)
 }

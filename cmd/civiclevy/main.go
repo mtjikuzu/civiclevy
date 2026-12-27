@@ -161,6 +161,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 			accounting.SuspenseAgeing{Store: stores.Accounting, Pack: pack, Clock: c},
 			accounting.ProjectionReconciliation{Store: stores.Accounting, Pack: pack, Clock: c},
 			accounting.Charges{Store: stores.Accounting, Pack: pack, Clock: c},
+			accounting.ArrearsEscalation{Store: stores.Accounting, Pack: pack, Clock: c},
 			accounting.ReportSnapshots{Store: stores.Accounting, Pack: pack, Clock: c})
 		go totals.RunPeriodTotals(ctx, pack, logger)
 		go accounting.RunPeriodOpenings(ctx, stores.Accounting, pack, c, logger)
