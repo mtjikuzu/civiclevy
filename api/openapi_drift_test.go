@@ -394,6 +394,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_cash_journals_bank_account",
 		"get_api_v1_ledger_accounts_code_ledger",
 		"get_api_v1_taxpayers_taxpayer_reference_account_balance",
+		"get_api_v1_taxpayers_taxpayer_reference_account_statement",
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
 		"post_api_v1_taxpayer_accounts_account_adjustments", "post_api_v1_liabilities_liability_waivers",
 		"post_api_v1_receipts_receipt_problem_reports", "get_api_v1_problem_payments_problem", "post_api_v1_problem_payments_problem_verification",
@@ -489,6 +490,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	responses := map[string]reflect.Type{
 		"AccountingRequest":                 reflect.TypeOf(accounting.Request{}),
 		"AccountStatement":                  reflect.TypeOf(accounting.AccountStatement{}),
+		"ConsolidatedStatement":             reflect.TypeOf(accounting.ConsolidatedStatement{}),
+		"ConsolidatedStatementAccount":      reflect.TypeOf(accounting.ConsolidatedStatementAccount{}),
 		"AccountingPeriod":                  reflect.TypeOf(accounting.Period{}),
 		"BudgetExecution":                   reflect.TypeOf(accounting.BudgetExecution{}),
 		"BudgetExecutionLine":               reflect.TypeOf(accounting.BudgetExecutionLine{}),
