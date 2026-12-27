@@ -60,25 +60,41 @@ checks run.
 
 Each column below is one run of the same workflow on the pull request.
 The cold run had no cache to restore, so it shows the first main run after
-this change and after a cache eviction. The incremental run changed
-`internal/registration`, the largest package, as most ledger items do.
+this change and after a cache eviction. The warm run repeated an unchanged
+commit. The incremental run changed `internal/registration`, the largest
+package, as most ledger items do. In the core change run, main had changed
+`internal/countrypack`, which Registration, Filing and Accounting all
+import, since the restored build.
 
-| Step (seconds) | Before, median of 16 (range) | [Cold](https://github.com/mtjikuzu/civiclevy/actions/runs/52129673752/job/161193296147) | [Warm](https://github.com/mtjikuzu/civiclevy/actions/runs/52129673752/job/161197488555) | [Incremental](https://github.com/mtjikuzu/civiclevy/actions/runs/52131764981/job/161200058534) |
-| --- | ---: | ---: | ---: | ---: |
-| Full job | 492 (390 to 593) | 522 | 347 | 316 |
-| Start test database | 11 (6 to 13) | 0 | 0 | 1 |
-| Set up Go and restore caches | 5 (4 to 9) | 1 | 10 | 10 |
-| `go vet` | 33 (27 to 45) | 69 | 3 | 13 |
-| golangci-lint | 64 (54 to 84) | 75 | 8 | 25 |
-| `go test` | 256 (193 to 340) | 272 | 221 | 169 |
-| Save caches | 0 | 5 | 0 | 5 |
-| SonarQube Cloud scan | 85 (62 to 128) | 80 | 82 | 72 |
+| Step (seconds) | Before, median of 16 (range) | [Cold](https://github.com/mtjikuzu/civiclevy/actions/runs/52129673752/job/161193296147) | [Warm](https://github.com/mtjikuzu/civiclevy/actions/runs/52129673752/job/161197488555) | [Incremental](https://github.com/mtjikuzu/civiclevy/actions/runs/52131764981/job/161200058534) | [Core change](https://github.com/mtjikuzu/civiclevy/actions/runs/52132938174/job/161203809185) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Full job | 492 (390 to 593) | 522 | 347 | 316 | 526 |
+| Start test database | 11 (6 to 13) | 0 | 0 | 1 | 0 |
+| Set up Go and restore caches | 5 (4 to 9) | 1 | 10 | 10 | 8 |
+| `go vet` | 33 (27 to 45) | 69 | 3 | 13 | 43 |
+| golangci-lint | 64 (54 to 84) | 75 | 8 | 25 | 38 |
+| `go test` | 256 (193 to 340) | 272 | 221 | 169 | 336 |
+| Save caches | 0 | 5 | 0 | 5 | 0 |
+| SonarQube Cloud scan | 85 (62 to 128) | 80 | 82 | 72 | 83 |
 
-Pull requests restore but do not save caches; these runs saved them only
-to measure warm runs. Main also spends about a second aging restored entries
-before the checks. Runner speed still varies: `internal/registration`, the
-longest package, took 115 to 209 seconds in the 16 runs before and 102 to
-161 seconds in the runs above.
+Pull requests restore but do not save caches; the cold and incremental runs
+saved them only so that later runs could be measured. Main also spends about
+a second aging restored entries before the checks. Runner speed still
+varies: `internal/registration`, the longest package, took 115 to 209
+seconds in the 16 runs before and 102 to 208 seconds in the runs above.
+
+A change to a package that Registration, Filing and Accounting all import
+still rebuilds them and everything that imports them, so its run costs about
+as much as a cold one. 20 of the last 60 merges to main, all made on
+27 December 2026, changed `internal/countrypack`, `internal/domain`,
+`internal/store` or another such package. The largest remaining cost is
+the test databases. Registration, Filing and Accounting alone create and
+drop about 2,400 clones per run, and each clone copies 1,083 files for the
+registry template or 1,864 for the template with every module. Creating
+and dropping one registry clone costs the database about 50 milliseconds of
+CPU, about a quarter of its CPU time in a local Registration run, while the
+checkpoints those statements force cost little. Cutting that needs fewer
+clones or fewer relations per template, which changes tests or the schema.
 
 ## Test budget
 
