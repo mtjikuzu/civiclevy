@@ -27,6 +27,7 @@ type AccountingPolicy struct {
 	FX                 FXPolicy                 `json:"fx"`
 	AdjustmentReasons  []string                 `json:"adjustmentReasons"`
 	Vouchers           VoucherPolicy            `json:"vouchers"`
+	WriteOffs          WriteOffPolicy           `json:"writeOffs"`
 	SetOff             SetOffPolicy             `json:"setOff"`
 	Interest           InterestPolicy           `json:"interest"`
 	Penalties          []PenaltyPolicy          `json:"penalties"`
@@ -146,6 +147,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := p.Accounting.Vouchers.validate(); err != nil {
+		return err
+	}
+	if err := p.checkWriteOffs(); err != nil {
 		return err
 	}
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {

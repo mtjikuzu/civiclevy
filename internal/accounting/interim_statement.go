@@ -33,6 +33,7 @@ type AccountStatement struct {
 	OpeningBalance string                 `json:"opening_balance"`
 	Lines          []AccountStatementLine `json:"lines"`
 	ClosingBalance string                 `json:"closing_balance"`
+	WrittenOff     []StatementWriteOff    `json:"written_off,omitempty"`
 }
 
 // AccountStatementLine is one ledger line on the account in effective order.
@@ -151,6 +152,12 @@ func (s accountReader) buildStatement(ctx context.Context, tx pgx.Tx, a accountS
 	if q.asOf != nil {
 		out.AsOf = *q.asOf
 	}
+	day, cutoff := statementClosing(q, s.clock.Now())
+	writtenOff, err := s.accountStatementWriteOffs(ctx, tx, a.Reference, day, cutoff)
+	if err != nil {
+		return AccountStatement{}, err
+	}
+	out.WrittenOff = writtenOff
 	if err := formatLedgerAmounts(s.pack,
 		ledgerAmount{opening, &out.OpeningBalance},
 		ledgerAmount{opening + debit - credit, &out.ClosingBalance}); err != nil {

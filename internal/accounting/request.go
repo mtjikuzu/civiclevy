@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -63,6 +64,9 @@ type RequestKind[T any] struct {
 	Release func(context.Context, pgx.Tx, RequestAction, T) error
 	// VoucherType selects the pack key when a kind has several series.
 	VoucherType func(T) (string, error)
+	// Approval selects the schedule when the pack routes approval by payload
+	// instead of a single accounting.approvals entry.
+	Approval func(T) (approval.Review, error)
 }
 
 // Draft is supplied by the kind's own route. Its taxpayer is fixed at creation.
@@ -99,6 +103,7 @@ type Requests struct {
 	adjustments        *Drafts[adjustment]
 	penalties          *Drafts[penaltyImposition]
 	waivers            *Drafts[waiver]
+	writeOffs          *Drafts[writeOff]
 	ledgerVouchers     *Drafts[ledgerVoucher]
 	suspenseClearances *Drafts[suspenseClearance]
 
@@ -118,12 +123,23 @@ func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], erro
 	if k.VoucherType == nil && s.pack.Accounting.Vouchers.Types[k.Name] == "" {
 		return nil, errors.New("missing voucher type for accounting request kind")
 	}
-	if _, err := s.pack.AccountingApproval(k.Name); err != nil {
-		return nil, err
+	if k.Approval == nil {
+		if _, err := s.pack.AccountingApproval(k.Name); err != nil {
+			return nil, err
+		}
 	}
 	rules := requestRules{
 		Name: k.Name, Permission: k.Permission,
 		Validate: withPayload(k.Validate), Post: withPayload(k.Post),
+	}
+	if k.Approval != nil {
+		rules.Approval = func(raw json.RawMessage) (approval.Review, error) {
+			var payload T
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				return approval.Review{}, err
+			}
+			return k.Approval(payload)
+		}
 	}
 	if k.Submit != nil {
 		rules.Submit = withPayload(k.Submit)

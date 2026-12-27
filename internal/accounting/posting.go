@@ -39,6 +39,7 @@ type journalRequest struct {
 	AllocateCredits               bool
 	ReleaseAllocations            bool
 	RequireOpenLiability          int64
+	WrittenOffLiability           int64
 }
 
 // advanceApplication spends advance credits earmarked for one liability's
@@ -193,6 +194,11 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 	if req.AllocateCredits {
 		if err := p.allocateCredits(ctx, tx, j, resolved); err != nil {
 			return fmt.Errorf("allocate credit: %w", err)
+		}
+	}
+	if req.WrittenOffLiability != 0 {
+		if err := p.settleWrittenOffLiability(ctx, tx, j, req.WrittenOffLiability, req.Entries[0].BusinessReference); err != nil {
+			return err
 		}
 	}
 	return nil
