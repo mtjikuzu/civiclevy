@@ -14,8 +14,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
-const refundKind = "refund"
-
 // RefundReservations handles validated Payments instructions without posting money.
 type RefundReservations struct {
 	Store           *Store
