@@ -157,3 +157,22 @@ func TestFourStreamsResumeWithFrozenBankEvidence(t *testing.T) {
 		t.Fatal("reconciled without pack timezone")
 	}
 }
+
+func TestFourStreamsCannotReportAgreementWithoutBankAccess(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	job := FourStreamReconciliation{Store: f.store, Pack: f.pack, Clock: weeklyClock()}
+	f.balanceFixtureSQL(t, "REVOKE SELECT ON accounting.bank_statement FROM civiclevy_accounting_runtime")
+	if err := job.RunDaily(t.Context(), "unavailable-bank"); err == nil {
+		t.Fatal("reconciled without access to bank evidence")
+	}
+	var runs int
+	err := f.store.QueryRow(t.Context(), "SELECT count(*) FROM job_run WHERE kind=$1", job.Name()).Scan(&runs)
+	if err != nil || runs != 0 {
+		t.Fatalf("runs after failed input read = %d, %v", runs, err)
+	}
+	f.balanceFixtureSQL(t, "GRANT SELECT ON accounting.bank_statement TO civiclevy_accounting_runtime")
+	if run := runFourStreams(t, job); len(run.Differences) != 0 {
+		t.Fatalf("empty week after recovery = %+v", run)
+	}
+}
