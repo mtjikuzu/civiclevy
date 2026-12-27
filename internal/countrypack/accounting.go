@@ -104,7 +104,11 @@ func (l LockPolicy) Covers(kind string) bool {
 	return slices.Contains(l.OneOpenJournalPerTaxpayer, kind)
 }
 
-func (p *Pack) checkAccountingLocksAndSetOff() error {
+func (p *Pack) checkAccountingLocksAndSetOff(accounts map[string]*ChartAccount) error {
+	clearing := accounts[p.Accounting.SetOff.ClearingAccount]
+	if !clearing.postable() || clearing.TaxpayerLevel || clearing.Class != "liability" {
+		return invalid("accounting.setOff.clearingAccount", "use an active general ledger liability leaf")
+	}
 	if err := p.Accounting.Locks.validate(); err != nil {
 		return err
 	}
@@ -308,7 +312,7 @@ func (p *Pack) checkAccounting() error {
 	if err := p.validateAllocationAndStatements(); err != nil {
 		return err
 	}
-	if err := p.checkAccountingLocksAndSetOff(); err != nil {
+	if err := p.checkAccountingLocksAndSetOff(accounts); err != nil {
 		return err
 	}
 	if err := p.checkHolds(); err != nil {

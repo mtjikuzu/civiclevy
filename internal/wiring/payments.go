@@ -81,6 +81,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 	handlers := []accounting.MovementHandler{
 		accounting.TouristRefundHandler(st, c, pack, publishRefusal),
 		accounting.AllocationHandler(),
+		accounting.SetOffHandler(),
 		accounting.ReallocationHandler(),
 	}
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)
@@ -113,6 +114,9 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 		switch msg := in.(type) {
 		case *paymentcontract.RefundReservationRequested:
 			return refunds.Reserve(ctx, event.ID, msg)
+		case *paymentcontract.RefundAmount:
+			_, err := refunds.Approve(ctx, service, event.ID, msg)
+			return err
 		case *paymentcontract.Refund:
 			if action == "refund_cancelled" {
 				return refunds.Cancel(ctx, event.ID, msg.RefundReference)

@@ -14,7 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
-// RefundReservations handles validated Payments instructions without posting money.
+// RefundReservations handles Payments instructions for reserved refund credit.
 type RefundReservations struct {
 	Store           *Store
 	Pack            *countrypack.Pack

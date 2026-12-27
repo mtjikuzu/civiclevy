@@ -158,6 +158,10 @@ func assertRefundReservation(t *testing.T, h http.Handler, dispatcher *delivery.
 		OR (data->>'message'='refund_cancelled' AND data->>'reason'='reservation_unknown'))`) != 2 {
 		t.Fatal("missing refund refusals")
 	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-2'
+		AND data->>'message'='refund_approved' AND data->>'reason'='reservation_unknown'`) != 1 {
+		t.Fatal("approval without a reservation was not refused")
+	}
 	deliverInstruction(t, h, dispatcher, reserveRefund)
 	deliverInstruction(t, h, dispatcher, reserveRefund)
 	assertAccountingOutboxRows(t, st, "refund_reserved", 1)
