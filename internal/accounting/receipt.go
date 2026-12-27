@@ -96,13 +96,22 @@ func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, r
 
 func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructionKey, r *receiptPosting, v receiptValue) error {
 	part := postingPart{Amount: v.amount, BankAccount: r.BankAccount}
-	if v.reason != "" {
-		part.Component = "SUSPS"
-	} else {
-		account, err := receiptAccount(ctx, tx, p.pack, r.Target)
-		if err != nil || account.id == 0 {
+	var account paymentAccount
+	// Unquoted settlements are held even if the registration is known.
+	// Never open a taxpayer account for such a receipt.
+	if v.reason == "" {
+		var err error
+		account, err = receiptAccount(ctx, tx, p.pack, r.Target)
+		if err != nil {
 			return err
 		}
+		if account.id == 0 {
+			v.reason = "account_unknown"
+		}
+	}
+	if v.reason != "" {
+		part.Component = suspenseComponent
+	} else {
 		creditID, err := r.grantCredit(ctx, tx, account.id)
 		if err != nil {
 			return err
@@ -124,9 +133,16 @@ func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructi
 	if err := key.recordApplied(ctx, tx, r.digest, j.ID, j.RecordedAt); err != nil {
 		return err
 	}
-	return audit.NewWriter(clock.NewFixedClock(j.RecordedAt)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
+	history := audit.HistoryRecord{
 		TargetKind: "receipt", Target: ref, TargetRevision: 1, NextState: v.state(),
 		Action: "receipt_" + v.state(), Actor: paymentcontract.Source, Channel: audit.ChannelService,
 		CorrelationReference: r.PaymentReference, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
-	})
+	}
+	if v.reason != "" {
+		if err := openSuspense(ctx, tx, writer, history, j.RecordedAt); err != nil {
+			return err
+		}
+	}
+	return writer.WriteLocalHistory(ctx, tx, history)
 }
