@@ -494,15 +494,11 @@ func sweepOpenComponents(ctx context.Context, tx pgx.Tx, account sweepAccountInf
 	at time.Time, pack *countrypack.Pack) ([]allocation.Component, error) {
 	rows, err := tx.Query(ctx, `SELECT l.liability_reference, l.origin, l.period_start::text, l.period_end::text,
 		(SELECT due_on::text FROM liability_due_date WHERE liability_id=l.id ORDER BY recorded_at DESC, id DESC LIMIT 1),
-		b.component, b.debit_minor - b.credit_minor, a.account_reference, a.tax_type
-		FROM liability l JOIN liability_balance b ON b.liability_id=l.id
+		b.component, b.available, a.account_reference, a.tax_type
+		FROM liability l `+allocatableComponents+`
 		JOIN taxpayer_account a ON a.id=l.account_id
-		WHERE l.account_id=$1 AND b.debit_minor > b.credit_minor
-		  AND NOT EXISTS (SELECT FROM accounting.hold h
-		      WHERE h.account_id=$1 AND h.state='active' AND h.stops_collection
-		        AND h.effective_from <= $2 AND (h.effective_to IS NULL OR h.effective_to > $2)
-		        AND (h.liability_id IS NULL OR h.liability_id=l.id))
-		ORDER BY l.id, b.component`, account.ID, at)
+		WHERE l.account_id=$2 AND b.available > 0 AND NOT holds.blocked
+		ORDER BY l.id, b.component`, at, account.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -514,16 +510,12 @@ func sweepTaxpayerComponents(ctx context.Context, tx pgx.Tx, account sweepAccoun
 	rows, err := tx.Query(ctx, `SELECT a.id, a.account_reference, a.tax_type,
 		l.liability_reference, l.origin, l.period_start::text, l.period_end::text,
 		(SELECT due_on::text FROM liability_due_date WHERE liability_id=l.id ORDER BY recorded_at DESC, id DESC LIMIT 1),
-		b.component, b.debit_minor - b.credit_minor
-		FROM liability l JOIN liability_balance b ON b.liability_id=l.id
+		b.component, b.available
+		FROM liability l `+allocatableComponents+`
 		JOIN taxpayer_account a ON a.id=l.account_id
-		WHERE a.taxpayer_reference=$1 AND a.id<>$2 AND a.currency=$3
-		  AND b.debit_minor > b.credit_minor
-		  AND NOT EXISTS (SELECT FROM accounting.hold h
-		      WHERE h.account_id=a.id AND h.state='active' AND h.stops_collection
-		        AND h.effective_from <= $4 AND (h.effective_to IS NULL OR h.effective_to > $4)
-		        AND (h.liability_id IS NULL OR h.liability_id=l.id))
-		ORDER BY a.id, l.id, b.component`, account.Taxpayer, account.ID, pack.Currency, at)
+		WHERE a.taxpayer_reference=$2 AND a.id<>$3 AND a.currency=$4
+		  AND b.available > 0 AND NOT holds.blocked
+		ORDER BY a.id, l.id, b.component`, at, account.Taxpayer, account.ID, pack.Currency)
 	if err != nil {
 		return nil, nil, err
 	}

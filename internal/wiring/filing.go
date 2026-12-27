@@ -70,6 +70,7 @@ type Stores struct {
 	Accounting  *store.Store
 	Enforcement *store.Store
 	Payments    *store.Store
+	Audit       *store.Store
 
 	// accountingMode is the resolved mode readiness reports.
 	accountingMode AccountingMode
@@ -92,6 +93,7 @@ func (s *Stores) Ready(ctx context.Context) error {
 		{"accounting", s.Accounting, false},
 		{"enforcement", s.Enforcement, false},
 		{"payments", s.Payments, false},
+		{"audit", s.Audit, false},
 	} {
 		if module.db == nil {
 			if module.required {
@@ -111,7 +113,7 @@ func (s *Stores) Close() {
 	if s == nil {
 		return
 	}
-	for _, db := range []*store.Store{s.Registry, s.Filing, s.Accounting, s.Enforcement, s.Payments} {
+	for _, db := range []*store.Store{s.Registry, s.Filing, s.Accounting, s.Enforcement, s.Payments, s.Audit} {
 		if db != nil {
 			db.Close()
 		}

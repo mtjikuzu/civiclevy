@@ -16,11 +16,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/disputecontract"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -95,6 +97,7 @@ type deliveryModuleStores struct {
 	accounting    *store.Store
 	enforcement   *store.Store
 	payments      *store.Store
+	audit         *store.Store
 
 	// accountingMode is resolved at startup; its zero value selects simulated.
 	accountingMode AccountingMode
@@ -216,6 +219,9 @@ func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {
 	if moduleStores.enforcement != nil {
 		options = append(options, delivery.WithSource(enforcementOutboxSource(moduleStores.enforcement)))
 	}
+	if moduleStores.audit != nil {
+		options = append(options, delivery.WithSource(auditOutboxSource(moduleStores.audit)))
+	}
 	if moduleStores.payments != nil {
 		options = append(options, delivery.WithSource(paymentsOutboxSource(moduleStores.payments)))
 	}
@@ -240,6 +246,10 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 	}
 	dates := ledger.DueDateReceiver{Store: st, Clock: c, ObligationReference: filing.ObligationReference}
 	filingMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
+		if action, ok := strings.CutPrefix(event.Type, disputecontract.TypePrefix); ok {
+			holds := ledger.Holds{Store: st, Pack: pack, Clock: c}
+			return holds.ReceiveDispute(ctx, event.Source, event.ID, action, event.Subject, event.Data, publishRefusal)
+		}
 		if event.Type != filing.EventType(filing.ActionObligationDueDateChanged) {
 			return handoffs.SendEvent(ctx, dest, event)
 		}
@@ -264,6 +274,9 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 		Source:    filing.SourceName,
 		EventType: filing.EventType(filing.ActionObligationDueDateChanged),
 	})
+	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {
+		subscriptions = append(subscriptions, delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + action})
+	}
 	subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType})
 	for action := range paymentcontract.Instructions() {
 		subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: paymentcontract.TypePrefix + action})

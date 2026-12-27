@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/disputecontract"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
@@ -36,6 +37,11 @@ func TestAccountingPaymentsCatalogue(t *testing.T) {
 	messages := []paymentMessage{
 		{payments.SourceName, "receive", payments.Source, payments.ActionPaymentCleared, payments.SchemaPaymentCleared},
 		{"instructions", "send", simulated.Source, simulated.ActionInstructionRefused, simulated.SchemaInstructionRefused},
+	}
+	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {
+		schema := disputecontract.Schema(action)
+		messages = append(messages, paymentMessage{"audit", "receive", disputecontract.Source, action, schema})
+		assertPaymentSchema(t, spec, schema, disputecontract.Payload{})
 	}
 	for action, def := range paymentcontract.Instructions() {
 		messages = append(messages, paymentMessage{"payment_instructions", "receive", payments.Source, action, def.Schema})

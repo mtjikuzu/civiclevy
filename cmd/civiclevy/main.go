@@ -25,6 +25,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -134,7 +135,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
 	services, err := wiring.BuildContext(ctx, stores.Registry, pack, c, getenv, logger,
 		wiring.WithFilingStore(stores.Filing), wiring.WithAccountingStore(stores.Accounting),
-		wiring.WithEnforcementStore(stores.Enforcement), wiring.WithPaymentsStore(stores.Payments))
+		wiring.WithEnforcementStore(stores.Enforcement), wiring.WithPaymentsStore(stores.Payments), wiring.WithAuditStore(stores.Audit))
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +271,7 @@ func openConfiguredStores(ctx context.Context, dbURL string,
 		{&stores.Accounting, wiring.OpenAccountingStore, nil},
 		{&stores.Enforcement, wiring.OpenEnforcementStore, nil},
 		{&stores.Payments, payments.OpenStore, nil},
+		{&stores.Audit, simaudit.OpenStore, nil},
 	} {
 		st, err := module.open(ctx, dbURL, module.options...)
 		if err != nil {
@@ -292,6 +294,7 @@ func initModuleStores(ctx context.Context, stores *wiring.Stores, logger *slog.L
 		{"accounting", stores.Accounting},
 		{"enforcement", stores.Enforcement},
 		{"payments", stores.Payments},
+		{"audit", stores.Audit},
 	}
 	for _, module := range modules {
 		if err := module.store.Init(ctx); err != nil {

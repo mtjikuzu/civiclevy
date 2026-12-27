@@ -22,6 +22,7 @@ type ConsolidatedBalance struct {
 	Accounts            []BalanceSnapshot `json:"accounts"`
 	Balance             string            `json:"balance"`
 	CollectableArrears  string            `json:"collectable_arrears"`
+	DisputedAmount      string            `json:"disputed_amount"`
 	RefundableNetCredit string            `json:"refundable_net_credit"`
 	JournalLockHeld     bool              `json:"journal_lock_held"`
 	JournalLockRequest  string            `json:"journal_lock_request,omitempty"`
@@ -159,6 +160,11 @@ func (b *ConsolidatedBalance) calculateWith(ctx context.Context, tx pgx.Tx, pack
 		}
 		ledger.Lines = append(ledger.Lines, account.Lines...)
 	}
+	disputed, err := ledger.ExcludedDebt()
+	if err != nil {
+		return err
+	}
+	b.DisputedAmount = disputed.String()
 	net, err := ledger.ConsolidatedBalance()
 	if err != nil {
 		return err
