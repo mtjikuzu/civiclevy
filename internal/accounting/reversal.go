@@ -255,20 +255,24 @@ func loadReversalEntry(ctx context.Context, tx pgx.Tx, journalID int64, business
 	if err != nil {
 		return t, false, err
 	}
+	t.lines, err = loadReversalLines(ctx, tx, t.entryID)
+	return t, true, err
+}
+
+func loadReversalLines(ctx context.Context, tx pgx.Tx, entryID int64) ([]reversalLine, error) {
 	rows, err := tx.Query(ctx, `SELECT ledger_account,side,amount_minor,
 		coalesce(account_id,0),coalesce(liability_id,0),coalesce(credit_id,0),
 		component,bank_account,tax_type
-		FROM ledger_line WHERE entry_id=$1 ORDER BY line_no`, t.entryID)
+		FROM ledger_line WHERE entry_id=$1 ORDER BY line_no`, entryID)
 	if err != nil {
-		return t, false, err
+		return nil, err
 	}
-	t.lines, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversalLine, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (reversalLine, error) {
 		var l reversalLine
 		err := row.Scan(&l.ledgerAccount, &l.side, &l.amountMinor, &l.accountID, &l.liabilityID,
 			&l.creditID, &l.component, &l.bankAccount, &l.taxType)
 		return l, err
 	})
-	return t, true, err
 }
 
 func entryReversalAccount(ctx context.Context, tx pgx.Tx, entryID int64) (journalAccount, bool, error) {

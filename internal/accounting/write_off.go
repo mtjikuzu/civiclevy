@@ -23,7 +23,8 @@ type writeOff struct {
 	writeOffForm
 	Liability string `json:"liability_reference"`
 	Account   string `json:"account_reference"`
-	Open      string `json:"open_amount"`
+	Open      string `json:"open_amount,omitempty"`
+	Reference string `json:"write_off_reference,omitempty"`
 }
 
 func tierUnknown() error {
@@ -150,36 +151,33 @@ func (s *Requests) applyWriteOff(ctx context.Context, in MovementInstruction) er
 
 // settleWrittenOffLiability derives the settlement state from the new lines
 // before settlement changes publish.
-func (p journalPoster) settleWrittenOffLiability(ctx context.Context, tx pgx.Tx, j postedJournal, id int64, businessRef string) error {
+func (p journalPoster) settleWrittenOffLiability(ctx context.Context, tx pgx.Tx, j postedJournal, id int64, entry postingEntry) error {
 	if id == 0 {
 		return nil
 	}
-	var reference, previous string
-	var revision int
-	if err := tx.QueryRow(ctx, `SELECT liability_reference, settlement, revision
-		FROM liability WHERE id=$1 FOR UPDATE`, id).Scan(&reference, &previous, &revision); err != nil {
+	l := assessedLiability{id: id}
+	if err := tx.QueryRow(ctx, `SELECT liability_reference FROM liability WHERE id=$1 FOR UPDATE`, id).Scan(&l.reference); err != nil {
 		return err
 	}
-	var open bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM liability_balance
-		WHERE liability_id=$1 AND debit_minor>credit_minor)`, id).Scan(&open); err != nil {
+	assessed, open, err := l.readSettlement(ctx, tx)
+	if err != nil {
 		return err
 	}
-	next := liabilitySettled
-	if open {
-		next = liabilityPartSettled
+	previous := l.settlement
+	l.settlement = liabilitySettled
+	if open > 0 {
+		l.settlement, _ = l.transition(assessed, open)
 	}
-	if next == previous {
+	if l.settlement == previous {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `UPDATE liability SET settlement=$2, revision=$3
-		WHERE id=$1 AND revision=$4`, id, next, revision+1, revision); err != nil {
+	if err := l.updateSettlement(ctx, tx, previous); err != nil {
 		return err
 	}
 	return audit.NewWriter(clock.NewFixedClock(j.RecordedAt)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: reference, TargetKind: liabilityTargetKind, TargetRevision: revision + 1, PreviousRevision: revision,
-		PreviousState: previous, NextState: next, Action: writeOffKind,
+		Target: l.reference, TargetKind: liabilityTargetKind, TargetRevision: l.revision + 1, PreviousRevision: l.revision,
+		PreviousState: previous, NextState: l.settlement, Action: entry.Kind,
 		Actor: accountingSource, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
-		CorrelationReference: businessRef, BasisReference: j.Reference,
+		CorrelationReference: entry.BusinessReference, BasisReference: j.Reference,
 	})
 }
