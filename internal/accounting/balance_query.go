@@ -43,6 +43,8 @@ type BalanceSnapshot struct {
 	Kind              string    `json:"kind"`
 	Unpaid            bool      `json:"unpaid"`
 	PaymentNoticeDate string    `json:"payment_notice_date,omitempty"`
+
+	debitMinor, creditMinor, reservedMinor, availableMinor int64 `json:"-"`
 }
 
 // Balance reads a single account at an inclusive recording cutoff. Only an
@@ -126,6 +128,7 @@ func (b *BalanceSnapshot) totals(pack *countrypack.Pack, ledger calc.Ledger, deb
 		b.Kind = calc.Credit
 	}
 	funds := creditBalance(debit, credit, reserved)
+	b.debitMinor, b.creditMinor, b.reservedMinor, b.availableMinor = debit, credit, reserved, funds.AvailableMinor
 	return formatLedgerAmounts(pack,
 		ledgerAmount{debit, &b.Debit}, ledgerAmount{credit, &b.Credit}, ledgerAmount{max(n, -n), &b.Amount},
 		ledgerAmount{funds.ReservedMinor, &b.ReservedCredit}, ledgerAmount{funds.AvailableMinor, &b.AvailableCredit})

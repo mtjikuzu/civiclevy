@@ -47,7 +47,8 @@ func TestAccountingMigrations(t *testing.T) {
 		"00029_hold.sql",
 		"00030_cash_reference.sql",
 		"00031_earmark.sql",
-		"00032_suspense_clearance.sql",
+		"00032_account_snapshot.sql",
+		"00033_suspense_clearance.sql",
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("accounting migrations = %v, want %v", entries, want)
