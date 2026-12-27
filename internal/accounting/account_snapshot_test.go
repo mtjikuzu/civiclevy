@@ -1,0 +1,442 @@
+package accounting
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+func snapshotKey(f postingFixture) AccountKey {
+	return AccountKey{Registration: "reg-1", TaxType: "vat", Currency: f.pack.Currency}
+}
+
+func snapshotBalanceAt(t *testing.T, f postingFixture, key AccountKey, cutoff time.Time) BalanceSnapshot {
+	t.Helper()
+	b, err := BalanceQuery{Store: f.store, Pack: f.pack}.Balance(t.Context(), key, cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func minorOf(t *testing.T, pack *countrypack.Pack, value string) int64 {
+	t.Helper()
+	m, err := pack.Money(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.MinorUnits()
+}
+
+func assertSnapshotMatchesBalance(t *testing.T, pack *countrypack.Pack, s AccountSnapshot, b BalanceSnapshot) {
+	t.Helper()
+	if !s.Cutoff.Equal(b.Cutoff) || s.Revision != b.Revision ||
+		s.DebitMinor != minorOf(t, pack, b.Debit) || s.CreditMinor != minorOf(t, pack, b.Credit) ||
+		s.ReservedMinor != minorOf(t, pack, b.ReservedCredit) ||
+		s.AvailableMinor != minorOf(t, pack, b.AvailableCredit) {
+		t.Fatalf("snapshot %+v matches balance %+v", s, b)
+	}
+	net := s.NetMinor
+	if net < 0 {
+		net = -net
+	}
+	if net != minorOf(t, pack, b.Amount) {
+		t.Fatalf("snapshot net %d matches balance amount %s", s.NetMinor, b.Amount)
+	}
+}
+
+func TestAccountSnapshotMatchesBalanceQueryAtCutoff(t *testing.T) {
+	t.Parallel()
+	f := newReservationFixture(t)
+	ctx := t.Context()
+	debt := f.entry("debt")
+	amount, err := f.pack.Money("12.34")
+	if err != nil {
+		t.Fatal(err)
+	}
+	debt.Parts[0].Amount = amount
+	if _, err := f.post(ctx, debt); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.reserve(t, "held", 3000); r.State != reservationActive {
+		t.Fatalf("reserve = %+v", r)
+	}
+	asOf, err := f.pack.LocalDay(f.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := jobWorker(t, f.store, f.clock.Now())
+	run, err := w.SnapshotAccounts(ctx, f.pack, asOf)
+	if err != nil || run.State != finished {
+		t.Fatalf("snapshot run = %+v, %v", run, err)
+	}
+	s, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, run.Cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	balance := snapshotBalanceAt(t, f.postingFixture, snapshotKey(f.postingFixture), run.Cutoff)
+	assertSnapshotMatchesBalance(t, f.pack, s, balance)
+	if s.NetMinor != 1234-10000 || s.CollectableArrearsMinor != 1234 ||
+		s.ReservedMinor != 3000 || s.AvailableMinor != 5766 {
+		t.Fatalf("snapshot figures = %+v", s)
+	}
+	var taxlb, unassigned AccountSnapshotComponent
+	for _, c := range s.Components {
+		switch c.Component {
+		case "TAXLB":
+			taxlb = c
+		case "":
+			unassigned = c
+		}
+	}
+	if taxlb != (AccountSnapshotComponent{"TAXLB", 1234, 0, 1234}) ||
+		unassigned != (AccountSnapshotComponent{"", 0, 10000, -10000}) {
+		t.Fatalf("component balances = %+v", s.Components)
+	}
+	if _, err := ReadAccountSnapshot(ctx, f.store, "unknown", run.Cutoff); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown snapshot = %v", err)
+	}
+	if _, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, run.Cutoff.Add(time.Second)); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing cutoff snapshot = %v", err)
+	}
+}
+
+func TestAccountSnapshotUnchangedByLaterBackdatedPosting(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	firstAt := f.clock.Now()
+	if _, err := f.post(ctx, f.entry("first")); err != nil {
+		t.Fatal(err)
+	}
+	asOf, err := f.pack.LocalDay(firstAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := jobWorker(t, f.store, firstAt)
+	firstRun, err := w.SnapshotAccounts(ctx, f.pack, asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, firstRun.Cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	balanceBefore := snapshotBalanceAt(t, f, snapshotKey(f), firstRun.Cutoff)
+
+	laterAt := firstAt.Add(time.Hour)
+	f.clock = clock.NewFixedClock(laterAt)
+	backdated := f.entry("backdated")
+	backdated.EffectiveOn = "2026-01-20"
+	if _, err := f.post(ctx, backdated); err != nil {
+		t.Fatal(err)
+	}
+	after, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, firstRun.Cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.AccountID != before.AccountID || after.Revision != before.Revision ||
+		after.DebitMinor != before.DebitMinor || after.Components == nil ||
+		len(after.Components) != len(before.Components) || after.Components[0] != before.Components[0] {
+		t.Fatalf("earlier snapshot changed from %+v to %+v", before, after)
+	}
+	if got := snapshotBalanceAt(t, f, snapshotKey(f), firstRun.Cutoff); got != balanceBefore {
+		t.Fatalf("earlier balance changed from %+v to %+v", balanceBefore, got)
+	}
+	secondWorker := jobWorker(t, f.store, laterAt)
+	secondRun, err := secondWorker.Start(ctx, accountSnapshotsKind, asOf, f.pack.Edition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := secondWorker.Run(ctx, accountSnapshotsKind, secondRun.ID, accountSnapshotItem(f.pack)); err != nil {
+		t.Fatal(err)
+	}
+	laterSnapshot, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, secondRun.Cutoff)
+	if err != nil || laterSnapshot.DebitMinor != before.DebitMinor+1234 || laterSnapshot.Revision != 2 {
+		t.Fatalf("later snapshot = %+v, %v", laterSnapshot, err)
+	}
+}
+
+func TestAccountSnapshotDailyChangedAndMonthEndAllAccounts(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	at := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	f.clock = clock.NewFixedClock(at)
+	if _, err := f.post(ctx, f.entry("first")); err != nil {
+		t.Fatal(err)
+	}
+	emptyID := f.openSecondAccount(t)
+	asOf, err := f.pack.LocalDay(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := jobWorker(t, f.store, at)
+	daily, err := w.SnapshotAccounts(ctx, f.pack, asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("daily snapshots = %d, %v", count, err)
+	}
+	snapshot, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, daily.Cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertSnapshotMatchesBalance(t, f.pack, snapshot, snapshotBalanceAt(t, f, snapshotKey(f), daily.Cutoff))
+	if _, err := ReadAccountSnapshot(ctx, f.store, "ACC-2", daily.Cutoff); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unchanged account snapshot = %v", err)
+	}
+	if emptyID == 0 {
+		t.Fatal("missing empty account")
+	}
+	atEnd := time.Date(2026, 1, 31, 22, 0, 0, 0, time.UTC)
+	endWorker := jobWorker(t, f.store, atEnd)
+	monthEnd, err := endWorker.SnapshotAccounts(ctx, f.pack, "2026-01-31")
+	if err != nil || monthEnd.State != finished {
+		t.Fatalf("month end run = %+v, %v", monthEnd, err)
+	}
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("snapshots after month end = %d, %v", count, err)
+	}
+	emptySnapshot, err := ReadAccountSnapshot(ctx, f.store, "ACC-2", monthEnd.Cutoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyBalance := snapshotBalanceAt(t, f,
+		AccountKey{Registration: "reg-2", TaxType: "vat", Currency: f.pack.Currency}, monthEnd.Cutoff)
+	assertSnapshotMatchesBalance(t, f.pack, emptySnapshot, emptyBalance)
+	if emptySnapshot.DebitMinor != 0 || emptySnapshot.CreditMinor != 0 || emptySnapshot.CollectableArrearsMinor != 0 ||
+		emptySnapshot.Components == nil || len(emptySnapshot.Components) != 0 {
+		t.Fatalf("empty account month end snapshot = %+v", emptySnapshot)
+	}
+	changed, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, monthEnd.Cutoff)
+	if err != nil || changed.DebitMinor != 1234 {
+		t.Fatalf("changed account month end snapshot = %+v, %v", changed, err)
+	}
+}
+
+func TestAccountSnapshotWaitsForCompleteEvidence(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	if _, err := f.post(ctx, f.entry("first")); err != nil {
+		t.Fatal(err)
+	}
+	err := f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `CREATE TABLE accounting.import_progress (state text);
+			INSERT INTO accounting.import_progress VALUES ('running');
+			GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asOf, err := f.pack.LocalDay(f.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := jobWorker(t, f.store, f.clock.Now())
+	if _, err := w.SnapshotAccounts(ctx, f.pack, asOf); !errors.Is(err, ErrBalanceIncomplete) {
+		t.Fatalf("incomplete snapshot run = %v", err)
+	}
+	var count int
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("incomplete snapshots = %d, %v", count, err)
+	}
+	err = f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE accounting.import_progress SET state='finished'"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := w.SnapshotAccounts(ctx, f.pack, asOf)
+	if err != nil || run.State != finished {
+		t.Fatalf("complete snapshot run = %+v, %v", run, err)
+	}
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("complete snapshots = %d, %v", count, err)
+	}
+}
+
+func TestAccountSnapshotSchedulerCatchesUpAndReturnsBoundary(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	at := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	f.clock = clock.NewFixedClock(at)
+	if _, err := f.post(ctx, f.entry("first")); err != nil {
+		t.Fatal(err)
+	}
+	next, err := BuildAccountSnapshots(ctx, f.store, f.pack, f.clock)
+	wantNext := time.Date(2026, 1, 15, 22, 0, 0, 0, time.UTC)
+	if err != nil || !next.Equal(wantNext) {
+		t.Fatalf("first next boundary = %v, %v, want %v", next, err, wantNext)
+	}
+	var count int
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("ended day without changes snapshots = %d, %v", count, err)
+	}
+	f.clock = clock.NewFixedClock(time.Date(2026, 1, 16, 12, 0, 0, 0, time.UTC))
+	next, err = BuildAccountSnapshots(ctx, f.store, f.pack, f.clock)
+	wantNext = time.Date(2026, 1, 16, 22, 0, 0, 0, time.UTC)
+	if err != nil || !next.Equal(wantNext) {
+		t.Fatalf("second next boundary = %v, %v, want %v", next, err, wantNext)
+	}
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("changed day snapshots = %d, %v", count, err)
+	}
+	next, err = BuildAccountSnapshots(ctx, f.store, f.pack, f.clock)
+	var runs int
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM job_run WHERE kind=$1`, accountSnapshotsKind).Scan(&runs); err != nil || runs != 2 {
+		t.Fatalf("snapshot runs = %d, %v", runs, err)
+	}
+	if err != nil || !next.Equal(wantNext) || !next.After(f.clock.Now()) {
+		t.Fatalf("repeated build = %v, %v, want %v", next, err, wantNext)
+	}
+}
+
+func TestAccountSnapshotCheckpointValidation(t *testing.T) {
+	t.Parallel()
+	if got, err := snapshotCheckpoint(""); err != nil || got != 0 {
+		t.Fatalf("empty checkpoint = %d, %v", got, err)
+	}
+	if got, err := snapshotCheckpoint("42"); err != nil || got != 42 {
+		t.Fatalf("numeric checkpoint = %d, %v", got, err)
+	}
+	for _, invalid := range []string{"x", "-1"} {
+		if _, err := snapshotCheckpoint(invalid); !errors.Is(err, domain.ErrInvalid) {
+			t.Fatalf("invalid checkpoint %q = %v", invalid, err)
+		}
+	}
+}
+
+func TestAccountSnapshotRefusesInvalidPack(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	if _, err := f.post(ctx, f.entry("first")); err != nil {
+		t.Fatal(err)
+	}
+	asOf, err := f.pack.LocalDay(f.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pack.FractionalDigits = -1
+	w := jobWorker(t, f.store, f.clock.Now())
+	if _, err := w.SnapshotAccounts(ctx, f.pack, asOf); err == nil {
+		t.Fatal("invalid pack published a snapshot")
+	}
+	var count int
+	if err := f.store.QueryRow(ctx, `SELECT count(*) FROM account_snapshot`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("invalid pack snapshots = %d, %v", count, err)
+	}
+}
+
+func TestReadAccountSnapshotPropagatesReadFailures(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	cutoff := f.clock.Now().UTC().Truncate(time.Microsecond)
+	err := f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO accounting.account_snapshot
+			(account_id,cutoff,revision,debit_minor,credit_minor,reserved_minor,available_minor,
+			 collectable_arrears_minor,component_balances)
+			VALUES ($1,$2,0,0,0,0,0,0,'[1]'::jsonb)`, f.account.ID, cutoff); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadAccountSnapshot(ctx, f.store, f.account.Reference, cutoff); err == nil {
+		t.Fatal("malformed component balances were accepted")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := ReadAccountSnapshot(canceled, f.store, f.account.Reference, cutoff); err == nil || errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("canceled snapshot read = %v", err)
+	}
+}
+
+func TestAccountSnapshotSchedulerRetriesAndStops(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var logs bytes.Buffer
+		go RunAccountSnapshots(ctx, nil, &countrypack.Pack{}, clock.NewFixedClock(time.Time{}),
+			slog.New(slog.NewTextHandler(&logs, nil)))
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if n := strings.Count(logs.String(), "accounting account snapshot failed"); n != 2 {
+			t.Fatalf("snapshot attempts = %d, want 2", n)
+		}
+	})
+}
+
+func TestBalanceQueryDoesNotReadAccountSnapshot(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	ctx := t.Context()
+	if _, err := f.post(ctx, f.entry("first")); err != nil {
+		t.Fatal(err)
+	}
+	cutoff := f.clock.Now()
+	err := f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO accounting.account_snapshot
+			(account_id,cutoff,revision,debit_minor,credit_minor,reserved_minor,available_minor,
+			 collectable_arrears_minor,component_balances)
+			VALUES ($1,$2,99,999999,0,0,0,999999,'[]'::jsonb)`, f.account.ID, cutoff.UTC().Truncate(time.Microsecond)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "REVOKE SELECT ON accounting.account_snapshot FROM civiclevy_accounting_runtime"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	balance := snapshotBalanceAt(t, f, snapshotKey(f), cutoff)
+	if balance.Revision != 1 || balance.Debit != "12.34" || balance.Kind != "debit" {
+		t.Fatalf("balance read snapshot instead of journal: %+v", balance)
+	}
+}
