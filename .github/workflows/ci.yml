@@ -195,12 +195,14 @@ jobs:
           ' coverage.out
 
       # Runs while the Sonar scan below does. The scan reads sources and
-      # coverage.out only, so these checks cannot change what it analyzes.
+      # coverage.out only, so these checks cannot change what it analyzes. They
+      # run at the lowest priority so that they use the CPUs the scan leaves
+      # idle instead of slowing the scan, which is the job's critical path.
       - name: Start go build, go vet and golangci-lint
         id: static-checks
         if: ${{ !cancelled() }}
         run: |
-          nohup bash -c '
+          nohup nice -n 19 bash -c '
             SECONDS=0
             go build ./... > "$RUNNER_TEMP/vet.log" 2>&1 &&
               go vet ./... >> "$RUNNER_TEMP/vet.log" 2>&1
