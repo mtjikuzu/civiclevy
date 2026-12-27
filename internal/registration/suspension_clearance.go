@@ -308,25 +308,14 @@ func (s *Service) authorizeGateRecording(ctx context.Context, tx pgx.Tx, actor a
 	return suspensionExecuteInput{actor: actor, c: c, data: data}, nil
 }
 
-func recordGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, kind, outcome string,
-	detail map[string]any, now time.Time) error {
-	existing, err := loadSuspensionChecks(ctx, tx, c.Reference)
-	if err != nil {
-		return err
-	}
-	for _, check := range existing {
-		if check.Kind == kind && check.Outcome == outcome {
-			c.Checks = existing
-			return nil
-		}
-	}
-	if detail == nil {
-		detail = map[string]any{}
+// storeGateCheckTx upserts one gate check and refreshes the case's checks.
+func storeGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, check SuspensionCheck, now time.Time) error {
+	if check.Detail == nil {
+		check.Detail = map[string]any{}
 	}
 	evaluatedAt := now
-	if err := upsertSuspensionCheck(ctx, tx, c.Reference, SuspensionCheck{
-		Kind: kind, Outcome: outcome, Detail: detail, EvaluatedAt: &evaluatedAt,
-	}, now); err != nil {
+	check.EvaluatedAt = &evaluatedAt
+	if err := upsertSuspensionCheck(ctx, tx, c.Reference, check, now); err != nil {
 		return err
 	}
 	checks, err := loadSuspensionChecks(ctx, tx, c.Reference)
@@ -337,15 +326,30 @@ func recordGateCheckTx(ctx context.Context, tx pgx.Tx, c *SuspensionCase, kind, 
 	return nil
 }
 
+// recordRequestedGate stores the requested gate outcome. A balances gate
+// requested as passed is answered from the ledger instead, and that answer is
+// stored whole, so the stored check never disagrees with the answer whose
+// refund, collection or enforcement tasks were routed. A gate already recorded
+// with the requested outcome is left as it is, without reading the ledger or
+// routing again: the final decision reads the balance afresh before it acts.
 func (s *Service) recordRequestedGate(ctx context.Context, tx pgx.Tx, in *suspensionExecuteInput, kind, outcome string, detail map[string]any) error {
+	existing, err := loadSuspensionChecks(ctx, tx, in.c.Reference)
+	if err != nil {
+		return err
+	}
+	for _, check := range existing {
+		if check.Kind == kind && check.Outcome == outcome {
+			in.c.Checks = existing
+			return nil
+		}
+	}
+	check := SuspensionCheck{Kind: kind, Outcome: outcome, Detail: detail}
 	if kind == SuspensionCheckBalances && outcome == SuspensionCheckPassed {
-		check, err := s.evaluateBalancesCheckFor(ctx, tx, in.actor, in.requestID, &in.c, in.data, in.now)
-		if err != nil {
+		if check, err = s.evaluateBalancesCheckFor(ctx, tx, in.actor, in.requestID, &in.c, in.data, in.now); err != nil {
 			return err
 		}
-		outcome, detail = check.Outcome, check.Detail
 	}
-	return recordGateCheckTx(ctx, tx, &in.c, kind, outcome, detail, in.now)
+	return storeGateCheckTx(ctx, tx, &in.c, check, in.now)
 }
 
 // RecordSuspensionGate records exactly one independent clearance gate outcome.
