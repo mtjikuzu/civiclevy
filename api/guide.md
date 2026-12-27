@@ -778,6 +778,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-balance` | `get_api_v1_taxpayers_taxpayer_reference_account_balance` |
+| GET | `/api/v1/refundable-balances` | `get_api_v1_refundable_balances` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-statement` | `get_api_v1_taxpayers_taxpayer_reference_account_statement` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
@@ -1263,10 +1264,21 @@ are audited.
 
 The signed `balance` is debits less credits. An unassigned credit can reduce
 that balance to zero while `collectable_arrears` still includes an unpaid
-period. Each account shows its revision, unsigned net amount and side,
-reserved and available credit, and any active plan reference. For an
-overdue open debit, `payment_notice_date` records when the oldest such
-debit was first raised.
+period. `refundable_net_credit` is eligible unreserved credit less collectable
+debt across all the taxpayer's accounts, never below zero; a credit lot is not
+counted in both places. Each account shows its revision, unsigned net amount
+and side, reserved and available credit, and any active plan reference. For an
+overdue open debit, `payment_notice_date` records when the oldest such debit
+was first raised.
+
+Officers with `read_account` permission and an assigned office can search
+accounts by refundable balance with
+`GET /api/v1/refundable-balances?minimum=10000.00`. The `minimum` is a required
+non-negative decimal at the pack scale; a missing, malformed, negative or
+over-scale value returns 422 with `range_invalid` at `/minimum`. Each returned
+account belongs to a taxpayer whose refundable net credit is at least the
+minimum, and every account of that taxpayer must belong to the officer's
+assigned office.
 
 An empty account returns zero at revision 0. An unfinished import or queued
 recalculation returns 503 with `balance_incomplete`. Unreadable evidence

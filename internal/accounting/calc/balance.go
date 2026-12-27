@@ -30,12 +30,15 @@ const (
 
 // Line is the taxpayer side of a posting. Mark both sides of movements
 // on disputed, suspended or written-off debt as excluded from collection.
+// Mark a line on a credit lot with CreditLot so a debit among them spends
+// credit the taxpayer holds rather than raising collectable debt.
 type Line struct {
 	TaxType                string
 	Period                 Period
 	Side                   string
 	Amount                 domain.Money
 	ExcludedFromCollection bool
+	CreditLot              bool
 }
 
 // PeriodBalance (CE-01) returns debits less credits for one tax period.
@@ -71,13 +74,20 @@ func (l Ledger) balance(include func(Line) bool) (domain.Money, error) {
 // CollectableArrears (CE-04) sums positive eligible period balances.
 // Surplus credit cannot offset debt in another period or tax type.
 func (l Ledger) CollectableArrears() (domain.Money, error) {
+	return l.collectableDebt(func(Line) bool { return true })
+}
+
+// collectableDebt sums positive period balances over the lines selected by
+// include. CE-05 leaves credit lots out so the same credit cannot reduce both
+// the debt and the credit available to refund.
+func (l Ledger) collectableDebt(include func(Line) bool) (domain.Money, error) {
 	type key struct {
 		taxType string
 		period  Period
 	}
 	balances := make(map[key]*big.Int)
 	err := l.each(func(line Line, minor int64) {
-		if line.ExcludedFromCollection || line.Period == (Period{}) {
+		if !include(line) || line.ExcludedFromCollection || line.Period == (Period{}) {
 			return
 		}
 		k := key{line.TaxType, line.Period}
@@ -96,6 +106,50 @@ func (l Ledger) CollectableArrears() (domain.Money, error) {
 		}
 	}
 	return l.money(&arrears)
+}
+
+// RefundableNetCredit (CE-05) returns eligible unreserved credit across the
+// taxpayer's accounts less collectable debt across all of them, never below
+// zero. Reserved credit is the total active at the cutoff; eligibility here
+// means every credit lot, because which tax types may be refunded is a
+// Release 4 rule. A credit held in one tax offsets debt in another. Excluded
+// debt never reduces the answer, and a credit lot does not reduce it twice.
+func (l Ledger) RefundableNetCredit(reserved domain.Money) (domain.Money, error) {
+	zero, err := domain.NewMoney(l.Currency, l.Scale, 0)
+	if err != nil {
+		return domain.Money{}, err
+	}
+	if _, err := reserved.Compare(zero); err != nil {
+		return domain.Money{}, err
+	}
+	if reserved.MinorUnits() < 0 {
+		return domain.Money{}, errors.New("expected nonnegative reserved credit")
+	}
+	var signed big.Int
+	err = l.each(func(line Line, minor int64) {
+		if line.CreditLot {
+			signed.Add(&signed, big.NewInt(minor))
+		}
+	})
+	if err != nil {
+		return domain.Money{}, err
+	}
+	// Debits add to signed and credits subtract, so the negation is the
+	// credit lots still outstanding. Reservations hold part of it back.
+	signed.Neg(&signed)
+	signed.Sub(&signed, big.NewInt(reserved.MinorUnits()))
+	if signed.Sign() < 0 {
+		signed.SetInt64(0)
+	}
+	arrears, err := l.collectableDebt(func(line Line) bool { return !line.CreditLot })
+	if err != nil {
+		return domain.Money{}, err
+	}
+	signed.Sub(&signed, big.NewInt(arrears.MinorUnits()))
+	if signed.Sign() < 0 {
+		signed.SetInt64(0)
+	}
+	return l.money(&signed)
 }
 
 func (l Ledger) each(visit func(Line, int64)) error {
