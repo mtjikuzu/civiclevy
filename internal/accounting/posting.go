@@ -40,6 +40,8 @@ type journalRequest struct {
 	ReleaseAllocations            bool
 	PaymentReleases               []int64
 	RequireOpenLiability          int64
+	JournalReference              string
+	Silent                        bool
 	RecalculationCause            string
 }
 
@@ -111,7 +113,7 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	}
 	at := p.clock.Now().UTC().Truncate(time.Microsecond)
 	if (req.AllocateCredits || req.AdvanceApplication != nil) && !req.onlyNewPrincipal() {
-		if err := bringQueuedRecalculations(ctx, tx, p.pack, at, accounts); err != nil {
+		if err := bringQueuedRecalculations(ctx, tx, p.pack, at, accounts, req.Silent); err != nil {
 			return postedJournal{}, fmt.Errorf("bring queued recalculations up to date: %w", err)
 		}
 	}
@@ -174,6 +176,9 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	})
 	if err != nil {
 		return postedJournal{}, err
+	}
+	if req.Silent {
+		return j, nil
 	}
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)
