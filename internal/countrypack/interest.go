@@ -35,15 +35,28 @@ func (i InterestPolicy) validate(p *Pack) error {
 	if i.Cadence != "daily" && i.Cadence != "monthly" {
 		return invalid(setting+"cadence", "expected daily or monthly")
 	}
-	return i.validateRates(p)
+	return validateInterestRates(p, "accounting.interest.rates", i.Rates)
 }
 
-func (i InterestPolicy) validateRates(p *Pack) error {
-	const rates = "accounting.interest.rates"
-	if err := i.Rates.validate(p, rates); err != nil {
+// RefundPolicy gives Payments the claim age limit and Accounting the
+// annual fractions to apply to the eligible delay reported by Payments.
+type RefundPolicy struct {
+	AgeLimitDays  int                        `json:"ageLimitDays"`
+	InterestRates DatedTable[domain.Decimal] `json:"interestRates"`
+}
+
+func (r RefundPolicy) validate(p *Pack) error {
+	if r.AgeLimitDays < 1 {
+		return invalid("accounting.refunds.ageLimitDays", reasonImpossibleRange)
+	}
+	return validateInterestRates(p, "accounting.refunds.interestRates", r.InterestRates)
+}
+
+func validateInterestRates(p *Pack, rates string, rows DatedTable[domain.Decimal]) error {
+	if err := rows.validate(p, rates); err != nil {
 		return err
 	}
-	for _, row := range i.Rates {
+	for _, row := range rows {
 		if row.Value.String() == "" {
 			return invalid(rates, "missing interest rate on "+row.From)
 		}
