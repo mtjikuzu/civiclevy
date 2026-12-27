@@ -5333,8 +5333,8 @@ paths:
     get:
       operationId: get_api_v1_fiscal_years_year_financial_statements
       tags: [Accounting]
-      summary: Read the statement of financial performance
-      description: Select the fiscal ending year or one posting month in it. Open reports are provisional. Closing entries are excluded. A missing or unsupported kind returns 422 statement_kind_unknown at /kind. An invalid month format returns 422 period_invalid at /period.
+      summary: Read the statement of financial performance or financial position
+      description: Select the fiscal ending year or one posting month in it. Performance excludes closing entries and marks open reports provisional. Position includes balances through the end of a locked year or a closed month. An open cutoff returns 409 periods_not_closed. A missing or unsupported kind returns 422 statement_kind_unknown at /kind. An invalid month format returns 422 period_invalid at /period.
       x-access-policy:
         roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: none
@@ -5344,14 +5344,17 @@ paths:
         description: Officers with read_account permission and an assigned office can read financial statements.
       parameters:
         - { name: year, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 9999 }, example: 2026 }
-        - { name: kind, in: query, required: true, schema: { type: string, enum: [performance] }, example: performance }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [performance, position] }, example: performance }
         - { name: period, in: query, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }, example: '2026-02' }
       responses:
         '200':
-          description: Revenue, expenses and surplus in the pack currency with their contributing chart accounts
+          description: Performance or position in the pack currency with contributing chart accounts
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PerformanceStatement' }
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/PerformanceStatement'
+                  - $ref: '#/components/schemas/PositionStatement'
               example:
                 kind: performance
                 fiscal_year: 2026
@@ -5368,6 +5371,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -16032,6 +16036,39 @@ components:
                   code: { type: string }
                   name: { type: string }
                   level: { type: integer, minimum: 1, maximum: 9 }
+    PositionStatement:
+      type: object
+      required: [kind, fiscal_year, period, currency, complete_through_journal, assets, cash, gross_receivables, impairment_allowance, net_receivables, liabilities, opening_net_assets, change_in_net_assets, net_assets]
+      properties:
+        kind: { type: string, enum: [position] }
+        fiscal_year: { type: integer }
+        period: { type: string, description: Closing month of the selected year or the requested closed month. }
+        currency: { type: string }
+        complete_through_journal: { type: string, description: Last sealed journal through the cutoff including the closing transfer or empty if none. }
+        assets: { $ref: '#/components/schemas/FinancialFigure' }
+        cash: { $ref: '#/components/schemas/FinancialFigure' }
+        gross_receivables: { $ref: '#/components/schemas/FinancialFigure' }
+        impairment_allowance: { $ref: '#/components/schemas/FinancialFigure' }
+        net_receivables: { $ref: '#/components/schemas/FinancialFigure' }
+        liabilities: { $ref: '#/components/schemas/FinancialFigure' }
+        opening_net_assets: { $ref: '#/components/schemas/FinancialFigure' }
+        change_in_net_assets: { $ref: '#/components/schemas/FinancialFigure' }
+        net_assets: { $ref: '#/components/schemas/FinancialFigure' }
+      example:
+        kind: position
+        fiscal_year: 2026
+        period: '2026-03'
+        currency: example
+        complete_through_journal: JRN-000002
+        assets: { amount: '22.34', accounts: ['1030', '1100', '1180'] }
+        cash: { amount: '12.34', accounts: ['1030'] }
+        gross_receivables: { amount: '12.34', accounts: ['1100'] }
+        impairment_allowance: { amount: '2.34', accounts: ['1180'] }
+        net_receivables: { amount: '10.00', accounts: ['1100', '1180'] }
+        liabilities: { amount: '12.34', accounts: ['2100'] }
+        opening_net_assets: { amount: '0.00', accounts: [] }
+        change_in_net_assets: { amount: '10.00', accounts: ['3100'] }
+        net_assets: { amount: '10.00', accounts: ['3100'] }
     FinancialFigure:
       type: object
       required: [amount, accounts]
@@ -16039,7 +16076,7 @@ components:
         amount: { type: string, description: Signed decimal at the pack currency scale. }
         accounts:
           type: array
-          description: Leaf codes with nonzero net activity behind the figure.
+          description: Leaf codes with a nonzero contribution to the figure.
           items: { type: string }
     TrialBalance:
       type: object

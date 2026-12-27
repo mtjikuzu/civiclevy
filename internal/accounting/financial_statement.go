@@ -16,6 +16,7 @@ const FinancialStatementsPath = FiscalYearPath + "/financial-statements"
 const (
 	financialStatementKind = "financial_statement"
 	performanceKind        = "performance"
+	positionKind           = "position"
 )
 
 var errStatementKind = errors.New("statement_kind_unknown")
@@ -97,15 +98,22 @@ FROM scope s CROSS JOIN figures f
 GROUP BY s.fiscal_year, s.provisional, s.through, f.class, f.code, f.name, f.level
 ORDER BY f.level, f.code COLLATE "C"`
 
-func (s ledgerReader) financialStatement(ctx context.Context, tx pgx.Tx, r ledgerRequest) (performanceStatement, error) {
-	if r.statement != performanceKind {
-		return performanceStatement{}, errStatementKind
+func (s ledgerReader) financialStatement(ctx context.Context, tx pgx.Tx, r ledgerRequest) (any, error) {
+	if r.statement != performanceKind && r.statement != positionKind {
+		return nil, errStatementKind
 	}
 	if r.period != "" {
 		if month, err := time.Parse(monthLayout, r.period); err != nil || month.Year() == 0 {
-			return performanceStatement{}, errInvalidPeriod
+			return nil, errInvalidPeriod
 		}
 	}
+	if r.statement == positionKind {
+		return s.position(ctx, tx, r)
+	}
+	return s.performance(ctx, tx, r)
+}
+
+func (s ledgerReader) performance(ctx context.Context, tx pgx.Tx, r ledgerRequest) (performanceStatement, error) {
 	rows, err := tx.Query(ctx, performanceQuery, r.key, periodTotals, r.period)
 	if err != nil {
 		return performanceStatement{}, err

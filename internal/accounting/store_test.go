@@ -76,6 +76,7 @@ func TestAccountingMigrations(t *testing.T) {
 		"00080_fiscal_year_lock.sql",
 		"00081_simulation_cutover.sql",
 		"00082_refund_payable.sql",
+		"00085_refund_settlement.sql",
 		"00086_refund_interest.sql",
 	}
 	if len(entries) != len(want) {

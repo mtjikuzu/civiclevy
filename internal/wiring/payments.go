@@ -76,6 +76,10 @@ func publishReady(ctx context.Context, tx pgx.Tx, id string, at time.Time, r acc
 	return accountingcontract.AppendReply(ctx, tx, "refund-ready-"+id, "refund_ready", r.RefundReference, at, r)
 }
 
+func publishSettled(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundJournal) error {
+	return accountingcontract.AppendReply(ctx, tx, "refund-settled-"+id, "refund_settled", r.RefundReference, at, r)
+}
+
 func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack) (*accounting.Service, error) {
 	hasRule := func(kind string) bool {
 		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
@@ -125,6 +129,8 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 		case *paymentcontract.RefundAmount:
 			_, err := refunds.Approve(ctx, service, event.ID, msg)
 			return err
+		case *paymentcontract.RefundDisbursed:
+			return refunds.Disburse(ctx, service, event.ID, msg)
 		case *paymentcontract.Refund:
 			if action == "refund_cancelled" {
 				return refunds.Cancel(ctx, event.ID, msg.RefundReference)

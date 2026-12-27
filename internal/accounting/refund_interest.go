@@ -141,7 +141,7 @@ func (p refundInterestPosting) post(ctx context.Context, day string, amount doma
 	if err != nil {
 		return err
 	}
-	ref := fmt.Sprintf("refund_interest/%s/%d", p.reference, p.days)
+	ref := refundEntryReference("refund_interest_due", fmt.Sprintf("%s/%d", p.reference, p.days))
 	credit := postingEntry{
 		MovementInstruction: MovementInstruction{Kind: refundInterestKind, Source: paymentcontract.Source},
 		BusinessReference:   ref, EffectiveOn: day,

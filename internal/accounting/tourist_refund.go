@@ -34,15 +34,25 @@ func TouristRefundHandler(st *Store, c clock.Clock, pack *countrypack.Pack, publ
 		if err != nil {
 			return domain.ErrMalformedPayload
 		}
-		// Compare the money and its destination independently of delivery
-		// metadata, decimal formatting and the day of a later retry.
-		content := fmt.Appendf(nil, "%q %q %d %q", paid.ClaimReference, pack.Currency, minor, paid.BankAccount)
 		claim := touristPosting{reference: paid.ClaimReference, bank: paid.BankAccount, minor: minor,
-			digest: fmt.Sprintf("%x", sha256.Sum256(content)), eventID: in.EventID}
+			digest: paidRefundDigest(paid.ClaimReference, pack.Currency, minor, paid.BankAccount), eventID: in.EventID}
 		return st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 			return claim.apply(ctx, tx, pack, c.Now(), publish)
 		})
 	}}
+}
+
+// Compare the money and its destination independently of delivery metadata,
+// decimal formatting and the day of a later retry.
+func paidRefundDigest(reference, currency string, minor int64, bank string) string {
+	content := fmt.Appendf(nil, "%q %q %d %q", reference, currency, minor, bank)
+	return fmt.Sprintf("%x", sha256.Sum256(content))
+}
+
+func refundBankMatches(pack *countrypack.Pack, code, cash string) bool {
+	return slices.ContainsFunc(pack.Accounting.BankAccounts, func(bank countrypack.BankAccount) bool {
+		return bank.Code == code && bank.Purpose == refundKind && bank.ChartAccount == cash
+	})
 }
 
 type touristPosting struct {
@@ -65,9 +75,7 @@ func (p touristPosting) apply(ctx context.Context, tx pgx.Tx, pack *countrypack.
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(pack.Accounting.BankAccounts, func(bank countrypack.BankAccount) bool {
-		return bank.Code == p.bank && bank.Purpose == "refund" && bank.ChartAccount == rule.Credit
-	}) {
+	if !refundBankMatches(pack, p.bank, rule.Credit) {
 		return countrypack.ErrMissingPolicy
 	}
 	id, ref, err := p.insert(ctx, tx, pack, rule, now, day)
