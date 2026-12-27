@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 func TestF1xMarkHandoffConcurrencyGuards(t *testing.T) {
@@ -93,6 +95,28 @@ func TestF1xSameBusinessReferencesRejectsChanges(t *testing.T) {
 		{BusinessReference: "return-1/v1/post/2"},
 	}, stored); err == nil {
 		t.Fatal("changed business reference succeeded")
+	}
+}
+
+func TestF1xRetryEntryInputsKeepStoredBusinessSequence(t *testing.T) {
+	t.Parallel()
+	service := &HandoffService{pack: &countrypack.Pack{FractionalDigits: 2}}
+	stored := []retryEntry{
+		{kind: HandoffEntryReverse, businessReference: "return-1/v1/reverse/2",
+			versionNo: 1, amount: 1500, currency: "USD"},
+		{kind: HandoffEntryPost, businessReference: "return-1/v3/post/1",
+			versionNo: 3, amount: 1400, currency: "USD"},
+	}
+	inputs, err := service.retryEntryInputs("handoff-1", stored)
+	if err != nil {
+		t.Fatalf("retry entry inputs: %v", err)
+	}
+	if len(inputs) != 2 || inputs[0].Sequence != 2 || inputs[1].Sequence != 1 {
+		t.Fatalf("retry entry sequences = %+v, want the stored business sequences 2 and 1", inputs)
+	}
+	stored[1].businessReference = "not-a-business-reference"
+	if _, err := service.retryEntryInputs("handoff-1", stored); err == nil {
+		t.Fatal("unparseable stored business reference succeeded")
 	}
 }
 

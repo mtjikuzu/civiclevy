@@ -146,9 +146,9 @@ Three Filing handoff edge cases were reproduced through Filing's HTTP routes aga
 
 ### Refused replacement retry
 
-A replacement handoff whose reverse target is not posted in the real journal is refused with `reversal_target_not_posted` (`TestA1xRefusedReplacementRetriedThroughFilingAPI`). After the target posts, the real receiver applies the unchanged handoff instruction in one journal holding both the reverse and the post, and no business reference appears twice.
+A replacement handoff whose reverse target is not posted in the real journal is refused with `reversal_target_not_posted` (`TestA1xRefusedReplacementRetriedThroughFilingAPI`). After the target posts, a supervisor retries the handoff through Filing's API and the delivery dispatcher carries the same instruction to the real receiver. One journal then holds both the reverse and the post, and no business reference appears twice.
 
-Filing is at fault for the supervisor retry path: `HandoffService.retryPayload` / `retryEntryInputs` rebuilds an entry's business reference from the handoff row's `sequence` (the entry order) instead of the stored `business_reference`. A two-entry replacement stores rows 1 and 2 while its post business reference has sequence 1 (and a reverse replacing a reposted version can have sequence 2), so the retry builder produces different references and returns an internal error instead of re-emitting the same instruction. Filing item: [Filing: refused replacement handoff retry rebuilds different business references](https://github.com/mtjikuzu/civiclevy/issues/523). Outside A1x scope; Filing is unchanged.
+The retry rebuilds each entry from its stored business reference, so the business sequence (for example `v3/post/1`) survives even though the entry rows are numbered 1 and 2 by their order inside the handoff. Before [issue 523](https://github.com/mtjikuzu/civiclevy/issues/523) was fixed, the retry builder used the row order as the business sequence, produced different references for a two-entry replacement and answered HTTP 500.
 
 ### Restored refund return
 

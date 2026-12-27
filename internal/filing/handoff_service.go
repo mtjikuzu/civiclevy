@@ -325,7 +325,6 @@ func publishHandoffRetry(ctx context.Context, tx pgx.Tx, record handoffRecord,
 }
 
 type retryEntry struct {
-	sequence          int
 	kind              string
 	businessReference string
 	versionNo         int
@@ -406,7 +405,7 @@ func loadRetryEntries(ctx context.Context, q handoffQuerier,
 	handoffRef string,
 ) ([]retryEntry, error) {
 	rows, err := q.Query(ctx,
-		`SELECT sequence, kind, business_reference, version_no, amount, currency, reverses
+		`SELECT kind, business_reference, version_no, amount, currency, reverses
 		 FROM liability_handoff_entry WHERE handoff = $1 ORDER BY sequence`, handoffRef)
 	if err != nil {
 		return nil, fmt.Errorf("load handoff %s entries for retry: %w", handoffRef, err)
@@ -415,7 +414,7 @@ func loadRetryEntries(ctx context.Context, q handoffQuerier,
 	var entries []retryEntry
 	for rows.Next() {
 		var entry retryEntry
-		if err := rows.Scan(&entry.sequence, &entry.kind, &entry.businessReference,
+		if err := rows.Scan(&entry.kind, &entry.businessReference,
 			&entry.versionNo, &entry.amount, &entry.currency, &entry.reverses); err != nil {
 			return nil, fmt.Errorf("scan handoff %s entry for retry: %w", handoffRef, err)
 		}
@@ -447,8 +446,16 @@ func (s *HandoffService) retryEntryInputs(handoffRef string,
 			return nil, fmt.Errorf("format handoff %s entry amount for retry: %w",
 				handoffRef, err)
 		}
+		// The row sequence only orders entries inside the handoff. The business
+		// sequence is part of the stored business reference and can differ from
+		// it, so take it from the reference to rebuild the same instruction.
+		parts, err := ParseBusinessReference(entry.businessReference)
+		if err != nil {
+			return nil, fmt.Errorf("read handoff %s entry business reference for retry: %w",
+				handoffRef, err)
+		}
 		inputs = append(inputs, HandoffEntryInput{
-			Kind: entry.kind, VersionNo: entry.versionNo, Sequence: entry.sequence,
+			Kind: entry.kind, VersionNo: entry.versionNo, Sequence: parts.Sequence,
 			Amount: money.String(), Currency: entry.currency, Reverses: entry.reverses,
 		})
 	}
