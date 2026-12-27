@@ -14,6 +14,8 @@ import (
 const (
 	Source     = "urn:civiclevy:payments"
 	TypePrefix = "io.civiclevy.payments."
+	// PurposeAdvance names a cleared payment earmarked for a tax period.
+	PurposeAdvance = "advance"
 )
 
 // Definition identifies the schema and allocates an empty destination for decoding.

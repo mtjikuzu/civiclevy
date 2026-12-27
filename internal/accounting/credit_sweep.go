@@ -428,7 +428,7 @@ func nextSweepAccount(ctx context.Context, tx pgx.Tx, after int64, taxpayer stri
 		  AND ($2 = '' OR a.taxpayer_reference = $2)
 		  AND EXISTS (
 		      SELECT FROM credit c JOIN credit_balance b ON b.credit_id = c.id
-		      WHERE c.account_id = a.id AND b.available_minor > 0)
+		      WHERE c.account_id = a.id AND c.earmark IS NULL AND b.available_minor > 0)
 		  AND (
 		      EXISTS (
 		          SELECT FROM liability l JOIN liability_balance lb ON lb.liability_id = l.id
@@ -452,7 +452,7 @@ func sweepCredits(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 	accountID int64) ([]sweepCredit, error) {
 	rows, err := tx.Query(ctx, `SELECT c.id, b.available_minor, to_char(c.effective_on,'YYYY-MM-DD'), c.swept
 		FROM credit c JOIN credit_balance b ON b.credit_id=c.id
-		WHERE c.account_id=$1 AND b.available_minor > 0
+		WHERE c.account_id=$1 AND c.earmark IS NULL AND b.available_minor > 0
 		ORDER BY c.effective_on, c.id`, accountID)
 	if err != nil {
 		return nil, err
