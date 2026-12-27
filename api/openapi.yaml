@@ -252,6 +252,9 @@ info:
     - `upload_in_progress`
     - `job_running`
     - `totals_not_current`
+    - `periods_not_closed`
+    - `year_not_ended`
+    - `year_close_not_open`
     - `period_not_ended`
     - `previous_period_open`
     - `difference_open`
@@ -5283,6 +5286,91 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/fiscal-years/{year}:
+    get:
+      operationId: get_api_v1_fiscal_years_year
+      tags: [Accounting]
+      summary: Read the fiscal year close and its fixed trial balances
+      description: The year is the fiscal ending year. The adjusted balance appears after the maker accepts the adjustments.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read fiscal year closes.
+      parameters:
+        - { name: year, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 9999 }, example: 2026 }
+      responses:
+        '200':
+          description: Fiscal year, stage and the saved reports with SHA-256 digests
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FiscalYearClose' }
+              example:
+                fiscal_year: 2026
+                last_period: '2026-03'
+                request_reference: AR-8
+                stage: pre_close
+                revision: 1
+                pre_close_sha256: '804b2afaea5f721a656a25237ac82b11c9bed3537c52edeec0b9a951c2827f9c'
+                pre_close_trial_balance:
+                  period: '2026-03'
+                  currency: example
+                  complete_through_journal: ''
+                  totals_current: true
+                  total_debit: '0.00'
+                  total_credit: '0.00'
+                  accounts: []
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/fiscal-years/{year}/closes:
+    post:
+      operationId: post_api_v1_fiscal_years_year_closes
+      tags: [Accounting]
+      summary: Start a fiscal year close or accept a stage
+      description: Submit pre_close after year end with all earlier periods closed. Use the returned revision to move to adjusting and then adjusted. The last period stays open. Conflicts include year_not_ended, periods_not_closed, year_close_not_open, totals_not_current and trial_balance_unbalanced.
+      x-access-policy:
+        roles: [accounting_supervisor]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting supervisors start and advance their fiscal year close in their office.
+      parameters:
+        - { name: year, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 9999 }, example: 2026 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stage]
+              properties:
+                stage: { type: string, enum: [pre_close, adjusting, adjusted] }
+                revision: { type: integer, minimum: 0, description: Omit for pre_close. Required for each later stage. }
+            example: { stage: pre_close }
+      responses:
+        '200':
+          description: New stage and year revision with the associated accounting request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FiscalYearProgress' }
+              example: { request_reference: AR-8, stage: pre_close, revision: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-periods/{period}:
@@ -15858,6 +15946,25 @@ components:
         available_credit: { type: string }
         collectable_debt: { type: string, description: Sum of collectable period balances across every account of the taxpayer. }
         refundable_net_credit: { type: string, description: 'Eligible unreserved credit less collectable debt across all accounts of the taxpayer, never below zero.' }
+    FiscalYearProgress:
+      type: object
+      required: [request_reference, stage, revision]
+      properties:
+        request_reference: { type: string }
+        stage: { type: string, enum: [pre_close, adjusting, adjusted] }
+        revision: { type: integer, minimum: 1 }
+    FiscalYearClose:
+      allOf:
+        - $ref: '#/components/schemas/FiscalYearProgress'
+        - type: object
+          required: [fiscal_year, last_period, pre_close_trial_balance, pre_close_sha256]
+          properties:
+            fiscal_year: { type: integer }
+            last_period: { type: string }
+            pre_close_trial_balance: { $ref: '#/components/schemas/TrialBalance' }
+            pre_close_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+            adjusted_trial_balance: { $ref: '#/components/schemas/TrialBalance' }
+            adjusted_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
     TrialBalance:
       type: object
       required: [period, currency, complete_through_journal, totals_current, total_debit, total_credit, accounts]
@@ -16053,6 +16160,7 @@ components:
       additionalProperties: false
       description: Drafts may be incomplete. Submission requires a known reason, evidence and equal positive debit and credit totals.
       properties:
+        year_end_adjustment: { type: string, minLength: 1, description: Request reference of the fiscal year close in the adjusting stage. Omit for an ordinary journal. }
         request_reference: { type: string, description: Required with revision when replacing a draft. }
         revision: { type: integer, minimum: 1 }
         reason_code: { type: string, description: A code from accounting.adjustmentReasons. }
@@ -16085,6 +16193,7 @@ components:
       additionalProperties: false
       required: [type, lines]
       properties:
+        year_end_adjustment: { type: string, minLength: 1, description: Request reference of the fiscal year close in the adjusting stage. Omit for an ordinary journal. }
         request_reference: { type: string, description: Supply with revision to replace a voucher. }
         revision: { type: integer, minimum: 1 }
         type: { type: string, enum: [transfer, receipt, payment] }
@@ -16470,6 +16579,9 @@ components:
         - upload_in_progress
         - job_running
         - totals_not_current
+        - periods_not_closed
+        - year_not_ended
+        - year_close_not_open
         - period_not_ended
         - previous_period_open
         - difference_open

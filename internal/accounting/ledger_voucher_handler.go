@@ -36,12 +36,8 @@ func (s *Requests) voucherHTTP(w http.ResponseWriter, r *http.Request) {
 		writeRequestResult(w, r, nil, s.refuse(ctx, requestChange{actor: p, correlation: id}, err))
 		return
 	}
-	var result Request
-	if body.Reference == "" {
-		result, err = s.ledgerVouchers.Create(ctx, p, id, draft)
-	} else {
-		result, err = s.ledgerVouchers.Edit(ctx, p, id, body.Reference, body.Revision, draft)
-	}
+	c := requestChange{actor: p, correlation: id, reference: body.Reference, revision: body.Revision, yearEnd: body.YearEnd}
+	result, err := s.ledgerVouchers.save(ctx, c, draft)
 	result.Payload = nil
 	writeRequestResult(w, r, result, err)
 }

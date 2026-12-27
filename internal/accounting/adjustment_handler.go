@@ -92,7 +92,7 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	if err := s.mountBankReconciliations(mux); err != nil {
 		return nil, err
 	}
-	if err := s.mountPeriodCloses(mux); err != nil {
+	if err := s.mountCloseRoutes(mux); err != nil {
 		return nil, err
 	}
 	if err := s.mountBudgets(mux); err != nil {
@@ -117,7 +117,7 @@ func (s *Requests) adjustmentHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	actor, _ := auth.PrincipalFrom(r.Context())
 	c := routeChange(r, actor, draftState)
-	c.reference, c.revision = body.Reference, body.Revision
+	c.reference, c.revision, c.yearEnd = body.Reference, body.Revision, body.YearEnd
 	payload := adjustment{Account: c.account, adjustmentForm: body.adjustmentForm}
 	result, err := s.adjustments.save(r.Context(), c, Draft[adjustment]{AmountMinor: payload.debits(s.pack), Payload: payload})
 	result.Payload = nil

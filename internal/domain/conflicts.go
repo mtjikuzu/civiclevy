@@ -187,6 +187,9 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
 
+	ReasonPeriodsNotClosed          Code = "periods_not_closed"
+	ReasonYearNotEnded              Code = "year_not_ended"
+	ReasonYearCloseNotOpen          Code = "year_close_not_open"
 	ReasonPeriodNotEnded            Code = "period_not_ended"
 	ReasonPreviousPeriodOpen        Code = "previous_period_open"
 	ReasonDifferenceOpen            Code = "difference_open"
@@ -288,6 +291,7 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
+		ReasonPeriodsNotClosed, ReasonYearNotEnded, ReasonYearCloseNotOpen,
 		ReasonPeriodNotEnded, ReasonPreviousPeriodOpen, ReasonDifferenceOpen,
 		ReasonBankReconciliationMissing, ReasonSuspenseUnreviewed, ReasonTrialBalanceUnbalanced,
 		ReasonBudgetNotApproved,
