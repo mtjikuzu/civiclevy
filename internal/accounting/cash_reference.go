@@ -21,7 +21,6 @@ import (
 const CashLineBankReferencePath = "/api/v1/cash-lines/{line}/bank-reference"
 
 const (
-	reconcileBank            = "reconcile_bank"
 	bankReconciliationKind   = "bank_reconciliation"
 	bankReferencePresent     = "bank_reference_present"
 	reconciliationLocked     = "reconciliation_locked"

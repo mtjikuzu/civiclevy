@@ -12,7 +12,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
-const noRouteScope = "none"
+const (
+	noRouteScope   = "none"
+	assignedOffice = "assigned"
+)
 
 // Shared ledger reads for officers.
 const (
@@ -57,7 +60,7 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 	mux.Handle(CashJournalPath, cash.serve, cash.access("cash journals"))
 	references := cashReferenceHandler{store: st, pack: pack}
 	mux.Handle(CashLineBankReferencePath, references.serve, httproute.POST(httproute.Access{
-		Roles: pack.Permissions[reconcileBank], Ownership: noRouteScope, Office: "assigned",
+		Roles: pack.Permissions[reconcileBank], Ownership: noRouteScope, Office: assignedOffice,
 		RequiresPrincipal: true, Description: reconcileBankDescription,
 	}))
 	return mux
@@ -65,7 +68,7 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 
 func (s ledgerReader) access(resource string) httproute.MethodAccess {
 	return httproute.GET(httproute.Access{
-		Roles: s.pack.Permissions[readAccount], Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
+		Roles: s.pack.Permissions[readAccount], Ownership: noRouteScope, Office: assignedOffice, RequiresPrincipal: true,
 		Description: "Officers with read_account permission and an assigned office can read " + resource + ".",
 	})
 }
