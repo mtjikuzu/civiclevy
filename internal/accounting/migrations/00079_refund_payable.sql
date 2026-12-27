@@ -1,6 +1,6 @@
 -- +goose Up
 CREATE TABLE accounting.refund_payable (
-    refund_reference text PRIMARY KEY CHECK (btrim(refund_reference) <> ''),
+    refund_reference text PRIMARY KEY CHECK (length(btrim(refund_reference)) > 0),
     account_id bigint NOT NULL REFERENCES accounting.taxpayer_account(id),
     amount_minor bigint NOT NULL CHECK (amount_minor > 0),
     state text NOT NULL DEFAULT 'raised' CHECK (state IN ('raised', 'settled', 'returned')),
