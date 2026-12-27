@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
-	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 )
 
@@ -50,8 +49,15 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	s.writeOffs, err = RegisterRequestKind(s, RequestKind[writeOff]{
 		Name: writeOffKind, Permission: makeRequest,
 		Validate: s.validateWriteOff, Post: movements.postWriteOff,
-		VoucherType: func(w writeOff) (string, error) { return s.writeOffVoucherKey(w) },
-		Approval:    func(w writeOff) (approval.Review, error) { return s.writeOffApproval(w) },
+		VoucherType: s.writeOffVoucherKey, Approval: s.writeOffApproval,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.reinstatements, err = RegisterRequestKind(s, RequestKind[writeOff]{
+		Name: reinstatementKind, Permission: makeRequest,
+		Validate: s.validateReinstatement, Post: movements.postReinstatement,
+		VoucherType: s.writeOffVoucherKey, Approval: s.writeOffApproval,
 	})
 	if err != nil {
 		return nil, err

@@ -218,7 +218,7 @@ func (s *Requests) kindDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	case c.kind == waiverKind:
 		r, err := s.waiverDraft(ctx, tx, c)
 		return r, true, err
-	case c.kind == writeOffKind:
+	case c.kind == writeOffKind || c.kind == reinstatementKind:
 		r, err := s.writeOffDraft(ctx, tx, c)
 		return r, true, err
 	case c.kind == suspenseClearanceKind:

@@ -214,7 +214,7 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 			return fmt.Errorf("allocate credit: %w", err)
 		}
 	}
-	if err := p.settleWrittenOffLiability(ctx, tx, j, req.WrittenOffLiability, req.Entries[0].BusinessReference); err != nil {
+	if err := p.settleWrittenOffLiability(ctx, tx, j, req.WrittenOffLiability, req.Entries[0]); err != nil {
 		return err
 	}
 	return nil

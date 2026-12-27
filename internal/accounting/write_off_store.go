@@ -64,17 +64,19 @@ func liabilityUnderActiveHold(ctx context.Context, tx pgx.Tx, accountID, liabili
 }
 
 func (s *Requests) writeOffDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, error) {
-	var current Request
-	if c.reference != "" {
-		r, err := s.getRequest(ctx, tx, c.actor, c.reference, makeRequest)
-		if err != nil {
+	current, err := s.existingWriteOffDraft(ctx, tx, c)
+	if err != nil {
+		return Request{}, err
+	}
+	if c.kind == reinstatementKind {
+		t, err := s.lockWriteOff(ctx, tx, c.writeOff, c.actor.Office)
+		if err != nil || c.payload == nil {
 			return Request{}, err
 		}
-		var saved writeOff
-		if r.Kind != writeOffKind || json.Unmarshal(r.Payload, &saved) != nil || saved.Liability != c.liability {
-			return Request{}, domain.ErrNotFound
-		}
-		current = r
+		current.Kind, current.Taxpayer = reinstatementKind, t.taxpayer
+		c.amount = t.amount
+		c.payload, err = json.Marshal(t.payload)
+		return current, err
 	}
 	t, err := s.writeOffTarget(ctx, tx, c.liability, c.actor.Office)
 	if err != nil || c.payload == nil { // Replay access check has no draft body.
@@ -101,4 +103,20 @@ func (s *Requests) writeOffDraft(ctx context.Context, tx pgx.Tx, c *requestChang
 	c.amount = total
 	c.payload, err = json.Marshal(w)
 	return current, err
+}
+
+func (s *Requests) existingWriteOffDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, error) {
+	if c.reference == "" {
+		return Request{}, nil
+	}
+	r, err := s.getRequest(ctx, tx, c.actor, c.reference, makeRequest)
+	if err != nil {
+		return Request{}, err
+	}
+	var saved writeOff
+	if r.Kind != c.kind || json.Unmarshal(r.Payload, &saved) != nil || saved.Reference != c.writeOff ||
+		(c.kind == writeOffKind && saved.Liability != c.liability) {
+		return Request{}, domain.ErrNotFound
+	}
+	return r, nil
 }

@@ -29,6 +29,7 @@ func (s *Requests) officerService() (*Service, error) {
 		{Kind: penaltyKind, Handle: s.applyPenalty},
 		{Kind: waiverKind, Handle: s.applyWaiver},
 		{Kind: writeOffKind, Handle: s.applyWriteOff},
+		{Kind: reinstatementMovement, Handle: s.applyReinstatement},
 		{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher},
 		{Kind: suspenseClearanceKind, Handle: s.applySuspenseClearance},
 	}

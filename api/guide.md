@@ -611,6 +611,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `extension_already_open`
 - `liability_settled`
 - `liability_under_hold`
+- `write_off_extinguished`
+- `write_off_already_reinstated`
 - `extension_limit_reached`
 - `handoff_not_refused`
 - `extension_already_pending`
@@ -687,6 +689,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayer-accounts/{account}/credits` | `get_api_v1_taxpayer_accounts_account_credits` |
 | GET | `/api/v1/liabilities/{liability}` | `get_api_v1_liabilities_liability` |
 | GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
+| GET | `/api/v1/account-chains/{account}/verification` | `get_api_v1_account_chains_account_verification` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
 | POST | `/api/v1/journals/{journal_reference}/reversals` | `post_api_v1_journals_journal_reference_reversals` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
@@ -793,6 +796,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
 | POST | `/api/v1/liabilities/{liability}/write-offs` | `post_api_v1_liabilities_liability_write_offs` |
+| POST | `/api/v1/write-offs/{write_off}/reinstatements` | `post_api_v1_write_offs_write_off_reinstatements` |
 | POST | `/api/v1/taxpayer-accounts/{account}/credit-reallocations` | `post_api_v1_taxpayer_accounts_account_credit_reallocations` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
@@ -1491,6 +1495,32 @@ The public `/readyz` probe reports `accounting_mode`,
 `accounting_import_state` and `accounting_handoffs_imported` as strings.
 The count is cumulative across passes and starts at `"0"`. The probe can
 report a ready service while handoff delivery waits for the import.
+
+### Chain verification
+
+An officer with `read_account` in the account's registration office can call
+`GET /api/v1/account-chains/ACC-1/verification`. This audited read checks
+the links in revision order. An intact three-link chain returns
+`{"intact":true,"links_checked":3}`. An empty chain has zero links.
+A mismatch also returns HTTP 200. For example, a change to the second
+journal's lines produces the following result.
+
+```json
+{"intact":false,"links_checked":2,"first_broken_link":2,"journal_reference":"JRN-000002"}
+```
+
+A missing link has no journal reference and does not count as a checked link.
+An unknown account or an account outside the officer's office returns `404`.
+
+The daily `chain_verification` job checks new and changed account revisions,
+including the general chain, and checks every chain on the first run of
+each local month. It also recomputes each closed month's seal from the
+journals and checks the link to the preceding seal. A resumed run uses its
+original revisions. Find the results through `/api/v1/reconciliation-runs/{run}`.
+An open difference names the chain and first broken revision in
+`account_chain` (for example `ACC-1/2` or `general/3`) or the month in
+`period_seal`. The expected value is `intact` and the observed value is
+`broken`. Verification never repairs the ledger.
 
 ### Reconciliation runs
 
@@ -3375,6 +3405,28 @@ On completion the request posts kind `write_off` for the open amount,
 debits write-off expense and credits the receivable. Collectable arrears
 leave the amount. A tier that does not extinguish the legal debt keeps it
 visible on the account and consolidated statements under `written_off`.
+
+### Reinstating written-off debt
+
+An accounting officer sends `{}` to
+`POST /api/v1/write-offs/WO-1/reinstatements` to save a private
+`reinstatement` draft. The write-off supplies the amount, components and
+tier. To replace the draft, send its `request_reference` and `revision`
+to the same route.
+
+Submit the draft through the shared submission route. The original tier
+determines the voucher series and approval chain. Submission and final
+approval return 409 with `write_off_extinguished` for extinguished debt or
+`write_off_already_reinstated` for a write-off already restored. The
+general journal reversal route cannot reverse a write-off.
+
+Final approval posts one `write_off_reinstatement` linked to the original
+entry. For example, a W2 write-off of 12,000.00 returns 12,000.00 to
+collectable arrears on the original liability with its original due date.
+The amount leaves the statement's `written_off` section. Interest and
+late-payment penalties exclude the interval from the write-off day up to
+the day of reinstatement unless the pack enables
+`accounting.writeOffs.accrueDuringWriteOff`.
 
 ### Credit reallocation journals
 
