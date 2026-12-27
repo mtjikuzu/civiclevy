@@ -139,12 +139,16 @@ func assessmentPostingError(err error) error {
 }
 
 // Read the current revision after the account lock and any new credit allocations.
-func (l *assessedLiability) readSettlement(ctx context.Context, tx pgx.Tx) (bool, error) {
-	var open bool
-	err := tx.QueryRow(ctx, `SELECT settlement,revision,EXISTS (SELECT FROM liability_balance
-		WHERE liability_id=$1 AND component='TAXLB' AND debit_minor>credit_minor)
-		FROM liability WHERE id=$1`, l.id).Scan(&l.settlement, &l.revision, &open)
-	return open, err
+func (l *assessedLiability) readSettlement(ctx context.Context, tx pgx.Tx) (assessed, open int64, err error) {
+	err = tx.QueryRow(ctx, `SELECT l.settlement, l.revision,
+		coalesce((SELECT sum(CASE line.side WHEN 'debit' THEN line.amount_minor ELSE -line.amount_minor END)
+			FROM ledger_line line JOIN ledger_entry entry ON entry.id=line.entry_id
+			WHERE line.liability_id=l.id AND line.component='TAXLB'
+			  AND entry.kind IN ('assessment', 'assessment_reversal')), 0)::bigint,
+		coalesce((SELECT sum(greatest(debit_minor-credit_minor, 0)) FROM liability_balance
+			WHERE liability_id=l.id), 0)::bigint
+		FROM liability l WHERE l.id=$1`, l.id).Scan(&l.settlement, &l.revision, &assessed, &open)
+	return assessed, open, err
 }
 
 func (l assessedLiability) updateSettlement(ctx context.Context, tx pgx.Tx, previous string) error {
