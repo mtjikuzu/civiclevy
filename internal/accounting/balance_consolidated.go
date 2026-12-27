@@ -8,18 +8,21 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/calc"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-// ConsolidatedBalance gives the signed position and the separate CE-04
-// arrears figure across all accounts at one cutoff.
+// ConsolidatedBalance gives the signed position, the separate CE-04
+// arrears figure and the CE-05 refundable net credit across all accounts at
+// one cutoff.
 type ConsolidatedBalance struct {
-	Taxpayer           string            `json:"taxpayer_reference"`
-	Currency           string            `json:"currency"`
-	Cutoff             time.Time         `json:"cutoff"`
-	Accounts           []BalanceSnapshot `json:"accounts"`
-	Balance            string            `json:"balance"`
-	CollectableArrears string            `json:"collectable_arrears"`
+	Taxpayer            string            `json:"taxpayer_reference"`
+	Currency            string            `json:"currency"`
+	Cutoff              time.Time         `json:"cutoff"`
+	Accounts            []BalanceSnapshot `json:"accounts"`
+	Balance             string            `json:"balance"`
+	CollectableArrears  string            `json:"collectable_arrears"`
+	RefundableNetCredit string            `json:"refundable_net_credit"`
 }
 
 func (s accountReader) consolidated(ctx context.Context, r AccountRead, cutoff time.Time) (ConsolidatedBalance, error) {
@@ -132,9 +135,15 @@ func (b *ConsolidatedBalance) calculate(ctx context.Context, tx pgx.Tx, s accoun
 	if err != nil {
 		return err
 	}
-	ledger := calc.Ledger{Currency: b.Currency, Scale: s.pack.FractionalDigits}
+	return b.calculateWith(ctx, tx, s.pack, sources)
+}
+
+// calculateWith nets the accounts at one cutoff. Callers supply complete
+// evidence sources for the same transaction.
+func (b *ConsolidatedBalance) calculateWith(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, sources balanceSources) error {
+	ledger := calc.Ledger{Currency: b.Currency, Scale: pack.FractionalDigits}
 	for i := range b.Accounts {
-		account, err := b.Accounts[i].read(ctx, tx, s.pack, b.Cutoff, sources)
+		account, err := b.Accounts[i].read(ctx, tx, pack, b.Cutoff, sources)
 		if err != nil {
 			return err
 		}
@@ -148,6 +157,31 @@ func (b *ConsolidatedBalance) calculate(ctx context.Context, tx pgx.Tx, s accoun
 	if err != nil {
 		return err
 	}
-	b.Balance, b.CollectableArrears = net.String(), arrears.String()
+	reservedMinor, err := taxpayerReserved(ctx, tx, b.Taxpayer, b.Currency, b.Cutoff)
+	if err != nil {
+		return err
+	}
+	reserved, err := domain.NewMoney(b.Currency, pack.FractionalDigits, reservedMinor)
+	if err != nil {
+		return err
+	}
+	refundable, err := ledger.RefundableNetCredit(reserved)
+	if err != nil {
+		return err
+	}
+	b.Balance, b.CollectableArrears, b.RefundableNetCredit = net.String(), arrears.String(), refundable.String()
 	return nil
+}
+
+// taxpayerReserved totals reservations active at the cutoff across every
+// account of the taxpayer.
+func taxpayerReserved(ctx context.Context, tx pgx.Tx, taxpayer, currency string, cutoff time.Time) (int64, error) {
+	var reserved int64
+	err := tx.QueryRow(ctx, `SELECT coalesce(sum(r.amount_minor),0)::bigint
+		FROM taxpayer_account a JOIN credit c ON c.account_id=a.id
+		JOIN credit_reservation r ON r.credit_id=c.id
+		WHERE a.taxpayer_reference=$1 AND a.currency=$2
+			AND r.reserved_at <= $3 AND (r.ended_at IS NULL OR r.ended_at > $3)`,
+		taxpayer, currency, cutoff).Scan(&reserved)
+	return reserved, err
 }
