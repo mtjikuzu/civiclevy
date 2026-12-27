@@ -1344,6 +1344,53 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/cash-lines/{line}/bank-reference:
+    post:
+      operationId: post_api_v1_cash_lines_line_bank_reference
+      tags: [Accounting]
+      summary: Add a late bank reference to a cash line
+      description: A treasury officer adds a bank reference to a cash line that has none. The posted ledger line is unchanged; the reference is stored separately. A line inside an approved reconciliation returns 409 reconciliation_locked, and a line that already has a reference returns 409 bank_reference_present.
+      parameters:
+        - name: line
+          in: path
+          required: true
+          description: Cash line reference from a cash journal. An unknown or non-cash line returns 404.
+          schema: { type: string }
+          example: '1'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers with reconcile_bank permission add a late bank reference to a cash line in their assigned office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BankReferenceRequest' }
+            example:
+              bank_reference: BANK-REF-0001
+      responses:
+        '200':
+          description: The stored cash reference
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashReference' }
+              example:
+                line_reference: '1'
+                bank_reference: BANK-REF-0001
+                added_by: principal-treasury-a
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/bank-statements:
     post:
       operationId: post_api_v1_bank_statements
@@ -14019,6 +14066,18 @@ components:
             children:
               type: array
               items: { $ref: '#/components/schemas/LedgerAccountNode' }
+    BankReferenceRequest:
+      type: object
+      required: [bank_reference]
+      properties:
+        bank_reference: { type: string, minLength: 1, example: BANK-REF-0001 }
+    CashReference:
+      type: object
+      required: [line_reference, bank_reference, added_by]
+      properties:
+        line_reference: { type: string, example: '1' }
+        bank_reference: { type: string, example: BANK-REF-0001 }
+        added_by: { type: string, example: principal-treasury-a }
     CashJournal:
       type: object
       required: [bank_account, ledger_account, currency, lines]
@@ -14037,6 +14096,7 @@ components:
               recorded_at: { type: string, format: date-time }
               side: { type: string, enum: [debit, credit] }
               amount: { type: string }
+              bank_reference: { type: string }
               opposite_accounts:
                 type: array
                 minItems: 1

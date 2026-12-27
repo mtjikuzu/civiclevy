@@ -22,12 +22,13 @@ type cashJournal struct {
 }
 
 type cashLine struct {
-	Reference  string        `json:"line_reference"`
-	Journal    string        `json:"journal_reference"`
-	RecordedAt time.Time     `json:"recorded_at"`
-	Side       string        `json:"side"`
-	Amount     string        `json:"amount"`
-	Opposite   []voucherLine `json:"opposite_accounts"`
+	Reference     string        `json:"line_reference"`
+	Journal       string        `json:"journal_reference"`
+	RecordedAt    time.Time     `json:"recorded_at"`
+	Side          string        `json:"side"`
+	Amount        string        `json:"amount"`
+	BankReference string        `json:"bank_reference,omitempty"`
+	Opposite      []voucherLine `json:"opposite_accounts"`
 }
 
 func readCashJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, code string) (cashJournal, error) {
@@ -45,11 +46,12 @@ func readCashJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, cod
 // repeated accounts and separate cash lines even when the amounts coincide.
 func (j *cashJournal) loadLines(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack) error {
 	rows, err := tx.Query(ctx, `SELECT c.id::text, j.journal_reference, j.recorded_at, c.side, c.amount_minor,
-			o.ledger_account, o.side, o.amount_minor
+			o.ledger_account, o.side, o.amount_minor, coalesce(r.bank_reference, '')
 		FROM ledger_line c
 		JOIN ledger_entry e ON e.id=c.entry_id
 		JOIN ledger_journal j ON j.id=e.journal_id
 		JOIN ledger_line o ON o.entry_id=c.entry_id AND o.side<>c.side
+		LEFT JOIN cash_reference r ON r.line_id=c.id
 		WHERE c.ledger_account=$1
 		ORDER BY j.recorded_at, j.id, e.id, c.line_no, o.line_no`, j.LedgerAccount)
 	if err != nil {
@@ -59,7 +61,7 @@ func (j *cashJournal) loadLines(ctx context.Context, tx pgx.Tx, pack *countrypac
 	var opposite voucherLine
 	var amount, other int64
 	_, err = pgx.ForEachRow(rows, []any{&cash.Reference, &cash.Journal, &cash.RecordedAt, &cash.Side, &amount,
-		&opposite.LedgerAccount, &opposite.Side, &other}, func() error {
+		&opposite.LedgerAccount, &opposite.Side, &other, &cash.BankReference}, func() error {
 		if err := formatLedgerAmounts(pack, ledgerAmount{amount, &cash.Amount}, ledgerAmount{other, &opposite.Amount}); err != nil {
 			return err
 		}
