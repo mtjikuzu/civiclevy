@@ -41,10 +41,12 @@ type TrialBalanceControl struct {
 // Read the entire report in one statement snapshot. The last committed page
 // includes nil journals. The job's through_journal_id can still be ahead of
 // that page, and a new run with no checkpoint has counted nothing yet.
-const trialBalanceQuery = `WITH progress AS (
+const trialProgress = `progress AS (
 	SELECT coalesce((SELECT checkpoint::bigint FROM job_run
 		WHERE kind=$2 AND checkpoint <> '' ORDER BY id DESC LIMIT 1), 0) AS counted
-), totals AS (
+)`
+
+const trialBalanceQuery = `WITH ` + trialProgress + `, totals AS (
 	SELECT ledger_account, sum(debit_minor) AS debit, sum(credit_minor) AS credit
 	FROM period_total WHERE period <= $1 GROUP BY ledger_account
 ), taxpayer_balances AS (

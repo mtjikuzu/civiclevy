@@ -85,6 +85,7 @@ type ledgerRequest struct {
 	query      string
 	after      string
 	search     bool
+	statement  string
 	period     string
 	subsidiary bool
 	journals   bool
@@ -131,7 +132,7 @@ func (s ledgerReader) read(ctx context.Context, r ledgerRequest) (any, error) {
 			}
 			return s.writer.RecordRead(ctx, tx, event)
 		case errors.As(denied, new(requestIssues)), errors.Is(denied, errShortQuery),
-			errors.Is(denied, errInvalidPeriod), errors.Is(denied, errUnknownBank):
+			errors.Is(denied, errStatementKind), errors.Is(denied, errInvalidPeriod), errors.Is(denied, errUnknownBank):
 			event.Reason = denied.Error()
 		default:
 			de, ok := errors.AsType[*domain.Error](denied)
@@ -161,6 +162,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return s.budgetExecution(ctx, tx, r)
 	case budgetKind:
 		return readBudget(ctx, tx, s.pack, r.key, r.actor.Office)
+	case financialStatementKind:
+		return s.financialStatement(ctx, tx, r)
 	case yearCloseKind:
 		return readYearClose(ctx, tx, r.key)
 	case periodKind:

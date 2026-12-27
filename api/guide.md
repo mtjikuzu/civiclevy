@@ -811,6 +811,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/statement-issues/{issue}` | `get_api_v1_statement_issues_issue` |
 | GET | `/api/v1/statement-issues/{issue}/verification` | `get_api_v1_statement_issues_issue_verification` |
 | GET | `/api/v1/fiscal-years/{year}` | `get_api_v1_fiscal_years_year` |
+| GET | `/api/v1/fiscal-years/{year}/financial-statements` | `get_api_v1_fiscal_years_year_financial_statements` |
 | POST | `/api/v1/fiscal-years/{year}/closes` | `post_api_v1_fiscal_years_year_closes` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | POST | `/api/v1/accounting-periods/{period}/closes` | `post_api_v1_accounting_periods_period_closes` |
@@ -1434,6 +1435,28 @@ saved trial balances remain available unchanged.
 Both snapshots require current totals, matching debit and credit totals
 and agreement with taxpayer controls. If the totals job is behind,
 wait for it to catch up and retry with a new idempotency key.
+
+### Read the statement of financial performance
+
+Use `GET /api/v1/fiscal-years/2026/financial-statements?kind=performance`
+for the fiscal year ending in 2026. Append `&period=2026-02` for February
+alone. A year or month with no matching accounting period returns 404.
+A missing or unknown kind returns `422 statement_kind_unknown` at `/kind`.
+
+The statement uses the trial balance movements through
+`complete_through_journal`. This field is empty until the totals job
+counts a journal in the selected range. The report is provisional until
+the selected month closes or the selected year locks.
+
+Revenue is net credits and expenses are net debits. Subtract expenses
+from revenue to get the surplus. A negative surplus is a deficit.
+Agency receipts held in suspense have no effect on revenue. Closing
+entries are excluded, so the annual surplus remains visible after the
+transfer to accumulated surplus.
+
+Each figure lists the contributing leaf account codes. Use `lines` to
+inspect the amounts at each chart level. Parent lines include the
+amounts of their children, so adding every level would count them twice.
 
 ## Balance source comparison
 

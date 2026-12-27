@@ -75,7 +75,9 @@ func TestFiscalYearClosingJournalAndLock(t *testing.T) {
 		t.Fatal(y)
 	}
 	checkLockedYear(t, f, p, y.Reference, prior.ID)
+	checkClosedPerformance(t, p, y.Adjusted.CompleteThroughJournal)
 	extendTrialTotals(t, p)
+	checkClosedPerformance(t, p, y.Adjusted.CompleteThroughJournal)
 	checkYearBalances(t, p, lastMonth, "0.00")
 	next, err := p.post(t.Context(), p.entry("next"))
 	if err != nil {
