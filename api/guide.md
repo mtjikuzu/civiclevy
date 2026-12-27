@@ -781,6 +781,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
+| POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
+| GET | `/api/v1/credit-sweeps/{run}` | `get_api_v1_credit_sweeps_run` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
@@ -1318,6 +1320,24 @@ A `claimed` or `running` run prevents another start of that kind
 committed checkpoint with the same as-of day, cutoff and pack version.
 `processed` counts committed items and `failed` counts failed attempts.
 Only a `finished` run has a finish time.
+
+## Credit sweep
+
+Use `POST /api/v1/credit-sweeps` to start a `credit_sweep` job for one
+taxpayer (name `taxpayer_reference`) or for every taxpayer (omit it). The
+answer is `202` with the claimed run and a `Location` link to
+`GET /api/v1/credit-sweeps/{run}`. Each account is one checkpointed item:
+its unspent, unreserved credit is applied to open liabilities in the pack's
+allocation order. When the pack allows `sweep.crossTax`, leftover credit on
+one account of a taxpayer clears debt on another through a `reallocation`
+journal. Credits that a sweep or reallocation journal created are marked as
+generated and left out of later sweeps.
+
+Set `preview` to `true` to run the job without posting: the finished run
+lists the allocations it would make and counts the generated credits it left
+out. A second start while a run of the kind is `claimed` or `running` returns
+`409` with `job_running`. Starting again after a sweep has finished posts
+nothing when no account still holds both sweepable credit and open debt.
 
 ## Import a historical batch
 

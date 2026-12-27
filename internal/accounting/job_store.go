@@ -34,9 +34,17 @@ func jobError(err error) error {
 }
 
 func insertJob(ctx context.Context, tx pgx.Tx, kind, day, version string, at time.Time, through *int64) (JobRun, error) {
+	return insertJobWithParams(ctx, tx, kind, day, version, at, through, nil)
+}
+
+func insertJobWithParams(ctx context.Context, tx pgx.Tx, kind, day, version string,
+	at time.Time, through *int64, params []byte) (JobRun, error) {
+	if params == nil {
+		params = []byte("{}")
+	}
 	r, err := scanJob(tx.QueryRow(ctx, `INSERT INTO accounting.job_run
-		(kind,as_of,pack_version,cutoff,started_at,state,through_journal_id)
-		VALUES ($1,$2,$3,$4,$4,'claimed',$5) RETURNING `+jobColumns, kind, day, version, at, through))
+		(kind,as_of,pack_version,cutoff,started_at,state,through_journal_id,params)
+		VALUES ($1,$2,$3,$4,$4,'claimed',$5,$6) RETURNING `+jobColumns, kind, day, version, at, through, params))
 	if err != nil {
 		return r, err
 	}

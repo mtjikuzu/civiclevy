@@ -282,6 +282,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	opts = append(opts, accountingJobRoutes(config.accountingStore, c)...)
+	opts = append(opts, accountingCreditSweepRoutes(config.accountingStore, c, pack)...)
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts,
 		server.WithRoute(delivery.Path, deliveryHandler),
