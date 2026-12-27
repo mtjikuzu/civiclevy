@@ -53,7 +53,7 @@ func TestRealHandoffWaitsForImportThenDispatcherRetriesOnce(t *testing.T) {
 	event := appendAccountingHandoffEvent(t, filing, "in-flight", 1, c.Now())
 	assertAccountingDispatch(t, d, 0, 1)
 	assertAccountingDelivery(t, d, event.ID, delivery.StatePending, 1, "unavailable")
-	if n := countRows(t, filing, `SELECT count(*) FROM liability_handoff WHERE state='requested' AND revision=1`); n != 1 {
+	if countRows(t, filing, `SELECT count(*) FROM liability_handoff WHERE state='requested' AND revision=1`) != 1 {
 		t.Fatal("delivery changed the requested handoff")
 	}
 	if n := countRows(t, ledger, `SELECT count(*) FROM outbox`); n != 0 {
