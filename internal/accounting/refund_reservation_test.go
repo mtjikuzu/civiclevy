@@ -18,6 +18,7 @@ const refundReference = "REF-41"
 type refundReplies struct {
 	reserved []RefundReserved
 	ready    []RefundReady
+	returned []RefundJournal
 	refused  []InstructionRefused
 }
 
@@ -29,6 +30,10 @@ func (r *refundReplies) receiver(f *Requests) RefundReservations {
 		},
 		PublishReady: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundReady) error {
 			r.ready = append(r.ready, reply)
+			return nil
+		},
+		PublishReturned: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundJournal) error {
+			r.returned = append(r.returned, reply)
 			return nil
 		},
 		PublishRefusal: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply InstructionRefused) error {
@@ -59,7 +64,7 @@ func TestRefundReservationRequiresDeliveryIdentity(t *testing.T) {
 	if err := s.Reserve(t.Context(), "", refundInput("ACC-1", "1")); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("reservation without event ID = %v", err)
 	}
-	if err := s.Cancel(t.Context(), "cancel", " "); !errors.Is(err, domain.ErrMalformedPayload) {
+	if err := s.Return(t.Context(), nil, "cancel", refundCancelled, " "); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("cancellation without a reference = %v", err)
 	}
 }
@@ -96,12 +101,12 @@ func TestRefundReservationLocksJournalUntilCancellation(t *testing.T) {
 	path := RequestsPath + draft.Reference
 	f.call(t, f.maker, path+submitPath, revOne, 409, string(domain.ReasonJournalLockActive))
 
-	if err := s.Cancel(ctx, "cancel", refundReference); err != nil {
+	if err := s.Return(ctx, p.service, "cancel", refundCancelled, refundReference); err != nil {
 		t.Fatal(err)
 	}
 	balance.checkBalance(t, p.clock.Now(), 0, 500000)
 	f.submitVoucher(t, path, revOne, firstVoucher)
-	if err := s.Cancel(ctx, "cancel-again", refundReference); err != nil {
+	if err := s.Return(ctx, p.service, "cancel-again", refundCancelled, refundReference); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Reserve(ctx, "late", input); err != nil {
@@ -128,7 +133,7 @@ func TestRefundReservationRefusalsAndPublicationRollback(t *testing.T) {
 	account, _ := accountByRegistration(t, p, p.Registration)
 	var replies refundReplies
 	s := replies.receiver(f.service)
-	replies.expectRefusal(t, s.Cancel(ctx, "unknown", refundReference), "reservation_unknown")
+	replies.expectRefusal(t, s.Return(ctx, p.service, "unknown", refundCancelled, refundReference), "reservation_unknown")
 	replies.expectRefusal(t, s.Reserve(ctx, "invalid", refundInput(account, "1.001")), "amount_scale_invalid")
 	replies.expectRefusal(t, s.Reserve(ctx, "missing", refundInput("missing", "10")), "account_unknown")
 	replies.expectRefusal(t, s.Reserve(ctx, "held", refundInput(account, "41")), "refund_hold_active")
