@@ -3267,6 +3267,13 @@ all amounts and ISO calendar dates for instalments.
 }
 ```
 
+`plan_terminated` unwinds an active plan in one journal. The unpaid capital
+and interest of every instalment are reversed, one liability for the total
+unpaid capital falls due that day, and the optional `penalty` posts on it as a
+penalty. The plan hold is lifted, so statutory charges run on that liability.
+Accounting answers with `plan_unwound`, or refuses with `plan_unknown` or
+`plan_not_active`.
+
 A `201` response includes the `event_id` from the Payments outbox. Reuse
 the optional `Idempotency-Key` with the same body to replay that response.
 Delivery to Accounting happens separately.

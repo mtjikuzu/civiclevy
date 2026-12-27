@@ -24,6 +24,7 @@ type MovementInstruction struct {
 	refund             *refundApproval
 	resolution         *refundResolution
 	plan               *planPosting
+	unwind             *planUnwinding
 	refundInterest     *refundInterestPosting
 	reallocation       *reallocationPosting
 	creditReallocation *creditReallocationPosting
