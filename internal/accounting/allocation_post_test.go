@@ -148,13 +148,20 @@ func TestAssessmentCreditSkipsCollectionHoldAndClearsOldestFirst(t *testing.T) {
 		payload["return_type"], payload["due_date"] = due, due
 		f.post(t, payload)
 	}
-	// Supply only the hold read contract until A4k owns the table.
+	// Seed one collection hold on the first liability in the real hold table.
 	err := f.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `RESET ROLE;
-			CREATE VIEW accounting.hold AS SELECT account_id,id AS liability_id,'active' AS state,
-				true AS stops_collection,'2026-01-01'::timestamptz AS effective_from,NULL::timestamptz AS effective_to
-				FROM accounting.liability WHERE origin_reference='2026-02-01';
-			GRANT SELECT ON accounting.hold TO civiclevy_accounting_runtime`)
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO accounting.hold
+			(source, hold_reference, kind, account_id, liability_id, amount_minor,
+			 stops_interest, stops_penalty, stops_collection, effective_from, effective_to, state, revision)
+			SELECT 'urn:civiclevy:test', 'HOLD-1', 'dispute', l.account_id, l.id, NULL,
+				true, true, true, '2026-01-01T00:00:00Z', NULL, 'active', 1
+			FROM accounting.liability l WHERE l.origin_reference='2026-02-01'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "SET ROLE civiclevy_accounting_runtime")
 		return err
 	})
 	if err != nil {
