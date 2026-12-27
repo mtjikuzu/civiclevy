@@ -1,0 +1,9 @@
+{
+  "schema_id": "ArrearsEscalated",
+  "schema_version": 1,
+  "account_reference": "ACC-42",
+  "amount": "125.00",
+  "oldest_due_date": "2026-01-15",
+  "payment_notice_date": "2026-01-01",
+  "age_band_days": 30
+}
