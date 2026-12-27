@@ -1,0 +1,52 @@
+name: EXP parallel
+
+# TEMPORARY experiment, removed before merge: compares -parallel values for the
+# registration package on one runner.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  exp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CIVICLEVY_REQUIRE_DB: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start database
+        run: |
+          mkdir "$RUNNER_TEMP/pg"
+          docker run --detach --name civiclevy-pg \
+            --network none \
+            --mount "type=bind,source=$RUNNER_TEMP/pg,target=/var/run/postgresql" \
+            --tmpfs /var/lib/postgresql:rw,size=4g \
+            --env POSTGRES_USER=postgres \
+            --env POSTGRES_HOST_AUTH_METHOD=trust \
+            --env POSTGRES_DB=postgres \
+            mirror.gcr.io/library/postgres:18@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1 \
+            -c max_connections=500 -c fsync=off -c synchronous_commit=off \
+            -c full_page_writes=off -c autovacuum=off
+          echo "CIVICLEVY_TEST_DATABASE_URL=postgres://postgres@/postgres?host=$RUNNER_TEMP/pg&sslmode=disable" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build registration tests
+        run: go test -c -cover -covermode=atomic -o "$RUNNER_TEMP/reg.test" ./internal/registration
+      - name: Compare parallel settings
+        run: |
+          for _ in $(seq 1 30); do docker exec civiclevy-pg pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
+          nproc
+          grep -m1 'model name' /proc/cpuinfo
+          pgcpu() { docker exec civiclevy-pg awk '/usage_usec/{print $2/1e6}' /sys/fs/cgroup/cpu.stat; }
+          cd internal/registration
+          for p in 8 8 4 2 6 3 4 8 6; do
+            b=$(pgcpu)
+            s=$(date +%s.%N)
+            /usr/bin/time -f "go user %U sys %S" "$RUNNER_TEMP/reg.test" -test.parallel=$p -test.count=1 -test.coverprofile="$RUNNER_TEMP/reg.cov" 2>&1 | grep -E "^(PASS|FAIL|go user)" | tr '\n' ' '
+            e=$(date +%s.%N)
+            a=$(pgcpu)
+            echo "parallel=$p wall=$(echo "$e - $s" | bc) pgcpu=$(echo "$a - $b" | bc)"
+          done
