@@ -2586,25 +2586,32 @@ reconciliation returns `409` with `reconciliation_locked`.
 ## Bank statements
 
 Treasury officers with `reconcile_bank` permission and an assigned office load
-a CSV or ISO 20022 camt.053 XML statement with `POST /api/v1/bank-statements`
-as a multipart request carrying `bank_account` and a `file` part. The CSV starts
-with `sequence_no,statement_on,opening_balance,closing_balance` and one
-statement row, then `entry_reference,value_on,amount,reference_text` and one row
-per entry. Signed amounts are decimal strings at the pack scale. A booked
+a CSV or ISO 20022 camt.052, camt.053 or camt.054 bank file with
+`POST /api/v1/bank-statements` as a multipart request carrying `bank_account`
+and a `file` part. The CSV starts with
+`sequence_no,statement_on,opening_balance,closing_balance` and one statement
+row, then `entry_reference,value_on,amount,reference_text` and one row per
+entry. Signed amounts are decimal strings at the pack scale. A booked
 end-of-day camt.053 XML statement carries `ElctrncSeqNb`, booked balances `OPBD`
-and `CLBD`, and booked entries; an unknown XML namespace returns
-`422 file_format_unknown` at `/file`, and a missing or malformed element returns
-`422 file_malformed` at `/file` naming that element.
+and `CLBD`, and booked entries. A camt.054 debit and credit notification or
+camt.052 intraday report carries `ElctrncSeqNb`, `CreDtTm` and entries and adds
+lines only: it stores no balances and changes no statement balance. An unknown
+XML namespace returns `422 file_format_unknown` at `/file`, and a missing or
+malformed element returns `422 file_malformed` at `/file` naming that element.
 
 Each bank account loads statements in sequence from 1. An already loaded file
-returns `409 statement_already_loaded`; a skipped or repeated sequence returns
-`422 sequence_gap` at `/sequence_no`; an opening balance that differs from the
-previous closing balance returns `422 opening_balance_mismatch` at
-`/opening_balance`; a repeated entry reference returns
-`422 duplicate_entry_reference` at `/lines`; and lines that do not sum from
-opening to closing return `422 statement_total_mismatch` at `/closing_balance`
-without storing a row. Read a loaded statement and its lines with
-`GET /api/v1/bank-statements/BS-1`.
+returns `409 statement_already_loaded`; a statement skipped or repeated sequence
+returns `422 sequence_gap` at `/sequence_no`; an opening balance that differs
+from the previous closing balance returns `422 opening_balance_mismatch` at
+`/opening_balance`; a repeated entry reference in one file returns
+`422 duplicate_entry_reference` at `/lines`; and statement lines that do not sum
+from opening to closing return `422 statement_total_mismatch` at
+`/closing_balance` without storing a row. A line is deduplicated against the
+statement by `bank_account`, `sequence_no` and `entry_reference`, whichever file
+arrives first. A batch entry with two or more itemised transactions is split
+into item lines under the batch line, each naming it in
+`batch_entry_reference`, and totals count the batch amount once. Read a loaded
+bank file and its lines with `GET /api/v1/bank-statements/BS-1`.
 
 ## Register data quality
 

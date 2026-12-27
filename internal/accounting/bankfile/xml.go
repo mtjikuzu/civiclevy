@@ -10,18 +10,35 @@ import (
 )
 
 const (
-	camt053NamespacePrefix = "urn:iso:std:iso:20022:tech:xsd:camt.053.001."
-	statementXMLPrefix     = "statement XML "
-	entryPrefix            = "entry "
+	camtNamespacePrefix = "urn:iso:std:iso:20022:tech:xsd:camt."
+	entryPrefix         = "entry "
 )
 
-type camtDocument struct {
+type camtDocument053 struct {
 	XMLName       xml.Name
 	StatementRoot camtStatementRoot `xml:"BkToCstmrStmt"`
 }
 
+type camtDocument054 struct {
+	XMLName          xml.Name
+	NotificationRoot camtNotificationRoot `xml:"BkToCstmrDbtCdtNtfctn"`
+}
+
+type camtDocument052 struct {
+	XMLName    xml.Name
+	ReportRoot camtReportRoot `xml:"BkToCstmrAcctRpt"`
+}
+
 type camtStatementRoot struct {
 	Statements []camtStatement `xml:"Stmt"`
+}
+
+type camtNotificationRoot struct {
+	Notifications []camtNotification `xml:"Ntfctn"`
+}
+
+type camtReportRoot struct {
+	Reports []camtReport `xml:"Rpt"`
 }
 
 type camtStatement struct {
@@ -30,6 +47,20 @@ type camtStatement struct {
 	CreationDateTime         string        `xml:"CreDtTm"`
 	Balances                 []camtBalance `xml:"Bal"`
 	Entries                  []camtEntry   `xml:"Ntry"`
+}
+
+type camtNotification struct {
+	ID                       string      `xml:"Id"`
+	ElectronicSequenceNumber string      `xml:"ElctrncSeqNb"`
+	CreationDateTime         string      `xml:"CreDtTm"`
+	Entries                  []camtEntry `xml:"Ntry"`
+}
+
+type camtReport struct {
+	ID                       string      `xml:"Id"`
+	ElectronicSequenceNumber string      `xml:"ElctrncSeqNb"`
+	CreationDateTime         string      `xml:"CreDtTm"`
+	Entries                  []camtEntry `xml:"Ntry"`
 }
 
 type camtBalance struct {
@@ -78,9 +109,11 @@ type camtEntryDetail struct {
 }
 
 type camtTransactionDetail struct {
-	References     camtReferences `xml:"Refs"`
-	AdditionalInfo string         `xml:"AddtlTxInf"`
-	Remittance     camtRemittance `xml:"RmtInf"`
+	Amount               camtAmount     `xml:"Amt"`
+	CreditDebitIndicator string         `xml:"CdtDbtInd"`
+	References           camtReferences `xml:"Refs"`
+	AdditionalInfo       string         `xml:"AddtlTxInf"`
+	Remittance           camtRemittance `xml:"RmtInf"`
 }
 
 type camtReferences struct {
@@ -94,23 +127,63 @@ type camtRemittance struct {
 	Unstructured []string `xml:"Ustrd"`
 }
 
-// ParseXML reads a booked end-of-day bank statement in the ISO 20022 camt.053
-// format at the pack money scale. Opening and closing balances must be the
-// booked balance types and the booked entries must move the opening balance to
-// the closing balance.
+// ParseXML reads an ISO 20022 camt.052 intraday report, camt.053 end-of-day
+// statement or camt.054 debit and credit notification at the pack money scale.
+// Only statements carry balances and must reconcile them with their entries.
 func ParseXML(data []byte, scale int) (Statement, error) {
 	trimmed := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	var doc camtDocument
-	if err := xml.Unmarshal(trimmed, &doc); err != nil {
+	var root struct{ XMLName xml.Name }
+	if err := xml.Unmarshal(trimmed, &root); err != nil {
 		return Statement{}, issue(pointerFile, ReasonFileMalformed, "statement XML is not well formed: "+err.Error())
 	}
-	if !statementNamespace(doc.XMLName.Space) {
+	family, ok := camtNamespaceFamily(root.XMLName.Space)
+	if !ok {
 		return Statement{}, issue(pointerFile, ReasonFileFormatUnknown,
-			fmt.Sprintf("statement XML namespace %q is not a supported camt.053 namespace", doc.XMLName.Space))
+			fmt.Sprintf("statement XML namespace %q is not a supported camt.052, camt.053 or camt.054 namespace", root.XMLName.Space))
 	}
-	if doc.XMLName.Local != "Document" {
+	if root.XMLName.Local != "Document" {
 		return Statement{}, issue(pointerFile, ReasonFileMalformed,
-			"statement XML root element must be Document, not "+doc.XMLName.Local)
+			"statement XML root element must be Document, not "+root.XMLName.Local)
+	}
+	switch family {
+	case "052":
+		return parseCamt052XML(trimmed, scale)
+	case "054":
+		return parseCamt054XML(trimmed, scale)
+	default:
+		return parseCamt053XML(trimmed, scale)
+	}
+}
+
+func camtNamespaceFamily(space string) (string, bool) {
+	rest, ok := strings.CutPrefix(space, camtNamespacePrefix)
+	if !ok {
+		return "", false
+	}
+	parts := strings.Split(rest, ".")
+	if len(parts) != 3 || parts[1] != "001" || len(parts[2]) != 2 || !camtDigits(parts[2]) {
+		return "", false
+	}
+	switch parts[0] {
+	case "052", "053", "054":
+		return parts[0], true
+	}
+	return "", false
+}
+
+func camtDigits(text string) bool {
+	for i := range len(text) {
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseCamt053XML(data []byte, scale int) (Statement, error) {
+	var doc camtDocument053
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		return Statement{}, issue(pointerFile, ReasonFileMalformed, "statement XML is not well formed: "+err.Error())
 	}
 	if len(doc.StatementRoot.Statements) != 1 {
 		return Statement{}, issue(pointerFile, ReasonFileMalformed,
@@ -129,19 +202,93 @@ func ParseXML(data []byte, scale int) (Statement, error) {
 	return result, nil
 }
 
-func statementNamespace(space string) bool {
-	version, ok := strings.CutPrefix(space, camt053NamespacePrefix)
-	if !ok || len(version) != 2 {
-		return false
+func parseCamt054XML(data []byte, scale int) (Statement, error) {
+	var doc camtDocument054
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		return Statement{}, issue(pointerFile, ReasonFileMalformed, "notification XML is not well formed: "+err.Error())
 	}
-	return version[0] >= '0' && version[0] <= '9' && version[1] >= '0' && version[1] <= '9'
+	if len(doc.NotificationRoot.Notifications) != 1 {
+		return Statement{}, issue(pointerFile, ReasonFileMalformed,
+			"notification XML must contain exactly one BkToCstmrDbtCdtNtfctn/Ntfctn element")
+	}
+	notification := doc.NotificationRoot.Notifications[0]
+	return parseCamtFeed(notification.ElectronicSequenceNumber, notification.CreationDateTime,
+		notification.Entries, KindNotification, scale)
+}
+
+func parseCamt052XML(data []byte, scale int) (Statement, error) {
+	var doc camtDocument052
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		return Statement{}, issue(pointerFile, ReasonFileMalformed, "report XML is not well formed: "+err.Error())
+	}
+	if len(doc.ReportRoot.Reports) != 1 {
+		return Statement{}, issue(pointerFile, ReasonFileMalformed,
+			"report XML must contain exactly one BkToCstmrAcctRpt/Rpt element")
+	}
+	report := doc.ReportRoot.Reports[0]
+	return parseCamtFeed(report.ElectronicSequenceNumber, report.CreationDateTime,
+		report.Entries, KindIntraday, scale)
+}
+
+func parseCamtFeed(sequenceText, creation string, entries []camtEntry, kind string, scale int) (Statement, error) {
+	label := xmlLabel(kind)
+	sequence, err := camtSequence(sequenceText, label)
+	if err != nil {
+		return Statement{}, err
+	}
+	lines, err := parseCamtEntries(entries, scale, label)
+	if err != nil {
+		return Statement{}, err
+	}
+	statementOn, err := camtFeedDate(creation, lines, label)
+	if err != nil {
+		return Statement{}, err
+	}
+	if err := uniqueReferences(lines); err != nil {
+		return Statement{}, err
+	}
+	return Statement{Kind: kind, SequenceNo: int(sequence), StatementOn: statementOn, Lines: lines}, nil
+}
+
+func xmlLabel(kind string) string {
+	switch kind {
+	case KindNotification:
+		return "notification XML "
+	case KindIntraday:
+		return "report XML "
+	default:
+		return "statement XML "
+	}
+}
+
+func camtSequence(text, label string) (int64, error) {
+	sequence, err := strconv.ParseInt(strings.TrimSpace(text), 10, 32)
+	if err != nil || sequence < 1 {
+		return 0, issue(pointerFile, ReasonFileMalformed, label+"ElctrncSeqNb must be a positive integer")
+	}
+	return sequence, nil
+}
+
+func camtFeedDate(creation string, lines []Line, label string) (string, error) {
+	if text := strings.TrimSpace(creation); text != "" {
+		day, err := parseCamtDate(text)
+		if err != nil {
+			return "", issue(pointerFile, ReasonFileMalformed,
+				label+"element CreDtTm must be a date in YYYY-MM-DD or ISO 8601 date-time format")
+		}
+		return day, nil
+	}
+	if len(lines) > 0 {
+		return lines[0].ValueOn, nil
+	}
+	return "", issue(pointerFile, ReasonFileMalformed, label+"is missing the date element CreDtTm")
 }
 
 func parseCamtStatement(statement camtStatement, scale int) (Statement, error) {
-	sequence, err := strconv.ParseInt(strings.TrimSpace(statement.ElectronicSequenceNumber), 10, 32)
-	if err != nil || sequence < 1 {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed,
-			"statement XML ElctrncSeqNb must be a positive integer")
+	label := xmlLabel(KindStatement)
+	sequence, err := camtSequence(statement.ElectronicSequenceNumber, label)
+	if err != nil {
+		return Statement{}, err
 	}
 	opening, closing, closingDate, err := parseCamtBalances(statement.Balances, scale)
 	if err != nil {
@@ -151,12 +298,12 @@ func parseCamtStatement(statement camtStatement, scale int) (Statement, error) {
 	if err != nil {
 		return Statement{}, err
 	}
-	lines, err := parseCamtEntries(statement.Entries, scale)
+	lines, err := parseCamtEntries(statement.Entries, scale, label)
 	if err != nil {
 		return Statement{}, err
 	}
 	return Statement{
-		SequenceNo: int(sequence), StatementOn: statementOn,
+		Kind: KindStatement, SequenceNo: int(sequence), StatementOn: statementOn,
 		OpeningBalance: opening, ClosingBalance: closing, Lines: lines,
 	}, nil
 }
@@ -218,7 +365,7 @@ func camtBalanceLabel(code string) string {
 func readCamtBalance(balance camtBalance, code, label string, scale int) (camtBalanceValue, error) {
 	minor, detail := camtSignedAmount(balance.Amount, balance.CreditDebitIndicator, label+" "+code, scale)
 	if detail != "" {
-		return camtBalanceValue{}, issue(pointerFile, ReasonFileMalformed, statementXMLPrefix+detail)
+		return camtBalanceValue{}, issue(pointerFile, ReasonFileMalformed, xmlLabel(KindStatement)+detail)
 	}
 	return camtBalanceValue{minor: minor, date: balance.Date, found: true}, nil
 }
@@ -258,45 +405,178 @@ func camtStatementDate(closing camtDateChoice, creation string) (string, error) 
 		"statement XML element Stmt/CreDtTm must be a date in YYYY-MM-DD or ISO 8601 date-time format")
 }
 
-func parseCamtEntries(entries []camtEntry, scale int) ([]Line, error) {
+func parseCamtEntries(entries []camtEntry, scale int, label string) ([]Line, error) {
 	lines := make([]Line, 0, len(entries))
 	for _, entry := range entries {
 		if status := strings.TrimSpace(entry.Status.Code); status != "" && status != "BOOK" {
 			continue
 		}
-		reference := camtEntryReference(entry)
-		if reference == "" {
-			return nil, issue(pointerFile, ReasonFileMalformed,
-				"statement XML booked entry is missing element NtryRef or AcctSvcrRef")
+		entryLines, err := parseCamtEntry(entry, scale, label)
+		if err != nil {
+			return nil, err
 		}
-		valueOn, detail := camtEntryDate(entry.ValueDate, entry.BookingDate, reference)
-		if detail != "" {
-			return nil, issue(pointerFile, ReasonFileMalformed, statementXMLPrefix+detail)
-		}
-		amount, detail := camtSignedAmount(entry.Amount, entry.CreditDebitIndicator, entryPrefix+reference, scale)
-		if detail != "" {
-			return nil, issue(pointerFile, ReasonFileMalformed, statementXMLPrefix+detail)
-		}
-		lines = append(lines, Line{
-			EntryReference: reference, ValueOn: valueOn,
-			Amount: amount, ReferenceText: camtEntryText(entry),
-		})
+		lines = append(lines, entryLines...)
 	}
 	return lines, nil
 }
 
-func camtEntryReference(entry camtEntry) string {
-	candidates := []string{entry.Reference, entry.AccountServicerReference}
-	for _, detail := range entry.Details {
-		for _, transaction := range detail.Transactions {
-			candidates = append(candidates,
-				transaction.References.EndToEndID, transaction.References.TransactionID,
-				transaction.References.InstructionID, transaction.References.MessageID)
+func parseCamtEntry(entry camtEntry, scale int, label string) ([]Line, error) {
+	transactions, isBatch := camtItemTransactions(entry)
+	reference := camtEntryReference(entry)
+	if isBatch {
+		reference = camtEntryLevelReference(entry)
+		if reference == "" {
+			return nil, issue(pointerFile, ReasonFileMalformed,
+				label+"batch entry is missing element NtryRef or AcctSvcrRef")
 		}
 	}
-	for _, candidate := range candidates {
+	if reference == "" {
+		return nil, issue(pointerFile, ReasonFileMalformed,
+			label+"booked entry is missing element NtryRef or AcctSvcrRef")
+	}
+	valueOn, detail := camtEntryDate(entry.ValueDate, entry.BookingDate, reference)
+	if detail != "" {
+		return nil, issue(pointerFile, ReasonFileMalformed, label+detail)
+	}
+	amount, detail := camtSignedAmount(entry.Amount, entry.CreditDebitIndicator, entryPrefix+reference, scale)
+	if detail != "" {
+		return nil, issue(pointerFile, ReasonFileMalformed, label+detail)
+	}
+	text := camtEntryText(entry)
+	lines := []Line{{EntryReference: reference, ValueOn: valueOn, Amount: amount, ReferenceText: text}}
+	if !isBatch {
+		return lines, nil
+	}
+	batch := camtBatch{reference: reference, valueOn: valueOn, text: text,
+		indicator: strings.TrimSpace(entry.CreditDebitIndicator), scale: scale, label: label}
+	items, err := parseCamtItems(transactions, batch)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkCamtItemTotal(items, amount, reference, label); err != nil {
+		return nil, err
+	}
+	return append(lines, items...), nil
+}
+
+// An entry is a batch only when the file lists at least two itemised
+// transactions with their own amounts. A single transaction detail describes
+// one entry and does not split it.
+func camtItemTransactions(entry camtEntry) ([]camtTransactionDetail, bool) {
+	var all []camtTransactionDetail
+	itemised := 0
+	for _, detail := range entry.Details {
+		for _, transaction := range detail.Transactions {
+			all = append(all, transaction)
+			if strings.TrimSpace(transaction.Amount.Value) != "" {
+				itemised++
+			}
+		}
+	}
+	if itemised < 2 {
+		return nil, false
+	}
+	return all, true
+}
+
+type camtBatch struct {
+	reference string
+	valueOn   string
+	text      string
+	indicator string
+	scale     int
+	label     string
+}
+
+func parseCamtItems(transactions []camtTransactionDetail, batch camtBatch) ([]Line, error) {
+	items := make([]Line, 0, len(transactions))
+	for index, transaction := range transactions {
+		item, err := parseCamtItem(transaction, index+1, batch)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+func parseCamtItem(transaction camtTransactionDetail, index int, batch camtBatch) (Line, error) {
+	if strings.TrimSpace(transaction.Amount.Value) == "" {
+		return Line{}, issue(pointerFile, ReasonFileMalformed,
+			batch.label+"entry "+batch.reference+" transaction detail is missing element Amt")
+	}
+	indicator := strings.TrimSpace(transaction.CreditDebitIndicator)
+	if indicator == "" {
+		indicator = batch.indicator
+	}
+	amount, detail := camtSignedAmount(transaction.Amount, indicator,
+		entryPrefix+batch.reference+" TxDtls", batch.scale)
+	if detail != "" {
+		return Line{}, issue(pointerFile, ReasonFileMalformed, batch.label+detail)
+	}
+	text := camtTransactionText(transaction)
+	if text == "" {
+		text = batch.text
+	}
+	return Line{
+		EntryReference: camtTransactionReference(transaction, batch.reference, index),
+		ValueOn:        batch.valueOn, Amount: amount, ReferenceText: text,
+		BatchEntryReference: batch.reference,
+	}, nil
+}
+
+func camtTransactionReference(transaction camtTransactionDetail, batchReference string, index int) string {
+	for _, candidate := range []string{
+		transaction.References.EndToEndID, transaction.References.TransactionID,
+		transaction.References.InstructionID, transaction.References.MessageID,
+	} {
 		if reference := strings.TrimSpace(candidate); reference != "" {
 			return reference
+		}
+	}
+	return fmt.Sprintf("%s-%d", batchReference, index)
+}
+
+func checkCamtItemTotal(items []Line, batchAmount int64, reference, label string) error {
+	var total int64
+	for _, item := range items {
+		var ok bool
+		if total, ok = addChecked(total, item.Amount); !ok {
+			return issue(pointerFile, ReasonFileMalformed,
+				label+"entry "+reference+" item amounts exceed the supported range")
+		}
+	}
+	if total != batchAmount {
+		return issue(pointerFile, ReasonFileMalformed,
+			label+"entry "+reference+" item amounts must sum to the entry amount")
+	}
+	return nil
+}
+
+func camtEntryLevelReference(entry camtEntry) string {
+	for _, candidate := range []string{entry.Reference, entry.AccountServicerReference} {
+		if reference := strings.TrimSpace(candidate); reference != "" {
+			return reference
+		}
+	}
+	return ""
+}
+
+func camtEntryReference(entry camtEntry) string {
+	if reference := camtEntryLevelReference(entry); reference != "" {
+		return reference
+	}
+	for _, detail := range entry.Details {
+		for _, transaction := range detail.Transactions {
+			candidates := []string{
+				transaction.References.EndToEndID, transaction.References.TransactionID,
+				transaction.References.InstructionID, transaction.References.MessageID,
+			}
+			for _, candidate := range candidates {
+				if reference := strings.TrimSpace(candidate); reference != "" {
+					return reference
+				}
+			}
 		}
 	}
 	return ""
