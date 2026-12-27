@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	receiptApplied   = "applied"
 	fxDifferenceKind = "fx_difference"
 	fxRateMissing    = "fx_rate_missing"
 )
@@ -74,7 +75,7 @@ func (v receiptValue) state() string {
 	if v.reason != "" {
 		return "suspense"
 	}
-	return "applied"
+	return receiptApplied
 }
 
 func (r PaymentCleared) entries(v receiptValue, part postingPart) []postingEntry {

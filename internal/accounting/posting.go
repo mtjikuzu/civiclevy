@@ -38,6 +38,7 @@ type journalRequest struct {
 	AdvanceApplication            *advanceApplication
 	AllocateCredits               bool
 	ReleaseAllocations            bool
+	PaymentReleases               []int64
 	RequireOpenLiability          int64
 	JournalReference              string
 	Silent                        bool
@@ -156,7 +157,8 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err := p.applyDerivedPostings(ctx, tx, j, req, &resolved); err != nil {
 		return postedJournal{}, err
 	}
-	if !req.onlyNewPrincipal() {
+	// Receipt reversals already queued every released liability from its due date.
+	if len(req.PaymentReleases) == 0 && !req.onlyNewPrincipal() {
 		if err := queueJournalRecalculation(ctx, tx, j, req.RecalculationCause); err != nil {
 			return postedJournal{}, fmt.Errorf("queue recalculation: %w", err)
 		}
@@ -192,6 +194,9 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 // own state after any excess allocations are released but before allocations
 // bump its revision.
 func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, resolved *resolvedJournal) error {
+	if len(req.PaymentReleases) > 0 {
+		return recordPaymentReleases(ctx, tx, j, req.PaymentReleases)
+	}
 	if req.AssessmentLiability != nil && req.ReleaseAllocations {
 		if err := p.releaseExcessAllocations(ctx, tx, j, resolved, req.AssessmentLiability.id); err != nil {
 			return fmt.Errorf("release excess allocations: %w", err)
