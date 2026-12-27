@@ -17,6 +17,14 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+// Refusal reasons the handoff intake adds before any journal work.
+const (
+	handoffRefusalAmountScaleInvalid = "amount_scale_invalid"
+	handoffRefusalHandoffReference   = "handoff_reference_conflict"
+	handoffRefusalPeriodInvalid      = "period_invalid"
+	handoffRefusalTaxTypeUnknown     = "tax_type_unknown"
+)
+
 // HandoffIntake checks Filing's instructions in the caller's transaction.
 type HandoffIntake struct {
 	Pack  *countrypack.Pack
@@ -63,7 +71,7 @@ func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
 		result.Replayed = true
 		return result, nil
 	case previous.digest != "":
-		result.Refusal = "handoff_reference_conflict"
+		result.Refusal = handoffRefusalHandoffReference
 	default:
 		result.Refusal = request.refusalReason(i.Pack)
 	}
@@ -83,12 +91,12 @@ func (i HandoffIntake) Apply(ctx context.Context, tx pgx.Tx, raw []byte,
 
 func (r LiabilityHandoffRequested) refusalReason(pack *countrypack.Pack) string {
 	if !pack.HasTaxType(r.TaxType) {
-		return "tax_type_unknown"
+		return handoffRefusalTaxTypeUnknown
 	}
 	start, startErr := time.Parse(time.DateOnly, r.PeriodStart)
 	end, endErr := time.Parse(time.DateOnly, r.PeriodEnd)
 	if startErr != nil || endErr != nil || !start.Before(end) {
-		return "period_invalid"
+		return handoffRefusalPeriodInvalid
 	}
 	for _, e := range r.Entries {
 		if e.Currency != pack.Currency {
@@ -96,7 +104,7 @@ func (r LiabilityHandoffRequested) refusalReason(pack *countrypack.Pack) string 
 		}
 		_, fraction, _ := strings.Cut(e.Amount, ".")
 		if len(fraction) > pack.FractionalDigits {
-			return "amount_scale_invalid"
+			return handoffRefusalAmountScaleInvalid
 		}
 	}
 	return ""

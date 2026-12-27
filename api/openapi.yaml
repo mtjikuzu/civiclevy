@@ -81,6 +81,7 @@ info:
     - `budget_version_stale`
     - `credit_reserved`
     - `statement_already_loaded`
+    - `suspense_not_unallocated`
     - `not_allowed`
     - `already_resolved`
     - `taxpayer_not_active`
@@ -908,6 +909,52 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/suspense-items/{item}/clearances:
+    post:
+      operationId: post_api_v1_suspense_items_item_clearances
+      tags: [Accounting]
+      summary: Save a suspense clearance draft
+      description: Names the taxpayer account that receives an unallocated suspense item. Submission returns 409 suspense_not_unallocated when the item is not unallocated, returns 422 account_unknown at /account_reference when the account is not known in the maker's office, and moves the item to clearance_pending. Final approval posts the suspense clearance, creates and allocates the credit on the item's bank value date and publishes suspense_cleared.
+      parameters:
+        - { name: item, in: path, required: true, schema: { type: string }, example: SUS-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspenseClearanceDraft' }
+            example: { account_reference: ACC-1 }
+      responses:
+        '200':
+          description: Accounting work in scope
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 7
+                request_reference: AR-7
+                kind: suspense_clearance
+                maker: principal-accounting-a
+                amount: '125.25'
+                state: draft
+                taxpayer_reference: TP-1
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/registrations/{registration_reference}/taxpayer-accounts:
@@ -13743,7 +13790,7 @@ components:
         currency: {type: string}
         value_on: {type: string, format: date}
         payer_text: {type: string}
-        state: {type: string, const: unallocated}
+        state: {type: string, enum: [unallocated, clearance_pending, cleared]}
         revision: {type: integer, minimum: 1}
         alerted_at: {type: string, format: date-time}
     SimulatedPaymentMessage:
@@ -14827,6 +14874,14 @@ components:
         ledger_account: { type: string }
         side: { type: string, enum: [debit, credit] }
         amount: { type: string, description: Positive decimal amount at the pack scale. }
+    SuspenseClearanceDraft:
+      type: object
+      additionalProperties: false
+      description: Drafts may be incomplete. Submission requires a taxpayer account in the maker's office.
+      properties:
+        request_reference: { type: string, description: Supply with revision to replace a returned clearance. }
+        revision: { type: integer, minimum: 1 }
+        account_reference: { type: string, description: Existing taxpayer account in the maker's office. }
     AccountingRequestRevision:
       type: object
       additionalProperties: false
@@ -14890,6 +14945,7 @@ components:
         - budget_version_stale
         - credit_reserved
         - statement_already_loaded
+        - suspense_not_unallocated
         - not_allowed
         - already_resolved
         - taxpayer_not_active
