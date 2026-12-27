@@ -604,29 +604,72 @@ func (s *Service) evaluateDeregistrationBalanceTx(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return nil, "", "", err
 	}
+	postedNotYetDue, err := s.hasNotYetDue(in.balance)
+	if err != nil {
+		return nil, "", "", err
+	}
 	switch in.balance.Kind {
 	case "", BalanceKindNone:
-		detail := BalanceSummary(in.balance)
-		detail["tolerance"] = in.toleranceText
-		detail["currency"] = s.packCurrency()
-		// A changed balance cannot establish settlement of an earlier credit.
-		request, found, err := loadDeregistrationRefundByType(ctx, tx, in.clearance.statusReq.Reference, in.taxType)
-		if err != nil {
-			return nil, "", "", err
-		}
-		if found && !request.settledFor(in.clearance.cctx.registrationByType[in.taxType]) {
-			detail["refund_reference"] = request.Reference
-			detail["refund_state"] = request.State
-			return detail, SuspensionCheckFailed, DeregistrationReasonCreditRefundPending, nil
-		}
-		return detail, SuspensionCheckPassed, DeregistrationReasonZeroBalance, nil
+		return s.evaluateDeregistrationZeroTx(ctx, tx, in, postedNotYetDue)
 	case BalanceKindCredit:
+		if postedNotYetDue {
+			// Tax posted but not yet due is owed, so no refund is raised until it is paid.
+			return s.postedNotYetDueResult(BalanceSummary(in.balance))
+		}
 		return s.evaluateDeregistrationCreditTx(ctx, tx, in)
 	case BalanceKindDebit:
-		return s.evaluateDeregistrationDebitTx(ctx, tx, in, decision)
+		detail, outcome, reason, err := s.evaluateDeregistrationDebitTx(ctx, tx, in, decision)
+		if err != nil || !postedNotYetDue || outcome != SuspensionCheckPassed {
+			return detail, outcome, reason, err
+		}
+		// A debit within tolerance is written off, but tax posted and not yet due is not.
+		delete(detail, "within_tolerance")
+		delete(detail, "write_off")
+		return s.postedNotYetDueResult(detail)
 	default:
 		return nil, "", "", fmt.Errorf("unknown balance kind %q", in.balance.Kind)
 	}
+}
+
+func (s *Service) evaluateDeregistrationZeroTx(ctx context.Context, tx pgx.Tx,
+	in deregistrationBalanceInput, postedNotYetDue bool) (map[string]any, string, string, error) {
+	detail := BalanceSummary(in.balance)
+	detail["tolerance"] = in.toleranceText
+	detail["currency"] = s.packCurrency()
+	if postedNotYetDue {
+		return s.postedNotYetDueResult(detail)
+	}
+	// A changed balance cannot establish settlement of an earlier credit.
+	request, found, err := loadDeregistrationRefundByType(ctx, tx, in.clearance.statusReq.Reference, in.taxType)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if found && !request.settledFor(in.clearance.cctx.registrationByType[in.taxType]) {
+		detail["refund_reference"] = request.Reference
+		detail["refund_state"] = request.State
+		return detail, SuspensionCheckFailed, DeregistrationReasonCreditRefundPending, nil
+	}
+	return detail, SuspensionCheckPassed, DeregistrationReasonZeroBalance, nil
+}
+
+// hasNotYetDue reports whether the balance carries assessed tax that is posted,
+// not yet due and not yet settled. Deregistration waits until it is paid.
+func (s *Service) hasNotYetDue(balance TaxTypeBalance) (bool, error) {
+	if strings.TrimSpace(balance.NotYetDue) == "" {
+		return false, nil
+	}
+	amount, err := s.clearanceMoney(balance.NotYetDue)
+	if err != nil {
+		return false, fmt.Errorf("parse not yet due amount %q: %w", balance.NotYetDue, err)
+	}
+	return amount.MinorUnits() > 0, nil
+}
+
+// postedNotYetDueResult blocks a balance that carries tax posted but not yet
+// due. The detail names the amount so the officer sees what is waiting.
+func (s *Service) postedNotYetDueResult(detail map[string]any) (map[string]any, string, string, error) {
+	detail["reason"] = DeregistrationReasonPostedNotYetDue
+	return detail, SuspensionCheckFailed, DeregistrationReasonPostedNotYetDue, nil
 }
 
 func (s *Service) evaluateDeregistrationCreditTx(ctx context.Context, tx pgx.Tx,

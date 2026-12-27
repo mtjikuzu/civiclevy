@@ -122,11 +122,21 @@ func (s *Service) balanceWarning(ctx context.Context, db store.DBTX, q BalanceQu
 	if err != nil {
 		return w, true
 	}
-	if balance.Kind == BalanceKindNone {
+	notYetDue, err := s.hasNotYetDue(balance)
+	if err != nil {
+		return w, true
+	}
+	if balance.Kind == BalanceKindNone && !notYetDue {
 		return TransferWarning{}, false
 	}
 	w.Unavailable = false
-	w.Amount = balance.Amount
-	w.BalanceKind = balance.Kind
+	if balance.Kind != BalanceKindNone {
+		w.Amount = balance.Amount
+		w.BalanceKind = balance.Kind
+	}
+	if notYetDue {
+		// Posted tax that is not yet due does not block a transfer; the officer sees it.
+		w.NotYetDue = balance.NotYetDue
+	}
 	return w, true
 }

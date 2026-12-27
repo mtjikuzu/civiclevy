@@ -80,13 +80,16 @@ func (f postingFixture) collectableArrears(t *testing.T, cutoff time.Time) strin
 }
 
 type balanceWant struct {
-	kind, debit, credit, amount, available, arrears string
+	kind, debit, credit, amount, available, arrears, notYetDue string
 }
 
 func (f postingFixture) wantBalance(t *testing.T, label string, cutoff time.Time, want balanceWant) {
 	t.Helper()
 	b := f.balanceAt(t, cutoff)
-	got := balanceWant{b.Kind, b.Debit, b.Credit, b.Amount, b.AvailableCredit, f.collectableArrears(t, cutoff)}
+	got := balanceWant{b.Kind, b.Debit, b.Credit, b.Amount, b.AvailableCredit, f.collectableArrears(t, cutoff), b.NotYetDue}
+	if want.notYetDue == "" {
+		want.notYetDue = "0.00"
+	}
 	if got != want {
 		t.Fatalf("%s = %+v, want %+v", label, got, want)
 	}
@@ -122,7 +125,7 @@ func TestBalanceEarlyPartPaymentLeavesTheRestUntilDue(t *testing.T) {
 	// Only the part that was paid counts before the due day. The balance of
 	// the tax is posted but not yet effective.
 	f.wantBalance(t, "before the due day", recorded,
-		balanceWant{kind: "none", debit: "10.00", credit: "10.00", amount: "0.00", available: "0.00", arrears: "0.00"})
+		balanceWant{kind: "none", debit: "10.00", credit: "10.00", amount: "0.00", available: "0.00", arrears: "0.00", notYetDue: "7.34"})
 	f.wantBalance(t, "after the due day", time.Date(2026, 1, 26, 12, 0, 0, 0, time.UTC),
 		balanceWant{kind: "debit", debit: "17.34", credit: "10.00", amount: "7.34", available: "0.00", arrears: "7.34"})
 }
@@ -151,7 +154,19 @@ func TestBalanceUnpaidTaxStaysOutUntilDue(t *testing.T) {
 	f, recorded := earlyFixture(t)
 	f.mustPost(t, f.entry("assessment"))
 	f.wantBalance(t, "before the due day", recorded,
-		balanceWant{kind: "none", debit: "0.00", credit: "0.00", amount: "0.00", available: "0.00", arrears: "0.00"})
+		balanceWant{kind: "none", debit: "0.00", credit: "0.00", amount: "0.00", available: "0.00", arrears: "0.00", notYetDue: "12.34"})
+	// On its due day the tax is a debit and leaves the not yet due figure.
+	f.wantBalance(t, "on the due day", time.Date(2026, 1, 25, 12, 0, 0, 0, time.UTC),
+		balanceWant{kind: "debit", debit: "12.34", credit: "0.00", amount: "12.34", available: "0.00", arrears: "12.34"})
 	f.wantBalance(t, "after the due day", time.Date(2026, 1, 26, 12, 0, 0, 0, time.UTC),
 		balanceWant{kind: "debit", debit: "12.34", credit: "0.00", amount: "12.34", available: "0.00", arrears: "12.34"})
+}
+
+func TestBalanceNotYetDueLeavesWhenPaidEarly(t *testing.T) {
+	t.Parallel()
+	f, recorded := earlyFixture(t)
+	f.postEarlyPayment(t, "20.00", "20.00", "20.00")
+	if b := f.balanceAt(t, recorded); b.NotYetDue != "0.00" {
+		t.Fatalf("tax paid before its due day is still not yet due: %+v", b)
+	}
 }

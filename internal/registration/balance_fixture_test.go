@@ -94,7 +94,7 @@ func refreshBalances(t *testing.T, s *testServer, registrations ...string) {
 		}
 		seedBalance(t, s, registration, BalanceSnapshotRequest{
 			Debit: latest.Debit, Credit: latest.Credit, ReservedCredit: latest.ReservedCredit,
-			ActivePlan: latest.ActivePlan, Unpaid: latest.Unpaid, PaymentNoticeDate: latest.PaymentNoticeDate,
+			NotYetDue: latest.NotYetDue, ActivePlan: latest.ActivePlan, Unpaid: latest.Unpaid, PaymentNoticeDate: latest.PaymentNoticeDate,
 		})
 	}
 }

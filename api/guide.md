@@ -1312,7 +1312,9 @@ debt across all the taxpayer's accounts, never below zero; a credit lot is not
 counted in both places. Each account shows its revision, unsigned net amount
 and side, reserved and available credit, and any active plan reference. For an
 overdue open debit, `payment_notice_date` records when the oldest such debit
-was first raised. `journal_lock_held` says whether the taxpayer holds an open
+was first raised. `not_yet_due` is assessed tax that is posted, unpaid and not yet
+effective: it stays out of the debit, `amount` and `kind` until its due date,
+and is zero once the tax is paid or reversed. `journal_lock_held` says whether the taxpayer holds an open
 journal lock, and `journal_lock_request` names the open root request holding it.
 
 Officers with `read_account` permission and an assigned office can search

@@ -39,6 +39,7 @@ type PushedSnapshot struct {
 	DebitMinor        int64
 	CreditMinor       int64
 	ReservedMinor     int64
+	NotYetDueMinor    int64
 	ActivePlan        string
 	Unpaid            bool
 	PaymentNoticeDate string
@@ -66,6 +67,7 @@ type PushedBalance struct {
 	Kind              string    `json:"kind"`
 	Unpaid            bool      `json:"unpaid"`
 	PaymentNoticeDate string    `json:"payment_notice_date,omitempty"`
+	NotYetDue         string    `json:"not_yet_due"`
 	ReceivedAt        time.Time `json:"received_at"`
 }
 
@@ -90,7 +92,8 @@ type BalanceSourceComparator struct {
 }
 
 // Compare lists every pushed snapshot beside the ledger's answer. A pair
-// agrees only when amounts, active plan, unpaid flag and notice date match.
+// agrees only when amounts, the not yet due figure, active plan, unpaid flag and
+// notice date match.
 func (c BalanceSourceComparator) Compare(ctx context.Context) ([]BalanceSourceComparison, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -173,7 +176,7 @@ func (c BalanceSourceComparator) pushed(snapshot PushedSnapshot) (PushedBalance,
 		ledgerAmount{snapshot.CreditMinor, &out.Credit},
 		ledgerAmount{snapshot.ReservedMinor, &out.ReservedCredit},
 		ledgerAmount{funds.AvailableMinor, &out.AvailableCredit},
-		ledgerAmount{abs, &out.Amount})
+		ledgerAmount{abs, &out.Amount}, ledgerAmount{snapshot.NotYetDueMinor, &out.NotYetDue})
 	return out, err
 }
 
@@ -182,7 +185,7 @@ func (p PushedBalance) matches(ledger BalanceSnapshot) bool {
 		p.ReservedCredit == ledger.ReservedCredit && p.AvailableCredit == ledger.AvailableCredit &&
 		p.Amount == ledger.Amount && p.Kind == ledger.Kind &&
 		p.ActivePlan == ledger.ActivePlan && p.Unpaid == ledger.Unpaid &&
-		p.PaymentNoticeDate == ledger.PaymentNoticeDate
+		p.PaymentNoticeDate == ledger.PaymentNoticeDate && p.NotYetDue == ledger.NotYetDue
 }
 
 // NewBalanceSourceComparisonHandler serves the comparison of pushed registry
