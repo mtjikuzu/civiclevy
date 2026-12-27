@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 10
     env:
       CIVICLEVY_REQUIRE_DB: "1"
+      # Only main saves the build and lint caches that every run restores.
+      SAVE_GO_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,12 +31,16 @@ jobs:
       # The database is disposable and tests create and drop a database per
       # test. Run it on tmpfs with durability off and enough connections for the
       # parallel packages, so template clones and deletes stay in memory.
+      # Autovacuum would only analyze and vacuum databases that are dropped
+      # moments later, on the CPUs the tests need.
       # Share the Unix socket with the runner to avoid Docker TCP forwarding
       # on every query and keep the trust-authenticated database off the network.
+      # The image pulls in the background while the checks below run; the wait
+      # step reports its output if the server never becomes ready.
       - name: Start throwaway test database
         run: |
           mkdir "$RUNNER_TEMP/pg"
-          docker run --detach --name civiclevy-pg \
+          nohup docker run --detach --name civiclevy-pg \
             --network none \
             --mount "type=bind,source=$RUNNER_TEMP/pg,target=/var/run/postgresql" \
             --tmpfs /var/lib/postgresql:rw,size=4g \
@@ -45,18 +51,50 @@ jobs:
             -c max_connections=500 \
             -c fsync=off \
             -c synchronous_commit=off \
-            -c full_page_writes=off
+            -c full_page_writes=off \
+            -c autovacuum=off \
+            > "$RUNNER_TEMP/pg-start.log" 2>&1 &
           echo "CIVICLEVY_TEST_DATABASE_URL=postgres://postgres@/postgres?host=$RUNNER_TEMP/pg&sslmode=disable" >> "$GITHUB_ENV"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          # Save one clean build per dependency set. Restoring and re-saving
-          # the previous commit's cache accumulated gigabytes of stale objects.
-          cache-dependency-path: |
-            go.mod
-            go.sum
+          cache: false
+
+      # Downloaded modules change only with go.mod and go.sum.
+      - name: Restore Go modules
+        id: go-mod-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ hashFiles('go.mod', 'go.sum') }}
+
+      # Restore the build and lint results of the newest main commit, so vet,
+      # lint and the coverage build redo only the packages this change affects.
+      # A cache saved once per dependency set or per week left every package
+      # changed since then to be rebuilt and re-linted. Main trims what it saves
+      # below, so the cache does not accumulate stale objects.
+      - name: Restore Go build and lint caches
+        id: go-build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: go-build-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            go-build-${{ runner.os }}-
+
+      # Go refreshes a build cache entry's time on use only when it is over an
+      # hour old. Age the restored entries so that, before saving, entries this
+      # run neither used nor created can be told apart and dropped.
+      - name: Age restored Go build entries
+        if: env.SAVE_GO_CACHE == 'true'
+        run: |
+          mkdir -p ~/.cache/go-build ~/.cache/golangci-lint
+          find ~/.cache/go-build -type f -exec touch -m -d '2 hours ago' {} +
+          touch "$RUNNER_TEMP/go-cache-marker"
 
       - name: Verify gofmt
         run: |
@@ -74,6 +112,8 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
+          # Its cache is restored and saved with the Go build cache above.
+          skip-cache: true
 
       - name: go build
         run: go build ./...
@@ -86,6 +126,7 @@ jobs:
             fi
             sleep 1
           done
+          cat "$RUNNER_TEMP/pg-start.log"
           docker logs civiclevy-pg
           exit 1
 
@@ -138,6 +179,32 @@ jobs:
               }
             }
           ' coverage.out
+
+      - name: Save Go modules
+        if: env.SAVE_GO_CACHE == 'true' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ steps.go-mod-cache.outputs.cache-primary-key }}
+
+      # Keep only the build entries this run used or created. Lint results for
+      # a dependency are read only when a package importing it changes, so keep
+      # those used in the last six hours instead of only in this run.
+      - name: Trim Go build and lint caches
+        if: env.SAVE_GO_CACHE == 'true' && steps.go-build-cache.outputs.cache-hit != 'true'
+        run: |
+          find ~/.cache/go-build -type f ! -newer "$RUNNER_TEMP/go-cache-marker" -delete
+          find ~/.cache/golangci-lint -type f -mmin +360 -delete
+          du -sh ~/.cache/go-build ~/.cache/golangci-lint
+
+      - name: Save Go build and lint caches
+        if: env.SAVE_GO_CACHE == 'true' && steps.go-build-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/.cache/golangci-lint
+          key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
       - name: SonarQube Cloud scan
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
