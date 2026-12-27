@@ -476,6 +476,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `credit_reserved`
 - `statement_already_loaded`
 - `suspense_not_unallocated`
+- `entry_already_reversed`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -673,6 +674,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/liabilities/{liability}` | `get_api_v1_liabilities_liability` |
 | GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
+| POST | `/api/v1/journals/{journal_reference}/reversals` | `post_api_v1_journals_journal_reference_reversals` |
 | GET | `/api/v1/ledger-accounts` | `get_api_v1_ledger_accounts` |
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
@@ -788,6 +790,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
+| GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
 | GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
 | GET | `/api/v1/credit-sweeps/{run}` | `get_api_v1_credit_sweeps_run` |
@@ -1351,6 +1354,28 @@ A `claimed` or `running` run prevents another start of that kind
 committed checkpoint with the same as-of day, cutoff and pack version.
 `processed` counts committed items and `failed` counts failed attempts.
 Only a `finished` run has a finish time.
+
+### Projection reconciliation
+
+`GET /api/v1/reconciliation-runs/9` returns a reconciliation run and the
+differences it recorded. The same accounting roles that read job progress may
+read it; other authenticated callers receive `403` with `role_missing`, and an
+unknown ID or a run of another kind returns `404`.
+
+The `projection_reconciliation` job rebuilds `liability_balance` and
+`credit_balance` from posted lines without changing either projection. Each
+daily run checks accounts changed since its last finished run; a Sunday run
+checks every account, and a first run checks every account. A differing
+projection row is recorded once per differing side. `stream` names
+`liability_balance` or `credit_balance`. `subject` names the liability and
+component as `LIAB-8/TAXLB` or the credit as `CR-4`. `side` is `debit` or
+`credit`; for a credit balance, `credit` compares `granted_minor` and `debit`
+compares `spent_minor`. `expected` is rebuilt from lines and `found` is stored;
+both are decimal strings at the pack scale. A new difference is `open`.
+
+An open difference makes the affected account's balance answer `503` with
+`balance_incomplete`, and blocks that period's close until it is explained or
+repaired. Repairing a projection is a reviewed migration, not a job action.
 
 ## Credit sweep
 
@@ -3117,6 +3142,31 @@ the journal, filter the ledger inquiry by `voucher_number` to read the AD
 voucher, reason code and evidence hash in the account's current office.
 Earlier votes stay on record and do not count toward the new approval.
 Each officer can vote only once on the request.
+
+### Reversal journals
+
+An accounting officer can save a private draft to reverse one entry of a
+posted journal with
+`POST /api/v1/journals/JRN-000001/reversals`:
+
+```json
+{"business_reference": "AR-7"}
+```
+
+To replace a draft or correct a returned request, include its
+`request_reference` and current `revision` with the full form. Submit through
+the shared submission route. Submission returns 422 for a business reference
+not in the journal (`entry_unknown` at `/business_reference`) or a kind that
+Accounting does not mark officer-reversible, including another reversal
+(`kind_not_reversible` at `/business_reference`). Submission returns 409 with
+`entry_already_reversed` when the entry has already been reversed. Entries
+owned by another source, such as an assessment or a payment, are reversed by
+their source.
+
+Final approval posts the paired reversal kind under an RJ voucher, with lines
+opposite to the original entry and the original effective day. Allocations
+that depended on the reversed entry are released and affected liabilities are
+queued for recalculation.
 
 ### Revenue budgets
 

@@ -70,6 +70,9 @@ type Stores struct {
 	Accounting  *store.Store
 	Enforcement *store.Store
 	Payments    *store.Store
+
+	// accountingMode is the resolved mode readiness reports.
+	accountingMode AccountingMode
 }
 
 // Ready checks the module stores and reports each schema version mismatch
