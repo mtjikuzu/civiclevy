@@ -5293,7 +5293,7 @@ paths:
       operationId: get_api_v1_fiscal_years_year
       tags: [Accounting]
       summary: Read the fiscal year close and its fixed trial balances
-      description: The year is the fiscal ending year. The adjusted balance appears after the maker accepts the adjustments.
+      description: The year is the fiscal ending year. The adjusted balance appears after the maker accepts the adjustments. Both snapshots remain available after final approval locks the year.
       x-access-policy:
         roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: none
@@ -6195,7 +6195,7 @@ paths:
       operationId: post_api_v1_accounting_requests_request_decision
       tags: [Accounting]
       summary: Approve, reject or send back an accounting request
-      description: Each signer votes once. The final approval posts and completes the request atomically. Rejection and send-back require a nonblank reason. A period_close approval can return 409 previous_period_open, difference_open, totals_not_current, trial_balance_unbalanced, bank_reconciliation_missing or suspense_unreviewed without recording the vote. Approval seals the month permanently.
+      description: Each signer votes once. The final approval posts and completes the request atomically. Rejection and send-back require a nonblank reason. A period_close or fiscal_year_close approval can return 409 previous_period_open, difference_open, totals_not_current, trial_balance_unbalanced, bank_reconciliation_missing or suspense_unreviewed without recording the vote. Approval seals the month permanently. Final fiscal year approval requires the adjusted stage and an unchanged trial balance. It posts a non-reversible closing journal and moves the year to closed_locked.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -15951,7 +15951,7 @@ components:
       required: [request_reference, stage, revision]
       properties:
         request_reference: { type: string }
-        stage: { type: string, enum: [pre_close, adjusting, adjusted] }
+        stage: { type: string, enum: [pre_close, adjusting, adjusted, closed_locked] }
         revision: { type: integer, minimum: 1 }
     FiscalYearClose:
       allOf:

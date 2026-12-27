@@ -24,6 +24,7 @@ func TestAccountingActionsRequireTheirOwnVersionedSchema(t *testing.T) {
 		"account_balance_changed":      "AccountBalanceChanged",
 		"liability_settlement_changed": "LiabilitySettlementChanged",
 		"period_closed":                "PeriodClosed",
+		"fiscal_year_closed":           "FiscalYearClosed",
 		"payment_reversed":             "PaymentReversed",
 		"refund_reserved":              "RefundReserved",
 		"refund_ready":                 "RefundReady",

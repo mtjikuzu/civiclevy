@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"time"
@@ -138,7 +139,7 @@ func (s *Requests) completeClose(ctx context.Context, tx pgx.Tx, a RequestAction
 	if err != nil {
 		return err
 	}
-	if err := s.checkClose(ctx, tx, d.Period); err != nil {
+	if err := s.checkClose(ctx, tx, d.Period, nil); err != nil {
 		return err
 	}
 	seal, err := sealPeriod(ctx, tx, d.Period, previous)
@@ -151,7 +152,7 @@ func (s *Requests) completeClose(ctx context.Context, tx pgx.Tx, a RequestAction
 	return s.publishPeriodClosed(ctx, tx, d.Period, p.Revision+1, seal)
 }
 
-func (s *Requests) checkClose(ctx context.Context, tx pgx.Tx, month string) error {
+func (s *Requests) checkClose(ctx context.Context, tx pgx.Tx, month string, adjusted []byte) error {
 	var banks []string
 	for _, bank := range s.pack.Accounting.BankAccounts {
 		banks = append(banks, bank.Code)
@@ -168,11 +169,11 @@ func (s *Requests) checkClose(ctx context.Context, tx pgx.Tx, month string) erro
 	if difference {
 		return domain.NewConflict(domain.ReasonDifferenceOpen, periodPointer, "Resolve the open reconciliation difference.")
 	}
-	report, err := readTrialBalance(ctx, tx, s.pack, month, true)
+	snapshot, err := s.balancedSnapshot(ctx, tx, month)
 	if err != nil {
 		return err
 	}
-	if !report.balanced() {
+	if adjusted != nil && !bytes.Equal(snapshot, adjusted) {
 		return unbalancedTrial()
 	}
 	if missing {

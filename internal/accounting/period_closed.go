@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"encoding/hex"
+	"strconv"
 
 	"github.com/jackc/pgx/v5"
 
@@ -35,12 +36,53 @@ func (s *Requests) publishPeriodClosed(ctx context.Context, tx pgx.Tx, month str
 	if err != nil {
 		return err
 	}
+	return s.publishSeal(ctx, tx, rows, data.Totals, accountingEvent[any]{
+		ID: "period-closed:" + month, Type: "io.civiclevy.accounting.period_closed", Subject: month, Revision: revision, Data: data,
+	})
+}
+
+// FiscalYearClosed reports the sealed year's movement including its closing journal.
+type FiscalYearClosed struct {
+	domain.PayloadSchema
+	FiscalYear int                      `json:"fiscal_year"`
+	SealSHA256 string                   `json:"seal_sha256"`
+	Currency   string                   `json:"currency"`
+	Totals     map[string]TreasuryTotal `json:"totals_by_treasury_code"`
+}
+
+// Schema identifies the outbox payload.
+func (y FiscalYearClosed) Schema() domain.PayloadSchema { return y.PayloadSchema }
+
+func (s *Requests) publishYearClosed(ctx context.Context, tx pgx.Tx, year, revision int, journal int64, seal []byte) error {
+	data := FiscalYearClosed{PayloadSchema: domain.VersionOne("FiscalYearClosed"), FiscalYear: year,
+		SealSHA256: hex.EncodeToString(seal), Currency: s.pack.Currency, Totals: make(map[string]TreasuryTotal)}
+	// The totals job is current up to the vote. Only this transaction can
+	// see the closing journal, so include its lines without advancing the job.
+	rows, err := tx.Query(ctx, `WITH movement AS (
+	SELECT ledger_account,debit_minor,credit_minor FROM period_total JOIN accounting_period USING(period) WHERE fiscal_year=$1
+	UNION ALL
+	SELECT l.ledger_account,CASE WHEN l.side='debit' THEN l.amount_minor ELSE 0 END,
+	CASE WHEN l.side='credit' THEN l.amount_minor ELSE 0 END
+	FROM ledger_entry e JOIN ledger_line l ON l.entry_id=e.id WHERE e.journal_id=$2
+	)
+	SELECT a.gfs_code,sum(m.debit_minor),sum(m.credit_minor)
+	FROM movement m JOIN ledger_account a ON a.code=m.ledger_account GROUP BY a.gfs_code`, year, journal)
+	if err != nil {
+		return err
+	}
+	subject := strconv.Itoa(year)
+	return s.publishSeal(ctx, tx, rows, data.Totals, accountingEvent[any]{
+		ID: "fiscal-year-closed:" + subject, Type: "io.civiclevy.accounting.fiscal_year_closed", Subject: subject, Revision: revision, Data: data,
+	})
+}
+
+func (s *Requests) publishSeal(ctx context.Context, tx pgx.Tx, rows pgx.Rows, totals map[string]TreasuryTotal, event accountingEvent[any]) error {
 	var code string
 	var dr, cr int64
-	_, err = pgx.ForEachRow(rows, []any{&code, &dr, &cr}, func() error {
+	_, err := pgx.ForEachRow(rows, []any{&code, &dr, &cr}, func() error {
 		var amounts TreasuryTotal
 		err := formatLedgerAmounts(s.pack, ledgerAmount{dr, &amounts.Debit}, ledgerAmount{cr, &amounts.Credit})
-		data.Totals[code] = amounts
+		totals[code] = amounts
 		return err
 	})
 	if err != nil {
@@ -50,10 +92,9 @@ func (s *Requests) publishPeriodClosed(ctx context.Context, tx pgx.Tx, month str
 	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
 		return err
 	}
-	event := accountingEvent[PeriodClosed]{
-		SpecVersion: cloudEventsVersion, ID: "period-closed:" + month, Source: accountingSource,
-		Type: "io.civiclevy.accounting.period_closed", Subject: month, Revision: revision, Sequence: sequence,
-		Time: s.clock.Now().UTC(), Data: data,
-	}
-	return appendPostingEvents(ctx, tx, []accountingEvent[PeriodClosed]{event})
+	event.SpecVersion = cloudEventsVersion
+	event.Source = accountingSource
+	event.Sequence = sequence
+	event.Time = s.clock.Now().UTC()
+	return appendPostingEvents(ctx, tx, []accountingEvent[any]{event})
 }
