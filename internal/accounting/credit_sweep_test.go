@@ -29,11 +29,11 @@ func openSweepAccount(t *testing.T, f assessmentFixture, registration, taxpayer,
 	return account
 }
 
-func paySweepCredit(t *testing.T, f assessmentFixture, registration, taxType, ref string, minor int64) {
+func paySweepCredit(t *testing.T, f assessmentFixture, registration, ref string, minor int64) {
 	t.Helper()
 	payload := f.ClearedPayment(ref, minor)
 	target := payload["target"].(acctest.Payload)
-	target["registration_reference"], target["tax_type"] = registration, taxType
+	target["registration_reference"], target["tax_type"] = registration, "vat"
 	raw := handoffJSON(t, payload)
 	if err := f.service.ReceivePayment(t.Context(), paymentcontract.Source, ref, raw); err != nil {
 		t.Fatalf("payment %s: %v", ref, err)
@@ -41,7 +41,7 @@ func paySweepCredit(t *testing.T, f assessmentFixture, registration, taxType, re
 }
 
 func postSweepDebt(t *testing.T, f assessmentFixture, registration, taxpayer, taxType, returnType,
-	ref, start, end, due string, minor int64) HandoffResult {
+	ref, start, end, due string, minor int64) {
 	t.Helper()
 	payload := f.Handoff(ref, minor)
 	payload["registration_reference"] = registration
@@ -49,7 +49,7 @@ func postSweepDebt(t *testing.T, f assessmentFixture, registration, taxpayer, ta
 	payload["tax_type"], payload["return_type"] = taxType, returnType
 	payload["period_start"], payload["period_end"] = start, end
 	payload["due_date"], payload["statutory_due_date"] = due, due
-	return f.post(t, payload)
+	f.post(t, payload)
 }
 
 func processCreditSweep(t *testing.T, f assessmentFixture, runID int64) JobRun {
@@ -85,7 +85,7 @@ func runCreditSweep(t *testing.T, f assessmentFixture, req CreditSweepRequest) C
 func accountWithCreditAndDebt(t *testing.T, f assessmentFixture, credit, debt int64) {
 	t.Helper()
 	openSweepAccount(t, f, f.Registration, f.Taxpayer, "vat")
-	paySweepCredit(t, f, f.Registration, "vat", "SWEEP-CREDIT", credit)
+	paySweepCredit(t, f, f.Registration, "SWEEP-CREDIT", credit)
 	postSweepDebt(t, f, f.Registration, f.Taxpayer, "vat", "vat_monthly",
 		"SWEEP-DEBT", "2026-01-01", "2026-02-01", "2026-02-20", debt)
 }
@@ -154,7 +154,7 @@ func TestCreditSweepResumesFromCheckpoint(t *testing.T) {
 		registration := "SWEEP-REG-" + string(rune('A'+i))
 		ref := "SWEEP-REF-" + string(rune('A'+i))
 		openSweepAccount(t, f, registration, f.Taxpayer, "vat")
-		paySweepCredit(t, f, registration, "vat", ref+"-PAY", 10_000)
+		paySweepCredit(t, f, registration, ref+"-PAY", 10_000)
 		postSweepDebt(t, f, registration, f.Taxpayer, "vat", "vat_monthly",
 			ref+"-DEBT", "2026-01-01", "2026-02-01", "2026-02-20", 20_000)
 	}
@@ -214,8 +214,8 @@ func TestCreditSweepPreviewListsAllocationsAndGeneratedExclusion(t *testing.T) {
 	t.Parallel()
 	f := newAssessmentFixture(t)
 	openSweepAccount(t, f, f.Registration, f.Taxpayer, "vat")
-	paySweepCredit(t, f, f.Registration, "vat", "SWEEP-PREVIEW-OK", 30_000)
-	paySweepCredit(t, f, f.Registration, "vat", "SWEEP-PREVIEW-GEN", 5_000)
+	paySweepCredit(t, f, f.Registration, "SWEEP-PREVIEW-OK", 30_000)
+	paySweepCredit(t, f, f.Registration, "SWEEP-PREVIEW-GEN", 5_000)
 	postSweepDebt(t, f, f.Registration, f.Taxpayer, "vat", "vat_monthly",
 		"SWEEP-PREVIEW-DEBT", "2026-01-01", "2026-02-01", "2026-02-20", 50_000)
 	err := f.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
@@ -258,7 +258,7 @@ func TestCreditSweepCrossTaxReallocation(t *testing.T) {
 	f.Pack.Accounting.Allocation.Sweep.CrossTax = true
 	giving := openSweepAccount(t, f, "SWEEP-CROSS-A", f.Taxpayer, "vat")
 	openSweepAccount(t, f, "SWEEP-CROSS-B", f.Taxpayer, "paye")
-	paySweepCredit(t, f, "SWEEP-CROSS-A", "vat", "CROSS-CREDIT", 40_000)
+	paySweepCredit(t, f, "SWEEP-CROSS-A", "CROSS-CREDIT", 40_000)
 	postSweepDebt(t, f, "SWEEP-CROSS-B", f.Taxpayer, "paye", "paye_monthly",
 		"CROSS-DEBT-NEW", "2026-01-01", "2026-02-01", "2026-02-20", 25_000)
 	postSweepDebt(t, f, "SWEEP-CROSS-B", f.Taxpayer, "paye", "paye_monthly",
@@ -327,7 +327,7 @@ func TestCreditSweepFollowsPackOrder(t *testing.T) {
 	t.Parallel()
 	f := newAssessmentFixture(t)
 	openSweepAccount(t, f, f.Registration, f.Taxpayer, "vat")
-	paySweepCredit(t, f, f.Registration, "vat", "ORDER-CREDIT", 30_000)
+	paySweepCredit(t, f, f.Registration, "ORDER-CREDIT", 30_000)
 	postSweepDebt(t, f, f.Registration, f.Taxpayer, "vat", "vat_monthly",
 		"ORDER-MAR", "2026-03-01", "2026-04-01", "2026-03-25", 50_000)
 	postSweepDebt(t, f, f.Registration, f.Taxpayer, "vat", "vat_monthly",
@@ -361,7 +361,7 @@ func TestCreditSweepScopedToOneTaxpayer(t *testing.T) {
 		registration := "SCOPE-REG-" + string(rune('A'+i))
 		ref := "SCOPE-REF-" + string(rune('A'+i))
 		openSweepAccount(t, f, registration, taxpayer, "vat")
-		paySweepCredit(t, f, registration, "vat", ref+"-PAY", 20_000)
+		paySweepCredit(t, f, registration, ref+"-PAY", 20_000)
 		postSweepDebt(t, f, registration, taxpayer, "vat", "vat_monthly",
 			ref+"-DEBT", "2026-01-01", "2026-02-01", "2026-02-20", 30_000)
 	}

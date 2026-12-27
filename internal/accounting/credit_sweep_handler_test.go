@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -136,7 +137,8 @@ func TestCreditSweepHandlerPreviewRun(t *testing.T) {
 
 func waitForSweep(t *testing.T, h http.Handler, location string) CreditSweepRun {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
 	for {
 		rec := sweepHTTP(t, h, http.MethodGet, location, "", officer)
 		if rec.Code != http.StatusOK {
@@ -149,9 +151,10 @@ func waitForSweep(t *testing.T, h http.Handler, location string) CreditSweepRun 
 		if view.State == finished || view.State == stopped {
 			return view
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-deadline.Done():
 			t.Fatalf("sweep run did not finish: %+v", view)
+		case <-time.After(5 * time.Millisecond):
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 }

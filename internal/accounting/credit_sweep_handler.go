@@ -19,7 +19,7 @@ import (
 
 // Credit sweep routes: start a sweep and read its run.
 const (
-	CreditSweepsPath = "/api/v1/credit-sweeps"
+	CreditSweepsPath = "/api/v1/credit-sweeps" //nolint:gosec // route name, not a credential
 	CreditSweepPath  = CreditSweepsPath + "/{run}"
 )
 
@@ -140,7 +140,7 @@ func (h creditSweepHandler) readRun(ctx context.Context, principal auth.Principa
 	event := audit.Event{
 		Actor: principal.ID, Office: string(principal.Office), Channel: audit.ChannelStaff,
 		Purpose: audit.PurposeReadProgress, Correlation: api.RequestID(ctx),
-		TargetKind: "accounting_job", Target: "accounting-job-" + strconv.FormatInt(id, 10),
+		TargetKind: accountingJobTargetKind, Target: "accounting-job-" + strconv.FormatInt(id, 10),
 	}
 	var view CreditSweepRun
 	err := h.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {

@@ -216,20 +216,9 @@ type accountSweeper struct {
 }
 
 func (s *accountSweeper) process(ctx context.Context) error {
-	credits, err := sweepCredits(ctx, s.tx, s.pack, s.account.ID)
-	if err != nil {
+	spendable, err := s.spendableCredits(ctx)
+	if err != nil || len(spendable) == 0 {
 		return err
-	}
-	var spendable []sweepCredit
-	for _, credit := range credits {
-		if credit.Swept && s.excludeGenerated {
-			s.result.GeneratedLeftOut++
-			continue
-		}
-		spendable = append(spendable, credit)
-	}
-	if len(spendable) == 0 {
-		return nil
 	}
 	ownOpen, err := sweepOpenComponents(ctx, s.tx, s.account, s.at, s.pack)
 	if err != nil {
@@ -238,43 +227,59 @@ func (s *accountSweeper) process(ctx context.Context) error {
 	var crossOpen []allocation.Component
 	var targets map[string]sweepAccountInfo
 	if s.crossTax {
-		crossOpen, targets, err = sweepTaxpayerComponents(ctx, s.tx, s.account, s.at, s.pack)
-		if err != nil {
+		if crossOpen, targets, err = sweepTaxpayerComponents(ctx, s.tx, s.account, s.at, s.pack); err != nil {
 			return err
 		}
 	}
 	for _, credit := range spendable {
-		ownResult, err := allocation.Allocate(ownOpen, credit.Available, s.policy)
-		if err != nil {
+		if ownOpen, crossOpen, err = s.applyCredit(ctx, credit, ownOpen, crossOpen, targets); err != nil {
 			return err
 		}
-		if err := s.applyOwn(ctx, credit, ownResult); err != nil {
-			return err
-		}
-		ownOpen = ownResult.Open
-		remaining := ownResult.Remainder
-		if !s.crossTax || remaining.MinorUnits() == 0 {
-			if len(ownOpen) == 0 {
-				break
-			}
-			continue
-		}
-		if len(crossOpen) == 0 {
-			break
-		}
-		crossResult, err := allocation.Allocate(crossOpen, remaining, s.policy)
-		if err != nil {
-			return err
-		}
-		if err := s.applyCross(ctx, credit, crossResult, targets); err != nil {
-			return err
-		}
-		crossOpen = crossResult.Open
-		if len(ownOpen) == 0 && len(crossOpen) == 0 {
+		if len(ownOpen) == 0 && (!s.crossTax || len(crossOpen) == 0) {
 			break
 		}
 	}
 	return s.finishJournal(ctx)
+}
+
+func (s *accountSweeper) spendableCredits(ctx context.Context) ([]sweepCredit, error) {
+	credits, err := sweepCredits(ctx, s.tx, s.pack, s.account.ID)
+	if err != nil {
+		return nil, err
+	}
+	spendable := make([]sweepCredit, 0, len(credits))
+	for _, credit := range credits {
+		if credit.Swept && s.excludeGenerated {
+			s.result.GeneratedLeftOut++
+			continue
+		}
+		spendable = append(spendable, credit)
+	}
+	return spendable, nil
+}
+
+func (s *accountSweeper) applyCredit(ctx context.Context, credit sweepCredit,
+	ownOpen, crossOpen []allocation.Component,
+	targets map[string]sweepAccountInfo) ([]allocation.Component, []allocation.Component, error) {
+	ownResult, err := allocation.Allocate(ownOpen, credit.Available, s.policy)
+	if err != nil {
+		return ownOpen, crossOpen, err
+	}
+	if err := s.applyOwn(ctx, credit, ownResult); err != nil {
+		return ownOpen, crossOpen, err
+	}
+	ownOpen, remaining := ownResult.Open, ownResult.Remainder
+	if !s.crossTax || remaining.MinorUnits() == 0 || len(crossOpen) == 0 {
+		return ownOpen, crossOpen, nil
+	}
+	crossResult, err := allocation.Allocate(crossOpen, remaining, s.policy)
+	if err != nil {
+		return ownOpen, crossOpen, err
+	}
+	if err := s.applyCross(ctx, credit, crossResult, targets); err != nil {
+		return ownOpen, crossOpen, err
+	}
+	return ownOpen, crossResult.Open, nil
 }
 
 func (s *accountSweeper) applyOwn(ctx context.Context, credit sweepCredit, result allocation.Result) error {
@@ -370,7 +375,7 @@ func (s *accountSweeper) finishJournal(ctx context.Context) error {
 	}
 	writer := audit.NewWriter(clock.NewFixedClock(s.journal.RecordedAt))
 	err := writer.WriteHistory(ctx, s.tx, audit.HistoryRecord{
-		Target: s.journal.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
+		Target: s.journal.Reference, TargetKind: journalKind, Action: "journal_posted",
 		Actor: accountingSource, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: sweepCorrelation(s.run.ID),
 		Metadata:             map[string]any{"posting_rules": s.rules, packVersionKey: s.pack.Edition},
