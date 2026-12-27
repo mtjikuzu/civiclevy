@@ -38,15 +38,12 @@ principal (`owner_principal`) and, for income
 tax types, the taxpayer's fiscal year end (`fiscal_year_end`). Old readers
 ignore them, and missing evidence may omit them.
 
-The simulated Accounting module posts each registration's dated balance with
-`POST /api/v1/registrations/{registration_reference}/balance-snapshots`, as a
-service assigned to the same office and segment. Send the pack `currency`,
-`debit`, `credit`, `reserved_credit`, an RFC 3339 `cutoff` and a `source_revision`.
-Replaying the same revision and content returns the stored snapshot. Changing
-the content under that revision returns `409`; use a new revision for a correction.
-The latest post supersedes earlier ones. A suspension or closure balance gate counts
-a snapshot only when its cutoff falls on the evaluation day and is not after the
-evaluation instant, so post a fresh snapshot each day a clearance is pending.
+The registry reads each registration's balance from the Accounting ledger at
+the evaluation instant. A suspension or closure balance gate, an office transfer
+and a succession all take the ledger's answer at their own cutoff, so nothing
+is posted to the registry. A registration with no ledger account reports
+`balance_unavailable`, and a ledger whose import or reconciliation is unfinished
+reports `balance_incomplete`.
 
 When a closure case finds a net credit, the registry asks Accounting for a
 refund with a `registry.tpn.refund_clearance` task. Delivering that task does
@@ -539,7 +536,6 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `suspension_case_closed`
 - `suspension_state_refused`
 - `clearance_blocked`
-- `balance_snapshot_conflict`
 - `check_not_exhausted`
 - `check_stale`
 - `check_result_conflict`
@@ -821,7 +817,6 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
-| GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
 | GET | `/api/v1/credit-sweeps/{run}` | `get_api_v1_credit_sweeps_run` |
 | GET | `/api/v1/charge-runs/{run}` | `get_api_v1_charge_runs_run` |
@@ -878,7 +873,6 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{tin}/segmentation` | `get_api_v1_taxpayers_tin_segmentation` |
 | GET | `/api/v1/taxpayers/{tin}/segmentation/{revision}` | `get_api_v1_taxpayers_tin_segmentation_revision` |
 | GET | `/api/v1/registrations/{registration_reference}/snapshot` | `getRegistrationSnapshotV1` |
-| POST | `/api/v1/registrations/{registration_reference}/balance-snapshots` | `postRegistrationBalanceSnapshot` |
 | POST | `/api/v1/registrations/{registration_reference}/refund-settlements` | `postRegistrationRefundSettlement` |
 | GET | `/api/v1/taxpayers/{tin}/history` | `getTaxpayerHistory` |
 | GET | `/api/v1/taxpayers/{tin}/status` | `get_api_v1_taxpayers_tin_status` |
@@ -1503,17 +1497,6 @@ For example, receipts of 8.00, refunds of -4.00, tourist refunds of -2.00
 and other vouchers of 5.00 give net flows of 7.00. With `opening_cash` of
 12.34, `closing_cash` is 19.34 and equals `cash` in the position statement
 for the same cutoff.
-
-## Balance source comparison
-
-Use `GET /api/v1/balance-source-comparisons` to place each pushed registry
-balance snapshot beside the ledger's answer at the same cutoff. Both sides
-show the gross debit and credit, reserved and available credit and the
-unsigned net amount. A pair is `agree` when those amounts, the active plan,
-the unpaid flag and the payment notice date match, and `differ` otherwise.
-When the ledger cannot answer, `ledger` is absent and `ledger_reason` names
-`balance_incomplete` or `balance_unavailable`. Only officers with
-`read_account` permission may read the comparison.
 
 ## Accounting job progress
 

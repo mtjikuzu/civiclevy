@@ -296,22 +296,10 @@ func lifecycleApproveTypeSuspension(t *testing.T, a *app, tin, checker, referenc
 	return registration
 }
 
-func lifecyclePostZeroBalance(t *testing.T, a *app, registration, sourceRevision string) {
+func lifecyclePostZeroBalance(t *testing.T, a *app, registration, label string) {
 	t.Helper()
-	step := "post zero balance evidence"
-	resp := lifecycleRequest(t, a, step, http.MethodPost,
-		"/api/v1/registrations/"+registration+"/balance-snapshots", testTokenService,
-		map[string]any{
-			"currency": "example", "cutoff": a.clock.Now().UTC().Format(time.RFC3339Nano),
-			"source_revision": sourceRevision, "debit": "0", "credit": "0", "reserved_credit": "0",
-		})
-	journeyStatus(t, step, resp, http.StatusOK)
-	var snapshot balanceSnapshotView
-	journeyDecode(t, step, resp, &snapshot)
-	if snapshot.Registration != registration || snapshot.TaxType != "vat" ||
-		snapshot.Amount != "0.00" || snapshot.AvailableCredit != "0.00" {
-		t.Fatalf("%s = %+v", step, snapshot)
-	}
+	ledgerPostThenNilReplace(t, a, registration, label)
+	requireLedgerZero(t, a, registration)
 }
 
 func lifecycleRecordSuspensionGates(t *testing.T, a *app, caseRef, actor string) {
@@ -364,7 +352,7 @@ func lifecycleSuspendVATTypeThroughGates(t *testing.T, a *app, tin, registration
 	proposal := lifecycleProposeTypeSuspension(t, a, tin, testTokenMakerA, registration, day)
 	approval := lifecycleApproveTypeSuspension(t, a, tin, testTokenCheckerA, registration, proposal.Reference)
 	caseRef := approval.Suspension.CaseReference
-	lifecyclePostZeroBalance(t, a, registration, "suspension-zero-balance")
+	lifecyclePostZeroBalance(t, a, registration, "LIFECYCLE-SUSPEND")
 	lifecycleRecordSuspensionGates(t, a, caseRef, testTokenCheckerA)
 	lifecycleExecuteSuspension(t, a, caseRef, testTokenCheckerA2)
 }
@@ -503,7 +491,7 @@ func (j *reactivationJourney) refuseEarlySuspension(t *testing.T) {
 
 func (j *reactivationJourney) postZeroBalance(t *testing.T) {
 	t.Helper()
-	lifecyclePostZeroBalance(t, j.a, j.vatRef, "reactivation-zero-balance")
+	lifecyclePostZeroBalance(t, j.a, j.vatRef, "REACTIVATE-ZERO")
 }
 
 func (j *reactivationJourney) recordGates(t *testing.T) {
@@ -729,7 +717,7 @@ func TestReactivateSuspendedCompanyJourneyThroughProductionRoutes(t *testing.T) 
 			t.Helper()
 			j.refuseEarlySuspension(t)
 		}, func() lifecycleJourneyState { return clearanceOpened }},
-		{"Accounting posts dated zero balance evidence", func(t *testing.T) {
+		{"Accounting posts a return and replaces it with a nil return, and the ledger answers a zero balance", func(t *testing.T) {
 			t.Helper()
 			j.postZeroBalance(t)
 		}, func() lifecycleJourneyState { return clearanceOpened }},

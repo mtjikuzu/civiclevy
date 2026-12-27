@@ -77,7 +77,7 @@ Each item's Proves line names the journeys it helps prove, by id (JL1 to JL61). 
 - **D34. No clearance certificate and no composed verdict.** Version 1.2 dropped both. Accounting supplies balance facts to the registry and to whoever issues certificates.
 - **D35. Withholding credits** are in version 1.0 only and are parked. Advance payments stay.
 - **D36. The chart is pack content. Budgets are data.** The chart and posting rules ship in the pack. Budgets are captured, versioned and approved through requests.
-- **D37. Cutover in two separate switches.** The handoff receiver switches after an import that keeps every journal reference. The registry's balance source switches later, per deployment, once payments reach the ledger there and a comparison agrees. Neither is a flag day.
+- **D37. Cutover in two separate switches.** The handoff receiver switches after an import that keeps every journal reference. The registry's balance source was to switch later, per deployment, once payments reach the ledger there and a comparison agreed. Neither is a flag day. **The second switch is made:** the registry reads the ledger in every deployment and `CIVICLEVY_BALANCE_SOURCE`, the pushed snapshot route and table and the comparison are retired. The comparison listed only registrations with a pushed snapshot and nothing in the service pushed one, so it could never be clean or dirty, and the default left every registry balance gate failing `balance_unavailable`.
 - **D38. The month seal stays.** Version 1.2 chains entries and locks the year. Version 1.0's monthly seal costs one item and gives a monthly proof, so it is kept.
 - **D39. Sequence.** Seven increments (section 12.1). The ledger side of refunds and plans comes last, because nothing else in Release 3 waits on it and its contract leans on a Release 4 plan that is not written yet (D50).
 
@@ -113,7 +113,7 @@ A CI test fails the build if `internal/accounting` or any package under it impor
 | The acknowledgement and refusal builders | `internal/filing/handoff_contract.go:271-299` | Accounting gets its own builders. Filing keeps its parsers. Shared fixtures prove they agree (A0f) |
 | The simulated receiver | `internal/simulated/accounting/receiver.go` | Stays the default until A2g. Kept afterwards as a test double that production wiring refuses (D40) |
 | `OpenAccountingStore` and the outbox source | `internal/wiring/accounting.go` | Point at the real module's migrations (A0e) |
-| The registry's local balance adapter and pushed snapshots | `internal/registration/balance.go`, `balance_snapshot.go` | Unchanged. A wiring adapter is added beside them (A1r, A2f) |
+| The registry's local balance adapter and pushed snapshots | `internal/registration/balance.go`, `balance_snapshot.go` | A wiring adapter was added beside them (A1r). Both were later retired, and the adapter is the registry's only balance source (D37) |
 | The registry's refund task for destination `accounting` | `internal/wiring/delivery.go:153-158` | Unchanged in Release 3. It stays on the local task router until Release 4 takes it (R4-1h) |
 
 ### 1.3 Ports
@@ -124,7 +124,7 @@ Accounting declares each interface it needs. `internal/wiring` implements it ove
 | --- | --- | --- | --- | --- |
 | `BalancePort` | Registry (exists) | Accounting's balance snapshot query | Suspension, deregistration, transfer and succession gates | A1r |
 | `HandoffHistory` | Accounting | Filing's liability handoff query | Importing what the simulation acknowledged | A2c |
-| `SnapshotArchive` | Accounting | The registry's pushed balance snapshots | Comparing the two balance sources | A2f |
+| `SnapshotArchive` | Accounting | The registry's pushed balance snapshots | Comparing the two balance sources | A2f (retired with the pushed snapshots, D37) |
 | `LedgerFacts` | Release 4 (provisional) | Accounting's refundable balance and plan facts queries | Refund and plan eligibility | A6a, A6o |
 | `RegistrationSnapshot` | Accounting | The registry's registration snapshot query | Filling the registration view | A0l |
 
@@ -580,7 +580,7 @@ The registry's and Filing's. Base path `/api/v1`. Paths are nouns. Writes carry 
 | | `GET /api/v1/fiscal-years/{year}`, `POST /api/v1/fiscal-years/{year}/closes`, `GET /api/v1/fiscal-years/{year}/financial-statements` | Year close and statements | A8g to A8l |
 | | `POST /api/v1/revenue-budgets`, `GET /api/v1/revenue-budgets/{budget}`, `GET /api/v1/budget-execution` | Budgets and budget against actuals | A8m, A8n |
 | | `GET /api/v1/accounting-reports/{kind}` | Arrears and refund age reports | A8r, A6p |
-| | `GET /api/v1/accounting-import`, `GET /api/v1/balance-source-comparisons` | Cutover progress and balance comparison | A2c, A2f |
+| | `GET /api/v1/accounting-import`, `GET /api/v1/balance-source-comparisons` | Cutover progress and balance comparison (the comparison is retired, D37) | A2c, A2f |
 | | `GET /api/v1/account-chains/{account}/verification` | Verify an account's hash chain | A8f |
 | Service | `POST /api/v1/simulated-payments/messages`, `POST /api/v1/simulated-audit/messages` | Intake for the simulated senders. Refused unless that sender's mode is `simulated` | A3a, A4m |
 
@@ -881,7 +881,7 @@ Filing treats a repeated acknowledgement whose journal reference differs from th
 | Switch | Values | Default | What it moves | Item |
 | --- | --- | --- | --- | --- |
 | `CIVICLEVY_ACCOUNTING_MODE` | `simulated`, `real` | `simulated` until A2g, then `real` | Who answers Filing's handoffs | A2b, A2g |
-| `CIVICLEVY_BALANCE_SOURCE` | unset, `accounting` | unset: the registry's local adapter | Who answers the registry's balance question | A1r, A2f |
+| `CIVICLEVY_BALANCE_SOURCE` | retired | The ledger answers, always | Who answers the registry's balance question. The switch is made and the setting is gone (D37) | A1r, A2f |
 
 They are separate because the ledger knows what is assessed from the first increment, and knows what is paid only where payment evidence reaches it (S11). A deployment-level mode has a precedent in Filing (`internal/wiring/filing_ports.go:29`).
 
@@ -894,7 +894,7 @@ No step is a flag day, and Filing's contract is the same at every step.
 3. Restart with `CIVICLEVY_ACCOUNTING_MODE=real`. The receiver holds deliveries until a last import pass and its check finish (A2e), then answers. A handoff in flight is retried by the dispatcher and answered once. A handoff the simulation refused is answered when a supervisor retries it.
 4. Going back to `simulated` is refused once the real journal holds a handoff the simulation never saw (A2b, rehearsed by A2h). Before that point it is safe.
 5. Deploy A2g. It makes `real` the default, revokes insert on the simulation's two tables and fails cleanly if step 2 was skipped. The tables stay, read-only.
-6. Later, and separately: when payment evidence reaches the ledger in this deployment and the comparison of A2f lists no disagreement, set `CIVICLEVY_BALANCE_SOURCE=accounting`. The registry's gates then read the journal. The pushed snapshot route stays until the registry removes it.
+6. Made: the registry's gates read the journal in every deployment. The comparison of A2f that was to gate this step could not run, because nothing pushed a snapshot, and the switch, the pushed snapshot route and its table are retired (D37).
 
 ### 8.5 What is kept and what is refused
 
@@ -1301,7 +1301,7 @@ Add the published query that answers a balance for a registration, tax type and 
 
 ### A1r · Registry balance adapter | REG-039, REG-044 | Depends on A1q
 
-Add a wiring adapter that implements the registry's `BalancePort` over the balance snapshot query, selected by `CIVICLEVY_BALANCE_SOURCE=accounting`. The default stays the registry's local adapter. The adapter never falls back to the other source. Run the registry's own validation of a balance answer against it. Outside scope is switching any deployment (A2f).
+Add a wiring adapter that implements the registry's `BalancePort` over the balance snapshot query, selected by `CIVICLEVY_BALANCE_SOURCE=accounting`. (Superseded by D37: the adapter is now the registry's only source and the setting is retired.) The adapter never falls back to another source. Run the registry's own validation of a balance answer against it. Outside scope is switching any deployment (A2f).
 
 - **Builds on (merged):** the registry's `BalancePort` (`internal/registration/balance.go:104-123`, `suspension_adapters.go:102-103`, `service.go:225`).
 - **Done when:**
@@ -1448,6 +1448,8 @@ In mode `real`, the receiver reports unavailable until the import has finished a
 - **Proves:** JL61.
 
 ### A2f · Balance source switch and comparison | REG-039, REG-044 | Depends on A1r
+
+**Retired by D37:** the comparison, the `SnapshotArchive` port, the pushed snapshot route and its table were removed once the switch was made, because nothing in the service pushed a snapshot. What follows is the original item.
 
 Declare the `SnapshotArchive` port over the registry's pushed snapshots. Add a comparison that, for each registration and tax type with a pushed snapshot, sets the ledger's answer at the same cutoff beside it and lists disagreements. The balance source is switched per deployment only when the comparison is clean and payments reach the ledger there. The pushed snapshot route stays in place. Outside scope is removing that route, which is registry work.
 
@@ -3078,7 +3080,7 @@ Make the switch safe. In mode `real` the simulated intake route is refused and P
 - **Done when:**
   - Given the same six payments sent by the simulated sender and by the module in two fresh databases, when both runs end, then receipts, allocations and balances are equal.
   - Given mode `real`, when a message arrives on the simulated route, then it is refused and nothing posts.
-  - Given a deployment switched to `real`, when the ledger's balance source comparison (A2f) is read, then payments captured after the switch appear on both sides.
+  - Given a deployment switched to `real`, when the registry's balance gate reads the ledger, then payments captured after the switch are reflected in the balance.
 - **Proves:** JL60.
 
 ### 10.5 Order within the provisional section
@@ -3427,7 +3429,6 @@ Every version 1.2 requirement, with the Release 3 items and the provisional Rele
 | A tax clearance certificate and a composed eligibility verdict | Dropped by version 1.2 (D34) | A named issuer |
 | Returning unidentified suspense money to its payer | Needs payout details only Payments will hold | Release 4 |
 | An officer terminal interface, and row-level security by office | APIs first (S4). Office scope is in the service (D31) | A frontend plan |
-| Retiring the pushed balance snapshot route | Registry work, after every deployment answers from the ledger | A registry item |
 | Scale rehearsal against the PRD's figures | A separate exercise by S10 | The rehearsal plan, with a charges run and a sweep included as ADR 0005 asks |
 | Expenditure accounting, payroll, assets | Not in the PRD. The revenue ledger is a revenue ledger | A different product |
 | A standalone accounting API document and `/v1/tac`, `/v1/rac` paths | One service and one contract (section 5.4) | A decision to publish a module contract generated from `api/openapi.yaml` |

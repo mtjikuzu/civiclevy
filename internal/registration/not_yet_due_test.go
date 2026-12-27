@@ -18,25 +18,26 @@ import (
 
 const notYetDueAmount = "150.00"
 
-func TestNotYetDueSnapshotIsStoredShownAndReplayed(t *testing.T) {
+func TestNotYetDueFromTheLedgerIsReadAndOmittedReadsAsZero(t *testing.T) {
 	t.Parallel()
 	fx, _, vat := newVATTransfer(t)
-	waiting := seedBalance(t, fx.s, vat, BalanceSnapshotRequest{SourceRevision: "rev-wait", NotYetDue: notYetDueAmount})
-	requireEqual(t, "recorded not yet due", waiting.NotYetDue, notYetDueAmount)
-	requireEqual(t, "recorded kind", waiting.Kind, BalanceKindNone)
-	requireEqual(t, "recorded amount", waiting.Amount, "0.00")
-	requireEqual(t, "stored figure", scalarInt(t, fx.s.store,
-		`SELECT not_yet_due_minor FROM registration_balance_snapshot WHERE registration = $1 AND source_revision = 'rev-wait'`, vat), int64(15000))
-
-	// A snapshot that omits the figure reads as zero.
-	requireEqual(t, "omitted figure", seedBalance(t, fx.s, vat, zeroBalance()).NotYetDue, "0.00")
-
-	// The same revision replays only with the same figure.
-	assertStatus(t, postBalance(t, fx.s, vat, BalanceSnapshotRequest{SourceRevision: "rev-wait", NotYetDue: notYetDueAmount}), http.StatusOK)
-	assertStatus(t, postBalance(t, fx.s, vat, BalanceSnapshotRequest{SourceRevision: "rev-wait", NotYetDue: "1.00"}), http.StatusConflict)
-	for _, bad := range []string{"abc", "-1.00", "1.001"} {
-		assertStatus(t, postBalance(t, fx.s, vat, BalanceSnapshotRequest{NotYetDue: bad}), http.StatusUnprocessableEntity)
+	q := fx.s.svc.balanceQuery(vat, "vat", fixedInstant)
+	seedBalance(t, fx.s, vat, seededBalance{NotYetDue: notYetDueAmount})
+	waiting, err := fx.s.svc.readBalance(t.Context(), q)
+	if err != nil {
+		t.Fatalf("read balance with tax not yet due: %v", err)
 	}
+	requireEqual(t, "read not yet due", waiting.NotYetDue, notYetDueAmount)
+	requireEqual(t, "read kind", waiting.Kind, BalanceKindNone)
+	requireEqual(t, "read amount", waiting.Amount, "0.00")
+
+	// A balance that omits the figure reads as zero.
+	seedBalance(t, fx.s, vat, zeroBalance())
+	settled, err := fx.s.svc.readBalance(t.Context(), q)
+	if err != nil {
+		t.Fatalf("read zero balance: %v", err)
+	}
+	requireEqual(t, "omitted figure", settled.NotYetDue, "0.00")
 }
 
 func TestNotYetDueBlocksDeregistrationUntilPaid(t *testing.T) {
@@ -45,7 +46,7 @@ func TestNotYetDueBlocksDeregistrationUntilPaid(t *testing.T) {
 	now := fx.clock.Now()
 	req := e4cProposeDeregistration(t, fx, "CESS-NOT-YET-DUE")
 
-	seedBalance(t, fx.s, fx.vat.Reference, BalanceSnapshotRequest{NotYetDue: notYetDueAmount})
+	seedBalance(t, fx.s, fx.vat.Reference, seededBalance{NotYetDue: notYetDueAmount})
 	e16hDailyRun(t, fx.s, now.Format(isoDateLayout), "not-yet-due-daily")
 	requireEqual(t, "stored balance gate", e16hClosureGate(t, fx.s, req.Reference),
 		SuspensionCheckFailed+":"+DeregistrationReasonPostedNotYetDue)
@@ -72,7 +73,7 @@ func TestNotYetDueDoesNotBlockSuspensionButIsRecorded(t *testing.T) {
 	req := e3fProposeSuspension(t, fx.s, tokenMakerA, fx.app.Taxpayer.TIN, fx.vat.Reference)
 	first, _, _ := e3fDecisionPaths(fx.app.Taxpayer.TIN, fx.vat.Reference, req.Reference)
 	caseRef := requireSuspensionCaseReference(t, e3fApproveStatus(t, fx.s, first))
-	seedBalance(t, fx.s, fx.vat.Reference, BalanceSnapshotRequest{NotYetDue: notYetDueAmount})
+	seedBalance(t, fx.s, fx.vat.Reference, seededBalance{NotYetDue: notYetDueAmount})
 
 	check := e16hRecordGate(t, fx.s, caseRef, SuspensionCheckBalances)
 	requireEqual(t, "balance gate outcome", check.Outcome, SuspensionCheckPassed)
@@ -89,7 +90,7 @@ func TestNotYetDueDoesNotBlockSuspensionButIsRecorded(t *testing.T) {
 func TestNotYetDueIsAWarningOnOfficeTransfer(t *testing.T) {
 	t.Parallel()
 	fx, _, vat := newVATTransfer(t)
-	seedBalance(t, fx.s, vat, BalanceSnapshotRequest{NotYetDue: notYetDueAmount})
+	seedBalance(t, fx.s, vat, seededBalance{NotYetDue: notYetDueAmount})
 	c := fx.handOver(t)
 	want := []TransferWarning{{Source: "balance", TaxType: "vat", NotYetDue: notYetDueAmount}}
 	requireTrue(t, "handover warnings", slices.Equal(c.Warnings, want))
@@ -100,8 +101,8 @@ func TestNotYetDueBesideADebitOrCreditStaysOnTheWarning(t *testing.T) {
 	fx, _, vat := newVATTransfer(t)
 	svc := fx.s.svc
 	q := svc.balanceQuery(vat, "vat", fixedInstant)
-	seedBalance(t, fx.s, vat, BalanceSnapshotRequest{Debit: "10.00", NotYetDue: notYetDueAmount})
-	w, ok := svc.balanceWarning(t.Context(), fx.s.store, q)
+	seedBalance(t, fx.s, vat, seededBalance{Debit: "10.00", NotYetDue: notYetDueAmount})
+	w, ok := svc.balanceWarning(t.Context(), q)
 	requireTrue(t, "debit and not yet due warning", ok && w == TransferWarning{
 		Source: "balance", TaxType: "vat", BalanceKind: BalanceKindDebit, Amount: "10.00", NotYetDue: notYetDueAmount})
 }
@@ -121,14 +122,14 @@ func TestNotYetDueFromARemoteSourceIsValidated(t *testing.T) {
 	q := s.balanceQuery("reg-1", "vat", time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
 	for name, want := range map[string]string{"": "0.00", "12.5": "12.50", "150.00": "150.00"} {
 		s.balances = notYetDuePort{TaxTypeBalance{NotYetDue: name}}
-		b, err := s.readBalance(t.Context(), nil, q)
+		b, err := s.readBalance(t.Context(), q)
 		if err != nil || b.NotYetDue != want {
 			t.Fatalf("not yet due %q read as %q, %v, want %q", name, b.NotYetDue, err, want)
 		}
 	}
 	for _, bad := range []string{"abc", "-1.00", "1.234"} {
 		s.balances = notYetDuePort{TaxTypeBalance{NotYetDue: bad}}
-		if _, err := s.readBalance(t.Context(), nil, q); !errors.Is(err, ErrBalanceIncomplete) {
+		if _, err := s.readBalance(t.Context(), q); !errors.Is(err, ErrBalanceIncomplete) {
 			t.Fatalf("not yet due %q = %v, want balance_incomplete", bad, err)
 		}
 	}

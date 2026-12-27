@@ -10,7 +10,6 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
-	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 const (
@@ -52,11 +51,10 @@ const (
 )
 
 // a1sStartApp starts the production build with the registry answering its
-// balance question from the real Accounting journal.
+// balance question from the real Accounting journal, as it always does.
 func a1sStartApp(t *testing.T, label string, at time.Time) *app {
 	t.Helper()
-	env := map[string]string{wiring.BalanceSourceEnv: string(wiring.BalanceSourceAccounting)}
-	return startAppWithClock(t, newTestDatabase(t, label).url, nil, deliveryStepped, env, newMutableClock(at))
+	return startAppWithClock(t, newTestDatabase(t, label).url, nil, deliveryStepped, nil, newMutableClock(at))
 }
 
 type a1sParty struct {

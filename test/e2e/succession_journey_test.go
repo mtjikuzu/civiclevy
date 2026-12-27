@@ -37,7 +37,7 @@ type j51State struct {
 	Types       string
 	Profiles    int64
 	History     int64
-	Snapshots   int64
+	Journals    int64
 }
 
 type j51Journey struct {
@@ -67,7 +67,7 @@ func TestJ51SuccessionJourneyThroughProductionRoutes(t *testing.T) {
 		Profiles:    1,
 	}
 	valued := base
-	valued.Snapshots = 1
+	valued.Journals = 2
 	recorded := valued
 	recorded.Succession = "1:incorporation:1:pending:true:" + j.soleFIN
 	recorded.History = 1
@@ -82,7 +82,7 @@ func TestJ51SuccessionJourneyThroughProductionRoutes(t *testing.T) {
 		want j51State
 	}{
 		{"a succession without a supporting reference is refused naming the field", j.refusesMissingSupport, base},
-		{"Accounting posts a zero balance snapshot for the predecessor VAT account", j.postsZeroBalance, valued},
+		{"Accounting posts a return and replaces it with a nil return, and the ledger answers a zero balance for the predecessor VAT account", j.postsZeroBalance, valued},
 		{"a maker records the going-concern incorporation of the sole trader", j.recordsSuccession, recorded},
 		{"the maker cannot approve their own succession record", j.refusesMakerApproval, recorded},
 		{"an independent checker approves the succession and links the company", j.approvesSuccession, approved},
@@ -155,15 +155,8 @@ func (j *j51Journey) refusesMissingSupport() {
 
 func (j *j51Journey) postsZeroBalance() {
 	j.t.Helper()
-	path := "/api/v1/registrations/" + j.soleVAT + "/balance-snapshots"
-	resp := journeyCall(j.t, j.a, "post zero balance", http.MethodPost, path, testTokenService,
-		balanceSnapshotBody(j.t, "post zero balance", j.a, "j51-zero"))
-	journeyStatus(j.t, "post zero balance", resp, http.StatusOK)
-	var snapshot balanceSnapshotView
-	journeyDecode(j.t, "post zero balance", resp, &snapshot)
-	requireJourneyEqual(j.t, "zero balance snapshot",
-		snapshot.Registration+":"+snapshot.TaxType+":"+snapshot.Amount+":"+snapshot.Kind,
-		j.soleVAT+":vat:0.00:none")
+	ledgerPostThenNilReplace(j.t, j.a, j.soleVAT, "J51-ZERO")
+	requireLedgerZero(j.t, j.a, j.soleVAT)
 }
 
 func (j *j51Journey) recordsSuccession() {
@@ -263,7 +256,6 @@ func (j *j51Journey) snapshot() j51State {
 			`SELECT count(*) FROM history_record
 			 WHERE target IN (SELECT reference FROM business_succession WHERE predecessor = $1)
 			   AND action IN ('succession_recorded', 'succession_approved')`, j.soleRef),
-		Snapshots: readJSONCount(j.t, j.a.store,
-			`SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, j.soleVAT),
+		Journals: ledgerJournals(j.t, j.a, j.soleVAT),
 	}
 }

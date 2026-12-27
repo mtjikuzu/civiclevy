@@ -1,26 +1,25 @@
 package registration
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
-// E16h runs through the routes production uses. The simulated Accounting
-// module posts dated snapshots, a maker proposes closure and a checker
-// approves it, and a checker records suspension gates and approves the case.
-// A snapshot counts only when its cutoff falls on the evaluation day and is
-// not after the evaluation instant.
+// E16h runs through the routes production uses. The ledger answers the balance
+// question, a maker proposes closure and a checker approves it, and a checker
+// records suspension gates and approves the case. A balance counts only when
+// its cutoff falls on the evaluation day and is not after the evaluation
+// instant. The tests seed those answers in a stand-in ledger.
 
-func e16hCutoff(at time.Time) string { return at.In(time.UTC).Format(time.RFC3339Nano) }
-
-func e16hSnapshotCount(t *testing.T, s *testServer, registration string) int64 {
-	t.Helper()
-	return scalarInt(t, s.store, `SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, registration)
-}
+func e16hCutoff(at time.Time) time.Time { return at.In(time.UTC) }
 
 // e16hBlocking returns the gate reasons a refused approval reports.
 func e16hBlocking(t *testing.T, rec *httptest.ResponseRecorder) []string {
@@ -56,7 +55,7 @@ func e16hClosureGate(t *testing.T, s *testServer, request string) string {
 }
 
 // e16hPendingSuspension opens a suspension case through the maker proposal
-// and checker approval routes, with no balance evidence posted.
+// and checker approval routes, with no balance evidence seeded.
 func e16hPendingSuspension(t *testing.T, s *testServer, number, given, family string) (string, string) {
 	t.Helper()
 	app := approveBusiness(t, s, number, given, family, "500000.00", []any{})
@@ -91,9 +90,9 @@ func e16hSuspensionApprove(t *testing.T, s *testServer, caseRef string) *httptes
 }
 
 // Closure journey: it starts with no evidence and is refused with a visible
-// reason for missing, previous-day and future-dated evidence. Each post is
-// picked up by the daily recheck route, and approval completes once
-// Accounting posts today's confirmed zero.
+// reason for missing, previous-day and future-dated evidence. Each answer is
+// picked up by the daily recheck route, and approval completes once the
+// ledger answers today's confirmed zero.
 func TestE16hClosureWaitsForDatedBalanceEvidence(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixtureWithoutBalance(t, "000000951", "Una", "Umber")
@@ -103,15 +102,14 @@ func TestE16hClosureWaitsForDatedBalanceEvidence(t *testing.T) {
 
 	steps := []struct {
 		name            string
-		post            *BalanceSnapshotRequest
+		post            *seededBalance
 		status          int
 		outcome, reason string
-		snapshots       int64
 	}{
-		{"no evidence", nil, http.StatusConflict, SuspensionCheckFailed, balanceUnavailable, 0},
-		{"previous day", &BalanceSnapshotRequest{Cutoff: e16hCutoff(now.AddDate(0, 0, -1))}, http.StatusConflict, SuspensionCheckFailed, balanceStale, 1},
-		{"future cutoff", &BalanceSnapshotRequest{Cutoff: e16hCutoff(now.Add(time.Minute))}, http.StatusConflict, SuspensionCheckFailed, balanceStale, 2},
-		{"confirmed zero today", &BalanceSnapshotRequest{}, http.StatusOK, SuspensionCheckPassed, DeregistrationReasonZeroBalance, 3},
+		{"no evidence", nil, http.StatusConflict, SuspensionCheckFailed, balanceUnavailable},
+		{"previous day", &seededBalance{Cutoff: e16hCutoff(now.AddDate(0, 0, -1))}, http.StatusConflict, SuspensionCheckFailed, balanceStale},
+		{"future cutoff", &seededBalance{Cutoff: e16hCutoff(now.Add(time.Minute))}, http.StatusConflict, SuspensionCheckFailed, balanceStale},
+		{"confirmed zero today", &seededBalance{}, http.StatusOK, SuspensionCheckPassed, DeregistrationReasonZeroBalance},
 	}
 	for _, step := range steps {
 		t.Logf("closure approval with %s", step.name)
@@ -126,15 +124,12 @@ func TestE16hClosureWaitsForDatedBalanceEvidence(t *testing.T) {
 				slices.Contains(e16hBlocking(t, rec), SuspensionCheckBalances+":"+step.reason))
 		}
 		requireEqual(t, "stored balance gate", e16hClosureGate(t, fx.s, req.Reference), step.outcome+":"+step.reason)
-		requireEqual(t, "posted snapshots", e16hSnapshotCount(t, fx.s, fx.vat.Reference), step.snapshots)
 	}
 	requireEqual(t, "taxpayer status", scalarString(t, fx.s.store, `SELECT status FROM taxpayer WHERE tin = $1`, fx.app.Taxpayer.TIN), TaxpayerStatusDeregistered)
 	requireEqual(t, "request decision", scalarString(t, fx.s.store,
 		`SELECT decision_state FROM taxpayer_status_request WHERE reference = $1`, req.Reference), TypeStatusRequestApproved)
 	requireEqual(t, "refusal audit rows", scalarInt(t, fx.s.store,
 		`SELECT count(*) FROM audit_record WHERE action = 'refusal' AND reason = 'deregistration clearance blocked'`), int64(3))
-	requireEqual(t, "snapshot audit rows", scalarInt(t, fx.s.store,
-		`SELECT count(*) FROM audit_record WHERE action = $1 AND target = $2`, actionBalanceSnapshotRecorded, fx.vat.Reference), int64(3))
 }
 
 // Registrations of the same type: only the one with a confirmed zero at the
@@ -149,13 +144,13 @@ func TestE16hOnlyConfirmedRegistrationPasses(t *testing.T) {
 	rows := []struct {
 		name, number    string
 		given, family   string
-		post            *BalanceSnapshotRequest
+		post            *seededBalance
 		outcome, reason string
 	}{
-		{"confirmed zero today", "000000951", "Una", "Umber", &BalanceSnapshotRequest{}, SuspensionCheckPassed, ""},
+		{"confirmed zero today", "000000951", "Una", "Umber", &seededBalance{}, SuspensionCheckPassed, ""},
 		{"no evidence", "000000952", "Vic", "Vale", nil, SuspensionCheckFailed, balanceUnavailable},
-		{"previous day", "000000953", "Wes", "Wade", &BalanceSnapshotRequest{Cutoff: e16hCutoff(fixedInstant.AddDate(0, 0, -1))}, SuspensionCheckFailed, balanceStale},
-		{"future cutoff", "000000954", "Xia", "Xu", &BalanceSnapshotRequest{Cutoff: e16hCutoff(fixedInstant.Add(time.Minute))}, SuspensionCheckFailed, balanceStale},
+		{"previous day", "000000953", "Wes", "Wade", &seededBalance{Cutoff: e16hCutoff(fixedInstant.AddDate(0, 0, -1))}, SuspensionCheckFailed, balanceStale},
+		{"future cutoff", "000000954", "Xia", "Xu", &seededBalance{Cutoff: e16hCutoff(fixedInstant.Add(time.Minute))}, SuspensionCheckFailed, balanceStale},
 	}
 	registrations, cases := map[string]string{}, map[string]string{}
 	for _, row := range rows {
@@ -199,7 +194,7 @@ func TestE16hOnlyConfirmedRegistrationPasses(t *testing.T) {
 	requireEqual(t, "case after approval", scalarString(t, s.store, `SELECT state FROM suspension_case WHERE reference = $1`, missingCase), SuspensionCaseStateExecuted)
 
 	confirmed, confirmedCase := registrations["confirmed zero today"], cases["confirmed zero today"]
-	seedBalance(t, s, confirmed, BalanceSnapshotRequest{Cutoff: e16hCutoff(fixedInstant.AddDate(0, 0, -1))})
+	seedBalance(t, s, confirmed, seededBalance{Cutoff: e16hCutoff(fixedInstant.AddDate(0, 0, -1))})
 	blocked = e16hSuspensionApprove(t, s, confirmedCase)
 	assertStatus(t, blocked, http.StatusConflict)
 	requireTrue(t, "superseded evidence blocks approval", slices.Contains(e16hBlocking(t, blocked), SuspensionCheckBalances+":"+SuspensionCheckFailed))
@@ -214,17 +209,12 @@ func TestE16hOnlyConfirmedRegistrationPasses(t *testing.T) {
 }
 
 // Credit of 100 with 30 reserved reads as 70 available, and the reservation
-// stays visible in the stored snapshot and the suspension gate.
+// stays visible in the suspension gate.
 func TestE16hCreditReservationRemainsVisible(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	vat, caseRef := e16hPendingSuspension(t, s, "000000953", "Wes", "Wade")
-	got := seedBalance(t, s, vat, BalanceSnapshotRequest{Credit: "100", ReservedCredit: "30", ActivePlan: "plan-1"})
-	requireEqual(t, "posted snapshot", got.Kind+" "+got.Amount+" reserved "+got.ReservedCredit+" available "+got.AvailableCredit+" "+got.ActivePlan,
-		BalanceKindCredit+" 100.00 reserved 30.00 available 70.00 plan-1")
-	requireEqual(t, "stored components", scalarString(t, s.store,
-		`SELECT debit_minor || ':' || credit_minor || ':' || reserved_credit_minor || ':' || active_plan
-		 FROM registration_balance_snapshot WHERE source_revision = $1`, got.SourceRevision), "0:10000:3000:plan-1")
+	seedBalance(t, s, vat, seededBalance{Credit: "100", ReservedCredit: "30", ActivePlan: "plan-1"})
 
 	check := e16hRecordGate(t, s, caseRef, SuspensionCheckBalances)
 	for field, want := range map[string]string{
@@ -236,81 +226,12 @@ func TestE16hCreditReservationRemainsVisible(t *testing.T) {
 	}
 }
 
-// Unreadable evidence never becomes evidence: each inconsistent post is
-// refused with a field reason, stores nothing and leaves an audit refusal, so
-// the gate stays unavailable. A replayed revision is idempotent and a changed
-// replay conflicts.
-func TestE16hRejectInconsistentEvidence(t *testing.T) {
-	t.Parallel()
-	s := newTestServer(t)
-	vat, caseRef := e16hPendingSuspension(t, s, "000000954", "Xia", "Xu")
-	base := func() map[string]any {
-		return map[string]any{
-			"currency": s.pack.Currency, "cutoff": e16hCutoff(fixedInstant), "source_revision": "rev-bad",
-			"debit": "0", "credit": "0", "reserved_credit": "0",
-		}
-	}
-	cases := []struct {
-		name, field    string
-		value          any
-		pointer, issue string
-	}{
-		{"missing currency", "currency", "", "/currency", reasonMissing},
-		{"other currency", "currency", "XYZ", "/currency", reasonMismatch},
-		{"missing cutoff", "cutoff", "", "/cutoff", reasonMissing},
-		{"unreadable cutoff", "cutoff", "yesterday", "/cutoff", reasonInvalidValue},
-		{"blank revision", "source_revision", " ", "/source_revision", reasonMissing},
-		{"missing debit", "debit", "", "/debit", reasonMissing},
-		{"scale", "debit", "1.001", "/debit", reasonInvalidValue},
-		{"negative", "credit", "-1", "/credit", reasonInvalidValue},
-		{"reservation", "reserved_credit", "30", "/reserved_credit", reasonExceedsAvailable},
-		{"net", "amount", "1", "/amount", reasonMismatch},
-		{"side", "kind", BalanceKindCredit, "/kind", reasonMismatch},
-		{"available", "available_credit", "1", "/available_credit", reasonMismatch},
-		{"notice date", "payment_notice_date", "2026-13-01", "/payment_notice_date", reasonInvalidDate},
-	}
-	for i, tc := range cases {
-		t.Logf("refuse %s", tc.name)
-		body := base()
-		body[tc.field] = tc.value
-		rec := s.request(t, tokenService, http.MethodPost, balanceSnapshotPath(vat), mustJSON(t, body), "")
-		assertStatus(t, rec, http.StatusUnprocessableEntity)
-		issue, ok := findIssue(decodeProblem(t, rec).Errors, tc.pointer)
-		requireTrue(t, tc.name+" names "+tc.pointer, ok)
-		requireEqual(t, tc.name+" reason", issue.Reason, tc.issue)
-		requireEqual(t, "stored snapshots", e16hSnapshotCount(t, s, vat), int64(0))
-		requireEqual(t, "audit refusals", scalarInt(t, s.store,
-			`SELECT count(*) FROM audit_record WHERE purpose = $1 AND outcome = 'failed'`, actionBalanceSnapshotRecorded), int64(i+1))
-	}
-	access := []struct {
-		name, token, registration string
-		status                    int
-	}{
-		{"checker", tokenCheckerA, vat, http.StatusForbidden},
-		{"owner", tokenOwner, vat, http.StatusForbidden},
-		{"unknown registration", tokenService, "typereg-unknown", http.StatusNotFound},
-	}
-	for _, tc := range access {
-		t.Logf("refuse %s", tc.name)
-		assertStatus(t, s.request(t, tc.token, http.MethodPost, balanceSnapshotPath(tc.registration), mustJSON(t, base()), ""), tc.status)
-	}
-	requireEqual(t, "gate without readable evidence", e16hRecordGate(t, s, caseRef, SuspensionCheckBalances).Detail[balanceReasonField], any(balanceUnavailable))
-
-	replay := BalanceSnapshotRequest{SourceRevision: "rev-1"}
-	first := seedBalance(t, s, vat, replay)
-	again := seedBalance(t, s, vat, replay)
-	requireEqual(t, "replay returns the stored post", again.ReceivedAt, first.ReceivedAt)
-	replay.Debit = "5"
-	assertStatus(t, postBalance(t, s, vat, replay), http.StatusConflict)
-	requireEqual(t, "stored snapshots after replay", e16hSnapshotCount(t, s, vat), int64(1))
-}
-
 // Credit with any reservation blocks closure with a visible reason
 // and never dispatches a refund task.
 func TestE16hReservedCreditDoesNotDispatchRefund(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixtureWithoutBalance(t, "000000955", "Yan", "Yew")
-	seedBalance(t, fx.s, fx.vat.Reference, BalanceSnapshotRequest{Credit: "100", ReservedCredit: "30"})
+	seedBalance(t, fx.s, fx.vat.Reference, seededBalance{Credit: "100", ReservedCredit: "30"})
 	req := e4cProposeDeregistration(t, fx, "CESS-RESERVED")
 	rec := e16hClosureApprove(t, fx, req.Reference)
 	assertStatus(t, rec, http.StatusConflict)
@@ -318,4 +239,60 @@ func TestE16hReservedCreditDoesNotDispatchRefund(t *testing.T) {
 	requireEqual(t, "stored balance gate", e16hClosureGate(t, fx.s, req.Reference), SuspensionCheckFailed+":credit_reserved")
 	requireEqual(t, "refund tasks", e4cTaskCount(t, fx, DeregistrationTaskDestinationAccounting, DeregistrationTaskActionRefund), int64(0))
 	requireEqual(t, "refund requests", scalarInt(t, fx.s.store, `SELECT count(*) FROM deregistration_refund_request`), int64(0))
+}
+
+type fixedAnswerPort struct {
+	answer func(BalanceQuery) TaxTypeBalance
+}
+
+func (p fixedAnswerPort) Balance(_ context.Context, q BalanceQuery) (TaxTypeBalance, error) {
+	return p.answer(q), nil
+}
+
+// A ledger answer that cannot be trusted never becomes evidence: an answer for
+// another registration or tax type, without a revision or cutoff, whose
+// components cannot be read, whose reservation exceeds the spendable credit or
+// whose declared totals disagree with its components reads as incomplete.
+func TestE16hInconsistentLedgerAnswerIsIncomplete(t *testing.T) {
+	t.Parallel()
+	s := &Service{pack: &countrypack.Pack{Currency: "ABC", FractionalDigits: 2}}
+	q := s.balanceQuery("reg-1", "vat", time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+	good := func(q BalanceQuery) TaxTypeBalance {
+		return TaxTypeBalance{
+			Registration: q.Registration, TaxType: q.TaxType, Currency: q.Currency, Cutoff: q.Cutoff, SourceRevision: "1",
+			Debit: "0.00", Credit: "0.00", ReservedCredit: "0.00", AvailableCredit: "0.00", Amount: "0.00", Kind: BalanceKindNone,
+		}
+	}
+	cases := map[string]func(*TaxTypeBalance){
+		"other registration": func(b *TaxTypeBalance) { b.Registration = "reg-2" },
+		"other tax type":     func(b *TaxTypeBalance) { b.TaxType = "paye" },
+		"other currency":     func(b *TaxTypeBalance) { b.Currency = "XYZ" },
+		"no cutoff":          func(b *TaxTypeBalance) { b.Cutoff = time.Time{} },
+		"no revision":        func(b *TaxTypeBalance) { b.SourceRevision = " " },
+		"unreadable debit":   func(b *TaxTypeBalance) { b.Debit = "abc" },
+		"negative credit":    func(b *TaxTypeBalance) { b.Credit = "-1.00" },
+		"scale":              func(b *TaxTypeBalance) { b.ReservedCredit = "0.001" },
+		"reservation": func(b *TaxTypeBalance) {
+			b.Credit, b.Amount, b.Kind, b.AvailableCredit, b.ReservedCredit = "10.00", "10.00", BalanceKindCredit, "10.00", "30.00"
+		},
+		"net":                func(b *TaxTypeBalance) { b.Amount = "1.00" },
+		"side":               func(b *TaxTypeBalance) { b.Kind = BalanceKindCredit },
+		"available":          func(b *TaxTypeBalance) { b.AvailableCredit = "1.00" },
+		"missing totals":     func(b *TaxTypeBalance) { b.Amount, b.Kind, b.AvailableCredit = "", "", "" },
+		"unreadable not due": func(b *TaxTypeBalance) { b.NotYetDue = "abc" },
+	}
+	for name, spoil := range cases {
+		s.balances = fixedAnswerPort{answer: func(q BalanceQuery) TaxTypeBalance {
+			b := good(q)
+			spoil(&b)
+			return b
+		}}
+		if _, err := s.readBalance(t.Context(), q); !errors.Is(err, ErrBalanceIncomplete) {
+			t.Errorf("%s: read balance = %v, want balance_incomplete", name, err)
+		}
+	}
+	s.balances = fixedAnswerPort{answer: good}
+	if _, err := s.readBalance(t.Context(), q); err != nil {
+		t.Fatalf("consistent answer = %v, want nil", err)
+	}
 }

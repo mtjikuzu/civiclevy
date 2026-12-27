@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -500,7 +501,6 @@ func NewHandler(svc *Service) http.Handler {
 	mux.Handle("/api/v1/customs/parties/{tin}/changes", h.handleCustomsChange, httproute.POST(servicePartyAccess))
 	mux.Handle("/api/v1/customs/parties/{tin}", h.handleCustomsParty, httproute.GET(servicePartyAccess))
 	mux.Handle("/api/v1/registrations/{registration_reference}/snapshot", h.handleRegistrationSnapshot, httproute.GET(servicePartyAccess))
-	mux.Handle(BalanceSnapshotPath, h.handleBalanceSnapshot, httproute.POST(servicePartyAccess))
 	mux.Handle(RefundSettlementPath, h.handleRefundSettlement, httproute.POST(servicePartyAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/history", h.handleTaxpayerHistory, httproute.GET(taxpayerHistoryAccess))
 	mux.Handle("/api/v1/taxpayers/{tin}/status", h.handleTaxpayerStatus, httproute.GET(partyOwnerOrStaffAccess))
@@ -2140,4 +2140,27 @@ func (h handler) handleReprintReceipt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, receipt)
+}
+
+const reasonClearanceBlocked = "clearance_blocked"
+
+// clearanceBlockedFields names each blocking gate of a refused suspension or
+// closure, as kind:reason, so the refusal shows why it was blocked.
+func clearanceBlockedFields(err error) ([]api.FieldError, bool) {
+	var blocking []string
+	var closure *DeregistrationClearanceBlockedError
+	var suspension *SuspensionBlockedError
+	switch {
+	case errors.As(err, &closure):
+		blocking = closure.Blocking
+	case errors.As(err, &suspension):
+		blocking = suspension.Blocking
+	default:
+		return nil, false
+	}
+	fields := make([]api.FieldError, 0, len(blocking))
+	for _, gate := range slices.Sorted(slices.Values(blocking)) {
+		fields = append(fields, api.FieldError{Pointer: pointerClearance, Reason: reasonClearanceBlocked, Detail: gate})
+	}
+	return fields, true
 }

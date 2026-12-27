@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
@@ -95,19 +94,6 @@ func a1rSeedCase(t *testing.T, st *store.Store, pack *countrypack.Pack, at time.
 	}
 }
 
-func a1rSeedSnapshot(t *testing.T, st *store.Store, pack *countrypack.Pack, at time.Time, debitMinor int64) {
-	t.Helper()
-	_, err := st.Exec(t.Context(), `INSERT INTO registration_balance_snapshot
-		(registration, tax_type, currency, cutoff, source_revision, debit_minor, credit_minor,
-		 reserved_credit_minor, active_plan, unpaid, payment_notice_date, actor, request_id, received_at)
-		VALUES ($1, 'vat', $2, $3, 'rev-pushed', $4, 0, 0, '', false, NULL,
-		        'principal-service', 'req-a1r-seed', $3)`,
-		wiringRegistration, pack.Currency, at, debitMinor)
-	if err != nil {
-		t.Fatalf("seed pushed snapshot: %v", err)
-	}
-}
-
 func a1rPostReturn(t *testing.T, ledger *store.Store, c clock.Clock, pack *countrypack.Pack) {
 	t.Helper()
 	if err := accounting.LoadChart(t.Context(), ledger, pack.Accounting.Chart); err != nil {
@@ -139,24 +125,11 @@ func a1rPostReturn(t *testing.T, ledger *store.Store, c clock.Clock, pack *count
 	}
 }
 
-func a1rEnv(source string) func(string) string {
-	return func(key string) string {
-		if key == BalanceSourceEnv {
-			return source
-		}
-		return ""
-	}
-}
-
 func a1rService(t *testing.T, pack *countrypack.Pack, c clock.Clock,
-	registry, ledger *store.Store, getenv func(string) string,
+	registry, ledger *store.Store,
 ) *registration.Service {
 	t.Helper()
-	source, err := resolveBalanceSource(getenv)
-	if err != nil {
-		t.Fatalf("resolve balance source: %v", err)
-	}
-	opts := withBalancePort(nil, source, ledger, pack)
+	opts := withBalancePort(nil, ledger, pack)
 	return registration.NewService(registry, pack, nil, nil, nil, c, opts...)
 }
 
@@ -189,14 +162,15 @@ func a1rGateView(t *testing.T, svc *registration.Service) registration.Suspensio
 	return view
 }
 
-func TestA1rAccountingBalanceSourceSeesPostedReturnDebit(t *testing.T) {
+// The shipped build answers the registry's balance question from the ledger
+// with no setting: a posted return reads as a debit.
+func TestA1rBuildReadsPostedReturnDebitFromTheLedger(t *testing.T) {
 	t.Parallel()
 	_, registry, filingStore, ledger := openAccountingModuleStores(t)
 	c, pack := a1rPack(t)
 	at := c.Now()
 	a1rSeedCase(t, registry, pack, at)
 	env := fullEnvironment(t)
-	env[BalanceSourceEnv] = string(BalanceSourceAccounting)
 	services, err := Build(registry, pack, c, func(key string) string { return env[key] },
 		slog.New(slog.DiscardHandler), WithFilingStore(filingStore), WithAccountingStore(ledger))
 	if err != nil {
@@ -264,7 +238,7 @@ func TestA1rIncompleteLedgerFailsBalanceGate(t *testing.T) {
 		VALUES ('HO-A1R', 'urn:civiclevy:filing', repeat('a', 64), '["x"]'::jsonb, 'JRN-A1R', $1)`, at); err != nil {
 		t.Fatalf("mark ledger import unfinished: %v", err)
 	}
-	svc := a1rService(t, pack, c, registry, ledger, a1rEnv(string(BalanceSourceAccounting)))
+	svc := a1rService(t, pack, c, registry, ledger)
 
 	check := a1rGate(t, svc)
 	if check.Outcome != registration.SuspensionCheckFailed {
@@ -278,14 +252,12 @@ func TestA1rIncompleteLedgerFailsBalanceGate(t *testing.T) {
 	}
 }
 
-func TestA1rUnavailableLedgerDoesNotReadPushedSnapshot(t *testing.T) {
+func TestA1rUnavailableLedgerFailsBalanceGate(t *testing.T) {
 	t.Parallel()
 	registry, _ := a1rStores(t)
 	c, pack := a1rPack(t)
-	at := c.Now()
-	a1rSeedCase(t, registry, pack, at)
-	a1rSeedSnapshot(t, registry, pack, at, 4250000)
-	svc := a1rService(t, pack, c, registry, nil, a1rEnv(string(BalanceSourceAccounting)))
+	a1rSeedCase(t, registry, pack, c.Now())
+	svc := a1rService(t, pack, c, registry, nil)
 
 	check := a1rGate(t, svc)
 	if check.Outcome != registration.SuspensionCheckFailed {
@@ -297,72 +269,12 @@ func TestA1rUnavailableLedgerDoesNotReadPushedSnapshot(t *testing.T) {
 	if view := a1rGateView(t, svc); view.SuspensionPermitted {
 		t.Fatalf("suspension permitted without ledger: %+v", view)
 	}
-	var snapshots int
-	if err := registry.QueryRow(t.Context(),
-		`SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, wiringRegistration).Scan(&snapshots); err != nil {
-		t.Fatalf("count pushed snapshots: %v", err)
-	}
-	if snapshots != 1 {
-		t.Fatalf("pushed snapshots = %d, want the seeded one still present", snapshots)
-	}
 }
 
-func TestA1rDefaultBalanceSourceKeepsLocalSnapshotAdapter(t *testing.T) {
-	t.Parallel()
-	registry, _ := a1rStores(t)
-	c, pack := a1rPack(t)
-	at := c.Now()
-	a1rSeedCase(t, registry, pack, at)
-	a1rSeedSnapshot(t, registry, pack, at, 4250000)
-	svc := a1rService(t, pack, c, registry, nil, a1rEnv(""))
-
-	check := a1rGate(t, svc)
-	if check.Outcome != registration.SuspensionCheckPassed {
-		t.Fatalf("balances gate = %+v, want passed from pushed snapshot", check)
-	}
-	if check.Detail["kind"] != registration.BalanceKindDebit || check.Detail["amount"] != wiringAmount {
-		t.Fatalf("gate detail = %v, want debit %s", check.Detail, wiringAmount)
-	}
-}
-
-func TestA1rBalanceSourceSelectionAndAdapterErrors(t *testing.T) {
+func TestA1rAccountingBalanceAdapterErrors(t *testing.T) {
 	t.Parallel()
 	c, pack := a1rPack(t)
-	assertBalanceSourceSelection(t)
-	assertBalanceSourceBuildRefusal(t, pack, c)
 	assertAccountingBalanceAdapterErrors(t, pack, c)
-}
-
-func assertBalanceSourceSelection(t *testing.T) {
-	t.Helper()
-	for input, want := range map[string]BalanceSource{
-		"":                              BalanceSourceLocal,
-		string(BalanceSourceAccounting): BalanceSourceAccounting,
-	} {
-		got, err := resolveBalanceSource(func(key string) string {
-			if key == BalanceSourceEnv {
-				return input
-			}
-			return ""
-		})
-		if err != nil || got != want {
-			t.Fatalf("resolveBalanceSource(%q) = %q, %v; want %q", input, got, err, want)
-		}
-	}
-	if source, err := resolveBalanceSource(nil); err != nil || source != BalanceSourceLocal {
-		t.Fatalf("resolveBalanceSource(nil) = %q, %v; want local", source, err)
-	}
-	if _, err := resolveBalanceSource(a1rEnv("snapshot")); err == nil || !strings.Contains(err.Error(), "unsupported source") {
-		t.Fatalf("resolveBalanceSource(snapshot) = %v, want unsupported source", err)
-	}
-}
-
-func assertBalanceSourceBuildRefusal(t *testing.T, pack *countrypack.Pack, c clock.Clock) {
-	t.Helper()
-	if _, err := Build(nil, pack, c, a1rEnv("snapshot"),
-		slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), "configure balance source") {
-		t.Fatalf("Build with unknown balance source = %v, want configuration refusal", err)
-	}
 }
 
 func assertAccountingBalanceAdapterErrors(t *testing.T, pack *countrypack.Pack, c clock.Clock) {
@@ -377,7 +289,7 @@ func assertAccountingBalanceAdapterErrors(t *testing.T, pack *countrypack.Pack, 
 	if _, err := newAccountingBalanceAdapter(nil, pack).Balance(t.Context(), q); !errors.Is(err, registration.ErrBalanceUnavailable) {
 		t.Fatalf("nil ledger balance = %v, want balance unavailable", err)
 	}
-	if got := withBalancePort(nil, BalanceSourceLocal, nil, pack); len(got) != 0 {
-		t.Fatalf("local balance source attached %d ports", len(got))
+	if got := withBalancePort(nil, nil, pack); len(got) != 1 {
+		t.Fatalf("balance port options = %d, want the ledger adapter", len(got))
 	}
 }

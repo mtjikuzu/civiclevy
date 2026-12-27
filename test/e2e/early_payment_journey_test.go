@@ -10,7 +10,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
-	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 const (
@@ -24,10 +23,7 @@ const (
 // Accounting ledger and Payments simulated, stepping delivery by hand.
 func epStartApp(t *testing.T, label string) *app {
 	t.Helper()
-	env := map[string]string{
-		wiring.BalanceSourceEnv: string(wiring.BalanceSourceAccounting),
-		payments.ModeEnv:        payments.ModeSimulated,
-	}
+	env := map[string]string{payments.ModeEnv: payments.ModeSimulated}
 	return startAppWithClock(t, newTestDatabase(t, label).url, nil, deliveryStepped, env, newMutableClock(testInstant))
 }
 
