@@ -6,8 +6,39 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/allocation"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
+
+type advanceCredit struct {
+	id          int64
+	effectiveOn string
+	available   domain.Money
+}
+
+// Advance credits are matched by the period they were earmarked for, not by
+// the account's other debt.
+func advanceCredits(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, a advanceApplication) ([]advanceCredit, error) {
+	rows, err := tx.Query(ctx, `SELECT c.id,c.effective_on::text,b.available_minor
+		FROM credit c JOIN credit_balance b ON b.credit_id=c.id
+		WHERE c.account_id=$1 AND c.origin='advance' AND c.earmark IS NOT NULL
+		  AND c.period_start=$2::text::date AND c.period_end=$3::text::date
+		  AND b.available_minor>0 ORDER BY c.effective_on,c.id`,
+		a.accountID, a.periodStart, a.periodEnd)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (advanceCredit, error) {
+		var c advanceCredit
+		var minor int64
+		if err := row.Scan(&c.id, &c.effectiveOn, &minor); err != nil {
+			return c, err
+		}
+		m, err := domain.NewMoney(pack.Currency, pack.FractionalDigits, minor)
+		c.available = m
+		return c, err
+	})
+}
 
 // A4k owns hold storage. An account-wide hold blocks every liability.
 // Once the table exists, any error reading it aborts the posting.
@@ -27,17 +58,22 @@ func (a *allocationPosting) collectionHolds(ctx context.Context) ([]int64, error
 }
 
 func (a *allocationPosting) openComponents(ctx context.Context) ([]allocation.Component, map[string]int64, error) {
-	held, err := a.collectionHolds(ctx)
-	if err != nil {
-		return nil, nil, err
+	var held []int64
+	var err error
+	if a.liabilityID == 0 {
+		held, err = a.collectionHolds(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	rows, err := a.tx.Query(ctx, `SELECT l.id,l.liability_reference,l.origin,l.period_start::text,l.period_end::text,
 		(SELECT due_on::text FROM liability_due_date WHERE liability_id=l.id ORDER BY recorded_at DESC,id DESC LIMIT 1),
 		b.component,b.debit_minor-b.credit_minor
 		FROM liability l JOIN liability_balance b ON b.liability_id=l.id
 		WHERE l.account_id=$1 AND b.debit_minor>b.credit_minor
+		AND ($3::bigint=0 OR l.id=$3)
 		AND NOT EXISTS (SELECT FROM unnest($2::bigint[]) held(id) WHERE held.id IN (0,l.id))`,
-		a.grant.Credit.AccountID, held)
+		a.grant.Credit.AccountID, held, a.liabilityID)
 	if err != nil {
 		return nil, nil, err
 	}
