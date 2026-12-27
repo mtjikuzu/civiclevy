@@ -22,6 +22,18 @@ func LatePaymentPenalty(pack *countrypack.Pack, timeline PrincipalTimeline, thro
 	if pack == nil || len(timeline) == 0 {
 		return charge.Result{}, domain.ErrInvalid
 	}
+	penalty, ok := penaltyFor(pack, latePaymentPenaltyKind)
+	if !ok {
+		return charge.Result{}, countrypack.ErrMissingPolicy
+	}
+	original := timeline[0].From
+	timeline = timeline.afterExtension(latePaymentPenaltyComponent)
+	// The job can already be accruing interest on the new due day.
+	// Tax is only overdue after that day, as for an unextended liability.
+	if through == timeline[0].From && through > original {
+		zero, err := packMoney(pack, 0)
+		return charge.Result{Amount: zero}, err
+	}
 	periods := make([]charge.PenaltyPeriod, len(timeline))
 	for i, segment := range timeline {
 		held := segment.Held.Penalty
@@ -30,10 +42,6 @@ func LatePaymentPenalty(pack *countrypack.Pack, timeline PrincipalTimeline, thro
 			Stopped:   segment.Stops.StopsPenalty && (held == 0 || held == segment.Unpaid.MinorUnits()),
 			HeldMinor: held,
 		}
-	}
-	penalty, ok := penaltyFor(pack, latePaymentPenaltyKind)
-	if !ok {
-		return charge.Result{}, countrypack.ErrMissingPolicy
 	}
 	return penalty.MonthlyPenalty(periods, through)
 }
@@ -56,14 +64,15 @@ func (s *Service) BringLatePaymentPenaltyUpToDate(ctx context.Context, tx pgx.Tx
 	if day < timeline[0].From {
 		return 0, nil
 	}
-	basis, err := packMoney(pack, timeline[0].Unpaid.MinorUnits()-timeline[0].Held.Penalty)
+	first := timeline.chargeStart(latePaymentPenaltyComponent, day)
+	basis, err := packMoney(pack, first.Unpaid.MinorUnits()-first.Held.Penalty)
 	if err != nil {
 		return 0, err
 	}
 	return s.PostCharge(ctx, tx, ChargeRequest{
 		LiabilityReference: liabilityReference,
 		Component:          latePaymentPenaltyComponent,
-		CoversFrom:         timeline[0].From,
+		CoversFrom:         first.From,
 		CoversTo:           day,
 		Basis:              basis,
 		Due:                result.Amount,

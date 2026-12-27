@@ -180,7 +180,7 @@ func nextChargeLiability(ctx context.Context, tx pgx.Tx, day string, cutoff time
 		JOIN liability_balance b ON b.liability_id=l.id AND b.component='TAXLB'
 		WHERE l.id > $1 AND b.debit_minor > b.credit_minor
 		  AND (SELECT d.due_on FROM liability_due_date d
-		       WHERE d.liability_id=l.id AND d.recorded_at <= $3
+		       WHERE d.liability_id=l.id AND d.recorded_at <= $3 AND d.cause <> 'payment_extension'
 		       ORDER BY d.recorded_at DESC, d.id DESC LIMIT 1) < $2::text::date
 		ORDER BY l.id LIMIT 1`, after, day, cutoff).Scan(&item.ID, &item.Reference)
 	if errors.Is(err, pgx.ErrNoRows) {
