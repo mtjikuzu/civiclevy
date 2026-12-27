@@ -1042,6 +1042,110 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayer-accounts/{account}/receipts:
+    get:
+      operationId: get_api_v1_taxpayer_accounts_account_receipts
+      tags: [Accounting]
+      summary: Read an account's receipts
+      description: Returns the account's applied receipts ordered by value date and receipt reference. Another taxpayer's account returns 404. Officer reads are protected reads.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+      responses:
+        '200':
+          description: Receipts on a taxpayer account
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReceiptSummary' }
+              example:
+                - { receipt_reference: RCT-1, payment_reference: PAY-12, account_reference: 'ACC-1', amount: '125.25', currency: example, value_on: '2026-12-12', channel: bank_transfer, bank_account: collections, state: applied, revision: 1 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/receipts/{receipt}:
+    get:
+      operationId: get_api_v1_receipts_receipt
+      tags: [Accounting]
+      summary: Read one receipt and where its money went
+      description: Returns the receipt with its allocations in posting order, the net allocated amount and the unspent remainder. An allocation reversal appears beside its original and names the journal of the allocation it reverses. The allocated and unspent amounts sum to the receipt amount. Another taxpayer's receipt returns 404.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: receipt, in: path, required: true, schema: { type: string }, example: RCT-1 }
+      responses:
+        '200':
+          description: Read a receipt with its allocations
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReceiptDetail' }
+              example:
+                receipt_reference: RCT-1
+                payment_reference: PAY-12
+                account_reference: 'ACC-1'
+                amount: '125.25'
+                currency: example
+                value_on: '2026-12-12'
+                channel: bank_transfer
+                bank_account: collections
+                state: applied
+                revision: 1
+                source: 'urn:civiclevy:payments'
+                registration_reference: 'CLREG-0000000000000001'
+                tax_type: vat
+                allocations:
+                  - { journal_reference: JRN-000002, liability_reference: LIAB-42, component: TAXLB, amount: '100.00' }
+                allocated: '100.00'
+                unspent: '25.25'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayer-accounts/{account}/credits:
+    get:
+      operationId: get_api_v1_taxpayer_accounts_account_credits
+      tags: [Accounting]
+      summary: Read an account's credits
+      description: Returns the account's credits ordered by effective date and credit reference, each with its granted, spent and unspent amounts. Reserved amounts are not included. Another taxpayer's account returns 404. Officer reads are protected reads.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for this tax type today, or an officer with read_account in the registration office.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+      responses:
+        '200':
+          description: Credits on a taxpayer account
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CreditSummary' }
+              example:
+                - { credit_reference: CR-1, account_reference: 'ACC-1', currency: example, origin: payment, origin_reference: PAY-12, effective_on: '2026-12-12', swept: false, granted: '125.25', spent: '100.00', unspent: '25.25' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/liabilities/{liability}:
     get:
       operationId: get_api_v1_liabilities_liability
@@ -1291,8 +1395,8 @@ paths:
     post:
       operationId: post_api_v1_bank_statements
       tags: [Accounting]
-      summary: Load a CSV bank statement for a pack bank account
-      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. The sequence number continues the bank account statement sequence from 1. The opening balance must equal the previous statement closing balance and the lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference answers 422 duplicate_entry_reference at /lines, and lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
+      summary: Load a CSV or ISO 20022 camt.053 XML bank statement for a pack bank account
+      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. An ISO 20022 camt.053 XML statement in a known camt.053 namespace must carry ElctrncSeqNb, booked balances OPBD and CLBD, and booked entries; an unknown namespace answers 422 file_format_unknown at /file and a missing or malformed element answers 422 file_malformed at /file. The sequence number continues the bank account statement sequence from 1. The opening balance must equal the previous statement closing balance and the lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference answers 422 duplicate_entry_reference at /lines, and lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -1310,7 +1414,7 @@ paths:
               required: [bank_account, file]
               properties:
                 bank_account: { type: string, description: Bank code from the pack. An unknown code gives bank_account_unknown at /bank_account. }
-                file: { type: string, format: binary, description: CSV statement file. }
+                file: { type: string, format: binary, description: CSV or ISO 20022 camt.053 XML statement file. }
             example:
               bank_account: collections
               file: |-
@@ -13659,11 +13763,13 @@ components:
         target: {$ref: '#/components/schemas/PaymentTarget'}
     PaymentTarget:
       type: object
-      description: Supply a registration and tax type together, a liability, a plan or a purpose. Omit target for unidentified evidence.
+      description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. Omit target for unidentified evidence.
       properties:
         registration_reference: {type: string, minLength: 1}
         tax_type: {type: string, minLength: 1}
         liability_reference: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
         plan_reference: {type: string, minLength: 1}
         purpose: {type: string, minLength: 1}
     PrintItem:
@@ -14241,6 +14347,78 @@ components:
         effective_to: { type: string, format: date-time }
         state: { type: string, enum: [active, lifted] }
         revision: { type: integer, minimum: 0 }
+    ReceiptSummary:
+      type: object
+      required: [receipt_reference, payment_reference, account_reference, amount, currency, value_on, channel, bank_account, state, revision]
+      properties:
+        receipt_reference: { type: string, example: RCT-1 }
+        payment_reference: { type: string, example: PAY-12 }
+        account_reference: { type: string, example: 'ACC-1' }
+        amount: { type: string, example: '125.25' }
+        currency: { type: string, example: example }
+        value_on: { type: string, format: date }
+        channel: { type: string, example: bank_transfer }
+        bank_account: { type: string, example: collections }
+        purpose: { type: string }
+        state: { type: string, enum: [applied, suspense] }
+        revision: { type: integer, minimum: 1 }
+    ReceiptAllocation:
+      type: object
+      required: [journal_reference, liability_reference, component, amount]
+      properties:
+        journal_reference: { type: string, example: JRN-000002 }
+        liability_reference: { type: string, example: LIAB-42 }
+        component: { type: string, example: TAXLB }
+        amount: { type: string, example: '100.00' }
+        reverses_journal_reference: { type: string, example: JRN-000002 }
+        reversed_by_journal_reference: { type: string, example: JRN-000004 }
+    ReceiptDetail:
+      type: object
+      required: [receipt_reference, payment_reference, account_reference, amount, currency, value_on, channel, bank_account, state, revision, source, registration_reference, tax_type, allocations, allocated, unspent]
+      properties:
+        receipt_reference: { type: string, example: RCT-1 }
+        payment_reference: { type: string, example: PAY-12 }
+        account_reference: { type: string, example: 'ACC-1' }
+        amount: { type: string, example: '125.25' }
+        currency: { type: string, example: example }
+        value_on: { type: string, format: date }
+        channel: { type: string, example: bank_transfer }
+        bank_account: { type: string, example: collections }
+        purpose: { type: string }
+        state: { type: string, enum: [applied, suspense] }
+        revision: { type: integer, minimum: 1 }
+        source: { type: string, example: 'urn:civiclevy:payments' }
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        original_currency: { type: string }
+        original_amount: { type: string, example: '100.00' }
+        settled_amount: { type: string, example: '1850.00' }
+        fx_rate: { type: string, example: '18.50' }
+        liability_reference: { type: string, example: LIAB-42 }
+        plan_reference: { type: string }
+        payer_text: { type: string }
+        allocations:
+          type: array
+          items: { $ref: '#/components/schemas/ReceiptAllocation' }
+        allocated: { type: string, example: '100.00' }
+        unspent: { type: string, example: '25.25' }
+    CreditSummary:
+      type: object
+      required: [credit_reference, account_reference, currency, origin, origin_reference, effective_on, swept, granted, spent, unspent]
+      properties:
+        credit_reference: { type: string, example: CR-1 }
+        account_reference: { type: string, example: 'ACC-1' }
+        currency: { type: string, example: example }
+        origin: { type: string, enum: [payment, assessment, advance, reallocation, set_off, suspense_clearance, refund_interest] }
+        origin_reference: { type: string, example: PAY-12 }
+        effective_on: { type: string, format: date }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        earmark: { type: string }
+        swept: { type: boolean }
+        granted: { type: string, example: '125.25' }
+        spent: { type: string, example: '100.00' }
+        unspent: { type: string, example: '25.25' }
     AccountStatement:
       type: object
       required: [account_reference, currency, from, to, opening_balance, lines, closing_balance]

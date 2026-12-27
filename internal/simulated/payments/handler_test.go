@@ -105,7 +105,9 @@ func TestPaymentTargetsAndRequiredFields(t *testing.T) {
 	if err := json.Unmarshal([]byte(clearedBody), &in); err != nil {
 		t.Fatal(err)
 	}
-	for _, target := range []Target{{PlanReference: "PLAN-1"}, {Purpose: "tax"}, {LiabilityReference: "LIA-1"}, {RegistrationReference: "REG-1", TaxType: "vat"}} {
+	for _, target := range []Target{{PlanReference: "PLAN-1"}, {Purpose: "tax"}, {LiabilityReference: "LIA-1"},
+		{RegistrationReference: "REG-1", TaxType: "vat"},
+		{RegistrationReference: "REG-1", TaxType: "vat", PeriodStart: "2026-03-01", PeriodEnd: "2026-04-01"}} {
 		in.Target = &target
 		p, issues := BuildPaymentCleared(in, 2)
 		if len(issues) > 0 || p.Target == nil || *p.Target != target {
@@ -115,7 +117,11 @@ func TestPaymentTargetsAndRequiredFields(t *testing.T) {
 			t.Error("registration did not determine ordering")
 		}
 	}
-	for _, target := range []Target{{}, {RegistrationReference: "REG-1"}, {TaxType: "vat"}, {Purpose: " "}} {
+	for _, target := range []Target{{}, {RegistrationReference: "REG-1"}, {TaxType: "vat"}, {Purpose: " "},
+		{RegistrationReference: "REG-1", TaxType: "vat", PeriodStart: "2026-03-01"},
+		{RegistrationReference: "REG-1", TaxType: "vat", PeriodStart: "2026-04-01", PeriodEnd: "2026-03-01"},
+		{PeriodStart: "2026-03-01", PeriodEnd: "2026-04-01"},
+		{RegistrationReference: "REG-1", TaxType: "vat", PeriodStart: "2026-02-31", PeriodEnd: "2026-04-01"}} {
 		in.Target = &target
 		if _, issues := BuildPaymentCleared(in, 2); len(issues) != 1 || issues[0].Pointer != "/target" {
 			t.Errorf("target %+v: %v", target, issues)

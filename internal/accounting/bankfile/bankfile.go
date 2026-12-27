@@ -32,6 +32,7 @@ type Line struct {
 // Validation reasons carried by a parse error.
 const (
 	ReasonFileMalformed           = "file_malformed"
+	ReasonFileFormatUnknown       = "file_format_unknown"
 	ReasonDuplicateEntryReference = "duplicate_entry_reference"
 	ReasonStatementTotalMismatch  = "statement_total_mismatch"
 )
@@ -60,6 +61,16 @@ var (
 	statementHeader = []string{"sequence_no", "statement_on", "opening_balance", "closing_balance"}
 	lineHeader      = []string{"entry_reference", "value_on", "amount", "reference_text"}
 )
+
+// Parse reads a CSV or camt.053 XML statement at the pack money scale. The
+// file format is chosen from the content.
+func Parse(data []byte, scale int) (Statement, error) {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	if bytes.HasPrefix(trimmed, []byte("<")) {
+		return ParseXML(data, scale)
+	}
+	return ParseCSV(data, scale)
+}
 
 // ParseCSV reads a CSV statement at the pack money scale. The file has a
 // statement header and row, then a line header and one row per entry.
@@ -112,19 +123,28 @@ func parseStatementRow(row []string, scale int) (Statement, error) {
 
 func parseLines(rows [][]string, scale int) ([]Line, error) {
 	lines := make([]Line, 0, len(rows))
-	references := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		line, err := parseLine(row, scale)
 		if err != nil {
 			return nil, err
 		}
-		if references[line.EntryReference] {
-			return nil, issue(pointerLines, ReasonDuplicateEntryReference, "each statement line must have a unique entry_reference")
-		}
-		references[line.EntryReference] = true
 		lines = append(lines, line)
 	}
+	if err := uniqueReferences(lines); err != nil {
+		return nil, err
+	}
 	return lines, nil
+}
+
+func uniqueReferences(lines []Line) error {
+	references := make(map[string]bool, len(lines))
+	for _, line := range lines {
+		if references[line.EntryReference] {
+			return issue(pointerLines, ReasonDuplicateEntryReference, "each statement line must have a unique entry_reference")
+		}
+		references[line.EntryReference] = true
+	}
+	return nil
 }
 
 func parseLine(row []string, scale int) (Line, error) {

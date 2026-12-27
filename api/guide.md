@@ -665,6 +665,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
 | GET | `/api/v1/taxpayer-accounts/{account}/liabilities` | `get_api_v1_taxpayer_accounts_account_liabilities` |
+| GET | `/api/v1/taxpayer-accounts/{account}/receipts` | `get_api_v1_taxpayer_accounts_account_receipts` |
+| GET | `/api/v1/receipts/{receipt}` | `get_api_v1_receipts_receipt` |
+| GET | `/api/v1/taxpayer-accounts/{account}/credits` | `get_api_v1_taxpayer_accounts_account_credits` |
 | GET | `/api/v1/liabilities/{liability}` | `get_api_v1_liabilities_liability` |
 | GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
@@ -2493,6 +2496,21 @@ record. The active office must cover every taxpayer account disclosed.
 An account in another office returns 404 and hides the entire journal.
 If Accounting has yet to learn the office, it returns 403 `office_scope_unknown`.
 
+`GET /api/v1/taxpayer-accounts/ACC-1/receipts` lists the account's receipts in
+value-date order. `GET /api/v1/receipts/RCT-1` shows where the money went:
+each allocation names its journal, liability and component, and a reversed
+allocation appears beside the original with the reversing journal reference.
+The reply also carries the net `allocated` amount and the `unspent` remainder,
+which together equal the receipt `amount`. A receipt held in suspense has no
+allocations and holds the whole amount.
+
+`GET /api/v1/taxpayer-accounts/ACC-1/credits` lists the account's credits in
+effective-date order with `granted`, `spent` and `unspent` amounts. Reserved
+amounts are not included. Each read follows the same scope rules as the
+account: the owner, an agent with a current `read_account` mandate, or an
+officer in the account's office. Another taxpayer's account or receipt returns
+404.
+
 ## Ledger chart
 
 Officers with the pack's `read_account` permission and an assigned office can
@@ -2566,11 +2584,15 @@ reconciliation returns `409` with `reconciliation_locked`.
 ## Bank statements
 
 Treasury officers with `reconcile_bank` permission and an assigned office load
-a CSV statement with `POST /api/v1/bank-statements` as a multipart request
-carrying `bank_account` and a `file` part. The CSV starts with
-`sequence_no,statement_on,opening_balance,closing_balance` and one statement
-row, then `entry_reference,value_on,amount,reference_text` and one row per
-entry. Signed amounts are decimal strings at the pack scale.
+a CSV or ISO 20022 camt.053 XML statement with `POST /api/v1/bank-statements`
+as a multipart request carrying `bank_account` and a `file` part. The CSV starts
+with `sequence_no,statement_on,opening_balance,closing_balance` and one
+statement row, then `entry_reference,value_on,amount,reference_text` and one row
+per entry. Signed amounts are decimal strings at the pack scale. A booked
+end-of-day camt.053 XML statement carries `ElctrncSeqNb`, booked balances `OPBD`
+and `CLBD`, and booked entries; an unknown XML namespace returns
+`422 file_format_unknown` at `/file`, and a missing or malformed element returns
+`422 file_malformed` at `/file` naming that element.
 
 Each bank account loads statements in sequence from 1. An already loaded file
 returns `409 statement_already_loaded`; a skipped or repeated sequence returns
@@ -2679,7 +2701,12 @@ problem reports, refund instructions and plan instructions. It does not capture 
 ```
 
 Omit `target` for unidentified payments. A target may specify a registration
-and tax type together, `liability_reference`, `plan_reference` or `purpose`.
+and tax type together, `liability_reference`, a period (`period_start` and
+`period_end` beside the registration and tax type), `plan_reference` or `purpose`.
+When `accounting.allocation.earmarking` is true, a liability or period target
+clears first in component order, then the rest follows the ordinary policy. A
+target the ledger cannot find still applies to the account and records
+`earmark_not_found` on the receipt.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.

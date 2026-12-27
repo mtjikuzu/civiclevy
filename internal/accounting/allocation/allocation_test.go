@@ -214,6 +214,43 @@ func TestRejectsAmbiguousOrInvalidInputsBeforeApplyingCredit(t *testing.T) {
 	}
 }
 
+func TestEarmarkClearsTargetFirstThenOrdinaryPolicy(t *testing.T) {
+	t.Parallel()
+	policy := Policy{Tiers: []Tier{DueDate}, ComponentOrder: []string{interest, tax}}
+	jan := Component{LiabilityReference: "JAN", Code: tax, DueDate: "2026-02-25",
+		PeriodStart: "2026-01-01", PeriodEnd: "2026-02-01", Open: money(t, 300)}
+	marTax := Component{LiabilityReference: "MAR", Code: tax, DueDate: "2026-04-25",
+		PeriodStart: "2026-03-01", PeriodEnd: "2026-04-01", Open: money(t, 100)}
+	marInterest := Component{LiabilityReference: "MAR", Code: interest, DueDate: "2026-04-25",
+		PeriodStart: "2026-03-01", PeriodEnd: "2026-04-01", Open: money(t, 50)}
+	open := []Component{jan, marTax, marInterest}
+	got, err := AllocateEarmarked(open, money(t, 400), policy,
+		Earmark{PeriodStart: "2026-03-01", PeriodEnd: "2026-04-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Allocation{
+		{LiabilityReference: "MAR", Component: interest, Amount: money(t, 50)},
+		{LiabilityReference: "MAR", Component: tax, Amount: money(t, 100)},
+		{LiabilityReference: "JAN", Component: tax, Amount: money(t, 250)},
+	}
+	if !slices.Equal(got.Allocations, want) || got.Remainder != money(t, 0) ||
+		!slices.Equal(got.Open, []Component{{LiabilityReference: "JAN", Code: tax, DueDate: "2026-02-25",
+			PeriodStart: "2026-01-01", PeriodEnd: "2026-02-01", Open: money(t, 50)}}) {
+		t.Fatalf("earmarked allocation = %+v", got)
+	}
+	byLiability, err := AllocateEarmarked(open, money(t, 50), policy, Earmark{LiabilityReference: "MAR"})
+	if err != nil || len(byLiability.Allocations) != 1 ||
+		byLiability.Allocations[0] != (Allocation{LiabilityReference: "MAR", Component: interest, Amount: money(t, 50)}) {
+		t.Fatalf("liability earmark = %+v, %v", byLiability, err)
+	}
+	missing, err := AllocateEarmarked(open, money(t, 100), policy, Earmark{LiabilityReference: "NONE"})
+	ordinary := allocate(t, open, 100, policy)
+	if err != nil || !slices.Equal(missing.Allocations, ordinary.Allocations) || !slices.Equal(missing.Open, ordinary.Open) {
+		t.Fatalf("missing earmark = %+v, ordinary = %+v, %v", missing, ordinary, err)
+	}
+}
+
 func TestTaxFirstPolicyAndZeroCredit(t *testing.T) {
 	t.Parallel()
 	principal := Component{LiabilityReference: "A", Code: tax, Open: money(t, 100)}
