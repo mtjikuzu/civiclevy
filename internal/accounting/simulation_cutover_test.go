@@ -22,7 +22,7 @@ func beforeSimulationCutover(t *testing.T) assessmentFixture {
 	}
 	previous := fstest.MapFS{}
 	for _, name := range names {
-		if name >= "00064_" {
+		if name >= "00071_" {
 			break
 		}
 		sql, err := fs.ReadFile(files, name)
@@ -61,7 +61,7 @@ func requireCutoverBlocked(t *testing.T, st *Store, before string) {
 	var unchanged bool
 	err := st.QueryRow(t.Context(), `SELECT has_table_privilege('accounting.journal','INSERT')
 		AND has_table_privilege('accounting.handoff_acknowledgement','INSERT')
-		AND NOT EXISTS (SELECT FROM accounting.goose_db_version WHERE version_id=64)`).Scan(&unchanged)
+		AND NOT EXISTS (SELECT FROM accounting.goose_db_version WHERE version_id=71)`).Scan(&unchanged)
 	if err != nil || !unchanged || simulationEvidence(t, st) != before {
 		t.Fatalf("failed migration changed evidence, grants or version: %v", err)
 	}
