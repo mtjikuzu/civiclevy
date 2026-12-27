@@ -1425,12 +1425,23 @@ never returned: the reply is the last complete snapshot with its cutoff, or
 deployment database prints the job run as JSON. Repeat
 the command to resume after a stop or catch up with new acknowledgements.
 
-`GET /api/v1/accounting-import` returns the cutover import watermark,
-committed counts and state. The import job pages the simulation's
-acknowledged handoffs in acknowledgement order and applies each through
-the real handoff handlers with the simulation's journal reference,
-publishing nothing. Accounting staff may read the progress.
-Other authenticated callers receive `403` with `role_missing`.
+Before switching to real Accounting, read `GET /api/v1/accounting-import`
+as Accounting staff. Other authenticated callers receive `403` with
+`role_missing`. Check the report after each pass.
+
+- Wait for `finished`. While replay is running, `handoff_reference` and
+  `journal_reference` mark the last commit. The cumulative counters
+  `handoffs_imported` and `entries_imported` include earlier passes.
+- Compare the `simulated_` and `real_` counts for handoffs, entries and
+  acknowledgements. These six counts are zero until the closing check.
+  They describe the same cutoff even if the simulation has since moved on.
+  A real acknowledgement counts an applied instruction with the original
+  digest and journal reference. Replay publishes no replies.
+- On `import_mismatch`, stop the cutover and investigate
+  `mismatch_business_reference`. Equal counts alone cannot prove matching
+  amounts or journal references. The check also verifies that the next
+  journal reference will exceed every imported reference. Real delivery
+  stays closed and the import makes no repairs.
 
 ### Projection reconciliation
 
