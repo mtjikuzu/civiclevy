@@ -89,6 +89,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	periods := accounting.NewPeriodHandler(accountingStore, pack, writer)
 	reconciliationRuns := accounting.NewReconciliationHandler(accountingStore, pack, c)
 	bankStatements := accounting.NewBankStatementHandler(accountingStore, pack, c)
+	balanceSources := accounting.NewBalanceSourceComparisonHandler(accountingStore, pack, wiring.NewPushedSnapshotArchive(st))
 	partySvc := party.NewService(st, pack, writer, c)
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	migrationSvc := migration.NewService(st, pack, writer, c)
@@ -162,6 +163,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.PeriodPath, periods),
 		server.WithRoute(accounting.TrialBalancePath, periods),
 		server.WithRoute(accounting.ReconciliationRunsPath, reconciliationRuns),
+		server.WithRoute(accounting.BalanceSourceComparisonsPath, balanceSources),
 		server.WithRoute(accounting.JobsPath, jobHandler),
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
