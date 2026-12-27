@@ -216,6 +216,7 @@ info:
     - `return_already_exists`
     - `extension_already_open`
     - `liability_settled`
+    - `liability_under_hold`
     - `extension_limit_reached`
     - `handoff_not_refused`
     - `extension_already_pending`
@@ -5650,6 +5651,52 @@ paths:
                 kind: waiver
                 maker: principal-accounting-a
                 amount: '4000.00'
+                state: draft
+                taxpayer_reference: TP-1
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/liabilities/{liability}/write-offs:
+    post:
+      operationId: post_api_v1_liabilities_liability_write_offs
+      tags: [Accounting]
+      summary: Save a write-off draft for one liability
+      description: Create a private write-off draft or replace it on the same liability using request_reference and revision. Submission validates the pack tier, a positive open amount and that the liability is not under an active hold before assigning a tier voucher. Final approval rechecks the balance and holds, posts the write-off for the open amount and records the tier.
+      parameters:
+        - { name: liability, in: path, required: true, schema: { type: string }, example: LIAB-42 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the maker with permission for the kind can change a draft in scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WriteOffDraft' }
+            example: { tier: W1 }
+      responses:
+        '200':
+          description: Saved write-off draft with the open amount at save time
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 9
+                request_reference: AR-9
+                kind: write_off
+                maker: principal-accounting-a
+                amount: '300.00'
                 state: draft
                 taxpayer_reference: TP-1
                 revision: 1
@@ -15536,6 +15583,18 @@ components:
           type: array
           items: { $ref: '#/components/schemas/AccountStatementLine' }
         closing_balance: { type: string, example: '123.45' }
+        written_off:
+          type: array
+          items: { $ref: '#/components/schemas/StatementWriteOff' }
+    StatementWriteOff:
+      type: object
+      required: [write_off_reference, liability_reference, tier, amount, extinguishes]
+      properties:
+        write_off_reference: { type: string }
+        liability_reference: { type: string }
+        tier: { type: string }
+        amount: { type: string, example: '300.00' }
+        extinguishes: { type: boolean }
     AccountStatementLine:
       type: object
       required: [journal_reference, business_reference, source, kind, effective_on, recorded_at, line_no, ledger_account, debit, credit]
@@ -15571,6 +15630,9 @@ components:
         collectable_arrears: { type: string, example: '123.45' }
         held_amounts: { type: string, example: '0.00' }
         credit: { type: string, example: '0.00' }
+        written_off:
+          type: array
+          items: { $ref: '#/components/schemas/StatementWriteOff' }
     ConsolidatedStatementAccount:
       type: object
       required: [account_reference, registration_reference, tax_type, opening_balance, lines, closing_balance]
@@ -15989,6 +16051,14 @@ components:
         component: { type: string, description: 'LFPEN, LPPEN, LRPEN, INTRES or RPPIN.' }
         amount: { type: string, description: Positive decimal in the ledger currency at pack scale. }
         share: { type: string, description: Decimal greater than zero and at most one with up to nine fractional digits. }
+    WriteOffDraft:
+      type: object
+      additionalProperties: false
+      description: Drafts may be incomplete. Submission requires a known tier from accounting.writeOffs and a liability with an open amount and no active hold.
+      properties:
+        request_reference: { type: string, description: Supply with revision when replacing a draft. }
+        revision: { type: integer, minimum: 1 }
+        tier: { type: string, description: Write-off tier W1 to W4 from accounting.writeOffs. }
     ReversalDraft:
       type: object
       additionalProperties: false
@@ -16385,6 +16455,7 @@ components:
         - return_already_exists
         - extension_already_open
         - liability_settled
+        - liability_under_hold
         - extension_limit_reached
         - handoff_not_refused
         - extension_already_pending
