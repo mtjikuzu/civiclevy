@@ -60,8 +60,9 @@ func newA1xRealRoute(t *testing.T, a *app) *a1xRealRoute {
 			return rule.Kind == kind
 		})
 	}
-	service, err := accounting.NewService(hasRule,
-		append(accounting.AssessmentHandlers(pack, a.clock), accounting.AllocationHandler())...)
+	handlers := append(accounting.AssessmentHandlers(pack, a.clock), accounting.AllocationHandler())
+	handlers = append(handlers, accounting.ChargeHandlers(pack, a.clock)...)
+	service, err := accounting.NewService(hasRule, handlers...)
 	if err != nil {
 		t.Fatalf("build real accounting service: %v", err)
 	}
