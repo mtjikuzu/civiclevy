@@ -44,6 +44,7 @@ type journalRequest struct {
 	JournalReference              string
 	Silent                        bool
 	RecalculationCause            string
+	yearEndPeriod                 string
 }
 
 // advanceApplication spends advance credits earmarked for one liability's
@@ -235,6 +236,9 @@ func (p journalPoster) settleAssessment(ctx context.Context, tx pgx.Tx, j posted
 }
 
 func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, req journalRequest, at time.Time, day string) (postedJournal, error) {
+	if req.yearEndPeriod != "" {
+		return req.insertJournal(ctx, tx, at, req.yearEndPeriod, pack.Edition)
+	}
 	period, err := openPeriod(ctx, tx, pack, day, at)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("open posting period: %w", err)

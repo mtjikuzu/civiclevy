@@ -181,6 +181,7 @@ type requestChange struct {
 	revision    int
 	next        string
 	kind        string
+	yearEnd     *string
 	account     string
 	liability   string
 	writeOff    string
