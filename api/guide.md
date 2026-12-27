@@ -682,6 +682,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/cash-lines/{line}/bank-reference` | `post_api_v1_cash_lines_line_bank_reference` |
 | POST | `/api/v1/bank-statements` | `post_api_v1_bank_statements` |
 | GET | `/api/v1/bank-statements/{statement}` | `get_api_v1_bank_statements_statement` |
+| POST | `/api/v1/bank-statement-lines/{line}/match` | `post_api_v1_bank_statement_lines_line_match` |
+| DELETE | `/api/v1/bank-statement-lines/{line}/match` | `delete_api_v1_bank_statement_lines_line_match` |
+| POST | `/api/v1/bank-statement-lines/{line}/explanation` | `post_api_v1_bank_statement_lines_line_explanation` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -2708,6 +2711,25 @@ arrives first. A batch entry with two or more itemised transactions is split
 into item lines under the batch line, each naming it in
 `batch_entry_reference`, and totals count the batch amount once. Read a loaded
 bank file and its lines with `GET /api/v1/bank-statements/BS-1`.
+
+A treasury officer matches one statement line to one or several unmatched cash
+lines on the same bank account with
+`POST /api/v1/bank-statement-lines/{line}/match` and a `ledger_lines` body.
+The signed amounts of the cash lines must sum to the statement line amount;
+otherwise the answer is `422 match_amount_mismatch` at `/ledger_lines`. A
+statement line or cash line that already has a live match returns `409` with
+`line_already_matched`, and a line inside an approved reconciliation returns
+`409` with `reconciliation_locked`. The response carries the statement line as
+`matched` with its `ledger_lines`. A statement line with no cash line stays
+`unexplained` and creates no receipt.
+
+Remove a live match with `DELETE /api/v1/bank-statement-lines/{line}/match`.
+The match rows stay as history, the removal is appended, and the line returns
+to `unexplained`. Mark an unmatched line as an explained difference with
+`POST /api/v1/bank-statement-lines/{line}/explanation` and a `reason` body; the
+line then reads `explained` with its `explained_reason`. A matched line cannot
+be explained, and an approved reconciliation locks matching and explanation in
+its range.
 
 ## Register data quality
 
