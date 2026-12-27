@@ -35,6 +35,7 @@ type ConsolidatedStatement struct {
 	CollectableArrears  string                         `json:"collectable_arrears"`
 	HeldAmounts         string                         `json:"held_amounts"`
 	Credit              string                         `json:"credit"`
+	WrittenOff          []StatementWriteOff            `json:"written_off,omitempty"`
 }
 
 // ConsolidatedStatementAccount is one account's section of the statement.
@@ -155,6 +156,11 @@ func (s accountReader) buildConsolidatedStatement(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return ConsolidatedStatement{}, err
 	}
+	writtenOff, err := s.taxpayerStatementWriteOffs(ctx, tx, r.Taxpayer, s.pack.Currency, day, cutoff)
+	if err != nil {
+		return ConsolidatedStatement{}, err
+	}
+	out.WrittenOff = writtenOff
 	if err := formatLedgerAmounts(s.pack,
 		ledgerAmount{opening, &out.TotalOpeningBalance},
 		ledgerAmount{debit, &out.TotalDebit},

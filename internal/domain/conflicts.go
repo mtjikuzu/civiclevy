@@ -203,6 +203,7 @@ const (
 	ReasonJournalLockActive      Code = "journal_lock_active"
 	ReasonStatementAlreadyLoaded Code = "statement_already_loaded"
 	ReasonSuspenseNotUnallocated Code = "suspense_not_unallocated"
+	ReasonLiabilityUnderHold     Code = "liability_under_hold"
 	ReasonEntryAlreadyReversed   Code = "entry_already_reversed"
 
 	ReasonStatementSequenceIncomplete Code = "statement_sequence_incomplete"
@@ -289,7 +290,7 @@ func AllConflictReasons() []Code {
 		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
 		ReasonStatementSequenceIncomplete, ReasonUnexplainedDifference, ReasonReconciliationLocked,
-		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated, ReasonEntryAlreadyReversed,
+		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated, ReasonLiabilityUnderHold, ReasonEntryAlreadyReversed,
 	}
 }
 

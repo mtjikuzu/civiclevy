@@ -25,6 +25,7 @@ type MovementInstruction struct {
 	creditReallocation *creditReallocationPosting
 	charge             *chargePosting
 	waiver             *waiverPosting
+	writeOff           *writeOffPosting
 	assessment         *assessmentPosting
 	adjustment         *adjustmentPosting
 	penalty            *penaltyPosting

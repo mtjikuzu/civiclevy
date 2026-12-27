@@ -27,7 +27,7 @@ type pinnedApproval struct {
 }
 
 func (s *Requests) pinApproval(r Request) (*pinnedApproval, error) {
-	review, err := s.pack.AccountingApproval(r.Kind)
+	review, err := s.approvalReview(r)
 	if err != nil {
 		return nil, err
 	}
@@ -43,6 +43,13 @@ func (s *Requests) pinApproval(r Request) (*pinnedApproval, error) {
 		return nil, err
 	}
 	return &pinnedApproval{Chain: chain, Amount: r.Amount, Edition: s.pack.Edition, Checksum: s.pack.Checksum()}, nil
+}
+
+func (s *Requests) approvalReview(r Request) (approval.Review, error) {
+	if selectApproval := s.kinds[r.Kind].Approval; selectApproval != nil {
+		return selectApproval(r.Payload)
+	}
+	return s.pack.AccountingApproval(r.Kind)
 }
 
 func missingLevel() error {
