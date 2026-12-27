@@ -54,6 +54,7 @@
     "adjustmentReasons": ["correction"],
     "extensions": {"maxPerLiability": 2, "multiplierPercent": [100, 50]},
     "approvals": {
+      "period_close": {"chain": [{"role": "chief_accountant", "minimum": 1}]},
       "bank_reconciliation": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "payment_extension": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "suspense_clearance": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
@@ -74,6 +75,7 @@
       "fiscalYearStartMonth": 4,
       "types": {
         "revenue_budget": "RB",
+        "period_close": "PC",
         "bank_reconciliation": "BR",
         "ledger_transfer": "TV", "ledger_receipt": "RV", "ledger_payment": "PV",
         "payment_extension": "PE", "suspense_clearance": "SC", "credit_reallocation": "CJ", "adjustment": "AD", "reversal": "RJ",
@@ -734,6 +736,7 @@
     "read_account": [ "accounting_officer", "accounting_supervisor", "chief_accountant", "treasury_officer" ],
     "make_accounting_request": [ "accounting_officer" ],
     "approve_accounting_request": [ "accounting_supervisor", "chief_accountant" ],
+    "close_period": [ "accounting_supervisor" ],
     "reconcile_bank": [ "treasury_officer" ]
   },
   "identity": {

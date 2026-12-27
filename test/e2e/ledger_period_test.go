@@ -91,3 +91,38 @@ func TestJL49TrialBalanceRequiresCurrentTotalsForFinalRead(t *testing.T) {
 		t.Fatalf("trial balance reads=%d, lag refusals=%d, error=%v", reads, denied, err)
 	}
 }
+
+func TestJL22CloseRefusesRunningMonthAndOpenDifference(t *testing.T) {
+	t.Parallel()
+	a := startApp(t, newTestDatabase(t, "jl22close").url)
+	ctx := t.Context()
+	const month = "/api/v1/accounting-periods/2026-11"
+	const supervisor = "accounting-supervisor-a"
+	submit := func() httpResult {
+		return journeyCall(t, a, "submit close", http.MethodPost, month+"/closes", supervisor, `{"revision":1}`)
+	}
+	a.clock.Set(time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
+	if _, err := accounting.OpenCurrentPeriod(ctx, a.accountingStore, a.pack, a.clock); err != nil {
+		t.Fatal(err)
+	}
+	journeyConflict(t, "still running", submit(), "/period", "period_not_ended")
+	a.clock.Set(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	request := journeyDecodeResponse[accounting.Request](t, "close", submit(), http.StatusOK)
+	if request.Kind != "period_close" || request.State != "pending_approval" || request.Revision != 2 {
+		t.Fatalf("submitted close = %+v", request)
+	}
+	_, err := a.accountingStore.Exec(ctx, `INSERT INTO reconciliation_difference
+		(run_id,stream,subject,expected_minor,found_minor)
+		SELECT id,'ledger','control',1,0 FROM job_run WHERE kind='period_opening'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vote := journeyCall(t, a, "approve close", http.MethodPost, accounting.RequestsPath+request.Reference+"/decision",
+		"chief-accountant-a", `{"revision":2,"decision":"approve"}`)
+	journeyConflict(t, "open difference", vote, "/period", "difference_open")
+	read := journeyCall(t, a, "closing month", http.MethodGet, month, supervisor, "")
+	got := journeyDecodeResponse[accounting.Period](t, "November", read, http.StatusOK)
+	if got.State != "closing" || got.Revision != 2 {
+		t.Fatalf("refused vote changed the period = %+v", got)
+	}
+}

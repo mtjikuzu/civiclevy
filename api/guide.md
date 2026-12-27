@@ -643,6 +643,12 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `upload_in_progress`
 - `job_running`
 - `totals_not_current`
+- `period_not_ended`
+- `previous_period_open`
+- `difference_open`
+- `bank_reconciliation_missing`
+- `suspense_unreviewed`
+- `trial_balance_unbalanced`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -796,6 +802,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/statement-issues/{issue}` | `get_api_v1_statement_issues_issue` |
 | GET | `/api/v1/statement-issues/{issue}/verification` | `get_api_v1_statement_issues_issue_verification` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
+| POST | `/api/v1/accounting-periods/{period}/closes` | `post_api_v1_accounting_periods_period_closes` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
@@ -1341,6 +1348,39 @@ month, or is empty if none has been counted. A provisional read can return
 `totals_current: false`. Add `?final=true` to require all journals through the
 month to have been counted. A lag returns `409` with `totals_not_current` at
 `/period`. A final read leaves the period open if it was open.
+
+### Close a month
+
+After the last day in the pack time zone, an accounting supervisor with
+`close_period` sends the period's current revision, for example
+`{"revision":1}`, to `POST /api/v1/accounting-periods/2026-11/closes`.
+A running month returns `409 period_not_ended`. The last month of a fiscal
+year stays open for year end and returns `409 invalid_state` here.
+
+The month moves to `closing`. The response identifies a submitted
+`period_close` request. Use its reference and request revision for
+`POST /api/v1/accounting-requests/{request}/decision`. The example pack
+requires a different officer with the chief accountant role. Rejection or
+cancellation after a send-back returns the month to `open`.
+
+A refused approval records no vote and leaves the month in `closing`.
+Correct the cause and retry the decision. The following conflicts return
+`409` at `/period`.
+
+| Reason | Required action |
+| --- | --- |
+| `previous_period_open` | Seal the preceding period. |
+| `totals_not_current` | Wait for the totals job to catch up. |
+| `trial_balance_unbalanced` | Check both sides and the taxpayer controls. |
+| `difference_open` | Resolve outstanding reconciliation differences. |
+| `bank_reconciliation_missing` | Obtain approved reconciliation covering month end for each configured bank account. |
+| `suspense_unreviewed` | Review alerted items still awaiting allocation. |
+
+Approval seals the ordered journals, closes the month and publishes
+`period_closed` with the seal hash and monthly debit and credit totals by
+treasury code. The first seal starts with 32 zero bytes. Each later seal
+starts with the previous digest. A closed month cannot reopen. Post
+corrections in the open month with the original effective date.
 
 ## Balance source comparison
 

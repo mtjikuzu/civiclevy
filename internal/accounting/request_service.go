@@ -156,6 +156,19 @@ func (s *Requests) recordRefusal(ctx context.Context, event audit.Event, err err
 	return err
 }
 
+// Shared submission and cancellation still check the saved kind's own
+// permission after loading the maker's request.
+func (s *Requests) makerPermission(c *requestChange) string {
+	if c.next == pendingState || c.next == cancelledState {
+		for _, permission := range []string{reconcileBank, closePeriod} {
+			if hasAccountRole(c.actor, s.pack.Permissions[permission]) {
+				return permission
+			}
+		}
+	}
+	return makeRequest
+}
+
 func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, error) {
 	switch c.next {
 	case approveRequest:
@@ -164,13 +177,7 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 		_, err := s.extensionAccess(ctx, tx, *c)
 		return Request{}, err
 	}
-	// Shared maker routes also serve treasury requests. The kind permission
-	// below still limits treasury-only actors to their bank reconciliations.
-	permission := makeRequest
-	if (c.next == pendingState || c.next == cancelledState) && hasAccountRole(c.actor, s.pack.Permissions[reconcileBank]) {
-		permission = reconcileBank
-	}
-	if err := s.authorize(c.actor, permission); err != nil {
+	if err := s.authorize(c.actor, s.makerPermission(c)); err != nil {
 		return Request{}, err
 	}
 	if r, ok, err := s.kindDraft(ctx, tx, c); ok {

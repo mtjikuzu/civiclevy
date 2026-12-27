@@ -1,0 +1,8 @@
+{
+  "schema_id": "PeriodClosed",
+  "schema_version": 1,
+  "period": "2026-01",
+  "seal_sha256": "e2726e7b83252d5edb1c81a4436787c97dc1b4a91f387834658b00122809d2d3",
+  "currency": "example",
+  "totals_by_treasury_code": {}
+}
