@@ -96,6 +96,8 @@ type Requests struct {
 	penalties      *Drafts[penaltyImposition]
 	waivers        *Drafts[waiver]
 	ledgerVouchers *Drafts[ledgerVoucher]
+
+	extensionAuthority ExtensionAuthority
 }
 
 // NewRequests starts with no enabled kinds.
