@@ -18,6 +18,8 @@ x-catalogue:
     - '#/channels/charges/messages/charge_posted'
   period_closed:
     - '#/channels/periods/messages/period_closed'
+  fiscal_year_closed:
+    - '#/channels/periods/messages/fiscal_year_closed'
   statement_issued:
     - '#/channels/statements/messages/statement_issued'
   account_balance_changed:
@@ -117,6 +119,10 @@ channels:
         summary: A month has been sealed. The subject is the posting period.
         x-actions: [period_closed]
         payload: {$ref: '#/components/schemas/PeriodClosed'}
+      fiscal_year_closed:
+        summary: The fiscal year is locked. The subject is the ending year.
+        x-actions: [fiscal_year_closed]
+        payload: {$ref: '#/components/schemas/FiscalYearClosed'}
   statements:
     address: accounting.statements
     x-source: urn:civiclevy:accounting
@@ -370,6 +376,7 @@ components:
             - {$ref: '#/components/schemas/LiabilitySettlementChanged'}
             - {$ref: '#/components/schemas/ChargePosted'}
             - {$ref: '#/components/schemas/PeriodClosed'}
+            - {$ref: '#/components/schemas/FiscalYearClosed'}
             - {$ref: '#/components/schemas/StatementIssued'}
             - {$ref: '#/components/schemas/ArrearsEscalated'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
@@ -398,6 +405,19 @@ components:
         totals_by_treasury_code:
           type: object
           description: Monthly movement by GFS code, empty when there were no postings.
+          additionalProperties: {$ref: '#/components/schemas/TreasuryTotal'}
+    FiscalYearClosed:
+      type: object
+      required: [schema_id, schema_version, fiscal_year, seal_sha256, currency, totals_by_treasury_code]
+      properties:
+        schema_id: {type: string, const: FiscalYearClosed}
+        schema_version: {type: integer, const: 1}
+        fiscal_year: {type: integer, minimum: 1, maximum: 9999}
+        seal_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: Final period seal including the closing journal.}
+        currency: {type: string, minLength: 1}
+        totals_by_treasury_code:
+          type: object
+          description: Annual movement by GFS code including the closing journal.
           additionalProperties: {$ref: '#/components/schemas/TreasuryTotal'}
     TreasuryTotal:
       type: object

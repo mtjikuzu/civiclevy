@@ -19,7 +19,7 @@ const (
 func (s *Requests) mountYearCloses(mux *httproute.Mux) error {
 	_, err := RegisterRequestKind(s, RequestKind[yearClose]{
 		Name: yearCloseKind, Permission: closePeriod, Validate: s.validateYear, Submit: s.beginYear,
-		Post: refuseYearCompletion, Release: refuseYearCompletion,
+		Post: s.movements.postClosing, Release: refuseYearCompletion,
 	})
 	if err != nil {
 		return err
