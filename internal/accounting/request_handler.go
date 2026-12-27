@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,9 +65,11 @@ func (s *Requests) Handler() *httproute.Mux {
 	}
 	mux.Handle(detail, s.route(""), read)
 	mux.Handle(WorkPath, s.route(""), read)
-	mux.Handle(detail+"/submission", s.route(pendingState), write)
+	maker := write
+	maker.Access.Roles = slices.Concat(write.Access.Roles, s.pack.Permissions[reconcileBank])
+	mux.Handle(detail+"/submission", s.route(pendingState), maker)
 	mux.Handle(detail+"/decision", s.route(approveRequest), decide)
-	mux.Handle(detail+"/cancellation", s.route(cancelledState), write)
+	mux.Handle(detail+"/cancellation", s.route(cancelledState), maker)
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) { api.WriteErrorProblem(w, r, domain.ErrNotFound) })
 	return mux
 }

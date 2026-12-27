@@ -32,7 +32,7 @@ func matchBankAccount(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, ba
 		return err
 	}
 	matcher := bankMatcher{tx: tx, ledgerAccount: ledgerAccount,
-		tolerance: pack.Accounting.BankReconciliation.DateToleranceDays, actor: actor}
+		bankAccount: bankAccount, tolerance: pack.Accounting.BankReconciliation.DateToleranceDays, actor: actor}
 	for _, line := range lines {
 		if err := matcher.matchLine(ctx, line); err != nil {
 			return err
@@ -55,6 +55,7 @@ func unmatchedStatementLines(ctx context.Context, tx pgx.Tx, bankAccount string)
 		FROM bank_statement_line l
 		WHERE l.bank_account = $1
 		  AND l.state <> 'explained'
+		  AND NOT EXISTS (SELECT FROM locked_bank_line WHERE id=l.id)
 		  AND NOT EXISTS (
 			SELECT 1 FROM bank_match m
 			WHERE m.statement_line_id = l.id
@@ -73,6 +74,7 @@ func unmatchedStatementLines(ctx context.Context, tx pgx.Tx, bankAccount string)
 type bankMatcher struct {
 	tx            pgx.Tx
 	ledgerAccount string
+	bankAccount   string
 	tolerance     int
 	actor         string
 }
@@ -83,13 +85,15 @@ func (m bankMatcher) matchLine(ctx context.Context, line unmatchedStatementLine)
 		JOIN ledger_entry e ON e.id = l.entry_id
 		LEFT JOIN cash_reference r ON r.line_id = l.id
 		WHERE l.ledger_account = $1
+		  AND NOT EXISTS (SELECT FROM bank_reconciliation b WHERE b.bank_account=$6 AND b.state='approved_locked'
+			AND e.effective_on BETWEEN b.from_on AND b.to_on)
 		  AND NOT EXISTS (
 			SELECT 1 FROM bank_match bm
 			WHERE bm.ledger_line_id = l.id
 			  AND NOT EXISTS (SELECT 1 FROM bank_match_removal br WHERE br.match_id = bm.id))
 		  AND ((l.side = 'debit' AND l.amount_minor = $2) OR (l.side = 'credit' AND l.amount_minor = -$2))
 		  AND (r.bank_reference = $3 OR abs(e.effective_on - $4::text::date) <= $5::int)
-		ORDER BY l.id`, m.ledgerAccount, line.amountMinor, line.referenceText, line.valueOn, m.tolerance)
+		ORDER BY l.id`, m.ledgerAccount, line.amountMinor, line.referenceText, line.valueOn, m.tolerance, m.bankAccount)
 	if err != nil {
 		return err
 	}

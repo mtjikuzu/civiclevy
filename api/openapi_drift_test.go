@@ -399,6 +399,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_journals_journal_reference",
 		"get_api_v1_cash_journals_bank_account",
 		"post_api_v1_bank_statements", "get_api_v1_bank_statements_statement",
+		"post_api_v1_bank_reconciliations", "get_api_v1_bank_reconciliations_reconciliation",
 		"get_api_v1_ledger_accounts_code_ledger",
 		"get_api_v1_suspense_items", "get_api_v1_suspense_items_item",
 		"post_api_v1_suspense_items_item_clearances",
@@ -529,6 +530,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CreditSweepRun":                    reflect.TypeOf(accounting.CreditSweepRun{}),
 		"CreditSweepAllocation":             reflect.TypeOf(accounting.SweepAllocation{}),
 		"CashReference":                     reflect.TypeOf(accounting.CashReference{}),
+		"BankReconciliation":                reflect.TypeOf(accounting.BankReconciliation{}),
 		"BankStatement":                     reflect.TypeOf(accounting.BankStatement{}),
 		"BankStatementLine":                 reflect.TypeOf(accounting.BankStatementLine{}),
 		"ReceiptSummary":                    reflect.TypeOf(accounting.ReceiptSummary{}),
@@ -684,6 +686,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	}{
 		"CreateDraftRequest":                    {createReqType, []string{"kind", "purpose", "profile"}},
 		"BankReferenceRequest":                  {reflect.TypeOf(accounting.BankReferenceRequest{}), []string{"bank_reference"}},
+		"BankReconciliationRequest":             {reflect.TypeOf(accounting.BankReconciliationRequest{}), []string{"bank_account", "from_on", "to_on"}},
 		"BankStatementLineMatchRequest":         {reflect.TypeOf(accounting.BankStatementLineMatchRequest{}), []string{"ledger_lines"}},
 		"BankStatementLineExplanationRequest":   {reflect.TypeOf(accounting.BankStatementLineExplanationRequest{}), []string{"reason"}},
 		"CreditSweepRequest":                    {reflect.TypeOf(accounting.CreditSweepRequest{}), nil},

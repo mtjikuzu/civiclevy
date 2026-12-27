@@ -476,6 +476,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `credit_reserved`
 - `journal_lock_active`
 - `statement_already_loaded`
+- `statement_sequence_incomplete`
+- `unexplained_difference`
+- `reconciliation_locked`
 - `suspense_not_unallocated`
 - `entry_already_reversed`
 - `not_allowed`
@@ -681,6 +684,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
 | GET | `/api/v1/cash-journals/{bank_account}` | `get_api_v1_cash_journals_bank_account` |
 | POST | `/api/v1/cash-lines/{line}/bank-reference` | `post_api_v1_cash_lines_line_bank_reference` |
+| POST | `/api/v1/bank-reconciliations` | `post_api_v1_bank_reconciliations` |
+| GET | `/api/v1/bank-reconciliations/{reconciliation}` | `get_api_v1_bank_reconciliations_reconciliation` |
 | POST | `/api/v1/bank-statements` | `post_api_v1_bank_statements` |
 | GET | `/api/v1/bank-statements/{statement}` | `get_api_v1_bank_statements_statement` |
 | POST | `/api/v1/bank-statement-lines/{line}/match` | `post_api_v1_bank_statement_lines_line_match` |
@@ -2724,6 +2729,32 @@ line then reads `explained` with its `explained_reason`. A matched line cannot
 be explained, and an approved reconciliation locks matching and explanation in
 its range.
 
+## Bank reconciliation approval
+
+A treasury officer with `reconcile_bank` opens a statement with
+`POST /api/v1/bank-reconciliations` and a body such as
+`{"bank_account":"collections","from_on":"2026-02-16","to_on":"2026-02-22"}`.
+The range includes both dates. A missing day or sequence number returns
+`409 statement_sequence_incomplete`. Only booked statements supply balances.
+
+Use `GET /api/v1/bank-reconciliations/BR-7` to check the matched items and
+explained differences. The unexplained amount is the last bank closing
+balance minus the cash ledger balance through the end date minus the signed
+explained differences. Matching or explaining an entry moves the statement
+from `open` to `reconciling`.
+
+Use the returned `request_reference` and `request_revision` to submit, for
+example `POST /api/v1/accounting-requests/AR-7/submission` with `{"revision":1}`.
+An absolute difference above the pack tolerance returns
+`409 unexplained_difference`. A different officer reviews the submitted
+evidence and posts `{"revision":2,"decision":"approve"}` to
+`/api/v1/accounting-requests/AR-7/decision`. The maker gets
+`403 maker_is_approver`. If the evidence changes, send the request back
+with `send_back` and a reason so the maker can reconcile and resubmit.
+Approval moves the statement to `approved_locked`. Attempts to change
+matches, explanations or bank references in the range return
+`409 reconciliation_locked`. The accounting period stays open.
+
 ## Register data quality
 
 Any authenticated principal can export anonymous counts with
@@ -2996,7 +3027,8 @@ Use `GET /api/v1/accounting-work` to list up to 100 open items, newest first.
 Pass the last item's numeric ID as `?before=7` for the next page. Read
 `GET /api/v1/accounting-requests/AR-7` to see the kind's payload and revision.
 
-With `make_accounting_request` and the kind's permission, send `{"revision":1}`
+Bank reconciliations use `reconcile_bank`. Other journals require
+`make_accounting_request` and the kind's permission. Send `{"revision":1}`
 to `POST /api/v1/accounting-requests/AR-7/submission` or
 `POST /api/v1/accounting-requests/AR-7/cancellation`. Use the optional
 `Idempotency-Key` to replay the response. Submission validates the saved

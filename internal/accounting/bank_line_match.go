@@ -188,14 +188,13 @@ type statementLineLock struct {
 	id          int64
 	bankAccount string
 	amountMinor int64
-	valueOn     string
 }
 
-func lockStatementLine(ctx context.Context, tx pgx.Tx, id int64) (statementLineLock, error) {
+func loadStatementLine(ctx context.Context, tx pgx.Tx, id int64) (statementLineLock, error) {
 	var line statementLineLock
-	err := tx.QueryRow(ctx, `SELECT id, bank_account, amount_minor, to_char(value_on, 'YYYY-MM-DD')
-		FROM bank_statement_line WHERE id = $1 FOR UPDATE`, id).
-		Scan(&line.id, &line.bankAccount, &line.amountMinor, &line.valueOn)
+	err := tx.QueryRow(ctx, `SELECT id, bank_account, amount_minor
+		FROM bank_statement_line WHERE id = $1`, id).
+		Scan(&line.id, &line.bankAccount, &line.amountMinor)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return statementLineLock{}, domain.ErrNotFound
 	}
@@ -203,12 +202,16 @@ func lockStatementLine(ctx context.Context, tx pgx.Tx, id int64) (statementLineL
 }
 
 func checkStatementLineUnlocked(ctx context.Context, tx pgx.Tx, line statementLineLock) error {
-	locked, err := reconciliationCoversDate(ctx, tx, line.bankAccount, line.valueOn)
+	if err := lockBankAccount(ctx, tx, line.bankAccount); err != nil {
+		return err
+	}
+	var locked bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM locked_bank_line WHERE id=$1)`, line.id).Scan(&locked)
 	if err != nil {
 		return err
 	}
 	if locked {
-		return domain.NewConflict(reconciliationLocked, statementLineField,
+		return domain.NewConflict(domain.ReasonReconciliationLocked, statementLineField,
 			"An approved reconciliation locks matches in its range.")
 	}
 	return nil
@@ -244,7 +247,7 @@ func (h bankLineHandler) matchStatementLine(ctx context.Context, actor auth.Prin
 }
 
 func prepareStatementLine(ctx context.Context, tx pgx.Tx, lineID int64) (statementLineLock, error) {
-	line, err := lockStatementLine(ctx, tx, lineID)
+	line, err := loadStatementLine(ctx, tx, lineID)
 	if err != nil {
 		return line, err
 	}
@@ -287,6 +290,41 @@ type matchedLedgerLine struct {
 	ledgerAccount string
 	side          string
 	amountMinor   int64
+	locked        bool
+}
+
+func matchCandidates(ctx context.Context, tx pgx.Tx, bank string, ids []int64) ([]matchedLedgerLine, error) {
+	rows, err := tx.Query(ctx, `SELECT l.id, l.ledger_account, l.side, l.amount_minor,
+			EXISTS(SELECT FROM bank_reconciliation b WHERE b.bank_account=$2 AND b.state='approved_locked'
+				AND e.effective_on BETWEEN b.from_on AND b.to_on)
+		FROM ledger_line l JOIN ledger_entry e ON e.id=l.entry_id WHERE l.id = ANY($1) ORDER BY l.id`, ids, bank)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (matchedLedgerLine, error) {
+		var cash matchedLedgerLine
+		err := row.Scan(&cash.id, &cash.ledgerAccount, &cash.side, &cash.amountMinor, &cash.locked)
+		return cash, err
+	})
+}
+
+func (cash matchedLedgerLine) checkEligibility(ctx context.Context, tx pgx.Tx, chartAccount string) error {
+	if cash.ledgerAccount != chartAccount {
+		return ledgerLinesIssue(string(domain.CodeInvalid),
+			"Every ledger line must name a cash line on the statement's bank account.")
+	}
+	if cash.locked {
+		return domain.NewConflict(domain.ReasonReconciliationLocked, ledgerLinesField, "An approved reconciliation locks the cash line.")
+	}
+	matched, err := ledgerLineHasLiveMatch(ctx, tx, cash.id)
+	if err != nil {
+		return err
+	}
+	if matched {
+		return domain.NewConflict(lineAlreadyMatched, ledgerLinesField,
+			"The cash line already has a live match.")
+	}
+	return nil
 }
 
 func validateMatchLedgerLines(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
@@ -296,16 +334,7 @@ func validateMatchLedgerLines(ctx context.Context, tx pgx.Tx, pack *countrypack.
 	if !ok {
 		return nil, errUnknownBank
 	}
-	rows, err := tx.Query(ctx, `SELECT l.id, l.ledger_account, l.side, l.amount_minor
-		FROM ledger_line l WHERE l.id = ANY($1) ORDER BY l.id`, ids)
-	if err != nil {
-		return nil, err
-	}
-	lines, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (matchedLedgerLine, error) {
-		var cash matchedLedgerLine
-		err := row.Scan(&cash.id, &cash.ledgerAccount, &cash.side, &cash.amountMinor)
-		return cash, err
-	})
+	lines, err := matchCandidates(ctx, tx, line.bankAccount, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -315,17 +344,8 @@ func validateMatchLedgerLines(ctx context.Context, tx pgx.Tx, pack *countrypack.
 	}
 	var total int64
 	for _, cash := range lines {
-		if cash.ledgerAccount != chartAccount {
-			return nil, ledgerLinesIssue(string(domain.CodeInvalid),
-				"Every ledger line must name a cash line on the statement's bank account.")
-		}
-		matched, err := ledgerLineHasLiveMatch(ctx, tx, cash.id)
-		if err != nil {
+		if err := cash.checkEligibility(ctx, tx, chartAccount); err != nil {
 			return nil, err
-		}
-		if matched {
-			return nil, domain.NewConflict(lineAlreadyMatched, ledgerLinesField,
-				"The cash line already has a live match.")
 		}
 		if cash.side == "debit" {
 			total += cash.amountMinor
