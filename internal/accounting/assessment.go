@@ -62,9 +62,9 @@ func (e LiabilityHandoffEntry) movementKind() string {
 	}
 }
 
-// AssessmentHandlers process a Filing handoff as one journal, whichever kind leads it.
-func AssessmentHandlers(pack *countrypack.Pack, c clock.Clock) []MovementHandler {
-	handle := func(ctx context.Context, in MovementInstruction) error {
+// AssessmentHandler posts Filing's assessments as one journal.
+func AssessmentHandler(pack *countrypack.Pack, c clock.Clock) MovementHandler {
+	return MovementHandler{Kind: assessmentKind, Handle: func(ctx context.Context, in MovementInstruction) error {
 		post := in.assessment
 		if post == nil {
 			return domain.ErrMalformedPayload
@@ -73,8 +73,14 @@ func AssessmentHandlers(pack *countrypack.Pack, c clock.Clock) []MovementHandler
 		j, err := p.postAssessment(ctx, post.tx, post.request)
 		post.journalID = j.ID
 		return err
-	}
-	return []MovementHandler{{Kind: assessmentKind, Handle: handle}, {Kind: assessmentReversalKind, Handle: handle}}
+	}}
+}
+
+// AssessmentHandlers registers the same journal writer for both kinds so a
+// handoff can start with either a post or a reversal.
+func AssessmentHandlers(pack *countrypack.Pack, c clock.Clock) []MovementHandler {
+	post := AssessmentHandler(pack, c)
+	return []MovementHandler{post, {Kind: assessmentReversalKind, Handle: post.Handle}}
 }
 
 func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested) (postedJournal, error) {
