@@ -97,10 +97,6 @@ func (p *refundSettlement) post(ctx context.Context) error {
 	if err := p.root.change(ctx, p.tx, completedState, p.eventID, at); err != nil {
 		return err
 	}
-	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
-		Target: p.key.reference, TargetKind: "refund_payable", TargetRevision: p.revision + 1,
-		PreviousRevision: p.revision, PreviousState: payableRaised, NextState: "settled", Action: "refund_payable_settled",
-		Actor: paymentcontract.Source, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
-		CorrelationReference: p.eventID, BasisReference: p.journal.Reference,
-	})
+	record := payableHistory(p.key.reference, p.eventID, p.journal.Reference, payableRaised, "settled", p.revision+1)
+	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, record)
 }
