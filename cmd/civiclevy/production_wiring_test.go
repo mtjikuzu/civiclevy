@@ -20,6 +20,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 // wiringWait bounds each wait for background work. The dispatcher polls every
@@ -87,7 +88,7 @@ func shortRetryPack(t *testing.T) packLoader {
 func bootService(t *testing.T) *bootedService {
 	t.Helper()
 	loader := shortRetryPack(t)
-	dbURL := migratedDatabaseURL(t, "")
+	dbURL := storetest.MigratedURL(t)
 	companies := t.TempDir()
 	env := map[string]string{
 		"DATABASE_URL":                     dbURL,
@@ -270,6 +271,7 @@ func TestProductionWiringRunsSchedulerAndDispatcherHooks(t *testing.T) {
 			s.waitUntil(t, "completed escalation window",
 				`SELECT count(*) = 1 FROM job_run WHERE job = 'task_notice_escalation' AND completed_at IS NOT NULL`)
 		}},
+		{"startup catch-up finishes suspense ageing", wiringSuspenseAgeing},
 		{"DispatchNotices sends the approved registration's owner notice", wiringOwnerNotice},
 		{"DispatchDeregistrationFiling delivers the closure's Filing instruction", wiringFilingInstruction},
 		{"DispatchCustomsHolds delivers the restriction's customs hold", wiringCustomsHold},
@@ -282,6 +284,42 @@ func TestProductionWiringRunsSchedulerAndDispatcherHooks(t *testing.T) {
 	for _, step := range steps {
 		if !t.Run(step.name, func(t *testing.T) { step.run(t, s, j) }) {
 			t.FailNow()
+		}
+	}
+}
+
+// Read through the officer API so the assertion store keeps its registry role.
+func wiringSuspenseAgeing(t *testing.T, s *bootedService, _ *wiringJourney) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), wiringWait)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+"/api/v1/accounting-jobs?kind=suspense_ageing", http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(auth.SyntheticPrincipalHeader, "accounting-a")
+	for {
+		resp, err := s.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var runs []struct {
+			State string `json:"state"`
+		}
+		err = json.NewDecoder(resp.Body).Decode(&runs)
+		if closeErr := resp.Body.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("suspense jobs = %d, %v", resp.StatusCode, err)
+		}
+		if len(runs) == 1 && runs[0].State == "finished" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("startup suspense runs = %+v", runs)
+		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }
