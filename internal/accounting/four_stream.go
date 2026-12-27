@@ -104,7 +104,7 @@ func (f FourStreamReconciliation) weeklyInputs(ctx context.Context, tx pgx.Tx) (
 			receivable = append(receivable, r.Debit)
 		case r.Kind == paymentKind && r.Component != suspenseComponent:
 			credit = append(credit, r.Credit)
-		case r.Kind == "refund" && r.BankAccount == "":
+		case r.Kind == refundKind && r.BankAccount == "":
 			payable = append(payable, r.Credit)
 		}
 	}

@@ -81,13 +81,13 @@ func TestJL21MissingBankLineRecordedOnceInApprovedRange(t *testing.T) {
 
 func TestFourStreamsReconcileIndependentTotalsAndCatchUp(t *testing.T) {
 	t.Parallel()
-	f := newPostingFixture(t, "refund")
+	f := newPostingFixture(t, refundKind)
 	// Deliberately post without the assessment and receipt source rows.
 	// The refund takes back the whole payment, leaving zero net credit.
 	payment := f.payment()
 	payment.EffectiveOn = "2026-02-01"
 	refund := postingEntry{
-		MovementInstruction: MovementInstruction{Kind: "refund", Source: testPayments},
+		MovementInstruction: MovementInstruction{Kind: refundKind, Source: testPayments},
 		BusinessReference:   "refund-1", EffectiveOn: payment.EffectiveOn,
 		Parts: []postingPart{{Amount: f.amount, TaxType: "vat",
 			Debit: postingTarget{AccountID: f.account.ID, CreditID: 7}}},
