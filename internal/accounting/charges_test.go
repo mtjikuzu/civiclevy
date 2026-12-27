@@ -80,7 +80,15 @@ func TestChargesJobChargesFiftyOverdueLiabilities(t *testing.T) {
 		       AND l.amount_minor=9863 AND l.component='INTRES' AND l.side='debit')=50
 		AND (SELECT count(*) FROM charge
 		     WHERE component='LPPEN' AND covers_to='2026-01-30' AND basis_minor=1000000
-		       AND due_minor=100000 AND posted_minor=100000 AND run_id=$1)=50`, run.ID).Scan(&ok)
+		       AND due_minor=100000 AND posted_minor=100000 AND run_id=$1)=50
+		AND (SELECT count(*) FROM accounting.outbox
+		     WHERE event_type='io.civiclevy.accounting.charge_posted'
+		       AND data->>'component'='INTRES' AND coalesce(data->>'penalty_kind','')=''
+		       AND data->>'taxpayer_reference'='TP-000001')=50
+		AND (SELECT count(*) FROM accounting.outbox
+		     WHERE event_type='io.civiclevy.accounting.charge_posted'
+		       AND data->>'component'='LPPEN' AND data->>'penalty_kind'='late_payment'
+		       AND data->>'taxpayer_reference'='TP-000001')=50`, run.ID).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("charges through the run day = %v, %v", ok, err)
 	}

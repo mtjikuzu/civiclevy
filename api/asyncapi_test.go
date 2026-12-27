@@ -150,12 +150,12 @@ func TestOutboundContractCoversSubscriptionsProducersAndPacks(t *testing.T) {
 
 func noticeGaps(t *testing.T, registry outboundCatalogue, action string, bodies []string) []string {
 	t.Helper()
-	if action != registration.PenaltyNoticeFamily {
+	if !registration.IsChargeNoticeFamily(action) {
 		return registry.gaps([]string{outbox.EventType(action)}, nil, bodies)
 	}
 	spec := readEventCatalogue(t, accountingCatalogue)
 	message := contractObject(t, spec, "#/channels/charges/messages/charge_posted")
-	if message["x-notice-family"] != action {
+	if !slices.Contains(stringList(t, message["x-notice-families"]), action) {
 		return []string{"missing Accounting notice family " + action}
 	}
 	c := outboundCatalogue{fields: map[string]bool{}}
