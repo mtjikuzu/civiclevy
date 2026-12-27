@@ -48,6 +48,8 @@ You need Docker with Compose 2.24 or later (for `!reset`), outbound network acce
    ```
 
    It removes any old containers and database, starts a fresh stack and waits until every container is healthy. Set `CIVICLEVY_DEMO_PORT` to use a loopback port other than 8080.
+
+   If the build cannot resolve names such as `proxy.golang.org`, the machine is probably using a `docker-container` buildx builder that does not inherit its DNS. Build once with the default builder, then run the script: `BUILDX_BUILDER=default docker compose -f demo/compose.yaml -f demo/hosting/compose.yaml build`.
 3. Point your tunnel or front end at `http://127.0.0.1:8080`.
 4. Install the nightly reset. The unit expects the repository at `/opt/civiclevy`; if it is elsewhere, change `ExecStart` with `systemctl edit`.
 
