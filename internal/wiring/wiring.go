@@ -93,24 +93,36 @@ type buildOptions struct {
 
 // An unavailable database leaves readiness down. Once the stores are ready,
 // a rejected pack must stop startup before any workers run.
-func prepareModuleStores(ctx context.Context, config buildOptions, pack *countrypack.Pack) error {
+func prepareModuleStores(ctx context.Context, config buildOptions, pack *countrypack.Pack, c clock.Clock) error {
 	if config.filingStore.Ready(ctx) == nil {
 		if err := filing.RequireFactAuthority(ctx, config.filingStore); err != nil {
 			return err
 		}
 	}
 	if st := config.accountingStore; st != nil && st.Ready(ctx) == nil {
-		var err error
-		if config.accountingMode == AccountingModeSimulated {
-			err = accounting.CheckSimulatedModeStart(ctx, st)
-		} else {
-			err = accounting.CheckImportMismatch(ctx, st)
-		}
-		if err != nil {
-			return fmt.Errorf("configure Accounting mode: %w", err)
-		}
-		if err := accounting.LoadChart(ctx, st, pack.Accounting.Chart); err != nil {
-			return fmt.Errorf("load accounting chart: %w", err)
+		return prepareAccounting(ctx, config, pack, c)
+	}
+	return nil
+}
+
+func prepareAccounting(ctx context.Context, config buildOptions, pack *countrypack.Pack, c clock.Clock) error {
+	st := config.accountingStore
+	var err error
+	if config.accountingMode == AccountingModeSimulated {
+		err = accounting.CheckSimulatedModeStart(ctx, st)
+	} else {
+		err = accounting.CheckImportMismatch(ctx, st)
+	}
+	if err != nil {
+		return fmt.Errorf("configure Accounting mode: %w", err)
+	}
+	if err := accounting.LoadChart(ctx, st, pack.Accounting.Chart); err != nil {
+		return fmt.Errorf("load accounting chart: %w", err)
+	}
+	if config.accountingMode == AccountingModeReal {
+		stores := &Stores{Accounting: st, Filing: config.filingStore}
+		if err := finishAccountingCutover(ctx, stores, pack, c); err != nil {
+			return fmt.Errorf("finish accounting import: %w", err)
 		}
 	}
 	return nil
@@ -164,7 +176,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if config.filingStore == nil {
 		return nil, fmt.Errorf("configure Filing: Filing store is required")
 	}
-	if err := prepareModuleStores(ctx, config, pack); err != nil {
+	if err := prepareModuleStores(ctx, config, pack, c); err != nil {
 		return nil, err
 	}
 	signer, err := credential.NewSigner(pack)

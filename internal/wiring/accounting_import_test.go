@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"errors"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -30,7 +29,7 @@ func TestAccountingImportRetainsSimulatedReferenceOnRedelivery(t *testing.T) {
 	assertAccountingOutboxRows(t, ledger, simulated.ActionLiabilityHandoffAcknowledged, 1)
 
 	// The simulation committed, but Filing has yet to receive the reply.
-	stores := &Stores{Filing: filing, Accounting: ledger}
+	stores := &Stores{Registry: registry, Filing: filing, Accounting: ledger}
 	c.Set(c.Now().Add(time.Hour))
 	run, err := RunAccountingImport(ctx, stores, pack, c)
 	if err != nil || run.Processed != 1 || run.Checkpoint != wiringHandoffReference {
@@ -43,11 +42,9 @@ func TestAccountingImportRetainsSimulatedReferenceOnRedelivery(t *testing.T) {
 	assertFilingHandoffPosted(t, filing, 2)
 	assertAccountingDispatch(t, sender, 1, 0)
 
-	modules := deliveryModuleStores{filing: filing, accounting: ledger, accountingMode: AccountingModeReal}
-	receiver, err := buildEventDeliveryWithModules(registry, modules, c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	stores.SetAccountingMode(AccountingModeReal)
+	assertCutoverReadiness(t, NewHTTPServer(c, stores, nil, nil, nil).Handler, AccountingModeReal, "finished", "1")
+	receiver := realHandoffDispatcher(t, stores, c)
 	appendAccountingHandoffEvent(t, filing, "redelivery", 100, c.Now())
 	assertAccountingDispatch(t, receiver, 1, 0)
 	assertAccountingDispatch(t, receiver, 1, 0)
@@ -79,14 +76,14 @@ func TestAccountingImportRejectsMissingDependencies(t *testing.T) {
 func TestRealAccountingStartRefusesImportMismatch(t *testing.T) {
 	t.Parallel()
 	_, _, filing, ledger := openAccountingModuleStores(t)
-	_, pack := wiringPack(t)
+	c, pack := wiringPack(t)
 	_, err := ledger.Exec(t.Context(), `INSERT INTO import_progress (state,mismatch_business_reference)
 		VALUES ('import_mismatch','RET-BAD')`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	config := buildOptions{filingStore: filing, accountingStore: ledger, accountingMode: AccountingModeReal}
-	if err := prepareModuleStores(t.Context(), config, pack); !errors.Is(err, accounting.ErrImportMismatch) {
+	if err := prepareModuleStores(t.Context(), config, pack, c); !errors.Is(err, accounting.ErrImportMismatch) {
 		t.Fatalf("real mode start = %v", err)
 	}
 }

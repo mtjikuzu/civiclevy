@@ -132,6 +132,12 @@ func TestHandoffImportReplaysAcknowledgedHandoffsAndResumes(t *testing.T) {
 		t.Fatalf("paused run = %+v, %v", paused, err)
 	}
 	assertImportCheckpoint(t, f.store, stopped, firstBatch/2, acks[firstBatch/2])
+	live := f.receiver()
+	live.RequireImport = true
+	event := requestedEvent(t, f.Handoff("DURING-IMPORT", 100))
+	if err := live.SendEvent(t.Context(), handoffDestination, event); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("delivery during stopped import = %v", err)
+	}
 
 	history[blocked.handoff] = blocked.payload
 	done, err := f.receiver().Import(t.Context(), history)
@@ -157,6 +163,10 @@ func TestHandoffImportReplaysAcknowledgedHandoffsAndResumes(t *testing.T) {
 
 func assertImportCheckpoint(t *testing.T, st *Store, state string, count int64, last handoffImportAck) {
 	t.Helper()
+	gotState, imported, err := ImportReadiness(t.Context(), st)
+	if err != nil || gotState != state || imported != count {
+		t.Fatalf("import readiness = %q, %d, %v, want %q, %d", gotState, imported, err, state, count)
+	}
 	progress, err := readImportProgress(t.Context(), st)
 	requireImportSuccess(t, err, "read import progress")
 	if progress.State != state || progress.HandoffsImported != count || progress.EntriesImported != count ||

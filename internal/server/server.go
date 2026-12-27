@@ -34,7 +34,7 @@ func (f ReadinessFunc) Ready(ctx context.Context) error {
 
 // ReadinessReporter optionally adds fields to a successful readiness answer.
 type ReadinessReporter interface {
-	ReadinessDetails() map[string]string
+	ReadinessDetails(context.Context) (map[string]string, error)
 }
 
 // Server handles HTTP requests.
@@ -174,7 +174,12 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 		s.methodNotAllowed(w, r, "GET, HEAD")
 		return
 	}
-	if err := s.ready.Ready(r.Context()); err != nil {
+	err := s.ready.Ready(r.Context())
+	var details map[string]string
+	if reporter, ok := s.ready.(ReadinessReporter); ok && err == nil {
+		details, err = reporter.ReadinessDetails(r.Context())
+	}
+	if err != nil {
 		s.logger.ErrorContext(r.Context(), "readiness check failed", slog.Any("error", err))
 		api.WriteProblem(w, r, api.Problem{
 			Type:   api.TypeBlank,
@@ -187,10 +192,8 @@ func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	body := map[string]string{
 		statusKey: "ready",
 	}
-	if reporter, ok := s.ready.(ReadinessReporter); ok {
-		for key, value := range reporter.ReadinessDetails() {
-			body[key] = value
-		}
+	for key, value := range details {
+		body[key] = value
 	}
 	writeJSON(w, http.StatusOK, body)
 }

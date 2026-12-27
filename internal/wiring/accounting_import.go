@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -32,4 +33,14 @@ func RunAccountingImport(ctx context.Context, stores *Stores, pack *countrypack.
 	receiver := accounting.HandoffReceiver{Store: stores.Accounting, Service: service,
 		Intake: accounting.HandoffIntake{Pack: pack, Clock: c}}
 	return receiver.Import(ctx, history)
+}
+
+// Another worker can already own the import. Keep serving in that case:
+// the handoff receiver reads the worker's committed state on every attempt.
+func finishAccountingCutover(ctx context.Context, stores *Stores, pack *countrypack.Pack, c clock.Clock) error {
+	_, err := RunAccountingImport(ctx, stores, pack, c)
+	if conflict, ok := errors.AsType[*domain.Error](err); ok && conflict.Reason() == domain.ReasonJobRunning {
+		return nil
+	}
+	return err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -55,14 +56,21 @@ func (r HandoffReceiver) Import(ctx context.Context, history HandoffHistory) (Jo
 	if err != nil {
 		return JobRun{}, err
 	}
-	run, err := r.importRun(ctx, w)
-	if err != nil || run.State == finished {
-		return run, err
+	// A resumed job keeps its original cutoff. Recheck at the current
+	// cutoff once it finishes, including acknowledgements made since then.
+	start := w.clock.Now().Truncate(time.Microsecond)
+	for {
+		run, err := r.importRun(ctx, w)
+		if err != nil || run.State == finished {
+			return run, err
+		}
+		if err := w.Run(ctx, handoffImportKind, run.ID, r.importItem(history)); err != nil {
+			return JobRun{}, err
+		}
+		if !run.Cutoff.Before(start) {
+			return loadJob(ctx, w.db, run.ID)
+		}
 	}
-	if err := w.Run(ctx, handoffImportKind, run.ID, r.importItem(history)); err != nil {
-		return JobRun{}, err
-	}
-	return loadJob(ctx, w.db, run.ID)
 }
 
 func (r HandoffReceiver) importRun(ctx context.Context, w *JobWorker) (JobRun, error) {
