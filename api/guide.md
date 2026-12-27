@@ -1458,6 +1458,30 @@ Each figure lists the contributing leaf account codes. Use `lines` to
 inspect the amounts at each chart level. Parent lines include the
 amounts of their children, so adding every level would count them twice.
 
+### Read the statement of financial position
+
+Use `GET /api/v1/fiscal-years/2026/financial-statements?kind=position`
+for the locked year ending in 2026. Append `&period=2026-02` for the
+position at the end of a closed February. The response gives the cutoff
+month in `period`. An open month or unlocked year returns
+`409 periods_not_closed`. A missing year or a month outside that year
+returns 404.
+
+Balances include earlier years and all postings through the cutoff.
+`complete_through_journal` includes the year-end transfer even while
+the totals job catches up. A write-off posted in the next year leaves
+this statement unchanged.
+
+Subtract `impairment_allowance` from `gross_receivables` to obtain
+`net_receivables`. Cash sums the ledger balances of the accounts with
+approved bank reconciliations covering the cutoff. Each account counts
+once. Total assets equal liabilities plus `net_assets`.
+
+Compare `change_in_net_assets` with the performance surplus for the
+same year or month. Adding that change to `opening_net_assets` gives
+the closing balance. Before year end, net assets include the surplus
+that has yet to transfer to accumulated surplus.
+
 ## Balance source comparison
 
 Use `GET /api/v1/balance-source-comparisons` to place each pushed registry

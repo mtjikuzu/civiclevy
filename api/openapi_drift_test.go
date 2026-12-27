@@ -341,6 +341,7 @@ func assertSuccessStatus(t *testing.T, item specOperation, statuses map[string]b
 
 const (
 	statementVerificationOperation = "get_api_v1_statement_issues_issue_verification"
+	financialStatementsOperation   = "get_api_v1_fiscal_years_year_financial_statements"
 	trialBalanceOperation          = "get_api_v1_accounting_periods_period_trial_balance"
 	executionOperation             = "get_api_v1_budget_execution"
 )
@@ -356,9 +357,10 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 		}
 		return
 	}
-	// Reports can require totals or approval and verification requires a credential. Other bodyless
-	// conflicts come from keyed writes.
-	if item.OpID == trialBalanceOperation || item.OpID == executionOperation || item.OpID == statementVerificationOperation {
+	// Reports can require current totals, approval or closed books.
+	// Verification requires a credential. Other bodyless conflicts come from keyed writes.
+	readConflicts := []string{trialBalanceOperation, executionOperation, financialStatementsOperation, statementVerificationOperation}
+	if slices.Contains(readConflicts, item.OpID) {
 		if !statuses["409"] {
 			t.Errorf("%s must document its read conflict", item.OpID)
 		}
@@ -391,7 +393,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
 		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period", trialBalanceOperation,
 		"get_api_v1_fiscal_years_year", "post_api_v1_fiscal_years_year_closes",
-		"get_api_v1_fiscal_years_year_financial_statements",
+		financialStatementsOperation,
 		"post_api_v1_accounting_periods_period_closes",
 		"get_api_v1_registrations_registration_reference_taxpayer_accounts",
 		"get_api_v1_taxpayer_accounts_account",
