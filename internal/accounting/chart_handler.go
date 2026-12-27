@@ -18,6 +18,8 @@ const noRouteScope = "none"
 const (
 	PeriodPath         = "/api/v1/accounting-periods/{period}"
 	TrialBalancePath   = PeriodPath + "/trial-balance"
+	SuspenseItemsPath  = "/api/v1/suspense-items"
+	SuspenseItemPath   = SuspenseItemsPath + "/{item}"
 	LedgerAccountsPath = "/api/v1/ledger-accounts"
 	LedgerAccountPath  = LedgerAccountsPath + "/{code}"
 	LedgerInquiryPath  = LedgerAccountPath + "/ledger"
@@ -35,7 +37,7 @@ func NewPeriodHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) h
 	return mux
 }
 
-// NewChartHandler serves the chart for officers with account read permission.
+// NewChartHandler serves the chart and suspense queue for officers with account read permission.
 func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) http.Handler {
 	reader := ledgerReader{store: st, pack: pack, writer: writer, kind: "ledger_account"}
 	access := reader.access("the shared chart")
@@ -45,6 +47,11 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 	inquiry := reader
 	inquiry.kind = inquiryKind
 	mux.Handle(LedgerInquiryPath, inquiry.serve, inquiry.access("the ledger"))
+	suspense := reader
+	suspense.kind = suspenseKind
+	queueAccess := suspense.access("the suspense queue")
+	mux.Handle(SuspenseItemsPath, suspense.serve, queueAccess)
+	mux.Handle(SuspenseItemPath, suspense.serve, queueAccess)
 	cash := reader
 	cash.kind = cashJournalKind
 	mux.Handle(CashJournalPath, cash.serve, cash.access("cash journals"))
@@ -73,6 +80,8 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	actor, _ := auth.PrincipalFrom(r.Context())
 	key := r.PathValue("code")
 	switch s.kind {
+	case suspenseKind:
+		key = r.PathValue("item")
 	case cashJournalKind:
 		key = r.PathValue("bank_account")
 	case journalKind:
@@ -84,7 +93,7 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	enabled := func(name string) bool { return params.Get(name) == "true" }
 	result, err := s.read(r.Context(), ledgerRequest{
 		actor: actor, requestID: id, key: key, final: enabled("final"),
-		query: params.Get("q"), search: key == "" && params.Has("q"),
+		after: params.Get("after"), query: params.Get("q"), search: s.kind != suspenseKind && key == "" && params.Has("q"),
 		period: params.Get("period"), subsidiary: enabled("subsidiary"), journals: enabled("journals"),
 		voucher: params.Get("voucher_number"), reference: params.Get("journal_reference"),
 	})

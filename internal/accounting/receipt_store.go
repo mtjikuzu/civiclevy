@@ -70,11 +70,12 @@ func (r PaymentCleared) insertReceipt(ctx context.Context, tx pgx.Tx, entryID, c
 	err := tx.QueryRow(ctx, `INSERT INTO receipt
 		(source,payment_reference,entry_id,credit_id,amount_minor,value_on,channel,bank_account,
 		 purpose,registration_reference,tax_type,liability_reference,plan_reference,state,
-		 original_currency,original_amount,fx_rate,settled_minor)
+		 original_currency,original_amount,fx_rate,settled_minor,payer_text)
 		VALUES ($1,$2,$3,NULLIF($4::bigint,0),$5,$6::text::date,$7,$8,NULLIF($9,''),NULLIF($10,''),NULLIF($11,''),
-		        NULLIF($12,''),NULLIF($13,''),$14,NULLIF($15,''),NULLIF($16,''),NULLIF($17,''),NULLIF($18::bigint,0)) RETURNING receipt_reference`,
+		        NULLIF($12,''),NULLIF($13,''),$14,NULLIF($15,''),NULLIF($16,''),NULLIF($17,''),NULLIF($18::bigint,0),
+		        NULLIF($19,'')) RETURNING receipt_reference`,
 		paymentcontract.Source, r.PaymentReference, entryID, creditID, v.amount.MinorUnits(), r.ValueDate, r.Channel, r.BankAccount,
 		t.Purpose, t.RegistrationReference, t.TaxType, t.LiabilityReference, t.PlanReference, v.state(),
-		v.originalCurrency, v.originalAmount, v.rate, v.settled.MinorUnits()).Scan(&ref)
+		v.originalCurrency, v.originalAmount, v.rate, v.settled.MinorUnits(), r.PayerText).Scan(&ref)
 	return ref, err
 }

@@ -20,7 +20,6 @@ const (
 	testCreditID       = 7
 	reservationPurpose = "refund"
 	insufficientReason = "credit_insufficient"
-	allocationKind     = "allocation"
 	reallocationKind   = "reallocation"
 )
 
