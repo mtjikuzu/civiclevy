@@ -196,6 +196,7 @@ const (
 	ReasonJournalLockActive      Code = "journal_lock_active"
 	ReasonStatementAlreadyLoaded Code = "statement_already_loaded"
 	ReasonSuspenseNotUnallocated Code = "suspense_not_unallocated"
+	ReasonEntryAlreadyReversed   Code = "entry_already_reversed"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
@@ -274,7 +275,7 @@ func AllConflictReasons() []Code {
 		ReasonReplayUnavailable,
 		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
-		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated,
+		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated, ReasonEntryAlreadyReversed,
 	}
 }
 
