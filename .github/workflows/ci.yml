@@ -116,20 +116,17 @@ jobs:
             exit 1
           fi
 
-      # vet and lint need no database and most of the job's time goes to
+      # Build, vet and lint need no database. Most of the job's time goes to
       # tests and the Sonar scan, which use the runner's four CPUs unevenly: the
-      # tests saturate them, while the scan leaves two or more idle. So vet and
-      # lint run in the background while the scan runs, and a later step fails
-      # the job if either failed. Nothing is skipped; they only move out of the
+      # tests saturate them, while the scan leaves two or more idle. So these
+      # run in the background while the scan runs, and a later step fails the
+      # job if any failed. Nothing is skipped; they only move out of the
       # serial path.
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
           install-only: true
-
-      - name: go build
-        run: go build ./...
 
       - name: Wait for throwaway test database
         run: |
@@ -152,15 +149,10 @@ jobs:
           cat "$RUNNER_TEMP/browser-install.log"
           [ "$(cat "$RUNNER_TEMP/browser-install.rc" 2>/dev/null)" = 0 ]
 
-      # go test starts packages in the order it is given them. Name the longest
-      # ones first so they start together at the beginning, instead of
-      # registration, the longest, starting last and running alone at the end.
-      # The final ./... still runs every package exactly once.
       - name: go test
         shell: bash # pipefail keeps a failing test run red through tee
         run: |
-          go test -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic \
-            ./internal/registration ./internal/filing ./internal/accounting ./test/e2e ./... |
+          go test -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic ./... |
             tee "$RUNNER_TEMP/go-test.log"
 
       - name: Verify coverage
@@ -204,15 +196,16 @@ jobs:
 
       # Runs while the Sonar scan below does. The scan reads sources and
       # coverage.out only, so these checks cannot change what it analyzes.
-      - name: Start go vet and golangci-lint
+      - name: Start go build, go vet and golangci-lint
         id: static-checks
         if: ${{ !cancelled() }}
         run: |
           nohup bash -c '
             SECONDS=0
-            go vet ./... > "$RUNNER_TEMP/vet.log" 2>&1
+            go build ./... > "$RUNNER_TEMP/vet.log" 2>&1 &&
+              go vet ./... >> "$RUNNER_TEMP/vet.log" 2>&1
             echo $? > "$RUNNER_TEMP/vet.rc"
-            echo "go vet exited $(cat "$RUNNER_TEMP/vet.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/vet.log"
+            echo "go build and go vet exited $(cat "$RUNNER_TEMP/vet.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/vet.log"
             golangci-lint config verify > "$RUNNER_TEMP/lint.log" 2>&1 &&
               golangci-lint run --output.text.colors=false >> "$RUNNER_TEMP/lint.log" 2>&1
             echo $? > "$RUNNER_TEMP/lint.rc"
@@ -227,7 +220,7 @@ jobs:
           args: >
             -Dsonar.qualitygate.wait=true
 
-      - name: Wait for go vet and golangci-lint
+      - name: Wait for go build, go vet and golangci-lint
         if: ${{ !cancelled() && steps.static-checks.outcome == 'success' }}
         run: |
           failed=0
