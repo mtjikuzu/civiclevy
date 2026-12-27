@@ -394,6 +394,10 @@ func recordReversedSettlement(ctx context.Context, tx pgx.Tx, j postedJournal, e
 	if err != nil {
 		return err
 	}
+	return recordReleaseHistory(ctx, tx, j, changes)
+}
+
+func recordReleaseHistory(ctx context.Context, tx pgx.Tx, j postedJournal, changes []settlementChange) error {
 	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
 	for _, change := range changes {
 		err := writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{

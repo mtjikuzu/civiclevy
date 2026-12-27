@@ -18,6 +18,7 @@ const (
 	problemKind     = "problem_payment"
 	problemReported = "reported"
 	problemVerified = "verified"
+	problemReversed = "reversed"
 	problemClosed   = "closed"
 )
 
@@ -185,5 +186,26 @@ func (s *Requests) reviewProblem(ctx context.Context, tx pgx.Tx, event audit.Eve
 	if err := p.saveDecision(ctx, tx); err != nil {
 		return p, err
 	}
-	return p, p.record(ctx, tx, s.clock, event, current.State)
+	if err := p.record(ctx, tx, s.clock, event, current.State); err != nil {
+		return p, err
+	}
+	if !p.requiresReversal() {
+		return p, nil
+	}
+	err = s.movements.DispatchMovement(ctx, MovementInstruction{
+		Kind: paymentReversalKind, Source: paymentcontract.Source,
+		paymentReversal: &paymentReversalPosting{tx: tx, event: event, problem: p},
+	})
+	if err != nil {
+		return p, err
+	}
+	if err := p.markReversed(ctx, tx); err != nil {
+		return p, err
+	}
+	return p, p.record(ctx, tx, s.clock, event, problemVerified)
+}
+
+func (p problemPayment) requiresReversal() bool {
+	return p.State == problemVerified && p.SourceParty == "taxpayer" &&
+		(p.Class == "dishonoured" || p.Class == "fraudulent")
 }

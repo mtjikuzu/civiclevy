@@ -123,9 +123,11 @@ func updateSettlements(ctx context.Context, tx pgx.Tx, entryID int64) ([]settlem
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (settlementChange, error) {
-		var c settlementChange
-		err := row.Scan(&c.reference, &c.previous, &c.next, &c.revision)
-		return c, err
-	})
+	return pgx.CollectRows(rows, scanSettlementChange)
+}
+
+func scanSettlementChange(row pgx.CollectableRow) (settlementChange, error) {
+	var c settlementChange
+	err := row.Scan(&c.reference, &c.previous, &c.next, &c.revision)
+	return c, err
 }
