@@ -19,6 +19,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const reconciliationLocked = string(domain.ReasonReconciliationLocked)
+
 func matchLinePath(line string) string {
 	return "/api/v1/bank-statement-lines/" + line + "/match"
 }

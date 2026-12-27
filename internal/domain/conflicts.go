@@ -199,6 +199,10 @@ const (
 	ReasonLiabilityUnderHold     Code = "liability_under_hold"
 	ReasonEntryAlreadyReversed   Code = "entry_already_reversed"
 
+	ReasonStatementSequenceIncomplete Code = "statement_sequence_incomplete"
+	ReasonUnexplainedDifference       Code = "unexplained_difference"
+	ReasonReconciliationLocked        Code = "reconciliation_locked"
+
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
 	ReasonApprovalLevelMissing    Code = "approval_level_missing"
@@ -276,6 +280,7 @@ func AllConflictReasons() []Code {
 		ReasonReplayUnavailable,
 		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
+		ReasonStatementSequenceIncomplete, ReasonUnexplainedDifference, ReasonReconciliationLocked,
 		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated, ReasonLiabilityUnderHold, ReasonEntryAlreadyReversed,
 	}
 }

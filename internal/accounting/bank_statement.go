@@ -67,6 +67,10 @@ type bankStatements struct {
 	writer *audit.Writer
 }
 
+func unknownBankIssue() requestIssues {
+	return requestIssues{{Pointer: "/bank_account", Reason: errUnknownBank.Error(), Detail: "Choose a bank account from the pack."}}
+}
+
 func (s bankStatements) knownBank(code string) bool {
 	for _, bank := range s.pack.Accounting.BankAccounts {
 		if bank.Code == code {
@@ -78,9 +82,7 @@ func (s bankStatements) knownBank(code string) bool {
 
 func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, content []byte) (BankStatement, error) {
 	if !s.knownBank(bankAccount) {
-		return BankStatement{}, requestIssues{{
-			Pointer: "/bank_account", Reason: errUnknownBank.Error(), Detail: "Choose a bank account from the pack.",
-		}}
+		return BankStatement{}, unknownBankIssue()
 	}
 	parsed, err := bankfile.Parse(content, s.pack.FractionalDigits)
 	if err != nil {
@@ -89,6 +91,9 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, c
 	digest := fmt.Sprintf("%x", sha256.Sum256(content))
 	var result BankStatement
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockBankAccount(ctx, tx, bankAccount); err != nil {
+			return err
+		}
 		var err error
 		result, err = s.insert(ctx, tx, bankAccount, parsed, digest)
 		if err != nil || parsed.Kind != bankfile.KindStatement {

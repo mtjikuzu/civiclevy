@@ -83,6 +83,9 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	s.reallocations = reallocations
 	mux := s.Handler()
 	s.mountProblems(mux)
+	if err := s.mountBankReconciliations(mux); err != nil {
+		return nil, err
+	}
 	if err := s.mountBudgets(mux); err != nil {
 		return nil, err
 	}
