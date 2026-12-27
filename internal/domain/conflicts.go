@@ -185,12 +185,13 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
 
-	ReasonJobRunning         Code = "job_running"
-	ReasonTotalsNotCurrent   Code = "totals_not_current"
-	ReasonAlreadyVoted       Code = "already_voted"
-	ReasonBudgetNotApproved  Code = "budget_not_approved"
-	ReasonBudgetVersionStale Code = "budget_version_stale"
-	ReasonCreditReserved     Code = "credit_reserved"
+	ReasonJobRunning             Code = "job_running"
+	ReasonTotalsNotCurrent       Code = "totals_not_current"
+	ReasonAlreadyVoted           Code = "already_voted"
+	ReasonBudgetNotApproved      Code = "budget_not_approved"
+	ReasonBudgetVersionStale     Code = "budget_version_stale"
+	ReasonCreditReserved         Code = "credit_reserved"
+	ReasonStatementAlreadyLoaded Code = "statement_already_loaded"
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
@@ -268,6 +269,7 @@ func AllConflictReasons() []Code {
 		ReasonReplayUnavailable,
 		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
+		ReasonStatementAlreadyLoaded,
 	}
 }
 
