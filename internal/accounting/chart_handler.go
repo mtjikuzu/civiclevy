@@ -40,6 +40,9 @@ func NewPeriodHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) h
 	year := reader
 	year.kind = yearCloseKind
 	mux.Handle(FiscalYearPath, year.serve, year.access("fiscal year closes"))
+	statement := reader
+	statement.kind = financialStatementKind
+	mux.Handle(FinancialStatementsPath, statement.serve, statement.access("financial statements"))
 	return mux
 }
 
@@ -76,6 +79,24 @@ func (s ledgerReader) access(resource string) httproute.MethodAccess {
 	})
 }
 
+func (s ledgerReader) pathKey(r *http.Request) string {
+	switch s.kind {
+	case suspenseKind:
+		return r.PathValue("item")
+	case cashJournalKind:
+		return r.PathValue("bank_account")
+	case chainKind:
+		return r.PathValue("account")
+	case journalKind:
+		return r.PathValue("journal_reference")
+	case yearCloseKind, financialStatementKind:
+		return r.PathValue("year")
+	case periodKind, trialBalanceKind:
+		return r.PathValue("period")
+	}
+	return r.PathValue("code")
+}
+
 func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	id := api.RequestID(r.Context())
 	if r.Method != http.MethodGet {
@@ -84,32 +105,20 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor, _ := auth.PrincipalFrom(r.Context())
-	key := r.PathValue("code")
-	switch s.kind {
-	case suspenseKind:
-		key = r.PathValue("item")
-	case cashJournalKind:
-		key = r.PathValue("bank_account")
-	case chainKind:
-		key = r.PathValue("account")
-	case journalKind:
-		key = r.PathValue("journal_reference")
-	case yearCloseKind:
-		key = r.PathValue("year")
-	case periodKind, trialBalanceKind:
-		key = r.PathValue("period")
-	}
+	key := s.pathKey(r)
 	params := r.URL.Query()
 	enabled := func(name string) bool { return params.Get(name) == "true" }
 	result, err := s.read(r.Context(), ledgerRequest{
 		actor: actor, requestID: id, key: key, final: enabled("final"),
 		after: params.Get("after"), query: params.Get("q"), search: s.kind != suspenseKind && key == "" && params.Has("q"),
-		period: params.Get("period"), subsidiary: enabled("subsidiary"), journals: enabled("journals"),
+		statement: params.Get("kind"), period: params.Get("period"), subsidiary: enabled("subsidiary"), journals: enabled("journals"),
 		voucher: params.Get("voucher_number"), reference: params.Get("journal_reference"),
 	})
 	switch {
 	case errors.Is(err, errShortQuery):
 		writeLedgerIssue(w, r, "/q", errShortQuery, "enter at least two characters")
+	case errors.Is(err, errStatementKind):
+		writeLedgerIssue(w, r, "/kind", errStatementKind, "choose performance")
 	case errors.Is(err, errInvalidPeriod):
 		writeLedgerIssue(w, r, "/period", errInvalidPeriod, "enter a posting month as YYYY-MM")
 	case errors.Is(err, errUnknownBank):

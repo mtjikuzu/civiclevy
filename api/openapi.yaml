@@ -5329,6 +5329,48 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/fiscal-years/{year}/financial-statements:
+    get:
+      operationId: get_api_v1_fiscal_years_year_financial_statements
+      tags: [Accounting]
+      summary: Read the statement of financial performance
+      description: Select the fiscal ending year or one posting month in it. Open reports are provisional. Closing entries are excluded. A missing or unsupported kind returns 422 statement_kind_unknown at /kind. An invalid month format returns 422 period_invalid at /period.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission and an assigned office can read financial statements.
+      parameters:
+        - { name: year, in: path, required: true, schema: { type: integer, minimum: 1, maximum: 9999 }, example: 2026 }
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [performance] }, example: performance }
+        - { name: period, in: query, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }, example: '2026-02' }
+      responses:
+        '200':
+          description: Revenue, expenses and surplus in the pack currency with their contributing chart accounts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PerformanceStatement' }
+              example:
+                kind: performance
+                fiscal_year: 2026
+                period: '2026-02'
+                currency: example
+                provisional: true
+                complete_through_journal: JRN-000001
+                revenue: { amount: '12.34', accounts: ['4100'] }
+                expenses: { amount: '0.00', accounts: [] }
+                surplus: { amount: '12.34', accounts: ['4100'] }
+                lines:
+                  - { class: revenue, code: '4000', name: Revenue, level: 2, amount: '12.34', accounts: ['4100'] }
+                  - { class: revenue, code: '4100', name: Tax revenue, level: 3, amount: '12.34', accounts: ['4100'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/fiscal-years/{year}/closes:
     post:
       operationId: post_api_v1_fiscal_years_year_closes
@@ -15965,6 +16007,40 @@ components:
             pre_close_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
             adjusted_trial_balance: { $ref: '#/components/schemas/TrialBalance' }
             adjusted_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+    PerformanceStatement:
+      type: object
+      required: [kind, fiscal_year, currency, provisional, complete_through_journal, revenue, expenses, surplus, lines]
+      properties:
+        kind: { type: string, enum: [performance] }
+        fiscal_year: { type: integer }
+        period: { type: string, description: Present for a single posting month. }
+        currency: { type: string }
+        provisional: { type: boolean, description: The selected month is still open or the selected year is unlocked. }
+        complete_through_journal: { type: string, description: Last counted non-closing journal in scope or empty if none. }
+        revenue: { $ref: '#/components/schemas/FinancialFigure' }
+        expenses: { $ref: '#/components/schemas/FinancialFigure' }
+        surplus: { $ref: '#/components/schemas/FinancialFigure' }
+        lines:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/FinancialFigure'
+              - type: object
+                required: [class, code, name, level]
+                properties:
+                  class: { type: string, enum: [revenue, expense] }
+                  code: { type: string }
+                  name: { type: string }
+                  level: { type: integer, minimum: 1, maximum: 9 }
+    FinancialFigure:
+      type: object
+      required: [amount, accounts]
+      properties:
+        amount: { type: string, description: Signed decimal at the pack currency scale. }
+        accounts:
+          type: array
+          description: Leaf codes with nonzero net activity behind the figure.
+          items: { type: string }
     TrialBalance:
       type: object
       required: [period, currency, complete_through_journal, totals_current, total_debit, total_credit, accounts]
