@@ -233,7 +233,7 @@ func mpLedgerEntries(t *testing.T, a *app, returnRef string) string {
 
 // mpAssertReturnBalance expects the ledger's settlement of the return's
 // liability and its balance for the registration on the due day.
-func mpAssertReturnBalance(t *testing.T, a *app, taxpayerRef, registrationRef, settlement string, kind, amount string) {
+func mpAssertReturnBalance(t *testing.T, a *app, taxpayerRef, registrationRef, settlement, kind, amount string) {
 	t.Helper()
 	if got := readJSONString(t, a.accountingStore, `SELECT settlement FROM accounting.liability WHERE origin = 'return'`); got != settlement {
 		t.Fatalf("liability settlement = %q, want %q", got, settlement)
