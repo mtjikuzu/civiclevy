@@ -1171,7 +1171,7 @@ func e3bAssertBalanceAdapterEdges(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
 	q := BalanceQuery{Registration: "vat-1", TaxType: "vat", Currency: "ABC", Cutoff: fixedInstant, FractionalDigits: 2}
-	if _, err := NewLocalBalanceAdapter(nil).Balance(ctx, q); !errors.Is(err, errMissingBalance) {
+	if _, err := NewLocalBalanceAdapter(nil).Balance(ctx, q); !errors.Is(err, ErrBalanceUnavailable) {
 		t.Fatalf("balance without a store = %v", err)
 	}
 }

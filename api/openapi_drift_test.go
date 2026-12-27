@@ -389,6 +389,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period", trialBalanceOperation,
 		"get_api_v1_registrations_registration_reference_taxpayer_accounts",
 		"get_api_v1_taxpayer_accounts_account",
+		"get_api_v1_taxpayer_accounts_account_liabilities",
+		"get_api_v1_liabilities_liability",
 		"get_api_v1_taxpayer_accounts_account_statement",
 		"get_api_v1_journals_journal_reference",
 		"get_api_v1_cash_journals_bank_account",
@@ -397,6 +399,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_suspense_items", "get_api_v1_suspense_items_item",
 		"get_api_v1_taxpayers_taxpayer_reference_account_balance",
 		"get_api_v1_refundable_balances",
+		"get_api_v1_taxpayers_taxpayer_reference_account_statement",
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
 		"post_api_v1_taxpayer_accounts_account_adjustments", "post_api_v1_liabilities_liability_waivers",
 		"post_api_v1_liabilities_liability_payment_extensions",
@@ -405,6 +408,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_revenue_budgets", "get_api_v1_revenue_budgets_budget",
 		"post_api_v1_liabilities_liability_penalties",
 		"post_api_v1_accounting_requests_request_decision", "post_api_v1_ledger_vouchers",
+		"post_api_v1_cash_lines_line_bank_reference",
 		"post_api_v1_accounting_requests_request_submission", "post_api_v1_accounting_requests_request_cancellation":
 		want = true
 	}
@@ -493,6 +497,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 	responses := map[string]reflect.Type{
 		"AccountingRequest":                 reflect.TypeOf(accounting.Request{}),
 		"AccountStatement":                  reflect.TypeOf(accounting.AccountStatement{}),
+		"ConsolidatedStatement":             reflect.TypeOf(accounting.ConsolidatedStatement{}),
+		"ConsolidatedStatementAccount":      reflect.TypeOf(accounting.ConsolidatedStatementAccount{}),
 		"AccountingPeriod":                  reflect.TypeOf(accounting.Period{}),
 		"BudgetExecution":                   reflect.TypeOf(accounting.BudgetExecution{}),
 		"BudgetExecutionLine":               reflect.TypeOf(accounting.BudgetExecutionLine{}),
@@ -504,6 +510,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"BalanceSnapshot":                   reflect.TypeOf(accounting.BalanceSnapshot{}),
 		"RefundableBalance":                 reflect.TypeOf(accounting.RefundableBalance{}),
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
+		"CashReference":                     reflect.TypeOf(accounting.CashReference{}),
 		"BankStatement":                     reflect.TypeOf(accounting.BankStatement{}),
 		"BankStatementLine":                 reflect.TypeOf(accounting.BankStatementLine{}),
 		"TaskNotice":                        reflect.TypeOf(clearance.TaskNotice{}),
@@ -654,6 +661,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		required []string
 	}{
 		"CreateDraftRequest":                    {createReqType, []string{"kind", "purpose", "profile"}},
+		"BankReferenceRequest":                  {reflect.TypeOf(accounting.BankReferenceRequest{}), []string{"bank_reference"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
 		"SubmitRequest":                         {reflect.TypeOf(registration.SubmitRequest{}), []string{"revision"}},
