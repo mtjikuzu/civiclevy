@@ -106,6 +106,16 @@ func readBalanceSources(ctx context.Context, tx pgx.Tx) (balanceSources, error) 
 }
 
 func (s balanceSources) account(ctx context.Context, tx pgx.Tx, b *BalanceSnapshot, day string) (int64, error) {
+	var unreconciled bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM accounting.reconciliation_difference d
+		JOIN accounting.taxpayer_account a ON a.id=d.account_id
+		WHERE a.account_reference=$1 AND d.state=$2)`, b.Reference, differenceOpen).Scan(&unreconciled)
+	if err != nil {
+		return 0, err
+	}
+	if unreconciled {
+		return 0, ErrBalanceIncomplete
+	}
 	if s.recalculations {
 		var pending bool
 		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM recalculation r
@@ -120,7 +130,7 @@ func (s balanceSources) account(ctx context.Context, tx pgx.Tx, b *BalanceSnapsh
 		}
 	}
 	if s.plans {
-		err := tx.QueryRow(ctx, `SELECT coalesce((SELECT p.plan_reference FROM plan_marker p
+		err = tx.QueryRow(ctx, `SELECT coalesce((SELECT p.plan_reference FROM plan_marker p
 			JOIN taxpayer_account a ON a.id=p.account_id
 			WHERE a.account_reference=$1 AND p.state='active' AND p.activated_on <= $2::text::date),'')`,
 			b.Reference, day).Scan(&b.ActivePlan)
@@ -129,7 +139,7 @@ func (s balanceSources) account(ctx context.Context, tx pgx.Tx, b *BalanceSnapsh
 		}
 	}
 	var reserved int64
-	err := tx.QueryRow(ctx, `SELECT coalesce(sum(r.amount_minor),0)::bigint
+	err = tx.QueryRow(ctx, `SELECT coalesce(sum(r.amount_minor),0)::bigint
 		FROM taxpayer_account a JOIN credit c ON c.account_id=a.id
 		JOIN credit_reservation r ON r.credit_id=c.id
 		WHERE a.account_reference=$1 AND r.reserved_at <= $2 AND (r.ended_at IS NULL OR r.ended_at > $2)`,

@@ -27,6 +27,14 @@ func accountingJobRoutes(st *store.Store, c clock.Clock) []server.Option {
 	return []server.Option{server.WithRoute(accounting.JobsPath, h), server.WithRoute(accounting.JobsPath+"/", h)}
 }
 
+func accountingReconciliationRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
+	if st == nil {
+		return nil
+	}
+	h := accounting.NewReconciliationHandler(st, pack, c)
+	return []server.Option{server.WithRoute(accounting.ReconciliationRunsPath, h)}
+}
+
 func accountingCreditSweepRoutes(st *store.Store, c clock.Clock, pack *countrypack.Pack) []server.Option {
 	if st == nil || pack == nil || c == nil {
 		return nil
