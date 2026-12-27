@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/allocation"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -56,51 +55,44 @@ func planRecognitionReversalHandler() MovementHandler {
 // deferred plan interest to interest revenue. It joins the allocation's own
 // journal, so the two cannot be told apart in time.
 func (a *allocationPosting) recogniseInterest(ctx context.Context, allocated postingEntry) error {
-	var cleared int64
-	for _, part := range allocated.Parts {
-		if part.Component == planInterestComponent {
-			cleared += part.Amount.MinorUnits()
-		}
-	}
-	if cleared == 0 {
+	entries := recognitionEntry(planInterestRecognitionKind, allocated.BusinessReference+planRecognitionSuffix,
+		a.effective, allocated.Parts)
+	if len(entries) == 0 {
 		return nil
 	}
-	entry, err := recognitionEntry(a.poster.pack, planInterestRecognitionKind, recognition{
-		reference: allocated.BusinessReference + planRecognitionSuffix, effectiveOn: a.effective,
-		taxType: a.grant.TaxType, minor: cleared})
-	if err != nil {
-		return err
-	}
-	_, rules, err := a.poster.appendEntry(ctx, a.tx, a.journal.ID, a.day, entry)
+	_, rules, err := a.poster.appendEntry(ctx, a.tx, a.journal.ID, a.day, entries[0])
 	a.rules = append(a.rules, rules...)
 	return err
 }
 
-type recognition struct {
-	reference, effectiveOn, taxType string
-	minor                           int64
-}
-
-func recognitionEntry(pack *countrypack.Pack, kind string, r recognition) (postingEntry, error) {
-	amount, err := domain.NewMoney(pack.Currency, pack.FractionalDigits, r.minor)
-	if err != nil {
-		return postingEntry{}, err
+// recognitionEntry is the one entry that recognises, or takes back, the plan
+// interest in the supplied allocation parts. It is empty when no part clears
+// plan interest.
+func recognitionEntry(kind, reference, effectiveOn string, allocated []postingPart) []postingEntry {
+	var parts []postingPart
+	for _, part := range allocated {
+		if part.Component == planInterestComponent {
+			parts = append(parts, postingPart{Amount: part.Amount, TaxType: part.TaxType})
+		}
 	}
-	return postingEntry{
+	if len(parts) == 0 {
+		return nil
+	}
+	return []postingEntry{{
 		MovementInstruction: MovementInstruction{Kind: kind, Source: accountingSource},
-		BusinessReference:   r.reference, EffectiveOn: r.effectiveOn,
-		Parts: []postingPart{{Amount: amount, TaxType: r.taxType}},
-	}, nil
+		BusinessReference:   reference, EffectiveOn: effectiveOn, Parts: parts,
+	}}
 }
 
-// recognitionReversal takes back the revenue recognised when a release's
+// recognitionReversal takes back the revenue recognised when a released
 // allocation cleared plan interest. It is empty for every other component.
-func recognitionReversal(pack *countrypack.Pack, rel allocationRelease) ([]postingEntry, error) {
-	if rel.component != planInterestComponent {
-		return nil, nil
-	}
-	entry, err := recognitionEntry(pack, planInterestRecognitionReversalKind, recognition{
-		reference:   fmt.Sprintf("allocation/reversal/%d%s", rel.allocationID, planRecognitionSuffix),
-		effectiveOn: rel.effectiveOn, taxType: rel.taxType, minor: rel.amountMinor})
-	return []postingEntry{entry}, err
+func recognitionReversal(reversed postingEntry, rel allocationRelease) []postingEntry {
+	return recognitionEntry(planInterestRecognitionReversalKind,
+		fmt.Sprintf("allocation/reversal/%d%s", rel.allocationID, planRecognitionSuffix), rel.effectiveOn, reversed.Parts)
+}
+
+// withRecognitionReversal puts the revenue taken back behind the allocation
+// reversal that released it.
+func withRecognitionReversal(reversed postingEntry, rel allocationRelease) []postingEntry {
+	return append([]postingEntry{reversed}, recognitionReversal(reversed, rel)...)
 }
