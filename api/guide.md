@@ -773,6 +773,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-balance` | `get_api_v1_taxpayers_taxpayer_reference_account_balance` |
+| GET | `/api/v1/taxpayers/{taxpayer_reference}/account-statement` | `get_api_v1_taxpayers_taxpayer_reference_account_statement` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
@@ -2461,6 +2462,17 @@ account lines in effective order with `debit` and `credit`, and the
 recording cutoff returns 422 `cutoff_in_future` at `/recorded_before`, and an
 unrelated taxpayer receives 404. Officer reads are protected reads and leave a
 record.
+
+Use `GET /api/v1/taxpayers/TP-1/account-statement?from=2026-01-01&to=2026-12-31`
+for the consolidated statement. It takes the same `from`, `to`, `as_of` and
+`recorded_before` rules as the interim statement. The reply lists every account
+in turn with its opening balance, lines in effective order and closing balance.
+Each account's closing balance equals its interim statement for the same query,
+and `total_closing_balance` equals the sum of the account closing balances
+beside `total_opening_balance`, `total_debit` and `total_credit`. The
+`collectable_arrears`, `held_amounts` and unreserved `credit` are taken at the
+closing effective day and recording cutoff. `from` after `to` returns 422
+`range_invalid` at `/from`, and an unrelated or partial caller receives 404.
 
 Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
 posting order, with debits before credits and an empty line list for a nil
