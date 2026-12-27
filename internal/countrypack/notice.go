@@ -30,7 +30,7 @@ var noticeAction = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on|amount|component)\}`)
 
 func noticeIdentifier(name string) bool {
-	return name == "tin" || name == "phone" || name == "email"
+	return name == "tin" || name == "phone" || name == ContactEmail
 }
 
 func (p *Pack) checkNotices(now time.Time) error {

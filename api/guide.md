@@ -780,6 +780,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-balance` | `get_api_v1_taxpayers_taxpayer_reference_account_balance` |
 | GET | `/api/v1/refundable-balances` | `get_api_v1_refundable_balances` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-statement` | `get_api_v1_taxpayers_taxpayer_reference_account_statement` |
+| POST | `/api/v1/statement-issues` | `post_api_v1_statement_issues` |
+| GET | `/api/v1/statement-issues/{issue}` | `get_api_v1_statement_issues_issue` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
@@ -2522,6 +2524,19 @@ beside `total_opening_balance`, `total_debit` and `total_credit`. The
 `collectable_arrears`, `held_amounts` and unreserved `credit` are taken at the
 closing effective day and recording cutoff. `from` after `to` returns 422
 `range_invalid` at `/from`, and an unrelated or partial caller receives 404.
+
+Issue a fixed statement with `POST /api/v1/statement-issues`, naming the
+`taxpayer_reference`, `from`, `to`, optional `as_of` and `recorded_before`
+cutoff, and a delivery `channel` from the pack's `accounting.statements`
+delivery channels. A service caller may supply `registration_reference` instead
+of `taxpayer_reference`. A missing subject returns 422 `subject_required` at
+`/taxpayer_reference`, and an unknown channel returns 422 `channel_unknown` at
+`/channel`. The reply stores the rendered PDF document and its `document_sha256`
+and publishes it through the notice mechanism. Fetching the issue again with
+`GET /api/v1/statement-issues/SI-1` returns the unchanged document and digest;
+send `Accept: application/pdf` for the raw PDF bytes. A later payment never
+changes an already issued document. On channel `post`, a postal notice carrying
+the statement document is queued.
 
 Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
 posting order, with debits before credits and an empty line list for a nil

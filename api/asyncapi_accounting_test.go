@@ -224,6 +224,19 @@ func checkBalanceEnvelope(t *testing.T, action, subject string, revision int, pa
 	checkAccountingFixture(t, "balances", action, map[string]any{"outbox": event.Data})
 }
 
+func TestStatementIssuedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "statement_issued"
+	var payload accounting.StatementIssued
+	readPublishedFixture(t, "statements", action, "StatementIssued", &payload)
+	event, err := simulated.NewEvent("statement", action, payload.TaxpayerReference, 1, 1,
+		time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, "statements", action, map[string]any{"outbox": event.Data})
+}
+
 func TestChargePostedCatalogue(t *testing.T) {
 	t.Parallel()
 	const action = "charge_posted"

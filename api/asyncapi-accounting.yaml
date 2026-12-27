@@ -12,6 +12,8 @@ defaultContentType: application/json
 x-catalogue:
   charge_posted:
     - '#/channels/charges/messages/charge_posted'
+  statement_issued:
+    - '#/channels/statements/messages/statement_issued'
   account_balance_changed:
     - '#/channels/balances/messages/account_balance_changed'
   liability_settlement_changed:
@@ -79,6 +81,16 @@ channels:
         x-notice-family: penalty_notice
         x-notice-fields: [reference, kind, component, period_start, period_end, amount, currency]
         payload: {$ref: '#/components/schemas/ChargePosted'}
+  statements:
+    address: accounting.statements
+    x-source: urn:civiclevy:accounting
+    messages:
+      statement_issued:
+        summary: A statement was fixed at a recording cutoff and delivered. The subject is the taxpayer reference.
+        x-actions: [statement_issued]
+        x-notice-family: statement_issued
+        x-notice-fields: [reference, period_start, period_end, digest]
+        payload: {$ref: '#/components/schemas/StatementIssued'}
   balances:
     address: accounting.balances
     x-source: urn:civiclevy:accounting
@@ -219,6 +231,9 @@ operations:
   charges:
     action: send
     channel: {$ref: '#/channels/charges'}
+  statements:
+    action: send
+    channel: {$ref: '#/channels/statements'}
   balances:
     action: send
     channel: {$ref: '#/channels/balances'}
@@ -256,6 +271,7 @@ components:
             - {$ref: '#/components/schemas/AccountBalanceChanged'}
             - {$ref: '#/components/schemas/LiabilitySettlementChanged'}
             - {$ref: '#/components/schemas/ChargePosted'}
+            - {$ref: '#/components/schemas/StatementIssued'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
@@ -269,6 +285,22 @@ components:
             - {$ref: '#/components/schemas/PlanBooked'}
             - {$ref: '#/components/schemas/PlanSettled'}
             - {$ref: '#/components/schemas/PlanUnwound'}
+    StatementIssued:
+      type: object
+      description: A fixed statement document, its digest and the delivery channel.
+      required: [schema_id, schema_version, issue_reference, taxpayer_reference, statement_type, from, to, cutoff, channel, document_sha256, document]
+      properties:
+        schema_id: {type: string, const: StatementIssued}
+        schema_version: {type: integer, const: 1}
+        issue_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        statement_type: {type: string, enum: [interim, consolidated]}
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+        cutoff: {type: string, format: date-time}
+        channel: {type: string, enum: [portal, email, post, print]}
+        document_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        document: {type: string, format: byte, description: Base64-encoded statement document bytes.}
     ChargePosted:
       type: object
       description: Signed remainder posted for an inclusive range of pack days. Negative amounts reduce previous charges.
