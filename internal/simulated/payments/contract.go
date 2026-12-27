@@ -111,13 +111,6 @@ func (p PaymentCleared) subject() string {
 	return p.PaymentReference
 }
 
-// Outgoing carries the fields selected by the simulator before the outbox
-// assigns a delivery identity, sequence and recording instant.
-type Outgoing struct {
-	EventType, Subject string
-	Payload            any
-}
-
 // BuildMessage decodes only the fields allowed for the requested action.
 func BuildMessage(raw []byte, scale int) (Outgoing, []api.FieldError, error) {
 	var fields map[string]json.RawMessage
@@ -139,7 +132,7 @@ func BuildMessage(raw []byte, scale int) (Outgoing, []api.FieldError, error) {
 		return Outgoing{}, nil, err
 	}
 	p, issues := BuildPaymentCleared(request, scale)
-	return Outgoing{PaymentClearedType, p.subject(), p}, issues, nil
+	return Outgoing{EventType: PaymentClearedType, Subject: p.subject(), Payload: p}, issues, nil
 }
 
 func buildInstruction(action string, def paymentcontract.Definition, fields map[string]json.RawMessage, scale int) (Outgoing, []api.FieldError, error) {
@@ -164,7 +157,7 @@ func buildInstruction(action string, def paymentcontract.Definition, fields map[
 		return Outgoing{}, issues, nil
 	}
 	*in.Marker() = domain.VersionOne(def.Schema)
-	return Outgoing{paymentcontract.TypePrefix + action, in.Subject(), in}, nil, nil
+	return Outgoing{EventType: paymentcontract.TypePrefix + action, Subject: in.Subject(), Payload: in}, nil, nil
 }
 
 func decodeStrict(raw []byte, dst any) error {

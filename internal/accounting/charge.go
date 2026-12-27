@@ -133,6 +133,7 @@ func (c *chargePosting) post(ctx context.Context, p journalPoster, kind string) 
 // ChargePosted reports the signed change in the ledger currency at pack scale.
 type ChargePosted struct {
 	PenaltyKind string `json:"penalty_kind,omitempty"`
+	InterestDue string `json:"interest_due,omitempty"`
 	Taxpayer    string `json:"taxpayer_reference,omitempty"`
 	domain.PayloadSchema
 	LiabilityReference string `json:"liability_reference"`
