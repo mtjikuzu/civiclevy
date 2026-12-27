@@ -1,5 +1,145 @@
 # Accounting
 
+## From a filed return to a journal
+
+[Filing](filing.md) records a liability handoff and publishes
+`liability_handoff_requested` through its outbox. A first posting has one
+`post` entry. A replacement can reverse the old assessment and post its
+successor in one instruction. Accounting applies the whole instruction in
+one journal. An identical retry reuses the original journal reference.
+Filing treats a different reference for the same acknowledgement as a conflict.
+
+- **Acknowledged.** Accounting publishes `liability_handoff_acknowledged`.
+  Filing records `acknowledged` on the handoff and moves the handed-over
+  return version to `posted`. Posting records the assessment. Settlement
+  requires separate payment evidence.
+- **Unavailable.** The handoff stays `requested`. The dispatcher retries
+  delivery with backoff, including while the import check is pending.
+- **Refused.** Accounting publishes `liability_handoff_refused`. Filing records
+  the reason. After the cause is resolved a supervisor can retry the same
+  handoff. A refusal reserves no journal reference.
+
+### Record map
+
+| Follow this record | Where it leads |
+| --- | --- |
+| `filing.liability_handoff.reference` | Match `filing.liability_handoff_entry.handoff` and read the entries in `sequence` order. Each carries a business reference. The request in `filing.outbox` preserves the payload used for replay. |
+| `accounting.handoff_acknowledgement` | The simulation recorded the request digest, business references and one journal reference per handoff. Its `accounting.journal` holds the individual entries by `handoff_reference`. |
+| `accounting.instruction` | Source, message and handoff reference identify an applied request. Its `journal_id` points to `accounting.ledger_journal.id`. The journal reference must match the one in Filing. |
+| `accounting.ledger_entry` | Each movement belongs to a journal. Source, kind and business reference identify it. Simulation kinds `post` and `reverse` become `assessment` and `assessment_reversal`. A reversal points to the original entry. |
+| `accounting.ledger_line` and `accounting.assessment` | Both use `entry_id`. Lines balance debits and credits. A nil entry has no lines. The assessment links the return version to its liability and records the amount in minor units. |
+| `accounting.outbox` and `filing.inbox_event` | Follow the reply by event ID. Check the handoff's `journal_reference` and the transition to `posted` in `filing.return_version_history`. |
+| `accounting.job_run` and `accounting.import_progress` | The import job tracks committed work. Progress records the replay watermark, cumulative counts and closing comparison. |
+
+## Cutover runbook
+
+**Use a transition build for steps 1 to 4.** [Revision eac09a69](https://github.com/mtjikuzu/civiclevy/commit/eac09a69bac6311c250f4b0b392ca741d011b4ab)
+supports both modes and the checked import. It predates
+[migration 00081](../internal/accounting/migrations/00081_simulation_cutover.sql).
+The current service accepts only `real`. Fresh installations can start at step 5.
+
+Rehearse on an isolated copy of the whole deployment database. Include Filing,
+the simulation, the shared sequence, outboxes and delivery state. Point
+`DATABASE_URL` at the copy in both the server and command shells. Use the
+same pack and deployment settings. Build the earlier binary with
+`go build -o transition ./cmd/civiclevy` at the linked revision and the
+current one with `go build -o civiclevy ./cmd/civiclevy`. The HTTP
+examples assume the [local synthetic setup](../README.md#quick-start)
+on port 8080 with fictional data. Use authenticated staff access in a deployment.
+
+### 1. Prepare the schema while the simulation answers
+
+Start the transition build with `CIVICLEVY_ACCOUNTING_MODE=simulated ./transition`.
+Let startup apply migrations and load the chart. Check `GET /readyz` for
+`status` of `ready` and `accounting_mode` of `simulated`. On the first
+pass the real journal is empty. Leave `CIVICLEVY_BALANCE_SOURCE` unset.
+
+### 2. Import and compare
+
+In the command shell, run the import and read its [report](../api/guide.md#handoff-import)
+as Accounting staff.
+
+```sh
+./transition accounting-import
+curl -fsS -H 'X-Synthetic-Principal: accounting-a' \
+  http://localhost:8080/api/v1/accounting-import
+```
+
+The command uses the deployed schema. Replay reads acknowledged handoffs
+in order, applies the original Filing requests with the simulation's journal
+references and publishes no replies. Run it again to resume a stopped job
+or catch up with new acknowledgements. Read the report after each pass.
+
+- Require `state` of `finished`. Compare each `simulated_` count with its
+  `real_` counterpart for `handoffs`, `entries` and `acknowledgements`.
+  The counts cover the same cutoff. A replacement can have multiple entries.
+- Record `handoffs_imported` and `entries_imported`. These are cumulative.
+  The closing check also compares business references, amounts, digests
+  and journal references, and checks that the shared `journal_reference_seq`
+  will issue a higher reference.
+- On `import_mismatch`, stop. Investigate `mismatch_business_reference`
+  against the records above. Keep real delivery closed and preserve the
+  evidence. The import makes no repairs.
+
+### 3. Switch receivers and finish outstanding handoffs
+
+Stop the simulated instances. Restart with
+`CIVICLEVY_ACCOUNTING_MODE=real ./transition`. Startup makes a final pass.
+If a worker already owns the job, let it finish. Delivery waits for the
+closing check even when the HTTP service is ready.
+
+```sh
+curl -fsS http://localhost:8080/readyz
+```
+
+Require `status` of `ready`, `accounting_mode` of `real` and
+`accounting_import_state` of `finished`. Compare `accounting_handoffs_imported`
+(a string) with the final report's `handoffs_imported`. For one imported
+handoff the response looks like this.
+
+```json
+{"accounting_handoffs_imported":"1","accounting_import_state":"finished","accounting_mode":"real","status":"ready"}
+```
+
+Read `GET /api/v1/liability-handoffs/{reference}` as a supervisor. Let the
+dispatcher retry a pending delivery. For a resolved refusal, use
+`POST /api/v1/liability-handoffs/{reference}/retry`. Check that each
+handoff is acknowledged, its journal reference resolves in the real
+journal and the version was posted once. Keep the existing delivery rows.
+
+### 4. Know when rollback closes
+
+Only the transition build allows a return to `simulated`, and only while
+every Filing entry in the real journal is also in the simulated journal.
+To rehearse this safely, switch back after import on a quiet copy **before**
+allowing any new handoff to post. Repeat steps 2 and 3 to return to real mode.
+Once the real receiver posts a handoff unknown to the simulation, a simulated
+start fails with `accounting_mode_regression`. Restart in `real` on the same
+database and repeat the readiness and handoff checks.
+
+### 5. Retire the simulation
+
+Stop the transition build and start `CIVICLEVY_ACCOUNTING_MODE=real ./civiclevy`.
+Real mode is now the default. Migration 00081 checks the imported evidence
+and revokes runtime inserts on both simulation tables. If it fails because
+the import is incomplete, finish the checked import before retrying the upgrade.
+Preserve both tables as read-only evidence. The current build rejects
+`simulated` even on an empty database. Repeat the step 3 checks.
+
+### 6. Switch the registry separately
+
+Keep the registry on its local balance adapter until cleared-payment evidence
+reaches this ledger. With `read_account` permission, read
+`GET /api/v1/balance-source-comparisons`. Require agreement for every
+snapshot at its cutoff. Investigate any difference or unavailable answer
+before setting `CIVICLEVY_BALANCE_SOURCE=accounting` and restarting. The
+pushed snapshot route remains available.
+
+[Journey JL61](../test/e2e/ledger_cutover_test.go) rehearses the switch with
+the retained test double, a pending delivery and a refused handoff. See
+[ADR 0007](adr/0007-accounting-model.md#two-cutover-switches-d37) for the
+two independent switches.
+
 ## Filing handoff edge cases (A1x)
 
 Three Filing handoff edge cases were reproduced through Filing's HTTP routes against the real Accounting handoff receiver (`internal/accounting`). The tests are in `test/e2e/filing_handoff_edges_test.go`.

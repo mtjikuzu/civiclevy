@@ -401,10 +401,12 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		enforcementStore.Close()
 		t.Fatalf("listen on loopback: %v", err)
 	}
-	srv := wiring.NewHTTPServer(c, &wiring.Stores{
+	stores := &wiring.Stores{
 		Registry: st, Filing: filingStore, Accounting: accountingStore,
 		Enforcement: enforcementStore, Payments: paymentsStore, Audit: auditStore,
-	}, logger, resolver, wiring.Routes(pack, services))
+	}
+	stores.SetAccountingMode(services.AccountingMode)
+	srv := wiring.NewHTTPServer(c, stores, logger, resolver, wiring.Routes(pack, services))
 	a := &app{
 		t:                t,
 		dbURL:            dbURL,
