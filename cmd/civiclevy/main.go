@@ -175,6 +175,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		go accounting.RunPeriodOpenings(ctx, stores.Accounting, pack, c, logger)
 		go accounting.RunAccountSnapshots(ctx, stores.Accounting, pack, c, logger)
 		go accounting.RunImpairment(ctx, stores.Accounting, pack, c, logger)
+		go accounting.RunRecalculations(ctx, stores.Accounting, pack, c, logger)
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)

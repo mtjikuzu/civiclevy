@@ -41,6 +41,7 @@ type journalRequest struct {
 	RequireOpenLiability          int64
 	JournalReference              string
 	Silent                        bool
+	RecalculationCause            string
 }
 
 // advanceApplication spends advance credits earmarked for one liability's
@@ -110,6 +111,11 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 		}
 	}
 	at := p.clock.Now().UTC().Truncate(time.Microsecond)
+	if (req.AllocateCredits || req.AdvanceApplication != nil) && !req.onlyNewPrincipal() {
+		if err := bringQueuedRecalculations(ctx, tx, p.pack, at, accounts); err != nil {
+			return postedJournal{}, fmt.Errorf("bring queued recalculations up to date: %w", err)
+		}
+	}
 	day, err := p.pack.LocalDay(at)
 	if err != nil {
 		return postedJournal{}, err
@@ -149,6 +155,11 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	}
 	if err := p.applyDerivedPostings(ctx, tx, j, req, &resolved); err != nil {
 		return postedJournal{}, err
+	}
+	if !req.onlyNewPrincipal() {
+		if err := queueJournalRecalculation(ctx, tx, j, req.RecalculationCause); err != nil {
+			return postedJournal{}, fmt.Errorf("queue recalculation: %w", err)
+		}
 	}
 	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
 		return postedJournal{}, err

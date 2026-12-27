@@ -172,10 +172,28 @@ func creditSweepItem(pack *countrypack.Pack, c clock.Clock, service *Service) Jo
 	}
 }
 
+// A cross-tax sweep must restate target accounts before it reads their
+// open components. Take all account locks in the normal posting order.
+func lockSweepAccounts(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, account sweepAccountInfo) ([]int64, error) {
+	ids := []int64{account.ID}
+	if pack.Accounting.Allocation.Sweep.CrossTax {
+		rows, err := tx.Query(ctx, `SELECT id FROM taxpayer_account WHERE taxpayer_reference=$1 AND currency=$2`, account.Taxpayer, pack.Currency)
+		if err != nil {
+			return nil, err
+		}
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return nil, err
+		}
+	}
+	return ids, lockPostingAccounts(ctx, tx, ids, pack.Currency)
+}
+
 func sweepOneAccount(ctx context.Context, tx pgx.Tx, poster journalPoster,
 	run JobRun, params sweepParams, account sweepAccountInfo) (string, error) {
 	pack := poster.pack
-	if err := lockPostingAccounts(ctx, tx, []int64{account.ID}, pack.Currency); err != nil {
+	ids, err := lockSweepAccounts(ctx, tx, pack, account)
+	if err != nil {
 		return "", err
 	}
 	openRef, err := openJournalRequest(ctx, tx, account.Taxpayer, 0)
@@ -189,13 +207,19 @@ func sweepOneAccount(ctx context.Context, tx pgx.Tx, poster journalPoster,
 		}
 		return strconv.FormatInt(account.ID, 10), nil
 	}
+	at := poster.clock.Now().UTC().Truncate(time.Microsecond)
+	if !params.Preview {
+		if err := bringQueuedRecalculations(ctx, tx, pack, at, ids); err != nil {
+			return "", err
+		}
+	}
 	sweeper := accountSweeper{
 		pack: pack, tx: tx, run: run, params: params, account: account,
 		poster:           poster,
 		crossTax:         pack.Accounting.Allocation.Sweep.CrossTax,
 		excludeGenerated: pack.Accounting.Allocation.Sweep.ExcludeGenerated,
 		result:           CreditSweepResult{Allocations: []SweepAllocation{}},
-		at:               poster.clock.Now().UTC().Truncate(time.Microsecond),
+		at:               at,
 	}
 	sweeper.policy = allocation.Policy{ComponentOrder: pack.Accounting.Allocation.ComponentOrder}
 	for _, tier := range pack.Accounting.Allocation.Tiers {
@@ -386,6 +410,9 @@ func (s *accountSweeper) ensureJournal(ctx context.Context) (postedJournal, erro
 func (s *accountSweeper) finishJournal(ctx context.Context) error {
 	if !s.journalCreated {
 		return nil
+	}
+	if err := queueJournalRecalculation(ctx, s.tx, s.journal, ""); err != nil {
+		return err
 	}
 	if err := AppendAccountChains(ctx, s.tx, s.journal.ID); err != nil {
 		return err
