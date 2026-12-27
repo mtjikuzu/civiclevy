@@ -37,6 +37,7 @@ type journalRequest struct {
 	AssessmentLiability           *assessedLiability
 	AdvanceApplication            *advanceApplication
 	AllocateCredits               bool
+	ReleaseAllocations            bool
 	RequireOpenLiability          int64
 }
 
@@ -171,8 +172,14 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 }
 
 // Derived entries run before hashing the journal. Record the assessment's
-// own state before allocations bump its revision.
+// own state after any excess allocations are released but before allocations
+// bump its revision.
 func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, resolved *resolvedJournal) error {
+	if req.AssessmentLiability != nil && req.ReleaseAllocations {
+		if err := p.releaseExcessAllocations(ctx, tx, j, resolved, req.AssessmentLiability.id); err != nil {
+			return fmt.Errorf("release excess allocations: %w", err)
+		}
+	}
 	if req.AssessmentLiability != nil {
 		if err := req.AssessmentLiability.settle(ctx, tx, req.Correlation, j); err != nil {
 			return err
@@ -197,6 +204,21 @@ func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, req jo
 		return postedJournal{}, fmt.Errorf("open posting period: %w", err)
 	}
 	return req.insertJournal(ctx, tx, at, period, pack.Edition)
+}
+
+// appendEntry adds one derived entry to an already started journal.
+func (p journalPoster) appendEntry(ctx context.Context, tx pgx.Tx, journalID int64, day string, entry postingEntry) (int64, []string, error) {
+	entries := []postingEntry{entry}
+	digests, err := p.postingDigests(entries)
+	if err != nil {
+		return 0, nil, err
+	}
+	resolved, rules, err := p.resolveEntries(entries, day)
+	if err != nil {
+		return 0, nil, err
+	}
+	id, err := insertPostingEntry(ctx, tx, journalID, resolved[0], p.pack.Currency, digests[0])
+	return id, rules, err
 }
 
 func (p journalPoster) postingAccounts(entries []postingEntry) ([]int64, error) {
