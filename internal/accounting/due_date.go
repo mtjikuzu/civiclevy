@@ -63,9 +63,14 @@ func (r DueDateReceiver) Receive(ctx context.Context, id, registration string, r
 		if err != nil || liabilityID == 0 {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `SELECT a.id FROM taxpayer_account a JOIN liability l ON l.account_id=a.id
+			WHERE l.id=$1 FOR NO KEY UPDATE OF a`, liabilityID); err != nil {
+			return err
+		}
+		at := r.Clock.Now()
 		// A first handoff can already include the change by the time a
 		// delivery retries. Preserve the statutory date from that history.
-		_, err = tx.Exec(ctx, `WITH claimed AS (
+		tag, err := tx.Exec(ctx, `WITH claimed AS (
 			INSERT INTO inbox_event (event_id) VALUES ($1) ON CONFLICT DO NOTHING RETURNING event_id
 		), latest AS (
 			SELECT liability_id,due_on,statutory_due_on FROM liability_due_date
@@ -74,8 +79,11 @@ func (r DueDateReceiver) Receive(ctx context.Context, id, registration string, r
 		INSERT INTO liability_due_date (liability_id,due_on,statutory_due_on,cause,recorded_at)
 		SELECT liability_id,$3::text::date,statutory_due_on,$4,$5 FROM latest
 		WHERE due_on<>$3::text::date AND EXISTS (SELECT FROM claimed)`,
-			handoffSource+":"+id, liabilityID, change.NewDueDate, change.Cause, r.Clock.Now())
-		return err
+			handoffSource+":"+id, liabilityID, change.NewDueDate, change.Cause, at)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		return queueDueDateRecalculation(ctx, tx, liabilityID, at)
 	})
 }
 
