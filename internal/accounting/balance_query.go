@@ -44,8 +44,8 @@ type BalanceSnapshot struct {
 	Unpaid            bool      `json:"unpaid"`
 	PaymentNoticeDate string    `json:"payment_notice_date,omitempty"`
 
-	oldestDueDate                                          string
-	debitMinor, creditMinor, reservedMinor, availableMinor int64 `json:"-"`
+	oldestDueDate                                          string `json:"-"`
+	debitMinor, creditMinor, reservedMinor, availableMinor int64  `json:"-"`
 }
 
 // Balance reads a single account at an inclusive recording cutoff. Only an
