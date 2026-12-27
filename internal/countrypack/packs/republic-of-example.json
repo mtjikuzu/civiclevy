@@ -42,6 +42,7 @@
       "waiver": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "revenue_budget": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "ledger_voucher": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
+      "reversal": {"chain": [{"role": "accounting_supervisor", "minimum": 1}]},
       "adjustment": {
         "bands": [
           {"from": "0", "until": "10", "chain": [{"role": "accounting_supervisor", "minimum": 1}]},

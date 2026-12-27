@@ -101,6 +101,7 @@ type Requests struct {
 	waivers            *Drafts[waiver]
 	ledgerVouchers     *Drafts[ledgerVoucher]
 	suspenseClearances *Drafts[suspenseClearance]
+	reversals          *Drafts[reversal]
 
 	extensionAuthority ExtensionAuthority
 }
@@ -154,6 +155,7 @@ type requestChange struct {
 	account     string
 	liability   string
 	suspense    string
+	journal     string
 	taxpayer    string
 	amount      int64
 	payload     json.RawMessage

@@ -202,6 +202,9 @@ func (s *Requests) kindDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	case c.kind == suspenseClearanceKind:
 		r, err := s.suspenseClearanceDraft(ctx, tx, c)
 		return r, true, err
+	case c.kind == reversalKind && c.journal != "":
+		r, err := s.reversalDraft(ctx, tx, c)
+		return r, true, err
 	}
 	return Request{}, false, nil
 }

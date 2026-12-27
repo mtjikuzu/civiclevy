@@ -56,6 +56,9 @@ func (s *Requests) Handler() *httproute.Mux {
 	if s.suspenseClearances != nil {
 		mux.Handle(SuspenseClearancesPath, s.route(suspenseClearanceKind), write)
 	}
+	if s.reversals != nil {
+		mux.Handle(ReversalsPath, s.route(reversalKind), write)
+	}
 	mux.Handle(detail, s.route(""), read)
 	mux.Handle(WorkPath, s.route(""), read)
 	mux.Handle(detail+"/submission", s.route(pendingState), write)
@@ -112,6 +115,9 @@ func routeChange(r *http.Request, p auth.Principal, next string) requestChange {
 	if next == suspenseClearanceKind {
 		c.kind, c.suspense = suspenseClearanceKind, r.PathValue("item")
 	}
+	if next == reversalKind {
+		c.kind, c.journal = reversalKind, r.PathValue("journal_reference")
+	}
 	if next == draftState {
 		c.kind, c.account = adjustmentKind, r.PathValue("account")
 	}
@@ -150,6 +156,10 @@ func (s *Requests) changeHTTP(w http.ResponseWriter, r *http.Request, next strin
 	}
 	if next == suspenseClearanceKind {
 		s.suspenseClearanceHTTP(w, r)
+		return
+	}
+	if next == reversalKind {
+		s.reversalHTTP(w, r)
 		return
 	}
 	if next == draftState {
