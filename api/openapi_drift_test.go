@@ -401,6 +401,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_revenue_budgets", "get_api_v1_revenue_budgets_budget",
 		"post_api_v1_liabilities_liability_penalties",
 		"post_api_v1_accounting_requests_request_decision", "post_api_v1_ledger_vouchers",
+		"post_api_v1_cash_lines_line_bank_reference",
 		"post_api_v1_accounting_requests_request_submission", "post_api_v1_accounting_requests_request_cancellation":
 		want = true
 	}
@@ -499,6 +500,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ConsolidatedBalance":               reflect.TypeOf(accounting.ConsolidatedBalance{}),
 		"BalanceSnapshot":                   reflect.TypeOf(accounting.BalanceSnapshot{}),
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
+		"CashReference":                     reflect.TypeOf(accounting.CashReference{}),
 		"TaskNotice":                        reflect.TypeOf(clearance.TaskNotice{}),
 		"Profile":                           reflect.TypeOf(party.Profile{}),
 		"Identity":                          reflect.TypeOf(party.Identity{}),
@@ -647,6 +649,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		required []string
 	}{
 		"CreateDraftRequest":                    {createReqType, []string{"kind", "purpose", "profile"}},
+		"BankReferenceRequest":                  {reflect.TypeOf(accounting.BankReferenceRequest{}), []string{"bank_reference"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
 		"SubmitRequest":                         {reflect.TypeOf(registration.SubmitRequest{}), []string{"revision"}},

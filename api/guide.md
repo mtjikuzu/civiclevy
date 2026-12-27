@@ -664,6 +664,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
 | GET | `/api/v1/cash-journals/{bank_account}` | `get_api_v1_cash_journals_bank_account` |
+| POST | `/api/v1/cash-lines/{line}/bank-reference` | `post_api_v1_cash_lines_line_bank_reference` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -2519,6 +2520,13 @@ reference, journal reference, recording time, side and amount. For a receipt
 that debits cash and credits three accounts, `opposite_accounts` lists all
 three credits in entry order, each with its ledger account, side and amount.
 Repeated postings to the same account stay separate.
+
+A treasury officer with `reconcile_bank` permission adds a late bank reference
+to one cash line with `POST /api/v1/cash-lines/{line}/bank-reference` and a
+`bank_reference` body. The posted ledger line is unchanged; the reference is
+stored separately and shown as `bank_reference` on that line. A second reference
+returns `409` with `bank_reference_present`, and a line inside an approved
+reconciliation returns `409` with `reconciliation_locked`.
 
 ## Register data quality
 

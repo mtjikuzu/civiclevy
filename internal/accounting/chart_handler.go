@@ -48,6 +48,11 @@ func NewChartHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) ht
 	cash := reader
 	cash.kind = cashJournalKind
 	mux.Handle(CashJournalPath, cash.serve, cash.access("cash journals"))
+	references := cashReferenceHandler{store: st, pack: pack}
+	mux.Handle(CashLineBankReferencePath, references.serve, httproute.POST(httproute.Access{
+		Roles: pack.Permissions[reconcileBank], Ownership: noRouteScope, Office: "assigned",
+		RequiresPrincipal: true, Description: reconcileBankDescription,
+	}))
 	return mux
 }
 
