@@ -75,28 +75,32 @@ func a1tBalanceEntry(t *testing.T, gate registration.DeregistrationGate, taxType
 	return nil
 }
 
+type a1tAssessment struct {
+	Registration, Taxpayer, TaxType, ReturnType, ReturnRef, Amount, DueDay string
+}
+
 // a1tPostFilingAssessment delivers a Filing liability handoff for one tax type
 // through the real Accounting receiver and returns the entry business reference.
-func a1tPostFilingAssessment(t *testing.T, a *app, registrationRef, taxpayerRef, taxType, returnType, returnRef, amount, dueDay string) string {
+func a1tPostFilingAssessment(t *testing.T, a *app, in a1tAssessment) string {
 	t.Helper()
 	now := a.clock.Now().UTC()
 	filed := now.Format(time.DateOnly)
 	payload, err := filing.BuildLiabilityHandoffRequested(filing.HandoffRequestInput{
-		HandoffReference:      "HO-" + returnRef,
-		RegistrationReference: registrationRef,
-		TaxpayerReference:     taxpayerRef,
-		TaxType:               taxType,
-		ReturnReference:       returnRef,
-		ReturnType:            returnType,
+		HandoffReference:      "HO-" + in.ReturnRef,
+		RegistrationReference: in.Registration,
+		TaxpayerReference:     in.Taxpayer,
+		TaxType:               in.TaxType,
+		ReturnReference:       in.ReturnRef,
+		ReturnType:            in.ReturnType,
 		PeriodStart:           "2026-01-01",
 		PeriodEnd:             "2026-11-01",
 		Cause:                 filing.HandoffCauseFirstPosting,
 		Entries: []filing.HandoffEntryInput{{
 			Kind: filing.HandoffEntryPost, VersionNo: 1, Sequence: 1,
-			Amount: amount, Currency: a.pack.Currency,
+			Amount: in.Amount, Currency: a.pack.Currency,
 		}},
-		DueDate:          dueDay,
-		StatutoryDueDate: dueDay,
+		DueDate:          in.DueDay,
+		StatutoryDueDate: in.DueDay,
 		FiledAt:          now,
 		FiledOn:          filed,
 		FirstFiledOn:     filed,
@@ -185,8 +189,10 @@ func TestA1tDeregistrationDebitOnOneOfTwoTaxTypes(t *testing.T) {
 	a.dispatchPass(t)
 	tpRef := readJSONString(t, a.store, `SELECT reference FROM taxpayer WHERE tin = $1`, individual.TIN)
 
-	a1tPostFilingAssessment(t, a, income.Reference, tpRef, "income_tax", "income_annual",
-		"RET-A1T-DEBIT", "123.45", "2026-12-10")
+	a1tPostFilingAssessment(t, a, a1tAssessment{
+		Registration: income.Reference, Taxpayer: tpRef, TaxType: "income_tax",
+		ReturnType: "income_annual", ReturnRef: "RET-A1T-DEBIT", Amount: "123.45", DueDay: "2026-12-10",
+	})
 	_, clearance := a1tProposeDeregistration(t, a, individual.TIN, "CESS-A1T-DEBIT")
 	gate := a1tBalanceGate(t, clearance)
 	if gate.Outcome != registration.SuspensionCheckFailed ||
@@ -241,8 +247,10 @@ func TestA1tDeregistrationPassesExplicitZerosAndLatePosting(t *testing.T) {
 		t.Fatalf("taxpayer status = %q, want deregistered", got)
 	}
 
-	businessRef := a1tPostFilingAssessment(t, a, income.Reference, tpRef, "income_tax", "income_annual",
-		"RET-A1T-LATE", "50.00", "2026-12-10")
+	businessRef := a1tPostFilingAssessment(t, a, a1tAssessment{
+		Registration: income.Reference, Taxpayer: tpRef, TaxType: "income_tax",
+		ReturnType: "income_annual", ReturnRef: "RET-A1T-LATE", Amount: "50.00", DueDay: "2026-12-10",
+	})
 	journal, lines := a1tJournalLines(t, a, businessRef)
 	if journal == "" || lines != "debit:5000,credit:5000" {
 		t.Fatalf("late assessment journal = %q lines = %q, want balanced 50.00", journal, lines)
@@ -319,8 +327,10 @@ func TestA1tSuccessionReadsPredecessorAtItsCutoff(t *testing.T) {
 	}
 
 	a.clock.Set(cutoff.Add(2 * time.Hour))
-	businessRef := a1tPostFilingAssessment(t, a, soleVAT.Reference, soleRef, "vat", "vat_monthly",
-		"RET-A1T-SUCC", "40.00", "2026-12-10")
+	businessRef := a1tPostFilingAssessment(t, a, a1tAssessment{
+		Registration: soleVAT.Reference, Taxpayer: soleRef, TaxType: "vat",
+		ReturnType: "vat_monthly", ReturnRef: "RET-A1T-SUCC", Amount: "40.00", DueDay: "2026-12-10",
+	})
 	journal, lines := a1tJournalLines(t, a, businessRef)
 	if journal == "" || lines != "debit:4000,credit:4000" {
 		t.Fatalf("late assessment journal = %q lines = %q, want balanced 40.00", journal, lines)
