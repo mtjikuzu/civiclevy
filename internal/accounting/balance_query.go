@@ -44,6 +44,7 @@ type BalanceSnapshot struct {
 	Unpaid            bool      `json:"unpaid"`
 	PaymentNoticeDate string    `json:"payment_notice_date,omitempty"`
 
+	oldestDueDate                                          string
 	debitMinor, creditMinor, reservedMinor, availableMinor int64 `json:"-"`
 }
 
@@ -101,6 +102,7 @@ func (b *BalanceSnapshot) read(ctx context.Context, tx pgx.Tx, pack *countrypack
 		b.Revision = max(b.Revision, g.revision)
 		if !b.Unpaid && g.due != "" && g.due < day && g.debit > g.credit {
 			b.Unpaid = true
+			b.oldestDueDate = g.due
 			b.PaymentNoticeDate = countrypack.StatutoryDay(pack, g.firstDebit)
 		}
 		if err := g.appendTo(&ledger, b.TaxType); err != nil {
