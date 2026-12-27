@@ -31,6 +31,18 @@ const (
 	ReasonReversalAlreadyApplied    = "reversal_already_applied"
 )
 
+// HandoffRefusalReasons returns every refusal reason the simulated receiver
+// answers a handoff with from its own journal rules. Reasons scripted through
+// the fixture directory are test-only and not part of the contract.
+func HandoffRefusalReasons() []string {
+	return []string{
+		ReasonBusinessReferenceConflict,
+		ReasonHandoffReferenceConflict,
+		ReasonReversalAlreadyApplied,
+		ReasonReversalTargetNotPosted,
+	}
+}
+
 // ErrUnavailable reports that the receiver is switched unavailable by its
 // fixture directory. Delivery fails and is retried.
 var ErrUnavailable = errors.New("accounting unavailable")

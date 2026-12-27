@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -175,6 +176,29 @@ func outboxPayloads(t *testing.T, st *store.Store, action string) []json.RawMess
 		t.Fatalf("iterate accounting outbox: %v", err)
 	}
 	return out
+}
+
+func TestSimulatedHandoffRefusalReasons(t *testing.T) {
+	t.Parallel()
+	reasons := accounting.HandoffRefusalReasons()
+	if !slices.IsSorted(reasons) || slices.Contains(reasons, "") {
+		t.Fatalf("simulated handoff refusal reasons = %q, want sorted non-empty", reasons)
+	}
+	seen := map[string]bool{}
+	for _, reason := range reasons {
+		if seen[reason] {
+			t.Fatalf("simulated handoff refusal reason %q repeated", reason)
+		}
+		seen[reason] = true
+	}
+	for _, want := range []string{
+		accounting.ReasonBusinessReferenceConflict, accounting.ReasonHandoffReferenceConflict,
+		accounting.ReasonReversalAlreadyApplied, accounting.ReasonReversalTargetNotPosted,
+	} {
+		if !seen[want] {
+			t.Errorf("simulated handoff refusal reasons missing %q", want)
+		}
+	}
 }
 
 func TestAccountingReceiverDeliveredTwiceReturnsOriginalAcknowledgement(t *testing.T) {
