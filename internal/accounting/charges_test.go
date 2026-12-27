@@ -259,6 +259,12 @@ func TestInterestDueUsesPackPolicyRatesAndCap(t *testing.T) {
 	if err != nil || before.Amount.MinorUnits() != 0 || before.Capped {
 		t.Fatalf("interest before due = %+v, %v", before, err)
 	}
+}
+
+func TestInterestDueRejectsInvalidInputs(t *testing.T) {
+	t.Parallel()
+	f := acctest.New(t)
+	timeline := PrincipalTimeline{{From: "2026-01-01", Unpaid: chargeMoney(t, f.Pack, 1_000_000)}}
 	if _, err := InterestDue(nil, timeline, "2026-01-30"); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("nil pack = %v", err)
 	}
@@ -461,6 +467,10 @@ func TestChargesRunValidationAndConflicts(t *testing.T) {
 	if _, err := ProcessChargesRun(t.Context(), f.store, f.Clock, &withoutRules, active.ID); err == nil {
 		t.Fatal("run without posting rules succeeded")
 	}
+}
+
+func TestChargeCheckpoint(t *testing.T) {
+	t.Parallel()
 	if after, err := chargeCheckpoint("12"); err != nil || after != 12 {
 		t.Fatalf("checkpoint = %d, %v", after, err)
 	}
@@ -475,22 +485,18 @@ func TestChargesRunValidationAndConflicts(t *testing.T) {
 func TestChargesJobFailsItemWhenPackPolicyIsMissing(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		mutate func(*countrypack.Pack)
+		name, due string
+		mutate    func(*countrypack.Pack)
 	}{
-		{"interest rate starts after the due date", func(*countrypack.Pack) {}},
-		{"late payment penalty policy missing", func(p *countrypack.Pack) {
+		{"interest rate starts after the due date", "2025-12-01", func(*countrypack.Pack) {}},
+		{"late payment penalty policy missing", "2026-01-01", func(p *countrypack.Pack) {
 			p.Accounting.Penalties = nil
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newAssessmentFixture(t)
-			due := "2026-01-01"
-			if tc.name == "interest rate starts after the due date" {
-				due = "2025-12-01"
-			}
-			postOverdueChargesLiabilities(t, f, 1, due)
+			postOverdueChargesLiabilities(t, f, 1, tc.due)
 			run, err := StartChargesRun(t.Context(), f.store, f.Clock, f.Pack, "2026-01-30")
 			if err != nil {
 				t.Fatal(err)
@@ -504,12 +510,8 @@ func TestChargesJobFailsItemWhenPackPolicyIsMissing(t *testing.T) {
 			if err != nil || failed.State != stopped || failed.Failed != 1 || failed.Processed != 0 {
 				t.Fatalf("failed run = %+v, %v", failed, err)
 			}
-			var empty bool
-			err = f.store.QueryRow(t.Context(), `SELECT NOT EXISTS (SELECT FROM charge)
-				AND NOT EXISTS (SELECT FROM ledger_entry WHERE kind IN ('interest','late_payment_penalty'))`).Scan(&empty)
-			if err != nil || !empty {
-				t.Fatalf("failed item committed a charge = %v, %v", empty, err)
-			}
+			assertQuery(t, f, `SELECT NOT EXISTS (SELECT FROM charge)
+				AND NOT EXISTS (SELECT FROM ledger_entry WHERE kind IN ('interest','late_payment_penalty'))`)
 		})
 	}
 }
