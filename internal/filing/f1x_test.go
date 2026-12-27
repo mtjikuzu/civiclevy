@@ -248,18 +248,36 @@ func TestF1xSupervisorRetriesRefusedHandoffWithSameBusinessReferencesAndPosts(t 
 		t.Fatalf("requested handoff events before retry = %d, want 1", len(original))
 	}
 
+	history := filing.NewHandoffService(st, pack, nil)
+	if _, err := history.HandoffRequestForService(t.Context(), "missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown handoff = %v", err)
+	}
+	assertHandoffHistory(t, history, original[0].payload)
 	retryAt := f1iInstant.Add(48 * time.Hour)
 	handler := f1xHandler(st, pack, retryAt)
 	view := f1xDecodeView(t, f1xCall(t, handler, f2gSupervisorA(), http.MethodPost,
 		f1xRetryPath(handoffRef)))
 	f1xAssertRetriedView(t, view, opened.Reference, handoffRef, retryAt)
 	f1xAssertRetryStoredState(t, st, opened.Reference, handoffRef, retryAt)
-	f1xAssertRetryEvents(t, original, f1xRequestedEvents(t, st), businessRef, retryAt)
+	events := f1xRequestedEvents(t, st)
+	f1xAssertRetryEvents(t, original, events, businessRef, retryAt)
+	assertHandoffHistory(t, history, events[1].payload)
 
 	ackAt := retryAt.Add(time.Minute)
 	f1xAcknowledgeRetry(t, st, pack, handoffRef, businessRef, ackAt)
 	f1xAssertAcknowledgedState(t, st, opened.Reference, handoffRef)
 	f1xAssertPostedView(t, st, pack, handoffRef, retryAt, ackAt)
+}
+
+func assertHandoffHistory(t *testing.T, history *filing.HandoffService, want filing.LiabilityHandoffRequested) {
+	t.Helper()
+	data, err := history.HandoffRequestForService(t.Context(), want.HandoffReference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := filing.ReadLiabilityHandoffRequested(data); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("handoff history = %+v, %v, want %+v", got, err, want)
+	}
 }
 
 func f1xAssertRetriedView(t *testing.T, view filing.LiabilityHandoffView,

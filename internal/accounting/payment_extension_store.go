@@ -60,8 +60,6 @@ func grantExtension(ctx context.Context, tx pgx.Tx, id, request int64, p payment
     )
     INSERT INTO liability_due_date (liability_id,due_on,statutory_due_on,cause,recorded_at)
     SELECT liability_id,due_on,$5,'payment_extension',$6 FROM grant_date`, id, p.Sequence, p.Due, request, statutory, at)
-	if err != nil {
-		return err
-	}
-	return queueDueDateRecalculation(ctx, tx, id, at)
+	// The associated hold queues recalculation from the previous date.
+	return err
 }

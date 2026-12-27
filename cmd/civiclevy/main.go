@@ -47,9 +47,16 @@ func start(parent context.Context, getenv func(string) string, stdout io.Writer,
 	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if len(args) == 1 && args[0] == "accounting-import" {
+		if err := importAccounting(ctx, getenv, stdout); err != nil {
+			_, _ = io.WriteString(os.Stderr, "accounting import failed, check DATABASE_URL and import progress\n")
+			return 1
+		}
+		return 0
+	}
 	if len(args) > 0 {
 		if len(args) != 1 || (args[0] != "register-statistics" && args[0] != "register-quality") {
-			_, _ = io.WriteString(os.Stderr, "usage: civiclevy [register-statistics|register-quality]\n")
+			_, _ = io.WriteString(os.Stderr, "usage: civiclevy [register-statistics|register-quality|accounting-import]\n")
 			return 1
 		}
 		if err := exportRegister(ctx, getenv, stdout, args[0]); err != nil {
