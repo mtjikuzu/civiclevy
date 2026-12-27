@@ -176,9 +176,7 @@ func TestArrearsEscalationSkipsActivePlanAndIncompleteEvidence(t *testing.T) {
 		t.Fatalf("active plan published %+v", events)
 	}
 	runPrivileged(t, admin, `UPDATE accounting.plan_marker SET state='settled';
-		CREATE TABLE accounting.import_progress (state text);
-		INSERT INTO accounting.import_progress VALUES ('running');
-		GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime`)
+		INSERT INTO accounting.import_progress (state) VALUES ('running')`)
 	if events := f.escalate(t, 32); len(events) != 0 {
 		t.Fatalf("unfinished import published %+v", events)
 	}

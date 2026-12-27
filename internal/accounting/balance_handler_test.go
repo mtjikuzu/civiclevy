@@ -65,7 +65,7 @@ func TestConsolidatedBalanceOfficeAndIncompleteRead(t *testing.T) {
 	}
 	getLedgerResource(t, h, actor, balanceURL, http.StatusOK, nil)
 	checkReadAudit(t, f.store, balanceURL, audit.ActionProtectedRead, f.account.Reference, audit.OutcomeSuccess)
-	f.balanceFixtureSQL(t, "CREATE TABLE accounting.import_progress (state text); GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime")
+	f.balanceFixtureSQL(t, "INSERT INTO accounting.import_progress (state) VALUES ('running')")
 	var p api.Problem
 	getLedgerResource(t, h, actor, balanceURL, http.StatusServiceUnavailable, &p)
 	if len(p.Errors) != 1 || p.Errors[0].Reason != "balance_incomplete" {
