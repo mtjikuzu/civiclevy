@@ -27,7 +27,7 @@ func (s liabilityReader) serve(w http.ResponseWriter, r *http.Request) {
 	s.serveResource(w, r, s.liability, r.PathValue("liability"))
 }
 
-func (s liabilityReader) serveResource(w http.ResponseWriter, r *http.Request,
+func (s accountReader) serveResource(w http.ResponseWriter, r *http.Request,
 	read func(context.Context, auth.Principal, string, string) (any, error), key string) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
@@ -47,45 +47,9 @@ func (s liabilityReader) serveResource(w http.ResponseWriter, r *http.Request,
 }
 
 func (s liabilityReader) accountLiabilities(ctx context.Context, actor auth.Principal, requestID, account string) (any, error) {
-	if s.store == nil {
-		return nil, domain.ErrUnavailable
-	}
-	officer := hasAccountRole(actor, s.pack.Permissions[readAccount])
-	read := AccountRead{Actor: actor, RequestID: requestID, Account: account}
-	var result any
-	var denied *domain.Error
-	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if denial := read.checkRole(officer); denial != nil {
-			denied = denial
-			return read.auditRead(ctx, tx, s.clock, officer, denied)
-		}
-		visible, err := findAccounts(ctx, tx, account, "")
-		if err != nil {
-			return err
-		}
-		if len(visible) == 0 {
-			denied = domain.ErrNotFound
-			return read.auditRead(ctx, tx, s.clock, officer, denied)
-		}
-		read.Taxpayer, read.TaxType = visible[0].Taxpayer, visible[0].TaxType
-		refusal, err := s.scope(ctx, tx, read, officer)
-		if err != nil {
-			return err
-		}
-		if refusal != nil {
-			denied = refusal
-			return read.auditRead(ctx, tx, s.clock, officer, denied)
-		}
-		result, err = s.list(ctx, tx, visible[0].Reference)
-		return err
+	return s.readAccountResource(ctx, actor, requestID, account, func(ctx context.Context, tx pgx.Tx, a accountSummary) (any, error) {
+		return s.list(ctx, tx, a.Reference)
 	})
-	if err != nil {
-		return nil, err
-	}
-	if denied != nil {
-		return nil, denied
-	}
-	return result, nil
 }
 
 func (s liabilityReader) liability(ctx context.Context, actor auth.Principal, requestID, reference string) (any, error) {
