@@ -7,6 +7,7 @@ Please read the [Code of Conduct](CODE_OF_CONDUCT.md) first. Report security pro
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) explains package layout, import rules and the non-negotiable design rules. Read it before your first change.
 - [`specs/registry-build-pack.md`](specs/registry-build-pack.md) is the build specification and [`specs/roadmap-v1.2.md`](specs/roadmap-v1.2.md) is the backlog. When code and specification disagree on behaviour, the specification wins; raise the conflict in your pull request.
+- [`GOVERNANCE.md`](GOVERNANCE.md) says who decides, how the AI-assisted workflow is governed and how a contributor can become a maintainer. [`ROADMAP.md`](ROADMAP.md) outlines what is next.
 - Open an issue before starting a large change so the approach can be agreed first.
 
 ## Development setup
