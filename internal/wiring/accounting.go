@@ -27,6 +27,13 @@ func accountingJobRoutes(st *store.Store, c clock.Clock) []server.Option {
 	return []server.Option{server.WithRoute(accounting.JobsPath, h), server.WithRoute(accounting.JobsPath+"/", h)}
 }
 
+func accountingImportRoutes(st *store.Store, c clock.Clock) []server.Option {
+	if st == nil {
+		return nil
+	}
+	return []server.Option{server.WithRoute(accounting.ImportPath, accounting.NewImportHandler(st, c))}
+}
+
 func accountingReconciliationRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
 	if st == nil {
 		return nil

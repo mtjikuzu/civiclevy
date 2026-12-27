@@ -21,6 +21,7 @@ type ChargeRequest struct {
 	Basis, Due           domain.Money
 	Capped               bool
 	RunID                int64
+	silent               bool
 }
 
 func chargeKinds() map[string]string {
@@ -119,7 +120,7 @@ func (c *chargePosting) post(ctx context.Context, p journalPoster, kind string) 
 		}
 	}
 	entry.Parts = []postingPart{part}
-	j, err := p.postJournal(ctx, c.tx, journalRequest{Actor: accountingSource, Correlation: c.LiabilityReference, Entries: []postingEntry{entry}})
+	j, err := p.postJournal(ctx, c.tx, journalRequest{Actor: accountingSource, Correlation: c.LiabilityReference, Entries: []postingEntry{entry}, Silent: c.silent})
 	if err != nil {
 		return err
 	}

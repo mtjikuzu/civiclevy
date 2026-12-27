@@ -39,6 +39,8 @@ type journalRequest struct {
 	AllocateCredits               bool
 	ReleaseAllocations            bool
 	RequireOpenLiability          int64
+	JournalReference              string
+	Silent                        bool
 }
 
 // advanceApplication spends advance credits earmarked for one liability's
@@ -161,6 +163,9 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	})
 	if err != nil {
 		return postedJournal{}, err
+	}
+	if req.Silent {
+		return j, nil
 	}
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
 		return postedJournal{}, fmt.Errorf("publish account balances: %w", err)

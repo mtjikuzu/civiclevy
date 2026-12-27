@@ -96,7 +96,7 @@ func lateFilingCharge(pack *countrypack.Pack, standing standingAssessment,
 }
 
 func (p journalPoster) postLateFilingPenalty(ctx context.Context, tx pgx.Tx,
-	liability assessedLiability, request LiabilityHandoffRequested,
+	liability assessedLiability, request LiabilityHandoffRequested, silent bool,
 ) error {
 	standing, found, err := readStandingAssessment(ctx, tx, liability.id)
 	if err != nil {
@@ -113,6 +113,7 @@ func (p journalPoster) postLateFilingPenalty(ctx context.Context, tx pgx.Tx,
 		return p.recordLateFilingRelief(ctx, tx, liability.id, req)
 	}
 	req.LiabilityReference = liability.reference
+	req.silent = silent
 	entryID, err := p.service.PostCharge(ctx, tx, req)
 	if err != nil {
 		return err

@@ -73,7 +73,7 @@ func (g balanceMovement) appendTo(ledger *calc.Ledger, taxType string) error {
 	return nil
 }
 
-// The import, recalculation and plan writers arrive in separate
+// The recalculation and plan writers arrive in separate
 // migrations. Discover their evidence once per read. A failed lookup must
 // never be treated as an empty result.
 type balanceSources struct {
@@ -84,21 +84,11 @@ const balanceIsolation = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
 
 func readBalanceSources(ctx context.Context, tx pgx.Tx) (balanceSources, error) {
 	var s balanceSources
-	var progress bool
-	err := tx.QueryRow(ctx, `SELECT to_regclass('accounting.import_progress') IS NOT NULL,
-		to_regclass('accounting.recalculation') IS NOT NULL,
-		to_regclass('accounting.plan_marker') IS NOT NULL`).Scan(&progress, &s.recalculations, &s.plans)
-	if err != nil {
-		return s, err
-	}
 	var complete bool
-	if progress {
-		err = tx.QueryRow(ctx, `SELECT coalesce(bool_and(state='finished'),false) FROM import_progress`).Scan(&complete)
-	} else {
-		// Before the importer is installed, only a fresh ledger has no
-		// outstanding simulated acknowledgements.
-		err = tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM handoff_acknowledgement)`).Scan(&complete)
-	}
+	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT state='finished' FROM import_progress),
+		NOT EXISTS (SELECT FROM handoff_acknowledgement)),
+		to_regclass('accounting.recalculation') IS NOT NULL,
+		to_regclass('accounting.plan_marker') IS NOT NULL`).Scan(&complete, &s.recalculations, &s.plans)
 	if err == nil && !complete {
 		return s, ErrBalanceIncomplete
 	}

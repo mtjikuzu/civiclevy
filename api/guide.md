@@ -787,6 +787,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
+| GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
 | GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
@@ -1351,6 +1352,19 @@ A `claimed` or `running` run prevents another start of that kind
 committed checkpoint with the same as-of day, cutoff and pack version.
 `processed` counts committed items and `failed` counts failed attempts.
 Only a `finished` run has a finish time.
+
+### Handoff import
+
+`civiclevy accounting-import` with `DATABASE_URL` set to the migrated
+deployment database prints the job run as JSON. Repeat
+the command to resume after a stop or catch up with new acknowledgements.
+
+`GET /api/v1/accounting-import` returns the cutover import watermark,
+committed counts and state. The import job pages the simulation's
+acknowledged handoffs in acknowledgement order and applies each through
+the real handoff handlers with the simulation's journal reference,
+publishing nothing. Accounting staff may read the progress.
+Other authenticated callers receive `403` with `role_missing`.
 
 ### Projection reconciliation
 
