@@ -186,6 +186,33 @@ func TestNewAdminProvisionsMigratedStore(t *testing.T) {
 	}
 }
 
+func TestRegistryClonesExcludeOtherModulesAndKeepWritesIsolated(t *testing.T) {
+	t.Parallel()
+	// Exercise both templates on the same server in the same process.
+	assertModulesReady(t, MigratedURL(t))
+	a, b := NewRegistry(t), NewRegistry(t, store.WithoutRuntimeRole())
+	for _, s := range []*store.Store{a, b} {
+		if err := s.Ready(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range allModules.modules() {
+			var present bool
+			if err := s.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_namespace WHERE nspname = $1)", m.schema).Scan(&present); err != nil {
+				t.Fatal(err)
+			}
+			if present {
+				t.Errorf("registry clone includes unused schema %s", m.schema)
+			}
+		}
+	}
+	if _, err := a.RecordWrite(t.Context(), "only in the first clone"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := b.CountRows(t.Context()); err != nil || n != 0 {
+		t.Fatalf("second clone has %d rows, error %v", n, err)
+	}
+}
+
 func TestURLBuildsFreshDatabase(t *testing.T) {
 	t.Parallel()
 	u := URL(t)
@@ -222,7 +249,7 @@ func assertModulesReady(t *testing.T, u string) {
 
 func TestProvisionMigratedUnreachableBase(t *testing.T) {
 	t.Parallel()
-	u, err := provisionMigrated(t, "postgres://nobody@127.0.0.1:1/nope?sslmode=disable")
+	u, err := allModules.provisionMigrated(t, "postgres://nobody@127.0.0.1:1/nope?sslmode=disable")
 	if err == nil || u != "" {
 		t.Fatalf("unreachable template server returned URL %q, error %v", u, err)
 	}
@@ -394,10 +421,11 @@ func TestTemplateNameIsDigestAddressed(t *testing.T) {
 			t.Fatalf("template name = %q, %v, want same as %q: %t", got, err, name, wantSame)
 		}
 	}
-	checkName(digest, templateModules(), true)
-	checkName("changed", templateModules(), false)
-	for i := range templateModules() {
-		modules := templateModules()
+	checkName(digest, allModules.modules(), true)
+	checkName(digest, registryOnly.modules(), false)
+	checkName("changed", allModules.modules(), false)
+	for i := range allModules.modules() {
+		modules := allModules.modules()
 		modules[i].files = fstest.MapFS{"99999_new.sql": {Data: []byte("-- +goose Up\nSELECT 1;")}}
 		checkName(digest, modules, false)
 	}
@@ -486,10 +514,10 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 		t.Fatalf("create stale staging database: %v", err)
 	}
 
-	if err := ensureTemplate(t.Context(), base, name); err != nil {
+	if err := allModules.ensureTemplate(t.Context(), base, name); err != nil {
 		t.Fatalf("ensureTemplate: %v", err)
 	}
-	if err := ensureTemplate(t.Context(), base, name); err != nil {
+	if err := allModules.ensureTemplate(t.Context(), base, name); err != nil {
 		t.Fatalf("ensureTemplate on existing template: %v", err)
 	}
 
@@ -547,7 +575,7 @@ func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range builders {
 		wg.Go(func() {
-			if err := ensureTemplate(t.Context(), base, name); err != nil {
+			if err := allModules.ensureTemplate(t.Context(), base, name); err != nil {
 				errs[i] = err
 				return
 			}
@@ -580,7 +608,7 @@ func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
 func TestEnsureTemplateUnreachable(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
-	if err := ensureTemplate(t.Context(), base, "civiclevy_test_template_x"); err == nil {
+	if err := allModules.ensureTemplate(t.Context(), base, "civiclevy_test_template_x"); err == nil {
 		t.Fatal("ensureTemplate against a closed port = nil, want error")
 	}
 }
@@ -589,7 +617,7 @@ func TestMigratedTemplateDoesNotCacheFailure(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
 	for i := range 2 {
-		if _, err := migratedTemplate(t.Context(), base); err == nil {
+		if _, err := allModules.migratedTemplate(t.Context(), base); err == nil {
 			t.Fatalf("migratedTemplate attempt %d against a closed port = nil, want error", i+1)
 		}
 	}
@@ -597,10 +625,10 @@ func TestMigratedTemplateDoesNotCacheFailure(t *testing.T) {
 
 func TestMigrateUnreachable(t *testing.T) {
 	t.Parallel()
-	if err := migrate(t.Context(), "://not-a-url", "x"); err == nil {
+	if err := allModules.migrate(t.Context(), "://not-a-url", "x"); err == nil {
 		t.Fatal("migrate with malformed base = nil, want error")
 	}
-	if err := migrate(t.Context(), "postgres://nobody@127.0.0.1:1/nope?sslmode=disable", "x"); err == nil {
+	if err := allModules.migrate(t.Context(), "postgres://nobody@127.0.0.1:1/nope?sslmode=disable", "x"); err == nil {
 		t.Fatal("migrate against a closed port = nil, want error")
 	}
 }

@@ -23,7 +23,7 @@ func seedReservationTaxpayer(ctx context.Context, t *testing.T, tx pgx.Tx, refer
 
 func TestReservationReserveAccountAndWholeTaxpayerConflicts(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		seedReservationTaxpayer(ctx, t, tx, "taxpayer-res-a", "RESA001")
@@ -74,7 +74,7 @@ func TestReservationReserveAccountAndWholeTaxpayerConflicts(t *testing.T) {
 
 func TestReservationReleaseIsIdempotentAndScopesByHolder(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		seedReservationTaxpayer(ctx, t, tx, "taxpayer-res-b", "RESB001")
