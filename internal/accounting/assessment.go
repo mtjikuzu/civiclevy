@@ -101,7 +101,9 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 		return postedJournal{}, err
 	}
 	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries,
-		AssessmentLiability: &l, AllocateCredits: true}
+		AssessmentLiability: &l, AllocateCredits: true,
+		AdvanceApplication: &advanceApplication{accountID: account.ID, liabilityID: l.id,
+			taxType: r.TaxType, periodStart: r.PeriodStart, periodEnd: r.PeriodEnd}}
 	if l.created {
 		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
 	} else if settlement == liabilityOpen {

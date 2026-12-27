@@ -7,6 +7,7 @@ import (
 
 // ValidTarget reports whether optional payment target fields are consistent.
 // A period requires a registration and tax type and ends after it starts.
+// An advance purpose also requires that registration, tax type and period.
 func ValidTarget(registration, taxType, liability, periodStart, periodEnd, plan, purpose string) bool {
 	fields := [7]string{registration, taxType, liability, periodStart, periodEnd, plan, purpose}
 	empty := true
@@ -26,7 +27,7 @@ func ValidTarget(registration, taxType, liability, periodStart, periodEnd, plan,
 		return false
 	}
 	if periodStart == "" {
-		return true
+		return purpose != PurposeAdvance
 	}
 	start, errStart := time.Parse(time.DateOnly, periodStart)
 	end, errEnd := time.Parse(time.DateOnly, periodEnd)
