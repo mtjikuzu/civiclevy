@@ -67,7 +67,7 @@ func (r HandoffReceiver) importRun(ctx context.Context, w *JobWorker) (JobRun, e
 		}
 		var pending bool
 		err = w.db.QueryRow(ctx, "SELECT EXISTS (SELECT FROM handoff_acknowledgement a WHERE "+unimported+")",
-			handoffSource, handoffMessage).Scan(&pending)
+			handoffSource, handoffMessage, w.clock.Now()).Scan(&pending)
 		if err != nil || !pending {
 			return last, err
 		}
@@ -104,10 +104,10 @@ func readImportProgress(ctx context.Context, q store.DBTX) (ImportProgress, erro
 
 func (r HandoffReceiver) importItem(history HandoffHistory) JobItem {
 	var page []acknowledgedHandoff
-	return func(ctx context.Context, tx pgx.Tx, _ JobRun) (string, error) {
+	return func(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) {
 		if len(page) == 0 {
 			var err error
-			page, err = acknowledgementPage(ctx, tx)
+			page, err = acknowledgementPage(ctx, tx, run)
 			if err != nil || len(page) == 0 {
 				return "", err
 			}
@@ -121,20 +121,26 @@ func (r HandoffReceiver) importItem(history HandoffHistory) JobItem {
 	}
 }
 
-const unimported = `NOT EXISTS (SELECT FROM instruction i
+const unimported = `a.acknowledged_at <= $3 AND NOT EXISTS (SELECT FROM instruction i
 	WHERE i.source=$1 AND i.message=$2 AND i.reference=a.handoff_reference)`
 
 // Seek from the durable watermark. The journal sequence breaks timestamp
 // ties, including after it grows beyond six digits. At the end, look for
 // transactions that committed behind the watermark while the sender was live.
-func acknowledgementPage(ctx context.Context, tx pgx.Tx) ([]acknowledgedHandoff, error) {
+func acknowledgementPage(ctx context.Context, tx pgx.Tx, run JobRun) ([]acknowledgedHandoff, error) {
 	const after = ` AND (a.acknowledged_at,length(a.journal_reference),a.journal_reference) >
 		(SELECT h.acknowledged_at,length(h.journal_reference),h.journal_reference
 		 FROM import_progress p JOIN handoff_acknowledgement h USING (handoff_reference))`
 	const order = ` ORDER BY a.acknowledged_at,length(a.journal_reference),a.journal_reference LIMIT 64`
-	for _, seek := range []string{after, ""} {
+	// A new catch-up run may include both earlier and later arrivals.
+	// Start it at the earliest outstanding row, then use the saved key.
+	seeks := []string{after, ""}
+	if run.Processed == 0 {
+		seeks = seeks[1:]
+	}
+	for _, seek := range seeks {
 		rows, err := tx.Query(ctx, `SELECT a.handoff_reference,a.journal_reference
-			FROM handoff_acknowledgement a WHERE `+unimported+seek+order, handoffSource, handoffMessage)
+			FROM handoff_acknowledgement a WHERE `+unimported+seek+order, handoffSource, handoffMessage, run.Cutoff)
 		if err != nil {
 			return nil, err
 		}

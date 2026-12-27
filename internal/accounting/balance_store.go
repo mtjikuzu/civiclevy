@@ -84,11 +84,15 @@ const balanceIsolation = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
 
 func readBalanceSources(ctx context.Context, tx pgx.Tx) (balanceSources, error) {
 	var s balanceSources
-	var complete bool
-	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT state='finished' FROM import_progress),
-		NOT EXISTS (SELECT FROM handoff_acknowledgement)),
+	var state string
+	err := tx.QueryRow(ctx, `SELECT COALESCE((SELECT state FROM import_progress WHERE singleton),''),
 		to_regclass('accounting.recalculation') IS NOT NULL,
-		to_regclass('accounting.plan_marker') IS NOT NULL`).Scan(&complete, &s.recalculations, &s.plans)
+		to_regclass('accounting.plan_marker') IS NOT NULL`).Scan(&state, &s.recalculations, &s.plans)
+	complete := state == finished
+	if err == nil && state == "" {
+		// Before the first run, a fresh ledger needs no import.
+		err = tx.QueryRow(ctx, `SELECT NOT EXISTS (SELECT FROM handoff_acknowledgement)`).Scan(&complete)
+	}
 	if err == nil && !complete {
 		return s, ErrBalanceIncomplete
 	}

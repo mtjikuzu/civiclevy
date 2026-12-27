@@ -44,13 +44,13 @@ func TestAccountingImportRetainsSimulatedReferenceOnRedelivery(t *testing.T) {
 	assertAccountingDispatch(t, sender, 1, 0)
 
 	modules := deliveryModuleStores{filing: filing, accounting: ledger, accountingMode: AccountingModeReal}
-	real, err := buildEventDeliveryWithModules(registry, modules, c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
+	receiver, err := buildEventDeliveryWithModules(registry, modules, c, func(string) string { return "" }, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	appendAccountingHandoffEvent(t, filing, "redelivery", 100, c.Now())
-	assertAccountingDispatch(t, real, 1, 0)
-	assertAccountingDispatch(t, real, 1, 0)
+	assertAccountingDispatch(t, receiver, 1, 0)
+	assertAccountingDispatch(t, receiver, 1, 0)
 	assertFilingHandoffPosted(t, filing, 2)
 	assertAccountingOutboxRows(t, ledger, simulated.ActionLiabilityHandoffAcknowledged, 2)
 	var ok bool
@@ -63,9 +63,15 @@ func TestAccountingImportRetainsSimulatedReferenceOnRedelivery(t *testing.T) {
 	}
 }
 
-func TestAccountingImportRejectsMissingStores(t *testing.T) {
+func TestAccountingImportRejectsMissingDependencies(t *testing.T) {
 	t.Parallel()
 	if _, err := RunAccountingImport(t.Context(), nil, nil, nil); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("missing stores = %v", err)
+	}
+	c, pack := wiringPack(t)
+	pack.Accounting.PostingRules = nil
+	stores := &Stores{Accounting: &accounting.Store{}, Filing: &accounting.Store{}}
+	if _, err := RunAccountingImport(t.Context(), stores, pack, c); err == nil {
+		t.Fatal("import accepted a pack without posting rules")
 	}
 }

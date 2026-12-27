@@ -11,24 +11,20 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 type handoffImportAck struct {
 	handoff, journal, business string
 	payload                    []byte
+	offset                     time.Duration
 }
 
-type mapHandoffHistory struct {
-	payloads map[string][]byte
-	err      error
-}
+type mapHandoffHistory map[string][]byte
 
 func (h mapHandoffHistory) HandoffRequest(_ context.Context, reference string) ([]byte, error) {
-	if h.err != nil {
-		return nil, h.err
-	}
-	raw, ok := h.payloads[reference]
+	raw, ok := h[reference]
 	if !ok {
 		return nil, domain.ErrNotFound
 	}
@@ -39,29 +35,28 @@ func seedImportAcknowledgements(t *testing.T, st *Store, acks []handoffImportAck
 	t.Helper()
 	at := time.Date(2026, 2, 16, 12, 0, 0, 0, time.UTC)
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		var batch pgx.Batch
 		for _, ack := range acks {
 			digest, err := instructionDigest(ack.payload)
 			if err != nil {
 				return err
 			}
 			refs := `["` + ack.business + `"]`
-			if _, err := tx.Exec(ctx, `INSERT INTO handoff_acknowledgement
+			batch.Queue(`INSERT INTO handoff_acknowledgement
 				(handoff_reference, source, request_digest, business_references, journal_reference, acknowledged_at)
 				VALUES ($1, $2, $3, $4::jsonb, $5, $6)`,
-				ack.handoff, handoffSource, digest, refs, ack.journal, at); err != nil {
-				return err
-			}
+				ack.handoff, handoffSource, digest, refs, ack.journal, at.Add(ack.offset))
 		}
-		return nil
+		return tx.SendBatch(ctx, &batch).Close()
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func buildImportHandoffs(t *testing.T, f assessmentFixture, firstBatch, returns int) (map[string][]byte, []handoffImportAck) {
+func buildImportHandoffs(t *testing.T, f assessmentFixture, firstBatch, returns int) (mapHandoffHistory, []handoffImportAck) {
 	t.Helper()
-	payloads := make(map[string][]byte, returns)
+	payloads := make(mapHandoffHistory, returns)
 	acks := make([]handoffImportAck, 0, returns)
 	for i := 1; i <= returns; i++ {
 		returnRef := fmt.Sprintf("RET-%04d", i)
@@ -84,19 +79,19 @@ func buildImportHandoffs(t *testing.T, f assessmentFixture, firstBatch, returns 
 	return payloads, acks
 }
 
-func importCount(t *testing.T, st *Store, query string, args ...any) int64 {
+func importCount(t *testing.T, st *Store, query string) int64 {
 	t.Helper()
 	var count int64
-	if err := st.QueryRow(t.Context(), query, args...).Scan(&count); err != nil {
+	if err := st.QueryRow(t.Context(), query).Scan(&count); err != nil {
 		t.Fatalf("count query %q: %v", query, err)
 	}
 	return count
 }
 
-func requireImportSuccess(t *testing.T, err error, context string) {
+func requireImportSuccess(t *testing.T, err error, operation string) {
 	t.Helper()
 	if err != nil {
-		t.Fatalf("%s: %v", context, err)
+		t.Fatalf("%s: %v", operation, err)
 	}
 }
 
@@ -104,94 +99,95 @@ func TestHandoffImportReplaysAcknowledgedHandoffsAndResumes(t *testing.T) {
 	t.Parallel()
 	f := newAssessmentFixture(t)
 	const firstBatch, addedBatch = 200, 10
-	payloads, acks := buildImportHandoffs(t, f, firstBatch, firstBatch+addedBatch)
-	history := mapHandoffHistory{payloads: payloads}
+	history, acks := buildImportHandoffs(t, f, firstBatch, firstBatch+addedBatch)
 	seedImportAcknowledgements(t, f.store, acks[:firstBatch])
+
+	// Make the next payload unavailable halfway through a page.
 	blocked := acks[firstBatch/2-1]
-	delete(payloads, blocked.handoff)
-	_, err := f.receiver().Import(t.Context(), history)
-	if !errors.Is(err, domain.ErrNotFound) {
+	delete(history, blocked.handoff)
+	if _, err := f.receiver().Import(t.Context(), history); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("stop halfway = %v", err)
 	}
 	paused, err := scanJob(f.store.QueryRow(t.Context(), "SELECT "+jobColumns+" FROM job_run WHERE kind=$1", handoffImportKind))
 	if err != nil || paused.State != stopped || paused.Processed != firstBatch/2 {
 		t.Fatalf("paused run = %+v, %v", paused, err)
 	}
-	if got := importCount(t, f.store, `SELECT count(*) FROM ledger_journal`); got != firstBatch/2 {
-		t.Fatalf("journals after stop = %d, want %d", got, firstBatch/2)
-	}
-	progress, err := readImportProgress(t.Context(), f.store)
-	requireImportSuccess(t, err, "read paused progress")
-	if progress.State != stopped || progress.HandoffsImported != firstBatch/2 || progress.EntriesImported != firstBatch/2 ||
-		progress.JournalReference != fmt.Sprintf("JRN-%06d", firstBatch/2) ||
-		progress.HandoffReference != fmt.Sprintf("HO-RET-%04d", firstBatch/2+1) {
-		t.Fatalf("paused progress = %+v", progress)
-	}
-	if got := importCount(t, f.store, `SELECT count(*) FROM outbox`); got != 0 {
-		t.Fatalf("outbox rows after stop = %d, want 0", got)
-	}
+	assertImportCheckpoint(t, f.store, stopped, firstBatch/2, acks[firstBatch/2])
 
-	payloads[blocked.handoff] = blocked.payload
+	history[blocked.handoff] = blocked.payload
 	done, err := f.receiver().Import(t.Context(), history)
-	if err != nil || done.ID != paused.ID || done.State != finished || done.Processed != firstBatch {
-		t.Fatalf("resumed run = %+v, %v", done, err)
+	requireImportSuccess(t, err, "resume import")
+	if done.ID != paused.ID || done.Processed != firstBatch || done.State != finished {
+		t.Fatalf("resumed run = %+v", done)
 	}
-	assertImportedLedger(t, f.store, firstBatch, firstBatch)
-	progress, err = readImportProgress(t.Context(), f.store)
-	requireImportSuccess(t, err, "read finished progress")
-	if progress.State != finished || progress.HandoffsImported != firstBatch ||
-		progress.EntriesImported != firstBatch ||
-		progress.HandoffReference != "HO-RET-0001" ||
-		progress.JournalReference != fmt.Sprintf("JRN-%06d", firstBatch) {
-		t.Fatalf("finished progress = %+v", progress)
-	}
-	if got := importCount(t, f.store, `SELECT count(*) FROM outbox`); got != 0 {
-		t.Fatalf("outbox rows after import = %d, want 0", got)
-	}
+	assertImportCheckpoint(t, f.store, finished, firstBatch, acks[0])
 
 	seedImportAcknowledgements(t, f.store, acks[firstBatch:])
 	caughtUp, err := f.receiver().Import(t.Context(), history)
-	requireImportSuccess(t, err, "catch-up import run")
-	if caughtUp.ID == done.ID || caughtUp.State != finished || caughtUp.Processed != addedBatch {
-		t.Fatalf("catch-up run = %+v, want a new finished run of %d", caughtUp, addedBatch)
-	}
-	assertImportedLedger(t, f.store, firstBatch+addedBatch, firstBatch+addedBatch)
-	progress, err = readImportProgress(t.Context(), f.store)
-	requireImportSuccess(t, err, "read caught-up progress")
-	if progress.HandoffsImported != firstBatch+addedBatch ||
-		progress.EntriesImported != firstBatch+addedBatch ||
-		progress.HandoffReference != "HO-RET-0210" ||
-		progress.JournalReference != fmt.Sprintf("JRN-%06d", firstBatch+addedBatch) {
-		t.Fatalf("caught-up progress = %+v", progress)
+	requireImportSuccess(t, err, "catch-up import")
+	if caughtUp.ID == done.ID || caughtUp.Processed != addedBatch || caughtUp.State != finished {
+		t.Fatalf("catch-up run = %+v", caughtUp)
 	}
 	again, err := f.receiver().Import(t.Context(), history)
-	requireImportSuccess(t, err, "idle import run")
+	requireImportSuccess(t, err, "idle import")
 	if again.ID != caughtUp.ID {
 		t.Fatalf("idle import run = %+v, want finished run %d", again, caughtUp.ID)
 	}
-	if got := importCount(t, f.store, `SELECT count(*) FROM ledger_journal`); got != firstBatch+addedBatch {
-		t.Fatalf("journals after idle run = %d, want %d", got, firstBatch+addedBatch)
-	}
+	assertImportCheckpoint(t, f.store, finished, firstBatch+addedBatch, acks[len(acks)-1])
 }
 
-func assertImportedLedger(t *testing.T, st *Store, journals, entries int64) {
+func assertImportCheckpoint(t *testing.T, st *Store, state string, count int64, last handoffImportAck) {
 	t.Helper()
+	progress, err := readImportProgress(t.Context(), st)
+	requireImportSuccess(t, err, "read import progress")
+	if progress.State != state || progress.HandoffsImported != count || progress.EntriesImported != count ||
+		progress.HandoffReference != last.handoff || progress.JournalReference != last.journal {
+		t.Fatalf("progress = %+v, want %s after %d at %s", progress, state, count, last.handoff)
+	}
 	var ok bool
-	err := st.QueryRow(t.Context(), `SELECT
+	err = st.QueryRow(t.Context(), `SELECT
 		(SELECT count(*) FROM ledger_journal) = $1
-		AND (SELECT count(*) FROM ledger_entry WHERE source = $2) = $3
-		AND (SELECT count(DISTINCT business_reference) FROM ledger_entry) = $3
+		AND (SELECT count(*) FROM ledger_entry WHERE source = $2) = $1
+		AND (SELECT count(DISTINCT business_reference) FROM ledger_entry) = $1
 		AND (SELECT count(*) FROM instruction WHERE source = $2) = $1
 		AND (SELECT count(*) FROM handoff_acknowledgement a
 			JOIN instruction i ON i.reference = a.handoff_reference AND i.source = $2
-			JOIN ledger_journal j ON j.id = i.journal_id
-				AND j.journal_reference = a.journal_reference) = $1
+			JOIN ledger_journal j ON j.id = i.journal_id AND j.journal_reference = a.journal_reference) = $1
 		AND (SELECT bool_and(journal_reference = 'JRN-' || lpad(ord::text, 6, '0'))
 			FROM (SELECT journal_reference, row_number() OVER (ORDER BY id) ord FROM ledger_journal) ordered)
-		AND (SELECT business_reference FROM ledger_entry ORDER BY id LIMIT 1) = 'RET-0200/v1/post/1'`,
-		journals, handoffSource, entries).Scan(&ok)
+		AND NOT EXISTS (SELECT FROM outbox)`, count, handoffSource).Scan(&ok)
 	if err != nil || !ok {
-		t.Fatalf("imported ledger check = %t, %v", ok, err)
+		t.Fatalf("expected %d ordered, distinct, silent posts with original references, got %t, %v", count, ok, err)
+	}
+}
+
+func TestImportOrdersByAcknowledgementAndCatchesLateCommits(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	history, acks := buildImportHandoffs(t, f, 2, 4)
+	// The first timestamp precedes a lower-numbered journal. The third
+	// transaction only becomes visible after both have been imported.
+	acks[0].offset = -time.Second
+	acks[2].offset = -2 * time.Second
+	acks[3].offset = time.Hour
+	seedImportAcknowledgements(t, f.store, []handoffImportAck{acks[0], acks[1], acks[3]})
+	run, err := f.receiver().Import(t.Context(), history)
+	requireImportSuccess(t, err, "initial import")
+	if run.Checkpoint != acks[1].handoff || run.Processed != 2 {
+		t.Fatalf("initial run = %+v", run)
+	}
+	seedImportAcknowledgements(t, f.store, acks[2:3])
+	run, err = f.receiver().Import(t.Context(), history)
+	requireImportSuccess(t, err, "import late commit")
+	if run.Checkpoint != acks[2].handoff || run.Processed != 1 {
+		t.Fatalf("late commit = %+v", run)
+	}
+	next := f.receiver()
+	next.Intake.Clock = clock.NewFixedClock(f.Clock.Now().Add(time.Hour))
+	run, err = next.Import(t.Context(), history)
+	requireImportSuccess(t, err, "advance cutoff")
+	if run.Checkpoint != acks[3].handoff || run.Processed != 1 {
+		t.Fatalf("next cutoff = %+v", run)
 	}
 }
 
@@ -201,7 +197,7 @@ func TestHandoffImportSuppressesLateFilingPenaltyEvent(t *testing.T) {
 	payload := f.lateHandoff("RET-LATE", 200000, 1)
 	handoff := payload[handoffReferenceField].(string)
 	entry := payload["entries"].([]acctest.Payload)[0]
-	history := mapHandoffHistory{payloads: map[string][]byte{handoff: handoffJSON(t, payload)}}
+	history := mapHandoffHistory{handoff: handoffJSON(t, payload)}
 	seedImportAcknowledgements(t, f.store, []handoffImportAck{{
 		handoff: handoff, journal: "JRN-000777", business: entry["business_reference"].(string), payload: handoffJSON(t, payload),
 	}})
@@ -222,25 +218,6 @@ func TestHandoffImportSuppressesLateFilingPenaltyEvent(t *testing.T) {
 		AND (SELECT state FROM import_progress) = 'finished'`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("late filing import = %t, %v", ok, err)
-	}
-}
-
-func TestHandoffImportStopsOnUnavailableHistory(t *testing.T) {
-	t.Parallel()
-	f := newAssessmentFixture(t)
-	seedImportAcknowledgements(t, f.store, []handoffImportAck{{
-		handoff: "HO-ACK", journal: "JRN-000001", business: "RET-0001/v1/post/1", payload: []byte("{}"),
-	}})
-	history := mapHandoffHistory{err: domain.ErrNotFound}
-	if _, err := f.receiver().Import(t.Context(), history); !errors.Is(err, domain.ErrNotFound) {
-		t.Fatalf("missing history import = %v", err)
-	}
-	var state string
-	if err := f.store.QueryRow(t.Context(), `SELECT state FROM import_progress`).Scan(&state); err != nil || state != stopped {
-		t.Fatalf("progress state = %q, %v, want stopped", state, err)
-	}
-	if got := importCount(t, f.store, `SELECT count(*) FROM ledger_journal`); got != 0 {
-		t.Fatalf("journals = %d, want 0", got)
 	}
 }
 
@@ -267,16 +244,12 @@ func TestHandoffImportRejectsMismatchedOrRefusedInstruction(t *testing.T) {
 			t.Parallel()
 			f := newAssessmentFixture(t)
 			payload := f.Handoff("RET-0001", 100000)
-			if tc.handoff != "" {
-				payload[handoffReferenceField] = tc.handoff
-			}
+			payload[handoffReferenceField] = tc.handoff
 			if tc.change != nil {
 				tc.change(payload)
 			}
 			entry := payload["entries"].([]acctest.Payload)[0]
-			history := mapHandoffHistory{payloads: map[string][]byte{
-				tc.ackRef: handoffJSON(t, payload),
-			}}
+			history := mapHandoffHistory{tc.ackRef: handoffJSON(t, payload)}
 			seedImportAcknowledgements(t, f.store, []handoffImportAck{{
 				handoff: tc.ackRef, journal: "JRN-000001",
 				business: entry["business_reference"].(string), payload: handoffJSON(t, payload),
