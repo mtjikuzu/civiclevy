@@ -132,11 +132,7 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	if err != nil || len(open) == 0 {
 		return err
 	}
-	policy := a.poster.pack.Accounting.Allocation
-	order := allocation.Policy{ComponentOrder: policy.ComponentOrder}
-	for _, tier := range policy.Tiers {
-		order.Tiers = append(order.Tiers, allocation.Tier(tier))
-	}
+	order := a.poster.allocationOrder()
 	var result allocation.Result
 	if a.grant.Earmark != nil {
 		result, err = allocation.AllocateEarmarked(open, a.grant.Amount, order, *a.grant.Earmark)
@@ -167,17 +163,21 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	if err := a.record(ctx, id, entry.Parts); err != nil {
 		return err
 	}
-	changes, err := updateSettlements(ctx, a.tx, id)
+	return settleCredit(ctx, a.tx, a.journal, id, entry.BusinessReference, creditAllocated)
+}
+
+func settleCredit(ctx context.Context, tx pgx.Tx, journal postedJournal, id int64, reference, action string) error {
+	changes, err := updateSettlements(ctx, tx, id)
 	if err != nil {
 		return err
 	}
-	writer := audit.NewWriter(clock.NewFixedClock(a.journal.RecordedAt))
+	writer := audit.NewWriter(clock.NewFixedClock(journal.RecordedAt))
 	for _, change := range changes {
-		err := writer.WriteLocalHistory(ctx, a.tx, audit.HistoryRecord{
+		err := writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
 			Target: change.reference, TargetKind: liabilityTargetKind, TargetRevision: change.revision, PreviousRevision: change.revision - 1,
-			PreviousState: change.previous, NextState: change.next, Action: creditAllocated,
+			PreviousState: change.previous, NextState: change.next, Action: action,
 			Actor: accountingSource, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
-			CorrelationReference: entry.BusinessReference, BasisReference: a.journal.Reference,
+			CorrelationReference: reference, BasisReference: journal.Reference,
 		})
 		if err != nil {
 			return err
@@ -190,4 +190,13 @@ func (a *allocationPosting) appendEntry(ctx context.Context, entry postingEntry)
 	id, rules, err := a.poster.appendEntry(ctx, a.tx, a.journal.ID, a.day, entry)
 	a.rules = rules
 	return id, err
+}
+
+func (p journalPoster) allocationOrder() allocation.Policy {
+	policy := p.pack.Accounting.Allocation
+	order := allocation.Policy{ComponentOrder: policy.ComponentOrder}
+	for _, tier := range policy.Tiers {
+		order.Tiers = append(order.Tiers, allocation.Tier(tier))
+	}
+	return order
 }

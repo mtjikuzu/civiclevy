@@ -30,6 +30,8 @@ func TestLoadRejectsInvalidSetOffPolicy(t *testing.T) {
 		value any
 	}{
 		{"mandatoryBeforeRefund", false},
+		{"clearingAccount", "2100"},
+		{"clearingAccount", "unknown"},
 		{order, []string{TaxTypeVAT}},
 		{order, []string{TaxTypeVAT, TaxTypeVAT, TaxTypePAYE, TaxTypeCustomsExcise}},
 		{order, []string{TaxTypeVAT, "unknown", TaxTypePAYE, TaxTypeCustomsExcise}},

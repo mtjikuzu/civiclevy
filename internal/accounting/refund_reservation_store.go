@@ -10,21 +10,21 @@ import (
 )
 
 type refundRequest struct {
-	id, minor                 int64
-	reference, account, state string
-	revision                  int
+	id, minor                                   int64
+	reference, account, state, taxpayer, office string
+	revision                                    int
 }
 
-// A refund has no ledger journal yet. Serialize both instructions by the
+// Serialize reservation, cancellation and approval by the
 // Payments reference, including the first delivery before a root exists.
 func lockRefund(ctx context.Context, tx pgx.Tx, reference string) (refundRequest, error) {
 	var r refundRequest
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "accounting.refund:"+reference); err != nil {
 		return r, err
 	}
-	err := tx.QueryRow(ctx, `SELECT id,request_reference,payload->>'account_reference',amount_minor,state,revision
+	err := tx.QueryRow(ctx, `SELECT id,request_reference,payload->>'account_reference',amount_minor,state,revision,taxpayer_reference,office
 		FROM request WHERE kind='refund' AND parent_request_id IS NULL AND payload->>'refund_reference'=$1
-		FOR UPDATE`, reference).Scan(&r.id, &r.reference, &r.account, &r.minor, &r.state, &r.revision)
+		FOR UPDATE`, reference).Scan(&r.id, &r.reference, &r.account, &r.minor, &r.state, &r.revision, &r.taxpayer, &r.office)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, nil
 	}
@@ -80,17 +80,25 @@ func refundCredits(ctx context.Context, tx pgx.Tx, accountID int64) ([]refundCre
 	})
 }
 
-func activeRefundParts(ctx context.Context, tx pgx.Tx, reference, account string) ([]ReservationResult, error) {
-	rows, err := tx.Query(ctx, `SELECT r.id,r.revision FROM credit_reservation r
-		JOIN credit c ON c.id=r.credit_id JOIN taxpayer_account a ON a.id=c.account_id
-		WHERE r.purpose='refund' AND r.reference=$1 AND r.state='active' AND a.account_reference=$2
-		ORDER BY r.credit_id`, reference, account)
+type refundPart struct {
+	creditReservation
+	accountID, spent int64
+	taxType          string
+}
+
+func activeRefundParts(ctx context.Context, tx pgx.Tx, reference, account string) ([]refundPart, error) {
+	rows, err := tx.Query(ctx, `SELECT r.id,r.revision,r.credit_id,r.amount_minor,r.purpose,a.id,a.tax_type,b.spent_minor
+		FROM credit_reservation r JOIN credit c ON c.id=r.credit_id JOIN taxpayer_account a ON a.id=c.account_id
+		JOIN credit_balance b ON b.credit_id=c.id
+		WHERE r.purpose IN ('refund','refund_residual') AND r.reference=$1 AND r.state='active' AND a.account_reference=$2
+		ORDER BY c.effective_on,c.id`, reference, account)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (ReservationResult, error) {
-		var part ReservationResult
-		err := row.Scan(&part.ID, &part.Revision)
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (refundPart, error) {
+		var part refundPart
+		part.reference, part.State = reference, reservationActive
+		err := row.Scan(&part.ID, &part.Revision, &part.creditID, &part.amount, &part.purpose, &part.accountID, &part.taxType, &part.spent)
 		return part, err
 	})
 }
