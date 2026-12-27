@@ -144,7 +144,7 @@ All tables are in schema `accounting`. A reference to something another module o
 | | `ledger_line` | `entry_id`, `line_no`, `ledger_account`, `side` (debit, credit), `amount_minor` greater than zero, `account_id`, `liability_id`, `credit_id`, `component`, `bank_account`. Debit lines come before credit lines | A1b |
 | | `instruction` | Unique `(source, message, reference)`, `content_sha256`, `journal_id`, `applied_at` | A1f |
 | | `instruction_refusal` | `source`, `message`, `reference`, `reason`, `refused_at`. Append-only log. A refusal does not block a retry | A1f |
-| Liabilities | `liability` | `liability_reference` unique, `account_id`, `origin` (return, deemed, plan, penalty, fee), `origin_reference`, `period_start`, `period_end`, unique `(account_id, origin, origin_reference, period_start, period_end)`, `settlement`, `notified_on`, `revision` | A1g |
+| Liabilities | `liability` | `liability_reference` unique, `account_id`, `origin` (return, deemed, plan, plan_acceleration, penalty, fee), `origin_reference`, `period_start`, `period_end`, unique `(account_id, origin, origin_reference, period_start, period_end)`, `settlement`, `notified_on`, `revision` | A1g, A6n |
 | | `liability_due_date` | `liability_id`, `due_on`, `statutory_due_on`, `cause`, `recorded_at`. Append-only | A1g, A1k |
 | | `liability_balance` | `(liability_id, component)` primary key, `debit_minor`, `credit_minor`. A trigger refuses a decrease. A projection | A1g |
 | | `assessment` | `liability_id`, `return_reference`, `version_no`, `entry_id`, `amount_minor` signed, `filed_on`, `first_filed_on`, lateness facts, `cause`. Append-only | A1g |

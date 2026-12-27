@@ -84,6 +84,10 @@ func publishBooked(ctx context.Context, tx pgx.Tx, id string, at time.Time, r ac
 	return accountingcontract.AppendReply(ctx, tx, "plan-booked-"+id, "plan_booked", r.PlanReference, at, r)
 }
 
+func publishUnwound(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.PlanJournal) error {
+	return accountingcontract.AppendReply(ctx, tx, "plan-unwound-"+id, "plan_unwound", r.PlanReference, at, r)
+}
+
 func publishReturned(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundJournal) error {
 	return accountingcontract.AppendReply(ctx, tx, "refund-returned-"+id, "refund_returned", r.RefundReference, at, r)
 }
@@ -145,8 +149,8 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 			return refunds.Return(ctx, service, event.ID, action, msg.RefundReference)
 		case *paymentcontract.RefundHoldReleased:
 			return holds.ReleaseRefund(ctx, event.ID, msg.CreditReference)
-		case *paymentcontract.PlanActivated:
-			return plans.Activate(ctx, service, event.ID, msg)
+		case *paymentcontract.PlanActivated, *paymentcontract.PlanTerminated:
+			return plans.Receive(ctx, service, event.ID, msg)
 		case *paymentcontract.PaymentProblemReported:
 			return problems.Receive(ctx, event.ID, msg)
 		case *paymentcontract.TouristRefundPaid:

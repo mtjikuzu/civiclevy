@@ -8,7 +8,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func planBalance(t *testing.T, f assessmentFixture, day string) BalanceSnapshot {
+func balanceOnDay(t *testing.T, f assessmentFixture, day string) BalanceSnapshot {
 	t.Helper()
 	cutoff, err := time.Parse(time.DateOnly, day)
 	if err != nil {
@@ -34,17 +34,17 @@ func TestBalanceReportsActivePlanAndCountsOnlyDueInstalments(t *testing.T) {
 	_, p := planInstalmentFixture(t)
 	readyForBalance(t, p)
 	// The first instalment falls due on 1 March.
-	if b := planBalance(t, p, "2026-02-20"); b.ActivePlan != planReference || b.Unpaid {
+	if b := balanceOnDay(t, p, "2026-02-20"); b.ActivePlan != planReference || b.Unpaid {
 		t.Fatalf("no instalment overdue: plan %q, unpaid %t", b.ActivePlan, b.Unpaid)
 	}
-	if b := planBalance(t, p, "2026-03-01"); b.ActivePlan != planReference || b.Unpaid {
+	if b := balanceOnDay(t, p, "2026-03-01"); b.ActivePlan != planReference || b.Unpaid {
 		t.Fatalf("on the due day: plan %q, unpaid %t", b.ActivePlan, b.Unpaid)
 	}
-	if b := planBalance(t, p, "2026-04-10"); b.ActivePlan != planReference || !b.Unpaid {
+	if b := balanceOnDay(t, p, "2026-04-10"); b.ActivePlan != planReference || !b.Unpaid {
 		t.Fatalf("40 days overdue: plan %q, unpaid %t", b.ActivePlan, b.Unpaid)
 	}
 	p.payPlan(t, "PLAN-DUE", planReference, 1050_00)
-	if b := planBalance(t, p, "2026-03-15"); b.ActivePlan != planReference || b.Unpaid {
+	if b := balanceOnDay(t, p, "2026-03-15"); b.ActivePlan != planReference || b.Unpaid {
 		t.Fatalf("paid instalment: plan %q, unpaid %t", b.ActivePlan, b.Unpaid)
 	}
 }
@@ -59,7 +59,7 @@ func TestLastInstalmentSettlesThePlan(t *testing.T) {
 		AND NOT EXISTS (SELECT FROM outbox WHERE event_type='io.civiclevy.accounting.plan_settled')`)
 	p.payPlan(t, "PLAN-LAST", planReference, 1050_00)
 	readyForBalance(t, p)
-	if b := planBalance(t, p, "2026-04-10"); b.ActivePlan != "" || b.Unpaid || b.Kind != "none" {
+	if b := balanceOnDay(t, p, "2026-04-10"); b.ActivePlan != "" || b.Unpaid || b.Kind != "none" {
 		t.Fatalf("after the last instalment: plan %q, unpaid %t, kind %s", b.ActivePlan, b.Unpaid, b.Kind)
 	}
 	assertQuery(t, p, `SELECT (SELECT state FROM plan_marker)='settled' AND (SELECT revision FROM plan_marker)=2

@@ -50,10 +50,13 @@ func (p journalPoster) settleCompletedPlans(ctx context.Context, tx pgx.Tx, j po
 }
 
 // touchedPlans lists the plans that the journal posted an instalment line for.
+// A termination clears the instalments by reversing them. That unwinds the
+// plan and never settles it, so its entries are not counted.
 func touchedPlans(ctx context.Context, tx pgx.Tx, j postedJournal) ([]touchedPlan, error) {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT l.account_id, l.origin_reference
 		FROM ledger_entry e JOIN ledger_line n ON n.entry_id=e.id JOIN liability l ON l.id=n.liability_id
-		WHERE e.journal_id=$1 AND l.origin=$2`, j.ID, planKind)
+		WHERE e.journal_id=$1 AND l.origin=$2 AND e.kind NOT IN ($3,$4)`,
+		j.ID, planKind, planCapitalReversalKind, planInterestReversal)
 	if err != nil {
 		return nil, err
 	}

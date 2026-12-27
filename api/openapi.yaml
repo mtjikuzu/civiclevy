@@ -15554,7 +15554,7 @@ components:
       properties:
         liability_reference: { type: string, example: LIAB-42 }
         account_reference: { type: string, example: 'ACC-1' }
-        origin: { type: string, enum: [return, deemed, plan, penalty, fee] }
+        origin: { type: string, enum: [return, deemed, plan, plan_acceleration, penalty, fee] }
         origin_reference: { type: string }
         period_start: { type: string, format: date }
         period_end: { type: string, format: date }

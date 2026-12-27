@@ -56,6 +56,11 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	svc, enabled := start("simulated")
 	assertTouristRefund(t, enabled, svc.Dispatcher, accounting)
 	assertInstructionDelivery(t, enabled, svc.Dispatcher)
+	// The termination of a plan that was never booked is refused to Payments.
+	if countRows(t, accounting, `SELECT count(*) FROM outbox WHERE subject='PLAN-1'
+		AND data->>'message'='plan_terminated' AND data->>'reason'='plan_unknown'`) != 1 {
+		t.Fatal("plan_terminated for an unknown plan was not refused")
+	}
 	assertReceiptIntake(t, enabled, svc.Dispatcher, accounting)
 	assertRefundReservation(t, enabled, svc.Dispatcher, accounting)
 	first := postPayment(t, enabled)
@@ -378,6 +383,23 @@ func TestPaymentsEnvelopeRejectsWrongSourceBeforeDelivery(t *testing.T) {
 	got, err := decodePaymentEnvelope(raw)
 	if err != nil || !errors.Is(got.PayloadError, accounting.ErrSourceNotAuthorised) {
 		t.Fatalf("decode = %+v, err=%v", got, err)
+	}
+}
+
+func TestPublishUnwoundRepliesToPayments(t *testing.T) {
+	t.Parallel()
+	_, _, _, st := openAccountingModuleStores(t)
+	reply := accounting.PlanJournal{PaymentReply: accounting.PaymentReply{PayloadSchema: domain.VersionOne("PlanUnwound")},
+		PlanReference: "PLAN-9", JournalReference: "JRN-5", AcceleratedAmount: "8000.00"}
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return publishUnwound(ctx, tx, "evt-9", time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC), reply)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='PLAN-9' AND event_type='io.civiclevy.accounting.plan_unwound'
+		AND data->>'journal_reference'='JRN-5' AND data->>'accelerated_amount'='8000.00'`) != 1 {
+		t.Fatal("plan_unwound was not published for the plan")
 	}
 }
 
