@@ -186,7 +186,17 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err != nil {
 		return postedJournal{}, err
 	}
-	if req.Silent {
+	return p.publishJournal(ctx, tx, j, created, req.Silent)
+}
+
+// publishJournal completes what a posted journal sets in motion. A plan whose
+// last instalment it settled is settled even for a silent journal, which only
+// withholds the balance and settlement events.
+func (p journalPoster) publishJournal(ctx context.Context, tx pgx.Tx, j postedJournal, created []int64, silent bool) (postedJournal, error) {
+	if err := p.settleCompletedPlans(ctx, tx, j); err != nil {
+		return postedJournal{}, err
+	}
+	if silent {
 		return j, nil
 	}
 	if err := publishBalanceChanges(ctx, tx, j, p.pack.FractionalDigits); err != nil {
