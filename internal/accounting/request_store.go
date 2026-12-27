@@ -68,10 +68,11 @@ func (s *Requests) work(ctx context.Context, tx pgx.Tx, p auth.Principal, before
 }
 
 func (s *Requests) insertDraft(ctx context.Context, tx pgx.Tx, c requestChange) (Request, error) {
-	row := tx.QueryRow(ctx, `INSERT INTO request (kind, taxpayer_reference, office, payload, amount_minor, maker)
-		SELECT $1, NULLIF($2,''), $3, $4, $5, $6 WHERE $2='' OR EXISTS (
+	row := tx.QueryRow(ctx, `INSERT INTO request (kind, taxpayer_reference, office, payload, amount_minor, maker, locks_taxpayer)
+		SELECT $1, NULLIF($2,''), $3, $4, $5, $6, $7 WHERE $2='' OR EXISTS (
 		SELECT FROM registration_view WHERE taxpayer_reference=$2 AND office=$3 FOR SHARE)
-		RETURNING `+requestFields+`,payload`, c.kind, c.taxpayer, c.actor.Office, c.payload, c.amount, c.actor.ID)
+		RETURNING `+requestFields+`,payload`, c.kind, c.taxpayer, c.actor.Office, c.payload, c.amount, c.actor.ID,
+		s.pack.Accounting.Locks.Covers(c.kind))
 	r, err := s.scanRequest(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Request{}, domain.ErrNotFound

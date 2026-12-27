@@ -193,6 +193,7 @@ const (
 	ReasonBudgetNotApproved      Code = "budget_not_approved"
 	ReasonBudgetVersionStale     Code = "budget_version_stale"
 	ReasonCreditReserved         Code = "credit_reserved"
+	ReasonJournalLockActive      Code = "journal_lock_active"
 	ReasonStatementAlreadyLoaded Code = "statement_already_loaded"
 	ReasonSuspenseNotUnallocated Code = "suspense_not_unallocated"
 
@@ -273,7 +274,7 @@ func AllConflictReasons() []Code {
 		ReasonReplayUnavailable,
 		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
-		ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated,
+		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated,
 	}
 }
 
