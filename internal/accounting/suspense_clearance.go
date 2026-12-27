@@ -26,6 +26,7 @@ const (
 	receiptAppliedAction     = "receipt_applied"
 	itemClearedAction        = "suspense_cleared"
 	suspenseStatePointer     = "/state"
+	receiptTargetKind        = "receipt"
 )
 
 // SuspenseClearancesPath saves a clearance draft for one suspense item.
@@ -403,7 +404,7 @@ func (s *Requests) finishSuspenseClearance(ctx context.Context, tx pgx.Tx, j pos
 func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx, j postedJournal, action RequestAction, done clearanceCompletion) error {
 	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
 	if err := writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: done.receiptReference, TargetKind: "receipt", Action: receiptAppliedAction,
+		Target: done.receiptReference, TargetKind: receiptTargetKind, Action: receiptAppliedAction,
 		PreviousRevision: done.receiptRevision, TargetRevision: done.receiptRevision + 1,
 		PreviousState: "suspense", NextState: "applied",
 		Actor: action.Actor.ID, Office: string(action.Actor.Office), Channel: requestChannel(action.Actor),
