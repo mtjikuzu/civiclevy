@@ -5,6 +5,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
@@ -24,6 +25,17 @@ func accountingJobRoutes(st *store.Store, c clock.Clock) []server.Option {
 	}
 	h := accounting.NewJobHandler(st, c)
 	return []server.Option{server.WithRoute(accounting.JobsPath, h), server.WithRoute(accounting.JobsPath+"/", h)}
+}
+
+func accountingCreditSweepRoutes(st *store.Store, c clock.Clock, pack *countrypack.Pack) []server.Option {
+	if st == nil || pack == nil || c == nil {
+		return nil
+	}
+	h := accounting.NewCreditSweepHandler(st, pack, c)
+	return []server.Option{
+		server.WithRoute(accounting.CreditSweepsPath, h),
+		server.WithRoute(accounting.CreditSweepsPath+"/", h),
+	}
 }
 
 // accountingOutboxSource describes the accounting outbox to the shared
