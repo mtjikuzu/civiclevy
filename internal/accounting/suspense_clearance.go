@@ -25,6 +25,7 @@ const (
 	clearanceReleasedAction  = "suspense_clearance_released"
 	receiptAppliedAction     = "receipt_applied"
 	itemClearedAction        = "suspense_cleared"
+	suspenseStatePointer     = "/state"
 )
 
 // SuspenseClearancesPath saves a clearance draft for one suspense item.
@@ -66,12 +67,21 @@ type suspenseAccount struct {
 	taxType             string
 }
 
+type clearanceCompletion struct {
+	item             suspenseItemRow
+	acct             suspenseAccount
+	creditID         int64
+	receiptReference string
+	receiptRevision  int
+	clearedRevision  int
+}
+
 func accountUnknownIssue() error {
 	return requestIssues{{Pointer: "/account_reference", Reason: "account_unknown", Detail: "Choose an existing taxpayer account in your office."}}
 }
 
 func suspenseNotUnallocated() error {
-	return domain.NewConflict(domain.ReasonSuspenseNotUnallocated, "/state", "Only an unallocated suspense item can be cleared.")
+	return domain.NewConflict(domain.ReasonSuspenseNotUnallocated, suspenseStatePointer, "Only an unallocated suspense item can be cleared.")
 }
 
 func loadSuspenseForClearance(ctx context.Context, tx pgx.Tx, ref string, lock bool) (suspenseItemRow, error) {
@@ -310,7 +320,7 @@ func loadSuspenseReceipt(ctx context.Context, tx pgx.Tx, receiptID int64) (strin
 		WHERE id=$1 AND state='suspense' AND credit_id IS NULL FOR UPDATE`,
 		receiptID).Scan(&reference, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", 0, domain.NewConflict(domain.ReasonInvalidState, "/state", "The suspense receipt is no longer held.")
+		return "", 0, domain.NewConflict(domain.ReasonInvalidState, suspenseStatePointer, "The suspense receipt is no longer held.")
 	}
 	return reference, revision, err
 }
@@ -358,45 +368,43 @@ func (s *Requests) applySuspenseClearance(ctx context.Context, in MovementInstru
 	if err != nil {
 		return err
 	}
-	return s.finishSuspenseClearance(ctx, tx, j, action, item, acct, creditID, receiptReference, receiptRevision)
+	return s.finishSuspenseClearance(ctx, tx, j, action, clearanceCompletion{
+		item: item, acct: acct, creditID: creditID,
+		receiptReference: receiptReference, receiptRevision: receiptRevision,
+	})
 }
 
-func (s *Requests) finishSuspenseClearance(ctx context.Context, tx pgx.Tx, j postedJournal, action RequestAction,
-	item suspenseItemRow, acct suspenseAccount, creditID int64, receiptReference string, receiptRevision int,
-) error {
+func (s *Requests) finishSuspenseClearance(ctx context.Context, tx pgx.Tx, j postedJournal, action RequestAction, done clearanceCompletion) error {
 	tag, err := tx.Exec(ctx, `UPDATE receipt SET state='applied', credit_id=$2, revision=revision+1
-		WHERE id=$1 AND state='suspense' AND credit_id IS NULL`, item.receiptID, creditID)
+		WHERE id=$1 AND state='suspense' AND credit_id IS NULL`, done.item.receiptID, done.creditID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() != 1 {
-		return domain.NewConflict(domain.ReasonInvalidState, "/state", "The suspense receipt is no longer held.")
+		return domain.NewConflict(domain.ReasonInvalidState, suspenseStatePointer, "The suspense receipt is no longer held.")
 	}
-	var clearedRevision int
 	err = tx.QueryRow(ctx, `UPDATE suspense_item SET state=$2, revision=revision+1
-		WHERE id=$1 AND state=$3 RETURNING revision`, item.id, suspenseClearedState, clearancePendingState).Scan(&clearedRevision)
+		WHERE id=$1 AND state=$3 RETURNING revision`, done.item.id, suspenseClearedState, clearancePendingState).Scan(&done.clearedRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return suspenseNotUnallocated()
 	}
 	if err != nil {
 		return err
 	}
-	if err := s.recordSuspenseClearanceHistory(ctx, tx, j, action, item, receiptReference, receiptRevision, clearedRevision); err != nil {
+	if err := s.recordSuspenseClearanceHistory(ctx, tx, j, action, done); err != nil {
 		return err
 	}
-	if err := s.queueSuspenseRecalculation(ctx, tx, j, item.valueOn); err != nil {
+	if err := s.queueSuspenseRecalculation(ctx, tx, j, done.item.valueOn); err != nil {
 		return err
 	}
-	return s.publishSuspenseCleared(ctx, tx, j, item, acct, clearedRevision)
+	return s.publishSuspenseCleared(ctx, tx, j, done.item, done.acct, done.clearedRevision)
 }
 
-func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx, j postedJournal, action RequestAction,
-	item suspenseItemRow, receiptReference string, receiptRevision, clearedRevision int,
-) error {
+func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx, j postedJournal, action RequestAction, done clearanceCompletion) error {
 	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
 	if err := writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: receiptReference, TargetKind: "receipt", Action: receiptAppliedAction,
-		PreviousRevision: receiptRevision, TargetRevision: receiptRevision + 1,
+		Target: done.receiptReference, TargetKind: "receipt", Action: receiptAppliedAction,
+		PreviousRevision: done.receiptRevision, TargetRevision: done.receiptRevision + 1,
 		PreviousState: "suspense", NextState: "applied",
 		Actor: action.Actor.ID, Office: string(action.Actor.Office), Channel: requestChannel(action.Actor),
 		CorrelationReference: action.Correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
@@ -404,8 +412,8 @@ func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx
 		return err
 	}
 	return writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: item.reference, TargetKind: suspenseKind, Action: itemClearedAction,
-		PreviousRevision: item.revision, TargetRevision: clearedRevision,
+		Target: done.item.reference, TargetKind: suspenseKind, Action: itemClearedAction,
+		PreviousRevision: done.item.revision, TargetRevision: done.clearedRevision,
 		PreviousState: clearancePendingState, NextState: suspenseClearedState,
 		Actor: action.Actor.ID, Office: string(action.Actor.Office), Channel: requestChannel(action.Actor),
 		CorrelationReference: action.Correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,

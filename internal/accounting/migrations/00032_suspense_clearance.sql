@@ -26,7 +26,7 @@ GRANT UPDATE (taxpayer_reference) ON accounting.request TO civiclevy_accounting_
 CREATE TABLE accounting.recalculation (
     liability_id bigint NOT NULL REFERENCES accounting.liability(id),
     from_day date NOT NULL,
-    cause text NOT NULL CHECK (btrim(cause) <> ''),
+    cause text NOT NULL CHECK (length(btrim(cause)) > 0),
     queued_at timestamptz NOT NULL,
     done_at timestamptz,
     CHECK (done_at IS NULL OR done_at >= queued_at)
