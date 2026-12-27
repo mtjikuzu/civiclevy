@@ -56,6 +56,8 @@ x-catalogue:
     - '#/channels/instructions/messages/plan_unwound'
   payment_held_in_suspense:
     - '#/channels/instructions/messages/payment_held_in_suspense'
+  suspense_cleared:
+    - '#/channels/instructions/messages/suspense_cleared'
   instruction_refused:
     - '#/channels/instructions/messages/instruction_refused'
   liability_handoff_acknowledged:
@@ -179,6 +181,10 @@ channels:
         summary: Accounting held unidentified funds. The subject is the payment reference.
         x-actions: [payment_held_in_suspense]
         payload: {$ref: '#/components/schemas/PaymentHeldInSuspense'}
+      suspense_cleared:
+        summary: Accounting cleared a suspense item to a taxpayer account. The subject is the suspense reference.
+        x-actions: [suspense_cleared]
+        payload: {$ref: '#/components/schemas/SuspenseCleared'}
       instruction_refused:
         summary: Accounting could not apply an instruction from a source other than Filing.
         x-actions: [instruction_refused]
@@ -248,6 +254,7 @@ components:
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
             - {$ref: '#/components/schemas/PaymentHeldInSuspense'}
+            - {$ref: '#/components/schemas/SuspenseCleared'}
             - {$ref: '#/components/schemas/RefundReserved'}
             - {$ref: '#/components/schemas/RefundReady'}
             - {$ref: '#/components/schemas/RefundSettled'}
@@ -504,6 +511,15 @@ components:
         schema_version: {type: integer, const: 1}
         payment_reference: {type: string, minLength: 1}
         suspense_reference: {type: string, minLength: 1}
+    SuspenseCleared:
+      type: object
+      required: [schema_id, schema_version, suspense_reference, account_reference, journal_reference]
+      properties:
+        schema_id: {type: string, const: SuspenseCleared}
+        schema_version: {type: integer, const: 1}
+        suspense_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        journal_reference: {type: string, minLength: 1}
     PaymentCleared:
       type: object
       required: [schema_id, schema_version, payment_reference, amount, currency, value_date, channel, bank_account]
@@ -521,7 +537,7 @@ components:
         target: {$ref: '#/components/schemas/PaymentTarget'}
     PaymentTarget:
       type: object
-      description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. Omit target for unidentified evidence.
+      description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. An advance purpose also requires that registration, tax type and period. Omit target for unidentified evidence.
       properties:
         registration_reference: {type: string, minLength: 1}
         tax_type: {type: string, minLength: 1}

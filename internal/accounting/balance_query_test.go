@@ -123,10 +123,10 @@ func TestBalanceRequiresCompleteJournalEvidence(t *testing.T) {
 	}
 	f.balanceFixtureSQL(t, `
 		CREATE TABLE accounting.import_progress (state text);
-		CREATE TABLE accounting.recalculation (liability_id bigint, queued_at timestamptz, done_at timestamptz);
 		CREATE TABLE accounting.plan_marker (account_id bigint, plan_reference text, state text, activated_on date);
 		INSERT INTO accounting.import_progress VALUES ('running');
-		INSERT INTO accounting.recalculation VALUES (42,'2026-01-30','2026-02-02');
+		INSERT INTO accounting.recalculation (liability_id, from_day, cause, queued_at, done_at)
+		VALUES (42,'2026-01-01','test','2026-01-30','2026-02-02');
 		INSERT INTO accounting.plan_marker SELECT id,'PLAN-1','active','2026-02-01' FROM accounting.taxpayer_account;
 		REVOKE SELECT ON ALL TABLES IN SCHEMA accounting FROM civiclevy_accounting_runtime;
 		GRANT SELECT ON accounting.taxpayer_account, accounting.account_chain, accounting.ledger_journal,
