@@ -475,6 +475,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `budget_version_stale`
 - `credit_reserved`
 - `statement_already_loaded`
+- `suspense_not_unallocated`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -662,6 +663,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | --- | --- | --- |
 | GET | `/api/v1/suspense-items` | `get_api_v1_suspense_items` |
 | GET | `/api/v1/suspense-items/{item}` | `get_api_v1_suspense_items_item` |
+| POST | `/api/v1/suspense-items/{item}/clearances` | `post_api_v1_suspense_items_item_clearances` |
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
 | GET | `/api/v1/taxpayer-accounts/{account}/liabilities` | `get_api_v1_taxpayer_accounts_account_liabilities` |
@@ -776,6 +778,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-balance` | `get_api_v1_taxpayers_taxpayer_reference_account_balance` |
+| GET | `/api/v1/refundable-balances` | `get_api_v1_refundable_balances` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-statement` | `get_api_v1_taxpayers_taxpayer_reference_account_statement` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
@@ -1261,10 +1264,21 @@ are audited.
 
 The signed `balance` is debits less credits. An unassigned credit can reduce
 that balance to zero while `collectable_arrears` still includes an unpaid
-period. Each account shows its revision, unsigned net amount and side,
-reserved and available credit, and any active plan reference. For an
-overdue open debit, `payment_notice_date` records when the oldest such
-debit was first raised.
+period. `refundable_net_credit` is eligible unreserved credit less collectable
+debt across all the taxpayer's accounts, never below zero; a credit lot is not
+counted in both places. Each account shows its revision, unsigned net amount
+and side, reserved and available credit, and any active plan reference. For an
+overdue open debit, `payment_notice_date` records when the oldest such debit
+was first raised.
+
+Officers with `read_account` permission and an assigned office can search
+accounts by refundable balance with
+`GET /api/v1/refundable-balances?minimum=10000.00`. The `minimum` is a required
+non-negative decimal at the pack scale; a missing, malformed, negative or
+over-scale value returns 422 with `range_invalid` at `/minimum`. Each returned
+account belongs to a taxpayer whose refundable net credit is at least the
+minimum, and every account of that taxpayer must belong to the officer's
+assigned office.
 
 An empty account returns zero at revision 0. An unfinished import or queued
 recalculation returns 503 with `balance_incomplete`. Unreadable evidence
@@ -2666,6 +2680,28 @@ The daily `suspense_ageing` job sets `alerted_at` once when the pack-local
 date is more than `accounting.suspense.alertAfterDays` days after the value
 date. With the illustrative 30-day setting, a 1 March receipt first qualifies
 on 1 April. An alert leaves the item unallocated.
+
+## Suspense clearance
+
+An accounting officer names the taxpayer account that receives an unallocated
+item with `POST /api/v1/suspense-items/SUS-1/clearances`, for example
+`{"account_reference":"ACC-1"}`. The route saves a private draft at the item's
+amount. To replace a draft or correct a returned clearance, include
+`request_reference` and the current `revision`.
+
+Submit the saved request through the shared submission route. Submission
+returns `409 suspense_not_unallocated` when the item is not unallocated,
+including while another clearance is pending, and returns `422 account_unknown`
+at `/account_reference` when the account is not in the maker's office.
+A successful submission moves the item to `clearance_pending` and assigns the
+SC voucher number.
+
+A different officer approves the request. Completion debits suspense and
+credits taxpayer credit with the item's bank value date, creates the credit,
+allocates it and publishes `suspense_cleared`. The item becomes `cleared` and
+the receipt becomes `applied`. Rejection or cancellation returns the item to
+`unallocated`. Returning money to its sender is not built; it needs payout
+details that only Payments will have.
 
 ## Simulated Payments
 

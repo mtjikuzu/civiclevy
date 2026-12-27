@@ -14,6 +14,7 @@ type balanceMovement struct {
 	period        calc.Period
 	revision      int
 	debit, credit int64
+	creditLot     bool
 	due           string
 	firstDebit    time.Time
 }
@@ -21,9 +22,11 @@ type balanceMovement struct {
 // Keep liability boundaries until the oldest open debt has been identified.
 // The recording cutoff selects revisions. Only effective lines move amounts.
 // Period credit participates in CE-04, unassigned credit only in the net.
+// A credit lot is marked so CE-05 separates held credit from debt.
 func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff time.Time, day string) ([]balanceMovement, error) {
 	rows, err := tx.Query(ctx, `WITH movements AS (
-		SELECT l.liability_id, coalesce(d.period_start,c.period_start) AS starts,
+		SELECT l.liability_id, l.credit_id IS NOT NULL AS credit_lot,
+			coalesce(d.period_start,c.period_start) AS starts,
 			coalesce(d.period_end,c.period_end) AS ends, max(h.revision) AS revision,
 			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='debit' AND e.effective_on <= $3::text::date),0)::bigint AS debit,
 			coalesce(sum(l.amount_minor) FILTER (WHERE l.side='credit' AND e.effective_on <= $3::text::date),0)::bigint AS credit,
@@ -35,9 +38,10 @@ func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff tim
 		LEFT JOIN liability d ON d.id=l.liability_id
 		LEFT JOIN credit c ON c.id=l.credit_id
 		WHERE a.account_reference=$1 AND j.recorded_at <= $2
-		GROUP BY 1,2,3
+		GROUP BY l.liability_id, l.credit_id IS NOT NULL,
+			coalesce(d.period_start,c.period_start), coalesce(d.period_end,c.period_end)
 	)
-	SELECT coalesce(starts::text,''), coalesce(ends::text,''), revision, debit, credit,
+	SELECT coalesce(starts::text,''), coalesce(ends::text,''), revision, debit, credit, credit_lot,
 		coalesce((SELECT due_on::text FROM liability_due_date WHERE liability_id=m.liability_id
 			AND recorded_at <= $2 ORDER BY recorded_at DESC,id DESC LIMIT 1),'') AS due,
 		coalesce(raised,$2)
@@ -47,7 +51,7 @@ func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff tim
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (balanceMovement, error) {
 		var g balanceMovement
-		err := row.Scan(&g.period.Start, &g.period.End, &g.revision, &g.debit, &g.credit, &g.due, &g.firstDebit)
+		err := row.Scan(&g.period.Start, &g.period.End, &g.revision, &g.debit, &g.credit, &g.creditLot, &g.due, &g.firstDebit)
 		return g, err
 	})
 }
@@ -64,7 +68,7 @@ func (g balanceMovement) appendTo(ledger *calc.Ledger, taxType string) error {
 		if err != nil {
 			return err
 		}
-		ledger.Lines = append(ledger.Lines, calc.Line{TaxType: taxType, Period: g.period, Side: side.name, Amount: amount})
+		ledger.Lines = append(ledger.Lines, calc.Line{TaxType: taxType, Period: g.period, Side: side.name, Amount: amount, CreditLot: g.creditLot})
 	}
 	return nil
 }
