@@ -14,7 +14,6 @@ import (
 
 const (
 	creditReallocationKind    = "credit_reallocation"
-	reallocationMovementKind  = "reallocation"
 	targetAccountPointer      = "/target_account"
 	targetPeriodStartPointer  = "/target_period_start"
 	targetPeriodEndPointer    = "/target_period_end"
@@ -42,7 +41,7 @@ type creditReallocationPlan struct {
 	credits                          []SpendableCredit
 }
 
-type reallocationPosting struct {
+type creditReallocationPosting struct {
 	service *Service
 	tx      pgx.Tx
 	action  RequestAction
@@ -174,11 +173,11 @@ func parseTargetPeriod(p creditReallocationForm, issues requestIssues) (string, 
 
 func (s *Service) postCreditReallocation(ctx context.Context, tx pgx.Tx, action RequestAction, p creditReallocation) error {
 	return s.DispatchMovement(ctx, MovementInstruction{Kind: reallocationMovementKind, Source: accountingSource,
-		reallocation: &reallocationPosting{service: s, tx: tx, action: action, payload: p}})
+		creditReallocation: &creditReallocationPosting{service: s, tx: tx, action: action, payload: p}})
 }
 
 func (s *Requests) applyReallocation(ctx context.Context, in MovementInstruction) error {
-	post := in.reallocation
+	post := in.creditReallocation
 	if post == nil {
 		return domain.ErrMalformedPayload
 	}

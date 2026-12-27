@@ -19,6 +19,7 @@ const (
 
 // Line carries references rather than database IDs. Account is the taxpayer
 // account, LedgerAccount the chart leaf. AmountMinor is in the pack currency.
+// NilEntry marks a journal entry with no lines when a loader reads the journal.
 type Line struct {
 	Journal       string
 	Entry         string
@@ -31,6 +32,7 @@ type Line struct {
 	Component     string
 	Credit        string
 	BankAccount   string
+	NilEntry      bool `json:"-"`
 }
 
 // Balance keeps both sides so a reversal remains visible even at net zero.
@@ -102,10 +104,27 @@ func Fold(lines []Line) Ledger {
 		for end < len(lines) && lines[end].Journal == lines[0].Journal {
 			end++
 		}
-		ledger.journal(lines[:end])
+		journal := lines[0].Journal
+		journalLines := make([]Line, 0, end)
+		for _, line := range lines[:end] {
+			if !line.NilEntry {
+				journalLines = append(journalLines, line)
+			}
+		}
+		if len(journalLines) == 0 {
+			ledger.nilJournal(journal)
+		} else {
+			ledger.journal(journalLines)
+		}
 		lines = lines[end:]
 	}
 	return ledger
+}
+
+// A journal whose entries have no lines advances only the general chain.
+func (l *Ledger) nilJournal(journal string) {
+	chain := l.Chains[GeneralChain]
+	l.Chains[GeneralChain] = append(chain, nextLink(chain, journal, nil))
 }
 
 func (l *Ledger) journal(lines []Line) {
@@ -132,14 +151,17 @@ func (l *Ledger) journal(lines []Line) {
 	}
 	for account, group := range byAccount {
 		chain := l.Chains[account]
-		l.Chains[account] = append(chain, nextLink(chain, group))
+		l.Chains[account] = append(chain, nextLink(chain, lines[0].Journal, group))
 	}
 }
 
 // The test encoding is the previous 32 bytes (initially zero) followed by
 // the ordered JSON array of this journal's lines on just this account.
-func nextLink(chain []Link, lines []Line) Link {
-	link := Link{Journal: lines[0].Journal, Revision: len(chain) + 1}
+func nextLink(chain []Link, journal string, lines []Line) Link {
+	if lines == nil {
+		lines = []Line{}
+	}
+	link := Link{Journal: journal, Revision: len(chain) + 1}
 	if len(chain) > 0 {
 		link.Previous = chain[len(chain)-1].Hash
 	}

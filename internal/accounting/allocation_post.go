@@ -18,13 +18,14 @@ const (
 )
 
 type allocationPosting struct {
-	poster         journalPoster
-	tx             pgx.Tx
-	journal        postedJournal
-	day, effective string
-	grant          postingPart
-	rules          []string
-	liabilityID    int64
+	poster            journalPoster
+	tx                pgx.Tx
+	journal           postedJournal
+	day, effective    string
+	grant             postingPart
+	rules             []string
+	liabilityID       int64
+	businessReference string
 }
 
 // AllocationHandler spends only a new grant in its originating journal.
@@ -145,9 +146,13 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	if err != nil || len(result.Allocations) == 0 {
 		return err
 	}
+	reference := a.businessReference
+	if reference == "" {
+		reference = fmt.Sprintf("allocation/CR-%d/%d", a.grant.Credit.CreditID, a.journal.ID)
+	}
 	entry := postingEntry{
 		MovementInstruction: MovementInstruction{Kind: allocationKind, Source: accountingSource},
-		BusinessReference:   fmt.Sprintf("allocation/CR-%d/%d", a.grant.Credit.CreditID, a.journal.ID), EffectiveOn: a.effective,
+		BusinessReference:   reference, EffectiveOn: a.effective,
 	}
 	for _, item := range result.Allocations {
 		entry.Parts = append(entry.Parts, postingPart{

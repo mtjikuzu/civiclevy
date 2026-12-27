@@ -153,7 +153,7 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	// WriteHistory also appends the mutation audit. Freeze both at the journal instant.
 	writer := audit.NewWriter(clock.NewFixedClock(at))
 	err = writer.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target: j.Reference, TargetKind: "ledger_journal", Action: "journal_posted",
+		Target: j.Reference, TargetKind: journalKind, Action: "journal_posted",
 		Actor: req.Actor, Office: req.Office, CorrelationReference: req.Correlation,
 		Outcome: audit.OutcomeSuccess, Channel: audit.ChannelService,
 		Metadata: map[string]any{"posting_rules": resolved.rules, packVersionKey: p.pack.Edition},
