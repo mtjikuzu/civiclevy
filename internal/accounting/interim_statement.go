@@ -140,7 +140,7 @@ func (s accountReader) buildStatement(ctx context.Context, tx pgx.Tx, a accountS
 	if err != nil {
 		return AccountStatement{}, err
 	}
-	lines, net, err := s.statementLines(ctx, tx, a.Reference, q)
+	lines, debit, credit, err := s.statementLines(ctx, tx, a.Reference, q)
 	if err != nil {
 		return AccountStatement{}, err
 	}
@@ -153,7 +153,7 @@ func (s accountReader) buildStatement(ctx context.Context, tx pgx.Tx, a accountS
 	}
 	if err := formatLedgerAmounts(s.pack,
 		ledgerAmount{opening, &out.OpeningBalance},
-		ledgerAmount{opening + net, &out.ClosingBalance}); err != nil {
+		ledgerAmount{opening + debit - credit, &out.ClosingBalance}); err != nil {
 		return AccountStatement{}, err
 	}
 	return out, nil
@@ -173,7 +173,7 @@ func statementOpening(ctx context.Context, tx pgx.Tx, account string, q statemen
 	return opening, err
 }
 
-func (s accountReader) statementLines(ctx context.Context, tx pgx.Tx, account string, q statementQuery) ([]AccountStatementLine, int64, error) {
+func (s accountReader) statementLines(ctx context.Context, tx pgx.Tx, account string, q statementQuery) ([]AccountStatementLine, int64, int64, error) {
 	rows, err := tx.Query(ctx, `SELECT j.journal_reference, e.business_reference, e.source, e.kind,
 			to_char(e.effective_on,'YYYY-MM-DD'), j.recorded_at,
 			l.line_no, l.ledger_account, l.component,
@@ -189,10 +189,10 @@ func (s accountReader) statementLines(ctx context.Context, tx pgx.Tx, account st
 		ORDER BY e.effective_on, j.id, e.id, l.line_no`,
 		account, q.from, q.to, q.asOf, q.recordedBefore)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	lines := make([]AccountStatementLine, 0)
-	var net int64
+	var debitTotal, creditTotal int64
 	var line AccountStatementLine
 	var recorded time.Time
 	var debit, credit int64
@@ -205,30 +205,42 @@ func (s accountReader) statementLines(ctx context.Context, tx pgx.Tx, account st
 			return err
 		}
 		lines = append(lines, line)
-		net += debit - credit
+		debitTotal += debit
+		creditTotal += credit
 		return nil
 	})
-	return lines, net, err
+	return lines, debitTotal, creditTotal, err
 }
 
 func (s accountReader) serveStatement(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet {
-		w.Header().Set("Allow", http.MethodGet)
-		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed, Instance: api.RequestID(ctx)})
+	if !statementGET(w, r) {
 		return
 	}
 	actor, _ := auth.PrincipalFrom(ctx)
 	result, err := s.readStatement(ctx,
 		AccountRead{Actor: actor, RequestID: api.RequestID(ctx), Account: r.PathValue("account")},
 		r.URL.Query())
+	writeStatementResult(w, r, result, err)
+}
+
+func statementGET(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet {
+		return true
+	}
+	w.Header().Set("Allow", http.MethodGet)
+	api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed, Instance: api.RequestID(r.Context())})
+	return false
+}
+
+func writeStatementResult(w http.ResponseWriter, r *http.Request, result any, err error) {
 	if err != nil {
 		var input *statementInputError
 		if errors.As(err, &input) {
 			api.WriteProblem(w, r, api.Problem{
 				Type: api.TypeBlank, Title: http.StatusText(http.StatusUnprocessableEntity),
-				Status: http.StatusUnprocessableEntity, Instance: api.RequestID(ctx),
+				Status: http.StatusUnprocessableEntity, Instance: api.RequestID(r.Context()),
 				Detail: api.SafeDetail(http.StatusUnprocessableEntity),
 				Errors: []api.FieldError{{Pointer: input.pointer, Reason: input.reason, Detail: input.detail}},
 			})
