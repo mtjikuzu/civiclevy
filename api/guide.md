@@ -784,6 +784,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
+| GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
@@ -1316,6 +1317,17 @@ month, or is empty if none has been counted. A provisional read can return
 `totals_current: false`. Add `?final=true` to require all journals through the
 month to have been counted. A lag returns `409` with `totals_not_current` at
 `/period`. A final read leaves the period open if it was open.
+
+## Balance source comparison
+
+Use `GET /api/v1/balance-source-comparisons` to place each pushed registry
+balance snapshot beside the ledger's answer at the same cutoff. Both sides
+show the gross debit and credit, reserved and available credit and the
+unsigned net amount. A pair is `agree` when those amounts, the active plan,
+the unpaid flag and the payment notice date match, and `differ` otherwise.
+When the ledger cannot answer, `ledger` is absent and `ledger_reason` names
+`balance_incomplete` or `balance_unavailable`. Only officers with
+`read_account` permission may read the comparison.
 
 ## Accounting job progress
 
