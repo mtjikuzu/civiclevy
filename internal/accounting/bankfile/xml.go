@@ -503,7 +503,7 @@ func parseCamtItems(transactions []camtTransactionDetail, batch camtBatch) ([]Li
 func parseCamtItem(transaction camtTransactionDetail, index int, batch camtBatch) (Line, error) {
 	if strings.TrimSpace(transaction.Amount.Value) == "" {
 		return Line{}, issue(pointerFile, ReasonFileMalformed,
-			batch.label+"entry "+batch.reference+" transaction detail is missing element Amt")
+			batch.label+entryPrefix+batch.reference+" transaction detail is missing element Amt")
 	}
 	indicator := strings.TrimSpace(transaction.CreditDebitIndicator)
 	if indicator == "" {
@@ -543,12 +543,12 @@ func checkCamtItemTotal(items []Line, batchAmount int64, reference, label string
 		var ok bool
 		if total, ok = addChecked(total, item.Amount); !ok {
 			return issue(pointerFile, ReasonFileMalformed,
-				label+"entry "+reference+" item amounts exceed the supported range")
+				label+entryPrefix+reference+" item amounts exceed the supported range")
 		}
 	}
 	if total != batchAmount {
 		return issue(pointerFile, ReasonFileMalformed,
-			label+"entry "+reference+" item amounts must sum to the entry amount")
+			label+entryPrefix+reference+" item amounts must sum to the entry amount")
 	}
 	return nil
 }
