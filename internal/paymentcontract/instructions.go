@@ -29,6 +29,7 @@ type Definition struct {
 func Instructions() map[string]Definition {
 	return map[string]Definition{
 		"refund_reservation_requested": {"RefundReservationRequested", func() Instruction { return &RefundReservationRequested{} }},
+		"refund_hold_released":         {"RefundHoldReleased", func() Instruction { return &RefundHoldReleased{} }},
 		"refund_cancelled":             {"RefundCancelled", func() Instruction { return &Refund{} }},
 		"refund_approved":              {"RefundApproved", func() Instruction { return &RefundAmount{} }},
 		"refund_disbursed":             {"RefundDisbursed", func() Instruction { return &RefundDisbursed{} }},
@@ -53,6 +54,18 @@ type Instruction interface {
 	Subject() string
 	Marker() *domain.PayloadSchema
 	validate(*validator)
+}
+
+// RefundHoldReleased identifies the credit cleared for refund reservation.
+type RefundHoldReleased struct {
+	header
+	CreditReference string `json:"credit_reference"`
+}
+
+// Subject orders releases by credit reference.
+func (p RefundHoldReleased) Subject() string { return p.CreditReference }
+func (p RefundHoldReleased) validate(v *validator) {
+	v.required("/credit_reference", p.CreditReference)
 }
 
 // Refund identifies a cancellation, failed payout or recall.
