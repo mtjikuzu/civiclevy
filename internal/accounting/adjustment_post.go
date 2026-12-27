@@ -20,16 +20,30 @@ type adjustmentPosting struct {
 }
 
 func (s *Requests) officerService() (*Service, error) {
+	handlers := []MovementHandler{
+		AllocationHandler(),
+		{Kind: adjustmentKind, Handle: s.applyAdjustment},
+		{Kind: reallocationMovementKind, Handle: s.applyReallocation},
+		{Kind: penaltyKind, Handle: s.applyPenalty},
+		{Kind: waiverKind, Handle: s.applyWaiver},
+		{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher},
+		{Kind: suspenseClearanceKind, Handle: s.applySuspenseClearance},
+	}
+	var reversals []string
+	for _, movement := range movementKinds() {
+		if movement.officerReversible && movement.reversal != "" {
+			reversals = append(reversals, movement.reversal)
+		}
+	}
+	slices.Sort(reversals)
+	for _, kind := range reversals {
+		handlers = append(handlers, MovementHandler{Kind: kind, Handle: s.applyReversal})
+	}
 	return NewService(func(kind string) bool {
 		return slices.ContainsFunc(s.pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
 			return rule.Kind == kind
 		})
-	}, AllocationHandler(), MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment},
-		MovementHandler{Kind: reallocationMovementKind, Handle: s.applyReallocation},
-		MovementHandler{Kind: penaltyKind, Handle: s.applyPenalty},
-		MovementHandler{Kind: waiverKind, Handle: s.applyWaiver},
-		MovementHandler{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher},
-		MovementHandler{Kind: suspenseClearanceKind, Handle: s.applySuspenseClearance})
+	}, handlers...)
 }
 
 func (s *Service) postAdjustment(ctx context.Context, tx pgx.Tx, action RequestAction, a adjustment) error {
