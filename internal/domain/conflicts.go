@@ -187,6 +187,13 @@ const (
 	ReasonReportNotReady                   Code = "report_not_ready"
 	ReasonUploadInProgress                 Code = "upload_in_progress"
 
+	ReasonPeriodNotEnded            Code = "period_not_ended"
+	ReasonPreviousPeriodOpen        Code = "previous_period_open"
+	ReasonDifferenceOpen            Code = "difference_open"
+	ReasonBankReconciliationMissing Code = "bank_reconciliation_missing"
+	ReasonSuspenseUnreviewed        Code = "suspense_unreviewed"
+	ReasonTrialBalanceUnbalanced    Code = "trial_balance_unbalanced"
+
 	ReasonJobRunning             Code = "job_running"
 	ReasonTotalsNotCurrent       Code = "totals_not_current"
 	ReasonAlreadyVoted           Code = "already_voted"
@@ -277,6 +284,8 @@ func AllConflictReasons() []Code {
 		ReasonCaptureStarted, ReasonCaptureAlreadyComplete, ReasonCaptureNotAllocated,
 		ReasonCapturePassTaken, ReasonDiscardRequiresOtherVersion, ReasonReportNotReady,
 		ReasonReplayUnavailable,
+		ReasonPeriodNotEnded, ReasonPreviousPeriodOpen, ReasonDifferenceOpen,
+		ReasonBankReconciliationMissing, ReasonSuspenseUnreviewed, ReasonTrialBalanceUnbalanced,
 		ReasonBudgetNotApproved,
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
 		ReasonStatementSequenceIncomplete, ReasonUnexplainedDifference, ReasonReconciliationLocked,

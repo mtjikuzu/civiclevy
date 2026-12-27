@@ -32,7 +32,7 @@ func (s *Requests) mountBankReconciliations(mux *httproute.Mux) error {
 	if err != nil {
 		return err
 	}
-	open := idempotency.New(s.store).WithReplayRefresh(s.replayReconciliation).Handler(http.HandlerFunc(s.openReconciliationHTTP))
+	open := idempotency.New(s.store).WithReplayRefresh(s.replayMakerRequest(reconcileBank)).Handler(http.HandlerFunc(s.openReconciliationHTTP))
 	mux.Handle(BankReconciliationsPath, s.protect(http.MethodPost, "", open), httproute.POST(httproute.Access{
 		Roles: s.pack.Permissions[reconcileBank], Ownership: makerScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Treasury officers open bank reconciliations in their assigned office.",
@@ -61,20 +61,24 @@ func (s *Requests) openReconciliationHTTP(w http.ResponseWriter, r *http.Request
 	writeRequestResult(w, r, result, err)
 }
 
-func (s *Requests) replayReconciliation(ctx context.Context, body []byte) ([]byte, error) {
-	var saved BankReconciliation
-	if err := json.Unmarshal(body, &saved); err != nil {
-		return nil, err
+func (s *Requests) replayMakerRequest(permission string) func(context.Context, []byte) ([]byte, error) {
+	return func(ctx context.Context, body []byte) ([]byte, error) {
+		var saved struct {
+			RequestReference string `json:"request_reference"`
+		}
+		if err := json.Unmarshal(body, &saved); err != nil {
+			return nil, err
+		}
+		actor, _ := auth.PrincipalFrom(ctx)
+		if err := s.authorize(actor, permission); err != nil {
+			return nil, domain.ErrForbidden
+		}
+		var allowed bool
+		err := s.store.QueryRow(ctx, `SELECT EXISTS(SELECT FROM request WHERE request_reference=$1 AND maker=$2 AND office=$3)`,
+			saved.RequestReference, actor.ID, actor.Office).Scan(&allowed)
+		if err == nil && !allowed {
+			return nil, domain.ErrForbidden
+		}
+		return body, err
 	}
-	actor, _ := auth.PrincipalFrom(ctx)
-	if err := s.authorize(actor, reconcileBank); err != nil {
-		return nil, domain.ErrForbidden
-	}
-	var allowed bool
-	err := s.store.QueryRow(ctx, `SELECT EXISTS(SELECT FROM request WHERE request_reference=$1 AND maker=$2 AND office=$3)`,
-		saved.RequestReference, actor.ID, actor.Office).Scan(&allowed)
-	if err == nil && !allowed {
-		return nil, domain.ErrForbidden
-	}
-	return body, err
 }

@@ -16,6 +16,8 @@ x-catalogue:
     - '#/channels/enforcement/messages/relief_hold_placed'
   charge_posted:
     - '#/channels/charges/messages/charge_posted'
+  period_closed:
+    - '#/channels/periods/messages/period_closed'
   statement_issued:
     - '#/channels/statements/messages/statement_issued'
   account_balance_changed:
@@ -101,6 +103,14 @@ channels:
         x-notice-family: penalty_notice
         x-notice-fields: [reference, kind, component, period_start, period_end, amount, currency]
         payload: {$ref: '#/components/schemas/ChargePosted'}
+  periods:
+    address: accounting.periods
+    x-source: urn:civiclevy:accounting
+    messages:
+      period_closed:
+        summary: A month has been sealed. The subject is the posting period.
+        x-actions: [period_closed]
+        payload: {$ref: '#/components/schemas/PeriodClosed'}
   statements:
     address: accounting.statements
     x-source: urn:civiclevy:accounting
@@ -266,6 +276,9 @@ operations:
   charges:
     action: send
     channel: {$ref: '#/channels/charges'}
+  periods:
+    action: send
+    channel: {$ref: '#/channels/periods'}
   statements:
     action: send
     channel: {$ref: '#/channels/statements'}
@@ -331,6 +344,7 @@ components:
             - {$ref: '#/components/schemas/AccountBalanceChanged'}
             - {$ref: '#/components/schemas/LiabilitySettlementChanged'}
             - {$ref: '#/components/schemas/ChargePosted'}
+            - {$ref: '#/components/schemas/PeriodClosed'}
             - {$ref: '#/components/schemas/StatementIssued'}
             - {$ref: '#/components/schemas/ArrearsEscalated'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
@@ -347,6 +361,25 @@ components:
             - {$ref: '#/components/schemas/PlanBooked'}
             - {$ref: '#/components/schemas/PlanSettled'}
             - {$ref: '#/components/schemas/PlanUnwound'}
+    PeriodClosed:
+      type: object
+      required: [schema_id, schema_version, period, seal_sha256, currency, totals_by_treasury_code]
+      properties:
+        schema_id: {type: string, const: PeriodClosed}
+        schema_version: {type: integer, const: 1}
+        period: {type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'}
+        seal_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        currency: {type: string, minLength: 1}
+        totals_by_treasury_code:
+          type: object
+          description: Monthly movement by GFS code, empty when there were no postings.
+          additionalProperties: {$ref: '#/components/schemas/TreasuryTotal'}
+    TreasuryTotal:
+      type: object
+      required: [debit, credit]
+      properties:
+        debit: {$ref: '#/components/schemas/BalanceAmount'}
+        credit: {$ref: '#/components/schemas/BalanceAmount'}
     StatementIssued:
       type: object
       description: A fixed statement document, its digest and the delivery channel.

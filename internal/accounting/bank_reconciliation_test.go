@@ -197,7 +197,7 @@ func TestBankReconciliationRejectsCorruptReplay(t *testing.T) {
 	t.Parallel()
 	fx := acctest.New(t)
 	service := NewRequests(nil, fx.Pack, fx.Clock)
-	if _, err := service.replayReconciliation(t.Context(), []byte("{")); err == nil {
+	if _, err := service.replayMakerRequest(reconcileBank)(t.Context(), []byte("{")); err == nil {
 		t.Fatal("accepted truncated reconciliation evidence")
 	}
 }
