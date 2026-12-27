@@ -513,6 +513,104 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 	}
 }
 
+func a1xMismatchedCurrencyDelivery(t *testing.T, a *app, route *a1xRealRoute,
+	handoffRef, reason string,
+) a1xReply {
+	t.Helper()
+	route.pack.Currency = "not-" + a.pack.Currency
+	reply := a1xAssertRefused(t, route.deliver(t, handoffRef), reason)
+	route.pack.Currency = a.pack.Currency
+	return reply
+}
+
+func a1xAssertRefusedView(t *testing.T, view filing.LiabilityHandoffView, reason string,
+	attempts, revision int, requestedAt time.Time,
+) {
+	t.Helper()
+	if view.State != filing.HandoffStateRefused {
+		t.Fatalf("handoff state = %q, want refused; view=%+v", view.State, view)
+	}
+	if view.RefusalReason != reason {
+		t.Fatalf("handoff refusal reason = %q, want %s", view.RefusalReason, reason)
+	}
+	if view.Attempts != attempts || view.Revision != revision {
+		t.Fatalf("handoff attempts/revision = %d/%d, want %d/%d",
+			view.Attempts, view.Revision, attempts, revision)
+	}
+	if !view.RequestedAt.Equal(requestedAt) {
+		t.Fatalf("handoff requested_at = %s, want %s", view.RequestedAt, requestedAt)
+	}
+}
+
+func a1xAssertRequestedView(t *testing.T, view filing.LiabilityHandoffView,
+	requestedAt time.Time,
+) {
+	t.Helper()
+	if view.State != filing.HandoffStateRequested {
+		t.Fatalf("handoff state = %q, want requested; view=%+v", view.State, view)
+	}
+	if view.Attempts != 1 || view.Revision != 3 || !view.RequestedAt.Equal(requestedAt) {
+		t.Fatalf("retried handoff view = %+v, want requested attempt 1 at %s", view, requestedAt)
+	}
+}
+
+func a1xAssertSameInstruction(t *testing.T, got, want filing.LiabilityHandoffRequested) {
+	t.Helper()
+	if got.HandoffReference != want.HandoffReference {
+		t.Fatalf("retried handoff reference = %s, want %s", got.HandoffReference, want.HandoffReference)
+	}
+	if !reflect.DeepEqual(got.Entries, want.Entries) {
+		t.Fatalf("retried handoff entries = %+v, want %+v", got.Entries, want.Entries)
+	}
+}
+
+func a1xFilingInboxAppliedAt(t *testing.T, a *app, eventID string) time.Time {
+	t.Helper()
+	var appliedAt time.Time
+	if err := a.filingStore.QueryRow(t.Context(),
+		`SELECT applied_at FROM filing.inbox_event
+		 WHERE source = $1 AND event_id = $2`,
+		filing.AccountingSource, eventID).Scan(&appliedAt); err != nil {
+		t.Fatalf("read Filing inbox record for %s: %v", eventID, err)
+	}
+	return appliedAt.UTC()
+}
+
+func a1xCountFilingInboxEvents(t *testing.T, a *app, eventIDs ...string) int {
+	t.Helper()
+	var count int
+	if err := a.filingStore.QueryRow(t.Context(),
+		`SELECT count(*) FROM filing.inbox_event
+		 WHERE source = $1 AND event_id = ANY($2)`,
+		filing.AccountingSource, eventIDs).Scan(&count); err != nil {
+		t.Fatalf("count Filing inbox events: %v", err)
+	}
+	return count
+}
+
+func a1xAccountingRefusalInstants(t *testing.T, a *app, handoffRef, reason string) []time.Time {
+	t.Helper()
+	rows, err := a.accountingStore.Query(t.Context(),
+		`SELECT refused_at FROM accounting.instruction_refusal
+		 WHERE reference = $1 AND reason = $2 ORDER BY id`, handoffRef, reason)
+	if err != nil {
+		t.Fatalf("read accounting instruction refusals: %v", err)
+	}
+	defer rows.Close()
+	var instants []time.Time
+	for rows.Next() {
+		var at time.Time
+		if err := rows.Scan(&at); err != nil {
+			t.Fatalf("scan accounting instruction refusal: %v", err)
+		}
+		instants = append(instants, at.UTC())
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate accounting instruction refusals: %v", err)
+	}
+	return instants
+}
+
 func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 	t.Parallel()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "a1xsecond").url)
@@ -521,41 +619,27 @@ func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 	a1xSubmitVersion(t, a, returnRef, "a1x-second-v1")
 	handoffRef := a1xHandoffRef(t, a, returnRef, filing.HandoffCauseFirstPosting, 1)
 	original := a1xFilingHandoffPayload(t, a, handoffRef)
-	reason := "currency_not_ledger_currency"
+	requestedAt := a1xReadHandoff(t, a, handoffRef).RequestedAt
+	const reason = "currency_not_ledger_currency"
 
 	firstAt := a.clock.Now().Add(time.Hour)
 	a.clock.Set(firstAt)
-	route.pack.Currency = "not-" + a.pack.Currency
-	first := a1xAssertRefused(t, route.deliver(t, handoffRef), reason)
-	route.pack.Currency = a.pack.Currency
+	first := a1xMismatchedCurrencyDelivery(t, a, route, handoffRef, reason)
 	if !first.Time.Equal(firstAt) {
 		t.Fatalf("first refusal event time = %s, want %s", first.Time, firstAt)
 	}
 	firstView := a1xReadHandoff(t, a, handoffRef)
-	if firstView.State != filing.HandoffStateRefused || firstView.RefusalReason != reason ||
-		firstView.Attempts != 0 || firstView.Revision != 2 {
-		t.Fatalf("handoff after first refusal = %+v", firstView)
-	}
+	a1xAssertRefusedView(t, firstView, reason, 0, 2, requestedAt)
 
 	retryAt := firstAt.Add(time.Hour)
 	a.clock.Set(retryAt)
 	retried := a1xRetryHandoff(t, a, handoffRef)
-	if retried.State != filing.HandoffStateRequested || retried.Attempts != 1 ||
-		!retried.RequestedAt.Equal(retryAt) || retried.Revision != 3 {
-		t.Fatalf("retried handoff view = %+v, want requested attempt 1 at %s", retried, retryAt)
-	}
-	retriedPayload := a1xFilingHandoffPayload(t, a, handoffRef)
-	if retriedPayload.HandoffReference != original.HandoffReference ||
-		!reflect.DeepEqual(retriedPayload.Entries, original.Entries) {
-		t.Fatalf("retried payload = %+v, want the same single instruction %+v",
-			retriedPayload, original)
-	}
+	a1xAssertRequestedView(t, retried, retryAt)
+	a1xAssertSameInstruction(t, a1xFilingHandoffPayload(t, a, handoffRef), original)
 
 	secondAt := retryAt.Add(time.Hour)
 	a.clock.Set(secondAt)
-	route.pack.Currency = "not-" + a.pack.Currency
-	second := a1xAssertRefused(t, route.deliver(t, handoffRef), reason)
-	route.pack.Currency = a.pack.Currency
+	second := a1xMismatchedCurrencyDelivery(t, a, route, handoffRef, reason)
 	if second.EventID == first.EventID {
 		t.Fatalf("second refusal reused event id %s", first.EventID)
 	}
@@ -563,52 +647,15 @@ func TestA1xSecondRefusalThroughFilingAPI(t *testing.T) {
 		t.Fatalf("second refusal event time = %s, want %s", second.Time, secondAt)
 	}
 	secondView := a1xReadHandoff(t, a, handoffRef)
-	if secondView.State != filing.HandoffStateRefused || secondView.RefusalReason != reason ||
-		secondView.Attempts != 1 || secondView.Revision != firstView.Revision+2 ||
-		!secondView.RequestedAt.Equal(retryAt) {
-		t.Fatalf("handoff after second refusal = %+v, want refused at revision %d",
-			secondView, firstView.Revision+2)
+	a1xAssertRefusedView(t, secondView, reason, 1, firstView.Revision+2, retryAt)
+	if got := a1xFilingInboxAppliedAt(t, a, second.EventID); !got.Equal(secondAt) {
+		t.Fatalf("second refusal applied at %s, want %s", got, secondAt)
 	}
-	var appliedAt time.Time
-	if err := a.filingStore.QueryRow(t.Context(),
-		`SELECT applied_at FROM filing.inbox_event
-		 WHERE source = $1 AND event_id = $2`,
-		filing.AccountingSource, second.EventID).Scan(&appliedAt); err != nil {
-		t.Fatalf("read Filing inbox record for second refusal: %v", err)
-	}
-	if !appliedAt.UTC().Equal(secondAt) {
-		t.Fatalf("second refusal applied at %s, want %s", appliedAt, secondAt)
-	}
-	var inboxRefusals int
-	if err := a.filingStore.QueryRow(t.Context(),
-		`SELECT count(*) FROM filing.inbox_event
-		 WHERE source = $1 AND event_id IN ($2, $3)`,
-		filing.AccountingSource, first.EventID, second.EventID).Scan(&inboxRefusals); err != nil {
-		t.Fatalf("count Filing inbox refusals: %v", err)
-	}
-	if inboxRefusals != 2 {
-		t.Fatalf("Filing inbox refusal events = %d, want 2", inboxRefusals)
-	}
-	rows, err := a.accountingStore.Query(t.Context(),
-		`SELECT refused_at FROM accounting.instruction_refusal
-		 WHERE reference = $1 AND reason = $2 ORDER BY id`, handoffRef, reason)
-	if err != nil {
-		t.Fatalf("read accounting instruction refusals: %v", err)
-	}
-	defer rows.Close()
-	var refusedAt []time.Time
-	for rows.Next() {
-		var at time.Time
-		if err := rows.Scan(&at); err != nil {
-			t.Fatalf("scan accounting instruction refusal: %v", err)
-		}
-		refusedAt = append(refusedAt, at.UTC())
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate accounting instruction refusals: %v", err)
+	if got := a1xCountFilingInboxEvents(t, a, first.EventID, second.EventID); got != 2 {
+		t.Fatalf("Filing inbox refusal events = %d, want 2", got)
 	}
 	wantRefusedAt := []time.Time{firstAt, secondAt}
-	if !reflect.DeepEqual(refusedAt, wantRefusedAt) {
-		t.Fatalf("accounting refusal instants = %v, want %v", refusedAt, wantRefusedAt)
+	if got := a1xAccountingRefusalInstants(t, a, handoffRef, reason); !reflect.DeepEqual(got, wantRefusedAt) {
+		t.Fatalf("accounting refusal instants = %v, want %v", got, wantRefusedAt)
 	}
 }
