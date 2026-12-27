@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -15,23 +18,26 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	"github.com/mtjikuzu/civiclevy/internal/publiclimit"
 )
 
 // Statement issue routes.
 const (
-	StatementIssuesPath = "/api/v1/statement-issues"
-	StatementIssuePath  = StatementIssuesPath + "/{issue}"
+	StatementIssuesPath       = "/api/v1/statement-issues"
+	StatementIssuePath        = StatementIssuesPath + "/{issue}"
+	StatementVerificationPath = StatementIssuePath + "/verification"
 )
 
 const statementIssueAccessDescription = "The owner, an agent with read_account for every tax type today, an officer with read_account in every account's office, or a service principal issuing for a registration."
 
 type statementIssueHandler struct {
 	issuer StatementIssuer
+	window publiclimit.Window
 }
 
 // NewStatementIssueHandler exposes statement issue creation and reading.
-func NewStatementIssueHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup) http.Handler {
-	h := statementIssueHandler{issuer: NewStatementIssuer(st, pack, c, lookup)}
+func NewStatementIssueHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup, signer StatementSigner) http.Handler {
+	h := statementIssueHandler{issuer: NewStatementIssuer(st, pack, c, lookup, signer)}
 	var roles []string
 	if pack != nil {
 		roles = append(roles, pack.Permissions[readAccount]...)
@@ -48,10 +54,14 @@ func NewStatementIssueHandler(st *Store, pack *countrypack.Pack, c clock.Clock, 
 	}
 	mux.Handle(StatementIssuesPath, create.ServeHTTP, httproute.POST(access))
 	mux.Handle(StatementIssuePath, h.read, httproute.GET(access))
+	mux.Handle(StatementVerificationPath, h.verify, httproute.GET(httproute.Access{
+		Ownership: noRouteScope, Office: noRouteScope,
+		Description: "Anonymous statement verification under the public lookup limits.",
+	}))
 	return mux
 }
 
-func (h statementIssueHandler) create(w http.ResponseWriter, r *http.Request) {
+func (h *statementIssueHandler) create(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
 		writeMethodNotAllowed(w, r, http.MethodPost)
@@ -76,7 +86,7 @@ func (h statementIssueHandler) create(w http.ResponseWriter, r *http.Request) {
 	writeStatementIssueJSON(w, r, result)
 }
 
-func (h statementIssueHandler) read(w http.ResponseWriter, r *http.Request) {
+func (h *statementIssueHandler) read(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		writeMethodNotAllowed(w, r, http.MethodGet)
@@ -102,7 +112,7 @@ func (h statementIssueHandler) read(w http.ResponseWriter, r *http.Request) {
 	writeStatementIssueJSON(w, r, result)
 }
 
-func writeStatementIssueJSON(w http.ResponseWriter, r *http.Request, result StatementIssue) {
+func writeStatementIssueJSON(w http.ResponseWriter, r *http.Request, result any) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(result); err != nil {
 		api.WriteErrorProblem(w, r, err)
@@ -143,4 +153,34 @@ func acceptsStatementPDF(header string) bool {
 		return true
 	}
 	return false
+}
+
+func (h *statementIssueHandler) verify(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		writeMethodNotAllowed(w, r, http.MethodGet)
+		return
+	}
+	s := h.issuer
+	if s.store == nil || s.clock == nil || s.pack == nil {
+		api.WriteErrorProblem(w, r, domain.ErrUnavailable)
+		return
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if retry := h.window.Admit(host, s.clock.Now(), s.pack.PublicLookup); retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((retry+time.Second-1)/time.Second)))
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusTooManyRequests, Instance: api.RequestID(r.Context())})
+		return
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeStatementIssueJSON(w, r, StatementVerification{})
+		return
+	}
+	view, err := s.verify(r.Context(), r.PathValue("issue"), query["document_sha256"])
+	if err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	writeStatementIssueJSON(w, r, view)
 }

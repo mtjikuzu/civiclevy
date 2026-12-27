@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -55,10 +56,10 @@ func decodeStatementIssue(t *testing.T, rec *httptest.ResponseRecorder) Statemen
 
 func TestStatementIssueFixesDocumentAndDeliversOnPost(t *testing.T) {
 	t.Parallel()
-	f, _ := consolidatedStatementFixture(t)
+	f, second := consolidatedStatementFixture(t)
 	ctx := t.Context()
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
 	const body = `{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"post"}`
 	issue := decodeStatementIssue(t, statementIssueCall(t, h, actor, http.MethodPost, StatementIssuesPath, body, ""))
 
@@ -68,6 +69,8 @@ func TestStatementIssueFixesDocumentAndDeliversOnPost(t *testing.T) {
 		!issue.Cutoff.Equal(f.clock.Now().UTC().Truncate(time.Microsecond)) {
 		t.Fatalf("issued statement = %+v", issue)
 	}
+	assertStatementProof(t, f, second, issue)
+	assertPublicStatementRead(t, f, h, issue)
 	if !bytes.HasPrefix(issue.Document, []byte("%PDF-1.7")) {
 		t.Fatalf("document is not a PDF: %q", issue.Document[:min(len(issue.Document), 16)])
 	}
@@ -107,7 +110,7 @@ func TestStatementIssueFixesDocumentAndDeliversOnPost(t *testing.T) {
 	}
 	refetched := decodeStatementIssue(t, statementIssueCall(t, h, actor, http.MethodGet,
 		StatementIssuesPath+"/"+issue.IssueReference, "", ""))
-	if !bytes.Equal(refetched.Document, issue.Document) || refetched.DocumentSHA256 != issue.DocumentSHA256 {
+	if refetched.Credential != issue.Credential || !bytes.Equal(refetched.Document, issue.Document) || refetched.DocumentSHA256 != issue.DocumentSHA256 {
 		t.Fatalf("refetched issue changed: digest %s -> %s", issue.DocumentSHA256, refetched.DocumentSHA256)
 	}
 	pdf := statementIssueCall(t, h, actor, http.MethodGet,
@@ -134,7 +137,7 @@ func statementEventCount(t *testing.T, f postingFixture, issue StatementIssue) i
 func TestStatementIssueServiceCallerAndValidation(t *testing.T) {
 	t.Parallel()
 	f, _ := consolidatedStatementFixture(t)
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	service := auth.Principal{ID: "service", Roles: []auth.Role{auth.RoleService}, Office: "A", Offices: []auth.Office{"A"}}
 
@@ -176,7 +179,7 @@ func TestStatementIssueServiceCallerAndValidation(t *testing.T) {
 	if rec := statementIssueCall(t, h, owner, http.MethodPost, StatementIssuesPath+"/"+issued.IssueReference, body, ""); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("item POST = %d", rec.Code)
 	}
-	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil)
+	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil, statementSigner(t, f))
 	if rec := statementIssueCall(t, unavailable, owner, http.MethodPost, StatementIssuesPath, body, ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable POST = %d", rec.Code)
 	}
@@ -202,7 +205,7 @@ func TestStatementIssueInterimOwnerOfficerAndRequestBranches(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	f.clock = clock.NewFixedClock(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	service := auth.Principal{ID: "service", Roles: []auth.Role{auth.RoleService}, Office: "A", Offices: []auth.Office{"A"}}
 	byAccount := assertStatementInterimIssuance(t, f, h, owner, service)
@@ -286,8 +289,8 @@ func assertStatementOfficerAndUnavailableBranches(t *testing.T, f postingFixture
 		t.Fatalf("officer interim protected reads = %d", count)
 	}
 	path := StatementIssuesPath + "/" + issueReference
-	noLookup := NewStatementIssueHandler(f.store, f.pack, f.clock, nil)
-	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil)
+	noLookup := NewStatementIssueHandler(f.store, f.pack, f.clock, nil, statementSigner(t, f))
+	unavailable := NewStatementIssueHandler(nil, f.pack, f.clock, nil, statementSigner(t, f))
 	for _, tc := range []struct {
 		name           string
 		handler        http.Handler
@@ -327,7 +330,7 @@ func TestStatementIssueOfficerReadAuditsAndScope(t *testing.T) {
 	f, second := consolidatedStatementFixture(t)
 	ctx := t.Context()
 	owner := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup())
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), statementSigner(t, f))
 	issued := decodeStatementIssue(t, statementIssueCall(t, h, owner, http.MethodPost, StatementIssuesPath,
 		`{"taxpayer_reference":"tp-1","from":"2026-01-01","to":"2026-12-31","channel":"email"}`, ""))
 	if _, err := f.store.Exec(ctx, `INSERT INTO registration_view VALUES
@@ -351,5 +354,106 @@ func TestStatementIssueOfficerReadAuditsAndScope(t *testing.T) {
 	}
 	if rec := statementIssueCall(t, h, officer, http.MethodGet, StatementIssuesPath+"/"+issued.IssueReference, "", ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("out-of-office read = %d", rec.Code)
+	}
+}
+
+func statementSigner(t *testing.T, f postingFixture) *credential.Signer {
+	t.Helper()
+	signer, err := credential.NewSigner(f.pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signer
+}
+
+func assertStatementProof(t *testing.T, f postingFixture, second TaxpayerAccount, issue StatementIssue) {
+	t.Helper()
+	signer := statementSigner(t, f)
+	claims, ok := signer.VerifyStatement(issue.Credential)
+	if !ok || claims.TaxpayerReference != issue.TaxpayerReference || len(claims.ClosingBalances) != 2 ||
+		claims.ClosingBalances[f.account.Reference] != "0.00" || claims.ClosingBalances[second.Reference] != "24.68" {
+		t.Fatalf("signed balances = %+v, valid = %v", claims, ok)
+	}
+	if !verifyStatement(signer, issue, nil).Valid {
+		t.Fatal("original issue did not verify")
+	}
+	corrupt := issue
+	corrupt.Document = bytes.Clone(issue.Document)
+	corrupt.Document[0] ^= 1
+	if verifyStatement(signer, corrupt, nil) != (StatementVerification{}) {
+		t.Fatal("accepted corrupt stored PDF")
+	}
+	corrupt.DocumentSHA256 = fmt.Sprintf("%x", sha256.Sum256(corrupt.Document))
+	if verifyStatement(signer, corrupt, nil).Valid {
+		t.Fatal("accepted replaced document and digest")
+	}
+	issue.Credential += "x"
+	if verifyStatement(signer, issue, nil).Valid {
+		t.Fatal("accepted modified proof")
+	}
+}
+
+func TestStatementVerificationRefusals(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
+	h := NewStatementIssueHandler(f.store, f.pack, f.clock, statementLookup(), nil)
+	create := func() *httptest.ResponseRecorder {
+		return statementIssueCall(t, h, actor, http.MethodPost, StatementIssuesPath,
+			`{"taxpayer_reference":"tp-1","tax_type":"vat","from":"2026-01-01","to":"2026-12-31","channel":"portal"}`, "")
+	}
+	if got := create(); got.Code != http.StatusServiceUnavailable {
+		t.Fatalf("missing signer = %d %s", got.Code, got.Body)
+	}
+	f.pack.Accounting.Statements.CredentialType = ""
+	issue := decodeStatementIssue(t, create())
+	if issue.Credential != "" || bytes.Contains(issue.Document, []byte("/QR Do")) {
+		t.Fatal("unsigned issue has a proof or QR")
+	}
+	path := StatementIssuesPath + "/" + issue.IssueReference + "/verification"
+	f.pack.PublicLookup.PerClientPerMinute = 2
+	get := func(target string) *httptest.ResponseRecorder {
+		return statementIssueCall(t, h, auth.Principal{}, http.MethodGet, target, "", "")
+	}
+	got := get(path)
+	var problem api.Problem
+	if got.Code != http.StatusConflict || json.Unmarshal(got.Body.Bytes(), &problem) != nil {
+		t.Fatalf("unsigned issue = %d %s", got.Code, got.Body)
+	}
+	requireStatementIssue(t, problem, "/issue", "credential_not_issued")
+	if got := get(StatementIssuesPath + "/unknown/verification"); got.Code != http.StatusNotFound {
+		t.Fatalf("unknown issue = %d", got.Code)
+	}
+	if got := get(path); got.Code != http.StatusTooManyRequests || got.Header().Get("Retry-After") == "" {
+		t.Fatalf("public limit = %d %v", got.Code, got.Header())
+	}
+	if got := statementIssueCall(t, h, actor, http.MethodPost, path, "", ""); got.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("verification POST = %d", got.Code)
+	}
+}
+
+func assertPublicStatementRead(t *testing.T, f postingFixture, h http.Handler, issue StatementIssue) {
+	t.Helper()
+	path := StatementIssuesPath + "/" + issue.IssueReference + "/verification"
+	get := func(handler http.Handler, query string) *httptest.ResponseRecorder {
+		return statementIssueCall(t, handler, auth.Principal{}, http.MethodGet, path+query, "", "")
+	}
+	got := get(h, "")
+	var view StatementVerification
+	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &view) != nil || !view.Valid ||
+		view.ClosingBalance != issue.ClosingBalance || view.Cutoff == nil || !view.Cutoff.Equal(issue.Cutoff) {
+		t.Fatalf("verification = %d %s", got.Code, got.Body)
+	}
+	for _, query := range []string{"?document_sha256=%zz", "?document_sha256=", "?document_sha256=" + issue.DocumentSHA256 + "&document_sha256=other"} {
+		got := get(h, query)
+		if got.Code != http.StatusOK || strings.TrimSpace(got.Body.String()) != `{"valid":false}` {
+			t.Fatalf("invalid digest = %d %s", got.Code, got.Body)
+		}
+	}
+	for _, st := range []*Store{nil, f.store} {
+		unavailable := NewStatementIssueHandler(st, f.pack, f.clock, nil, nil)
+		if got := get(unavailable, ""); got.Code != http.StatusServiceUnavailable {
+			t.Fatalf("unavailable verification = %d", got.Code)
+		}
 	}
 }

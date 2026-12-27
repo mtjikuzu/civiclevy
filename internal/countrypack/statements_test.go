@@ -26,3 +26,21 @@ func TestStatementDeliveryChannelsValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestStatementCredentialType(t *testing.T) {
+	t.Parallel()
+	p, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := p.Accounting.Statements
+	if policy.CredentialType != "StatementOfAccountCredential" {
+		t.Fatalf("statement credential type = %q", policy.CredentialType)
+	}
+	for _, name := range []string{" ", "VerifiableCredential"} {
+		policy.CredentialType = name
+		if err := policy.validate(); err == nil || !strings.Contains(err.Error(), "accounting.statements.credentialType") {
+			t.Fatalf("credential type %q: %v", name, err)
+		}
+	}
+}
