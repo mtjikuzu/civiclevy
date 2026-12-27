@@ -5636,6 +5636,164 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/balance-source-comparisons:
+    get:
+      operationId: get_api_v1_balance_source_comparisons
+      tags: [Accounting]
+      summary: Compare the registry's pushed balance snapshots with the ledger
+      description: Lists the latest pushed snapshot for each registration, tax type and currency beside the ledger's balance answer at the same cutoff. A pair agrees when amounts, active plan, unpaid flag and payment notice date match; otherwise it is differ, with ledger_reason when the ledger cannot answer.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Officers with read_account permission may compare the registry's pushed balance snapshots with the ledger; no office or ownership match runs in the handler.
+      responses:
+        '200':
+          description: Latest pushed snapshot beside the ledger answer at the same cutoff
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BalanceSourceComparison' }
+              example:
+                - registration_reference: CLREG-0000000000000001
+                  tax_type: vat
+                  currency: example
+                  cutoff: '2026-12-15T12:00:00Z'
+                  result: differ
+                  pushed:
+                    registration_reference: CLREG-0000000000000001
+                    tax_type: vat
+                    currency: example
+                    cutoff: '2026-12-15T12:00:00Z'
+                    source_revision: acct-1
+                    debit: '1000.00'
+                    credit: '0.00'
+                    reserved_credit: '0.00'
+                    available_credit: '0.00'
+                    amount: '1000.00'
+                    kind: debit
+                    unpaid: false
+                    received_at: '2026-12-15T12:00:01Z'
+                  ledger:
+                    account_reference: ACC-1
+                    registration_reference: CLREG-0000000000000001
+                    tax_type: vat
+                    currency: example
+                    revision: 1
+                    cutoff: '2026-12-15T12:00:00Z'
+                    debit: '1200.00'
+                    credit: '0.00'
+                    reserved_credit: '0.00'
+                    available_credit: '0.00'
+                    kind: debit
+                    amount: '1200.00'
+                    unpaid: false
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/credit-sweeps:
+    post:
+      operationId: post_api_v1_credit_sweeps
+      tags: [Accounting]
+      summary: Start a credit sweep
+      description: >
+        Claims a credit_sweep job for one taxpayer or for every taxpayer. Credit that a sweep
+        or a reallocation journal generated is marked and left out; preview lists what the
+        sweep would allocate and the count of generated credits it left out without posting.
+        One run of the kind is active at a time, so a second start returns 409 job_running.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff may start credit sweeps and inspect their runs.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreditSweepRequest' }
+            example: { preview: true, taxpayer_reference: TP-1 }
+      responses:
+        '202':
+          description: Claimed credit sweep run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditSweepRun' }
+              example:
+                id: 9
+                kind: credit_sweep
+                as_of: '2026-12-15'
+                cutoff: '2026-12-15T12:00:00Z'
+                pack_version: EXAMPLE-1
+                state: claimed
+                processed: 0
+                failed: 0
+                checkpoint: ''
+                started_at: '2026-12-15T12:00:00Z'
+                revision: 1
+                taxpayer_reference: TP-1
+                preview: true
+                allocations: []
+                generated_left_out: 0
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/credit-sweeps/{run}:
+    get:
+      operationId: get_api_v1_credit_sweeps_run
+      tags: [Accounting]
+      summary: Read one credit sweep run
+      description: Returns the frozen inputs, committed progress and allocation report of one credit sweep run.
+      parameters:
+        - { name: run, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, example: 9 }
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff may start credit sweeps and inspect their runs.
+      responses:
+        '200':
+          description: Credit sweep run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreditSweepRun' }
+              example:
+                id: 9
+                kind: credit_sweep
+                as_of: '2026-12-15'
+                cutoff: '2026-12-15T12:00:00Z'
+                pack_version: EXAMPLE-1
+                state: finished
+                processed: 2
+                failed: 0
+                checkpoint: '5'
+                started_at: '2026-12-15T12:00:00Z'
+                finished_at: '2026-12-15T12:00:01Z'
+                revision: 5
+                preview: true
+                allocations:
+                  - account_reference: ACC-1
+                    liability_reference: LIAB-1
+                    component: TAXLB
+                    amount: '300.00'
+                    kind: allocation
+                generated_left_out: 1
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/deliveries:
     get:
       operationId: get_api_v1_deliveries
@@ -14703,6 +14861,39 @@ components:
         amount: { type: string, description: Unsigned net amount on the indicated side. }
         unpaid: { type: boolean, description: An open debit is past its due date. }
         payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
+    BalanceSourceComparison:
+      type: object
+      description: One registry pushed snapshot beside the ledger answer at the same cutoff.
+      required: [registration_reference, tax_type, currency, cutoff, result, pushed]
+      properties:
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        cutoff: { type: string, format: date-time }
+        result: { type: string, enum: [agree, differ] }
+        pushed: { $ref: '#/components/schemas/PushedBalance' }
+        ledger: { $ref: '#/components/schemas/BalanceSnapshot' }
+        ledger_reason: { type: string, description: 'Why the ledger could not answer when ledger is absent.' }
+    PushedBalance:
+      type: object
+      description: The registry's latest pushed balance snapshot with derived totals at the pack scale.
+      required: [registration_reference, tax_type, currency, cutoff, source_revision, debit, credit, reserved_credit, available_credit, amount, kind, unpaid, received_at]
+      properties:
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        cutoff: { type: string, format: date-time }
+        source_revision: { type: string }
+        debit: { type: string }
+        credit: { type: string }
+        reserved_credit: { type: string }
+        available_credit: { type: string }
+        active_plan: { type: string, description: Reference of the active instalment plan. }
+        amount: { type: string, description: Unsigned net amount on the indicated side. }
+        kind: { type: string, enum: [none, debit, credit] }
+        unpaid: { type: boolean, description: An open debit is past its due date. }
+        payment_notice_date: { type: string, format: date, description: Recording day of the first entry raising the oldest overdue open debit. }
+        received_at: { type: string, format: date-time }
     RefundableBalance:
       type: object
       required: [account_reference, registration_reference, taxpayer_reference, tax_type, currency, credit, reserved_credit, available_credit, collectable_debt, refundable_net_credit]
@@ -14987,6 +15178,44 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    CreditSweepRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        taxpayer_reference: { type: string, description: Optional taxpayer reference. Omit to sweep every taxpayer. }
+        preview: { type: boolean, default: false, description: 'When true, report allocations without posting.' }
+    CreditSweepAllocation:
+      type: object
+      required: [account_reference, liability_reference, component, amount, kind]
+      properties:
+        account_reference: { type: string }
+        source_account_reference: { type: string, description: Account whose credit funded a cross-tax reallocation. }
+        liability_reference: { type: string }
+        component: { type: string }
+        amount: { type: string, description: Decimal amount at the pack scale. }
+        kind: { type: string, enum: [allocation, reallocation] }
+    CreditSweepRun:
+      type: object
+      required: [id, kind, as_of, cutoff, pack_version, state, processed, failed, checkpoint, started_at, revision, preview, allocations, generated_left_out]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        kind: { type: string }
+        as_of: { type: string, format: date }
+        cutoff: { type: string, format: date-time }
+        pack_version: { type: string }
+        state: { type: string, enum: [claimed, running, stopped, finished] }
+        processed: { type: integer, format: int64, minimum: 0, description: Committed account items }
+        failed: { type: integer, format: int64, minimum: 0, description: Failed item attempts }
+        checkpoint: { type: string, description: Last committed account ID or empty before the first item }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1 }
+        taxpayer_reference: { type: string }
+        preview: { type: boolean }
+        allocations:
+          type: array
+          items: { $ref: '#/components/schemas/CreditSweepAllocation' }
+        generated_left_out: { type: integer, format: int64, minimum: 0 }
     ConflictReason:
       type: string
       description: Stable machine reason for a 409 Conflict problem issue.

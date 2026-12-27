@@ -78,7 +78,7 @@ func (p touristPosting) apply(ctx context.Context, tx pgx.Tx, pack *countrypack.
 		return err
 	}
 	return writer.WriteHistory(ctx, tx, audit.HistoryRecord{
-		Target: ref, TargetKind: "ledger_journal", TargetRevision: 1, Action: TouristRefundKind,
+		Target: ref, TargetKind: journalKind, TargetRevision: 1, Action: TouristRefundKind,
 		Actor: paymentcontract.Source, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		BasisReference: p.reference, CorrelationReference: p.eventID,
 	})
