@@ -26,7 +26,6 @@ type allocationPosting struct {
 	rules             []string
 	liabilityID       int64
 	businessReference string
-	result            allocation.Result
 }
 
 // AllocationHandler spends only a new grant in its originating journal.
@@ -99,10 +98,8 @@ func (a *allocationPosting) post(ctx context.Context) error {
 		result, err = allocation.Allocate(open, a.grant.Amount, order)
 	}
 	if err != nil || len(result.Allocations) == 0 {
-		a.result = result
 		return err
 	}
-	a.result = result
 	reference := a.businessReference
 	if reference == "" {
 		reference = fmt.Sprintf("allocation/CR-%d/%d", a.grant.Credit.CreditID, a.journal.ID)

@@ -173,7 +173,7 @@ func sweepOneAccount(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, c c
 		return "", err
 	}
 	sweeper := accountSweeper{
-		pack: pack, clock: c, tx: tx, run: run, params: params, account: account,
+		pack: pack, tx: tx, run: run, params: params, account: account,
 		poster:           journalPoster{service: service, pack: pack, clock: c},
 		crossTax:         pack.Accounting.Allocation.Sweep.CrossTax,
 		excludeGenerated: pack.Accounting.Allocation.Sweep.ExcludeGenerated,
@@ -199,7 +199,6 @@ func sweepOneAccount(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, c c
 // components, then, when the pack allows it, to other accounts of the taxpayer.
 type accountSweeper struct {
 	pack             *countrypack.Pack
-	clock            clock.Clock
 	poster           journalPoster
 	tx               pgx.Tx
 	run              JobRun
