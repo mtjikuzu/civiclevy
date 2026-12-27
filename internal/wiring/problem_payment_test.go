@@ -26,7 +26,7 @@ func assertProblemPayments(t *testing.T, h http.Handler, dispatcher *delivery.Di
 	path := "/api/v1/problem-payments/" + ref
 	for _, tc := range []struct{ method, path, body, state string }{
 		{http.MethodGet, path, "", "reported"},
-		{http.MethodPost, path + "/verification", `{"decision":"verify","revision":1}`, "verified"},
+		{http.MethodPost, path + "/verification", `{"decision":"verify","revision":1}`, "reversed"},
 	} {
 		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("X-Synthetic-Principal", "accounting-a")
@@ -36,5 +36,6 @@ func assertProblemPayments(t *testing.T, h http.Handler, dispatcher *delivery.Di
 			t.Fatalf("%s = %d %s", tc.path, rec.Code, rec.Body)
 		}
 	}
-	assertAccountingOutboxRows(t, st, "account_balance_changed", 2)
+	assertAccountingOutboxRows(t, st, "account_balance_changed", 3)
+	assertAccountingOutboxRows(t, st, "payment_reversed", 1)
 }
