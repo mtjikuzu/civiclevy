@@ -31,6 +31,8 @@ A journey is graded on its spine. A journey that is missing a step or a validati
 
 **Test names** use the prefix `TestFilingJNN` because the registry already has tests named `TestJ09...` and `TestJ44...` for its own journey numbers. All Filing journey tests live in package `e2e` under `test/e2e/filing_*_test.go` so they share the existing harness.
 
+**Names proposed, names built.** The Test and File columns of the index in section 2 are the names proposed when this catalogue was written. Many were kept, some were split or renamed, and some journeys have no test of that name. [The journey test index](journey-test-index.md) lists the tests that exist, the journey each walks and the level it reaches, and it is the place to look first. The reason names in section 1.6 and in the steps below are the names the code uses (see the renames paragraph under the 409 table); the contract of record for routes, field names and reasons is `api/openapi.yaml` and `api/asyncapi-filing.yaml`.
+
 ---
 
 ## 1. Shared ground
@@ -144,21 +146,21 @@ Rules the figures exercise: `box_02_output_vat` is `box_01_std_sales` times the 
 | Daily work | `POST /api/v1/due-work` (exists today) |
 | Deliveries and dead letters | `GET /api/v1/deliveries?subject=&destination=`, `POST /api/v1/deliveries/dead-letters/{id}/requeue` (exist today, `internal/delivery/handler.go:25-26`) |
 
-**Conflict reasons (409).** From the review: `obligation_not_open`, `return_already_filed`, `prior_version_in_flight`, `extension_limit_reached`, `extension_too_late`, `mandate_scope_missing`, `electronic_filing_required`, `registration_not_eligible`, `registration_view_not_ready`. Already published by the registry and reused: `stale_revision`, `idempotency_key_conflict`, `idempotency_in_progress`, `unposted_return`, `overdue_unfiled_period`. Added by this catalogue because a journey needs to tell the case apart:
+**Conflict reasons (409).** From the review: `obligation_not_open`, `return_already_filed`, `version_in_flight`, `extension_limit_reached`, `extension_too_late`, `mandate_scope_missing`, `electronic_filing_required`, `registration_not_eligible`, `registration_view_not_ready`. Already published by the registry and reused: `stale_revision`, `idempotency_key_conflict`, `idempotency_in_progress`, `unposted_return`, `overdue_unfiled_period`. Added by this catalogue because a journey needs to tell the case apart:
 
 | Reason | When | Pointer |
 |---|---|---|
-| `draft_already_open` | A return is started for an obligation that already has a draft | `/obligation` |
-| `extension_request_pending` | A second extension request while one is undecided | `/obligation` |
-| `request_already_decided` | A decision on a request that is no longer `proposed` | `/request` |
-| `return_definition_missing` | No form is in force for the period (a missing rule fails loudly) | `/return_type` |
-| `version_not_posted` | An officer action that needs a posted version (cancellation approval, revision) | `/version` |
+| `return_already_exists` | A return is started for an obligation that already has a draft | `/obligation` |
+| `extension_already_pending` | A second extension request while one is undecided | `/obligation` |
+| `invalid_state` | A decision on a request that is no longer `proposed` (the registry's reason, reused) | `/request` |
+| `definition_not_found` | No form is in force for the period (a missing rule fails loudly). A 422 field issue, not a 409 | `/return_type` |
+| `version_in_flight` | An officer action that needs the version settled first (cancellation approval, revision) | `/version` |
 | `obligation_cancelled` | Filing against a period removed by a registry change | `/obligation` |
-| `return_not_cancellable` | Cancellation asked for an authority-initiated assessment | `/return` |
-| `batch_count_mismatch` | Paper: physical count differs from system count | `/physical_count` |
+| `authority_initiated_not_cancellable` | Cancellation asked for an authority-initiated assessment | `/return` |
+| `count_mismatch` | Paper: physical count differs from system count | `/physical_count` |
 | `capture_pass_taken` | Paper: the capture pass is already held by another officer | `/pass` |
 | `deemed_not_eligible` | Deemed assessment on an obligation that is not overdue, has an active return, or is of an ineligible tax type | `/obligation` |
-| `receipt_already_issued` | Paper: a fact-of-filing receipt printed a second time without the reprint route | `/receipt` |
+| `already_issued` | Paper: a pre-populated return already exists for the obligation (J42). A second print of a fact-of-filing receipt is not refused: the print route records a reprint and marks the copy | `/obligation` |
 
 **Field reasons (422).** Reused from the registry: `required`, `missing`, `invalid_format`, `invalid_date`, `invalid_money`, `unknown_code`, `too_long`, `mismatch`, `not_allowed`, `invalid_tin`, `future_date`. Added:
 
@@ -167,10 +169,12 @@ Rules the figures exercise: `box_02_output_vat` is `box_01_std_sales` times the 
 | `unknown_field` | A field the form in force does not define |
 | `negative_not_allowed` | A money field that may not be below zero |
 | `total_mismatch` | A total that does not equal its parts (`/fields/box_05_net_tax_due`) |
-| `nil_requires_zero` | A return marked nil with a non-zero field |
+| `nil_not_allowed` | The form in force has no nil template, so a nil return cannot be filed for it (`/nil`). A nil return is built from the form's nil template, so it cannot carry a non-zero field |
 | `warning_not_acknowledged` | A typed warning was raised and its code was not sent back |
 | `no_change` | An amendment or revision identical to the standing version |
-| `too_many_rows`, `schedule_total_mismatch`, `row_arithmetic` | Schedule rules (payroll) |
+| `schedule_row_limit`, `schedule_total_mismatch`, `row_arithmetic` | Schedule rules (payroll) |
+
+**Renames.** The review and the first version of this catalogue proposed some names the code does not use. The code's names are in the tables above and in the steps. Proposed name, then the name in the code: `prior_version_in_flight` and `version_not_posted` are both `version_in_flight`; `draft_already_open` is `return_already_exists`; `extension_request_pending` is `extension_already_pending`; `request_already_decided` is `invalid_state`; `return_definition_missing` is `definition_not_found`; `return_not_cancellable` is `authority_initiated_not_cancellable`; `batch_count_mismatch` is `count_mismatch`; `too_many_rows` is `schedule_row_limit`; `receipt_already_issued` is not a refusal, because a second print is the reprint route; `nil_requires_zero` has no counterpart (see J4). Fields and causes were renamed too. A version's `submitted_by` and `on_behalf_of` replace `filed_by`, `filed_on` replaces `filing_local_date`, a handoff carries its lateness as `lateness.days_late`, a clipped final period is read as `final_period: true` with `original_period_end`, and an obligation cancelled by a registry change records the cause `frequency`, `year_end` or `cessation` in its history, where this catalogue wrote `frequency_changed`, `year_end_changed` and `deregistered`. The shorthand `on_time` and `late_days` in the steps is not a field name: the lateness facts are `lateness.days_late` on the handoff and the assessment's `days_late`, counted from the effective due date.
 
 **Field pointers.** Return fields are `/fields/<field id>`, for example `/fields/box_02_output_vat`. Schedule cells are `/schedules/<schedule>/rows/<n>/<column>`, with `n` counting from 1 as a person reading the upload would. Other inputs use their own name: `/reason`, `/revision`, `/acknowledged_warnings`, `/requested_days`.
 
@@ -291,7 +295,7 @@ Each later-stage test is named `TestFilingJNN<Subject>ThroughHTTP` in the same p
 | 9 | [T] `PUT .../draft` with F1 but `box_05_net_tax_due: "14000.00"`, then validate | Validation lists `/fields/box_05_net_tax_due` `total_mismatch`. Save F1 again |
 | 10 | [T] `POST .../validation` | 200, no errors, no warnings, computed `net_tax_due: 15000.00` |
 | 11 | [T] `POST .../submission` with no `Idempotency-Key` | Refused with a field issue that names the header. No version |
-| 12 | [T] `POST .../submission` with key K1 | 201. Receipt: reference, `version: 1`, `filed_at: 2027-01-05T09:00:00Z`, `filing_local_date: 2027-01-05`, `on_time: true`, `channel: api`, `filed_by` T, `digest_algorithm: sha-256`, `digest` |
+| 12 | [T] `POST .../submission` with key K1 | 201. Receipt: reference, `version: 1`, `filed_at: 2027-01-05T09:00:00Z`, `filed_on: 2027-01-05`, `channel: api`, `submitted_by` T, `digest` |
 | 13 | [T] the same call with K1 and the same body | The same receipt, same reference. Still one version |
 | 14 | [T] `GET /api/v1/obligations/{dec}` | `filed`. The duty is met when the return is accepted, not when it posts |
 | 15 | [T] `PUT .../draft` | 409, `return_already_filed`. The accepted version cannot be changed |
@@ -339,9 +343,9 @@ Each later-stage test is named `TestFilingJNN<Subject>ThroughHTTP` in the same p
 
 | # | Step | Expect |
 |---|---|---|
-| 1 | [T] `POST /api/v1/obligations/{dec}/returns` with `nil: true` | 201. A draft marked nil with every money field 0.00 |
-| 2 | [T] `PUT .../draft` keeping `nil: true` with `box_01_std_sales: "100.00"` | 422, `/fields/box_01_std_sales`, `nil_requires_zero` |
-| 3 | [T] `POST .../submission` with a key | 201. A full receipt with a digest, `nil: true` |
+| 1 | [T] `POST /api/v1/obligations/{dec}/nil-return` with no `Idempotency-Key` | 400, `/idempotency_key`, `idempotency_key_required`. Nothing changes |
+| 2 | [T] the same call with a key | 201. One call files the return: a version marked `nil`, built from the form's nil template with every money box `0.00`. A value cannot be sent, so there is no refusal for a nil return that carries an amount. A form with no nil template refuses with 422, `/nil`, `nil_not_allowed` (package level only) |
+| 3 | [T] the same call with the same key and body | The same version and receipt. Still one version |
 | 4 | Wait. Assessment | `tax_due: 0.00` with the same pinned inputs as any other return |
 | 5 | Wait. Return and simulated Accounting | The handoff was sent with amount 0.00 and acknowledged. Version 1 is `posted`. Exactly one received row |
 | 6 | Notices | One assessment notice. No payment request, because nothing is owed |
@@ -423,7 +427,7 @@ Each row sets the clock to 02:00 UTC on the date and runs the daily work once, u
 | 4 | [T] with K1 and a different body | 409, `idempotency_key_conflict` |
 | 5 | [G] `POST /api/v1/obligations/{dec}/returns` | 409, `return_already_filed`. The guard is on the obligation, whoever files |
 | 6 | Snapshot | One return, one version, one receipt, one posting, exactly as in the seed |
-| 7 | [T] `POST /api/v1/obligations/{jan}/returns`, then the same again | 201, then 409 `/obligation` `draft_already_open`, naming the open draft |
+| 7 | [T] `POST /api/v1/obligations/{jan}/returns`, then the same again | 201, then 409 `/obligation` `return_already_exists`, naming the open draft |
 | 8 | [T] `POST /api/v1/returns/{return}/amendments` for December with a reason and F3 | 201, version 2. The reason is the explicit confirmation the PRD asks for |
 
 - **Durable state and events:** no new row from any refused step.
@@ -443,10 +447,10 @@ Each row sets the clock to 02:00 UTC on the date and runs the daily work once, u
 |---|---|---|
 | 1 | [T] `POST /api/v1/obligations/{dec}/extension-requests` with no reason | 422, `/reason`, `required` |
 | 2 | [T] with a reason | 201. `state: proposed`, `current_due_date: 2027-01-20`, `proposed_due_date: 2027-02-19`. The obligation's due date has not moved |
-| 3 | [T] again | 409, `/obligation`, `extension_request_pending` |
+| 3 | [T] again | 409, `/obligation`, `extension_already_pending` |
 | 4 | [T] `POST /api/v1/extension-requests/{request}/decision` | 403. A taxpayer does not decide |
 | 5 | [C] decision `approve` | 200, `approved`. The obligation reads `effective_due_date: 2027-02-19`, `statutory_due_date: 2027-01-20`, `extended: true`, `extensions_used: 1`, `state: open` |
-| 6 | [C2] decision on the same request | 409, `/request`, `request_already_decided` |
+| 6 | [C2] decision on the same request | 409, `/request`, `invalid_state` |
 | 7 | Events and notices | One "due date changed" event. One extension decision notice to T |
 | 8 | Clock to 2027-01-21, daily work | December is not `overdue`. No `after_1` reminder |
 | 9 | [T] a second request for December | 409, `/obligation`, `extension_limit_reached` |
@@ -500,11 +504,11 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 | # | Step | Expect |
 |---|---|---|
 | 1 | [M, C] deregister VAT with cessation date 2027-02-10, with the calls of `TestDeregistrationJourneyThroughProductionRoutes` (`test/e2e/deregistration_journey_test.go:302`) | Registry accepts. The truncation reaches Filing |
-| 2 | [T] obligations | January unchanged. February is the final period: same key (period start 2027-02-01), `liable_to: 2027-02-10`, marked `final: true`, with the due date the registry's rule gives. March onward `cancelled` with cause `deregistered` |
+| 2 | [T] obligations | January unchanged. February is the final period: same key (period start 2027-02-01), `period_end: 2027-02-10` with `original_period_end: 2027-03-01`, marked `final_period: true`, with the due date the registry's rule gives. March onward `cancelled` |
 | 3 | Filing's derived final period and due date | Equal to the registry's instruction for the same event (`FinalPeriodStart`, `FinalPeriodEnd`, `DueDate`) |
 | 4 | [T] files the final February return with F1 | Accepted and posted. The posting carries the clipped period |
 | 5 | [M, C] reverse the deregistration | The restoration reaches Filing |
-| 6 | [T] obligations | February is a full period again (`liable_to` cleared, `final: false`) and still `filed`: the return already accepted stands. March onward are restored under their original keys, `scheduled` or `open` by the clock |
+| 6 | [T] obligations | February is a full period again (`original_period_end` cleared, `final_period: false`) and still `filed`: the return already accepted stands. March onward are restored under their original keys, `scheduled` or `open` by the clock |
 | 7 | [T] `POST /api/v1/obligations/{feb}/returns` | 409, `return_already_filed`. Restoration did not open a second return for the period; a change to cover the rest of February is an amendment |
 | 8 | Simulated Accounting | One posting for February. Restoration alone caused no reversal |
 
@@ -522,7 +526,7 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 | # | Step | Expect |
 |---|---|---|
 | 1 | [M, C] change VAT from monthly to quarterly effective 2027-04-01, through the registry's frequency change calls | Delivered to Filing |
-| 2 | [T] obligations | January, February and March remain monthly. From 2027-04-01 the monthly rows are `cancelled` with cause `frequency_changed`, and quarterly rows exist: 2027-04-01 to 2027-07-01, statutory due 2027-07-20 (a Tuesday) |
+| 2 | [T] obligations | January, February and March remain monthly. From 2027-04-01 the monthly rows are `cancelled` with cause `frequency`, and quarterly rows exist: 2027-04-01 to 2027-07-01, statutory due 2027-07-20 (a Tuesday) |
 | 3 | Count check | No date from 2027-01-01 onward is covered by two live obligations or by none |
 | 4 | Clock to 2027-05-21, daily work | The cancelled April monthly row is not `overdue` and has no reminder |
 | 5 | Clock to 2027-07-02, daily work. [T] files the quarter | Accepted against the quarterly row |
@@ -534,15 +538,15 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 
 - **Actors:** M, C, T, SVC.
 - **Preconditions and seed:** T approved with no tax types. Clock at `2027-03-10T09:00:00Z`.
-- **Risk:** Medium. **FIL covered:** FIL-001, FIL-017 (a back period is overdue at once), FIL-019.
-- **Proof target:** P. `TestFilingJ10dBackPeriodsThroughHTTP`.
+- **Risk:** Medium. **FIL covered:** FIL-001, FIL-017 (a back period opens at once with a grace due date and becomes overdue only when that date passes), FIL-019.
+- **Proof target and level reached:** the proposed `TestFilingJ10dBackPeriodsThroughHTTP` does not exist. The derivation is proved at package level, on a real database but without HTTP, by `TestF3gDeriveBackPeriodsOpenAtOnceWithGraceDueDate`, `TestF3gBackPeriodDueStaysAtTheLaterStatutoryDate` and `TestF3gCompulsoryStartStoresBackPeriodsAndComparesAgree` in `internal/filing/f3g_test.go`. Steps 3 and 4 are not walked by any test; they are stated from the code and should be read as such.
 
 | # | Step | Expect |
 |---|---|---|
 | 1 | [M, C] register T for VAT compulsorily, effective 2026-12-15, through the registry's compulsory registration calls | Delivered to Filing |
-| 2 | [T] obligations, before any daily work | December and January exist and are `overdue` straight away (their effective due dates, 2027-01-20 and 2027-02-22, have passed). February is `open` (due 2027-03-22). Later periods `scheduled`. State comes from the clock at derivation, not from a later sweep |
-| 3 | Daily work | No `before_7` or `before_1` reminders for the back periods. One reminder each, the latest step that applies |
-| 4 | [T] files December with F1 | Accepted, `on_time: false`, `late_days: 49` (2027-01-20 to 2027-03-10). The handoff carries the fact and no penalty amount |
+| 2 | [T] obligations, before any daily work | December, January and February exist and are `open` straight away, because each window had opened by the day Filing learned of the registration. None is `overdue`. Each has the grace due date: the later of its normal effective due date and the learning day plus the pack's `backPeriodGraceDays` (30 in the shipped pack, so 2027-04-09 here). Its `statutory_due_date` stays as the calendar gives it (2027-01-20, 2027-02-22 and 2027-03-22). March and later periods are `scheduled`. State comes from the clock at derivation, not from a later sweep. A back period becomes `overdue` only when daily work runs after its grace date |
+| 3 | Daily work | The plan expected no `before_7` or `before_1` reminders for the back periods and one reminder each, the latest step that applies. Not walked by any test |
+| 4 | [T] files December with F1 | Accepted. Lateness is counted from the effective due date, which for a back period is the grace date, so a filing inside the grace window has `lateness.days_late: 0` (the plan expected 49, counted from the statutory date; the handoff does carry `statutory_due_date` beside `due_date`). The handoff carries the facts and no penalty amount. Not walked by any test |
 
 - **Time travel:** none after the start. **Across modules:** in, the back periods fact.
 - **One layer down:** an effective date before the pack's first edition refuses loudly rather than deriving periods with no rule.
@@ -558,7 +562,7 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 |---|---|---|
 | 1 | [T] obligations | One income tax obligation for the year to 2026-12-31 and the next year scheduled. VAT months as in J1 |
 | 2 | [M, C] change the year end to 06-30 through the registry's profile change calls | Accepted. The year end change reaches Filing |
-| 3 | [T] obligations | Income tax: a stub obligation 2027-01-01 to 2027-07-01 (six months), then full years from 2027-07-01. The old calendar-year row for 2027 is `cancelled` with cause `year_end_changed`. No day is covered twice or left uncovered |
+| 3 | [T] obligations | Income tax: a stub obligation 2027-01-01 to 2027-07-01 (six months), then full years from 2027-07-01. The old calendar-year row for 2027 is `cancelled` with cause `year_end`. No day is covered twice or left uncovered |
 | 4 | Filing's derived stub | Equal to the registry's `stub_period` instruction for the same event |
 | 5 | VAT obligations | Unchanged. A year end change does not touch monthly periods |
 | 6 | [M] propose a year end change that would make a transitional period longer than 18 months | Refused by the registry: 422, the financial year end field, `year_end_period_too_long` (`internal/registration/year_end.go:63`). No event reaches Filing and no obligation changes |
@@ -653,7 +657,7 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 | 3 | [T] files January with sales 250000.00 and output VAT 25000.00 | Validation raises the output rate rule against 12, on `/fields/box_02_output_vat` |
 | 4 | [T] files January with sales 250000.00, output 30000.00, input 9000.00, import 1000.00, net 20000.00 | Accepted. The assessment pins the second version and the rate 12 |
 | 5 | [T] reads December's assessment again | Unchanged. A period filed after the new version took effect is still judged by the rules of its own period |
-| 6 | Clock to 2027-04-02, daily work. [T] `POST /api/v1/obligations/{mar}/returns` | 409, `/return_type`, `return_definition_missing`. Nothing is defaulted and nothing is zero |
+| 6 | Clock to 2027-04-02, daily work. [T] `POST /api/v1/obligations/{mar}/returns` | 422, `/return_type`, `definition_not_found`. Nothing is defaulted and nothing is zero |
 
 - **Time travel:** two jumps. **Across modules:** as J2.
 - **One layer down:** a rate row missing for a date refuses loudly; replay of an old assessment after the pack gains a new version.
@@ -663,19 +667,20 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 - **Actors:** T, PUB.
 - **Preconditions and seed:** S5 (version 1 superseded by version 2, both with receipts).
 - **Risk:** Medium. **FIL covered:** FIL-011, FIL-050 (receipts; the other notice families follow as each is built).
-- **Proof target:** P. `TestFilingJ18PublicReceiptCheckThroughHTTP` in `test/e2e/filing_receipt_journey_test.go`. Review slice 2.6.
+- **Proof target and level reached:** the proposed `TestFilingJ18PublicReceiptCheckThroughHTTP` and its file do not exist. The journey is proved in parts. Steps 1 to 3 are walked end to end inside `TestFilingJ02SubmitDraftThroughHTTP` (`test/e2e/filing_return_submission_journey_test.go`): the public check and the signed credential, verified against the published key with `credential.VerifyReceipt`. The printable receipt is walked in `test/e2e/filing_receipt_document_test.go`. Steps 4 to 6 are proved at package level in `internal/filing/f2r_test.go`. No test amends a return and then checks the first version's receipt. Review slice 2.6.
+- **Status words.** Public verification returns `valid` or `revoked`, nothing else (`ReceiptStatusValid`, `ReceiptStatusRevoked` in `internal/filing/receipt_verification.go`). There is no `superseded` status. A receipt reads `revoked` when its version is rejected, withdrawn or cancelled, or when the receipt row records a revocation.
 
 | # | Step | Expect |
 |---|---|---|
 | 1 | [PUB] `GET /api/v1/filing-receipts/{version 2 receipt}/verification` | 200. Valid. Shows the TIN, tax type, period, version, filing instant and digest, and nothing else about the taxpayer |
 | 2 | [T] downloads the receipt in its credential form; the test checks the signature against the published key, with no database read | The signature verifies, and the signed fields equal step 1 |
 | 3 | The test changes one character of the credential and checks again | The signature fails |
-| 4 | [PUB] verification of the version 1 receipt | 200. Genuine, and marked superseded by version 2. A superseded receipt is not reported as forged |
+| 4 | [PUB] verification of the version 1 receipt | 200, `valid`, with `version: 1` and the digest of version 1. The response carries no marker that version 2 replaced it, and a superseded receipt is not reported as forged. (Not walked by a test.) |
 | 5 | [PUB] verification of a reference that does not exist | The registry's existing not found problem. No hint about which references exist |
 | 6 | [PUB] the same check many times | The existing public rate limit applies, as it does to the registry's public lookup |
 
 - **Time travel:** none. **Across modules:** reuses the registry's credential and status list machinery.
-- **One layer down:** status list bits for superseded and cancelled receipts; key rotation.
+- **One layer down:** `revoked` for a rejected, withdrawn or cancelled version and for a revoked receipt, with append-only receipt rows (`TestF2rRevokedReceiptStatusFollowsVersionAndReceiptRevocation`); key rotation.
 
 ### J19. Amend while the earlier version is still in flight
 
@@ -689,7 +694,7 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 |---|---|---|
 | 1 | [T] files F1 | Accepted. Version 1 is in flight: handoff `requested`, not `posted` |
 | 2 | [T] `POST /api/v1/returns/{return}/amendments` with a reason and F3 | 201. Version 2 is accepted with its own receipt and reads `awaiting_prior`. It has no assessment handoff yet |
-| 3 | [T] a third version while two are in flight | 409, `/return`, `prior_version_in_flight` |
+| 3 | [T] a third version while two are in flight | 409, `/return`, `version_in_flight` |
 | 4 | Simulated Accounting | Nothing received |
 | 5 | Make Accounting available. [SUP] requeues the dead letter (or the retry succeeds) | Version 1 is acknowledged and `posted` |
 | 6 | Wait | Version 2 leaves `awaiting_prior` by itself, is assessed, handed over, acknowledged and `posted`. Standing version 2 |
@@ -755,7 +760,7 @@ Shared file: `test/e2e/filing_registry_effects_journey_test.go`. Review stage 3,
 | 4 | [T2] reads or saves T's draft | Refused as not T2's record |
 | 5 | [T] withdraws the draft | 200, `withdrawn`. The obligation is still `open` |
 | 6 | [T] saves the withdrawn draft | 409. A withdrawn draft has no way back |
-| 7 | [T] starts a new return for the same obligation | 201. A withdrawn draft does not trip `draft_already_open` |
+| 7 | [T] starts a new return for the same obligation | 201. A withdrawn draft does not trip `return_already_exists` |
 | 8 | Clock to 2027-01-21, daily work, draft still unsubmitted | The obligation is `overdue`. A draft does not meet the duty |
 
 - **Time travel:** one jump. **Across modules:** none.
@@ -774,12 +779,12 @@ These are written in the same shape but more briefly. Each must be expanded to t
 - **Actors:** G, clients T1 to T5, SVC. **Seed:** five taxpayers in S1; G holds an accepted mandate with `file_vat_return` from T1, T2 and T3; T4's mandate covers reading only; T5 revoked theirs. December `open`.
 - **Risk:** High. **FIL:** FIL-008, FIL-003 (agent view). **Target:** P, `TestFilingJ09AgentBulkFilingThroughHTTP`, `filing_agent_journey_test.go`.
 - **Steps:**
-  1. [G] files one return for T1 through the single-return routes: accepted, `filed_by` G, on behalf of T1, with the mandate reference in history.
+  1. [G] files one return for T1 through the single-return routes: accepted, `submitted_by` G, `on_behalf_of` T1, with the mandate reference in history.
   2. [G] the same for T4: 409, `mandate_scope_missing`. For T5: the same reason. Nothing is created.
   3. [G] `POST /api/v1/return-submission-batches` with no `Idempotency-Key`: refused. With a key and five items (T2, T3, T4, T5, and T1 again): 202 with a batch reference and a status link.
   4. [G] `GET /api/v1/return-submission-batches/{batch}` until finished: one outcome per item, in the order sent. T2 and T3 accepted with receipts. T4 and T5 refused with `mandate_scope_missing` and the item's index. T1 refused with `return_already_filed`. Totals: 2 accepted, 3 refused.
   5. The same batch call with the same key: the same batch reference; nothing filed twice.
-  6. A batch above the pack's item limit: 422, `/items`, `too_many_rows`. A batch with one malformed item: that item fails with its field pointer prefixed by its index; the others proceed.
+  6. A batch above the pack's item limit: 422, `/items`, `schedule_row_limit`. A batch with one malformed item: that item fails with its field pointer prefixed by its index; the others proceed.
   7. T5's mandate is revoked while a batch is running (package level for the exact timing): the item is judged against the mandate view at the moment the item is accepted.
   8. Wait: T2 and T3 `posted`; exactly two new postings.
 - **State and events:** one batch row, five item rows, two versions; mandate facts arrive as registry events into Filing's own mandate view.
@@ -802,7 +807,7 @@ These are written in the same shape but more briefly. Each must be expanded to t
   2. Submission while the schedule is invalid, or with no schedule: 422 (`required` on the schedule).
   3. [T] uploads a corrected file; validation is clean; submits; receipt; assessed from declared totals; posted.
   4. The same file uploaded again: recognised by digest, not stored twice.
-  5. A schedule above the row limit: 422, `too_many_rows`.
+  5. A schedule above the row limit: 422, `schedule_row_limit`.
   6. A well-formed TIN that the registry does not know: accepted, with a post-filing finding recorded for officers. TIN format is a pack rule; existence is checked afterwards against the published lookup (review coupling C6).
 - **Time travel:** one jump. **Across modules:** in, the registry's TIN lookup. Out, one handoff.
 - **One layer down:** the row limit and upload time as a measured budget, not a journey; CSV and JSON forms of the same schedule give the same digest.
@@ -829,12 +834,12 @@ These are written in the same shape but more briefly. Each must be expanded to t
 - **Steps:**
   1. [M] `POST /api/v1/returns/{return}/cancellation-requests` with no reason: 422. With a reason: 201, `proposed`.
   2. [M] decides own request: 403.
-  3. On a separate return whose only version is still in flight (Accounting unavailable), [C] approves a cancellation request: 409, `/version`, `version_not_posted` (the PRD's FIL-045 example). The request stays `proposed` and can be approved once the version posts.
+  3. On a separate return whose only version is still in flight (Accounting unavailable), [C] approves a cancellation request: 409, `/version`, `version_in_flight` (the PRD's FIL-045 example). The request stays `proposed` and can be approved once the version posts.
   4. Back on the main return, [C] approves: version 2 is cancelled; standing version 1.
   5. Simulated Accounting, in order: post v1, reverse v1, post v2 (seed); then reverse v2, then post v1 again **under a new reference**. Five rows. No earlier row was edited.
   6. [T] reads: version 2 `cancelled`, version 1 standing, both readable; a cancellation notice once.
   7. A return with only one version is cancelled: no version stands, and the obligation goes to whatever the clock says (`overdue` here, since the due date has passed), never blindly to open.
-  8. [M] asks to cancel a deemed assessment through this route: 409, `return_not_cancellable`.
+  8. [M] asks to cancel a deemed assessment through this route: 409, `authority_initiated_not_cancellable`.
 - **Time travel:** past the due date for step 7. **Across modules:** out, reversal and re-posting. In, acknowledgements.
 - **One layer down:** cancellation racing an amendment; the order "cancel the payment request before reversing the liability".
 
@@ -905,7 +910,7 @@ These are written in the same shape but more briefly. Each must be expanded to t
 
 - **Actors:** ENF, ENFM, T. **Seed:** as J13 step 2, on three obligations.
 - **Risk:** High. **FIL:** FIL-048. **Target:** P, `TestFilingJ35DeemedDecisionBranchesThroughHTTP`, `filing_nonfiler_journey_test.go`.
-- **Steps:** proposal on an obligation that is not overdue, or that has an active return, or of an ineligible tax type: 409, `deemed_not_eligible`. A second proposal while one is open: refused. Send back: the proposal returns to the officer and can be resubmitted. Reject: closed, nothing handed over. The taxpayer files while a proposal awaits approval (the PRD's 14:05 example): the proposal reads `auto_rejected`, the manager's later approval is refused with `request_already_decided`, and the actual return goes on to assessment. Nothing deemed ever reaches Accounting in that branch.
+- **Steps:** proposal on an obligation that is not overdue, or that has an active return, or of an ineligible tax type: 409, `deemed_not_eligible`. A second proposal while one is open: refused. Send back: the proposal returns to the officer and can be resubmitted. Reject: closed, nothing handed over. The taxpayer files while a proposal awaits approval (the PRD's 14:05 example): the proposal reads `auto_rejected`, the manager's later approval is refused with `invalid_state`, and the actual return goes on to assessment. Nothing deemed ever reaches Accounting in that branch.
 
 #### J36. Day 91 when the relief view is not ready; a rerun opens no second case
 
@@ -927,7 +932,7 @@ These are written in the same shape but more briefly. Each must be expanded to t
 - **Risk:** High. **FIL:** FIL-009, FIL-029, FIL-030, FIL-031, FIL-033, FIL-034. **Target:** P, `TestFilingJ14PaperPathThroughHTTP`, `filing_paper_journey_test.go`.
 - **Steps:**
   1. [INT] `POST /api/v1/paper-receipts` with stamp date 2027-01-19: a fact-of-filing receipt, issued once; the obligation is `filed` on the stamp date.
-  2. Batch assembled; dispatch with a physical count different from the system count: 409, `batch_count_mismatch`. With the right count: sent; received with the right count.
+  2. Batch assembled; dispatch with a physical count different from the system count: 409, `count_mismatch`. With the right count: sent; received with the right count.
   3. [CAP1] first capture. [CAP1] opens the second pass: 403. [CAP2] opens it: every field blank, nothing of the first pass visible in the response.
   4. [CAP2] keys one field differently: the document awaits verification. [DSUP] reads the discrepancy: only that field, both values. [DSUP] resolves.
   5. The captured document becomes a submitted version with channel paper and legal filing date 2027-01-19, although capture happened weeks later: `on_time: true`.
@@ -938,7 +943,7 @@ These are written in the same shape but more briefly. Each must be expanded to t
 #### J38. Counter intake rules: missing attachment, e-filing required, capture mode
 
 - **Risk:** Medium. **FIL:** FIL-009, FIL-029, FIL-030. **Target:** P, `TestFilingJ38CounterIntakeRulesThroughHTTP`, `filing_paper_journey_test.go`.
-- **Steps:** a return type with a required attachment presented without it: refused, naming the attachment (or logged incomplete if the pack says so). A taxpayer in a segment the pack requires to file electronically: 409, `electronic_filing_required`, until a supervisor waiver is recorded. A front-capture return type opens data entry at once; a double-capture type queues for a batch. The receipt printed a second time: only through the reprint route, which records who and when; otherwise 409, `receipt_already_issued`. The same barcode scanned twice: refused.
+- **Steps:** a return type with a required attachment presented without it: refused, naming the attachment (or logged incomplete if the pack says so). A taxpayer in a segment the pack requires to file electronically: 409, `electronic_filing_required`, until a supervisor waiver is recorded. A front-capture return type opens data entry at once; a double-capture type queues for a batch. The receipt printed a second time: the print route records who and when and marks the copy as a reprint (it is not refused). The same barcode scanned twice: refused.
 
 #### J39. Batch custody: size split, count mismatch, a missing document
 

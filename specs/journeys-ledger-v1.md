@@ -4,8 +4,8 @@ This is the one journey list for the ledger. It consolidates the two testing pla
 
 - **53 journeys are Release 3** (JL1 to JL52 and JL61).
 - **8 journeys are Release 4, provisional** (JL53 to JL60). They are not Release 3 work and are proved only when the provisional items of section 10 are built.
-- Release 3 journeys run as `TestAccountingJLnn`. Provisional ones would run as `TestPaymentsJLnn`.
-- Each journey runs end to end through the HTTP API and the event dispatcher, on the Republic of Example pack, with the simulated Payments, Audit and Enforcement senders standing in for modules that are not built.
+- **Planned:** Release 3 journeys would run as `TestAccountingJLnn` and provisional ones as `TestPaymentsJLnn`, each end to end through the HTTP API and the event dispatcher, on the Republic of Example pack, with the simulated Payments, Audit and Enforcement senders standing in for modules that are not built.
+- **Built:** no test uses those prefixes. Some journeys have end-to-end tests named `TestJLnn` in `test/e2e`, some are proved in parts by end-to-end tests of other names, and the rest are proved by package tests under `internal/accounting` and `internal/wiring`. [The journey test index](journey-test-index.md) states, journey by journey, which level is actually reached.
 - The step by step scripts, fixtures and expected figures are in the two testing plans (the original ledger test plan for JL1 to JL30, the v1.2 addendum for the changes to them and for JL31 to JL60). They were written before this plan. Section 1 says how to read them.
 
 ## 1. How to read the testing plans' scripts
