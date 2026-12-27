@@ -41,6 +41,10 @@ func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup 
 	mux.Handle(AccountLiabilitiesPath, liabilities.serveAccount, access)
 	mux.Handle(LiabilityPath, liabilities.serve, access)
 	mux.Handle(TaxpayerAccountStatementPath, accounts.serveStatement, access)
+	receipts := receiptReader{accounts}
+	mux.Handle(AccountReceiptsPath, receipts.serveAccountReceipts, access)
+	mux.Handle(ReceiptPath, receipts.serveReceipt, access)
+	mux.Handle(AccountCreditsPath, receipts.serveAccountCredits, access)
 	access.Access.Description = "The owner, an agent with read_account for every tax type today, or an officer with read_account in every account's office."
 	mux.Handle(AccountBalancePath, accounts.serve, access)
 	mux.Handle(ConsolidatedStatementPath, accounts.serveConsolidatedStatement, access)

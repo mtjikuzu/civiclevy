@@ -665,6 +665,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/registrations/{registration_reference}/taxpayer-accounts` | `get_api_v1_registrations_registration_reference_taxpayer_accounts` |
 | GET | `/api/v1/taxpayer-accounts/{account}` | `get_api_v1_taxpayer_accounts_account` |
 | GET | `/api/v1/taxpayer-accounts/{account}/liabilities` | `get_api_v1_taxpayer_accounts_account_liabilities` |
+| GET | `/api/v1/taxpayer-accounts/{account}/receipts` | `get_api_v1_taxpayer_accounts_account_receipts` |
+| GET | `/api/v1/receipts/{receipt}` | `get_api_v1_receipts_receipt` |
+| GET | `/api/v1/taxpayer-accounts/{account}/credits` | `get_api_v1_taxpayer_accounts_account_credits` |
 | GET | `/api/v1/liabilities/{liability}` | `get_api_v1_liabilities_liability` |
 | GET | `/api/v1/taxpayer-accounts/{account}/statement` | `get_api_v1_taxpayer_accounts_account_statement` |
 | GET | `/api/v1/journals/{journal_reference}` | `get_api_v1_journals_journal_reference` |
@@ -2480,6 +2483,21 @@ entry. Officer reads require `read_account` and leave a protected-read
 record. The active office must cover every taxpayer account disclosed.
 An account in another office returns 404 and hides the entire journal.
 If Accounting has yet to learn the office, it returns 403 `office_scope_unknown`.
+
+`GET /api/v1/taxpayer-accounts/ACC-1/receipts` lists the account's receipts in
+value-date order. `GET /api/v1/receipts/RCT-1` shows where the money went:
+each allocation names its journal, liability and component, and a reversed
+allocation appears beside the original with the reversing journal reference.
+The reply also carries the net `allocated` amount and the `unspent` remainder,
+which together equal the receipt `amount`. A receipt held in suspense has no
+allocations and holds the whole amount.
+
+`GET /api/v1/taxpayer-accounts/ACC-1/credits` lists the account's credits in
+effective-date order with `granted`, `spent` and `unspent` amounts. Reserved
+amounts are not included. Each read follows the same scope rules as the
+account: the owner, an agent with a current `read_account` mandate, or an
+officer in the account's office. Another taxpayer's account or receipt returns
+404.
 
 ## Ledger chart
 
