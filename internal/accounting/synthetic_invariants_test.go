@@ -78,6 +78,7 @@ func newSyntheticRunner(t *testing.T, fixture syntheticFixture, seq acctest.Synt
 	t.Helper()
 	clock := &syntheticClock{at: seq.Steps[0].At}
 	handlers := append(AssessmentHandlers(fixture.fixtures.Pack, clock), AllocationHandler())
+	handlers = append(handlers, ChargeHandlers(fixture.fixtures.Pack, clock)...)
 	service, err := NewService(func(kind string) bool {
 		_, err := fixture.fixtures.Pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, fixture.fixtures.Pack.ValidFrom)
 		return err == nil
