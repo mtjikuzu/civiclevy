@@ -37,6 +37,7 @@ type AccountingPolicy struct {
 	BankReconciliation BankReconciliationPolicy `json:"bankReconciliation"`
 	PostingRules       []PostingRule            `json:"postingRules"`
 	Allocation         AllocationPolicy         `json:"allocation"`
+	Statements         StatementPolicy          `json:"statements"`
 	Holds              map[string]HoldPolicy    `json:"holds"`
 	Locks              LockPolicy               `json:"locks"`
 	Reports            ReportsPolicy            `json:"reports"`
@@ -230,6 +231,30 @@ type BankAccount struct {
 	StatementFormat string `json:"statementFormat"`
 }
 
+// StatementPolicy lists the delivery channels a statement may use. Delivery
+// channel names are pack content; the statement credential type arrives with
+// the signed statement item.
+type StatementPolicy struct {
+	DeliveryChannels []string `json:"deliveryChannels"`
+}
+
+var statementChannels = []string{"portal", ContactEmail, "post", "print"}
+
+func (s StatementPolicy) validate() error {
+	const setting = "accounting.statements.deliveryChannels"
+	if len(s.DeliveryChannels) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	seen := make(map[string]bool, len(s.DeliveryChannels))
+	for _, channel := range s.DeliveryChannels {
+		if !slices.Contains(statementChannels, channel) || seen[channel] {
+			return invalid(setting, "unknown or repeated delivery channel")
+		}
+		seen[channel] = true
+	}
+	return nil
+}
+
 // BankReconciliationPolicy sets the automatic matching date tolerance, the
 // unexplained difference tolerance and how often a reconciliation is due.
 type BankReconciliationPolicy struct {
@@ -251,6 +276,13 @@ func (b BankReconciliationPolicy) validate(p *Pack) error {
 	return nil
 }
 
+func (p *Pack) validateAllocationAndStatements() error {
+	if err := p.Accounting.Allocation.validate(p.Accounting.Chart); err != nil {
+		return err
+	}
+	return p.Accounting.Statements.validate()
+}
+
 func (p *Pack) checkAccounting() error {
 	accounts, err := checkChart(p.Accounting.Chart)
 	if err != nil {
@@ -265,7 +297,7 @@ func (p *Pack) checkAccounting() error {
 	if err := p.Accounting.BankReconciliation.validate(p); err != nil {
 		return err
 	}
-	if err := p.Accounting.Allocation.validate(p.Accounting.Chart); err != nil {
+	if err := p.validateAllocationAndStatements(); err != nil {
 		return err
 	}
 	if err := p.checkAccountingLocksAndSetOff(); err != nil {
