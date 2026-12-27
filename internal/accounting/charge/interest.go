@@ -21,9 +21,11 @@ const (
 
 // PrincipalPeriod gives unpaid tax from the inclusive From day to the
 // exclusive Until day. Dates are pack-local calendar days in YYYY-MM-DD.
+// HeldMinor is the part of Unpaid a hold excludes from accrual on a stated slice.
 type PrincipalPeriod struct {
 	From, Until string
 	Unpaid      domain.Money
+	HeldMinor   int64
 }
 
 // InterestRate applies on [From, Until). An empty Until is open-ended.
@@ -113,6 +115,9 @@ func validatePrincipal(principal []PrincipalPeriod, alreadyDue domain.Money) err
 		if period.From != next || period.Unpaid.MinorUnits() < 0 || period.Until <= period.From {
 			return ErrPrincipal
 		}
+		if period.HeldMinor < 0 || period.HeldMinor > period.Unpaid.MinorUnits() {
+			return ErrPrincipal
+		}
 		if _, err := time.Parse(time.DateOnly, period.Until); err != nil {
 			return ErrPrincipal
 		}
@@ -171,30 +176,34 @@ func (a *accrual) accruePeriod(period PrincipalPeriod) error {
 		// Timeline and rate boundaries have already been validated.
 		start, _ := time.Parse(time.DateOnly, from)
 		end, _ := time.Parse(time.DateOnly, until)
-		a.accrueRate(period.Unpaid, annual, start, end)
+		a.accrueRate(period.Unpaid.MinorUnits()-period.HeldMinor, annual, start, end)
 		from = until
 	}
 	return nil
 }
 
-func (a *accrual) accrueRate(unpaid domain.Money, annual *big.Rat, start, end time.Time) {
+func (a *accrual) accrueRate(chargeable int64, annual *big.Rat, start, end time.Time) {
 	if a.policy.Compounding == Monthly {
 		// Move to the first of the next month even when starting on the 31st.
 		boundary := start.AddDate(0, 1, 1-start.Day())
 		for !boundary.After(end) {
-			a.addInterest(unpaid, annual, start, boundary)
+			a.addInterest(chargeable, annual, start, boundary)
 			a.capitalized.Set(&a.earned)
 			start = boundary
 			boundary = boundary.AddDate(0, 1, 0)
 		}
 	}
 	if start.Before(end) {
-		a.addInterest(unpaid, annual, start, end)
+		a.addInterest(chargeable, annual, start, end)
 	}
 }
 
-func (a *accrual) addInterest(unpaid domain.Money, annual *big.Rat, start, end time.Time) {
-	interest := new(big.Rat).SetInt64(unpaid.MinorUnits())
+func (a *accrual) addInterest(chargeable int64, annual *big.Rat, start, end time.Time) {
+	// A full hold also suspends interest on earlier capitalized earnings.
+	if chargeable == 0 {
+		return
+	}
+	interest := new(big.Rat).SetInt64(chargeable)
 	interest.Add(interest, &a.capitalized)
 	interest.Mul(interest, annual).Mul(interest, a.policy.DayCount.yearFraction(start, end))
 	a.earned.Add(&a.earned, interest)
