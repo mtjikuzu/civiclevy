@@ -36,6 +36,7 @@ type journalRequest struct {
 	NewLiabilities                []initialDueDate
 	AssessmentLiability           *assessedLiability
 	AllocateCredits               bool
+	ReleaseAllocations            bool
 	RequireOpenLiability          int64
 }
 
@@ -135,10 +136,8 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("record liability due dates: %w", err)
 	}
-	if req.AllocateCredits {
-		if err := p.allocateCredits(ctx, tx, j, &resolved); err != nil {
-			return postedJournal{}, fmt.Errorf("allocate credit: %w", err)
-		}
+	if err := p.allocateDerived(ctx, tx, j, req, &resolved); err != nil {
+		return postedJournal{}, err
 	}
 	if err := AppendAccountChains(ctx, tx, j.ID); err != nil {
 		return postedJournal{}, err
@@ -169,12 +168,41 @@ func (p journalPoster) recordJournal(ctx context.Context, tx pgx.Tx, req journal
 	return j, nil
 }
 
+func (p journalPoster) allocateDerived(ctx context.Context, tx pgx.Tx, j postedJournal, req journalRequest, resolved *resolvedJournal) error {
+	if req.AssessmentLiability != nil && req.ReleaseAllocations {
+		if err := p.releaseExcessAllocations(ctx, tx, j, resolved, req.AssessmentLiability.id); err != nil {
+			return fmt.Errorf("release excess allocations: %w", err)
+		}
+	}
+	if req.AllocateCredits {
+		if err := p.allocateCredits(ctx, tx, j, resolved); err != nil {
+			return fmt.Errorf("allocate credit: %w", err)
+		}
+	}
+	return nil
+}
+
 func startJournal(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, req journalRequest, at time.Time, day string) (postedJournal, error) {
 	period, err := openPeriod(ctx, tx, pack, day, at)
 	if err != nil {
 		return postedJournal{}, fmt.Errorf("open posting period: %w", err)
 	}
 	return req.insertJournal(ctx, tx, at, period, pack.Edition)
+}
+
+// appendEntry adds one derived entry to an already started journal.
+func (p journalPoster) appendEntry(ctx context.Context, tx pgx.Tx, journalID int64, day string, entry postingEntry) (int64, []string, error) {
+	entries := []postingEntry{entry}
+	digests, err := p.postingDigests(entries)
+	if err != nil {
+		return 0, nil, err
+	}
+	resolved, rules, err := p.resolveEntries(entries, day)
+	if err != nil {
+		return 0, nil, err
+	}
+	id, err := insertPostingEntry(ctx, tx, journalID, resolved[0], p.pack.Currency, digests[0])
+	return id, rules, err
 }
 
 func (p journalPoster) postingAccounts(entries []postingEntry) ([]int64, error) {

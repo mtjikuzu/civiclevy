@@ -24,6 +24,7 @@ type allocationPosting struct {
 	day, effective string
 	grant          postingPart
 	rules          []string
+	reference      string
 }
 
 // AllocationHandler spends only a new grant in its originating journal.
@@ -75,9 +76,13 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	if err != nil || len(result.Allocations) == 0 {
 		return err
 	}
+	reference := a.reference
+	if reference == "" {
+		reference = fmt.Sprintf("allocation/CR-%d", a.grant.Credit.CreditID)
+	}
 	entry := postingEntry{
 		MovementInstruction: MovementInstruction{Kind: allocationKind, Source: accountingSource},
-		BusinessReference:   fmt.Sprintf("allocation/CR-%d", a.grant.Credit.CreditID), EffectiveOn: a.effective,
+		BusinessReference:   reference, EffectiveOn: a.effective,
 	}
 	for _, item := range result.Allocations {
 		entry.Parts = append(entry.Parts, postingPart{
@@ -112,15 +117,7 @@ func (a *allocationPosting) post(ctx context.Context) error {
 }
 
 func (a *allocationPosting) appendEntry(ctx context.Context, entry postingEntry) (int64, error) {
-	entries := []postingEntry{entry}
-	digests, err := a.poster.postingDigests(entries)
-	if err != nil {
-		return 0, err
-	}
-	resolved, rules, err := a.poster.resolveEntries(entries, a.day)
-	if err != nil {
-		return 0, err
-	}
+	id, rules, err := a.poster.appendEntry(ctx, a.tx, a.journal.ID, a.day, entry)
 	a.rules = rules
-	return insertPostingEntry(ctx, a.tx, a.journal.ID, resolved[0], a.poster.pack.Currency, digests[0])
+	return id, err
 }

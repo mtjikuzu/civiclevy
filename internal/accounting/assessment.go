@@ -19,6 +19,8 @@ const (
 	assessmentReversalKind = "assessment_reversal"
 	liabilityVoid          = "void"
 	liabilityOpen          = "open"
+	liabilityPartSettled   = "part_settled"
+	liabilitySettled       = "settled"
 )
 
 var (
@@ -100,11 +102,18 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err := l.targetAssessments(ctx, tx, account.ID, r, entries); err != nil {
 		return postedJournal{}, err
 	}
+	hasReversal := false
+	for _, e := range r.Entries {
+		if e.Kind == "reverse" {
+			hasReversal = true
+			break
+		}
+	}
 	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries,
-		AssessmentLiability: &l, AllocateCredits: true}
+		AssessmentLiability: &l, AllocateCredits: true, ReleaseAllocations: hasReversal}
 	if l.created {
 		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
-	} else if settlement == liabilityOpen {
+	} else if settlement == liabilityOpen && !hasReversal {
 		req.RequireOpenLiability = l.id
 	}
 	j, err := p.postJournal(ctx, tx, req)
@@ -116,26 +125,40 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 
 // Only the completed journal determines settlement. Allocation states are
 // managed separately from these assessment transitions.
-func (l assessedLiability) transition(open bool) (next, action string) {
+func (l assessedLiability) transition(assessed, open int64) (next, action string) {
 	switch {
-	case l.settlement == liabilityOpen && !open:
+	case assessed <= 0 && open <= 0:
+		if l.settlement == liabilityVoid {
+			return l.settlement, ""
+		}
 		return liabilityVoid, "liability_voided"
-	case l.settlement == liabilityVoid && open:
-		return liabilityOpen, "liability_reopened"
+	case assessed > 0 && open <= 0:
+		if l.settlement == liabilitySettled {
+			return l.settlement, ""
+		}
+		return liabilitySettled, "liability_settled"
+	case assessed > open:
+		if l.settlement == liabilityPartSettled {
+			return l.settlement, ""
+		}
+		return liabilityPartSettled, "liability_part_settled"
 	default:
-		return l.settlement, ""
+		if l.settlement == liabilityOpen {
+			return l.settlement, ""
+		}
+		return liabilityOpen, "liability_reopened"
 	}
 }
 
 func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, correlation string, j postedJournal) error {
 	previous, action := "", "liability_assessed"
 	if !l.created {
-		open, err := l.readSettlement(ctx, tx)
+		assessed, open, err := l.readSettlement(ctx, tx)
 		if err != nil {
 			return err
 		}
 		previous = l.settlement
-		l.settlement, action = l.transition(open)
+		l.settlement, action = l.transition(assessed, open)
 		if action == "" {
 			return nil
 		}
