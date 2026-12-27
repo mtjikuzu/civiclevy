@@ -23,7 +23,7 @@ func verifyDishonour(t *testing.T, f requestFixture) {
 	t.Helper()
 	report := problemResult(t, f.call(t, f.maker, firstReceiptProblems, dishonourReport, 200, ""), problemReported)
 	path := ProblemPaymentsPath + report.Reference + verificationPath
-	p := problemResult(t, f.call(t, checker("verifier", officer), path, verifyProblem, 200, ""), problemReversed)
+	p := problemResult(t, f.call(t, checker(firstSigner, officer), path, verifyProblem, 200, ""), problemReversed)
 	if p.Revision != 3 || p.AuditReferral {
 		t.Fatal(p)
 	}
@@ -146,7 +146,7 @@ func recordPriorRefund(t *testing.T, p assessmentFixture) {
 	}
 }
 
-func TestDishonourPreservesOtherPaymentAndRollsBackPublicationFailure(t *testing.T) {
+func TestDishonourRollsBackAtomicallyAndPreservesOtherPayment(t *testing.T) {
 	t.Parallel()
 	f, p := creditReallocationSetup(t)
 	p.post(t, p.Handoff("PARTIAL", 10000))
@@ -158,25 +158,29 @@ func TestDishonourPreservesOtherPaymentAndRollsBackPublicationFailure(t *testing
 	report := problemResult(t, f.call(t, f.maker, firstReceiptProblems, dishonourReport, 200, ""), problemReported)
 	path := ProblemPaymentsPath + report.Reference
 	ctx := t.Context()
-	if _, err := p.store.Exec(ctx, `RESET ROLE; ALTER TABLE accounting.outbox ADD CONSTRAINT stop_reversal
-		CHECK (event_type <> 'io.civiclevy.accounting.payment_reversed'); SET ROLE civiclevy_accounting_runtime`); err != nil {
-		t.Fatal(err)
+	// Fail each write in turn on the same disposable database. A retry must
+	// still see the original revision and fully settled debt every time.
+	for _, fault := range []struct{ name, block, restore string }{
+		{"allocation release", `ALTER TABLE accounting.allocation ADD CONSTRAINT stop_release CHECK (reverses_allocation_id IS NULL)`,
+			`ALTER TABLE accounting.allocation DROP CONSTRAINT stop_release`},
+		{"recalculation", `ALTER TABLE accounting.recalculation ADD CONSTRAINT stop_queue CHECK (false)`,
+			`ALTER TABLE accounting.recalculation DROP CONSTRAINT stop_queue`},
+		{"receipt", `ALTER TABLE accounting.receipt ADD CONSTRAINT stop_receipt CHECK (state <> 'reversed')`,
+			`ALTER TABLE accounting.receipt DROP CONSTRAINT stop_receipt`},
+		{"outbox", `ALTER TABLE accounting.outbox ADD CONSTRAINT stop_event CHECK (event_type <> 'io.civiclevy.accounting.payment_reversed')`,
+			`ALTER TABLE accounting.outbox DROP CONSTRAINT stop_event`},
+		{"problem", `ALTER TABLE accounting.problem_payment ADD CONSTRAINT stop_problem CHECK (state <> 'reversed')`,
+			`ALTER TABLE accounting.problem_payment DROP CONSTRAINT stop_problem`},
+	} {
+		t.Logf("checking rollback on %s failure", fault.name)
+		setReversalFault(t, p.store, fault.block)
+		checkReversalRollback(t, f, path)
+		setReversalFault(t, p.store, fault.restore)
 	}
-	reviewer := checker("verifier", officer)
-	f.call(t, reviewer, path+verificationPath, verifyProblem, 500, "")
-	problemResult(t, f.call(t, f.maker, path, "", 200, ""), problemReported)
+	reviewer := checker(firstSigner, officer)
 	var ok bool
-	err := p.store.QueryRow(ctx, `SELECT settlement='settled' AND NOT EXISTS (SELECT FROM recalculation)
-		AND NOT EXISTS (SELECT FROM receipt WHERE state='reversed')
-		AND NOT EXISTS (SELECT FROM ledger_entry WHERE kind='payment_reversal') FROM liability`).Scan(&ok)
-	if err != nil || !ok {
-		t.Fatalf("reversal did not roll back: %v", err)
-	}
-	if _, err := p.store.Exec(ctx, `RESET ROLE; ALTER TABLE accounting.outbox DROP CONSTRAINT stop_reversal; SET ROLE civiclevy_accounting_runtime`); err != nil {
-		t.Fatal(err)
-	}
 	problemResult(t, f.call(t, reviewer, path+verificationPath, verifyProblem, 200, ""), problemReversed)
-	err = p.store.QueryRow(ctx, `SELECT settlement='part_settled' AND debit_minor-credit_minor=5000
+	err := p.store.QueryRow(ctx, `SELECT settlement='part_settled' AND debit_minor-credit_minor=5000
 		FROM liability JOIN liability_balance ON liability_id=id`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("other payment must remain allocated, %v", err)
@@ -207,5 +211,27 @@ func checkStaleVerifier(t *testing.T, f requestFixture, report problemPayment) {
 	err = f.service.store.WithTx(ctx, report.markReversed)
 	if de, ok := errors.AsType[*domain.Error](err); !ok || de.Reason() != domain.ReasonRevisionConflict {
 		t.Fatalf("stale report = %v", err)
+	}
+}
+
+func setReversalFault(t *testing.T, st *Store, ddl string) {
+	t.Helper()
+	if _, err := st.Exec(t.Context(), "RESET ROLE; "+ddl+"; SET ROLE civiclevy_accounting_runtime"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkReversalRollback(t *testing.T, f requestFixture, path string) {
+	t.Helper()
+	f.call(t, checker(firstSigner, officer), path+verificationPath, verifyProblem, 500, "")
+	problemResult(t, f.call(t, f.maker, path, "", 200, ""), problemReported)
+	var ok bool
+	err := f.service.store.QueryRow(t.Context(), `SELECT settlement='settled' AND NOT EXISTS (SELECT FROM recalculation)
+		AND NOT EXISTS (SELECT FROM receipt WHERE state='reversed')
+		AND NOT EXISTS (SELECT FROM allocation WHERE reverses_allocation_id IS NOT NULL)
+		AND NOT EXISTS (SELECT FROM accounting.outbox WHERE event_type='io.civiclevy.accounting.payment_reversed')
+		AND NOT EXISTS (SELECT FROM ledger_entry WHERE kind='payment_reversal') FROM liability`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("reversal did not roll back: %v", err)
 	}
 }
