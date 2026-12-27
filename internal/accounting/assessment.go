@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -14,15 +15,32 @@ import (
 )
 
 const (
-	assessmentKind = "assessment"
-	liabilityOpen  = "open"
+	assessmentKind         = "assessment"
+	assessmentReversalKind = "assessment_reversal"
+	liabilityVoid          = "void"
+	liabilityOpen          = "open"
 )
+
+var (
+	errReversalAlreadyApplied  = errors.New("reversal_already_applied")
+	errReversalTargetNotPosted = errors.New("reversal_target_not_posted")
+)
+
+func (p postingPart) assessmentMinor() int64 {
+	if p.CreditAssessment {
+		return -p.Amount.MinorUnits()
+	}
+	return p.Amount.MinorUnits()
+}
 
 // PostAssessment is the transaction callback for HandoffIntake.Apply. Only
 // intake supplies the validated request. The journal belongs to that same tx.
 func (s *Service) PostAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested) (int64, error) {
 	post := assessmentPosting{service: s, tx: tx, request: r}
-	err := s.DispatchMovement(ctx, MovementInstruction{Kind: assessmentKind, Source: handoffSource, assessment: &post})
+	if len(r.Entries) == 0 {
+		return 0, domain.ErrMalformedPayload
+	}
+	err := s.DispatchMovement(ctx, MovementInstruction{Kind: r.Entries[0].movementKind(), Source: handoffSource, assessment: &post})
 	return post.journalID, err
 }
 
@@ -31,6 +49,17 @@ type assessmentPosting struct {
 	tx        pgx.Tx
 	request   LiabilityHandoffRequested
 	journalID int64
+}
+
+func (e LiabilityHandoffEntry) movementKind() string {
+	switch e.Kind {
+	case "post":
+		return assessmentKind
+	case "reverse":
+		return assessmentReversalKind
+	default:
+		return ""
+	}
 }
 
 // AssessmentHandler posts Filing's assessments as one journal.
@@ -45,6 +74,13 @@ func AssessmentHandler(pack *countrypack.Pack, c clock.Clock) MovementHandler {
 		post.journalID = j.ID
 		return err
 	}}
+}
+
+// AssessmentHandlers registers the same journal writer for both kinds so a
+// handoff can start with either a post or a reversal.
+func AssessmentHandlers(pack *countrypack.Pack, c clock.Clock) []MovementHandler {
+	post := AssessmentHandler(pack, c)
+	return []MovementHandler{post, {Kind: assessmentReversalKind, Handle: post.Handle}}
 }
 
 func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested) (postedJournal, error) {
@@ -64,7 +100,8 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err := l.targetAssessments(ctx, tx, account.ID, r, entries); err != nil {
 		return postedJournal{}, err
 	}
-	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries, AllocateCredits: true}
+	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries,
+		AssessmentLiability: &l, AllocateCredits: true}
 	if l.created {
 		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
 	} else if settlement == liabilityOpen {
@@ -72,25 +109,59 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	}
 	j, err := p.postJournal(ctx, tx, req)
 	if err != nil {
-		return postedJournal{}, err
+		return postedJournal{}, assessmentPostingError(err)
 	}
-	if err := l.recordAssessment(ctx, tx, r, j, entries); err != nil {
-		return postedJournal{}, err
+	return j, l.recordAssessment(ctx, tx, r, j, entries)
+}
+
+// Only the completed journal determines settlement. Allocation states are
+// managed separately from these assessment transitions.
+func (l assessedLiability) transition(open bool) (next, action string) {
+	switch {
+	case l.settlement == liabilityOpen && !open:
+		return liabilityVoid, "liability_voided"
+	case l.settlement == liabilityVoid && open:
+		return liabilityOpen, "liability_reopened"
+	default:
+		return l.settlement, ""
 	}
-	if l.created {
-		writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
-		err = writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-			Target: l.reference, TargetKind: "liability", TargetRevision: 1, NextState: settlement,
-			Action: "liability_assessed", Actor: handoffSource, Channel: audit.ChannelService,
-			CorrelationReference: r.HandoffReference, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
-		})
+}
+
+func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, correlation string, j postedJournal) error {
+	previous, action := "", "liability_assessed"
+	if !l.created {
+		open, err := l.readSettlement(ctx, tx)
+		if err != nil {
+			return err
+		}
+		previous = l.settlement
+		l.settlement, action = l.transition(open)
+		if action == "" {
+			return nil
+		}
+		if err := l.updateSettlement(ctx, tx, previous); err != nil {
+			return err
+		}
+		l.revision++
 	}
-	return j, err
+	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
+	return writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+		Target: l.reference, TargetKind: "liability", TargetRevision: l.revision, PreviousRevision: l.revision - 1,
+		PreviousState: previous, NextState: l.settlement,
+		Action: action, Actor: handoffSource, Channel: audit.ChannelService,
+		CorrelationReference: correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (l assessedLiability) targetAssessments(ctx context.Context, tx pgx.Tx, accountID int64, r LiabilityHandoffRequested, entries []postingEntry) error {
 	for i, entry := range entries {
 		part := &entries[i].Parts[0]
+		if entry.Kind == assessmentReversalKind {
+			if err := l.reverseAssessment(ctx, tx, accountID, r.Entries[i].Reverses, &entries[i]); err != nil {
+				return err
+			}
+			continue
+		}
 		if !part.CreditAssessment {
 			part.Debit = postingTarget{AccountID: accountID, LiabilityID: l.id}
 			continue
@@ -119,21 +190,19 @@ func assessmentEntries(pack *countrypack.Pack, r LiabilityHandoffRequested) ([]p
 	facts := &assessmentFacts{StatutoryDueDate: r.StatutoryDueDate, FiledOn: r.FiledOn, FirstFiledOn: r.FirstFiledOn,
 		FiledAt: r.FiledAt.UTC(), Lateness: r.Lateness}
 	entries := make([]postingEntry, len(r.Entries))
-	settlement := "void"
+	settlement := liabilityVoid
 	for i, e := range r.Entries {
-		if e.Kind != "post" {
-			return nil, "", ErrKindUnknown
-		}
 		magnitude, negative := strings.CutPrefix(e.Amount, "-")
 		amount, err := pack.Money(magnitude)
 		if err != nil {
 			return nil, "", err
 		}
-		if !negative && amount.MinorUnits() > 0 {
+		kind := e.movementKind()
+		if kind == assessmentKind && !negative && amount.MinorUnits() > 0 {
 			settlement = liabilityOpen
 		}
 		entries[i] = postingEntry{
-			MovementInstruction: MovementInstruction{Kind: assessmentKind, Source: handoffSource},
+			MovementInstruction: MovementInstruction{Kind: kind, Source: handoffSource},
 			BusinessReference:   e.BusinessReference, EffectiveOn: r.DueDate, Reason: r.Cause, Assessment: facts,
 			Parts: []postingPart{{Amount: amount, TaxType: r.TaxType, Component: "TAXLB", CreditAssessment: negative && amount.MinorUnits() > 0}},
 		}
