@@ -22,6 +22,7 @@ type MovementInstruction struct {
 	receipt            *receiptPosting
 	allocation         *allocationPosting
 	refund             *refundApproval
+	settlement         *refundSettlement
 	reallocation       *reallocationPosting
 	creditReallocation *creditReallocationPosting
 	charge             *chargePosting

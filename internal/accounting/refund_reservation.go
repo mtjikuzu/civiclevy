@@ -21,6 +21,7 @@ type RefundReservations struct {
 	Clock           clock.Clock
 	PublishReserved func(context.Context, pgx.Tx, string, time.Time, RefundReserved) error
 	PublishReady    func(context.Context, pgx.Tx, string, time.Time, RefundReady) error
+	PublishSettled  func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error
 	PublishRefusal  publishRefusal
 }
 
