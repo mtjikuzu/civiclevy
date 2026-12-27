@@ -203,6 +203,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute(accounting.SuspenseItemsPath, chart),
 		server.WithRoute(accounting.SuspenseItemPath, chart),
 		server.WithRoute(accounting.SuspenseClearancesPath, accountingRequests),
+		server.WithRoute(accounting.ReversalsPath, accountingRequests),
 		server.WithRoute(accounting.CashJournalPath, chart),
 		server.WithRoute(accounting.CashLineBankReferencePath, chart),
 		server.WithRoute(accounting.BankStatementsPath, bankStatements),
@@ -288,6 +289,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	}
 	opts = append(opts, accountingJobRoutes(config.accountingStore, c)...)
 	opts = append(opts, accountingCreditSweepRoutes(config.accountingStore, c, pack)...)
+	opts = append(opts, accountingChargeRunRoutes(config.accountingStore, c)...)
 	deliveryHandler := delivery.NewHandler(dispatcher)
 	opts = append(opts,
 		server.WithRoute(delivery.Path, deliveryHandler),

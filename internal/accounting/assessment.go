@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	liabilityTargetKind    = "liability"
 	assessmentKind         = "assessment"
 	assessmentReversalKind = "assessment_reversal"
 	liabilityVoid          = "void"

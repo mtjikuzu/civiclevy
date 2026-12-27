@@ -408,6 +408,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_accounting_requests_request", "get_api_v1_accounting_work",
 		"post_api_v1_taxpayer_accounts_account_adjustments", "post_api_v1_taxpayer_accounts_account_credit_reallocations", "post_api_v1_liabilities_liability_waivers",
 		"post_api_v1_liabilities_liability_write_offs",
+		"post_api_v1_journals_journal_reference_reversals",
 		"post_api_v1_liabilities_liability_payment_extensions",
 		"post_api_v1_receipts_receipt_problem_reports", "get_api_v1_problem_payments_problem", "post_api_v1_problem_payments_problem_verification",
 		executionOperation,

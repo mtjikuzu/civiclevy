@@ -70,6 +70,14 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 		return nil, err
 	}
 	s.suspenseClearances = clearances
+	reversals, err := RegisterRequestKind(s, RequestKind[reversal]{
+		Name: reversalKind, Permission: makeRequest,
+		Validate: s.validateReversal, Submit: s.submitReversal, Post: movements.postReversal,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.reversals = reversals
 	s.adjustments = drafts
 	s.reallocations = reallocations
 	mux := s.Handler()
