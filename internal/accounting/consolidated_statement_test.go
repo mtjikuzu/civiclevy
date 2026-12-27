@@ -1,7 +1,6 @@
 package accounting
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -179,7 +178,7 @@ func TestConsolidatedStatementScopeAuditAndClosingFacts(t *testing.T) {
 	if _, err := f.post(ctx, f.accountEntry("return-2", second.ID, 43)); err != nil {
 		t.Fatal(err)
 	}
-	f.balanceFixtureSQL(t, fmt.Sprintf(`
+	f.balanceFixtureSQL(t, `
 		CREATE TABLE IF NOT EXISTS accounting.hold (
 			id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 			source text NOT NULL,
@@ -197,10 +196,12 @@ func TestConsolidatedStatementScopeAuditAndClosingFacts(t *testing.T) {
 			revision integer NOT NULL DEFAULT 1,
 			UNIQUE (source, hold_reference)
 		);
-		GRANT SELECT ON accounting.hold TO civiclevy_accounting_runtime;
-		INSERT INTO accounting.hold (source,hold_reference,kind,account_id,liability_id,amount_minor,
-			stops_interest,stops_penalty,stops_collection,effective_from,state)
-		VALUES ('audit','H-1','dispute',%d,43,200,false,false,true,'2026-01-01','active')`, second.ID))
+		GRANT SELECT, INSERT ON accounting.hold TO civiclevy_accounting_runtime;`)
+	if _, err := f.store.Exec(ctx, `INSERT INTO accounting.hold (source,hold_reference,kind,account_id,liability_id,
+			amount_minor,stops_interest,stops_penalty,stops_collection,effective_from,state)
+		VALUES ('audit','H-1','dispute',$1,43,200,false,false,true,'2026-01-01','active')`, second.ID); err != nil {
+		t.Fatal(err)
+	}
 
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
