@@ -618,16 +618,17 @@ func assertCorrectionCommandAllowed(t *testing.T, s *testServer) {
 	assertStatus(t, cleanup, http.StatusOK)
 }
 
-// assertPaymentCommandAllowed proves the real Accounting payment snapshot
-// command proceeds and stores one new snapshot.
+// assertPaymentCommandAllowed proves a payment is never held by a pending
+// case: it lands in the ledger without a registry command, and the registry
+// reads the credit it leaves at once.
 func assertPaymentCommandAllowed(t *testing.T, s *testServer, registration string) {
 	t.Helper()
-	before := scalarInt(t, s.store,
-		`SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, registration)
-	rec := postBalance(t, s, registration, creditBalance("25.00"))
-	assertStatus(t, rec, http.StatusOK)
-	requireEqual(t, "stored balance snapshots after payment", scalarInt(t, s.store,
-		`SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, registration), before+1)
+	seedBalance(t, s, registration, creditBalance("25.00"))
+	b, err := s.svc.readBalance(t.Context(), s.svc.balanceQuery(registration, "vat", s.clock.Now()))
+	if err != nil {
+		t.Fatalf("read balance after payment: %v", err)
+	}
+	requireEqual(t, "balance after payment", b.Kind+" "+b.Amount, BalanceKindCredit+" 25.00")
 }
 
 func TestE3bPendingCaseLocksMaintenanceAndTransferAllowsCorrectionsAndPayments(t *testing.T) {
@@ -1141,7 +1142,6 @@ func TestE3bSuspensionAdaptersStoreAndHelperEdges(t *testing.T) {
 	t.Parallel()
 
 	e3bAssertOpenCasesAdapterEdges(t)
-	e3bAssertBalanceAdapterEdges(t)
 	e3bAssertFilingAdapterEdges(t)
 	e3bAssertBalanceRoutingAndStateHelpers(t)
 	e3bAssertCheckValidationAndNilAdapters(t)
@@ -1164,15 +1164,6 @@ func e3bAssertOpenCasesAdapterEdges(t *testing.T) {
 	items, err = openAdapter.OpenCases(ctx, OpenCasesQuery{TaxType: "vat"})
 	if err != nil || len(items) != 1 || items[0].Reference != "c2" {
 		t.Fatalf("open cases after close = %+v, %v", items, err)
-	}
-}
-
-func e3bAssertBalanceAdapterEdges(t *testing.T) {
-	t.Helper()
-	ctx := t.Context()
-	q := BalanceQuery{Registration: "vat-1", TaxType: "vat", Currency: "ABC", Cutoff: fixedInstant, FractionalDigits: 2}
-	if _, err := NewLocalBalanceAdapter(nil).Balance(ctx, q); !errors.Is(err, ErrBalanceUnavailable) {
-		t.Fatalf("balance without a store = %v", err)
 	}
 }
 

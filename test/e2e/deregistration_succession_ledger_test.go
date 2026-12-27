@@ -12,12 +12,11 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
 
-// a1tApp starts the production build with the Accounting balance source
-// selected and the dispatcher stopped so a test can deliver one pass at a time.
+// a1tApp starts the production build with the dispatcher stopped so a test can
+// deliver one pass at a time.
 func a1tApp(t *testing.T, label string) *app {
 	t.Helper()
-	return startAppWithDelivery(t, newTestDatabase(t, label).url, nil, deliveryStepped,
-		map[string]string{"CIVICLEVY_BALANCE_SOURCE": "accounting"})
+	return startAppWithDelivery(t, newTestDatabase(t, label).url, nil, deliveryStepped, nil)
 }
 
 func a1tProposeDeregistration(t *testing.T, a *app, tin, support string) (string, registration.DeregistrationClearance) {

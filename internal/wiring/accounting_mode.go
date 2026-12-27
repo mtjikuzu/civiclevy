@@ -52,16 +52,11 @@ func resolveAccountingMode(mode AccountingMode, getenv func(string) string) (Acc
 	return normalizeAccountingMode(mode)
 }
 
-func resolveBuildModes(config buildOptions, getenv func(string) string) (BalanceSource, AccountingMode, error) {
-	balanceSource, err := resolveBuildBalanceSource(config, getenv)
-	if err != nil {
-		return "", "", err
+func resolveBuildModes(config buildOptions, getenv func(string) string) (AccountingMode, error) {
+	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
+		return "", err
 	}
-	mode, err := resolveAccountingMode(config.accountingMode, getenv)
-	if err != nil {
-		return "", "", err
-	}
-	return balanceSource, mode, nil
+	return resolveAccountingMode(config.accountingMode, getenv)
 }
 
 func normalizeAccountingMode(mode AccountingMode) (AccountingMode, error) {

@@ -50,7 +50,7 @@ func TestProjectionDifferenceTellsRegistryBalanceIncomplete(t *testing.T) {
 	if err != nil || differences != 1 {
 		t.Fatalf("open differences = %d, %v", differences, err)
 	}
-	svc := a1rService(t, pack, c, registry, ledger, a1rEnv(string(BalanceSourceAccounting)))
+	svc := a1rService(t, pack, c, registry, ledger)
 	check := a1rGate(t, svc)
 	if check.Outcome != registration.SuspensionCheckFailed || check.Detail["reason"] != "balance_incomplete" {
 		t.Fatalf("balances gate = %+v, want balance_incomplete", check)

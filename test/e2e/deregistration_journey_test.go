@@ -93,21 +93,6 @@ type closureReviewView struct {
 	ReviewReason   string `json:"review_reason"`
 }
 
-type balanceSnapshotView struct {
-	Registration    string `json:"registration"`
-	TaxType         string `json:"tax_type"`
-	Currency        string `json:"currency"`
-	Cutoff          string `json:"cutoff"`
-	SourceRevision  string `json:"source_revision"`
-	Debit           string `json:"debit"`
-	Credit          string `json:"credit"`
-	ReservedCredit  string `json:"reserved_credit"`
-	AvailableCredit string `json:"available_credit"`
-	Amount          string `json:"amount"`
-	Kind            string `json:"kind"`
-	ReceivedAt      string `json:"received_at"`
-}
-
 type dueWorkStep struct {
 	Stage     string `json:"stage"`
 	Kind      string `json:"kind"`
@@ -139,22 +124,22 @@ type groundVerificationView struct {
 // deregistrationJourneyState is the durable state each journey step checks:
 // the taxpayer row, all status requests, the type registration, the active
 // closure case's clearance, reservation and filing instructions, terminal
-// events, the archive, identity reservations, posted balance evidence, and
+// events, the archive, identity reservations, the ledger's journals, and
 // the owner's closure-requests view.
 type deregistrationJourneyState struct {
-	Taxpayer         string
-	Requests         string
-	Types            string
-	Clearance        string
-	Gates            string
-	Reservation      string
-	Filing           string
-	TerminalEvents   int64
-	Archive          string
-	Identity         string
-	Taxpayers        int64
-	BalanceSnapshots int64
-	OwnerClosures    string
+	Taxpayer       string
+	Requests       string
+	Types          string
+	Clearance      string
+	Gates          string
+	Reservation    string
+	Filing         string
+	TerminalEvents int64
+	Archive        string
+	Identity       string
+	Taxpayers      int64
+	LedgerJournals int64
+	OwnerClosures  string
 }
 
 func deregistrationJourneySnapshot(t *testing.T, a *app, fx approvedTaxpayer, taxpayerRef, caseRef, ownerToken string) deregistrationJourneyState {
@@ -208,19 +193,19 @@ func deregistrationJourneySnapshot(t *testing.T, a *app, fx approvedTaxpayer, ta
 		},
 	}
 	state := deregistrationJourneyState{
-		Taxpayer:         queries["taxpayer"](),
-		Requests:         queries["requests"](),
-		Types:            queries["types"](),
-		Clearance:        queries["clearance"](),
-		Gates:            queries["gates"](),
-		Reservation:      queries["reservation"](),
-		Filing:           queries["filing"](),
-		TerminalEvents:   readJSONCount(t, a.store, `SELECT count(*) FROM domain_events_outbox WHERE event_type IN ('io.civiclevy.registry.deregistration_notice', 'io.civiclevy.registry.deregistration_certificate') AND data->>'target' = $1`, caseRef),
-		Archive:          queries["archive"](),
-		Identity:         queries["identity"](),
-		Taxpayers:        readJSONCount(t, a.store, `SELECT count(*) FROM taxpayer`),
-		BalanceSnapshots: readJSONCount(t, a.store, `SELECT count(*) FROM registration_balance_snapshot WHERE registration = $1`, fx.VAT.Reference),
-		OwnerClosures:    ownerClosureSummary(t, a, fx.TIN, ownerToken),
+		Taxpayer:       queries["taxpayer"](),
+		Requests:       queries["requests"](),
+		Types:          queries["types"](),
+		Clearance:      queries["clearance"](),
+		Gates:          queries["gates"](),
+		Reservation:    queries["reservation"](),
+		Filing:         queries["filing"](),
+		TerminalEvents: readJSONCount(t, a.store, `SELECT count(*) FROM domain_events_outbox WHERE event_type IN ('io.civiclevy.registry.deregistration_notice', 'io.civiclevy.registry.deregistration_certificate') AND data->>'target' = $1`, caseRef),
+		Archive:        queries["archive"](),
+		Identity:       queries["identity"](),
+		Taxpayers:      readJSONCount(t, a.store, `SELECT count(*) FROM taxpayer`),
+		LedgerJournals: ledgerJournals(t, a, fx.VAT.Reference),
+		OwnerClosures:  ownerClosureSummary(t, a, fx.TIN, ownerToken),
 	}
 	return state
 }
@@ -272,14 +257,6 @@ func requireJourneyIssue(t *testing.T, label string, problem api.Problem, pointe
 	return api.FieldError{}
 }
 
-func balanceSnapshotBody(t *testing.T, step string, a *app, revision string) string {
-	t.Helper()
-	return journeyBody(t, step, map[string]any{
-		"currency": "example", "cutoff": a.clock.Now().UTC().Format(time.RFC3339Nano),
-		"source_revision": revision, "debit": "0", "credit": "0", "reserved_credit": "0",
-	})
-}
-
 func documentaryClosureEvidence(t *testing.T, reference, eventDate string) map[string]any {
 	t.Helper()
 	return map[string]any{
@@ -293,10 +270,11 @@ func documentaryClosureEvidence(t *testing.T, reference, eventDate string) map[s
 // TestDeregistrationJourneyThroughProductionRoutes follows J48 end to end
 // over the production router: a maker opens officer deregistration with
 // confirmed documentary evidence; approval is refused while dated balance
-// evidence is missing; the daily run rechecks clearance; Accounting posts the
-// snapshot; the case is returned, held and resubmitted; an independent checker
-// approves it into the read-only archive with one notice and one certificate
-// queued and the TIN reserved. The test then proves a re-registration with the
+// evidence is missing; the daily run rechecks clearance; Accounting posts a
+// return through the ledger and replaces it with a nil return; the case is
+// returned, held and resubmitted; an independent checker approves it into the
+// read-only archive with one notice and one certificate queued and the TIN
+// reserved. The test then proves a re-registration with the
 // same identity is held without leaking the closed record and cannot be
 // approved, and that a fresh registration receives a different TIN.
 func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
@@ -402,22 +380,13 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyEqual(t, "daily recheck stage", result.Order[0].Stage+":"+result.Order[0].Kind, "recheck_deregistration_clearance:deregistration_clearance_recheck")
 			requireJourneyEqual(t, "daily recheck target", result.Order[0].Target+":"+result.Order[0].Reference, caseRef+":"+taxpayerRef)
 		}, func() deregistrationJourneyState { return pending }},
-		{"Accounting posts dated zero balance evidence", func(t *testing.T) {
+		{"Accounting posts a return and replaces it with a nil return, and the ledger answers a zero balance", func(t *testing.T) {
 			t.Helper()
-			path := "/api/v1/registrations/" + fx.VAT.Reference + "/balance-snapshots"
-			resp := journeyCall(t, a, "post balance snapshot", http.MethodPost, path, testTokenService,
-				balanceSnapshotBody(t, "post balance snapshot", a, "dereg-481-balance"))
-			journeyStatus(t, "post balance snapshot", resp, http.StatusOK)
-			var snapshot balanceSnapshotView
-			journeyDecode(t, "post balance snapshot", resp, &snapshot)
-			requireJourneyEqual(t, "snapshot registration", snapshot.Registration+":"+snapshot.TaxType, fx.VAT.Reference+":vat")
-			requireJourneyEqual(t, "snapshot currency", snapshot.Currency, "example")
-			requireJourneyEqual(t, "snapshot source", snapshot.SourceRevision, "dereg-481-balance")
-			requireJourneyEqual(t, "snapshot totals", snapshot.Amount+":"+snapshot.Kind+":"+snapshot.AvailableCredit, "0.00:none:0.00")
-			requireJourneyEqual(t, "snapshot cutoff", snapshot.Cutoff, testInstant.Format(time.RFC3339))
+			ledgerPostThenNilReplace(t, a, fx.VAT.Reference, "DEREG-481")
+			requireLedgerZero(t, a, fx.VAT.Reference)
 		}, func() deregistrationJourneyState {
 			state := pending
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			return state
 		}},
 		{"the daily run clears all three gates", func(t *testing.T) {
@@ -430,7 +399,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyEqual(t, "daily recheck target", result.Order[0].Target, caseRef)
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			return state
 		}},
 		{"an independent checker sends the case back with a reason", func(t *testing.T) {
@@ -445,7 +414,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyEqual(t, "returned reason", review.ReviewReason, "Please confirm cessation date")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Requests = "pending:staff:returned/2:confirmed"
 			return state
 		}},
@@ -454,7 +423,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			journeyConflict(t, "approve returned", decision(t, testTokenCheckerA, "approve", "closure review"), "/review_state", "closure_paused")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Requests = "pending:staff:returned/2:confirmed"
 			return state
 		}},
@@ -470,7 +439,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyEqual(t, "held reason", review.ReviewReason, "Awaiting applicant")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Requests = "pending:staff:held/3:confirmed"
 			return state
 		}},
@@ -479,7 +448,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			journeyConflict(t, "approve held", decision(t, testTokenCheckerA, "approve", "closure review"), "/review_state", "closure_paused")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Requests = "pending:staff:held/3:confirmed"
 			return state
 		}},
@@ -495,7 +464,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyEqual(t, "resubmitted reason", review.ReviewReason, "")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Requests = "pending:staff:pending/4:confirmed"
 			return state
 		}},
@@ -508,7 +477,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			journeyConflict(t, "stale approve", stale, "/revision", "stale_revision")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Requests = "pending:staff:pending/4:confirmed"
 			return state
 		}},
@@ -521,7 +490,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyIssue(t, "blank approval reason", problem, "/reason", "blank")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Requests = "pending:staff:pending/4:confirmed"
 			return state
 		}},
@@ -548,7 +517,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyEqual(t, "approved response permissions", len(view.Permissions), 0)
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Taxpayer = "deregistered:1"
 			state.Requests = "approved:staff:pending/4:confirmed"
 			state.Types = "vat=closed:" + today
@@ -571,7 +540,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			requireJourneyEqual(t, "public status", answer.Status, "deregistered")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Taxpayer = "deregistered:1"
 			state.Requests = "approved:staff:pending/4:confirmed"
 			state.Types = "vat=closed:" + today
@@ -599,7 +568,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			journeyConflict(t, "amend terminal", amendment, "/taxpayer", "taxpayer_not_active")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Taxpayer = "deregistered:1"
 			state.Requests = "approved:staff:pending/4:confirmed"
 			state.Types = "vat=closed:" + today
@@ -641,7 +610,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 			}
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Taxpayer = "deregistered:1"
 			state.Requests = "approved:staff:pending/4:confirmed"
 			state.Types = "vat=closed:" + today
@@ -687,7 +656,7 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 				`SELECT status FROM taxpayer WHERE tin = $1`, fx.TIN), "deregistered")
 		}, func() deregistrationJourneyState {
 			state := cleared
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			state.Taxpayer = "deregistered:1"
 			state.Requests = "approved:staff:pending/4:confirmed"
 			state.Types = "vat=closed:" + today
@@ -712,7 +681,8 @@ func TestDeregistrationJourneyThroughProductionRoutes(t *testing.T) {
 // TestOwnerClosureJourneyThroughProductionRoutes follows J49 end to end over
 // the production router: the owner declares closure and sees the plain
 // blocking action; approval is refused before an officer confirms; Accounting
-// posts dated balance evidence and the daily recheck clears the blocker; the
+// posts a return and replaces it with a nil return, and the daily recheck
+// clears the blocker; the
 // owner withdraws and filing restoration is queued once; the owner declares
 // again, an officer confirms the documentary evidence, an independent checker
 // approves into archive, and a late withdrawal is refused.
@@ -751,7 +721,7 @@ func TestOwnerClosureJourneyThroughProductionRoutes(t *testing.T) {
 	cleared := blocked
 	cleared.Clearance = "cleared:"
 	cleared.Gates = "passed:zero_balance,passed:no_open_cases,passed:no_outstanding_returns"
-	cleared.BalanceSnapshots = 1
+	cleared.LedgerJournals = 2
 	cleared.OwnerClosures = "pending:"
 	withdrawn := cleared
 	withdrawn.Requests = "cancelled:owner:pending/1:blocked_missing_proof"
@@ -824,18 +794,13 @@ func TestOwnerClosureJourneyThroughProductionRoutes(t *testing.T) {
 				journeyBody(t, "approve unconfirmed owner closure", map[string]any{"revision": 1, "reason": "closure review"}))
 			journeyConflict(t, "approve unconfirmed owner closure", resp, "/review_state", "confirmation_required")
 		}, func() deregistrationJourneyState { return blocked }},
-		{"Accounting posts dated zero balance evidence", func(t *testing.T) {
+		{"Accounting posts a return and replaces it with a nil return, and the ledger answers a zero balance", func(t *testing.T) {
 			t.Helper()
-			path := "/api/v1/registrations/" + fx.VAT.Reference + "/balance-snapshots"
-			resp := journeyCall(t, a, "post owner balance snapshot", http.MethodPost, path, testTokenService,
-				balanceSnapshotBody(t, "post owner balance snapshot", a, "owner-491-balance"))
-			journeyStatus(t, "post owner balance snapshot", resp, http.StatusOK)
-			var snapshot balanceSnapshotView
-			journeyDecode(t, "post owner balance snapshot", resp, &snapshot)
-			requireJourneyEqual(t, "owner snapshot", snapshot.Registration+":"+snapshot.TaxType+":"+snapshot.SourceRevision, fx.VAT.Reference+":vat:owner-491-balance")
+			ledgerPostThenNilReplace(t, a, fx.VAT.Reference, "OWNER-491")
+			requireLedgerZero(t, a, fx.VAT.Reference)
 		}, func() deregistrationJourneyState {
 			state := blocked
-			state.BalanceSnapshots = 1
+			state.LedgerJournals = 2
 			return state
 		}},
 		{"the daily recheck clears the owner's blocker", func(t *testing.T) {

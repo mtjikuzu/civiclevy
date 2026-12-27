@@ -45,6 +45,8 @@ type j52TransferCase struct {
 type j52TransferWarning struct {
 	Source      string `json:"source"`
 	TaxType     string `json:"tax_type"`
+	BalanceKind string `json:"balance_kind,omitempty"`
+	Amount      string `json:"amount,omitempty"`
 	Unavailable bool   `json:"unavailable,omitempty"`
 }
 
@@ -343,6 +345,10 @@ func (j *j52Journey) refusesAcceptBeforeHandover(t *testing.T) {
 
 func (j *j52Journey) handsOver(t *testing.T) {
 	t.Helper()
+	// Accounting posts a return with tax due, so the ledger answers a debit the
+	// handover carries as a warning. Without a posting the answer would depend
+	// on when delivery opened the account.
+	a1sApplyHandoff(t, j.a, ledgerRegistration(t, j.a, j.fx.VAT.Reference).firstPosting("J52", 120000, ""))
 	body := journeyBody(t, "hand over", map[string]any{"revision": 1})
 	path := j52TransferPath(j.caseRef, "approve")
 	first := j.postWithKey("hand over", path,
@@ -371,7 +377,9 @@ func j52AssertHandedOver(t *testing.T, j *j52Journey, handed j52TransferCase) {
 	requireJourneyEqual(t, "handed warning count", len(handed.Warnings), 1)
 	requireJourneyEqual(t, "handed warning source",
 		handed.Warnings[0].Source+":"+handed.Warnings[0].TaxType, "balance:vat")
-	requireJourneyTrue(t, "handed balance warning is unavailable", handed.Warnings[0].Unavailable)
+	requireJourneyEqual(t, "handed balance warning",
+		handed.Warnings[0].BalanceKind+":"+handed.Warnings[0].Amount, a1sKindDebit+":"+a1sDebitAmount)
+	requireJourneyTrue(t, "handed balance warning is available", !handed.Warnings[0].Unavailable)
 	requireJourneyEqual(t, "handover history count", readJSONCount(t, j.a.store,
 		`SELECT count(*) FROM history_record WHERE target = $1 AND action = $2`,
 		j.caseRef, j52ActionHandedOver), int64(1))
@@ -392,7 +400,9 @@ func (j *j52Journey) readsAcceptanceTaskAndDossier(t *testing.T) {
 	requireJourneyEqual(t, "task warning count", len(task.Warnings), 1)
 	requireJourneyEqual(t, "task warning source",
 		task.Warnings[0].Source+":"+task.Warnings[0].TaxType, "balance:vat")
-	requireJourneyTrue(t, "task balance warning is unavailable", task.Warnings[0].Unavailable)
+	requireJourneyEqual(t, "task balance warning",
+		task.Warnings[0].BalanceKind+":"+task.Warnings[0].Amount, a1sKindDebit+":"+a1sDebitAmount)
+	requireJourneyTrue(t, "task balance warning is available", !task.Warnings[0].Unavailable)
 	requireJourneyTrue(t, "task carries the handed-over evidence",
 		slices.Equal(task.EvidenceReferences, j.handedEvidence))
 	requireJourneyEqual(t, "office A acceptance tasks", len(j52AcceptanceTasks(t, j.a, j52TokenSupervisorA)), 0)

@@ -88,6 +88,7 @@ type testServer struct {
 	pack          *countrypack.Pack
 	writer        *audit.Writer
 	openedPeriods OpenedPeriodsFixture
+	ledger        *seededLedger
 	civilMu       sync.RWMutex
 	civilRecords  map[string]map[string]bool
 }
@@ -275,7 +276,9 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 	}
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
 	openedPeriods := newOpenedPeriodsPort()
+	ledger := newSeededLedger()
 	opts = append([]Option{
+		WithBalancePort(ledger),
 		WithFilingSimulation(newFilingSimulation()),
 		WithSuspensionFilingPort(newSuspensionFilingAdapter()),
 		WithOpenedPeriodsPort(openedPeriods),
@@ -302,8 +305,8 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 	s := &testServer{
 		store: st, svc: svc, partySvc: partySvc, dupSvc: dupSvc,
 		tinSvc: tinSvc, handler: handler, clock: c, pack: pack, writer: writer,
-		openedPeriods: openedPeriods,
-		civilRecords:  make(map[string]map[string]bool),
+		openedPeriods: openedPeriods, ledger: ledger,
+		civilRecords: make(map[string]map[string]bool),
 	}
 	civilSimulation := svc.simulations[civil]
 	baseMatch := civilSimulation.match

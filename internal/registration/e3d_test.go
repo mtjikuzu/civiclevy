@@ -35,7 +35,8 @@ func newE3dServerAt(t *testing.T, at time.Time, opts ...Option) *testServer {
 	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })
 	dupSvc := duplicate.NewService(st, pack, writer, c)
 	tinSvc := taxpayer.NewService(st, pack, writer, c)
-	opts = append(defaultFilingOptions(), opts...)
+	ledger := newSeededLedger()
+	opts = append(append([]Option{WithBalancePort(ledger)}, defaultFilingOptions()...), opts...)
 	svc := NewService(st, pack, dupSvc, testAllocator{svc: tinSvc}, writer, c, opts...)
 	regHandler := NewHandler(svc)
 	timelineHandler := audit.NewTimelineHandler(audit.NewTimelineService(st, writer, c))
@@ -54,7 +55,7 @@ func newE3dServerAt(t *testing.T, at time.Time, opts ...Option) *testServer {
 	s := &testServer{
 		store: st, svc: svc, partySvc: partySvc, dupSvc: dupSvc,
 		tinSvc: tinSvc, handler: handler, clock: c, pack: pack, writer: writer,
-		civilRecords: make(map[string]map[string]bool),
+		ledger: ledger, civilRecords: make(map[string]map[string]bool),
 	}
 	civilSimulation := svc.simulations[civil]
 	baseMatch := civilSimulation.match

@@ -99,15 +99,15 @@ func TestE5iBalanceWarnings(t *testing.T) {
 	fx, _, vat := newVATTransfer(t)
 	svc := fx.s.svc
 	q := svc.balanceQuery(vat, "vat", fixedInstant)
-	if _, ok := svc.balanceWarning(t.Context(), fx.s.store, q); ok {
+	if _, ok := svc.balanceWarning(t.Context(), q); ok {
 		t.Fatal("warning for zero")
 	}
 	seedBalance(t, fx.s, vat, debitBalance("10.00"))
-	if w, ok := svc.balanceWarning(t.Context(), fx.s.store, q); !ok || w.Amount != "10.00" || w.BalanceKind != BalanceKindDebit {
+	if w, ok := svc.balanceWarning(t.Context(), q); !ok || w.Amount != "10.00" || w.BalanceKind != BalanceKindDebit {
 		t.Fatalf("debit warning = %+v", w)
 	}
 	svc.balances = nil
-	if w, ok := svc.balanceWarning(t.Context(), fx.s.store, q); !ok || !w.Unavailable {
+	if w, ok := svc.balanceWarning(t.Context(), q); !ok || !w.Unavailable {
 		t.Fatalf("missing source = %+v", w)
 	}
 }

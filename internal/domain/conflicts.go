@@ -78,7 +78,6 @@ const (
 	ReasonSuspensionCaseClosed        Code = "suspension_case_closed"
 	ReasonSuspensionStateRefused      Code = "suspension_state_refused"
 	ReasonClearanceBlocked            Code = "clearance_blocked"
-	ReasonBalanceSnapshotConflict     Code = "balance_snapshot_conflict"
 	ReasonCheckNotExhausted           Code = "check_not_exhausted"
 	ReasonCheckStale                  Code = "check_stale"
 	ReasonCheckResultConflict         Code = "check_result_conflict"
@@ -261,7 +260,7 @@ func AllConflictReasons() []Code {
 		ReasonTypeStatusPending, ReasonTypeActivationBlocked, ReasonTypeNotDueForActivation, ReasonTypeStartPreventsClosure,
 		ReasonTypeOutsidePackValidity, ReasonTypeStateRefused, ReasonTypeStatusRefused, ReasonTypeStatusPaused,
 		ReasonSuspensionClearanceRequired, ReasonSuspensionLocked, ReasonSuspensionChecksStale, ReasonSuspensionCaseClosed,
-		ReasonSuspensionStateRefused, ReasonClearanceBlocked, ReasonBalanceSnapshotConflict, ReasonCheckNotExhausted,
+		ReasonSuspensionStateRefused, ReasonClearanceBlocked, ReasonCheckNotExhausted,
 		ReasonCheckStale, ReasonCheckResultConflict, ReasonOwnershipStateRefused, ReasonRoleAlreadyRegistered,
 		ReasonRoleChangePending, ReasonRoleChangeRefused, ReasonMandateCapReached, ReasonMandateStateRefused,
 		ReasonMandateExpired, ReasonMandateAlreadyExists, ReasonMandateKindNotConfigured, ReasonClientKindCap,

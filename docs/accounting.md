@@ -52,7 +52,7 @@ on port 8080 with fictional data. Use authenticated staff access in a deployment
 Start the transition build with `CIVICLEVY_ACCOUNTING_MODE=simulated ./transition`.
 Let startup apply migrations and load the chart. Check `GET /readyz` for
 `status` of `ready` and `accounting_mode` of `simulated`. On the first
-pass the real journal is empty. Leave `CIVICLEVY_BALANCE_SOURCE` unset.
+pass the real journal is empty. The registry's balance gates read this journal in every mode.
 
 ### 2. Import and compare
 
@@ -126,19 +126,22 @@ the import is incomplete, finish the checked import before retrying the upgrade.
 Preserve both tables as read-only evidence. The current build rejects
 `simulated` even on an empty database. Repeat the step 3 checks.
 
-### 6. Switch the registry separately
+### 6. The registry reads the ledger
 
-Keep the registry on its local balance adapter until cleared-payment evidence
-reaches this ledger. With `read_account` permission, read
-`GET /api/v1/balance-source-comparisons`. Require agreement for every
-snapshot at its cutoff. Investigate any difference or unavailable answer
-before setting `CIVICLEVY_BALANCE_SOURCE=accounting` and restarting. The
-pushed snapshot route remains available.
+The registry needs no switch of its own. Its suspension, deregistration,
+transfer and succession gates always ask this ledger for the balance, so a
+registration whose account is not open reports `balance_unavailable` and an
+unfinished import or reconciliation reports `balance_incomplete`. The ledger
+knows what is assessed from the first posting and what is paid only where
+payment evidence reaches it, so a ledger that holds no payment evidence
+reads assessed tax as still owed. The registry's former pushed snapshot route
+and `GET /api/v1/balance-source-comparisons` are gone: nothing in the service
+pushed a snapshot, so the comparison had nothing to compare.
 
 [Journey JL61](../test/e2e/ledger_cutover_test.go) rehearses the switch with
 the retained test double, a pending delivery and a refused handoff. See
 [ADR 0007](adr/0007-accounting-model.md#two-cutover-switches-d37) for the
-two independent switches.
+the cutover decisions.
 
 ## Filing handoff edge cases (A1x)
 
@@ -166,7 +169,7 @@ Gap with the receiver's fix: Filing's `liability_handoff` record stores no refus
 
 ## Registry suspension and transfer reading the ledger (A1s)
 
-With `CIVICLEVY_BALANCE_SOURCE=accounting` the registry's suspension clearance and office transfer gates read the Accounting balance query through the registry's own routes (`test/e2e/ledger_registry_gates_test.go`):
+The registry's suspension clearance and office transfer gates read the Accounting balance query through the registry's own routes (`test/e2e/ledger_registry_gates_test.go`):
 
 - A 1,200.00 debit reports `kind: debit`, `amount: 1200.00`, `unpaid: true`, the payment notice date and `source_revision`; once 30 days pass after the notice it escalates to Enforcement and the case stays blocked. Replacing the liability with a nil return reports an explicit `kind: none`, `amount: 0.00` answer with the account revision advanced, and the gate passes.
 - A credit of 100.00 with 30.00 reserved reports `credit: 100.00`, `reserved_credit: 30.00` and `available_credit: 70.00`, and routes the refund.
@@ -175,7 +178,7 @@ With `CIVICLEVY_BALANCE_SOURCE=accounting` the registry's suspension clearance a
 
 ### Tax posted but not yet due
 
-Assessed tax is effective on its due date (D6), so a posted return reads as `kind: none` before then. The balance answer carries the amount in `not_yet_due`: the posted debit not yet effective and not yet settled, net of any credit already recorded against it such as an amendment's reversal. A payment made before the due date settles the tax and the figure drops to zero. The registry carries the figure on both balance sources: the ledger-backed adapter copies it from the answer, and a pushed snapshot may state it as `not_yet_due` (zero when omitted, stored in `registration_balance_snapshot.not_yet_due_minor`). The balance-source comparison treats a differing figure as a disagreement.
+Assessed tax is effective on its due date (D6), so a posted return reads as `kind: none` before then. The balance answer carries the amount in `not_yet_due`: the posted debit not yet effective and not yet settled, net of any credit already recorded against it such as an amendment's reversal. A payment made before the due date settles the tax and the figure drops to zero. The registry's ledger adapter copies the figure from the answer, and an answer that omits it reads as zero.
 
 - Deregistration (including a tax type closure) does not pass while the figure is above zero. The balance gate fails with `posted_not_yet_due` and the entry names the amount. It is evaluated on the proposal, on the daily recheck and on approval, and it passes once the tax is paid. No refund request is raised while it is outstanding.
 - Suspension does not block. The balance check detail records `not_yet_due` beside the rest of the balance, so the officer decides.
