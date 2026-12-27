@@ -48,6 +48,8 @@ type HandoffReceiver struct {
 	Store   *Store
 	Intake  HandoffIntake
 	Service *Service
+	// RequireImport gates the live Accounting destination during cutover.
+	RequireImport bool
 }
 
 // SendEvent returns delivery errors to the dispatcher. A business refusal is
@@ -60,7 +62,7 @@ func (r HandoffReceiver) SendEvent(ctx context.Context, destination string, even
 		return domain.ErrMalformedPayload
 	}
 	return r.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := CheckImportMismatch(ctx, tx); err != nil {
+		if err := checkImport(ctx, tx, r.RequireImport); err != nil {
 			return err
 		}
 		result, err := r.Intake.Apply(ctx, tx, event.Data, r.post)

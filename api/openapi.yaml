@@ -249,6 +249,12 @@ info:
     - `upload_in_progress`
     - `job_running`
     - `totals_not_current`
+    - `period_not_ended`
+    - `previous_period_open`
+    - `difference_open`
+    - `bank_reconciliation_missing`
+    - `suspense_unreviewed`
+    - `trial_balance_unbalanced`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -5270,6 +5276,44 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/accounting-periods/{period}/closes:
+    post:
+      operationId: post_api_v1_accounting_periods_period_closes
+      tags: [Accounting]
+      summary: Submit an ended month for close
+      description: Supply the current period revision. Submission moves the month to closing and queues a period_close request. A running month returns 409 period_not_ended. The last fiscal month is reserved for year end.
+      x-access-policy:
+        roles: [accounting_supervisor]
+        ownership: maker
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting supervisors submit ended months for independent approval in their office.
+      parameters:
+        - { name: period, in: path, required: true, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }, example: '2026-11' }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountingRequestRevision' }
+            example: { revision: 1 }
+      responses:
+        '200':
+          description: Submitted close and its request revision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example: { id: 7, request_reference: AR-7, kind: period_close, maker: principal-accounting-supervisor-a, amount: '0.00', state: pending_approval, voucher_number: 27PC000001, revision: 2 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/accounting-periods/{period}/trial-balance:
     get:
       operationId: get_api_v1_accounting_periods_period_trial_balance
@@ -5894,7 +5938,7 @@ paths:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [accounting_officer, treasury_officer]
+        roles: [accounting_officer, treasury_officer, accounting_supervisor]
         ownership: maker
         office: staff_scope
         separation_of_duties: false
@@ -5935,7 +5979,7 @@ paths:
       operationId: post_api_v1_accounting_requests_request_decision
       tags: [Accounting]
       summary: Approve, reject or send back an accounting request
-      description: Each signer votes once. The final approval posts and completes the request atomically. Rejection and send-back require a nonblank reason.
+      description: Each signer votes once. The final approval posts and completes the request atomically. Rejection and send-back require a nonblank reason. A period_close approval can return 409 previous_period_open, difference_open, totals_not_current, trial_balance_unbalanced, bank_reconciliation_missing or suspense_unreviewed without recording the vote. Approval seals the month permanently.
       parameters:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -5986,7 +6030,7 @@ paths:
         - { name: request, in: path, required: true, schema: { type: string }, example: AR-7 }
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
-        roles: [accounting_officer, treasury_officer]
+        roles: [accounting_officer, treasury_officer, accounting_supervisor]
         ownership: maker
         office: staff_scope
         separation_of_duties: false
@@ -16265,6 +16309,12 @@ components:
         - upload_in_progress
         - job_running
         - totals_not_current
+        - period_not_ended
+        - previous_period_open
+        - difference_open
+        - bank_reconciliation_missing
+        - suspense_unreviewed
+        - trial_balance_unbalanced
 
     ForbiddenReason:
       type: string

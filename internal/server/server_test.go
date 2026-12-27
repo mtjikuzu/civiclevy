@@ -160,8 +160,8 @@ func (d detailingReadiness) Ready(context.Context) error {
 	return nil
 }
 
-func (d detailingReadiness) ReadinessDetails() map[string]string {
-	return d
+func (d detailingReadiness) ReadinessDetails(context.Context) (map[string]string, error) {
+	return d, nil
 }
 
 func TestReadyzReportsReadinessDetails(t *testing.T) {

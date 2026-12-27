@@ -27,6 +27,10 @@ const (
 	OutcomeAbandoned    = "abandoned"
 )
 
+// ErrReceiverStarting keeps a delivery pending through a startup gate, even
+// when the gate takes longer than the normal retry budget.
+var ErrReceiverStarting = errors.New("receiver starting")
+
 // ErrLeaseLost reports that a claim was reclaimed before its result was
 // recorded; the worker must not overwrite the newer claim.
 var ErrLeaseLost = errors.New("delivery lease lost")
@@ -475,11 +479,12 @@ func (d *Dispatcher) acknowledge(ctx context.Context, c claimedEvent) error {
 	})
 }
 
-func (d *Dispatcher) fail(ctx context.Context, c claimedEvent, errMsg string) (string, *time.Time, error) {
+func (d *Dispatcher) fail(ctx context.Context, c claimedEvent, cause error) (string, *time.Time, error) {
+	errMsg := cause.Error()
 	now := d.clock.Now().UTC()
 	outcome := OutcomeFailed
 	var next *time.Time
-	if c.attempt >= d.cfg.MaxAttempts {
+	if c.attempt >= d.cfg.MaxAttempts && !errors.Is(cause, ErrReceiverStarting) {
 		outcome = OutcomeDeadLettered
 	} else {
 		deadline := now.Add(d.cfg.RetryDelay(c.attempt))
