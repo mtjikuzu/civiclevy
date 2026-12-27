@@ -21,7 +21,6 @@ type ChargeRequest struct {
 	Basis, Due           domain.Money
 	Capped               bool
 	RunID                int64
-	silent               bool
 }
 
 func chargeKinds() map[string]string {
@@ -41,6 +40,7 @@ type chargePosting struct {
 	taxType                 string
 	postedMinor, previousID int64
 	entryID                 int64
+	silent                  bool
 }
 
 // PostCharge brings one component up to date in the caller's transaction.
@@ -50,7 +50,7 @@ func (s *Service) PostCharge(ctx context.Context, tx pgx.Tx, req ChargeRequest) 
 	if !ok {
 		return 0, ErrKindUnknown
 	}
-	post := chargePosting{ChargeRequest: req, service: s, tx: tx}
+	post := chargePosting{ChargeRequest: req, service: s, tx: tx, silent: s.silentCharges}
 	if err := post.lockAndRead(ctx); err != nil {
 		return 0, err
 	}

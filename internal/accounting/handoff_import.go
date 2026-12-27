@@ -162,7 +162,10 @@ func (r HandoffReceiver) importHandoff(ctx context.Context, tx pgx.Tx, history H
 		return err
 	}
 	result, err := r.Intake.Apply(ctx, tx, payload, func(ctx context.Context, tx pgx.Tx, request LiabilityHandoffRequested) (int64, error) {
-		return r.Service.postHandoff(ctx, tx, request, ack.journalReference)
+		// Keep nested charge postings silent without changing the live receiver.
+		service := *r.Service
+		service.silentCharges = true
+		return service.postHandoff(ctx, tx, request, ack.journalReference)
 	})
 	if err != nil {
 		return err

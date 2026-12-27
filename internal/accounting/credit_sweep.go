@@ -209,7 +209,7 @@ func sweepOneAccount(ctx context.Context, tx pgx.Tx, poster journalPoster,
 	}
 	at := poster.clock.Now().UTC().Truncate(time.Microsecond)
 	if !params.Preview {
-		if err := bringQueuedRecalculations(ctx, tx, pack, at, ids); err != nil {
+		if err := bringQueuedRecalculations(ctx, tx, pack, at, ids, false); err != nil {
 			return "", err
 		}
 	}

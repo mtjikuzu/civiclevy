@@ -133,7 +133,7 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err := l.recordAssessment(ctx, tx, r, j, entries); err != nil {
 		return postedJournal{}, err
 	}
-	if err := p.postLateFilingPenalty(ctx, tx, l, r, req.Silent); err != nil {
+	if err := p.postLateFilingPenalty(ctx, tx, l, r); err != nil {
 		return postedJournal{}, err
 	}
 	return j, nil

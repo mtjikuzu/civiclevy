@@ -274,3 +274,29 @@ func TestHandoffImportRequiresDependencies(t *testing.T) {
 		t.Fatalf("unconfigured import = %v", err)
 	}
 }
+
+func TestHandoffImportSilencesQueuedRecalculation(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	latePaymentAssessment(t, f, "IMPORT-DEBT", recalculationStart)
+	bringInterest(t, f, latePaymentCharges(t, f), "2026-01-20")
+	f.payValue(t, "IMPORT-PAY", backdatedValueDay, 400_000)
+	const countEvents = "SELECT count(*) FROM outbox"
+	before := importCount(t, f.store, countEvents)
+
+	payload := f.Handoff("IMPORT-CREDIT", -10_000)
+	payload["period_start"], payload["period_end"] = "2025-12-01", "2026-01-01"
+	ack := handoffImportAck{
+		handoff: payload[handoffReferenceField].(string), journal: "JRN-000888",
+		business: payload["entries"].([]acctest.Payload)[0]["business_reference"].(string),
+		payload:  handoffJSON(t, payload),
+	}
+	seedImportAcknowledgements(t, f.store, []handoffImportAck{ack})
+	_, err := f.receiver().Import(t.Context(), mapHandoffHistory{ack.handoff: ack.payload})
+	requireImportSuccess(t, err, "import credit")
+	assertQuery(t, f, `SELECT EXISTS (SELECT FROM ledger_entry WHERE kind='interest_reversal')
+		AND EXISTS (SELECT FROM recalculation WHERE done_at IS NOT NULL)`)
+	if after := importCount(t, f.store, countEvents); after != before {
+		t.Fatalf("recalculation during import changed outbox size from %d to %d", before, after)
+	}
+}

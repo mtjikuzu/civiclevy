@@ -112,7 +112,7 @@ func (p journalPoster) postJournal(ctx context.Context, tx pgx.Tx, req journalRe
 	}
 	at := p.clock.Now().UTC().Truncate(time.Microsecond)
 	if (req.AllocateCredits || req.AdvanceApplication != nil) && !req.onlyNewPrincipal() {
-		if err := bringQueuedRecalculations(ctx, tx, p.pack, at, accounts); err != nil {
+		if err := bringQueuedRecalculations(ctx, tx, p.pack, at, accounts, req.Silent); err != nil {
 			return postedJournal{}, fmt.Errorf("bring queued recalculations up to date: %w", err)
 		}
 	}
