@@ -54,6 +54,9 @@ func (s *Requests) Handler() *httproute.Mux {
 	if s.writeOffs != nil {
 		mux.Handle(WriteOffsPath, s.route(writeOffKind), write)
 	}
+	if s.reinstatements != nil {
+		mux.Handle(ReinstatementsPath, s.route(reinstatementKind), write)
+	}
 	if s.adjustments != nil {
 		mux.Handle(AdjustmentsPath, s.route(draftState), write)
 	}
@@ -121,6 +124,9 @@ func routeChange(r *http.Request, p auth.Principal, next string) requestChange {
 	if next == waiverKind || next == writeOffKind || next == penaltyKind || next == extensionKind {
 		c.kind, c.liability = next, r.PathValue("liability")
 	}
+	if next == reinstatementKind {
+		c.kind, c.writeOff = next, r.PathValue("write_off")
+	}
 	if next == suspenseClearanceKind {
 		c.kind, c.suspense = suspenseClearanceKind, r.PathValue("item")
 	}
@@ -166,8 +172,8 @@ func (s *Requests) changeHTTP(w http.ResponseWriter, r *http.Request, next strin
 		s.waiverHTTP(w, r)
 		return
 	}
-	if next == writeOffKind {
-		s.writeOffHTTP(w, r)
+	if next == writeOffKind || next == reinstatementKind {
+		s.writeOffHTTP(w, r, next)
 		return
 	}
 	if next == suspenseClearanceKind {

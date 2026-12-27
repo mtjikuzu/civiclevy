@@ -145,6 +145,12 @@ func TestWriteOffChiefTierStaysPendingAndExtinguishedDebtLeavesHeading(t *testin
 	if len(interim.WrittenOff) != 0 {
 		t.Fatalf("extinguished write-off listed = %+v", interim.WrittenOff)
 	}
+	journal, _ := entryJournal(t, p.store, writeOffKind, draft.Reference)
+	reversalDraft := saveReversalDraft(t, f, journal, draft.Reference)
+	f.call(t, f.maker, RequestsPath+reversalDraft.Reference+submitPath, revOne, 422, "kind_not_reversible")
+	back := saveReinstatement(t, f, "{}")
+	f.call(t, f.maker, RequestsPath+back.Reference+submitPath, revOne, 409, "write_off_extinguished")
+	f.assertCounts(t, 2, 2)
 }
 
 func TestWriteOffRefusedWhileLiabilityUnderHold(t *testing.T) {
@@ -209,6 +215,9 @@ func TestWriteOffRequestKindHelpers(t *testing.T) {
 	}
 	if err := s.applyWriteOff(t.Context(), MovementInstruction{Kind: writeOffKind, Source: accountingSource}); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("malformed write-off = %v", err)
+	}
+	if err := s.applyReinstatement(t.Context(), MovementInstruction{Kind: reinstatementMovement, Source: accountingSource}); !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("malformed reinstatement = %v", err)
 	}
 }
 
@@ -284,6 +293,18 @@ func TestWriteOffClearsEveryOpenComponent(t *testing.T) {
 		AND (SELECT bool_and(debit_minor=credit_minor) FROM liability_balance WHERE liability_id=42)`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("multi-component write-off = %t, %v", ok, err)
+	}
+	checkLiabilityProjection(t, p.store)
+
+	back := saveReinstatement(t, f, "{}")
+	path = RequestsPath + back.Reference
+	f.submitVoucher(t, path, revOne, nextW1Voucher)
+	f.call(t, checker(firstSigner, supervisorRole), path+decisionPath, approveTwo, 200, "")
+	err = p.store.QueryRow(t.Context(), `SELECT
+		(SELECT debit_minor-credit_minor FROM liability_balance WHERE liability_id=42 AND component='TAXLB')=30000
+		AND (SELECT debit_minor-credit_minor FROM liability_balance WHERE liability_id=42 AND component='INTRES')=10000`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("reinstated components = %t, %v", ok, err)
 	}
 	checkLiabilityProjection(t, p.store)
 }

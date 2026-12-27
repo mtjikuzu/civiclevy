@@ -80,7 +80,9 @@ func movementKinds() map[string]movementKind {
 	pair(penaltyKind, "penalty_reversal", accounting)
 	pair(waiverKind, "waiver_reversal", accounting)
 	pair(adjustmentKind, "adjustment_reversal", accounting)
-	pair("write_off", "write_off_reinstatement", accounting)
+	// A write-off can only be undone by its dedicated tier-checked journal.
+	kinds[writeOffKind] = movementKind{source: accounting, reversal: reinstatementMovement}
+	kinds[reinstatementMovement] = movementKind{source: accounting}
 	pair("suspense_clearance", "suspense_clearance_reversal", accounting)
 	pair(dishonourKind, "dishonour_penalty_reversal", accounting)
 	pair(setOffKind, "set_off_reversal", accounting)
