@@ -484,9 +484,8 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 		restored.Entries[1].VersionNo != 1 || restored.Entries[1].Amount != "-60000.00" {
 		t.Fatalf("restored cancellation handoff entries = %+v", restored.Entries)
 	}
-	foundHold := restored.RefundVerifyHold
-	if foundHold {
-		t.Fatalf("restored refund handoff refund_verify_hold = true; Filing defect expected false")
+	if !restored.RefundVerifyHold {
+		t.Fatalf("restored refund handoff refund_verify_hold = false, want true like the original")
 	}
 	var refundFlag bool
 	if err := a.filingStore.QueryRow(t.Context(),
@@ -509,8 +508,18 @@ func TestA1xRestoredRefundReturnHandoffFlagThroughFilingAPI(t *testing.T) {
 		t.Fatalf("count restored credits: %v", err)
 	}
 	if creditRefs != 1 {
-		t.Fatalf("restored assessment credits = %d, want 1; refund_verify_hold found %t",
-			creditRefs, foundHold)
+		t.Fatalf("restored assessment credits = %d, want 1", creditRefs)
+	}
+	var activeHolds int
+	if err := a.accountingStore.QueryRow(t.Context(),
+		`SELECT count(*) FROM accounting.hold h
+		 JOIN accounting.credit c ON c.id = h.credit_id
+		 WHERE c.origin_reference = $1 AND h.kind = 'refund_verify' AND h.state = 'active'`,
+		restored.Entries[1].BusinessReference).Scan(&activeHolds); err != nil {
+		t.Fatalf("count restored refund holds: %v", err)
+	}
+	if activeHolds != 1 {
+		t.Fatalf("restored refund credit active verification holds = %d, want 1", activeHolds)
 	}
 }
 

@@ -76,6 +76,7 @@ type cancellationVersionFacts struct {
 	assessedMinor int64
 	currency      string
 	lateness      LiabilityHandoffLateness
+	refundFlag    bool
 }
 
 type cancellationHandoffEntry struct {
@@ -295,6 +296,10 @@ func (s *RequestService) planCancellationHandoff(ctx context.Context, tx pgx.Tx,
 		input: assessmentInput{
 			view: AssessmentView{Lateness: header.lateness},
 			now:  d.now,
+			// A restored version is posted again, so its handoff carries the
+			// hold its original posting carried. A cancellation that restores
+			// nothing only reverses, and has no posting to hold.
+			refundHold: restored > 0 && header.refundFlag,
 		},
 		entries: entries,
 	}, nil
@@ -367,12 +372,12 @@ func loadCancellationVersionFacts(ctx context.Context, tx pgx.Tx,
 	var rawLateness []byte
 	err := tx.QueryRow(ctx,
 		`SELECT v.filed_at, v.filed_on, a.assessed_tax_due, a.currency,
-		        COALESCE(a.lateness, '{}'::jsonb)
+		        COALESCE(a.lateness, '{}'::jsonb), COALESCE(a.refund_flag, false)
 		 FROM return_version v
 		 JOIN assessment a ON a."return" = v."return" AND a.version_no = v.version_no
 		 WHERE v."return" = $1 AND v.version_no = $2`,
 		returnRef, versionNo).Scan(&facts.filedAt, &facts.filedOn,
-		&facts.assessedMinor, &facts.currency, &rawLateness)
+		&facts.assessedMinor, &facts.currency, &rawLateness, &facts.refundFlag)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return cancellationVersionFacts{}, fmt.Errorf(
 			"cancellation version %s/v%d has no assessment", returnRef, versionNo)
