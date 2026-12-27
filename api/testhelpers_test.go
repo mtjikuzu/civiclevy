@@ -159,6 +159,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.CashLineBankReferencePath, chart),
 		server.WithRoute(accounting.BankStatementsPath, bankStatements),
 		server.WithRoute(accounting.BankStatementPath, bankStatements),
+		server.WithRoute(accounting.BankStatementLineMatchPath, bankStatements),
+		server.WithRoute(accounting.BankStatementLineExplanationPath, bankStatements),
 		server.WithRoute(accounting.PeriodPath, periods),
 		server.WithRoute(accounting.TrialBalancePath, periods),
 		server.WithRoute(accounting.BalanceSourceComparisonsPath, balanceSources),

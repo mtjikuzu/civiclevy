@@ -1488,8 +1488,8 @@ paths:
                 state: loaded
                 revision: 1
                 lines:
-                  - { entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unmatched, revision: 1 }
-                  - { entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unmatched, revision: 1 }
+                  - { line_reference: '1', entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unexplained, revision: 1 }
+                  - { line_reference: '2', entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unexplained, revision: 1 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -1536,11 +1536,155 @@ paths:
                 state: loaded
                 revision: 1
                 lines:
-                  - { entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unmatched, revision: 1 }
-                  - { entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unmatched, revision: 1 }
+                  - { line_reference: '1', entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unexplained, revision: 1 }
+                  - { line_reference: '2', entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unexplained, revision: 1 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/bank-statement-lines/{line}/match:
+    post:
+      operationId: post_api_v1_bank_statement_lines_line_match
+      tags: [Accounting]
+      summary: Manually match a bank statement line to one or more cash lines
+      description: A treasury officer matches one statement line to one or several unmatched cash lines on the same bank account whose signed amounts sum to the statement line amount. Every match is a manual row and the statement line becomes matched. A sum that differs answers 422 match_amount_mismatch at /ledger_lines; a statement line or cash line that already has a live match answers 409 line_already_matched; a line inside an approved reconciliation answers 409 reconciliation_locked.
+      parameters:
+        - name: line
+          in: path
+          required: true
+          description: Bank statement line reference from the statement read. An unknown or non-positive reference returns 404.
+          schema: { type: string }
+          example: '1'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers with reconcile_bank permission match or unmatch a bank statement line in their assigned office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BankStatementLineMatchRequest' }
+            example:
+              ledger_lines: ['1', '2']
+      responses:
+        '200':
+          description: The statement line after matching, with its live matched cash line references
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankStatementLine' }
+              example:
+                line_reference: '1'
+                entry_reference: E-001
+                value_on: '2026-02-10'
+                amount: '900.00'
+                reference_text: Receipt from TP-1
+                state: matched
+                ledger_lines: ['1', '2']
+                revision: 2
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    delete:
+      operationId: delete_api_v1_bank_statement_lines_line_match
+      tags: [Accounting]
+      summary: Remove the live match of a bank statement line
+      description: Removes every live match of a bank statement line that is not inside an approved reconciliation and returns the line as unexplained. Matching rows stay as history and the removal is appended. A line inside an approved reconciliation answers 409 reconciliation_locked.
+      parameters:
+        - name: line
+          in: path
+          required: true
+          description: Bank statement line reference from the statement read. An unknown or non-positive reference returns 404.
+          schema: { type: string }
+          example: '1'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers with reconcile_bank permission match or unmatch a bank statement line in their assigned office.
+      responses:
+        '200':
+          description: The statement line after removing its match
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankStatementLine' }
+              example:
+                line_reference: '1'
+                entry_reference: E-001
+                value_on: '2026-02-10'
+                amount: '900.00'
+                reference_text: Receipt from TP-1
+                state: unexplained
+                revision: 3
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/bank-statement-lines/{line}/explanation:
+    post:
+      operationId: post_api_v1_bank_statement_lines_line_explanation
+      tags: [Accounting]
+      summary: Mark a bank statement line as an explained difference
+      description: A treasury officer records why an unmatched statement line differs from the cash journal. The line becomes explained with a non-blank reason and no receipt is created. A matched line answers 409 line_already_matched and a line inside an approved reconciliation answers 409 reconciliation_locked.
+      parameters:
+        - name: line
+          in: path
+          required: true
+          description: Bank statement line reference from the statement read. An unknown or non-positive reference returns 404.
+          schema: { type: string }
+          example: '2'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers with reconcile_bank permission mark a bank statement line as an explained difference in their assigned office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BankStatementLineExplanationRequest' }
+            example:
+              reason: Bank charge awaiting its voucher
+      responses:
+        '200':
+          description: The statement line marked as an explained difference
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankStatementLine' }
+              example:
+                line_reference: '2'
+                entry_reference: E-002
+                value_on: '2026-02-11'
+                amount: '-4.50'
+                reference_text: Bank fee
+                state: explained
+                explained_reason: Bank charge awaiting its voucher
+                revision: 2
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/pack:
@@ -14437,15 +14581,36 @@ components:
           items: { $ref: '#/components/schemas/BankStatementLine' }
     BankStatementLine:
       type: object
-      required: [entry_reference, value_on, amount, reference_text, state, revision]
+      required: [line_reference, entry_reference, value_on, amount, reference_text, state, revision]
       properties:
+        line_reference: { type: string, description: 'Bank statement line reference used by the match and explanation routes.', example: '1' }
         entry_reference: { type: string }
         batch_entry_reference: { type: string, description: Entry reference of the batch line that an itemised line belongs to. }
         value_on: { type: string, format: date }
         amount: { type: string, description: Signed decimal amount at the pack scale. }
         reference_text: { type: string }
-        state: { type: string, enum: [unmatched] }
+        state: { type: string, enum: [unexplained, matched, explained], description: 'Unexplained when no live match or explanation exists, matched when matched to cash lines, explained when an explained difference reason is recorded.' }
+        explained_reason: { type: string, description: Reason recorded for an explained difference. }
+        ledger_lines:
+          type: array
+          items: { type: string }
+          description: Cash line references currently matched to this statement line.
         revision: { type: integer, minimum: 1 }
+    BankStatementLineMatchRequest:
+      type: object
+      required: [ledger_lines]
+      properties:
+        ledger_lines:
+          type: array
+          minItems: 1
+          items: { type: string }
+          description: Cash line references whose signed amounts sum to the statement line amount.
+          example: ['1', '2']
+    BankStatementLineExplanationRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, description: 'Why the statement line is an explained difference.', example: Bank charge awaiting its voucher }
     TaxpayerAccount:
       type: object
       required: [account_reference, registration_reference, taxpayer_reference, tax_type, currency, revision]
