@@ -19,6 +19,7 @@ const planReference = "PLAN-1"
 
 type planReplies struct {
 	booked  []PlanBooked
+	unwound []PlanJournal
 	refused []InstructionRefused
 }
 
@@ -26,6 +27,10 @@ func (r *planReplies) activations(f assessmentFixture) PlanActivations {
 	return PlanActivations{Store: f.store, Pack: f.Pack, Clock: f.Clock,
 		PublishBooked: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply PlanBooked) error {
 			r.booked = append(r.booked, reply)
+			return nil
+		},
+		PublishUnwound: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply PlanJournal) error {
+			r.unwound = append(r.unwound, reply)
 			return nil
 		},
 		PublishRefusal: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply InstructionRefused) error {
@@ -263,7 +268,7 @@ func TestPlanActivationRequiresDeliveryIdentityAndPlan(t *testing.T) {
 		t.Fatalf("activation without plan = %v", err)
 	}
 	handlers := PlanHandlers()
-	if len(handlers) != 2 {
+	if len(handlers) != 5 {
 		t.Fatalf("plan handlers = %+v", handlers)
 	}
 	for _, h := range handlers {

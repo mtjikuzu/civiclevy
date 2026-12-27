@@ -46,19 +46,30 @@ type PlanActivations struct {
 	Pack           *countrypack.Pack
 	Clock          clock.Clock
 	PublishBooked  func(context.Context, pgx.Tx, string, time.Time, PlanBooked) error
+	PublishUnwound func(context.Context, pgx.Tx, string, time.Time, PlanJournal) error
 	PublishRefusal publishRefusal
 }
 
-// PlanHandlers registers the two movement kinds of a plan activation. Both
-// post in the one journal that Activate builds, so neither is dispatched alone.
+// PlanHandlers registers the movement kinds of a plan activation and of a
+// plan termination. The kinds of each post in the one journal that Activate or
+// Terminate builds, so none is dispatched alone. A termination's penalty is
+// the ordinary penalty kind, posted on the accelerated liability.
 func PlanHandlers() []MovementHandler {
 	handle := func(ctx context.Context, in MovementInstruction) error {
-		if in.plan == nil {
-			return domain.ErrMalformedPayload
+		switch {
+		case in.plan != nil:
+			return in.plan.post(ctx)
+		case in.unwind != nil:
+			return in.unwind.post(ctx)
 		}
-		return in.plan.post(ctx)
+		return domain.ErrMalformedPayload
 	}
-	return []MovementHandler{{Kind: planCapitalKind, Handle: handle}, {Kind: planInterestKind, Handle: handle}}
+	kinds := []string{planCapitalKind, planInterestKind, planCapitalReversalKind, planInterestReversal, penaltyKind}
+	handlers := make([]MovementHandler, len(kinds))
+	for i, kind := range kinds {
+		handlers[i] = MovementHandler{Kind: kind, Handle: handle}
+	}
+	return handlers
 }
 
 type planCover struct {
@@ -105,7 +116,7 @@ func parsePlan(pack *countrypack.Pack, in *paymentcontract.PlanActivated) (planR
 	for _, c := range in.CoveredLiabilities {
 		value, ok := minor(c.Amount)
 		if !ok {
-			return req, "amount_scale_invalid", nil
+			return req, handoffRefusalAmountScaleInvalid, nil
 		}
 		req.Covered = append(req.Covered, planCover{c.LiabilityReference, value})
 	}
@@ -113,7 +124,7 @@ func parsePlan(pack *countrypack.Pack, in *paymentcontract.PlanActivated) (planR
 		capital, ok := minor(i.Capital)
 		interest, okInterest := minor(i.Interest)
 		if !ok || !okInterest {
-			return req, "amount_scale_invalid", nil
+			return req, handoffRefusalAmountScaleInvalid, nil
 		}
 		req.Instalments = append(req.Instalments, planInstalment{i.Number, i.DueDate, capital, interest})
 	}

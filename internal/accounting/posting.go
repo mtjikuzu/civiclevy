@@ -206,9 +206,10 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 	if req.Entries[0].Kind == setOffKind {
 		return settleCredit(ctx, tx, j, j.EntryIDs[0], req.Entries[0].BusinessReference, setOffKind)
 	}
-	if req.Entries[0].Kind == planCapitalKind {
-		// Only the covered receivables settle. The instalment liabilities opened here stay open.
-		return settleCreditSide(ctx, tx, j, j.EntryIDs[0], req.Entries[0].BusinessReference, planCapitalKind, "credit")
+	if kind := req.Entries[0].Kind; kind == planCapitalKind || kind == planCapitalReversalKind {
+		// Activation settles only the covered receivables, and the instalment liabilities it opens stay open.
+		// Termination settles only the instalments it reverses, and the accelerated liability stays open.
+		return settleCreditSide(ctx, tx, j, j.EntryIDs[0], req.Entries[0].BusinessReference, kind, "credit")
 	}
 	if len(req.PaymentReleases) > 0 {
 		return recordPaymentReleases(ctx, tx, j, req.PaymentReleases)
