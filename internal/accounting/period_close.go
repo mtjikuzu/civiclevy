@@ -26,8 +26,8 @@ type periodClose struct {
 
 // Draft creation and submission are one command. Even a failed submission
 // leaves neither a private draft nor a voucher number behind.
-func (s *Requests) submitClose(ctx context.Context, actor auth.Principal, correlation string, d periodClose) (Request, error) {
-	c := requestChange{actor: actor, correlation: correlation, kind: periodCloseKind, next: draftState}
+func (s *Requests) submitClose(ctx context.Context, actor auth.Principal, correlation, kind string, d any) (Request, error) {
+	c := requestChange{actor: actor, correlation: correlation, kind: kind, next: draftState}
 	var result Request
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.authorize(actor, closePeriod); err != nil {
@@ -173,7 +173,7 @@ func (s *Requests) checkClose(ctx context.Context, tx pgx.Tx, month string) erro
 		return err
 	}
 	if !report.balanced() {
-		return domain.NewConflict(domain.ReasonTrialBalanceUnbalanced, periodPointer, "The trial balance or its taxpayer controls do not agree.")
+		return unbalancedTrial()
 	}
 	if missing {
 		return domain.NewConflict(domain.ReasonBankReconciliationMissing, periodPointer, "Each bank account needs approved reconciliation through month end.")
@@ -182,6 +182,10 @@ func (s *Requests) checkClose(ctx context.Context, tx pgx.Tx, month string) erro
 		return domain.NewConflict(domain.ReasonSuspenseUnreviewed, periodPointer, "Review the outstanding suspense alert.")
 	}
 	return nil
+}
+
+func unbalancedTrial() error {
+	return domain.NewConflict(domain.ReasonTrialBalanceUnbalanced, periodPointer, "The trial balance or its taxpayer controls do not agree.")
 }
 
 func (b TrialBalance) balanced() bool {

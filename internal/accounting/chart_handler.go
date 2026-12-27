@@ -37,6 +37,9 @@ func NewPeriodHandler(st *Store, pack *countrypack.Pack, writer *audit.Writer) h
 	trial := reader
 	trial.kind = trialBalanceKind
 	mux.Handle(TrialBalancePath, trial.serve, trial.access("trial balances"))
+	year := reader
+	year.kind = yearCloseKind
+	mux.Handle(FiscalYearPath, year.serve, year.access("fiscal year closes"))
 	return mux
 }
 
@@ -89,6 +92,8 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 		key = r.PathValue("bank_account")
 	case journalKind:
 		key = r.PathValue("journal_reference")
+	case yearCloseKind:
+		key = r.PathValue("year")
 	case periodKind, trialBalanceKind:
 		key = r.PathValue("period")
 	}

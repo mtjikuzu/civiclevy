@@ -20,12 +20,16 @@ func (s *Requests) mountPeriodCloses(mux *httproute.Mux) error {
 	if err != nil {
 		return err
 	}
-	submit := idempotency.New(s.store).WithReplayRefresh(s.replayMakerRequest(closePeriod)).Handler(http.HandlerFunc(s.submitCloseHTTP))
-	mux.Handle(PeriodClosesPath, s.protect(http.MethodPost, "", submit), httproute.POST(httproute.Access{
-		Roles: s.pack.Permissions[closePeriod], Ownership: makerScope, Office: staffScope, RequiresPrincipal: true,
-		Description: "Accounting supervisors submit ended months for independent approval in their office.",
-	}))
+	s.mountClose(mux, PeriodClosesPath, s.submitCloseHTTP, "Accounting supervisors submit ended months for independent approval in their office.")
 	return nil
+}
+
+func (s *Requests) mountClose(mux *httproute.Mux, path string, handle http.HandlerFunc, description string) {
+	submit := idempotency.New(s.store).WithReplayRefresh(s.replayMakerRequest(closePeriod)).Handler(handle)
+	mux.Handle(path, s.protect(http.MethodPost, "", submit), httproute.POST(httproute.Access{
+		Roles: s.pack.Permissions[closePeriod], Ownership: makerScope, Office: staffScope, RequiresPrincipal: true,
+		Description: description,
+	}))
 }
 
 func (s *Requests) submitCloseHTTP(w http.ResponseWriter, r *http.Request) {
@@ -42,7 +46,7 @@ func (s *Requests) submitCloseHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	actor, _ := auth.PrincipalFrom(ctx)
-	result, err := s.submitClose(ctx, actor, api.RequestID(ctx), periodClose{Period: r.PathValue("period"), Revision: body.Revision})
+	result, err := s.submitClose(ctx, actor, api.RequestID(ctx), periodCloseKind, periodClose{Period: r.PathValue("period"), Revision: body.Revision})
 	result.Payload = nil
 	writeRequestResult(w, r, result, err)
 }

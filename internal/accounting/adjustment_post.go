@@ -78,7 +78,7 @@ func (s *Requests) recordOfficerJournal(ctx context.Context, tx pgx.Tx, in Movem
 	digest := fmt.Sprintf("%x", sha256.Sum256(r.Payload))
 	digests := []string{digest}
 	req := journalRequest{Actor: action.Actor.ID, Office: string(action.Actor.Office), Correlation: action.Correlation,
-		Entries: []postingEntry{entry}, Voucher: r.VoucherNumber, ReasonCode: plan.reason, Evidence: plan.evidence}
+		yearEndPeriod: plan.yearEndPeriod, Entries: []postingEntry{entry}, Voucher: r.VoucherNumber, ReasonCode: plan.reason, Evidence: plan.evidence}
 	previous, err := replayJournal(ctx, tx, req.Entries, digests)
 	if err != nil || previous.ID != 0 {
 		return err
