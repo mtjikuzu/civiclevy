@@ -61,10 +61,17 @@ func NewStatementIssueHandler(st *Store, pack *countrypack.Pack, c clock.Clock, 
 	return mux
 }
 
-func (h *statementIssueHandler) create(w http.ResponseWriter, r *http.Request) {
+func allowStatementMethod(w http.ResponseWriter, r *http.Request, method string) bool {
 	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodPost {
-		writeMethodNotAllowed(w, r, http.MethodPost)
+	if r.Method != method {
+		writeMethodNotAllowed(w, r, method)
+		return false
+	}
+	return true
+}
+
+func (h *statementIssueHandler) create(w http.ResponseWriter, r *http.Request) {
+	if !allowStatementMethod(w, r, http.MethodPost) {
 		return
 	}
 	actor, ok := auth.PrincipalFrom(r.Context())
@@ -87,9 +94,7 @@ func (h *statementIssueHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *statementIssueHandler) read(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, r, http.MethodGet)
+	if !allowStatementMethod(w, r, http.MethodGet) {
 		return
 	}
 	actor, ok := auth.PrincipalFrom(r.Context())
@@ -156,9 +161,7 @@ func acceptsStatementPDF(header string) bool {
 }
 
 func (h *statementIssueHandler) verify(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if r.Method != http.MethodGet {
-		writeMethodNotAllowed(w, r, http.MethodGet)
+	if !allowStatementMethod(w, r, http.MethodGet) {
 		return
 	}
 	s := h.issuer
