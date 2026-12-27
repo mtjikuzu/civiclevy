@@ -49,7 +49,8 @@ func TestAccountingMigrations(t *testing.T) {
 		"00031_earmark.sql",
 		"00032_account_snapshot.sql",
 		"00033_suspense_clearance.sql",
-		"00034_charge_relief.sql",
+		"00034_bank_match.sql",
+		"00035_charge_relief.sql",
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("accounting migrations = %v, want %v", entries, want)
@@ -81,8 +82,8 @@ func TestAccountingInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version, err := st.SchemaVersion(ctx); err != nil || version != 34 {
-			t.Fatalf("Accounting version = %d, %v, want 34", version, err)
+		if version, err := st.SchemaVersion(ctx); err != nil || version != 35 {
+			t.Fatalf("Accounting version = %d, %v, want 35", version, err)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("Accounting migration history changed from %s to %s", before, after)

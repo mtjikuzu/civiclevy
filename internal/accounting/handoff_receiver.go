@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,31 @@ const (
 	handoffRequestedType = "io.civiclevy.filing." + handoffMessage
 	handoffDestination   = "accounting"
 )
+
+// handoffRefusalErrors are the replay and reversal failures the receiver
+// answers with a business refusal instead of retrying delivery.
+var handoffRefusalErrors = []error{
+	ErrBusinessReferenceConflict,
+	errReversalTargetNotPosted,
+	errReversalAlreadyApplied,
+}
+
+// HandoffRefusalReasons returns every refusal reason the real handoff receiver
+// answers a handoff with, sorted by name.
+func HandoffRefusalReasons() []string {
+	reasons := []string{
+		handoffRefusalAmountScaleInvalid,
+		handoffRefusalHandoffReference,
+		handoffRefusalPeriodInvalid,
+		handoffRefusalTaxTypeUnknown,
+		ErrCurrencyNotLedgerCurrency.Error(),
+	}
+	for _, err := range handoffRefusalErrors {
+		reasons = append(reasons, err.Error())
+	}
+	slices.Sort(reasons)
+	return reasons
+}
 
 // HandoffReceiver commits Filing's instruction and its reply together.
 type HandoffReceiver struct {
@@ -35,7 +61,7 @@ func (r HandoffReceiver) SendEvent(ctx context.Context, destination string, even
 	}
 	return r.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		result, err := r.Intake.Apply(ctx, tx, event.Data, r.post)
-		for _, reason := range []error{ErrBusinessReferenceConflict, errReversalTargetNotPosted, errReversalAlreadyApplied} {
+		for _, reason := range handoffRefusalErrors {
 			if errors.Is(err, reason) {
 				result.Refusal = reason.Error()
 				err = result.recordRefusal(ctx, tx, r.Intake.Clock.Now())

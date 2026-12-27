@@ -140,6 +140,9 @@ func addCashReference(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, p 
 	if tag.RowsAffected() == 0 {
 		return result, domain.NewConflict(bankReferencePresent, cashLineField, "The cash line already has a bank reference.")
 	}
+	if err := matchBankAccount(ctx, tx, pack, bank, string(p.ID)); err != nil {
+		return result, err
+	}
 	return CashReference{LineReference: strconv.FormatInt(line, 10), BankReference: reference, AddedBy: string(p.ID)}, nil
 }
 

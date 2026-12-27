@@ -111,6 +111,7 @@
       {"code": "refunds", "chartAccount": "1020", "purpose": "refund", "statementFormat": "csv"},
       {"code": "cash", "chartAccount": "1030", "purpose": "cash_on_hand", "statementFormat": "csv"}
     ],
+    "bankReconciliation": {"dateToleranceDays": 3, "amountTolerance": "0.01", "frequency": "weekly"},
     "interest": {
       "dayCount": "act_365", "compounding": "simple", "cadence": "daily",
       "graceDays": 5, "graceRunsFrom": "due_date", "capRatio": "1",
