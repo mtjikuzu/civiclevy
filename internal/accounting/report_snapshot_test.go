@@ -347,43 +347,7 @@ func TestReportSnapshotHelpersAndConflictBranches(t *testing.T) {
 	t.Parallel()
 	f := newPostingFixture(t)
 	ctx := t.Context()
-	err := f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := loadBuildingReport(ctx, tx, reportKindArrears); err == nil {
-			return errors.New("missing building report was accepted")
-		}
-		cutoff := f.clock.Now().UTC().Truncate(time.Microsecond)
-		if _, err := tx.Exec(ctx, `INSERT INTO report_snapshot (kind,cutoff,state,pack_version,rows)
-			VALUES ('arrears',$1,'building',$2,'[]'::jsonb)`, cutoff, f.pack.Edition); err != nil {
-			return err
-		}
-		snap, err := loadBuildingReport(ctx, tx, reportKindArrears)
-		if err != nil || snap.Kind != reportKindArrears {
-			return fmt.Errorf("load building report = %+v, %w", snap, err)
-		}
-		rows := []reportRow{{Section: reportStockSection, TaxType: "vat", AgeBand: "0-30", Category: "collectable", AmountMinor: 5}}
-		if err := updateReportRows(ctx, tx, snap, rows); err != nil {
-			return err
-		}
-		if err := completeReportSnapshot(ctx, tx, snap, f.clock.Now()); err != nil {
-			return err
-		}
-		if err := completeReportSnapshot(ctx, tx, snap, f.clock.Now()); !errors.Is(err, domain.ErrConflict) {
-			return fmt.Errorf("second completion = %w, want conflict", err)
-		}
-		if err := updateReportRows(ctx, tx, snap, rows); !errors.Is(err, domain.ErrConflict) {
-			return fmt.Errorf("completed row update = %w, want conflict", err)
-		}
-		badCutoff := cutoff.Add(time.Hour)
-		if _, err := tx.Exec(ctx, `INSERT INTO report_snapshot (kind,cutoff,state,pack_version,rows,built_at)
-			VALUES ('arrears',$1,'complete',$2,'[1]'::jsonb,$3)`, badCutoff, f.pack.Edition, f.clock.Now()); err != nil {
-			return err
-		}
-		if _, err := loadLatestCompleteReport(ctx, tx, reportKindArrears); err == nil || errors.Is(err, domain.ErrNotFound) {
-			return errors.New("malformed complete report was accepted")
-		}
-		return nil
-	})
-	if err != nil {
+	if err := reportSnapshotConflictChecks(ctx, f); err != nil {
 		t.Fatal(err)
 	}
 	_ = NewReportHandler(f.store, f.pack, nil)
@@ -391,10 +355,7 @@ func TestReportSnapshotHelpersAndConflictBranches(t *testing.T) {
 	if _, err := (reportHandler{pack: f.pack}).read(ctx, principal, "id", reportKindArrears); err == nil {
 		t.Fatal("nil store read was accepted")
 	}
-	validCutoff := f.clock.Now().Add(2 * time.Hour).UTC().Truncate(time.Microsecond)
-	_, err = f.store.Exec(ctx, `INSERT INTO report_snapshot (kind,cutoff,state,pack_version,rows,built_at)
-		VALUES ('arrears',$1,'complete',$2,'[]'::jsonb,$3)`, validCutoff, f.pack.Edition, f.clock.Now())
-	if err != nil {
+	if err := insertEmptyCompleteReport(ctx, f, f.clock.Now().Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	bad := badScalePack(f.pack)
@@ -402,6 +363,64 @@ func TestReportSnapshotHelpersAndConflictBranches(t *testing.T) {
 	if _, err := reader.read(ctx, principal, "id", reportKindArrears); err == nil {
 		t.Fatal("invalid pack scale was accepted")
 	}
+}
+
+func reportSnapshotConflictChecks(ctx context.Context, f postingFixture) error {
+	return f.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cutoff, err := assertBuildingReportConflicts(ctx, tx, f)
+		if err != nil {
+			return err
+		}
+		return assertMalformedCompleteRefused(ctx, tx, f, cutoff)
+	})
+}
+
+func assertBuildingReportConflicts(ctx context.Context, tx pgx.Tx, f postingFixture) (time.Time, error) {
+	if _, err := loadBuildingReport(ctx, tx, reportKindArrears); err == nil {
+		return time.Time{}, errors.New("missing building report was accepted")
+	}
+	cutoff := f.clock.Now().UTC().Truncate(time.Microsecond)
+	if _, err := tx.Exec(ctx, `INSERT INTO report_snapshot (kind,cutoff,state,pack_version,rows)
+		VALUES ('arrears',$1,'building',$2,'[]'::jsonb)`, cutoff, f.pack.Edition); err != nil {
+		return time.Time{}, err
+	}
+	snap, err := loadBuildingReport(ctx, tx, reportKindArrears)
+	if err != nil || snap.Kind != reportKindArrears {
+		return time.Time{}, fmt.Errorf("load building report = %+v, %w", snap, err)
+	}
+	rows := []reportRow{{Section: reportStockSection, TaxType: "vat", AgeBand: "0-30", Category: "collectable", AmountMinor: 5}}
+	if err := updateReportRows(ctx, tx, snap, rows); err != nil {
+		return time.Time{}, err
+	}
+	if err := completeReportSnapshot(ctx, tx, snap, f.clock.Now()); err != nil {
+		return time.Time{}, err
+	}
+	if err := completeReportSnapshot(ctx, tx, snap, f.clock.Now()); !errors.Is(err, domain.ErrConflict) {
+		return time.Time{}, fmt.Errorf("second completion = %w, want conflict", err)
+	}
+	if err := updateReportRows(ctx, tx, snap, rows); !errors.Is(err, domain.ErrConflict) {
+		return time.Time{}, fmt.Errorf("completed row update = %w, want conflict", err)
+	}
+	return cutoff, nil
+}
+
+func assertMalformedCompleteRefused(ctx context.Context, tx pgx.Tx, f postingFixture, cutoff time.Time) error {
+	badCutoff := cutoff.Add(time.Hour)
+	if _, err := tx.Exec(ctx, `INSERT INTO report_snapshot (kind,cutoff,state,pack_version,rows,built_at)
+		VALUES ('arrears',$1,'complete',$2,'[1]'::jsonb,$3)`, badCutoff, f.pack.Edition, f.clock.Now()); err != nil {
+		return err
+	}
+	if _, err := loadLatestCompleteReport(ctx, tx, reportKindArrears); err == nil || errors.Is(err, domain.ErrNotFound) {
+		return errors.New("malformed complete report was accepted")
+	}
+	return nil
+}
+
+func insertEmptyCompleteReport(ctx context.Context, f postingFixture, cutoff time.Time) error {
+	_, err := f.store.Exec(ctx, `INSERT INTO report_snapshot (kind,cutoff,state,pack_version,rows,built_at)
+		VALUES ('arrears',$1,'complete',$2,'[]'::jsonb,$3)`,
+		cutoff.UTC().Truncate(time.Microsecond), f.pack.Edition, f.clock.Now())
+	return err
 }
 
 func badScalePack(pack *countrypack.Pack) countrypack.Pack {
