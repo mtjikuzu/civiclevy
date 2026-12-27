@@ -17,6 +17,7 @@ const (
 	financialStatementKind = "financial_statement"
 	performanceKind        = "performance"
 	positionKind           = "position"
+	cashFlowKind           = "cash_flow"
 )
 
 var errStatementKind = errors.New("statement_kind_unknown")
@@ -99,7 +100,7 @@ GROUP BY s.fiscal_year, s.provisional, s.through, f.class, f.code, f.name, f.lev
 ORDER BY f.level, f.code COLLATE "C"`
 
 func (s ledgerReader) financialStatement(ctx context.Context, tx pgx.Tx, r ledgerRequest) (any, error) {
-	if r.statement != performanceKind && r.statement != positionKind {
+	if r.statement != performanceKind && r.statement != positionKind && r.statement != cashFlowKind {
 		return nil, errStatementKind
 	}
 	if r.period != "" {
@@ -107,7 +108,10 @@ func (s ledgerReader) financialStatement(ctx context.Context, tx pgx.Tx, r ledge
 			return nil, errInvalidPeriod
 		}
 	}
-	if r.statement == positionKind {
+	switch r.statement {
+	case cashFlowKind:
+		return s.cashFlow(ctx, tx, r)
+	case positionKind:
 		return s.position(ctx, tx, r)
 	}
 	return s.performance(ctx, tx, r)

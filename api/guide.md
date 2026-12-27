@@ -1482,6 +1482,26 @@ same year or month. Adding that change to `opening_net_assets` gives
 the closing balance. Before year end, net assets include the surplus
 that has yet to transfer to accumulated surplus.
 
+### Read the direct-method cash flow statement
+
+Use `GET /api/v1/fiscal-years/2026/financial-statements?kind=cash_flow`
+for the locked year ending in 2026. Append `&period=2026-03` for March
+alone. The cutoff, bank approvals and errors follow the position statement.
+
+Each cash debit increases cash and each cash credit reduces it. The report
+groups `receipts` by `tax_type` in code order. An empty code means the
+payment had no assigned tax type when posted. Paid refunds appear as negative
+amounts in `refunds_paid` or `tourist_refunds`. Raising a payable leaves cash unchanged.
+Reversals offset the original category. `other_cash_vouchers` includes
+the remaining cash movements, including exchange differences. Transfers
+between cash accounts cancel out.
+
+Add the receipts and the three other signed categories to get `net_flows`.
+For example, receipts of 8.00, refunds of -4.00, tourist refunds of -2.00
+and other vouchers of 5.00 give net flows of 7.00. With `opening_cash` of
+12.34, `closing_cash` is 19.34 and equals `cash` in the position statement
+for the same cutoff.
+
 ## Balance source comparison
 
 Use `GET /api/v1/balance-source-comparisons` to place each pushed registry

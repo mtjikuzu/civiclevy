@@ -60,14 +60,7 @@ func TestPositionBalancesAndSurvivesNextYearWriteOff(t *testing.T) {
 	book := approvePositionCash(t, f, p, marchEnd, file)
 	p.clock = clock.NewFixedClock(time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC))
 	f.service.clock = p.clock
-	maker, chief := checker(closeMaker, supervisorRole), checker(lastSigner, chiefRole)
-	var y yearRead
-	if err := json.Unmarshal([]byte(f.call(t, maker, yearCloses, startYearClose, 200, "")), &y); err != nil {
-		t.Fatal(err)
-	}
-	f.call(t, maker, yearCloses, acceptPreClose, 200, "")
-	f.call(t, maker, yearCloses, acceptAdjustments, 200, "")
-	f.call(t, chief, RequestsPath+y.Reference+decisionPath, approveTwo, 200, "")
+	closeStatementYear(t, f)
 
 	h := NewPeriodHandler(p.store, p.pack, audit.NewWriter(p.clock))
 	var original json.RawMessage
@@ -82,13 +75,25 @@ func TestPositionBalancesAndSurvivesNextYearWriteOff(t *testing.T) {
 	draft := saveWriteOff(t, f, `{"tier":"W1"}`)
 	path := RequestsPath + draft.Reference
 	f.call(t, f.maker, path+submitPath, revOne, 200, "")
-	f.call(t, maker, path+decisionPath, approveTwo, 200, "")
+	f.call(t, checker(closeMaker, supervisorRole), path+decisionPath, approveTwo, 200, "")
 	extendTrialTotals(t, p)
 	getLedgerResource(t, h, f.maker, positionPath, 200, &after)
 	if !bytes.Equal(original, after) {
 		t.Fatalf("next year's write-off changed the position: %s", after)
 	}
 	checkAprilPosition(t, f, p)
+}
+
+func closeStatementYear(t *testing.T, f requestFixture) {
+	t.Helper()
+	maker, chief := checker(closeMaker, supervisorRole), checker(lastSigner, chiefRole)
+	var y yearRead
+	if err := json.Unmarshal([]byte(f.call(t, maker, yearCloses, startYearClose, 200, "")), &y); err != nil {
+		t.Fatal(err)
+	}
+	f.call(t, maker, yearCloses, acceptPreClose, 200, "")
+	f.call(t, maker, yearCloses, acceptAdjustments, 200, "")
+	f.call(t, chief, RequestsPath+y.Reference+decisionPath, approveTwo, 200, "")
 }
 
 func approvePositionCash(t *testing.T, f requestFixture, p postingFixture, day string, file []byte) string {
@@ -153,7 +158,14 @@ func checkAprilPosition(t *testing.T, f requestFixture, p postingFixture) {
 	f.call(t, checker(lastSigner, chiefRole), path+decisionPath, approveTwo, 200, "")
 	var month positionStatement
 	h := NewPeriodHandler(p.store, p.pack, audit.NewWriter(f.service.clock))
-	getLedgerResource(t, h, f.maker, "/api/v1/fiscal-years/2027/financial-statements?kind=position&period=2026-04", 200, &month)
+	const april = "/api/v1/fiscal-years/2027/financial-statements?period=2026-04&kind="
+	getLedgerResource(t, h, f.maker, april+"position", 200, &month)
+	var flow cashFlowStatement
+	getLedgerResource(t, h, f.maker, april+"cash_flow", 200, &flow)
+	if flow.OpeningCash.Amount != book || flow.NetFlows.Amount != "0.00" || flow.ClosingCash.Amount != book ||
+		flow.Receipts == nil || len(flow.Receipts) != 0 {
+		t.Fatalf("April cash flow = %+v", flow)
+	}
 	if month.GrossReceivables.Amount != "0.00" || month.Cash.Amount != book ||
 		month.OpeningNetAssets.Amount != "10.00" || month.ChangeInNetAssets.Amount != "-12.34" || month.NetAssets.Amount != "-2.34" {
 		t.Fatalf("April position = %+v", month)
