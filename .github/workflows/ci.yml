@@ -152,10 +152,15 @@ jobs:
           cat "$RUNNER_TEMP/browser-install.log"
           [ "$(cat "$RUNNER_TEMP/browser-install.rc" 2>/dev/null)" = 0 ]
 
+      # go test starts packages in the order it is given them. Name the longest
+      # ones first so they start together at the beginning, instead of
+      # registration, the longest, starting last and running alone at the end.
+      # The final ./... still runs every package exactly once.
       - name: go test
         shell: bash # pipefail keeps a failing test run red through tee
         run: |
-          go test -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic ./... |
+          go test -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic \
+            ./internal/registration ./internal/filing ./internal/accounting ./test/e2e ./... |
             tee "$RUNNER_TEMP/go-test.log"
 
       - name: Verify coverage
