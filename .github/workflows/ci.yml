@@ -204,11 +204,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           nohup bash -c '
+            SECONDS=0
             go vet ./... > "$RUNNER_TEMP/vet.log" 2>&1
             echo $? > "$RUNNER_TEMP/vet.rc"
+            echo "go vet exited $(cat "$RUNNER_TEMP/vet.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/vet.log"
             golangci-lint config verify > "$RUNNER_TEMP/lint.log" 2>&1 &&
               golangci-lint run --output.text.colors=false >> "$RUNNER_TEMP/lint.log" 2>&1
             echo $? > "$RUNNER_TEMP/lint.rc"
+            echo "golangci-lint exited $(cat "$RUNNER_TEMP/lint.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/lint.log"
           ' > /dev/null 2>&1 &
 
       - name: SonarQube Cloud scan
