@@ -60,6 +60,9 @@ func (r HandoffReceiver) SendEvent(ctx context.Context, destination string, even
 		return domain.ErrMalformedPayload
 	}
 	return r.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := CheckImportMismatch(ctx, tx); err != nil {
+			return err
+		}
 		result, err := r.Intake.Apply(ctx, tx, event.Data, r.post)
 		for _, reason := range handoffRefusalErrors {
 			if errors.Is(err, reason) {
