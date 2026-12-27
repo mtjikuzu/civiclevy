@@ -95,5 +95,6 @@ func (a *accountingBalanceAdapter) Balance(ctx context.Context, q registration.B
 		Kind:              b.Kind,
 		Unpaid:            b.Unpaid,
 		PaymentNoticeDate: b.PaymentNoticeDate,
+		NotYetDue:         b.NotYetDue,
 	}, nil
 }

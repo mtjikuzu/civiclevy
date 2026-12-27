@@ -477,6 +477,7 @@ type a1sTransferWarning struct {
 	Reference   string `json:"reference,omitempty"`
 	BalanceKind string `json:"balance_kind,omitempty"`
 	Amount      string `json:"amount,omitempty"`
+	NotYetDue   string `json:"not_yet_due,omitempty"`
 	Unavailable bool   `json:"unavailable,omitempty"`
 }
 

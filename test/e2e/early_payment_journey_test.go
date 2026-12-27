@@ -41,9 +41,10 @@ func epSendPayments(t *testing.T, a *app, key string, message map[string]any) {
 	a.dispatchPass(t)
 }
 
-// epFileAndPayEarly files the clean VAT return of the filing journeys, due on
-// the 20th, and clears the whole tax on the day it is filed.
-func epFileAndPayEarly(t *testing.T, a *app, token, registrationRef, paymentRef string) {
+// epFileReturn files the clean VAT return of the filing journeys, due on the
+// 20th, and waits for Accounting to acknowledge the handoff. The tax is posted
+// and not paid.
+func epFileReturn(t *testing.T, a *app, token, registrationRef, key string) {
 	t.Helper()
 	clk := newFilingClock(t, a)
 	clk.atLocal(epFiledDay, "09:00:00")
@@ -54,7 +55,7 @@ func epFileAndPayEarly(t *testing.T, a *app, token, registrationRef, paymentRef 
 	}
 	opened := filingSaveCleanDraft(t, a, token, obligation.Reference)
 	submitted := a.filingSubmitCall(t, "file return", http.MethodPost,
-		"/api/v1/returns/"+opened.Reference+"/submission", token, `{"acknowledged_warnings":[]}`, "ep-file-"+paymentRef)
+		"/api/v1/returns/"+opened.Reference+"/submission", token, `{"acknowledged_warnings":[]}`, "ep-file-"+key)
 	journeyStatus(t, "file return", submitted, http.StatusCreated)
 	a.dispatchPass(t)
 	a.dispatchPass(t)
@@ -63,7 +64,11 @@ func epFileAndPayEarly(t *testing.T, a *app, token, registrationRef, paymentRef 
 	if handoff != filing.HandoffStateAcknowledged {
 		t.Fatalf("handoff state = %s, want acknowledged", handoff)
 	}
+}
 
+// epPayInFull clears the whole tax with a value date of the filing day.
+func epPayInFull(t *testing.T, a *app, registrationRef, paymentRef string) {
+	t.Helper()
 	epSendPayments(t, a, "ep-pay-"+paymentRef, map[string]any{
 		"message": payments.ActionPaymentCleared, "payment_reference": paymentRef,
 		"amount": epTaxAmount, "currency": a.pack.Currency, "value_date": epFiledDay,
@@ -74,6 +79,14 @@ func epFileAndPayEarly(t *testing.T, a *app, token, registrationRef, paymentRef 
 		`SELECT count(*) FROM receipt WHERE payment_reference = $1`, paymentRef); got != 1 {
 		t.Fatalf("receipts for %s = %d, want 1", paymentRef, got)
 	}
+}
+
+// epFileAndPayEarly files the return and clears the whole tax on the day it
+// is filed.
+func epFileAndPayEarly(t *testing.T, a *app, token, registrationRef, paymentRef string) {
+	t.Helper()
+	epFileReturn(t, a, token, registrationRef, paymentRef)
+	epPayInFull(t, a, registrationRef, paymentRef)
 }
 
 // epAssertSettled reads the balance answer the registry and the office read

@@ -28,7 +28,9 @@ const (
 
 // BalanceSnapshotRequest is one dated balance snapshot from Accounting. The
 // registration and tax type come from the path. Amount, kind and available
-// credit are optional; when given they must agree with the components.
+// credit are optional; when given they must agree with the components. NotYetDue
+// is the assessed tax posted but not yet due and not yet settled; it is outside
+// the debit until its due date and reads as zero when omitted.
 type BalanceSnapshotRequest struct {
 	Currency          string `json:"currency"`
 	Cutoff            string `json:"cutoff"`
@@ -36,6 +38,7 @@ type BalanceSnapshotRequest struct {
 	Debit             string `json:"debit"`
 	Credit            string `json:"credit"`
 	ReservedCredit    string `json:"reserved_credit"`
+	NotYetDue         string `json:"not_yet_due,omitempty"`
 	ActivePlan        string `json:"active_plan,omitempty"`
 	Amount            string `json:"amount,omitempty"`
 	Kind              string `json:"kind,omitempty"`
@@ -52,7 +55,7 @@ type RecordedBalanceSnapshot struct {
 
 type balanceSnapshotRow struct {
 	RecordedBalanceSnapshot
-	debit, credit, reserved int64
+	debit, credit, reserved, notYetDue int64
 }
 
 // RecordBalanceSnapshot stores one posted snapshot. Replaying a source
@@ -171,6 +174,9 @@ func (s *Service) parseBalanceSnapshot(registration, taxType string, req Balance
 		return minor
 	}
 	row := balanceSnapshotRow{debit: money("/debit", req.Debit), credit: money("/credit", req.Credit), reserved: money("/reserved_credit", req.ReservedCredit)}
+	if strings.TrimSpace(req.NotYetDue) != "" {
+		row.notYetDue = money("/not_yet_due", req.NotYetDue)
+	}
 	if req.PaymentNoticeDate != "" && !validDay(req.PaymentNoticeDate) {
 		issues.add("/payment_notice_date", reasonInvalidDate, "payment notice date must be YYYY-MM-DD")
 	}
@@ -188,7 +194,7 @@ func (q BalanceQuery) derive(row balanceSnapshotRow, req BalanceSnapshotRequest)
 	if row.reserved > max(row.credit-row.debit, 0) {
 		issues.add("/reserved_credit", reasonExceedsAvailable, "reserved credit exceeds the spendable credit")
 	}
-	row.TaxTypeBalance = q.stored(row.debit, row.credit, row.reserved)
+	row.TaxTypeBalance = q.stored(row.debit, row.credit, row.reserved, row.notYetDue)
 	row.ActivePlan, row.Unpaid, row.PaymentNoticeDate = strings.TrimSpace(req.ActivePlan), req.Unpaid, req.PaymentNoticeDate
 	row.SourceRevision = strings.TrimSpace(req.SourceRevision)
 	for _, declared := range []struct{ pointer, given, derived string }{
@@ -213,7 +219,7 @@ func mustMinor(text string, digits int) int64 {
 }
 
 // stored formats stored minor components as a snapshot with derived totals.
-func (q BalanceQuery) stored(debit, credit, reserved int64) TaxTypeBalance {
+func (q BalanceQuery) stored(debit, credit, reserved, notYetDue int64) TaxTypeBalance {
 	net := debit - credit
 	kind := BalanceKindNone
 	if net > 0 {
@@ -225,16 +231,17 @@ func (q BalanceQuery) stored(debit, credit, reserved int64) TaxTypeBalance {
 		Registration: q.Registration, TaxType: q.TaxType, Currency: q.Currency, Cutoff: q.Cutoff,
 		Debit: q.decimal(debit), Credit: q.decimal(credit), ReservedCredit: q.decimal(reserved),
 		Amount: q.decimal(max(net, -net)), Kind: kind, AvailableCredit: q.decimal(max(max(-net, 0)-reserved, 0)),
+		NotYetDue: q.decimal(notYetDue),
 	}
 }
 
 func (r balanceSnapshotRow) sameContent(other balanceSnapshotRow) bool {
 	return r.TaxType == other.TaxType && r.Cutoff.Equal(other.Cutoff) &&
-		r.debit == other.debit && r.credit == other.credit && r.reserved == other.reserved &&
+		r.debit == other.debit && r.credit == other.credit && r.reserved == other.reserved && r.notYetDue == other.notYetDue &&
 		r.ActivePlan == other.ActivePlan && r.Unpaid == other.Unpaid && r.PaymentNoticeDate == other.PaymentNoticeDate
 }
 
-const balanceSnapshotColumns = `tax_type, cutoff, source_revision, debit_minor, credit_minor, reserved_credit_minor,
+const balanceSnapshotColumns = `tax_type, cutoff, source_revision, debit_minor, credit_minor, reserved_credit_minor, not_yet_due_minor,
 	active_plan, unpaid, COALESCE(to_char(payment_notice_date, 'YYYY-MM-DD'), ''), received_at`
 
 func scanBalanceSnapshot(row pgx.Row, registration, currency string, digits int) (balanceSnapshotRow, error) {
@@ -242,11 +249,11 @@ func scanBalanceSnapshot(row pgx.Row, registration, currency string, digits int)
 	var taxType, revision, plan, notice string
 	var cutoff, received time.Time
 	var unpaid bool
-	if err := row.Scan(&taxType, &cutoff, &revision, &out.debit, &out.credit, &out.reserved, &plan, &unpaid, &notice, &received); err != nil {
+	if err := row.Scan(&taxType, &cutoff, &revision, &out.debit, &out.credit, &out.reserved, &out.notYetDue, &plan, &unpaid, &notice, &received); err != nil {
 		return balanceSnapshotRow{}, err
 	}
 	q := BalanceQuery{Registration: registration, TaxType: taxType, Currency: currency, Cutoff: cutoff.UTC(), FractionalDigits: digits}
-	out.TaxTypeBalance = q.stored(out.debit, out.credit, out.reserved)
+	out.TaxTypeBalance = q.stored(out.debit, out.credit, out.reserved, out.notYetDue)
 	out.SourceRevision, out.ActivePlan, out.Unpaid, out.PaymentNoticeDate = revision, plan, unpaid, notice
 	out.ReceivedAt = received.UTC()
 	return out, nil
@@ -271,10 +278,10 @@ func insertBalanceSnapshot(ctx context.Context, tx pgx.Tx, row balanceSnapshotRo
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO registration_balance_snapshot
 		(registration, tax_type, currency, cutoff, source_revision, debit_minor, credit_minor, reserved_credit_minor,
-		 active_plan, unpaid, payment_notice_date, actor, request_id, received_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::date, $12, $13, $14)`,
+		 not_yet_due_minor, active_plan, unpaid, payment_notice_date, actor, request_id, received_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13, $14, $15)`,
 		row.Registration, row.TaxType, row.Currency, row.Cutoff, row.SourceRevision, row.debit, row.credit, row.reserved,
-		row.ActivePlan, row.Unpaid, notice, actor, requestID, row.ReceivedAt)
+		row.notYetDue, row.ActivePlan, row.Unpaid, notice, actor, requestID, row.ReceivedAt)
 	return err
 }
 

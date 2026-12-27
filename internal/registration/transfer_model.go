@@ -67,6 +67,8 @@ type TransferWarning struct {
 	Reference   string `json:"reference,omitempty"`
 	BalanceKind string `json:"balance_kind,omitempty"`
 	Amount      string `json:"amount,omitempty"`
+	// NotYetDue is assessed tax posted but not yet due and not yet settled.
+	NotYetDue   string `json:"not_yet_due,omitempty"`
 	Unavailable bool   `json:"unavailable,omitempty"`
 }
 

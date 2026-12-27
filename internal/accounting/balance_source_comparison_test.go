@@ -134,6 +134,28 @@ func TestBalanceSourceComparisonDerivesPushedTotals(t *testing.T) {
 	}
 }
 
+func TestBalanceSourceComparisonCountsTheNotYetDueFigure(t *testing.T) {
+	t.Parallel()
+	f := newPostingFixture(t)
+	// The tax is posted on 10 January and falls due on 25 January.
+	at := time.Date(2026, 1, 10, 9, 0, 0, 0, time.UTC)
+	f.clock = clock.NewFixedClock(at)
+	f.mustPost(t, f.entry("assessment"))
+	waiting := pushedAt(f, at, 0)
+	waiting.NotYetDueMinor = 1234
+	forgotten := pushedAt(f, at, 0)
+	forgotten.SourceRevision = "rev-2"
+	for snapshot, want := range map[*PushedSnapshot]string{&waiting: BalanceSourcesAgree, &forgotten: BalanceSourcesDiffer} {
+		rows := comparisonFor(t, f, staticArchive{snapshots: []PushedSnapshot{*snapshot}})
+		if len(rows) != 1 || rows[0].Result != want || rows[0].Ledger == nil || rows[0].Ledger.NotYetDue != "12.34" {
+			t.Fatalf("snapshot %+v compared as %+v, want %s against a ledger figure of 12.34", *snapshot, rows, want)
+		}
+	}
+	if got := comparisonFor(t, f, staticArchive{snapshots: []PushedSnapshot{waiting}})[0].Pushed.NotYetDue; got != "12.34" {
+		t.Fatalf("pushed not yet due = %q, want 12.34", got)
+	}
+}
+
 func TestBalanceSourceComparisonReportsLedgerFailure(t *testing.T) {
 	t.Parallel()
 	f, at := comparisonFixture(t)

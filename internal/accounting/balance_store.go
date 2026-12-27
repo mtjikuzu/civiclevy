@@ -16,6 +16,7 @@ type balanceMovement struct {
 	debit, credit int64
 	creditLot     bool
 	disputed      int64
+	notYetDue     int64
 	due           string
 	firstDebit    time.Time
 }
@@ -33,6 +34,10 @@ type balanceMovement struct {
 // already effective on this side reach: a liability counts its recorded debit
 // up to the credit applied to it, and a credit lot counts its recorded credit
 // up to the debit spent from it. The excess stays out until it is effective.
+//
+// The recorded debit of a liability that stays out of the figures is the tax
+// posted but not yet due. Credit already recorded against it, such as the
+// reversal of an amended assessment, takes it out of that figure as well.
 func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff time.Time, day string) ([]balanceMovement, error) {
 	rows, err := tx.Query(ctx, `WITH recorded AS (
 		SELECT l.liability_id, l.credit_id IS NOT NULL AS credit_lot,
@@ -58,7 +63,11 @@ func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff tim
 				THEN least(recorded_debit, greatest(effective_debit, effective_credit))
 				ELSE effective_debit END AS debit,
 			CASE WHEN credit_lot THEN least(recorded_credit, greatest(effective_credit, effective_debit))
-				ELSE effective_credit END AS credit
+				ELSE effective_credit END AS credit,
+			CASE WHEN liability_id IS NOT NULL
+				THEN greatest((recorded_debit - least(recorded_debit, greatest(effective_debit, effective_credit)))
+					- (recorded_credit - effective_credit), 0)
+				ELSE 0 END AS not_yet_due
 		FROM recorded
 	)
 	SELECT coalesce(starts::text,''), coalesce(ends::text,''), revision, debit, credit, credit_lot,
@@ -74,14 +83,15 @@ func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff tim
 					(h.state='lifted' AND NOT EXISTS (SELECT FROM core.history_record r
 						WHERE r.target_kind='hold' AND r.target=h.hold_reference AND r.actor=h.source
 							AND r.action='hold_lifted' AND r.recorded_at <= $2)))
-			GROUP BY h.liability_id),0)
+			GROUP BY h.liability_id),0),
+		not_yet_due
 	FROM movements m ORDER BY due,raised`, account, cutoff, day)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (balanceMovement, error) {
 		var g balanceMovement
-		err := row.Scan(&g.period.Start, &g.period.End, &g.revision, &g.debit, &g.credit, &g.creditLot, &g.due, &g.firstDebit, &g.disputed)
+		err := row.Scan(&g.period.Start, &g.period.End, &g.revision, &g.debit, &g.credit, &g.creditLot, &g.due, &g.firstDebit, &g.disputed, &g.notYetDue)
 		return g, err
 	})
 }

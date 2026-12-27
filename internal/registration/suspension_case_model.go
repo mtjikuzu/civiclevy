@@ -621,6 +621,7 @@ func BalanceSummary(balance TaxTypeBalance) map[string]any {
 	detail["available_credit"] = balance.AvailableCredit
 	detail[fieldKind] = balance.Kind
 	detail["amount"] = balance.Amount
+	detail["not_yet_due"] = balance.NotYetDue
 	detail["unpaid"] = balance.Unpaid
 	detail["payment_notice_date"] = balance.PaymentNoticeDate
 	return detail

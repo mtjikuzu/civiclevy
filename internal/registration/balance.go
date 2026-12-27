@@ -29,6 +29,9 @@ func (s *Service) balanceQuery(registration, taxType string, now time.Time) Bala
 }
 
 // TaxTypeBalance carries unsigned components. Kind gives the side of the net Amount.
+// NotYetDue is the assessed tax posted but not yet due and not yet settled. It is
+// outside Debit, Amount and Kind until its due date, and an empty value from a
+// source that does not report it reads as zero.
 type TaxTypeBalance struct {
 	Registration      string    `json:"registration"`
 	TaxType           string    `json:"tax_type"`
@@ -44,6 +47,7 @@ type TaxTypeBalance struct {
 	Kind              string    `json:"kind"`
 	Unpaid            bool      `json:"unpaid,omitempty"`
 	PaymentNoticeDate string    `json:"payment_notice_date,omitempty"`
+	NotYetDue         string    `json:"not_yet_due"`
 }
 
 const (
@@ -113,9 +117,15 @@ func (q BalanceQuery) snapshot(b TaxTypeBalance) (TaxTypeBalance, error) {
 	_, debit, dErr := domain.ParseMoneyInput(b.Debit, q.FractionalDigits)
 	_, credit, cErr := domain.ParseMoneyInput(b.Credit, q.FractionalDigits)
 	_, reserved, rErr := domain.ParseMoneyInput(b.ReservedCredit, q.FractionalDigits)
-	if dErr != nil || cErr != nil || rErr != nil {
+	var notYetDue int64
+	var nErr error
+	if strings.TrimSpace(b.NotYetDue) != "" {
+		_, notYetDue, nErr = domain.ParseMoneyInput(b.NotYetDue, q.FractionalDigits)
+	}
+	if dErr != nil || cErr != nil || rErr != nil || nErr != nil {
 		return TaxTypeBalance{}, ErrBalanceIncomplete
 	}
+	b.NotYetDue = q.decimal(notYetDue)
 	// Both components are nonnegative int64 values, so their difference fits.
 	net := debit - credit
 	spendable := max(-net, 0)

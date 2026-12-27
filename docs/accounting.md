@@ -173,6 +173,16 @@ With `CIVICLEVY_BALANCE_SOURCE=accounting` the registry's suspension clearance a
 - An explicit zero on an opened account passes; a missing account reports `balance_unavailable` and an unfinished import reports `balance_incomplete`. Both fail the gate, and the office transfer carries the ledger's balance warning with the same amount and kind as the account read, at the account read's revision.
 - On the office transfer, non-zero debits and credits appear as `balance` warnings with `balance_kind` and `amount`, an explicit zero produces no balance warning, and an unavailable or incomplete ledger produces an unavailable balance warning.
 
+### Tax posted but not yet due
+
+Assessed tax is effective on its due date (D6), so a posted return reads as `kind: none` before then. The balance answer carries the amount in `not_yet_due`: the posted debit not yet effective and not yet settled, net of any credit already recorded against it such as an amendment's reversal. A payment made before the due date settles the tax and the figure drops to zero. The registry carries the figure on both balance sources: the ledger-backed adapter copies it from the answer, and a pushed snapshot may state it as `not_yet_due` (zero when omitted, stored in `registration_balance_snapshot.not_yet_due_minor`). The balance-source comparison treats a differing figure as a disagreement.
+
+- Deregistration (including a tax type closure) does not pass while the figure is above zero. The balance gate fails with `posted_not_yet_due` and the entry names the amount. It is evaluated on the proposal, on the daily recheck and on approval, and it passes once the tax is paid. No refund request is raised while it is outstanding.
+- Suspension does not block. The balance check detail records `not_yet_due` beside the rest of the balance, so the officer decides.
+- Office transfer does not block. The handover carries a `balance` warning with `not_yet_due`, with `balance_kind` and `amount` only when the account also has a debit or credit.
+
+`TestNotYetDueJourneyDeregistrationWaitsAndSuspensionAndTransferShowIt` in `test/e2e` runs this on the production build.
+
 ### UTC day boundary
 
 The registry counts a balance answer as fresh by UTC day (`internal/registration/balance.go` `BalanceQuery.covers`). The journey asks the suspension gate at 23:59 UTC and again at 00:01 UTC after the next day begins: the Accounting adapter re-reads the journal at each evaluation instant, so both answers are fresh and the recorded gate cutoff follows the clock. A debit whose due date is the boundary day is not yet `unpaid` at 23:59 and becomes `unpaid` with a payment notice date at 00:01. The office transfer approved at 00:01 sees the fresh debit as well.
