@@ -19,6 +19,7 @@ const (
 	targetPeriodStartPointer  = "/target_period_start"
 	targetPeriodEndPointer    = "/target_period_end"
 	targetOtherTaxpayerReason = "target_other_taxpayer"
+	reservedConflictDetail    = "The requested credit is reserved."
 )
 
 type creditReallocationForm struct {
@@ -125,7 +126,7 @@ func (s *Requests) availableCreditPlan(ctx context.Context, tx pgx.Tx, accountID
 		return nil, requestIssues{{Pointer: amountPointer, Reason: reservationRefusal, Detail: "The account holds less unspent credit than the requested amount."}}
 	}
 	if amountMinor > unspent-reserved {
-		return nil, domain.NewConflict(domain.ReasonCreditReserved, amountPointer, "The requested credit is reserved.")
+		return nil, domain.NewConflict(domain.ReasonCreditReserved, amountPointer, reservedConflictDetail)
 	}
 	credits, err := spendableCredits(ctx, tx, accountID, s.pack)
 	if err != nil {
@@ -136,7 +137,7 @@ func (s *Requests) availableCreditPlan(ctx context.Context, tx pgx.Tx, accountID
 		available += credit.Available.MinorUnits()
 	}
 	if available < amountMinor {
-		return nil, domain.NewConflict(domain.ReasonCreditReserved, amountPointer, "The requested credit is reserved.")
+		return nil, domain.NewConflict(domain.ReasonCreditReserved, amountPointer, reservedConflictDetail)
 	}
 	return credits, nil
 }
@@ -228,7 +229,7 @@ func (s *Requests) postReallocation(ctx context.Context, tx pgx.Tx, action Reque
 		remaining -= take
 	}
 	if remaining != 0 {
-		return domain.NewConflict(domain.ReasonCreditReserved, amountPointer, "The requested credit is reserved.")
+		return domain.NewConflict(domain.ReasonCreditReserved, amountPointer, reservedConflictDetail)
 	}
 	entry := postingEntry{
 		MovementInstruction: MovementInstruction{Kind: reallocationMovementKind, Source: accountingSource},
