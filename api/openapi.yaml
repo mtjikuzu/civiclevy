@@ -5639,6 +5639,46 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accounting-reports/{kind}:
+    get:
+      operationId: get_api_v1_accounting_reports_kind
+      tags: [Accounting]
+      summary: Read the latest complete Accounting report snapshot
+      description: Returns the last complete arrears age report snapshot with its cutoff. Reads never build or recompute a snapshot and never return a part-built one. An unknown kind answers 422 report_kind_unknown at /kind; when no complete snapshot exists the reply is 409 report_not_ready.
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string }, example: arrears }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff may read published Accounting report snapshots.
+      responses:
+        '200':
+          description: Latest complete Accounting report snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingReport' }
+              example:
+                kind: arrears
+                currency: example
+                cutoff: '2026-12-15T12:00:00Z'
+                flow_month: '2026-12'
+                age_bands:
+                  - { code: '0-30', from_days: 0, to_days: 30 }
+                  - { code: over-30, from_days: 31 }
+                stock:
+                  - { tax_type: vat, age_band: '0-30', category: collectable, amount: '1200.00' }
+                flow:
+                  - { tax_type: vat, age_band: '0-30', category: collectable, raised: '1000.00', cleared: '400.00' }
+                total: '1200.00'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/balance-source-comparisons:
     get:
       operationId: get_api_v1_balance_source_comparisons
@@ -15186,6 +15226,48 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    AccountingReport:
+      type: object
+      required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]
+      properties:
+        kind: { type: string, enum: [arrears] }
+        currency: { type: string }
+        cutoff: { type: string, format: date-time }
+        flow_month: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        age_bands:
+          type: array
+          items: { $ref: '#/components/schemas/AccountingReportAgeBand' }
+        stock:
+          type: array
+          items: { $ref: '#/components/schemas/AccountingReportStock' }
+        flow:
+          type: array
+          items: { $ref: '#/components/schemas/AccountingReportFlow' }
+        total: { type: string, description: Sum of every stock category at the cutoff. }
+    AccountingReportAgeBand:
+      type: object
+      required: [code, from_days]
+      properties:
+        code: { type: string }
+        from_days: { type: integer, minimum: 0 }
+        to_days: { type: integer, minimum: 0, description: Inclusive upper bound; absent for the oldest open-ended band. }
+    AccountingReportStock:
+      type: object
+      required: [tax_type, age_band, category, amount]
+      properties:
+        tax_type: { type: string }
+        age_band: { type: string }
+        category: { type: string, enum: [collectable, disputed, held, written_off] }
+        amount: { type: string, description: Amount in the pack currency at the pack scale. }
+    AccountingReportFlow:
+      type: object
+      required: [tax_type, age_band, category, raised, cleared]
+      properties:
+        tax_type: { type: string }
+        age_band: { type: string }
+        category: { type: string, enum: [collectable, disputed, held, written_off] }
+        raised: { type: string, description: Debit movements recorded in the flow month. }
+        cleared: { type: string, description: Credit movements recorded in the flow month. }
     CreditSweepRequest:
       type: object
       additionalProperties: false
