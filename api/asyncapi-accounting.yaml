@@ -32,6 +32,8 @@ x-catalogue:
     - '#/channels/payments/messages/payment_cleared'
   refund_reservation_requested:
     - '#/channels/payment_instructions/messages/refund_reservation_requested'
+  refund_hold_released:
+    - '#/channels/payment_instructions/messages/refund_hold_released'
   refund_cancelled:
     - '#/channels/payment_instructions/messages/refund_cancelled'
   refund_approved:
@@ -163,6 +165,10 @@ channels:
         summary: Payments requests a credit reservation.
         x-actions: [refund_reservation_requested]
         payload: {$ref: '#/components/schemas/RefundReservationRequested'}
+      refund_hold_released:
+        summary: Payments releases a credit from refund verification.
+        x-actions: [refund_hold_released]
+        payload: {$ref: '#/components/schemas/RefundHoldReleased'}
       refund_cancelled:
         summary: Payments cancels a refund.
         x-actions: [refund_cancelled]
@@ -483,6 +489,13 @@ components:
         refund_reference: {type: string, minLength: 1}
         account_reference: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundHoldReleased:
+      type: object
+      required: [schema_id, schema_version, credit_reference]
+      properties:
+        schema_id: {type: string, const: RefundHoldReleased}
+        schema_version: {type: integer, const: 1}
+        credit_reference: {type: string, minLength: 1}
     RefundCancelled:
       type: object
       required: [schema_id, schema_version, refund_reference]

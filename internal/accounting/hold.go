@@ -49,6 +49,7 @@ type Hold struct {
 	Kind          string
 	AccountID     int64
 	LiabilityID   *int64
+	CreditID      *int64
 	Amount        *domain.Money
 	Stops         HoldStops
 	EffectiveFrom time.Time
@@ -89,6 +90,9 @@ func (h Holds) Lift(ctx context.Context, in HoldLift) (Hold, error) {
 		row, err := findHold(ctx, tx, h.Pack, in.Source, in.Reference)
 		if err != nil {
 			return err
+		}
+		if row.CreditID != nil {
+			return ErrSourceNotAuthorised
 		}
 		at := h.Clock.Now()
 		if in.EffectiveTo.IsZero() {
@@ -174,7 +178,7 @@ func (in HoldPlacement) replay(ctx context.Context, tx pgx.Tx, pack *countrypack
 	}
 	// Compare the supplied facts at PostgreSQL precision. Keep the recorded
 	// policy snapshot even if the active pack has since changed.
-	if row.Kind != in.Kind || row.AccountID != account || !sameOptional(row.LiabilityID, liability) ||
+	if row.CreditID != nil || row.Kind != in.Kind || row.AccountID != account || !sameOptional(row.LiabilityID, liability) ||
 		!sameOptional(row.Amount, in.Amount) || !row.EffectiveFrom.Equal(in.EffectiveFrom.Truncate(time.Microsecond)) ||
 		!sameHoldEnd(row.EffectiveTo, in.EffectiveTo) {
 		return Hold{}, domain.NewConflict(domain.ReasonConflict, "/hold_reference",
@@ -229,7 +233,7 @@ func (row Hold) record(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, a
 		Actor: domain.PrincipalID(actor), Channel: audit.ChannelService, CorrelationReference: correlation,
 		Outcome: audit.OutcomeSuccess,
 	})
-	if err != nil {
+	if err != nil || row.CreditID != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO recalculation (liability_id, from_day, cause, queued_at)
@@ -239,7 +243,7 @@ func (row Hold) record(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, a
 	return err
 }
 
-const holdColumns = `id, source, hold_reference, kind, account_id, liability_id,
+const holdColumns = `id, source, hold_reference, kind, account_id, liability_id, credit_id,
 	amount_minor, stops_interest, stops_penalty, stops_collection, effective_from,
 	effective_to, state, revision`
 
@@ -251,7 +255,7 @@ func findHold(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, source, re
 func scanHold(pack *countrypack.Pack, row pgx.Row) (Hold, error) {
 	var r Hold
 	var minor *int64
-	err := row.Scan(&r.ID, &r.Source, &r.Reference, &r.Kind, &r.AccountID, &r.LiabilityID,
+	err := row.Scan(&r.ID, &r.Source, &r.Reference, &r.Kind, &r.AccountID, &r.LiabilityID, &r.CreditID,
 		&minor, &r.Stops.StopsInterest, &r.Stops.StopsPenalty, &r.Stops.StopsCollection,
 		&r.EffectiveFrom, &r.EffectiveTo, &r.State, &r.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {

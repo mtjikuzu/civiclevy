@@ -2955,6 +2955,11 @@ settlement is also absent, it publishes `instruction_refused` with
 `fx_rate_missing`. Excess settlement precision returns
 `422 amount_scale_invalid` at `/settled_amount`.
 
+A Filing handoff with `refund_verify_hold` set places a verification hold on
+each credit it creates. The credit can still pay the taxpayer's own debt.
+A refund reservation returns `refund_hold_active` until Payments sends
+`refund_hold_released` for that credit. Repeating the release has no effect.
+
 Supply the fields for each message alongside `message`.
 The sender supplies the source and v1 schema markers shown in the
 [Accounting catalogue](asyncapi-accounting.yaml). Use decimal strings for
@@ -2963,6 +2968,7 @@ all amounts and ISO calendar dates for instalments.
 | Message | Fields |
 | --- | --- |
 | `refund_reservation_requested` | `refund_reference`, `account_reference`, `amount` |
+| `refund_hold_released` | `credit_reference` |
 | `refund_cancelled`, `refund_failed`, `refund_recalled` | `refund_reference` |
 | `refund_approved` | `refund_reference`, `amount` |
 | `refund_disbursed` | `refund_reference`, `amount`, `bank_account` |
