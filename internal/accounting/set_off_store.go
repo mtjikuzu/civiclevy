@@ -19,15 +19,29 @@ func previousSetOff(ctx context.Context, tx pgx.Tx, refund int64) (string, bool,
 	return child, err == nil, err
 }
 
-func (p *setOffPosting) recordResult(ctx context.Context) error {
-	_, err := p.tx.Exec(ctx, `INSERT INTO refund_set_off (refund_id,child_id,checked_at)
+func (p *refundApproval) insertPayable(ctx context.Context) error {
+	_, err := p.tx.Exec(ctx, `INSERT INTO refund_payable (refund_reference,account_id,amount_minor)
+		VALUES ($1,$2,$3)`, p.reference, p.credits[0].accountID, p.plan.Residual.MinorUnits())
+	return err
+}
+
+func (p *refundApproval) recordResult(ctx context.Context, next string) error {
+	tag, err := p.tx.Exec(ctx, `UPDATE request SET voucher_number=$1,state=$2,revision=revision+1
+		WHERE id=$3 AND state=$4 AND revision=$5`, p.ready.VoucherNumber, next, p.root.id, p.root.state, p.root.revision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return revisionConflict()
+	}
+	_, err = p.tx.Exec(ctx, `INSERT INTO refund_set_off (refund_id,child_id,checked_at)
 		VALUES ($1,NULLIF($2::bigint,0),$3)`, p.root.id, p.child.id, p.poster.clock.Now())
 	return err
 }
 
 // Take the same locks in the same order as journal posting. A separate
 // statement reads balances after any posting we waited for has committed.
-func (p *setOffPosting) lockAccounts(ctx context.Context) ([]int64, error) {
+func (p *refundApproval) lockAccounts(ctx context.Context) ([]int64, error) {
 	rows, err := p.tx.Query(ctx, `SELECT id FROM taxpayer_account WHERE taxpayer_reference=$1 AND currency=$2
 		ORDER BY account_reference COLLATE "C" FOR NO KEY UPDATE`, p.root.taxpayer, p.poster.pack.Currency)
 	if err != nil {
@@ -41,7 +55,7 @@ type setOffTarget struct {
 	credit  postingTarget
 }
 
-func (p *setOffPosting) debts(ctx context.Context, ids []int64) ([]allocation.Component, map[string]setOffTarget, error) {
+func (p *refundApproval) debts(ctx context.Context, ids []int64) ([]allocation.Component, map[string]setOffTarget, error) {
 	rows, err := p.tx.Query(ctx, `SELECT a.id,a.account_reference,a.tax_type,l.id,l.liability_reference,l.origin,
 		l.period_start::text,l.period_end::text,
 		(SELECT due_on::text FROM liability_due_date WHERE liability_id=l.id ORDER BY recorded_at DESC,id DESC LIMIT 1),
@@ -70,7 +84,7 @@ func (p *setOffPosting) debts(ctx context.Context, ids []int64) ([]allocation.Co
 }
 
 // The pack can exclude a hold even when it allows ordinary collection.
-func (p *setOffPosting) holds(ctx context.Context, ids []int64) ([]allocation.Hold, error) {
+func (p *refundApproval) holds(ctx context.Context, ids []int64) ([]allocation.Hold, error) {
 	rows, err := p.tx.Query(ctx, `SELECT l.liability_reference,h.kind,h.hold_reference
 		FROM accounting.hold h JOIN liability l ON l.account_id=h.account_id
 		AND (h.liability_id IS NULL OR h.liability_id=l.id)
@@ -82,13 +96,13 @@ func (p *setOffPosting) holds(ctx context.Context, ids []int64) ([]allocation.Ho
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[allocation.Hold])
 }
 
-func (p *setOffPosting) startChild(ctx context.Context, spend int64) error {
+func (p *refundApproval) startChild(ctx context.Context, spend int64) error {
 	requests := Requests{pack: p.poster.pack}
 	voucher, err := requests.submissionVoucher(ctx, p.tx, Request{Kind: setOffKind}, p.poster.clock.Now())
 	if err != nil {
 		return err
 	}
-	p.voucher = voucher
+	p.childVoucher = voucher
 	err = p.tx.QueryRow(ctx, `INSERT INTO request
 		(kind, taxpayer_reference, office, parent_request_id, payload, amount_minor, maker, state, voucher_number)
 		VALUES ('set_off',$1,$2,$3,$4,$5,$6,'approved',$7)

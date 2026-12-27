@@ -62,21 +62,22 @@ func TestRefundSetOffSettlesOtherTaxOnce(t *testing.T) {
 	if err != nil || child == "" {
 		t.Fatalf("set-off child = %q, %v, refusals %v", child, err, replies.refused)
 	}
-	checkSetOff(t, p, 12500_00, 1)
+	checkSetOff(t, p, 0, 1)
 	p.targetDebt(t, p.Registration, "AFTER", februaryStart, marchStart, 500_00)
 	replay, err := s.Approve(ctx, p.service, "replay", in)
 	if err != nil || replay != child || len(replies.refused) != 0 {
 		t.Fatalf("replayed child = %q, %v, refusals %v", replay, err, replies.refused)
 	}
-	checkSetOff(t, p, 12500_00, 1)
+	checkSetOff(t, p, 0, 1)
 	assertSetOffVoucher(t, p, child)
+	assertRefundPayable(t, p, assertReady(t, replies, "12500.00", 1))
 	if err := s.Cancel(ctx, "cancel", refundReference); err != nil {
 		t.Fatal(err)
 	}
 	var available int64
 	err = p.store.QueryRow(ctx, "SELECT available_minor FROM credit_balance").Scan(&available)
-	if err != nil || available != 12500_00 {
-		t.Fatalf("released residual = %d, %v", available, err)
+	if err != nil || available != 0 {
+		t.Fatalf("available after reservation consumption = %d, %v", available, err)
 	}
 }
 
@@ -120,7 +121,11 @@ func TestRefundSetOffIncludesNewDebtAcrossReservedCredits(t *testing.T) {
 	if children[0] == "" || children[0] != children[1] {
 		t.Fatalf("concurrent approvals returned different children: %v", children)
 	}
-	checkSetOff(t, p, 12000_00, 2)
+	checkSetOff(t, p, 0, 2)
+	ready := assertReady(t, replies, "12000.00", 2)
+	if ready.SetOffs[0].Amount != "500.00" || ready.SetOffs[1].Amount != "7500.00" {
+		t.Fatalf("set-offs out of pack order: %+v", ready.SetOffs)
+	}
 }
 
 func TestRefundSetOffWithoutDebtStaysEmptyOnReplay(t *testing.T) {
@@ -140,11 +145,12 @@ func TestRefundSetOffWithoutDebtStaysEmptyOnReplay(t *testing.T) {
 		}
 	}
 	var vouchers int
-	err := p.store.QueryRow(t.Context(), "SELECT count(*) FROM ledger_journal WHERE voucher_number IS NOT NULL").Scan(&vouchers)
+	err := p.store.QueryRow(t.Context(), "SELECT count(*) FROM ledger_journal WHERE voucher_number LIKE '__NP%'").Scan(&vouchers)
 	if err != nil || vouchers != 0 {
-		t.Fatalf("vouchers without debt = %d, %v", vouchers, err)
+		t.Fatalf("NP vouchers without debt = %d, %v", vouchers, err)
 	}
-	checkSetOff(t, p, 20000_00, 0)
+	checkSetOff(t, p, 0, 0)
+	assertReady(t, replies, refundTotal, 0)
 }
 
 func TestRefundSetOffRefusalsAndFullSpend(t *testing.T) {
@@ -168,7 +174,7 @@ func TestRefundSetOffRefusalsAndFullSpend(t *testing.T) {
 	in.Amount = "1"
 	_, err = s.Approve(ctx, p.service, "wrong", in)
 	replies.expectRefusal(t, err, "refund_amount_mismatch")
-	checkSetOff(t, p, 20000_00, 0)
+	assertNoRefundPosting(t, p)
 	in.Amount = refundTotal
 	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err != nil {
 		t.Fatal(err)
@@ -177,6 +183,17 @@ func TestRefundSetOffRefusalsAndFullSpend(t *testing.T) {
 	_, err = s.Approve(ctx, p.service, "changed", in)
 	replies.expectRefusal(t, err, "instruction_reference_conflict")
 	checkSetOff(t, p, 0, 0)
+	ready := assertReady(t, replies, "0.00", 1)
+	if ready.SetOffs[0].Amount != refundTotal {
+		t.Fatalf("full set-off = %+v", ready)
+	}
+	var closed bool
+	err = p.store.QueryRow(ctx, `SELECT state='completed' AND NOT EXISTS (SELECT FROM refund_payable)
+		AND NOT EXISTS (SELECT FROM ledger_entry WHERE kind='refund')
+		FROM request WHERE kind='refund' AND voucher_number=$1`, ready.VoucherNumber).Scan(&closed)
+	if err != nil || !closed {
+		t.Fatalf("zero residual must release the lock without a payable: %v", err)
+	}
 	var partial bool
 	err = p.store.QueryRow(ctx, "SELECT settlement='part_settled' FROM liability WHERE account_id=(SELECT id FROM taxpayer_account WHERE tax_type='paye')").Scan(&partial)
 	if err != nil || !partial {
@@ -218,7 +235,8 @@ func TestRefundSetOffSkipsExcludedHoldAndRollsBackFailedPosting(t *testing.T) {
 	if child, err := s.Approve(ctx, p.service, approvalEvent, in); err != nil || child == "" {
 		t.Fatalf("retry after rollback: child %q, %v", child, err)
 	}
-	checkSetOff(t, p, 19000_00, 1)
+	checkSetOff(t, p, 0, 1)
+	assertReady(t, replies, "19000.00", 1)
 }
 
 func TestRefundSetOffRequiresActiveReservationAndInternalInstruction(t *testing.T) {
@@ -228,6 +246,10 @@ func TestRefundSetOffRequiresActiveReservationAndInternalInstruction(t *testing.
 	err := p.service.DispatchMovement(ctx, MovementInstruction{Kind: setOffKind, Source: accountingSource})
 	if !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("direct set-off without a refund: %v", err)
+	}
+	err = p.service.DispatchMovement(ctx, MovementInstruction{Kind: refundKind, Source: paymentcontract.Source})
+	if !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("direct refund without approval: %v", err)
 	}
 	p.post(t, p.Handoff(refundGrant, -20000_00))
 	refundDebt(t, p, "UNFUNDED", 7500_00)
@@ -240,14 +262,16 @@ func TestRefundSetOffRequiresActiveReservationAndInternalInstruction(t *testing.
 			return err
 		}
 		reservations := CreditReservations{Clock: p.Clock, Actor: accountingSource}
-		if err := reservations.Release(ctx, tx, id, 1); err != nil {
-			return err
-		}
-		_, err := s.applyApproval(ctx, tx, p.service, approvalEvent, in)
-		return err
+		return reservations.Release(ctx, tx, id, 1)
 	})
-	if !errors.Is(err, domain.ErrConflict) {
-		t.Fatalf("approval with missing reserved credit: %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	checkSetOff(t, p, 20000_00, 0)
+	_, err = s.Approve(ctx, p.service, approvalEvent, in)
+	replies.expectRefusal(t, err, "reservation_unknown")
+	var spent int64
+	err = p.store.QueryRow(ctx, "SELECT spent_minor FROM credit_balance").Scan(&spent)
+	if err != nil || spent != 0 {
+		t.Fatalf("spent after release = %d, %v", spent, err)
+	}
 }

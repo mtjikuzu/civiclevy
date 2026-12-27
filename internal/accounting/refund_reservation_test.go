@@ -17,6 +17,7 @@ const refundReference = "REF-41"
 
 type refundReplies struct {
 	reserved []RefundReserved
+	ready    []RefundReady
 	refused  []InstructionRefused
 }
 
@@ -24,6 +25,10 @@ func (r *refundReplies) receiver(f *Requests) RefundReservations {
 	return RefundReservations{Store: f.store, Pack: f.pack, Clock: f.clock,
 		PublishReserved: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundReserved) error {
 			r.reserved = append(r.reserved, reply)
+			return nil
+		},
+		PublishReady: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundReady) error {
+			r.ready = append(r.ready, reply)
 			return nil
 		},
 		PublishRefusal: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply InstructionRefused) error {

@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,8 +16,8 @@ import (
 
 const setOffKind = "set_off"
 
-// Approve applies the mandatory set-off and returns the child request reference.
-// An empty result means no voucher was needed or the instruction was refused.
+// Approve sets off debts and raises the net payable in one transaction.
+// It returns the child reference only when a set-off was posted.
 func (s RefundReservations) Approve(ctx context.Context, service *Service, eventID string, in *paymentcontract.RefundAmount) (string, error) {
 	if eventID == "" || in == nil || !paymentcontract.Valid(in) {
 		return "", domain.ErrMalformedPayload
@@ -61,37 +62,51 @@ func (s RefundReservations) applyApproval(ctx context.Context, tx pgx.Tx, servic
 	case amount.MinorUnits() != root.minor:
 		return refuse("refund_amount_mismatch")
 	}
-	post := setOffPosting{poster: journalPoster{service, s.Pack, clock.NewFixedClock(at)},
+	post := refundApproval{poster: journalPoster{service, s.Pack, clock.NewFixedClock(at)},
 		tx: tx, root: root, reference: key.reference, eventID: eventID, reserved: amount}
-	err = service.DispatchMovement(ctx, MovementInstruction{Kind: setOffKind, Source: accountingSource, setOff: &post})
+	err = service.DispatchMovement(ctx, MovementInstruction{Kind: refundKind, Source: paymentcontract.Source, refund: &post})
+	if reason, ok := errors.AsType[refundRefusal](err); ok {
+		return refuse(reason.Error())
+	}
 	if err != nil {
 		return "", err
 	}
-	return post.child.reference, post.recordResult(ctx)
+	return post.child.reference, s.PublishReady(ctx, tx, eventID, at, post.ready)
 }
 
-type setOffPosting struct {
-	poster                      journalPoster
-	tx                          pgx.Tx
-	root, child                 refundRequest
-	reference, eventID, voucher string
-	reserved                    domain.Money
+type refundApproval struct {
+	poster                           journalPoster
+	tx                               pgx.Tx
+	root, child                      refundRequest
+	reference, eventID, childVoucher string
+	reserved                         domain.Money
+	credits                          []refundPart
+	payable                          []postingPart
+	plan                             allocation.SetOffPlan
+	ready                            RefundReady
 }
 
 // SetOffHandler accepts only Accounting's internal instruction after Payments
 // authority, refund identity and amount have been checked.
 func SetOffHandler() MovementHandler {
 	return MovementHandler{Kind: setOffKind, Handle: func(ctx context.Context, in MovementInstruction) error {
-		if in.setOff == nil {
+		if in.refund == nil {
 			return domain.ErrMalformedPayload
 		}
-		return in.setOff.post(ctx)
+		return in.refund.setOff(ctx)
 	}}
 }
 
-func (p *setOffPosting) post(ctx context.Context) error {
+func (p *refundApproval) setOff(ctx context.Context) error {
 	ids, err := p.lockAccounts(ctx)
 	if err != nil {
+		return err
+	}
+	p.credits, err = activeRefundParts(ctx, p.tx, p.reference, p.root.account)
+	if err != nil {
+		return err
+	}
+	if err := p.validateCredits(); err != nil {
 		return err
 	}
 	at := p.poster.clock.Now()
@@ -107,52 +122,32 @@ func (p *setOffPosting) post(ctx context.Context) error {
 		return err
 	}
 	policy := p.poster.pack.Accounting.SetOff
-	plan, err := allocation.SetOff(open, holds, p.reserved, allocation.SetOffPolicy{
+	p.plan, err = allocation.SetOff(open, holds, p.reserved, allocation.SetOffPolicy{
 		AccountOrder: policy.AccountOrder, ExcludedHolds: policy.ExcludedHolds,
 		WithinAccount: p.poster.allocationOrder(),
 	})
-	if err != nil || len(plan.Allocations) == 0 {
-		return err
-	}
-	credits, err := activeRefundParts(ctx, p.tx, p.reference, p.root.account)
 	if err != nil {
 		return err
 	}
-	return p.postPlan(ctx, plan, targets, credits)
+	spend := p.root.minor - p.plan.Residual.MinorUnits()
+	debits, err := p.consume(ctx, spend)
+	if err != nil || spend == 0 {
+		return err
+	}
+	return p.postPlan(ctx, spend, targets, debits)
 }
 
-func (p *setOffPosting) postPlan(ctx context.Context, plan allocation.SetOffPlan, targets map[string]setOffTarget, credits []refundPart) error {
-	spend := p.root.minor - plan.Residual.MinorUnits()
-	day, err := p.poster.pack.LocalDay(p.poster.clock.Now())
-	if err != nil {
-		return err
-	}
+func (p *refundApproval) postPlan(ctx context.Context, spend int64, targets map[string]setOffTarget, parts []postingPart) error {
 	if err := p.startChild(ctx, spend); err != nil {
 		return err
 	}
-	debits, err := p.consume(ctx, credits, spend)
-	if err != nil {
-		return err
-	}
-	parts := debits
-	for _, item := range plan.Allocations {
+	for _, item := range p.plan.Allocations {
 		target := targets[item.LiabilityReference]
 		parts = append(parts, postingPart{Amount: item.Amount, TaxType: target.taxType,
 			Component: item.Component, Credit: target.credit})
 	}
-	entry := postingEntry{MovementInstruction: MovementInstruction{Kind: setOffKind, Source: accountingSource},
-		BusinessReference: p.reference, EffectiveOn: day, Parts: parts}
-	_, err = p.poster.postJournal(ctx, p.tx, journalRequest{Actor: accountingSource, Office: p.root.office,
-		Correlation: p.eventID, Voucher: p.voucher, Entries: []postingEntry{entry}})
-	if err != nil {
+	if err := p.postJournal(ctx, setOffKind, accountingSource, p.childVoucher, parts); err != nil {
 		return err
-	}
-	for i, debit := range debits {
-		c := credits[i]
-		c.amount = debit.Amount.MinorUnits()
-		if err := c.checkSpend(ctx, p.tx, c.spent); err != nil {
-			return err
-		}
 	}
 	if err := p.child.update(ctx, p.tx, completedState); err != nil {
 		return err
@@ -160,58 +155,63 @@ func (p *setOffPosting) postPlan(ctx context.Context, plan allocation.SetOffPlan
 	return p.history(ctx, approvedState, completedState, 2)
 }
 
-func (p *setOffPosting) history(ctx context.Context, previous, next string, revision int) error {
+func (p *refundApproval) history(ctx context.Context, previous, next string, revision int) error {
 	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
 		Target: p.child.reference, TargetKind: requestTarget, TargetRevision: revision, PreviousRevision: revision - 1,
 		PreviousState: previous, NextState: next, Action: "set_off_" + next,
 		Actor: accountingSource, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: p.eventID, BasisReference: p.root.reference,
-		Metadata: map[string]any{"voucher_number": p.voucher, packVersionKey: p.poster.pack.Edition},
+		Metadata: map[string]any{voucherNumberKey: p.childVoucher, packVersionKey: p.poster.pack.Edition},
 	})
 }
 
-// Free only the credit debited by this journal. Reservation lifetimes are
-// immutable, so the last, partially used grant retains its unspent balance
-// under the same refund reference in a new reservation at the posting instant.
-func (p *setOffPosting) consume(ctx context.Context, credits []refundPart, spend int64) ([]postingPart, error) {
+// Check every grant before bringing charges up to date or writing either journal.
+func (p *refundApproval) validateCredits() error {
 	var total int64
-	for _, c := range credits {
+	for _, c := range p.credits {
+		if c.refundHeld {
+			return refundRefusal("refund_hold_active")
+		}
 		total += c.amount
 	}
 	if total != p.root.minor {
-		return nil, domain.ErrConflict
+		return refundRefusal("reservation_unknown")
 	}
+	return nil
+}
+
+// Each reservation is consumed once. A single grant may fund both journals,
+// so verify its total spend only after both have posted under the account locks.
+func (p *refundApproval) consume(ctx context.Context, spend int64) ([]postingPart, error) {
 	reservations := CreditReservations{Clock: p.poster.clock, Actor: accountingSource}
-	var parts []postingPart
-	for _, c := range credits {
-		take := min(c.amount, spend)
-		if err := c.apply(ctx, p.tx, reservations, take); err != nil {
+	var debits []postingPart
+	for _, c := range p.credits {
+		if err := reservations.closeReservation(ctx, p.tx, c.creditReservation, c.Revision, reservationConsumed); err != nil {
 			return nil, err
 		}
-		amount, err := packMoney(p.poster.pack, take)
+		take := min(c.amount, spend)
+		var err error
+		debits, err = p.appendDebit(debits, c, take)
 		if err != nil {
 			return nil, err
 		}
-		parts = append(parts, postingPart{Amount: amount, TaxType: c.taxType,
-			Debit: postingTarget{AccountID: c.accountID, CreditID: c.creditID}})
-		spend -= take
-		if spend == 0 {
-			break
+		p.payable, err = p.appendDebit(p.payable, c, c.amount-take)
+		if err != nil {
+			return nil, err
 		}
+		spend -= take
 	}
-	return parts, nil
+	return debits, nil
 }
 
-func (c refundPart) apply(ctx context.Context, tx pgx.Tx, s CreditReservations, take int64) error {
-	if take == c.amount {
-		return s.closeReservation(ctx, tx, c.creditReservation, c.Revision, reservationConsumed)
+func (p *refundApproval) appendDebit(parts []postingPart, c refundPart, minor int64) ([]postingPart, error) {
+	if minor == 0 {
+		return parts, nil
 	}
-	if err := s.closeReservation(ctx, tx, c.creditReservation, c.Revision, reservationReleased); err != nil {
-		return err
+	amount, err := packMoney(p.poster.pack, minor)
+	if err != nil {
+		return nil, err
 	}
-	result, err := s.Reserve(ctx, tx, c.creditID, "refund_residual", c.reference, c.amount-take)
-	if result.Refusal != "" {
-		return domain.ErrConflict
-	}
-	return err
+	return append(parts, postingPart{Amount: amount, TaxType: c.taxType,
+		Debit: postingTarget{AccountID: c.accountID, CreditID: c.creditID}}), nil
 }

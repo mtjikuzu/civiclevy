@@ -87,7 +87,8 @@ type refundPart struct {
 }
 
 func activeRefundParts(ctx context.Context, tx pgx.Tx, reference, account string) ([]refundPart, error) {
-	rows, err := tx.Query(ctx, `SELECT r.id,r.revision,r.credit_id,r.amount_minor,r.purpose,a.id,a.tax_type,b.spent_minor
+	rows, err := tx.Query(ctx, `SELECT r.id,r.revision,r.credit_id,r.amount_minor,r.purpose,a.id,a.tax_type,b.spent_minor,
+		EXISTS (SELECT FROM accounting.hold h WHERE h.credit_id=c.id AND h.state='active')
 		FROM credit_reservation r JOIN credit c ON c.id=r.credit_id JOIN taxpayer_account a ON a.id=c.account_id
 		JOIN credit_balance b ON b.credit_id=c.id
 		WHERE r.purpose IN ('refund','refund_residual') AND r.reference=$1 AND r.state='active' AND a.account_reference=$2
@@ -98,7 +99,7 @@ func activeRefundParts(ctx context.Context, tx pgx.Tx, reference, account string
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (refundPart, error) {
 		var part refundPart
 		part.reference, part.State = reference, reservationActive
-		err := row.Scan(&part.ID, &part.Revision, &part.creditID, &part.amount, &part.purpose, &part.accountID, &part.taxType, &part.spent)
+		err := row.Scan(&part.ID, &part.Revision, &part.creditID, &part.amount, &part.purpose, &part.accountID, &part.taxType, &part.spent, &part.refundHeld)
 		return part, err
 	})
 }
