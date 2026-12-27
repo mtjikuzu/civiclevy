@@ -191,7 +191,10 @@ func (s accountReader) searchRefundable(ctx context.Context, tx pgx.Tx, office a
 	if err != nil {
 		return err
 	}
-	rows, err := s.refundableForOffice(ctx, tx, office, minimum, s.clock.Now().UTC().Truncate(time.Microsecond), sources)
+	rows, err := s.refundableForOffice(ctx, tx, refundableQuery{
+		office: office, minimum: minimum,
+		cutoff: s.clock.Now().UTC().Truncate(time.Microsecond), sources: sources,
+	})
 	if err != nil {
 		return err
 	}
@@ -199,7 +202,14 @@ func (s accountReader) searchRefundable(ctx context.Context, tx pgx.Tx, office a
 	return nil
 }
 
-func (s accountReader) refundableForOffice(ctx context.Context, tx pgx.Tx, office auth.Office, minimum domain.Money, cutoff time.Time, sources balanceSources) ([]RefundableBalance, error) {
+type refundableQuery struct {
+	office  auth.Office
+	minimum domain.Money
+	cutoff  time.Time
+	sources balanceSources
+}
+
+func (s accountReader) refundableForOffice(ctx context.Context, tx pgx.Tx, q refundableQuery) ([]RefundableBalance, error) {
 	rows, err := tx.Query(ctx, `SELECT a.taxpayer_reference, a.account_reference, a.registration_reference,
 			a.tax_type, a.currency, coalesce(v.office = $2, false)
 		FROM taxpayer_account a
@@ -207,7 +217,7 @@ func (s accountReader) refundableForOffice(ctx context.Context, tx pgx.Tx, offic
 			AND v.taxpayer_reference=a.taxpayer_reference AND v.tax_type=a.tax_type
 		WHERE a.currency=$1
 		ORDER BY a.taxpayer_reference COLLATE "C", a.account_reference COLLATE "C"`,
-		s.pack.Currency, office)
+		s.pack.Currency, q.office)
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +243,7 @@ func (s accountReader) refundableForOffice(ctx context.Context, tx pgx.Tx, offic
 			accounts = append(accounts, g.account)
 		}
 		if allowed {
-			if err := s.appendRefundable(ctx, tx, &result, groups[start].taxpayer, accounts, minimum, cutoff, sources); err != nil {
+			if err := s.appendRefundable(ctx, tx, &result, groups[start].taxpayer, accounts, q); err != nil {
 				return nil, err
 			}
 		}
@@ -242,16 +252,16 @@ func (s accountReader) refundableForOffice(ctx context.Context, tx pgx.Tx, offic
 	return result, nil
 }
 
-func (s accountReader) appendRefundable(ctx context.Context, tx pgx.Tx, result *[]RefundableBalance, taxpayer string, accounts []BalanceSnapshot, minimum domain.Money, cutoff time.Time, sources balanceSources) error {
-	b := ConsolidatedBalance{Taxpayer: taxpayer, Currency: s.pack.Currency, Cutoff: cutoff, Accounts: accounts}
-	if err := b.calculateWith(ctx, tx, s.pack, sources); err != nil {
+func (s accountReader) appendRefundable(ctx context.Context, tx pgx.Tx, result *[]RefundableBalance, taxpayer string, accounts []BalanceSnapshot, q refundableQuery) error {
+	b := ConsolidatedBalance{Taxpayer: taxpayer, Currency: s.pack.Currency, Cutoff: q.cutoff, Accounts: accounts}
+	if err := b.calculateWith(ctx, tx, s.pack, q.sources); err != nil {
 		return err
 	}
 	refundable, err := s.pack.Money(b.RefundableNetCredit)
 	if err != nil {
 		return err
 	}
-	if refundable.MinorUnits() < minimum.MinorUnits() {
+	if refundable.MinorUnits() < q.minimum.MinorUnits() {
 		return nil
 	}
 	for _, a := range b.Accounts {

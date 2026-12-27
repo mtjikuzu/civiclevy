@@ -44,7 +44,7 @@ func openTaxpayerAccount(t *testing.T, f postingFixture, registration, taxpayer,
 	return id
 }
 
-func (f postingFixture) postCredit(t *testing.T, ref string, accountID, creditID int64, minor int64) {
+func (f postingFixture) postCredit(t *testing.T, ref string, accountID, creditID, minor int64) {
 	t.Helper()
 	entry := f.payment()
 	entry.BusinessReference = ref
@@ -123,7 +123,10 @@ func TestRefundableSearchFindsAccountsByRefundableBalance(t *testing.T) {
 		byType["paye"].Credit != "0.00" || byType["paye"].AvailableCredit != "0.00" {
 		t.Fatalf("per-account credit = %+v", byType)
 	}
-	checkRefundableAudit(t, f.store, path, "staff", "A", audit.ActionProtectedRead, readAccount, audit.OutcomeSuccess)
+	checkRefundableAudit(t, f.store, refundableAuditWant{
+		requestID: path, actor: "staff", office: "A",
+		action: audit.ActionProtectedRead, reason: readAccount, outcome: audit.OutcomeSuccess,
+	})
 
 	var boundary []RefundableBalance
 	getLedgerResource(t, h, accountOfficer(), refundableSearchURL+"?minimum=12500.00", http.StatusOK, &boundary)
@@ -154,8 +157,10 @@ func TestRefundableSearchRefusalsAndAudit(t *testing.T) {
 	if len(p.Errors) != 1 || p.Errors[0].Reason != string(domain.ReasonRoleMissing) {
 		t.Fatalf("applicant refusal = %+v", p)
 	}
-	checkRefundableAudit(t, f.store, refundableSearchURL+"?minimum=0.00", "applicant", "",
-		audit.ActionRefusal, string(domain.ReasonRoleMissing), audit.OutcomeDenied)
+	checkRefundableAudit(t, f.store, refundableAuditWant{
+		requestID: refundableSearchURL + "?minimum=0.00", actor: "applicant", office: "",
+		action: audit.ActionRefusal, reason: string(domain.ReasonRoleMissing), outcome: audit.OutcomeDenied,
+	})
 
 	unassigned := auth.Principal{ID: "staff", Roles: []auth.Role{"accounting_officer"}, Office: "A", Offices: []auth.Office{"B"}}
 	getLedgerResource(t, h, unassigned, refundableSearchURL+"?minimum=0.00", http.StatusForbidden, &p)
@@ -339,16 +344,23 @@ func TestRefundableBalanceQueryPublishesLedgerFacts(t *testing.T) {
 			t.Fatalf("unexpected account = %+v", account)
 		}
 	}
-	if _, err := q.RefundableBalance(t.Context(), "missing", f.clock.Now()); !errors.Is(err, ErrBalanceUnavailable) || !errors.Is(err, domain.ErrNotFound) {
+}
+
+func TestRefundableBalanceQueryRejectsInvalidInputAndIncompleteEvidence(t *testing.T) {
+	t.Parallel()
+	f := newRefundableFixture(t)
+	q := RefundableBalanceQuery{Store: f.store, Pack: f.pack}
+	cutoff := f.clock.Now()
+	if _, err := q.RefundableBalance(t.Context(), "missing", cutoff); !errors.Is(err, ErrBalanceUnavailable) || !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unknown taxpayer = %v", err)
 	}
-	if _, err := (RefundableBalanceQuery{Pack: f.pack}).RefundableBalance(t.Context(), "tp-1", f.clock.Now()); !errors.Is(err, ErrBalanceUnavailable) {
+	if _, err := (RefundableBalanceQuery{Pack: f.pack}).RefundableBalance(t.Context(), "tp-1", cutoff); !errors.Is(err, ErrBalanceUnavailable) {
 		t.Fatalf("nil store = %v", err)
 	}
-	if _, err := (RefundableBalanceQuery{Store: f.store}).RefundableBalance(t.Context(), "tp-1", f.clock.Now()); !errors.Is(err, ErrBalanceUnavailable) {
+	if _, err := (RefundableBalanceQuery{Store: f.store}).RefundableBalance(t.Context(), "tp-1", cutoff); !errors.Is(err, ErrBalanceUnavailable) {
 		t.Fatalf("nil pack = %v", err)
 	}
-	if _, err := q.RefundableBalance(t.Context(), "", f.clock.Now()); !errors.Is(err, ErrBalanceUnavailable) {
+	if _, err := q.RefundableBalance(t.Context(), "", cutoff); !errors.Is(err, ErrBalanceUnavailable) {
 		t.Fatalf("empty taxpayer = %v", err)
 	}
 	if _, err := q.RefundableBalance(t.Context(), "tp-1", time.Time{}); !errors.Is(err, ErrBalanceUnavailable) {
@@ -357,19 +369,24 @@ func TestRefundableBalanceQueryPublishesLedgerFacts(t *testing.T) {
 	f.balanceFixtureSQL(t, `CREATE TABLE accounting.import_progress (state text);
 		GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime;
 		INSERT INTO accounting.import_progress VALUES ('running');`)
-	if _, err := q.RefundableBalance(t.Context(), "tp-1", f.clock.Now()); !errors.Is(err, ErrBalanceIncomplete) {
+	if _, err := q.RefundableBalance(t.Context(), "tp-1", cutoff); !errors.Is(err, ErrBalanceIncomplete) {
 		t.Fatalf("incomplete evidence = %v", err)
 	}
 }
 
-func checkRefundableAudit(t *testing.T, st *Store, requestID, actor, office, action, reason, outcome string) {
+type refundableAuditWant struct {
+	requestID, actor, office string
+	action, reason, outcome  string
+}
+
+func checkRefundableAudit(t *testing.T, st *Store, want refundableAuditWant) {
 	t.Helper()
 	var count int
 	err := st.QueryRow(t.Context(), `SELECT count(*) FROM core.audit_record
 		WHERE request_id=$1 AND actor=$2 AND office=$3 AND action=$4 AND reason=$5
 		AND outcome=$6 AND target_kind='refundable_balance' AND channel='staff'`,
-		requestID, actor, office, action, reason, outcome).Scan(&count)
+		want.requestID, want.actor, want.office, want.action, want.reason, want.outcome).Scan(&count)
 	if err != nil || count != 1 {
-		t.Fatalf("%s audit count = %d, %v", requestID, count, err)
+		t.Fatalf("%s audit count = %d, %v", want.requestID, count, err)
 	}
 }
