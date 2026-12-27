@@ -53,6 +53,9 @@ func (s *Requests) Handler() *httproute.Mux {
 	if s.adjustments != nil {
 		mux.Handle(AdjustmentsPath, s.route(draftState), write)
 	}
+	if s.reallocations != nil {
+		mux.Handle(CreditReallocationsPath, s.route(creditReallocationKind), write)
+	}
 	if s.suspenseClearances != nil {
 		mux.Handle(SuspenseClearancesPath, s.route(suspenseClearanceKind), write)
 	}
@@ -121,6 +124,9 @@ func routeChange(r *http.Request, p auth.Principal, next string) requestChange {
 	if next == draftState {
 		c.kind, c.account = adjustmentKind, r.PathValue("account")
 	}
+	if next == creditReallocationKind {
+		c.kind, c.account = creditReallocationKind, r.PathValue("account")
+	}
 	return c
 }
 
@@ -164,6 +170,10 @@ func (s *Requests) changeHTTP(w http.ResponseWriter, r *http.Request, next strin
 	}
 	if next == draftState {
 		s.adjustmentHTTP(w, r)
+		return
+	}
+	if next == creditReallocationKind {
+		s.creditReallocationHTTP(w, r)
 		return
 	}
 	if next == approveRequest {

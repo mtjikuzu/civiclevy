@@ -23,6 +23,7 @@ func (s *Requests) officerService() (*Service, error) {
 	handlers := []MovementHandler{
 		AllocationHandler(),
 		{Kind: adjustmentKind, Handle: s.applyAdjustment},
+		{Kind: reallocationMovementKind, Handle: s.applyReallocation},
 		{Kind: penaltyKind, Handle: s.applyPenalty},
 		{Kind: waiverKind, Handle: s.applyWaiver},
 		{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher},
