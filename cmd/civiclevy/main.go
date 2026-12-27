@@ -95,7 +95,10 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	if len(loaders) > 0 && loaders[0] != nil {
 		loadPack = loaders[0]
 	}
-	c := clock.RealClock{}
+	c, err := serviceClock(getenv)
+	if err != nil {
+		return err
+	}
 	pack, err := loadPack(c)
 	if err != nil {
 		return fmt.Errorf("load country pack: %w", err)
@@ -196,6 +199,31 @@ func startEventDelivery(ctx context.Context, dispatcher *delivery.Dispatcher, af
 		return
 	}
 	go dispatcher.Run(ctx, afterPoll...)
+}
+
+// demoClockFileEnv names a file holding an RFC 3339 instant that replaces the
+// system clock, for the local demonstration only. It is honoured only when the
+// synthetic principals are enabled, so it cannot move time on a service that
+// accepts real credentials.
+const demoClockFileEnv = "CIVICLEVY_DEMO_CLOCK_FILE"
+
+// serviceClock returns the system clock, or the demonstration clock when
+// demoClockFileEnv is set. Setting it without the synthetic principals is a
+// startup error, never a silent fallback to either clock.
+func serviceClock(getenv func(string) string) (clock.Clock, error) {
+	path := envOr(getenv, demoClockFileEnv, "")
+	if path == "" {
+		return clock.RealClock{}, nil
+	}
+	if !wiring.SyntheticPrincipalsEnabled(getenv) {
+		return nil, fmt.Errorf("%s needs %s=enabled: the demonstration clock is for local evaluation only",
+			demoClockFileEnv, wiring.SyntheticPrincipalsEnv)
+	}
+	c, err := clock.NewFileClock(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", demoClockFileEnv, err)
+	}
+	return c, nil
 }
 
 func serveHTTP(ctx context.Context, logger *slog.Logger, l net.Listener, srv *http.Server) error {

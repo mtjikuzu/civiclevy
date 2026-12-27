@@ -1,0 +1,46 @@
+# LOCAL EVALUATION ONLY. Start it with `make demo` from the repository root.
+#
+# This stack turns on synthetic principals (anyone who can reach the port is
+# signed in as a fictional officer), a demonstration clock, a simulated Payments
+# sender and a stand-in virus scanner, and it runs PostgreSQL without a
+# password. It publishes only to the loopback interface. Never point it at
+# real data and never expose it to a network.
+name: civiclevy-demo
+
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: civiclevy
+      # No password: the database has no published port, so only the service on
+      # the compose network can reach it, and its data lives in memory.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    tmpfs:
+      - /var/lib/postgresql:size=1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d civiclevy"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  civiclevy:
+    build:
+      context: ..
+      dockerfile: demo/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres@db:5432/civiclevy?sslmode=disable
+      CIVICLEVY_ADDR: ":8080"
+      CIVICLEVY_SYNTHETIC_PRINCIPALS: enabled
+      CIVICLEVY_DEMO_CLOCK_FILE: /demo/clock
+      CIVICLEVY_PAYMENTS_MODE: simulated
+      CIVICLEVY_DELIVERY_POLL_INTERVAL: 250ms
+    ports:
+      - "127.0.0.1:${CIVICLEVY_DEMO_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "civiclevy-demo", "ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
