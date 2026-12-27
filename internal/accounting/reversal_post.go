@@ -175,6 +175,13 @@ func (s *Requests) buildReversalJournal(ctx context.Context, tx pgx.Tx, in Movem
 			creditID: rel.creditID, liabilityID: rel.liabilityID,
 			amountMinor: rel.amountMinor, component: rel.component, policy: rel.policy,
 		})
+		recognised, err := recognitionReversal(s.pack, rel)
+		if err != nil {
+			return resolvedJournal{}, nil, err
+		}
+		if err := appendResolvedReversals(&resolved, poster, recognised, day); err != nil {
+			return resolvedJournal{}, nil, err
+		}
 	}
 	mainIndex, err := appendMainReversal(&resolved, s.pack, in, action, target, day)
 	if err != nil {
@@ -191,7 +198,42 @@ func (s *Requests) buildReversalJournal(ctx context.Context, tx pgx.Tx, in Movem
 			amountMinor: row.amountMinor, component: row.component, policy: row.policy,
 		})
 	}
+	if target.kind == allocationKind {
+		if err := reverseTargetRecognition(&resolved, poster, target, origAllocs, day); err != nil {
+			return resolvedJournal{}, nil, err
+		}
+	}
 	return resolved, rows, nil
+}
+
+// An allocation reversed on its own takes back the interest it recognised.
+func reverseTargetRecognition(resolved *resolvedJournal, poster journalPoster, target reversalTarget,
+	allocations []originalAllocation, day string,
+) error {
+	taxType := ""
+	if len(target.lines) > 0 {
+		taxType = target.lines[0].taxType
+	}
+	for _, row := range allocations {
+		recognised, err := recognitionReversal(poster.pack, allocationRelease{allocationID: row.id,
+			amountMinor: row.amountMinor, component: row.component, effectiveOn: target.effectiveOn, taxType: taxType})
+		if err != nil {
+			return err
+		}
+		if err := appendResolvedReversals(resolved, poster, recognised, day); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func appendResolvedReversals(resolved *resolvedJournal, poster journalPoster, entries []postingEntry, day string) error {
+	for _, entry := range entries {
+		if err := appendResolvedReversal(resolved, poster, entry, day); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func appendResolvedReversal(resolved *resolvedJournal, poster journalPoster, entry postingEntry, day string) error {

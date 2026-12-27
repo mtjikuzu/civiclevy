@@ -173,12 +173,14 @@ type chargeLiability struct {
 	Reference string
 }
 
+// An instalment liability never accrues statutory charges: its plan fixed the
+// interest in advance.
 func nextChargeLiability(ctx context.Context, tx pgx.Tx, day string, cutoff time.Time, after int64) (chargeLiability, bool, error) {
 	var item chargeLiability
 	err := tx.QueryRow(ctx, `SELECT l.id, l.liability_reference
 		FROM liability l
 		JOIN liability_balance b ON b.liability_id=l.id AND b.component='TAXLB'
-		WHERE l.id > $1 AND b.debit_minor > b.credit_minor
+		WHERE l.id > $1 AND b.debit_minor > b.credit_minor AND l.origin <> 'plan'
 		  AND (SELECT d.due_on FROM liability_due_date d
 		       WHERE d.liability_id=l.id AND d.recorded_at <= $3 AND d.cause <> 'payment_extension'
 		       ORDER BY d.recorded_at DESC, d.id DESC LIMIT 1) < $2::text::date

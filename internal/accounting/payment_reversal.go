@@ -82,6 +82,15 @@ func (r appliedReceipt) reversalJournal(pack *countrypack.Pack, in MovementInstr
 		req.PaymentReleases = append(req.PaymentReleases, rel.allocationID)
 		r.unspent += rel.amountMinor
 	}
+	// The release rows are matched to the first entries by position, so the
+	// revenue taken back with them follows all of the allocation reversals.
+	for _, rel := range releases {
+		recognised, err := recognitionReversal(pack, rel)
+		if err != nil {
+			return req, err
+		}
+		req.Entries = append(req.Entries, recognised...)
+	}
 	payment := postingEntry{
 		MovementInstruction: in, BusinessReference: r.payment, EffectiveOn: r.valueOn,
 		ReversesEntryID: &r.entryID, Reason: in.paymentReversal.problem.Class,

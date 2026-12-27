@@ -3211,6 +3211,12 @@ When `accounting.allocation.earmarking` is true, a liability or period target
 clears first in component order, then the rest follows the ordinary policy. A
 target the ledger cannot find still applies to the account and records
 `earmark_not_found` on the receipt.
+A `plan_reference` that names an active plan on the account spends that
+plan's instalments in due order, the interest and capital of each together by
+the component order, and records `earmark_applied`. Whenever an instalment's
+interest clears, the same journal moves that amount from deferred plan
+interest to interest revenue. A plan that is not active is treated as a target
+the ledger cannot find.
 An `advance` purpose also names a period and waits as earmarked credit for
 that period's assessment instead of clearing other debt.
 Use a positive decimal string and the bank's value date. Excess precision

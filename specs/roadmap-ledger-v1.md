@@ -489,6 +489,7 @@ One authorised source and one handler per kind (ADR 0004). An unknown kind, a ki
 | `tourist_refund` | `tourist_refund_reversal` | Payments | (rule in ACC-044) | Tourist refunds | Cash at bank, refund account | A6k |
 | `plan_capital` | `plan_capital_reversal` | Payments | `RPP_ISTL_DR` | Receivable, plan capital | Receivable of the covered liabilities | A6l, A6n |
 | `plan_interest` | `plan_interest_reversal` | Payments | `RPP_INT_DR` | Receivable, plan interest | Deferred plan interest | A6l, A6m, A6n |
+| `plan_interest_recognition` | `plan_interest_recognition_reversal` | Accounting, inside the allocation that clears plan interest. No officer reverses it alone | (none) | Deferred plan interest | Interest revenue | A6m |
 | `ledger_voucher` | `ledger_voucher_reversal` | Accounting, by a ledger voucher | (RAC voucher) | As drafted, never on a taxpayer-level account | As drafted | A7b |
 | `fx_difference` | `fx_difference_reversal` | Accounting | (ACC-007) | Cash or exchange loss | Exchange gain or cash | A7n |
 | `impairment` | `impairment_reversal` | Accounting | (ACC-056) | Impairment expense | Impairment allowance | A8i |

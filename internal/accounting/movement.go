@@ -95,6 +95,10 @@ func movementKinds() map[string]movementKind {
 	pair("tourist_refund", "tourist_refund_reversal", payments)
 	pair("plan_capital", "plan_capital_reversal", payments)
 	pair("plan_interest", "plan_interest_reversal", payments)
+	// Recognition rides in the allocation that clears the interest, and is
+	// taken back only with that allocation, so no officer reverses it alone.
+	kinds[planInterestRecognitionKind] = movementKind{source: accounting, reversal: planInterestRecognitionReversalKind}
+	kinds[planInterestRecognitionReversalKind] = movementKind{source: accounting}
 	pair("ledger_voucher", "ledger_voucher_reversal", accounting)
 	pair(fxDifferenceKind, "fx_difference_reversal", accounting)
 	pair(impairmentKind, impairmentReversalKind, accounting)

@@ -132,13 +132,7 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	if err != nil || len(open) == 0 {
 		return err
 	}
-	order := a.poster.allocationOrder()
-	var result allocation.Result
-	if a.grant.Earmark != nil {
-		result, err = allocation.AllocateEarmarked(open, a.grant.Amount, order, *a.grant.Earmark)
-	} else {
-		result, err = allocation.Allocate(open, a.grant.Amount, order)
-	}
+	result, err := a.allocate(open)
 	if err != nil || len(result.Allocations) == 0 {
 		return err
 	}
@@ -160,10 +154,23 @@ func (a *allocationPosting) post(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := a.recogniseInterest(ctx, entry); err != nil {
+		return err
+	}
 	if err := a.record(ctx, id, entry.Parts); err != nil {
 		return err
 	}
 	return settleCredit(ctx, a.tx, a.journal, id, entry.BusinessReference, creditAllocated)
+}
+
+func (a *allocationPosting) allocate(open []allocation.Component) (allocation.Result, error) {
+	switch {
+	case a.grant.Plan != "":
+		return allocation.Allocate(open, a.grant.Amount, a.poster.planAllocationOrder())
+	case a.grant.Earmark != nil:
+		return allocation.AllocateEarmarked(open, a.grant.Amount, a.poster.allocationOrder(), *a.grant.Earmark)
+	}
+	return allocation.Allocate(open, a.grant.Amount, a.poster.allocationOrder())
 }
 
 func settleCredit(ctx context.Context, tx pgx.Tx, journal postedJournal, id int64, reference, action string) error {

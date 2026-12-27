@@ -78,6 +78,7 @@ type postingPart struct {
 	Debit, Credit    postingTarget
 	Earmark          *allocation.Earmark
 	TargetPeriod     *allocation.Earmark
+	Plan             string // A payment for this plan spends its instalments first.
 	original         *originalAccounts
 }
 
