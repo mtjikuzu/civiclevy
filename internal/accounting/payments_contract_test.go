@@ -21,6 +21,11 @@ func TestReadPaymentClearedChecksContractBeforeReceiptIntake(t *testing.T) {
 	if got, err := ReadPaymentCleared([]byte(withTarget)); err != nil || got.Target == nil || got.Target.PlanReference != "PLAN-1" {
 		t.Fatalf("plan target = %+v, err=%v", got.Target, err)
 	}
+	withPeriod := strings.Replace(raw, "}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-03-01","period_end":"2026-04-01"}}`, 1)
+	if got, err := ReadPaymentCleared([]byte(withPeriod)); err != nil || got.Target == nil ||
+		got.Target.PeriodStart != "2026-03-01" || got.Target.PeriodEnd != "2026-04-01" {
+		t.Fatalf("period target = %+v, err=%v", got.Target, err)
+	}
 	for _, tc := range []struct {
 		field, replacement string
 		want               error
@@ -34,6 +39,10 @@ func TestReadPaymentClearedChecksContractBeforeReceiptIntake(t *testing.T) {
 		{"2026-12-24", "2026-02-31", domain.ErrMalformedPayload},
 		{"}", `,"target":{"tax_type":"vat"}}`, domain.ErrMalformedPayload},
 		{"}", `,"target":{"purpose":" "}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-03-01"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-04-01","period_end":"2026-03-01"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"period_start":"2026-03-01","period_end":"2026-04-01"}}`, domain.ErrMalformedPayload},
+		{"}", `,"target":{"registration_reference":"REG-1","tax_type":"vat","period_start":"2026-02-31","period_end":"2026-04-01"}}`, domain.ErrMalformedPayload},
 	} {
 		_, err := ReadPaymentCleared([]byte(strings.Replace(raw, tc.field, tc.replacement, 1)))
 		if !errors.Is(err, tc.want) {

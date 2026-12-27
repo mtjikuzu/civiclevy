@@ -537,11 +537,13 @@ components:
         target: {$ref: '#/components/schemas/PaymentTarget'}
     PaymentTarget:
       type: object
-      description: Supply a registration and tax type together, a liability, a plan or a purpose. Omit target for unidentified evidence.
+      description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. Omit target for unidentified evidence.
       properties:
         registration_reference: {type: string, minLength: 1}
         tax_type: {type: string, minLength: 1}
         liability_reference: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
         plan_reference: {type: string, minLength: 1}
         purpose: {type: string, minLength: 1}
     LiabilityHandoffAcknowledged:

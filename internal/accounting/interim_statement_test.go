@@ -15,9 +15,9 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func statementLookup(owner domain.PrincipalID) ScopeLookup {
+func statementLookup() ScopeLookup {
 	return func(context.Context, string, domain.PrincipalID) (domain.PrincipalID, []AccountMandate, error) {
-		return owner, nil, nil
+		return accountOwner, nil, nil
 	}
 }
 
@@ -67,7 +67,7 @@ func TestInterimStatementAsOfRangeAndTotals(t *testing.T) {
 	}
 	f.clock = clock.NewFixedClock(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup(accountOwner))
+	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
 	base := accountURL + f.account.Reference + "/statement"
 	get := func(query string) AccountStatement {
 		t.Helper()
@@ -137,7 +137,7 @@ func TestInterimStatementScopeAndAudit(t *testing.T) {
 	f := newPostingFixture(t)
 	ctx := t.Context()
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
-	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup(accountOwner))
+	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
 	base := accountURL + f.account.Reference + "/statement"
 	query := "?from=2026-01-01&to=2026-01-31"
 	var statement AccountStatement

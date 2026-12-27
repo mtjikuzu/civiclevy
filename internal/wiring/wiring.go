@@ -143,7 +143,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	config := applyBuildOptions(buildOpts)
-	if _, err := resolveFilingMode(config.filingMode, getenv); err != nil {
+	balanceSource, err := resolveBuildBalanceSource(config, getenv)
+	if err != nil {
 		return nil, err
 	}
 	if config.filingStore == nil {
@@ -201,6 +202,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute(accounting.SuspenseItemPath, chart),
 		server.WithRoute(accounting.SuspenseClearancesPath, accountingRequests),
 		server.WithRoute(accounting.CashJournalPath, chart),
+		server.WithRoute(accounting.CashLineBankReferencePath, chart),
 		server.WithRoute(accounting.BankStatementsPath, bankStatements),
 		server.WithRoute(accounting.BankStatementPath, bankStatements),
 		server.WithRoute(accounting.PeriodPath, periods),
@@ -239,6 +241,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	)
 	regOpts = withFilingReadPorts(regOpts, config.filingStore, pack, c)
 	regOpts = withFilingPreparePort(regOpts, config.filingStore, pack, c)
+	regOpts = withBalancePort(regOpts, balanceSource, config.accountingStore, pack)
 	regSvc := registration.NewService(st, pack, dupSvc, taxpayerAllocator{svc: tinSvc}, writer, c,
 		regOpts...)
 	requests.SetExtensionAuthority(regSvc)
@@ -257,6 +260,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute(accounting.LiabilityPath, accounts),
 		server.WithRoute(accounting.TaxpayerAccountStatementPath, accounts),
 		server.WithRoute(accounting.AccountBalancePath, accounts),
+		server.WithRoute(accounting.ConsolidatedStatementPath, accounts),
 		server.WithRoute(accounting.JournalPath, accounts),
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),

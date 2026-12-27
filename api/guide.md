@@ -674,6 +674,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
 | GET | `/api/v1/cash-journals/{bank_account}` | `get_api_v1_cash_journals_bank_account` |
+| POST | `/api/v1/cash-lines/{line}/bank-reference` | `post_api_v1_cash_lines_line_bank_reference` |
 | POST | `/api/v1/bank-statements` | `post_api_v1_bank_statements` |
 | GET | `/api/v1/bank-statements/{statement}` | `get_api_v1_bank_statements_statement` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
@@ -774,6 +775,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/accounting-requests/{request}/cancellation` | `post_api_v1_accounting_requests_request_cancellation` |
 | GET | `/api/v1/accounting-work` | `get_api_v1_accounting_work` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-balance` | `get_api_v1_taxpayers_taxpayer_reference_account_balance` |
+| GET | `/api/v1/taxpayers/{taxpayer_reference}/account-statement` | `get_api_v1_taxpayers_taxpayer_reference_account_statement` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
@@ -2463,6 +2465,17 @@ recording cutoff returns 422 `cutoff_in_future` at `/recorded_before`, and an
 unrelated taxpayer receives 404. Officer reads are protected reads and leave a
 record.
 
+Use `GET /api/v1/taxpayers/TP-1/account-statement?from=2026-01-01&to=2026-12-31`
+for the consolidated statement. It takes the same `from`, `to`, `as_of` and
+`recorded_before` rules as the interim statement. The reply lists every account
+in turn with its opening balance, lines in effective order and closing balance.
+Each account's closing balance equals its interim statement for the same query,
+and `total_closing_balance` equals the sum of the account closing balances
+beside `total_opening_balance`, `total_debit` and `total_credit`. The
+`collectable_arrears`, `held_amounts` and unreserved `credit` are taken at the
+closing effective day and recording cutoff. `from` after `to` returns 422
+`range_invalid` at `/from`, and an unrelated or partial caller receives 404.
+
 Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
 posting order, with debits before credits and an empty line list for a nil
 entry. Officer reads require `read_account` and leave a protected-read
@@ -2532,6 +2545,13 @@ reference, journal reference, recording time, side and amount. For a receipt
 that debits cash and credits three accounts, `opposite_accounts` lists all
 three credits in entry order, each with its ledger account, side and amount.
 Repeated postings to the same account stay separate.
+
+A treasury officer with `reconcile_bank` permission adds a late bank reference
+to one cash line with `POST /api/v1/cash-lines/{line}/bank-reference` and a
+`bank_reference` body. The posted ledger line is unchanged; the reference is
+stored separately and shown as `bank_reference` on that line. A second reference
+returns `409` with `bank_reference_present`, and a line inside an approved
+reconciliation returns `409` with `reconciliation_locked`.
 
 ## Bank statements
 
@@ -2671,7 +2691,12 @@ problem reports, refund instructions and plan instructions. It does not capture 
 ```
 
 Omit `target` for unidentified payments. A target may specify a registration
-and tax type together, `liability_reference`, `plan_reference` or `purpose`.
+and tax type together, `liability_reference`, a period (`period_start` and
+`period_end` beside the registration and tax type), `plan_reference` or `purpose`.
+When `accounting.allocation.earmarking` is true, a liability or period target
+clears first in component order, then the rest follows the ordinary policy. A
+target the ledger cannot find still applies to the account and records
+`earmark_not_found` on the receipt.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.

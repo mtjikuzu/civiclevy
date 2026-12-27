@@ -1287,6 +1287,53 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/cash-lines/{line}/bank-reference:
+    post:
+      operationId: post_api_v1_cash_lines_line_bank_reference
+      tags: [Accounting]
+      summary: Add a late bank reference to a cash line
+      description: A treasury officer adds a bank reference to a cash line that has none. The posted ledger line is unchanged; the reference is stored separately. A line inside an approved reconciliation returns 409 reconciliation_locked, and a line that already has a reference returns 409 bank_reference_present.
+      parameters:
+        - name: line
+          in: path
+          required: true
+          description: Cash line reference from a cash journal. An unknown or non-cash line returns 404.
+          schema: { type: string }
+          example: '1'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers with reconcile_bank permission add a late bank reference to a cash line in their assigned office.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BankReferenceRequest' }
+            example:
+              bank_reference: BANK-REF-0001
+      responses:
+        '200':
+          description: The stored cash reference
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashReference' }
+              example:
+                line_reference: '1'
+                bank_reference: BANK-REF-0001
+                added_by: principal-treasury-a
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/bank-statements:
     post:
       operationId: post_api_v1_bank_statements
@@ -4496,6 +4543,69 @@ paths:
                     amount: '12.34'
                     unpaid: true
                     payment_notice_date: '2026-01-20'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayers/{taxpayer_reference}/account-statement:
+    get:
+      operationId: get_api_v1_taxpayers_taxpayer_reference_account_statement
+      tags: [Accounting]
+      summary: Read a taxpayer's consolidated statement of account
+      description: Returns every account in turn with its opening balance, lines in effective order and closing balance, then the totals, collectable arrears, held amounts and unreserved credit at the closing day and recording cutoff. It takes the same inclusive effective-day range from and to, as_of cap and recorded_before cutoff as the interim statement, with the same 422 range_invalid and cutoff_in_future answers. An existing mandate without read_account for every account today returns 403 mandate_action_missing. Officer reads are protected reads for every account.
+      x-access-policy:
+        roles: [applicant, accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The owner, an agent with read_account for every tax type today, or an officer with read_account in every account's office.
+      parameters:
+        - { name: taxpayer_reference, in: path, required: true, schema: { type: string }, example: TP-1 }
+        - { name: from, in: query, required: true, description: Inclusive first effective day in YYYY-MM-DD format. A missing or invalid date or a from after to gives range_invalid at /from., schema: { type: string, format: date }, example: '2026-01-01' }
+        - { name: to, in: query, required: true, description: Inclusive last effective day in YYYY-MM-DD format., schema: { type: string, format: date }, example: '2026-12-31' }
+        - { name: as_of, in: query, required: false, description: Optional effective-day cap in YYYY-MM-DD format., schema: { type: string, format: date }, example: '2026-06-30' }
+        - { name: recorded_before, in: query, required: false, description: Optional RFC 3339 recording cutoff. Lines recorded after it are absent from every account. A future instant gives cutoff_in_future at /recorded_before., schema: { type: string, format: date-time }, example: '2026-06-30T00:00:00Z' }
+      responses:
+        '200':
+          description: Consolidated statement for the taxpayer and range
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsolidatedStatement' }
+              example:
+                taxpayer_reference: TP-1
+                currency: example
+                from: '2026-01-01'
+                to: '2026-12-31'
+                as_of: '2026-06-30'
+                recorded_before: '2026-06-30T00:00:00Z'
+                accounts:
+                  - account_reference: ACC-1
+                    registration_reference: CLREG-0000000000000001
+                    tax_type: vat
+                    opening_balance: '0.00'
+                    lines:
+                      - journal_reference: JRN-000001
+                        business_reference: RET-1/v1/post/1
+                        source: urn:civiclevy:filing
+                        kind: assessment
+                        effective_on: '2026-01-25'
+                        recorded_at: '2026-06-15T10:00:00Z'
+                        line_no: 1
+                        ledger_account: '1100'
+                        component: TAXLB
+                        debit: '123.45'
+                        credit: '0.00'
+                    closing_balance: '123.45'
+                total_opening_balance: '0.00'
+                total_debit: '123.45'
+                total_credit: '0.00'
+                total_closing_balance: '123.45'
+                collectable_arrears: '123.45'
+                held_amounts: '0.00'
+                credit: '0.00'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -13551,11 +13661,13 @@ components:
         target: {$ref: '#/components/schemas/PaymentTarget'}
     PaymentTarget:
       type: object
-      description: Supply a registration and tax type together, a liability, a plan or a purpose. Omit target for unidentified evidence.
+      description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. Omit target for unidentified evidence.
       properties:
         registration_reference: {type: string, minLength: 1}
         tax_type: {type: string, minLength: 1}
         liability_reference: {type: string, minLength: 1}
+        period_start: {type: string, format: date}
+        period_end: {type: string, format: date}
         plan_reference: {type: string, minLength: 1}
         purpose: {type: string, minLength: 1}
     PrintItem:
@@ -13962,6 +14074,18 @@ components:
             children:
               type: array
               items: { $ref: '#/components/schemas/LedgerAccountNode' }
+    BankReferenceRequest:
+      type: object
+      required: [bank_reference]
+      properties:
+        bank_reference: { type: string, minLength: 1, example: BANK-REF-0001 }
+    CashReference:
+      type: object
+      required: [line_reference, bank_reference, added_by]
+      properties:
+        line_reference: { type: string, example: '1' }
+        bank_reference: { type: string, example: BANK-REF-0001 }
+        added_by: { type: string, example: principal-treasury-a }
     CashJournal:
       type: object
       required: [bank_account, ledger_account, currency, lines]
@@ -13980,6 +14104,7 @@ components:
               recorded_at: { type: string, format: date-time }
               side: { type: string, enum: [debit, credit] }
               amount: { type: string }
+              bank_reference: { type: string }
               opposite_accounts:
                 type: array
                 minItems: 1
@@ -14150,6 +14275,38 @@ components:
         component: { type: string }
         debit: { type: string, example: '123.45' }
         credit: { type: string, example: '0.00' }
+    ConsolidatedStatement:
+      type: object
+      required: [taxpayer_reference, currency, from, to, accounts, total_opening_balance, total_debit, total_credit, total_closing_balance, collectable_arrears, held_amounts, credit]
+      properties:
+        taxpayer_reference: { type: string }
+        currency: { type: string }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        as_of: { type: string, format: date }
+        recorded_before: { type: string, format: date-time }
+        accounts:
+          type: array
+          items: { $ref: '#/components/schemas/ConsolidatedStatementAccount' }
+        total_opening_balance: { type: string, example: '0.00' }
+        total_debit: { type: string, example: '123.45' }
+        total_credit: { type: string, example: '0.00' }
+        total_closing_balance: { type: string, example: '123.45' }
+        collectable_arrears: { type: string, example: '123.45' }
+        held_amounts: { type: string, example: '0.00' }
+        credit: { type: string, example: '0.00' }
+    ConsolidatedStatementAccount:
+      type: object
+      required: [account_reference, registration_reference, tax_type, opening_balance, lines, closing_balance]
+      properties:
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        opening_balance: { type: string, example: '0.00' }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/AccountStatementLine' }
+        closing_balance: { type: string, example: '123.45' }
     PostedJournal:
       type: object
       required: [journal_reference, recorded_at, posting_period, actor, pack_version, entries]
