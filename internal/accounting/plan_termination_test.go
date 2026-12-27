@@ -155,6 +155,9 @@ func TestPlanTerminationRefusals(t *testing.T) {
 	}
 	replies.refused = nil
 	replies.expectTerminationRefusal(t, terminateWith(planReference, "1.001"), "amount_scale_invalid")
+	// A plan with nothing unpaid has nothing to accelerate.
+	p.payPlan(t, "PLAN-ALL", planReference, 12*1050_00)
+	replies.expectTerminationRefusal(t, terminateWith(planReference, ""), planNotActive)
 	// An open officer journal for the taxpayer locks the account against the unwind.
 	_, err = p.store.Exec(ctx, `INSERT INTO request(kind,taxpayer_reference,office,payload,amount_minor,maker,locks_taxpayer,state)
 		VALUES ('refund',$1,'office','{}',1,$2,true,'approved')`, p.Taxpayer, paymentcontract.Source)
@@ -166,17 +169,8 @@ func TestPlanTerminationRefusals(t *testing.T) {
 		AND NOT EXISTS (SELECT FROM liability WHERE origin='plan_acceleration')
 		AND (SELECT state FROM plan_marker)='active'
 		AND (SELECT state FROM accounting.hold WHERE kind='plan')='active'
-		AND (SELECT count(*) FROM instruction_refusal WHERE message='plan_terminated')=3
+		AND (SELECT count(*) FROM instruction_refusal WHERE message='plan_terminated')=4
 		AND NOT EXISTS (SELECT FROM instruction WHERE message='plan_terminated')`)
-}
-
-func TestPlanTerminationRefusesAPlanWithNothingUnpaid(t *testing.T) {
-	t.Parallel()
-	_, p := planInstalmentFixture(t)
-	p.payPlan(t, "PLAN-ALL", planReference, 12*1050_00)
-	var replies planReplies
-	replies.expectTerminationRefusal(t, replies.activations(p).Terminate(t.Context(), p.service, "done", terminate("")), planNotActive)
-	assertQuery(t, p, `SELECT (SELECT state FROM plan_marker)='active' AND NOT EXISTS (SELECT FROM liability WHERE origin='plan_acceleration')`)
 }
 
 func TestPlanTerminationFailsWholeWhenItCannotPostOrPublish(t *testing.T) {
