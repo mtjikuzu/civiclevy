@@ -474,6 +474,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `budget_not_approved`
 - `budget_version_stale`
 - `credit_reserved`
+- `statement_already_loaded`
 - `not_allowed`
 - `already_resolved`
 - `taxpayer_not_active`
@@ -669,6 +670,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/ledger-accounts/{code}` | `get_api_v1_ledger_accounts_code` |
 | GET | `/api/v1/ledger-accounts/{code}/ledger` | `get_api_v1_ledger_accounts_code_ledger` |
 | GET | `/api/v1/cash-journals/{bank_account}` | `get_api_v1_cash_journals_bank_account` |
+| POST | `/api/v1/bank-statements` | `post_api_v1_bank_statements` |
+| GET | `/api/v1/bank-statements/{statement}` | `get_api_v1_bank_statements_statement` |
 | GET | `/api/v1/register/quality` | `get_api_v1_register_quality` |
 | GET | `/api/v1/register/statistics` | `get_api_v1_register_statistics` |
 | GET | `/api/v1/public/validity` | `getPublicValidity` |
@@ -2525,6 +2528,25 @@ reference, journal reference, recording time, side and amount. For a receipt
 that debits cash and credits three accounts, `opposite_accounts` lists all
 three credits in entry order, each with its ledger account, side and amount.
 Repeated postings to the same account stay separate.
+
+## Bank statements
+
+Treasury officers with `reconcile_bank` permission and an assigned office load
+a CSV statement with `POST /api/v1/bank-statements` as a multipart request
+carrying `bank_account` and a `file` part. The CSV starts with
+`sequence_no,statement_on,opening_balance,closing_balance` and one statement
+row, then `entry_reference,value_on,amount,reference_text` and one row per
+entry. Signed amounts are decimal strings at the pack scale.
+
+Each bank account loads statements in sequence from 1. An already loaded file
+returns `409 statement_already_loaded`; a skipped or repeated sequence returns
+`422 sequence_gap` at `/sequence_no`; an opening balance that differs from the
+previous closing balance returns `422 opening_balance_mismatch` at
+`/opening_balance`; a repeated entry reference returns
+`422 duplicate_entry_reference` at `/lines`; and lines that do not sum from
+opening to closing return `422 statement_total_mismatch` at `/closing_balance`
+without storing a row. Read a loaded statement and its lines with
+`GET /api/v1/bank-statements/BS-1`.
 
 ## Register data quality
 
