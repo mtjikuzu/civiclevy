@@ -85,16 +85,20 @@ func TestJL39ExtensionReversesPostedPenaltyOnceWhileInterestRuns(t *testing.T) {
 	if err != nil || len(before) != 1 || before[0].Stops.StopsPenalty {
 		t.Fatalf("grant changed a frozen cutoff: %+v, %v", before, err)
 	}
-	f.runExtensionCharges(t, "2026-04-10")
+	run, err := jobWorker(t, s.store, s.clock.Now()).ProcessRecalculation(t.Context(), s.pack)
+	if err != nil || run.Processed != 1 || run.State != finished {
+		t.Fatalf("extension recalculation = %+v, %v", run, err)
+	}
 	f.runExtensionCharges(t, "2026-04-11")
 	var ok bool
 	err = s.store.QueryRow(t.Context(), `SELECT
-		(SELECT count(*) FROM charge WHERE component='LPPEN')=2
+		(SELECT count(*) FROM recalculation)=1
+		AND (SELECT count(*) FROM charge WHERE component='LPPEN')=2
 		AND EXISTS (SELECT FROM charge c JOIN ledger_entry e ON e.id=c.entry_id
 			JOIN charge original ON original.entry_id=e.reverses_entry_id
 			WHERE e.kind='late_payment_penalty_reversal' AND original.posted_minor=100000
-			AND c.posted_minor=-100000 AND c.due_minor=0 AND c.covers_to='2026-04-10')
-		AND (SELECT sum(posted_minor) FROM charge WHERE component='INTRES')=5918`).Scan(&ok)
+			AND c.posted_minor=-100000 AND c.due_minor=0 AND c.covers_to='2026-03-31' AND c.run_id=$1)
+		AND (SELECT sum(posted_minor) FROM charge WHERE component='INTRES')=5918`, run.ID).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("expected one reversal and 18 days of interest, err = %v", err)
 	}
