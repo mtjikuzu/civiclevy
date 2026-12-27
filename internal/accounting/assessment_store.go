@@ -5,12 +5,14 @@ import (
 	"errors"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 type assessedLiability struct {
-	id                    int64
-	reference, settlement string
-	created               bool
+	id        int64
+	reference string
+	created   bool
 }
 
 func findOrCreateLiability(ctx context.Context, tx pgx.Tx, accountID int64, r LiabilityHandoffRequested, settlement string) (assessedLiability, error) {
@@ -22,17 +24,30 @@ func findOrCreateLiability(ctx context.Context, tx pgx.Tx, accountID int64, r Li
 	err := tx.QueryRow(ctx, `INSERT INTO liability
 		(account_id, origin, origin_reference, period_start, period_end, settlement)
 		VALUES ($1,$2,$3,$4::text::date,$5::text::date,$6)
-		ON CONFLICT DO NOTHING RETURNING id, liability_reference, settlement`,
-		accountID, origin, r.ReturnType, r.PeriodStart, r.PeriodEnd, settlement).Scan(&l.id, &l.reference, &l.settlement)
+		ON CONFLICT DO NOTHING RETURNING id, liability_reference`,
+		accountID, origin, r.ReturnType, r.PeriodStart, r.PeriodEnd, settlement).Scan(&l.id, &l.reference)
 	l.created = err == nil
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Read in a fresh snapshot after waiting on a competing first post.
-		err = tx.QueryRow(ctx, `SELECT id, liability_reference, settlement FROM liability
+		err = tx.QueryRow(ctx, `SELECT id, liability_reference FROM liability
 			WHERE account_id=$1 AND origin IN ('return','deemed') AND origin_reference=$2
 			AND period_start=$3::text::date AND period_end=$4::text::date`,
-			accountID, r.ReturnType, r.PeriodStart, r.PeriodEnd).Scan(&l.id, &l.reference, &l.settlement)
+			accountID, r.ReturnType, r.PeriodStart, r.PeriodEnd).Scan(&l.id, &l.reference)
 	}
 	return l, err
+}
+
+// A replay remains valid after payment. Only check new positive postings,
+// using a fresh snapshot after the journal has locked the account.
+func requireOpenLiability(ctx context.Context, tx pgx.Tx, id int64) error {
+	var state string
+	if err := tx.QueryRow(ctx, "SELECT settlement FROM liability WHERE id=$1", id).Scan(&state); err != nil {
+		return err
+	}
+	if state != liabilityOpen {
+		return domain.NewConflict(domain.ReasonInvalidState, "/settlement", "A positive assessment requires an open liability.")
+	}
+	return nil
 }
 
 // The business reference identifies the grant across handoff deliveries.
