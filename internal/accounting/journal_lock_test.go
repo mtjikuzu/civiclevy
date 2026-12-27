@@ -124,10 +124,24 @@ func TestJournalLockConcurrentSubmissionsAllowOne(t *testing.T) {
 	payload := acctest.New(t).OfficerRequest("LIAB-42", 1000)
 	first := adjustmentDraft(t, f, route, payload)
 	second := adjustmentDraft(t, f, route, payload)
-	paths := []string{RequestsPath + first.Reference + submitPath, RequestsPath + second.Reference + submitPath}
+	responses := concurrentSubmissions(t, f,
+		[]string{RequestsPath + first.Reference + submitPath, RequestsPath + second.Reference + submitPath})
+	winner := classifyJournalLockResponses(t, responses)
+	var open, drafts int
+	err := f.service.store.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE state='pending_approval'),
+		count(*) FILTER (WHERE state='draft')
+		FROM request`).Scan(&open, &drafts)
+	if err != nil || open != 1 || drafts != 1 || winner.Reference == "" {
+		t.Fatalf("states open=%d drafts=%d winner=%+v: %v", open, drafts, winner, err)
+	}
+}
+
+func concurrentSubmissions(t *testing.T, f requestFixture, paths []string) []*httptest.ResponseRecorder {
+	t.Helper()
 	start := make(chan struct{})
 	var workers sync.WaitGroup
-	var responses [2]*httptest.ResponseRecorder
+	responses := make([]*httptest.ResponseRecorder, len(paths))
 	for i, path := range paths {
 		workers.Go(func() {
 			<-start
@@ -136,6 +150,11 @@ func TestJournalLockConcurrentSubmissionsAllowOne(t *testing.T) {
 	}
 	close(start)
 	workers.Wait()
+	return responses
+}
+
+func classifyJournalLockResponses(t *testing.T, responses []*httptest.ResponseRecorder) Request {
+	t.Helper()
 	var accepted, refused int
 	var winner Request
 	for _, res := range responses {
@@ -147,11 +166,7 @@ func TestJournalLockConcurrentSubmissionsAllowOne(t *testing.T) {
 			}
 		case http.StatusConflict:
 			refused++
-			var problem api.Problem
-			if err := json.Unmarshal(res.Body.Bytes(), &problem); err != nil || len(problem.Errors) != 1 ||
-				problem.Errors[0].Reason != string(domain.ReasonJournalLockActive) {
-				t.Fatalf("concurrent refusal = %d %s", res.Code, res.Body)
-			}
+			requireJournalLockProblem(t, res)
 		default:
 			t.Fatalf("concurrent submission = %d %s", res.Code, res.Body)
 		}
@@ -164,13 +179,15 @@ func TestJournalLockConcurrentSubmissionsAllowOne(t *testing.T) {
 			t.Fatalf("lock refusal did not name %q: %s", winner.Reference, res.Body)
 		}
 	}
-	var open, drafts int
-	err := f.service.store.QueryRow(t.Context(), `SELECT
-		count(*) FILTER (WHERE state='pending_approval'),
-		count(*) FILTER (WHERE state='draft')
-		FROM request`).Scan(&open, &drafts)
-	if err != nil || open != 1 || drafts != 1 {
-		t.Fatalf("states open=%d drafts=%d: %v", open, drafts, err)
+	return winner
+}
+
+func requireJournalLockProblem(t *testing.T, res *httptest.ResponseRecorder) {
+	t.Helper()
+	var problem api.Problem
+	if err := json.Unmarshal(res.Body.Bytes(), &problem); err != nil || len(problem.Errors) != 1 ||
+		problem.Errors[0].Reason != string(domain.ReasonJournalLockActive) {
+		t.Fatalf("concurrent refusal = %d %s", res.Code, res.Body)
 	}
 }
 
@@ -266,4 +283,16 @@ func TestJournalLockShownOnAccountReadAndConsolidatedBalance(t *testing.T) {
 	if released.JournalLockHeld || released.JournalLockRequest != "" {
 		t.Fatalf("released balance lock = %+v", released)
 	}
+	err := f.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "RESET ROLE"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "ALTER TABLE accounting.request RENAME TO request_offline")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	getLedgerResource(t, handler, actor, accountURL+f.account.Reference, http.StatusInternalServerError, nil)
+	getLedgerResource(t, handler, actor, balanceURL, http.StatusServiceUnavailable, nil)
 }

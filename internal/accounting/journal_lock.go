@@ -20,9 +20,6 @@ type rowQuerier interface {
 // request for the taxpayer, ignoring the draft or sent-back request itself.
 // Drafts are not open and system-spawned children do not take the lock.
 func openJournalRequest(ctx context.Context, db rowQuerier, taxpayer string, excludeID int64) (string, error) {
-	if taxpayer == "" {
-		return "", nil
-	}
 	var reference string
 	err := db.QueryRow(ctx, `SELECT request_reference FROM request
 		WHERE taxpayer_reference=$1 AND parent_request_id IS NULL AND locks_taxpayer
