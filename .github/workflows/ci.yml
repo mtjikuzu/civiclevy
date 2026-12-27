@@ -56,6 +56,17 @@ jobs:
             > "$RUNNER_TEMP/pg-start.log" 2>&1 &
           echo "CIVICLEVY_TEST_DATABASE_URL=postgres://postgres@/postgres?host=$RUNNER_TEMP/pg&sslmode=disable" >> "$GITHUB_ENV"
 
+      # The keyboard journey driver downloads while the build and lint caches
+      # restore; a step before go test waits for it.
+      - name: Start keyboard journey driver install
+        run: |
+          nohup bash -c '
+            npm install --prefix "$RUNNER_TEMP/browser" chrome-devtools-axi@0.1.39 chrome-devtools-mcp@1.17.0
+            echo $? > "$RUNNER_TEMP/browser-install.rc"
+          ' > "$RUNNER_TEMP/browser-install.log" 2>&1 &
+          echo "$RUNNER_TEMP/browser/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "CHROME_DEVTOOLS_AXI_MCP_PATH=$RUNNER_TEMP/browser/node_modules/.bin/chrome-devtools-mcp" >> "$GITHUB_ENV"
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -105,15 +116,17 @@ jobs:
             exit 1
           fi
 
-      - name: go vet
-        run: go vet ./...
-
-      - name: golangci-lint
+      # vet and lint need no database and most of the job's time goes to
+      # tests and the Sonar scan, which use the runner's four CPUs unevenly: the
+      # tests saturate them, while the scan leaves two or more idle. So vet and
+      # lint run in the background while the scan runs, and a later step fails
+      # the job if either failed. Nothing is skipped; they only move out of the
+      # serial path.
+      - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.16.0
-          # Its cache is restored and saved with the Go build cache above.
-          skip-cache: true
+          install-only: true
 
       - name: go build
         run: go build ./...
@@ -130,11 +143,14 @@ jobs:
           docker logs civiclevy-pg
           exit 1
 
-      - name: Install keyboard journey driver
+      - name: Wait for keyboard journey driver
         run: |
-          npm install --prefix "$RUNNER_TEMP/browser" chrome-devtools-axi@0.1.39 chrome-devtools-mcp@1.17.0
-          echo "$RUNNER_TEMP/browser/node_modules/.bin" >> "$GITHUB_PATH"
-          echo "CHROME_DEVTOOLS_AXI_MCP_PATH=$RUNNER_TEMP/browser/node_modules/.bin/chrome-devtools-mcp" >> "$GITHUB_ENV"
+          for _ in $(seq 1 120); do
+            [ -e "$RUNNER_TEMP/browser-install.rc" ] && break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/browser-install.log"
+          [ "$(cat "$RUNNER_TEMP/browser-install.rc" 2>/dev/null)" = 0 ]
 
       - name: go test
         shell: bash # pipefail keeps a failing test run red through tee
@@ -143,6 +159,7 @@ jobs:
             tee "$RUNNER_TEMP/go-test.log"
 
       - name: Verify coverage
+        id: coverage
         run: |
           if [ ! -s coverage.out ]; then
             echo "coverage.out is missing or empty"
@@ -180,8 +197,49 @@ jobs:
             }
           ' coverage.out
 
+      # Runs while the Sonar scan below does. The scan reads sources and
+      # coverage.out only, so these checks cannot change what it analyzes.
+      - name: Start go vet and golangci-lint
+        id: static-checks
+        if: ${{ !cancelled() }}
+        run: |
+          nohup bash -c '
+            go vet ./... > "$RUNNER_TEMP/vet.log" 2>&1
+            echo $? > "$RUNNER_TEMP/vet.rc"
+            golangci-lint config verify > "$RUNNER_TEMP/lint.log" 2>&1 &&
+              golangci-lint run --output.text.colors=false >> "$RUNNER_TEMP/lint.log" 2>&1
+            echo $? > "$RUNNER_TEMP/lint.rc"
+          ' > /dev/null 2>&1 &
+
+      - name: SonarQube Cloud scan
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+
+      - name: Wait for go vet and golangci-lint
+        if: ${{ !cancelled() && steps.static-checks.outcome == 'success' }}
+        run: |
+          failed=0
+          for check in vet lint; do
+            for _ in $(seq 1 300); do
+              [ -e "$RUNNER_TEMP/$check.rc" ] && break
+              sleep 1
+            done
+            echo "::group::$check output"
+            cat "$RUNNER_TEMP/$check.log"
+            echo "::endgroup::"
+            if [ "$(cat "$RUNNER_TEMP/$check.rc" 2>/dev/null)" != 0 ]; then
+              echo "::error::$check failed or did not finish"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
       - name: Save Go modules
-        if: env.SAVE_GO_CACHE == 'true' && steps.go-mod-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' && env.SAVE_GO_CACHE == 'true' && steps.go-mod-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/go/pkg/mod
@@ -191,28 +249,20 @@ jobs:
       # a dependency are read only when a package importing it changes, so keep
       # those used in the last six hours instead of only in this run.
       - name: Trim Go build and lint caches
-        if: env.SAVE_GO_CACHE == 'true' && steps.go-build-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' && env.SAVE_GO_CACHE == 'true' && steps.go-build-cache.outputs.cache-hit != 'true' }}
         run: |
           find ~/.cache/go-build -type f ! -newer "$RUNNER_TEMP/go-cache-marker" -delete
           find ~/.cache/golangci-lint -type f -mmin +360 -delete
           du -sh ~/.cache/go-build ~/.cache/golangci-lint
 
       - name: Save Go build and lint caches
-        if: env.SAVE_GO_CACHE == 'true' && steps.go-build-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.coverage.outcome == 'success' && env.SAVE_GO_CACHE == 'true' && steps.go-build-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cache/go-build
             ~/.cache/golangci-lint
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
-
-      - name: SonarQube Cloud scan
-        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        with:
-          args: >
-            -Dsonar.qualitygate.wait=true
 
       - name: Stop throwaway test database
         if: always()
