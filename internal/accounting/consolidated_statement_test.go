@@ -201,28 +201,10 @@ func TestConsolidatedStatementScopeAuditAndClosingFacts(t *testing.T) {
 	if _, err := f.post(ctx, f.accountEntry("return-2", second.ID, 43)); err != nil {
 		t.Fatal(err)
 	}
-	f.balanceFixtureSQL(t, `
-		CREATE TABLE IF NOT EXISTS accounting.hold (
-			id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-			source text NOT NULL,
-			hold_reference text NOT NULL,
-			kind text NOT NULL,
-			account_id bigint NOT NULL REFERENCES accounting.taxpayer_account(id),
-			liability_id bigint REFERENCES accounting.liability(id),
-			amount_minor bigint,
-			stops_interest boolean NOT NULL,
-			stops_penalty boolean NOT NULL,
-			stops_collection boolean NOT NULL,
-			effective_from date NOT NULL,
-			effective_to date,
-			state text NOT NULL,
-			revision integer NOT NULL DEFAULT 1,
-			UNIQUE (source, hold_reference)
-		);
-		GRANT SELECT, INSERT ON accounting.hold TO civiclevy_accounting_runtime;`)
+	f.balanceFixtureSQL(t, `GRANT SELECT, INSERT ON accounting.hold TO civiclevy_accounting_runtime`)
 	if _, err := f.store.Exec(ctx, `INSERT INTO accounting.hold (source,hold_reference,kind,account_id,liability_id,
 			amount_minor,stops_interest,stops_penalty,stops_collection,effective_from,state)
-		VALUES ('audit','H-1','dispute',$1,43,200,false,false,true,'2026-01-01','active')`, second.ID); err != nil {
+		VALUES ('audit','H-1','dispute',$1,43,200,false,false,true,'2026-01-01T00:00:00Z','active')`, second.ID); err != nil {
 		t.Fatal(err)
 	}
 

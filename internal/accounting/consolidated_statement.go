@@ -151,7 +151,7 @@ func (s accountReader) buildConsolidatedStatement(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return ConsolidatedStatement{}, err
 	}
-	held, err := heldAmounts(ctx, tx, r.Taxpayer, s.pack.Currency, cutoff, day)
+	held, err := heldAmounts(ctx, tx, r.Taxpayer, s.pack.Currency, cutoff, day, s.pack.Timezone)
 	if err != nil {
 		return ConsolidatedStatement{}, err
 	}
@@ -232,7 +232,7 @@ func reservedCredit(ctx context.Context, tx pgx.Tx, account string, cutoff time.
 
 // heldAmounts sums active holds on open liabilities at the closing day and
 // cutoff. The hold table arrives with the hold items; until then it is absent.
-func heldAmounts(ctx context.Context, tx pgx.Tx, taxpayer, currency string, cutoff time.Time, day string) (int64, error) {
+func heldAmounts(ctx context.Context, tx pgx.Tx, taxpayer, currency string, cutoff time.Time, day, zone string) (int64, error) {
 	var exists bool
 	if err := tx.QueryRow(ctx, `SELECT to_regclass('accounting.hold') IS NOT NULL`).Scan(&exists); err != nil {
 		return 0, err
@@ -259,13 +259,14 @@ func heldAmounts(ctx context.Context, tx pgx.Tx, taxpayer, currency string, cuto
 				coalesce(sum(h.amount_minor),0)::bigint AS amount
 			FROM accounting.hold h
 			WHERE h.state='active' AND h.liability_id IS NOT NULL
-				AND h.effective_from <= $3::date
-				AND (h.effective_to IS NULL OR h.effective_to >= $3::date)
+				AND (h.effective_from AT TIME ZONE coalesce(nullif($5::text,''),'UTC'))::date <= $3::date
+				AND (h.effective_to IS NULL
+					OR (h.effective_to AT TIME ZONE coalesce(nullif($5::text,''),'UTC'))::date >= $3::date)
 			GROUP BY h.liability_id
 		)
 		SELECT coalesce(sum(CASE WHEN h.full THEN o.open ELSE least(h.amount, o.open) END),0)::bigint
 		FROM opens o JOIN holds h ON h.liability_id=o.id
-		WHERE o.open > 0`, taxpayer, cutoff, day, currency).Scan(&held)
+		WHERE o.open > 0`, taxpayer, cutoff, day, currency, zone).Scan(&held)
 	return held, err
 }
 
