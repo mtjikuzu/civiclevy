@@ -292,6 +292,14 @@ func TestA1rDefaultBalanceSourceKeepsLocalSnapshotAdapter(t *testing.T) {
 
 func TestA1rBalanceSourceSelectionAndAdapterErrors(t *testing.T) {
 	t.Parallel()
+	c, pack := a1rPack(t)
+	assertBalanceSourceSelection(t)
+	assertBalanceSourceBuildRefusal(t, pack, c)
+	assertAccountingBalanceAdapterErrors(t, pack, c)
+}
+
+func assertBalanceSourceSelection(t *testing.T) {
+	t.Helper()
 	for input, want := range map[string]BalanceSource{
 		"":                              BalanceSourceLocal,
 		string(BalanceSourceAccounting): BalanceSourceAccounting,
@@ -312,20 +320,25 @@ func TestA1rBalanceSourceSelectionAndAdapterErrors(t *testing.T) {
 	if _, err := resolveBalanceSource(a1rEnv("snapshot")); err == nil || !strings.Contains(err.Error(), "unsupported source") {
 		t.Fatalf("resolveBalanceSource(snapshot) = %v, want unsupported source", err)
 	}
+}
 
-	_, pack := a1rPack(t)
-	if _, err := Build(nil, pack, clock.NewFixedClock(time.Date(2027, 1, 21, 9, 0, 0, 0, time.UTC)),
-		a1rEnv("snapshot"), slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), "configure balance source") {
+func assertBalanceSourceBuildRefusal(t *testing.T, pack *countrypack.Pack, c clock.Clock) {
+	t.Helper()
+	if _, err := Build(nil, pack, c, a1rEnv("snapshot"),
+		slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), "configure balance source") {
 		t.Fatalf("Build with unknown balance source = %v, want configuration refusal", err)
 	}
+}
 
+func assertAccountingBalanceAdapterErrors(t *testing.T, pack *countrypack.Pack, c clock.Clock) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := newAccountingBalanceAdapter(nil, pack).Balance(ctx, registration.BalanceQuery{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled balance query = %v, want context canceled", err)
 	}
 	q := registration.BalanceQuery{Registration: wiringRegistration, TaxType: "vat",
-		Currency: pack.Currency, Cutoff: time.Date(2027, 1, 21, 9, 0, 0, 0, time.UTC), FractionalDigits: 2}
+		Currency: pack.Currency, Cutoff: c.Now(), FractionalDigits: 2}
 	if _, err := newAccountingBalanceAdapter(nil, pack).Balance(t.Context(), q); !errors.Is(err, registration.ErrBalanceUnavailable) {
 		t.Fatalf("nil ledger balance = %v, want balance unavailable", err)
 	}
