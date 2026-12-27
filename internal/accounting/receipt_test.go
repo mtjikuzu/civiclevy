@@ -38,7 +38,10 @@ func newReceiptFixture(t *testing.T, publish publishRefusal) receiptFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(func(kind string) bool { return kind == paymentKind || kind == fxDifferenceKind }, ReceiptHandlers(st, f.Clock, f.Pack, publish)...)
+	handlers := append(ReceiptHandlers(st, f.Clock, f.Pack, publish), AllocationHandler())
+	service, err := NewService(func(kind string) bool {
+		return kind == paymentKind || kind == fxDifferenceKind || kind == allocationKind
+	}, handlers...)
 	if err != nil {
 		t.Fatal(err)
 	}
