@@ -80,6 +80,7 @@ info:
     - `budget_not_approved`
     - `budget_version_stale`
     - `credit_reserved`
+    - `statement_already_loaded`
     - `not_allowed`
     - `already_resolved`
     - `taxpayer_not_active`
@@ -207,6 +208,8 @@ info:
     - `obligation_not_open`
     - `obligation_waived`
     - `return_already_exists`
+    - `extension_already_open`
+    - `liability_settled`
     - `extension_limit_reached`
     - `handoff_not_refused`
     - `extension_already_pending`
@@ -1181,6 +1184,109 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/bank-statements:
+    post:
+      operationId: post_api_v1_bank_statements
+      tags: [Accounting]
+      summary: Load a CSV bank statement for a pack bank account
+      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. The sequence number continues the bank account statement sequence from 1. The opening balance must equal the previous statement closing balance and the lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference answers 422 duplicate_entry_reference at /lines, and lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers with reconcile_bank permission and an assigned office can load and read bank statements.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [bank_account, file]
+              properties:
+                bank_account: { type: string, description: Bank code from the pack. An unknown code gives bank_account_unknown at /bank_account. }
+                file: { type: string, format: binary, description: CSV statement file. }
+            example:
+              bank_account: collections
+              file: |-
+                sequence_no,statement_on,opening_balance,closing_balance
+                1,2026-02-28,100.00,145.50
+                entry_reference,value_on,amount,reference_text
+                E-001,2026-02-10,50.00,Receipt from TP-1
+                E-002,2026-02-11,-4.50,Bank fee
+      responses:
+        '200':
+          description: Loaded bank statement with decimal balances and signed lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankStatement' }
+              example:
+                statement_reference: BS-1
+                bank_account: collections
+                sequence_no: 1
+                statement_on: '2026-02-28'
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                opening_balance: '100.00'
+                closing_balance: '145.50'
+                state: loaded
+                revision: 1
+                lines:
+                  - { entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unmatched, revision: 1 }
+                  - { entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unmatched, revision: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/bank-statements/{statement}:
+    get:
+      operationId: get_api_v1_bank_statements_statement
+      tags: [Accounting]
+      summary: Read a loaded bank statement and its lines
+      description: Returns the stored statement with its balances, file digest and signed lines in file order. An unknown statement answers 404 not_found.
+      parameters:
+        - name: statement
+          in: path
+          required: true
+          description: Statement reference from the load reply.
+          schema: { type: string }
+          example: BS-1
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: Treasury officers with reconcile_bank permission and an assigned office can load and read bank statements.
+      responses:
+        '200':
+          description: Stored bank statement with decimal balances and signed lines
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BankStatement' }
+              example:
+                statement_reference: BS-1
+                bank_account: collections
+                sequence_no: 1
+                statement_on: '2026-02-28'
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                opening_balance: '100.00'
+                closing_balance: '145.50'
+                state: loaded
+                revision: 1
+                lines:
+                  - { entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unmatched, revision: 1 }
+                  - { entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unmatched, revision: 1 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/pack:
@@ -4479,6 +4585,54 @@ paths:
                 state: verified
                 revision: 2
                 audit_referral: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/liabilities/{liability}/payment-extensions:
+    post:
+      operationId: post_api_v1_liabilities_liability_payment_extensions
+      tags: [Accounting]
+      summary: Request more time to pay one liability
+      description: Submit the next payment extension for approval. Only completion moves the payment date. Conflicts include extension_already_open, extension_limit_reached and liability_settled.
+      parameters:
+        - { name: liability, in: path, required: true, schema: { type: string }, example: LIAB-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, accounting_officer]
+        ownership: owner_or_agent
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer, an agent with a current request_extension mandate for this tax type, or an accounting officer in the account office may request more time to pay.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentExtensionRequest' }
+            example: { sequence: 1, reason: Awaiting a remittance }
+      responses:
+        '200':
+          description: Submitted request with the previous and proposed dates in its payload.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingRequest' }
+              example:
+                id: 8
+                request_reference: AR-8
+                kind: payment_extension
+                maker: principal-applicant-1
+                amount: '0.00'
+                state: pending_approval
+                voucher_number: 26PE000001
+                taxpayer_reference: TP-1
+                revision: 2
+                payload: { liability_reference: LIAB-1, account_reference: ACC-1, sequence: 1, reason: Awaiting a remittance, previous_due_on: '2026-03-25', due_on: '2026-04-25', multiplier_percent: 100 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -13729,6 +13883,32 @@ components:
                 type: array
                 minItems: 1
                 items: { $ref: '#/components/schemas/LedgerVoucherLine' }
+    BankStatement:
+      type: object
+      required: [statement_reference, bank_account, sequence_no, statement_on, file_sha256, opening_balance, closing_balance, state, revision, lines]
+      properties:
+        statement_reference: { type: string }
+        bank_account: { type: string, example: collections }
+        sequence_no: { type: integer, minimum: 1 }
+        statement_on: { type: string, format: date }
+        file_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        opening_balance: { type: string, example: '100.00' }
+        closing_balance: { type: string, example: '145.50' }
+        state: { type: string, enum: [loaded] }
+        revision: { type: integer, minimum: 1 }
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/BankStatementLine' }
+    BankStatementLine:
+      type: object
+      required: [entry_reference, value_on, amount, reference_text, state, revision]
+      properties:
+        entry_reference: { type: string }
+        value_on: { type: string, format: date }
+        amount: { type: string, description: Signed decimal amount at the pack scale. }
+        reference_text: { type: string }
+        state: { type: string, enum: [unmatched] }
+        revision: { type: integer, minimum: 1 }
     TaxpayerAccount:
       type: object
       required: [account_reference, registration_reference, taxpayer_reference, tax_type, currency, revision]
@@ -14122,6 +14302,15 @@ components:
       required: [revision]
       properties:
         revision: { type: integer, minimum: 1 }
+    PaymentExtensionRequest:
+      type: object
+      required: [sequence, reason]
+      additionalProperties: false
+      properties:
+        sequence: { type: integer, enum: [1, 2], description: The next grant for this liability. }
+        reason: { type: string, minLength: 1 }
+        request_reference: { type: string, description: Supply with revision only to correct a returned request. }
+        revision: { type: integer, minimum: 1 }
     AccountingRequest:
       type: object
       required: [id, request_reference, kind, state, amount, maker, revision]
@@ -14138,7 +14327,7 @@ components:
         maker: { type: string }
         amount: { type: string, description: Decimal amount at the pack scale. }
         taxpayer_reference: { type: string }
-        payload: { type: object, description: Kind-specific fields included only on a detail read. }
+        payload: { type: object, description: Kind-specific fields on detail reads and submitted payment extensions. }
         revision: { type: integer, minimum: 1 }
     AccountingJob:
       type: object
@@ -14169,6 +14358,7 @@ components:
         - budget_not_approved
         - budget_version_stale
         - credit_reserved
+        - statement_already_loaded
         - not_allowed
         - already_resolved
         - taxpayer_not_active
@@ -14296,6 +14486,8 @@ components:
         - obligation_not_open
         - obligation_waived
         - return_already_exists
+        - extension_already_open
+        - liability_settled
         - extension_limit_reached
         - handoff_not_refused
         - extension_already_pending
@@ -14334,6 +14526,7 @@ components:
       type: string
       description: Stable machine reason for a 403 Forbidden problem errors issue that names a forbidden rule.
       enum:
+        - mandate_action_missing
         - mandate_scope_missing
         - office_scope
         - role_missing
