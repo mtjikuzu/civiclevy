@@ -60,7 +60,7 @@ The single CI job has a 10-minute limit. Aim for seven minutes or less by reduci
 
 `storetest.New(t)` clones a sealed template with the Registry, Filing, simulated Accounting and simulated Enforcement migrations already applied. Use `storetest.MigratedURL(t)` when multiple stores need the same database. Use `storetest.URL(t)` when testing migrations from a blank database.
 
-CI turns off durability on its throwaway PostgreSQL server. To do the same on a disposable local server, add `-c fsync=off -c synchronous_commit=off -c full_page_writes=off` to the `docker run` command above.
+CI turns off durability and autovacuum on its throwaway PostgreSQL server. To do the same on a disposable local server, add `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c autovacuum=off` to the `docker run` command above.
 
 ## Style and checks
 
