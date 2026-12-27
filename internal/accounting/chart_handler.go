@@ -118,7 +118,7 @@ func (s ledgerReader) serve(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errShortQuery):
 		writeLedgerIssue(w, r, "/q", errShortQuery, "enter at least two characters")
 	case errors.Is(err, errStatementKind):
-		writeLedgerIssue(w, r, "/kind", errStatementKind, "choose performance")
+		writeLedgerIssue(w, r, "/kind", errStatementKind, "choose performance or position")
 	case errors.Is(err, errInvalidPeriod):
 		writeLedgerIssue(w, r, "/period", errInvalidPeriod, "enter a posting month as YYYY-MM")
 	case errors.Is(err, errUnknownBank):
