@@ -38,7 +38,11 @@ func (p postingPart) assessmentMinor() int64 {
 // PostAssessment is the transaction callback for HandoffIntake.Apply. Only
 // intake supplies the validated request. The journal belongs to that same tx.
 func (s *Service) PostAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested) (int64, error) {
-	post := assessmentPosting{service: s, tx: tx, request: r}
+	return s.postHandoff(ctx, tx, r, "")
+}
+
+func (s *Service) postHandoff(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested, importedReference string) (int64, error) {
+	post := assessmentPosting{service: s, tx: tx, request: r, importedReference: importedReference}
 	if len(r.Entries) == 0 {
 		return 0, domain.ErrMalformedPayload
 	}
@@ -47,10 +51,11 @@ func (s *Service) PostAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHand
 }
 
 type assessmentPosting struct {
-	service   *Service
-	tx        pgx.Tx
-	request   LiabilityHandoffRequested
-	journalID int64
+	service           *Service
+	tx                pgx.Tx
+	request           LiabilityHandoffRequested
+	importedReference string
+	journalID         int64
 }
 
 func (e LiabilityHandoffEntry) movementKind() string {
@@ -72,7 +77,7 @@ func AssessmentHandler(pack *countrypack.Pack, c clock.Clock) MovementHandler {
 			return domain.ErrMalformedPayload
 		}
 		p := journalPoster{service: post.service, pack: pack, clock: c}
-		j, err := p.postAssessment(ctx, post.tx, post.request)
+		j, err := p.postAssessment(ctx, post.tx, post.request, post.importedReference)
 		post.journalID = j.ID
 		return err
 	}}
@@ -85,7 +90,9 @@ func AssessmentHandlers(pack *countrypack.Pack, c clock.Clock) []MovementHandler
 	return []MovementHandler{post, {Kind: assessmentReversalKind, Handle: post.Handle}}
 }
 
-func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested) (postedJournal, error) {
+func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r LiabilityHandoffRequested,
+	importedReference string,
+) (postedJournal, error) {
 	entries, settlement, err := assessmentEntries(p.pack, r)
 	if err != nil {
 		return postedJournal{}, err
@@ -112,7 +119,8 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	req := journalRequest{Actor: handoffSource, Correlation: r.HandoffReference, Entries: entries,
 		AssessmentLiability: &l, AllocateCredits: true, ReleaseAllocations: hasReversal,
 		AdvanceApplication: &advanceApplication{accountID: account.ID, liabilityID: l.id,
-			taxType: r.TaxType, periodStart: r.PeriodStart, periodEnd: r.PeriodEnd}}
+			taxType: r.TaxType, periodStart: r.PeriodStart, periodEnd: r.PeriodEnd},
+		JournalReference: importedReference, Silent: importedReference != ""}
 	if l.created {
 		req.NewLiabilities = []initialDueDate{{l.id, r.DueDate, r.StatutoryDueDate, r.Cause}}
 	} else if settlement == liabilityOpen && !hasReversal {

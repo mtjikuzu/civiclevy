@@ -72,7 +72,7 @@ func queueDueDateRecalculation(ctx context.Context, tx pgx.Tx, id int64, at time
 }
 
 // The caller holds the account locks and has not started the allocating journal.
-func bringQueuedRecalculations(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, at time.Time, accounts []int64) error {
+func bringQueuedRecalculations(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, at time.Time, accounts []int64, silent bool) error {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT r.liability_id FROM recalculation r
 		JOIN liability l ON l.id=r.liability_id
 		WHERE l.account_id=ANY($1) AND r.done_at IS NULL ORDER BY r.liability_id`, accounts)
@@ -88,6 +88,7 @@ func bringQueuedRecalculations(ctx context.Context, tx pgx.Tx, pack *countrypack
 	if err != nil {
 		return err
 	}
+	s.silentCharges = silent
 	for _, id := range ids {
 		if err := s.recalculate(ctx, tx, pack, id, JobRun{Cutoff: at}, c); err != nil {
 			return err
