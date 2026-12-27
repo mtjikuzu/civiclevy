@@ -97,9 +97,17 @@ func TestJL23InterimStatementAsOf(t *testing.T) {
 	}
 }
 
+const consolidatedStatementPath = "/api/v1/taxpayers/tp-1/account-statement"
+
 func TestJL44ConsolidatedStatement(t *testing.T) {
 	t.Parallel()
 	a := startApp(t, newTestDatabase(t, "jl44").url)
+	vatRef, payeRef := seedConsolidatedStatement(t, a)
+	assertConsolidatedStatement(t, a, vatRef, payeRef)
+}
+
+func seedConsolidatedStatement(t *testing.T, a *app) (string, string) {
+	t.Helper()
 	ctx := t.Context()
 	if _, err := a.accountingStore.Exec(ctx,
 		`INSERT INTO registration_view VALUES ('reg-1','vat','tp-1','A','active','active',1),
@@ -159,18 +167,39 @@ func TestJL44ConsolidatedStatement(t *testing.T) {
 		FROM entries e`, vatID, payeID); err != nil {
 		t.Fatal(err)
 	}
+	return vatRef, payeRef
+}
 
-	path := "/api/v1/taxpayers/tp-1/account-statement"
-	get := func(query string) httpResult {
-		return journeyCall(t, a, "consolidated statement", http.MethodGet, path+query, "accounting-a", "")
-	}
-	fullResp := get("?from=2026-01-01&to=2026-12-31")
+func assertConsolidatedStatement(t *testing.T, a *app, vatRef, payeRef string) {
+	t.Helper()
+	fullResp := journeyCall(t, a, "consolidated statement", http.MethodGet,
+		consolidatedStatementPath+"?from=2026-01-01&to=2026-12-31", "accounting-a", "")
 	full := journeyDecodeResponse[accounting.ConsolidatedStatement](t, "full statement", fullResp, http.StatusOK)
+	assertConsolidatedFullStatement(t, full)
+	assertConsolidatedInterimSections(t, a, full, vatRef, payeRef)
+	assertConsolidatedPastCutoff(t, a, vatRef, payeRef)
+	journeyRequireProblemIssue(t, "range invalid",
+		journeyCall(t, a, "consolidated statement", http.MethodGet,
+			consolidatedStatementPath+"?from=2026-03-01&to=2026-02-01", "accounting-a", ""),
+		http.StatusUnprocessableEntity, "/from", "range_invalid")
+	if count := journeyCount(t, a, `SELECT count(*) FROM core.audit_record WHERE target_kind='account'
+		 AND target IN ($1,$2) AND actor='principal-accounting-a' AND office='A' AND action=$3 AND request_id=$4`,
+		vatRef, payeRef, audit.ActionProtectedRead, fullResp.Header.Get("X-Request-ID")); count != 2 {
+		t.Fatalf("protected account reads = %d, want 2", count)
+	}
+}
+
+func assertConsolidatedFullStatement(t *testing.T, full accounting.ConsolidatedStatement) {
+	t.Helper()
 	if full.Taxpayer != "tp-1" || len(full.Accounts) != 2 || full.TotalOpeningBalance != "0.00" ||
 		full.TotalDebit != "37.02" || full.TotalCredit != "0.00" || full.TotalClosingBalance != "37.02" ||
 		full.CollectableArrears != "37.02" || full.HeldAmounts != "0.00" || full.Credit != "0.00" {
 		t.Fatalf("full statement = %+v", full)
 	}
+}
+
+func assertConsolidatedInterimSections(t *testing.T, a *app, full accounting.ConsolidatedStatement, vatRef, payeRef string) {
+	t.Helper()
 	closings := map[string]string{}
 	for _, section := range full.Accounts {
 		interim := journeyDecodeResponse[accounting.AccountStatement](t, "interim statement",
@@ -186,9 +215,15 @@ func TestJL44ConsolidatedStatement(t *testing.T) {
 	if closings[vatRef] != "12.34" || closings[payeRef] != "24.68" {
 		t.Fatalf("closings = %v", closings)
 	}
+}
+
+func assertConsolidatedPastCutoff(t *testing.T, a *app, vatRef, payeRef string) {
+	t.Helper()
 	cutoff := time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC)
 	past := journeyDecodeResponse[accounting.ConsolidatedStatement](t, "past cutoff",
-		get("?from=2026-01-01&to=2026-12-31&recorded_before="+cutoff.Format(time.RFC3339)), http.StatusOK)
+		journeyCall(t, a, "consolidated statement", http.MethodGet,
+			consolidatedStatementPath+"?from=2026-01-01&to=2026-12-31&recorded_before="+cutoff.Format(time.RFC3339),
+			"accounting-a", ""), http.StatusOK)
 	pastClosings := map[string]string{}
 	for _, section := range past.Accounts {
 		for _, line := range section.Lines {
@@ -200,12 +235,5 @@ func TestJL44ConsolidatedStatement(t *testing.T) {
 	}
 	if pastClosings[vatRef] != "12.34" || pastClosings[payeRef] != "0.00" || past.TotalClosingBalance != "12.34" {
 		t.Fatalf("past statement = %+v", past)
-	}
-	journeyRequireProblemIssue(t, "range invalid", get("?from=2026-03-01&to=2026-02-01"),
-		http.StatusUnprocessableEntity, "/from", "range_invalid")
-	if count := journeyCount(t, a, `SELECT count(*) FROM core.audit_record WHERE target_kind='account'
-		 AND target IN ($1,$2) AND actor='principal-accounting-a' AND office='A' AND action=$3 AND request_id=$4`,
-		vatRef, payeRef, audit.ActionProtectedRead, fullResp.Header.Get("X-Request-ID")); count != 2 {
-		t.Fatalf("protected account reads = %d, want 2", count)
 	}
 }

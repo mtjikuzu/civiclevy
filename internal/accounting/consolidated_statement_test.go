@@ -47,34 +47,45 @@ func sectionByAccount(stmt ConsolidatedStatement) map[string]ConsolidatedStateme
 	return sections
 }
 
-func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
-	t.Parallel()
+func consolidatedStatementFixture(t *testing.T) (postingFixture, TaxpayerAccount) {
+	t.Helper()
 	f := newPostingFixture(t)
 	ctx := t.Context()
 	second := f.secondAccount(t, "tp-1")
-	f.clock = clock.NewFixedClock(time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC))
-	if _, err := f.post(ctx, f.entry("return-1")); err != nil {
-		t.Fatal(err)
+	postAt := func(at time.Time, entries ...postingEntry) {
+		t.Helper()
+		f.clock = clock.NewFixedClock(at)
+		if _, err := f.post(ctx, entries...); err != nil {
+			t.Fatal(err)
+		}
 	}
-	f.clock = clock.NewFixedClock(time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC))
+	postAt(time.Date(2026, 6, 15, 10, 0, 0, 0, time.UTC), f.entry("return-1"))
 	payment := f.payment()
 	payment.EffectiveOn = "2026-02-16"
-	if _, err := f.post(ctx, payment); err != nil {
-		t.Fatal(err)
-	}
-	f.clock = clock.NewFixedClock(time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC))
-	if _, err := f.post(ctx, f.accountEntry("return-2a", second.ID, 43)); err != nil {
-		t.Fatal(err)
-	}
-	f.clock = clock.NewFixedClock(time.Date(2026, 6, 20, 10, 0, 0, 0, time.UTC))
-	if _, err := f.post(ctx, f.accountEntry("return-2b", second.ID, 43)); err != nil {
-		t.Fatal(err)
-	}
+	postAt(time.Date(2026, 6, 16, 10, 0, 0, 0, time.UTC), payment)
+	postAt(time.Date(2026, 6, 17, 10, 0, 0, 0, time.UTC), f.accountEntry("return-2a", second.ID, 43))
+	postAt(time.Date(2026, 6, 20, 10, 0, 0, 0, time.UTC), f.accountEntry("return-2b", second.ID, 43))
 	f.clock = clock.NewFixedClock(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC))
+	return f, second
+}
+
+func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
+	t.Parallel()
+	f, second := consolidatedStatementFixture(t)
 	actor := auth.Principal{ID: accountOwner, Roles: []auth.Role{auth.RoleApplicant}}
 	h := NewAccountHandler(f.store, f.pack, f.clock, statementLookup())
 	base := "?from=2026-01-01&to=2026-12-31"
 	recorded := "&recorded_before=2026-06-30T00:00:00Z"
+	assertConsolidatedFull(t, h, actor, f, second, base, recorded)
+	assertConsolidatedAsOf(t, h, actor, f, second, base)
+	assertConsolidatedPastCutoff(t, h, actor, f, second, base)
+	assertConsolidatedValidation(t, h, actor, base)
+	f.pack.FractionalDigits = -1
+	getLedgerResource(t, h, actor, consolidatedURL+base, http.StatusInternalServerError, nil)
+}
+
+func assertConsolidatedFull(t *testing.T, h http.Handler, actor auth.Principal, f postingFixture, second TaxpayerAccount, base, recorded string) {
+	t.Helper()
 	var full ConsolidatedStatement
 	getLedgerResource(t, h, actor, consolidatedURL+base+recorded, http.StatusOK, &full)
 	if full.Taxpayer != "tp-1" || full.Currency != f.pack.Currency ||
@@ -83,7 +94,6 @@ func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
 		len(full.Accounts) != 2 {
 		t.Fatalf("full statement = %+v", full)
 	}
-	fullSections := sectionByAccount(full)
 	for _, section := range full.Accounts {
 		var interim AccountStatement
 		getLedgerResource(t, h, actor, accountURL+section.Account+"/statement"+base+recorded, http.StatusOK, &interim)
@@ -92,6 +102,7 @@ func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
 			t.Fatalf("section %+v differs from interim %+v", section, interim)
 		}
 	}
+	fullSections := sectionByAccount(full)
 	if fullSections[f.account.Reference].ClosingBalance != "0.00" ||
 		fullSections[second.Reference].ClosingBalance != "24.68" ||
 		full.TotalOpeningBalance != "0.00" || full.TotalDebit != "37.02" || full.TotalCredit != "12.34" ||
@@ -99,7 +110,10 @@ func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
 		full.HeldAmounts != "0.00" || full.Credit != "0.00" {
 		t.Fatalf("full totals = %+v", full)
 	}
+}
 
+func assertConsolidatedAsOf(t *testing.T, h http.Handler, actor auth.Principal, f postingFixture, second TaxpayerAccount, base string) {
+	t.Helper()
 	var asOf ConsolidatedStatement
 	getLedgerResource(t, h, actor, consolidatedURL+base+"&as_of=2026-01-31", http.StatusOK, &asOf)
 	if asOf.AsOf != "2026-01-31" || asOf.TotalClosingBalance != "37.02" || asOf.TotalDebit != "37.02" ||
@@ -119,7 +133,10 @@ func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
 		capped.TotalDebit != "0.00" || capped.TotalCredit != "0.00" || capped.CollectableArrears != "37.02" {
 		t.Fatalf("capped statement = %+v", capped)
 	}
+}
 
+func assertConsolidatedPastCutoff(t *testing.T, h http.Handler, actor auth.Principal, f postingFixture, second TaxpayerAccount, base string) {
+	t.Helper()
 	cutoff := time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC)
 	var past ConsolidatedStatement
 	getLedgerResource(t, h, actor, consolidatedURL+base+"&recorded_before="+cutoff.Format(time.RFC3339), http.StatusOK, &past)
@@ -132,14 +149,22 @@ func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
 		past.TotalClosingBalance != "12.34" || past.CollectableArrears != "24.68" {
 		t.Fatalf("past cutoff statement = %+v", past)
 	}
-	for _, section := range past.Accounts {
+	assertNoLinesAfter(t, past, cutoff)
+}
+
+func assertNoLinesAfter(t *testing.T, stmt ConsolidatedStatement, cutoff time.Time) {
+	t.Helper()
+	for _, section := range stmt.Accounts {
 		for _, line := range section.Lines {
 			if line.RecordedAt.After(cutoff) || line.BusinessReference == "return-2b" {
 				t.Fatalf("line after recording cutoff: %+v", line)
 			}
 		}
 	}
+}
 
+func assertConsolidatedValidation(t *testing.T, h http.Handler, actor auth.Principal, base string) {
+	t.Helper()
 	var problem api.Problem
 	for _, tc := range []struct{ query, pointer, reason string }{
 		{"?from=2026-03-01&to=2026-02-01", "/from", "range_invalid"},
@@ -154,8 +179,6 @@ func TestConsolidatedStatementMatchesInterimAndTotals(t *testing.T) {
 		getLedgerResource(t, h, actor, consolidatedURL+tc.query, http.StatusUnprocessableEntity, &problem)
 		requireStatementIssue(t, problem, tc.pointer, tc.reason)
 	}
-	f.pack.FractionalDigits = -1
-	getLedgerResource(t, h, actor, consolidatedURL+base, http.StatusInternalServerError, nil)
 }
 
 func TestConsolidatedStatementScopeAuditAndClosingFacts(t *testing.T) {
