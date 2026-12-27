@@ -349,10 +349,14 @@ func (s receiptReader) detail(ctx context.Context, tx pgx.Tx, h receiptHeader) (
 			return ReceiptDetail{}, err
 		}
 	}
+	unspent := h.amountMinor - net
+	if h.state == problemReversed {
+		unspent = 0
+	}
 	err = formatLedgerAmounts(s.pack,
 		ledgerAmount{h.amountMinor, &detail.Amount},
 		ledgerAmount{net, &detail.Allocated},
-		ledgerAmount{h.amountMinor - net, &detail.Unspent})
+		ledgerAmount{unspent, &detail.Unspent})
 	return detail, err
 }
 
