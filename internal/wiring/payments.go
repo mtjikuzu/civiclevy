@@ -77,8 +77,10 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 }
 
 // Check ownership before routing other sources to the Filing handoff receiver.
-// Problem reports have no posting rule. Route them separately from movements.
-func accountingMessages(handoffs delivery.EventSender, service *accounting.Service, problems accounting.ProblemReceiver) delivery.EventSender {
+// Problem reports and verification releases have no posting rule.
+func accountingMessages(handoffs delivery.EventSender, service *accounting.Service,
+	problems accounting.ProblemReceiver, holds accounting.Holds,
+) delivery.EventSender {
 	return delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		action, prefixed := strings.CutPrefix(event.Type, paymentcontract.TypePrefix)
 		if _, ok := paymentcontract.Instructions()[event.Action]; ok && event.Source != payments.Source {
@@ -95,6 +97,8 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 			return err
 		}
 		switch msg := in.(type) {
+		case *paymentcontract.RefundHoldReleased:
+			return holds.ReleaseRefund(ctx, event.ID, msg.CreditReference)
 		case *paymentcontract.PaymentProblemReported:
 			return problems.Receive(ctx, event.ID, msg)
 		case *paymentcontract.TouristRefundPaid:

@@ -248,7 +248,8 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		}
 		return dates.Receive(ctx, event.ID, event.Subject, event.Data)
 	})
-	return accountingMessages(filingMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}), nil
+	return accountingMessages(filingMessages, service, ledger.ProblemReceiver{Store: st, Clock: c},
+		ledger.Holds{Store: st, Clock: c, Pack: pack}), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,

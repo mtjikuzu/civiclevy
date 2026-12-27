@@ -182,6 +182,9 @@ func (p journalPoster) applyDerivedPostings(ctx context.Context, tx pgx.Tx, j po
 		}
 	}
 	if req.AssessmentLiability != nil {
+		if err := p.placeRefundHolds(ctx, tx, req, j); err != nil {
+			return err
+		}
 		if err := req.AssessmentLiability.settle(ctx, tx, req.Correlation, j); err != nil {
 			return err
 		}
