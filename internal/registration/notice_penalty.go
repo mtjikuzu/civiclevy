@@ -45,6 +45,6 @@ func (r *NoticeReceiver) ReceivePenaltyNotice(ctx context.Context, destination s
 		family: PenaltyNoticeFamily, taxpayerReference: data.Taxpayer,
 		fields: map[string]string{noticeReferenceField: data.Liability, fieldKind: strings.ReplaceAll(data.Kind, "_", " "),
 			"amount": data.Amount, "component": data.Component, noticeFieldCurrency: r.pack.Currency,
-			"period_start": data.From, "period_end": data.To},
+			noticeFieldStart: data.From, noticeFieldEnd: data.To},
 	})
 }

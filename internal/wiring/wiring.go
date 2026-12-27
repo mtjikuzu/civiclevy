@@ -262,6 +262,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	requests.SetExtensionAuthority(regSvc)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(config.accountingStore, pack, c, AccountScope(regSvc.AccountScopeForService))
+	statementIssues := accounting.NewStatementIssueHandler(config.accountingStore, pack, c, AccountScope(regSvc.AccountScopeForService))
 	timelineSvc := audit.NewTimelineService(st, writer, c)
 	taskSvc := BuildClearance(st, pack, c, logger)
 	opts = append(opts,
@@ -280,6 +281,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute(accounting.ReceiptPath, accounts),
 		server.WithRoute(accounting.AccountCreditsPath, accounts),
 		server.WithRoute(accounting.ConsolidatedStatementPath, accounts),
+		server.WithRoute(accounting.StatementIssuesPath, statementIssues),
+		server.WithRoute(accounting.StatementIssuePath, statementIssues),
 		server.WithRoute(accounting.JournalPath, accounts),
 		server.WithRoute("/api/v1/registrations/", regHandler),
 		server.WithRoute("/api/v1/taxpayers/", regHandler),
