@@ -92,10 +92,7 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	if err := s.mountBankReconciliations(mux); err != nil {
 		return nil, err
 	}
-	if err := s.mountPeriodCloses(mux); err != nil {
-		return nil, err
-	}
-	if err := s.mountYearCloses(mux); err != nil {
+	if err := s.mountCloseRoutes(mux); err != nil {
 		return nil, err
 	}
 	if err := s.mountBudgets(mux); err != nil {

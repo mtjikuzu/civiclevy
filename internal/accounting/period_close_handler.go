@@ -12,7 +12,7 @@ import (
 // PeriodClosesPath submits a month directly for independent approval.
 const PeriodClosesPath = PeriodPath + "/closes"
 
-func (s *Requests) mountPeriodCloses(mux *httproute.Mux) error {
+func (s *Requests) mountCloseRoutes(mux *httproute.Mux) error {
 	_, err := RegisterRequestKind(s, RequestKind[periodClose]{
 		Name: periodCloseKind, Permission: closePeriod, Validate: s.validateClose,
 		Submit: s.beginClose, Release: s.releaseClose, Post: s.completeClose,
@@ -21,7 +21,7 @@ func (s *Requests) mountPeriodCloses(mux *httproute.Mux) error {
 		return err
 	}
 	s.mountClose(mux, PeriodClosesPath, s.submitCloseHTTP, "Accounting supervisors submit ended months for independent approval in their office.")
-	return nil
+	return s.mountYearCloses(mux)
 }
 
 func (s *Requests) mountClose(mux *httproute.Mux, path string, handle http.HandlerFunc, description string) {
