@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	verifyProblem    = `{"decision":"verify","revision":1}`
-	fraudReport      = `{"class":"fraudulent","source_party":"taxpayer"}`
-	verificationPath = "/verification"
+	reporterIsVerifier = "reporter_is_verifier"
+	verifyProblem      = `{"decision":"verify","revision":1}`
+	fraudReport        = `{"class":"fraudulent","source_party":"taxpayer"}`
+	verificationPath   = "/verification"
 )
 
 func problemResult(t *testing.T, raw, state string) problemPayment {
@@ -85,9 +86,10 @@ func checkProblemClosure(t *testing.T, f requestFixture, path string) {
 	report := problemResult(t, f.call(t, maker, path, `{"class":"unclaimed","source_party":"authority"}`, 200, ""), problemReported)
 	verify := ProblemPaymentsPath + report.Reference + verificationPath
 	f.call(t, other, verify, `{"decision":"close","revision":1,"reason":" "}`, 422, "reason_required")
+	f.call(t, other, verify, `{"decision":"close","revision":1,"reason":"resolved","evidence":" "}`, 422, "evidence_required")
 	f.call(t, other, verify, `{"decision":"accept","revision":1}`, 422, "invalid")
 	f.call(t, other, verify, `{"decision":"close"}`, 422, "invalid")
-	p := problemResult(t, f.call(t, other, verify, `{"decision":"close","revision":1,"reason":" resolved "}`, 200, ""), problemClosed)
+	p := problemResult(t, f.call(t, other, verify, `{"decision":"close","revision":1,"reason":" resolved ","evidence":"custody-1"}`, 200, ""), problemClosed)
 	if p.Reason != "resolved" || p.AuditReferral || p.DecidedBy != other.ID {
 		t.Fatal(p)
 	}
@@ -106,8 +108,8 @@ func checkFraudReport(t *testing.T, f requestFixture, path string) {
 	f.key = ""
 	detail := ProblemPaymentsPath + p.Reference
 	verify := detail + verificationPath
-	f.call(t, f.maker, verify, verifyProblem, 403, "reporter_is_verifier")
-	f.call(t, f.maker, verify, `{"decision":"close","revision":1,"reason":"error"}`, 403, "reporter_is_verifier")
+	f.call(t, f.maker, verify, verifyProblem, 403, reporterIsVerifier)
+	f.call(t, f.maker, verify, `{"decision":"close","revision":1,"reason":"error"}`, 403, reporterIsVerifier)
 	f.call(t, f.other, verify, `{"decision":"verify","revision":2}`, 409, "revision_conflict")
 	f.call(t, checker("elsewhere", officer), verify, verifyProblem, 404, "")
 	reviewer := f.other
@@ -126,10 +128,25 @@ func checkFraudReport(t *testing.T, f requestFixture, path string) {
 		t.Fatal(saved)
 	}
 	f.call(t, checker("elsewhere", officer), detail, "", 404, "")
+	checkReferralOutcome(t, f, verify)
 	history, err := audit.ReadHistory(t.Context(), f.service.store, p.Reference)
-	if err != nil || len(history) != 3 || history[0].NextState != problemReported ||
-		history[1].NextState != problemVerified || history[2].NextState != problemReversed {
+	if err != nil || len(history) != 4 || history[0].NextState != problemReported ||
+		history[1].NextState != problemVerified || history[2].NextState != problemReversed || history[3].NextState != problemClosed {
 		t.Fatalf("problem history = %+v, %v", history, err)
+	}
+}
+
+func checkReferralOutcome(t *testing.T, f requestFixture, verify string) {
+	t.Helper()
+	const outcome = `{"decision":"close","revision":3,"reason":"Referral completed","evidence":"Outcome-7"}`
+	f.call(t, f.other, verify, outcome, 403, "verifier_is_closer")
+	f.call(t, f.maker, verify, outcome, 403, reporterIsVerifier)
+	closer := f.other
+	closer.ID = "closer"
+	f.call(t, closer, verify, `{"decision":"close","revision":3,"reason":"Referral completed"}`, 422, "evidence_required")
+	saved := problemResult(t, f.call(t, closer, verify, outcome, 200, ""), problemClosed)
+	if saved.Revision != 4 || saved.AuditReferral || saved.Evidence != "Outcome-7" || saved.ClosedBy != closer.ID || saved.DecidedBy != f.other.ID {
+		t.Fatal(saved)
 	}
 }
 
@@ -165,6 +182,7 @@ func checkReversedReceipt(t *testing.T, f requestFixture, path string, pending p
 	var ok bool
 	err := f.service.store.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM ledger_journal)=2
 		AND (SELECT count(*) FROM ledger_entry WHERE kind='payment_reversal')=1
+		AND (SELECT count(*) FROM ledger_entry WHERE kind='dishonour_penalty')=1
 		AND (SELECT count(*) FROM accounting.outbox WHERE event_type='io.civiclevy.accounting.payment_reversed')=1
 		AND (SELECT available_minor=0 FROM credit_balance)`).Scan(&ok)
 	if err != nil || !ok {
