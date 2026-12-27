@@ -164,7 +164,13 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 		_, err := s.extensionAccess(ctx, tx, *c)
 		return Request{}, err
 	}
-	if err := s.authorize(c.actor, makeRequest); err != nil {
+	// Shared maker routes also serve treasury requests. The kind permission
+	// below still limits treasury-only actors to their bank reconciliations.
+	permission := makeRequest
+	if (c.next == pendingState || c.next == cancelledState) && hasAccountRole(c.actor, s.pack.Permissions[reconcileBank]) {
+		permission = reconcileBank
+	}
+	if err := s.authorize(c.actor, permission); err != nil {
 		return Request{}, err
 	}
 	if r, ok, err := s.kindDraft(ctx, tx, c); ok {
@@ -221,6 +227,11 @@ func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestCha
 	}
 	if c.next == pendingState && r.editable() {
 		return s.submitDraft(ctx, tx, r, c, at)
+	}
+	if r.Kind == bankReconciliationKind && (c.next == sentBackState || c.next == rejectedState) {
+		if err := returnBankReconciliation(ctx, tx, r.ID); err != nil {
+			return Request{}, err
+		}
 	}
 	return s.updateRequest(ctx, tx, r, c)
 }

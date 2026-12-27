@@ -163,6 +163,8 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 		return readBudget(ctx, tx, s.pack, r.key, r.actor.Office)
 	case periodKind:
 		return readPeriod(ctx, tx, r.key)
+	case bankReconciliationKind:
+		return s.readBankReconciliation(ctx, tx, r)
 	case cashJournalKind:
 		return readCashJournal(ctx, tx, s.pack, r.key)
 	case journalKind:
@@ -172,6 +174,10 @@ func (s ledgerReader) lookup(ctx context.Context, tx pgx.Tx, r ledgerRequest) (a
 	case trialBalanceKind:
 		return readTrialBalance(ctx, tx, s.pack, r.key, r.final)
 	}
+	return readChart(ctx, tx, r)
+}
+
+func readChart(ctx context.Context, tx pgx.Tx, r ledgerRequest) (any, error) {
 	accounts, err := chartAccounts(ctx, tx)
 	if err != nil {
 		return nil, err

@@ -105,6 +105,13 @@ func addBankReconciliationRequest(t *testing.T, f requestFixture, bank, from, to
 	if _, err := f.service.store.Exec(t.Context(), `UPDATE request SET state=$2 WHERE id=$1`, id, state); err != nil {
 		t.Fatal(err)
 	}
+	if state == completedState {
+		if _, err := f.service.store.Exec(t.Context(), `INSERT INTO bank_reconciliation
+  (request_id,bank_account,from_on,to_on,state,book_balance_minor,bank_balance_minor,unexplained_minor,items)
+  VALUES($1,$2,$3::text::date,$4::text::date,'approved_locked',0,0,0,'{}')`, id, bank, from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestBankReferenceRefusesApprovedReconciliation(t *testing.T) {
