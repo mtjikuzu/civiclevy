@@ -138,6 +138,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	if err != nil {
 		return nil, err
 	}
+	stores.SetAccountingMode(services.AccountingMode)
 	regSvc := services.Registration
 	// Two item workers plus an independent lease heartbeat.
 	workers, err := stores.Registry.WorkerPool(ctx, clearance.EscalationWorkers+1)
