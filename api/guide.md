@@ -771,6 +771,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/problem-payments/{problem}/verification` | `post_api_v1_problem_payments_problem_verification` |
 | POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
+| POST | `/api/v1/taxpayer-accounts/{account}/credit-reallocations` | `post_api_v1_taxpayer_accounts_account_credit_reallocations` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
@@ -2629,25 +2630,32 @@ reconciliation returns `409` with `reconciliation_locked`.
 ## Bank statements
 
 Treasury officers with `reconcile_bank` permission and an assigned office load
-a CSV or ISO 20022 camt.053 XML statement with `POST /api/v1/bank-statements`
-as a multipart request carrying `bank_account` and a `file` part. The CSV starts
-with `sequence_no,statement_on,opening_balance,closing_balance` and one
-statement row, then `entry_reference,value_on,amount,reference_text` and one row
-per entry. Signed amounts are decimal strings at the pack scale. A booked
+a CSV or ISO 20022 camt.052, camt.053 or camt.054 bank file with
+`POST /api/v1/bank-statements` as a multipart request carrying `bank_account`
+and a `file` part. The CSV starts with
+`sequence_no,statement_on,opening_balance,closing_balance` and one statement
+row, then `entry_reference,value_on,amount,reference_text` and one row per
+entry. Signed amounts are decimal strings at the pack scale. A booked
 end-of-day camt.053 XML statement carries `ElctrncSeqNb`, booked balances `OPBD`
-and `CLBD`, and booked entries; an unknown XML namespace returns
-`422 file_format_unknown` at `/file`, and a missing or malformed element returns
-`422 file_malformed` at `/file` naming that element.
+and `CLBD`, and booked entries. A camt.054 debit and credit notification or
+camt.052 intraday report carries `ElctrncSeqNb`, `CreDtTm` and entries and adds
+lines only: it stores no balances and changes no statement balance. An unknown
+XML namespace returns `422 file_format_unknown` at `/file`, and a missing or
+malformed element returns `422 file_malformed` at `/file` naming that element.
 
 Each bank account loads statements in sequence from 1. An already loaded file
-returns `409 statement_already_loaded`; a skipped or repeated sequence returns
-`422 sequence_gap` at `/sequence_no`; an opening balance that differs from the
-previous closing balance returns `422 opening_balance_mismatch` at
-`/opening_balance`; a repeated entry reference returns
-`422 duplicate_entry_reference` at `/lines`; and lines that do not sum from
-opening to closing return `422 statement_total_mismatch` at `/closing_balance`
-without storing a row. Read a loaded statement and its lines with
-`GET /api/v1/bank-statements/BS-1`.
+returns `409 statement_already_loaded`; a statement skipped or repeated sequence
+returns `422 sequence_gap` at `/sequence_no`; an opening balance that differs
+from the previous closing balance returns `422 opening_balance_mismatch` at
+`/opening_balance`; a repeated entry reference in one file returns
+`422 duplicate_entry_reference` at `/lines`; and statement lines that do not sum
+from opening to closing return `422 statement_total_mismatch` at
+`/closing_balance` without storing a row. A line is deduplicated against the
+statement by `bank_account`, `sequence_no` and `entry_reference`, whichever file
+arrives first. A batch entry with two or more itemised transactions is split
+into item lines under the batch line, each naming it in
+`batch_entry_reference`, and totals count the batch amount once. Read a loaded
+bank file and its lines with `GET /api/v1/bank-statements/BS-1`.
 
 ## Register data quality
 
@@ -3012,6 +3020,41 @@ For a penalty of 5,000.00, the example above credits the receivable by
 4,000.00 on approval and debits remission expense by the same amount.
 The original penalty and waiver appear as separate entries, leaving
 1,000.00 outstanding.
+
+### Credit reallocation journals
+
+An accounting officer can save a private credit reallocation draft with
+`POST /api/v1/taxpayer-accounts/ACC-1/credit-reallocations`. The draft moves
+unspent, unreserved credit from this account to another period or to another
+account of the same taxpayer. This illustrative example moves 500.00 to the
+February period of the same account.
+
+```json
+{
+  "amount": "500.00",
+  "target_period_start": "2026-02-01",
+  "target_period_end": "2026-03-01"
+}
+```
+
+Omit `target_account` to stay on the same account, or supply the reference of
+another existing account of the same taxpayer. Supply both target period dates
+or neither. To replace a draft or correct a returned request, include the
+draft's `request_reference` and current `revision`. Submit through the shared
+submission route for a CJ voucher.
+
+Submission returns 422 with one of these errors.
+
+| Reason | Pointer | Correction |
+| --- | --- | --- |
+| `credit_insufficient` | `/amount` | Reduce the amount to the account's unspent credit. |
+| `target_other_taxpayer` | `/target_account` | Choose an account of the same taxpayer or omit the field. |
+| `invalid` | `/amount`, `/target_account`, `/target_period_start` or `/target_period_end` | Correct the named field. |
+
+When the account's credit is reserved, the answer is 409 `credit_reserved`.
+Final approval rechecks the credit and target, posts kind `reallocation` from
+the giving credit to a new generated credit at the target, and allocates that
+credit to the target only. A later sweep skips generated credit.
 
 ### Adjustment journals
 

@@ -29,7 +29,8 @@ type bankStatementHandler struct {
 	statements bankStatements
 }
 
-// NewBankStatementHandler exposes CSV and camt.053 XML bank statement intake and lookup.
+// NewBankStatementHandler exposes CSV and camt.052, camt.053 and camt.054 bank
+// file intake and lookup.
 func NewBankStatementHandler(st *Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
 	h := bankStatementHandler{statements: bankStatements{store: st, pack: pack, writer: audit.NewWriter(c)}}
 	var roles []string
@@ -135,7 +136,7 @@ func (u bankStatementUpload) validate() (string, requestIssues) {
 	if !u.hasFile {
 		return "", requestIssues{{
 			Pointer: "/file", Reason: bankfile.ReasonFileMalformed,
-			Detail: "Supply a CSV or camt.053 XML statement file named file.",
+			Detail: "Supply a CSV or camt.052, camt.053 or camt.054 bank file named file.",
 		}}
 	}
 	return bankAccount, nil
