@@ -33,20 +33,25 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Build registration tests
-        run: go test -c -cover -covermode=atomic -o "$RUNNER_TEMP/reg.test" ./internal/registration
-      - name: Compare parallel settings
+      - name: Install keyboard journey driver
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" chrome-devtools-axi@0.1.39 chrome-devtools-mcp@1.17.0
+          echo "$RUNNER_TEMP/browser/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "CHROME_DEVTOOLS_AXI_MCP_PATH=$RUNNER_TEMP/browser/node_modules/.bin/chrome-devtools-mcp" >> "$GITHUB_ENV"
+      - name: Warm build cache
+        run: go test -vet=off -count=1 -run XXX_NONE ./... > /dev/null
+      - name: Compare parallel settings on the full suite
         run: |
           for _ in $(seq 1 30); do docker exec civiclevy-pg pg_isready -U postgres >/dev/null 2>&1 && break; sleep 1; done
           nproc
           grep -m1 'model name' /proc/cpuinfo
           pgcpu() { docker exec civiclevy-pg awk '/usage_usec/{print $2/1e6}' /sys/fs/cgroup/cpu.stat; }
-          cd internal/registration
-          for p in 8 8 4 2 6 3 4 8 6; do
+          for p in 8 3 8 2 4 8 3; do
             b=$(pgcpu)
             s=$(date +%s.%N)
-            /usr/bin/time -f "go user %U sys %S" "$RUNNER_TEMP/reg.test" -test.parallel=$p -test.count=1 -test.coverprofile="$RUNNER_TEMP/reg.cov" 2>&1 | grep -E "^(PASS|FAIL|go user)" | tr '\n' ' '
+            /usr/bin/time -f "go user %U sys %S" go test -vet=off -parallel=$p -count=1 -coverprofile="$RUNNER_TEMP/c.out" -covermode=atomic ./... > "$RUNNER_TEMP/out-$p.txt" 2>&1 || true
             e=$(date +%s.%N)
             a=$(pgcpu)
-            echo "parallel=$p wall=$(echo "$e - $s" | bc) pgcpu=$(echo "$a - $b" | bc)"
+            echo "parallel=$p wall=$(echo "$e - $s" | bc) pgcpu=$(echo "$a - $b" | bc) failed=$(grep -c '^FAIL' "$RUNNER_TEMP/out-$p.txt") $(tail -1 "$RUNNER_TEMP/out-$p.txt")"
+            grep -E '^(--- FAIL|FAIL)' "$RUNNER_TEMP/out-$p.txt" | head -5
           done
