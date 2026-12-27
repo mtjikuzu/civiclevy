@@ -20,6 +20,7 @@ type RefundReservations struct {
 	Pack            *countrypack.Pack
 	Clock           clock.Clock
 	PublishReserved func(context.Context, pgx.Tx, string, time.Time, RefundReserved) error
+	PublishReady    func(context.Context, pgx.Tx, string, time.Time, RefundReady) error
 	PublishRefusal  publishRefusal
 }
 

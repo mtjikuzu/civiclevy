@@ -234,7 +234,7 @@ channels:
         x-actions: [refund_reserved]
         payload: {$ref: '#/components/schemas/RefundReserved'}
       refund_ready:
-        summary: Accounting applied set-offs and determined the residual.
+        summary: Accounting applied set-offs and raised a payable only for a positive residual. The voucher number identifies the refund request.
         x-actions: [refund_ready]
         payload: {$ref: '#/components/schemas/RefundReady'}
       refund_settled:

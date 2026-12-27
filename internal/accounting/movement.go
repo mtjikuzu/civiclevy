@@ -21,7 +21,7 @@ type MovementInstruction struct {
 	Payment            paymentcontract.Instruction
 	receipt            *receiptPosting
 	allocation         *allocationPosting
-	setOff             *setOffPosting
+	refund             *refundApproval
 	reallocation       *reallocationPosting
 	creditReallocation *creditReallocationPosting
 	charge             *chargePosting

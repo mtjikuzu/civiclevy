@@ -77,6 +77,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	assertSuspenseIntake(t, enabled, accounting)
 	t.Run("JL40 problem payments", func(t *testing.T) { assertProblemPayments(t, enabled, svc.Dispatcher, accounting) })
 	assertFXReceipts(t, enabled, svc.Dispatcher, accounting)
+	assertRefundReady(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
 	if rec := postPayment(t, disabled); rec.Code != http.StatusForbidden {
 		t.Fatalf("replay after disabling sender = %d", rec.Code)
@@ -178,6 +179,22 @@ func assertRefundReservation(t *testing.T, h http.Handler, dispatcher *delivery.
 	deliverInstruction(t, h, dispatcher, cancelRefund)
 	if countRows(t, st, `SELECT count(*) FROM credit_reservation WHERE reference='REF-1' AND state='released'`) != 2 {
 		t.Fatal("cancellation did not release both credits")
+	}
+}
+
+func assertRefundReady(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, st *store.Store) {
+	t.Helper()
+	deliverInstruction(t, h, dispatcher, strings.Replace(reserveRefund, "REF-1", "REF-41", 1))
+	const approval = `{"message":"refund_approved","refund_reference":"REF-41","amount":"3000"}`
+	deliverInstruction(t, h, dispatcher, approval)
+	deliverInstruction(t, h, dispatcher, approval)
+	assertAccountingOutboxRows(t, st, "refund_ready", 1)
+	var reply accounting.RefundReady
+	err := st.QueryRow(t.Context(), `SELECT data FROM outbox WHERE subject='REF-41'
+		AND event_type='io.civiclevy.accounting.refund_ready'`).Scan(&reply)
+	if err != nil || reply.Schema() != domain.VersionOne("RefundReady") || reply.RefundReference != "REF-41" ||
+		reply.NetResidual != "3000.00" || reply.SetOffs == nil || len(reply.SetOffs) != 0 || reply.VoucherNumber == "" {
+		t.Fatalf("refund ready = %+v, %v", reply, err)
 	}
 }
 

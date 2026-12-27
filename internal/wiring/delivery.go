@@ -260,7 +260,7 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		return dates.Receive(ctx, event.ID, event.Subject, event.Data)
 	})
 	refunds := ledger.RefundReservations{Store: st, Pack: pack, Clock: c,
-		PublishReserved: publishReserved, PublishRefusal: publishRefusal}
+		PublishReserved: publishReserved, PublishReady: publishReady, PublishRefusal: publishRefusal}
 	return accountingMessages(moduleMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}, holds, refunds), nil
 }
 

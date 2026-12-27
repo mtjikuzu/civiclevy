@@ -41,7 +41,7 @@ func (f *assessmentFixture) setupAssessmentStore(t *testing.T, c clock.Clock, st
 	if err := LoadChart(t.Context(), st, f.Pack.Accounting.Chart); err != nil {
 		t.Fatal(err)
 	}
-	handlers := append(ReceiptHandlers(st, c, f.Pack, nil), AllocationHandler(), ReallocationHandler(), SetOffHandler())
+	handlers := append(ReceiptHandlers(st, c, f.Pack, nil), AllocationHandler(), ReallocationHandler(), SetOffHandler(), RefundHandler())
 	handlers = append(handlers, AssessmentHandlers(f.Pack, c)...)
 	handlers = append(handlers, ChargeHandlers(f.Pack, c)...)
 	s, err := NewService(func(kind string) bool {

@@ -176,7 +176,7 @@ func paymentReplies() map[string]accountingcontract.Payload {
 		"payment_reversed":         accounting.PaymentReversed{PaymentReply: header("PaymentReversed"), PaymentReference: "PAY-12", Class: "dishonoured", PenaltyAmount: "0.00", JournalReference: "JRN-2"},
 		"suspense_cleared":         accounting.SuspenseCleared{PaymentReply: header("SuspenseCleared"), SuspenseReference: "SUS-1", AccountReference: "ACC-1", JournalReference: "JRN-2"},
 		"refund_reserved":          accounting.RefundReserved{PaymentReply: header("RefundReserved"), RefundReference: refundRef, AccountReference: "ACC-1", Amount: "25.50"},
-		"refund_ready":             accounting.RefundReady{PaymentReply: header("RefundReady"), RefundReference: refundRef, SetOffs: []paymentcontract.LiabilityAmount{{LiabilityReference: "LIA-7", Amount: "10.00"}}, NetResidual: "15.50", VoucherNumber: "NP-1"},
+		"refund_ready":             accounting.RefundReady{PaymentReply: header("RefundReady"), RefundReference: refundRef, SetOffs: []paymentcontract.LiabilityAmount{{LiabilityReference: "LIA-7", Amount: "10.00"}}, NetResidual: "15.50", VoucherNumber: "26RP000001"},
 		"refund_settled":           accounting.RefundJournal{PaymentReply: header("RefundSettled"), RefundReference: refundRef, JournalReference: "JRN-2"},
 		"refund_returned":          accounting.RefundJournal{PaymentReply: header("RefundReturned"), RefundReference: refundRef, JournalReference: "JRN-3"},
 		"plan_booked":              accounting.PlanBooked{PaymentReply: header("PlanBooked"), PlanReference: planRef, InstalmentLiabilityReferences: []string{"LIA-3", "LIA-4"}},

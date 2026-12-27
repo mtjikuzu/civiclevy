@@ -72,6 +72,10 @@ func publishReserved(ctx context.Context, tx pgx.Tx, id string, at time.Time, r 
 	return accountingcontract.AppendReply(ctx, tx, "refund-reserved-"+id, "refund_reserved", r.RefundReference, at, r)
 }
 
+func publishReady(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundReady) error {
+	return accountingcontract.AppendReply(ctx, tx, "refund-ready-"+id, "refund_ready", r.RefundReference, at, r)
+}
+
 func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack) (*accounting.Service, error) {
 	hasRule := func(kind string) bool {
 		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {
@@ -82,6 +86,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 		accounting.TouristRefundHandler(st, c, pack, publishRefusal),
 		accounting.AllocationHandler(),
 		accounting.SetOffHandler(),
+		accounting.RefundHandler(),
 		accounting.ReallocationHandler(),
 	}
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)

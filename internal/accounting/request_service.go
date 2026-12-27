@@ -14,6 +14,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const voucherNumberKey = "voucher_number"
+
 func (s *Requests) authorize(p auth.Principal, permission string) error {
 	if p.ID == "" || !hasAccountRole(p, s.pack.Permissions[permission]) {
 		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles", "An accounting role is required.")
@@ -314,7 +316,7 @@ func (s *Requests) advance(ctx context.Context, tx pgx.Tx, current Request, c re
 	}
 	var metadata map[string]any
 	if current.VoucherNumber == "" && result.VoucherNumber != "" {
-		metadata = map[string]any{"voucher_number": result.VoucherNumber, packVersionKey: s.pack.Edition}
+		metadata = map[string]any{voucherNumberKey: result.VoucherNumber, packVersionKey: s.pack.Edition}
 	}
 	err = audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
 		Metadata: metadata,
