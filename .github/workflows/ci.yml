@@ -31,7 +31,8 @@ jobs:
       # Hosted runners differ in CPU model, and the same suite runs up to
       # 1.9 times longer on the slower ones. Record it beside the timings.
       - name: Record runner CPU
-        run: grep -m1 'model name' /proc/cpuinfo | sed 's/^.*: /Runner CPU: /' | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          grep -m1 'model name' /proc/cpuinfo | sed 's/^.*: /Runner CPU: /' | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The database is disposable and tests create and drop a database per
       # test. Run it on tmpfs with durability off and enough connections for the
