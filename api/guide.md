@@ -2536,10 +2536,10 @@ Each bank account loads statements in sequence from 1. An already loaded file
 returns `409 statement_already_loaded`; a skipped or repeated sequence returns
 `422 sequence_gap` at `/sequence_no`; an opening balance that differs from the
 previous closing balance returns `422 opening_balance_mismatch` at
-`/opening_balance`; a repeated entry reference returns `422
-duplicate_entry_reference` at `/lines`; and lines that do not sum from opening
-to closing return `422 statement_total_mismatch` at `/closing_balance` without
-storing a row. Read a loaded statement and its lines with
+`/opening_balance`; a repeated entry reference returns
+`422 duplicate_entry_reference` at `/lines`; and lines that do not sum from
+opening to closing return `422 statement_total_mismatch` at `/closing_balance`
+without storing a row. Read a loaded statement and its lines with
 `GET /api/v1/bank-statements/BS-1`.
 
 ## Register data quality
