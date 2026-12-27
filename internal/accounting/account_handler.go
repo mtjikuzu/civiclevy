@@ -47,6 +47,7 @@ func NewAccountHandler(st *Store, pack *countrypack.Pack, c clock.Clock, lookup 
 	mux.Handle(AccountCreditsPath, receipts.serveAccountCredits, access)
 	access.Access.Description = "The owner, an agent with read_account for every tax type today, or an officer with read_account in every account's office."
 	mux.Handle(AccountBalancePath, accounts.serve, access)
+	mux.Handle(ConsolidatedStatementPath, accounts.serveConsolidatedStatement, access)
 	mux.Handle(JournalPath, journals.serve, httproute.GET(httproute.Access{
 		Roles: roles, Ownership: noRouteScope, Office: staffScope, RequiresPrincipal: true,
 		Description: "Officers with read_account and an assigned office covering every taxpayer account in the journal.",
