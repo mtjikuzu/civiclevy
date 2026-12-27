@@ -163,7 +163,8 @@ func statementIssueQuery(req StatementIssueRequest, now time.Time) (statementQue
 func statementIssueType(req StatementIssueRequest, taxpayer, registration string) (string, error) {
 	statementType := strings.ToLower(strings.TrimSpace(req.StatementType))
 	if statementType == "" {
-		if registration != "" && taxpayer == "" {
+		if (registration != "" && taxpayer == "") || strings.TrimSpace(req.AccountReference) != "" ||
+			strings.TrimSpace(req.TaxType) != "" {
 			return statementInterim, nil
 		}
 		return statementConsolidated, nil

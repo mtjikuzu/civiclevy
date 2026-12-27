@@ -208,7 +208,7 @@ func TestStatementIssueInterimOwnerOfficerAndRequestBranches(t *testing.T) {
 	service := auth.Principal{ID: "service", Roles: []auth.Role{auth.RoleService}, Office: "A", Offices: []auth.Office{"A"}}
 
 	byTaxType := decodeStatementIssue(t, statementIssueCall(t, h, owner, http.MethodPost, StatementIssuesPath,
-		`{"taxpayer_reference":"tp-1","statement_type":"interim","tax_type":"vat","from":"2026-01-01","to":"2026-12-31","channel":"email"}`, ""))
+		`{"taxpayer_reference":"tp-1","tax_type":"vat","from":"2026-01-01","to":"2026-12-31","channel":"email"}`, ""))
 	if byTaxType.StatementType != statementInterim || byTaxType.TaxType != "vat" ||
 		byTaxType.RegistrationReference != "reg-1" || byTaxType.ClosingBalance != "0.00" {
 		t.Fatalf("interim by tax type = %+v", byTaxType)
