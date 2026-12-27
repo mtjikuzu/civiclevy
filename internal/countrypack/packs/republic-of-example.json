@@ -91,6 +91,13 @@
       "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],
       "excludedHolds": ["dispute"]
     },
+    "holds": {
+      "dispute": {"stopsInterest": true, "stopsPenalty": true, "stopsCollection": true},
+      "relief": {"stopsInterest": true, "stopsPenalty": true, "stopsCollection": true},
+      "extension": {"stopsInterest": false, "stopsPenalty": true, "stopsCollection": true},
+      "plan": {"stopsInterest": false, "stopsPenalty": true, "stopsCollection": true},
+      "refund_verify": {"stopsInterest": false, "stopsPenalty": false, "stopsCollection": false}
+    },
     "allocation": {
       "tiers": ["due_date", "liability_type", "tax_type", "period"],
       "componentOrder": ["INTRES", "RPPIN", "LPPEN", "LFPEN", "LRPEN", "TAXLB", "RPPISTL", "SUSPS"],

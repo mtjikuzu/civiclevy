@@ -148,7 +148,7 @@ func chargesService(pack *countrypack.Pack, c clock.Clock) (*Service, error) {
 
 func chargesItem(pack *countrypack.Pack, service *Service) JobItem {
 	return func(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) {
-		after, err := chargeCheckpoint(run.Checkpoint)
+		after, err := jobIDCheckpoint(run.Checkpoint)
 		if err != nil {
 			return "", err
 		}
@@ -189,7 +189,7 @@ func nextChargeLiability(ctx context.Context, tx pgx.Tx, day string, cutoff time
 	return item, err == nil, err
 }
 
-func chargeCheckpoint(raw string) (int64, error) {
+func jobIDCheckpoint(raw string) (int64, error) {
 	if raw == "" {
 		return 0, nil
 	}

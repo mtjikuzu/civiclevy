@@ -56,7 +56,8 @@ func interestRates(pack *countrypack.Pack) []charge.InterestRate {
 }
 
 // interestPeriods clips the open-ended principal timeline to the exclusive end
-// day, preserving contiguous principal periods for the formula.
+// day, preserving contiguous principal periods for the formula. A held slice
+// is excluded from the period's accrual base.
 func interestPeriods(timeline PrincipalTimeline, end string) []charge.PrincipalPeriod {
 	periods := make([]charge.PrincipalPeriod, 0, len(timeline))
 	for _, segment := range timeline {
@@ -67,8 +68,13 @@ func interestPeriods(timeline PrincipalTimeline, end string) []charge.PrincipalP
 		if until == "" || until > end {
 			until = end
 		}
+		held := segment.Held.Interest
+		if segment.Stops.StopsInterest && held == 0 {
+			held = segment.Unpaid.MinorUnits()
+		}
 		periods = append(periods, charge.PrincipalPeriod{
 			From: segment.From, Until: until, Unpaid: segment.Unpaid,
+			HeldMinor: held,
 		})
 	}
 	return periods
@@ -96,12 +102,16 @@ func (s *Service) BringInterestUpToDate(ctx context.Context, tx pgx.Tx, pack *co
 	if err != nil {
 		return 0, err
 	}
+	basis, err := packMoney(pack, timeline[0].Unpaid.MinorUnits()-timeline[0].Held.Interest)
+	if err != nil {
+		return 0, err
+	}
 	return s.PostCharge(ctx, tx, ChargeRequest{
 		LiabilityReference: liabilityReference,
 		Component:          interestComponent,
 		CoversFrom:         timeline[0].From,
 		CoversTo:           day,
-		Basis:              timeline[0].Unpaid,
+		Basis:              basis,
 		Due:                result.Amount,
 		Capped:             result.Capped,
 		RunID:              runID,
