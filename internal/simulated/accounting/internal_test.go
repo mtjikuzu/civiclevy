@@ -30,6 +30,7 @@ func TestAccountingActionsRequireTheirOwnVersionedSchema(t *testing.T) {
 		"plan_booked":                  "PlanBooked",
 		"plan_settled":                 "PlanSettled",
 		"plan_unwound":                 "PlanUnwound",
+		"arrears_escalated":            "ArrearsEscalated",
 	} {
 		if got := expectedSchema(action); got != schema {
 			t.Errorf("%s schema = %s, want %s", action, got, schema)

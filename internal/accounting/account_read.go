@@ -28,7 +28,9 @@ type accountSummary struct {
 
 type accountDetail struct {
 	accountSummary
-	Components []componentBalance `json:"components"`
+	Components         []componentBalance `json:"components"`
+	JournalLockHeld    bool               `json:"journal_lock_held"`
+	JournalLockRequest string             `json:"journal_lock_request,omitempty"`
 }
 
 type componentBalance struct {
@@ -61,7 +63,12 @@ func (s accountReader) read(ctx context.Context, r AccountRead, registration str
 			if err != nil {
 				return err
 			}
-			result = accountDetail{visible[0], components}
+			lockRef, err := openJournalRequest(ctx, tx, visible[0].Taxpayer, 0)
+			if err != nil {
+				return err
+			}
+			result = accountDetail{accountSummary: visible[0], Components: components,
+				JournalLockHeld: lockRef != "", JournalLockRequest: lockRef}
 		}
 		return nil
 	})
