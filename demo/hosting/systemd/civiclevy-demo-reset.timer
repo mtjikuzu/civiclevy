@@ -1,0 +1,13 @@
+[Unit]
+Description=Reset the CivicLevy public demo every night
+
+[Timer]
+# A quiet hour. Visitors see the demo unavailable for about half a minute.
+OnCalendar=*-*-* 03:00:00 UTC
+# A reset missed while the machine was off is not made up: it would wipe the
+# demo during the day.
+Persistent=false
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -15,6 +15,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The public-demo hosting kit needs no database or Go: shellcheck, compose and
+  # proxy-configuration checks only. It runs beside the build job.
+  demo-hosting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # The runner pulls from a mirror to stay clear of Docker Hub rate limits;
+      # the digest is the same as the one in demo/hosting/compose.yaml.
+      DEMO_PROXY_IMAGE: mirror.gcr.io/library/nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the demo hosting kit
+        run: demo/hosting/check.sh
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10

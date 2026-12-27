@@ -4,7 +4,9 @@
 # signed in as a fictional officer), a demonstration clock, a simulated Payments
 # sender and a stand-in virus scanner, and it runs PostgreSQL without a
 # password. It publishes only to the loopback interface. Never point it at
-# real data and never expose it to a network.
+# real data and never expose it to a network. To keep a public copy of the demo
+# running, use the hosting kit in demo/hosting, which puts a rate-limiting proxy
+# in front of it.
 name: civiclevy-demo
 
 services:

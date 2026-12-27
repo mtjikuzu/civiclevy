@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivicLevy public demo</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+<h1>CivicLevy public demo</h1>
+<p class="lead">CivicLevy is open-source software for a national tax administration's taxpayer register, filing and accounting. This is a small copy of it that anyone can try. Everything in it is fictional.</p>
+
+<section class="notice" aria-labelledby="notice-heading">
+<h2 id="notice-heading">Read this first</h2>
+<ul>
+<li>All people, businesses, tax numbers, payments and officers here are made up, in a fictional country called the Republic of Example.</li>
+<li>Do not enter real names, identity numbers, bank details or any other real information. Assume anyone can read what you type.</li>
+<li>Nothing is kept. The demo is wiped and rebuilt every night at 03:00 UTC, and it may restart without warning.</li>
+<li>There are no passwords. A request header chooses which fictional officer you act as, so anyone can act as any of them. That is deliberate and only safe because nothing here is real.</li>
+<li>This is a demonstration, not a production service. It is not certified, audited or approved by any authority, and no part of it is offered for real tax use as it stands.</li>
+<li>Each visitor can send a limited number of requests per second. If you go over, the demo answers <code>429</code>; wait a moment and try again.</li>
+</ul>
+</section>
+
+<h2>Read the API</h2>
+<ul>
+<li><a href="/openapi.yaml">openapi.yaml</a>: the machine-readable API description (OpenAPI 3.1).</li>
+<li><a href="/guide.md">guide.md</a>: the readable API guide, including the table of fictional sign-in tokens and worked example requests.</li>
+</ul>
+
+<h2>Try it</h2>
+<p>These pages work in a browser:</p>
+<ul>
+<li><a href="/register">/register</a>: the registration form. Enter <code>applicant-1</code> or <code>applicant-2</code> when it asks for a token.</li>
+<li><a href="/lookup">/lookup</a>: the public tax-number lookup anyone could use.</li>
+<li><a href="/readyz">/readyz</a>: whether the service is ready.</li>
+</ul>
+<p>The rest is a JSON API, so use <code>curl</code> or any HTTP client. Set <code>DEMO_URL</code> to this site's address, then:</p>
+<pre><code>curl "$DEMO_URL/readyz"
+curl -H 'X-Synthetic-Principal: applicant-1' "$DEMO_URL/api/v1/profile"</code></pre>
+<p>The guide shows how to register a taxpayer as <code>applicant-1</code>, approve it as <code>checker-a</code>, and go on from there.</p>
+
+<h2>What you cannot do here</h2>
+<p>The guided walkthrough that files a VAT return needs the service's clock moved forward past the end of a tax period. The clock can only be moved from inside the server, so a visitor cannot do it here and the clock stays at 15 December 2026 until the nightly reset. To see the whole journey, including filing, payment and closing a registration, run <code>make demo</code> on your own computer from the repository. It needs only Docker and <code>make</code>, and takes a few minutes the first time.</p>
+<p>Bulk data import is switched off on this public copy.</p>
+</main>
+</body>
+</html>

@@ -1,0 +1,15 @@
+[Unit]
+Description=Reset the CivicLevy public demo to fresh fictional data
+Documentation=file:///opt/civiclevy/demo/hosting/README.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Install the repository at this path, or override it with
+# `systemctl edit civiclevy-demo-reset.service`.
+ExecStart=/opt/civiclevy/demo/hosting/reset.sh
+Environment=DEMO_RESET_LOCK=/run/civiclevy-demo-reset.lock
+# A reset that cannot finish in five minutes is stuck.
+TimeoutStartSec=300
