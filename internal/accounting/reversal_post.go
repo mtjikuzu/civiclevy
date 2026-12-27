@@ -457,7 +457,7 @@ func reversalPostingError(err error) error {
 	case "ledger_reversed_once":
 		return entryAlreadyReversedConflict()
 	case "ledger_movement_key", "allocation_reversed_once":
-		return domain.NewConflict(domain.ReasonInvalidState, "/business_reference", "The reversal conflicts with an existing entry.")
+		return domain.NewConflict(domain.ReasonInvalidState, businessReferencePointer, "The reversal conflicts with an existing entry.")
 	}
 	return err
 }

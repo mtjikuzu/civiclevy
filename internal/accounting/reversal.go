@@ -12,7 +12,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const reversalKind = "reversal"
+const (
+	reversalKind             = "reversal"
+	businessReferencePointer = "/business_reference"
+)
 
 type reversal struct {
 	Journal  string `json:"journal_reference"`
@@ -45,15 +48,15 @@ type reversalTarget struct {
 }
 
 func entryUnknownIssue() requestIssues {
-	return requestIssues{{Pointer: "/business_reference", Reason: "entry_unknown", Detail: "Choose an entry posted in this journal."}}
+	return requestIssues{{Pointer: businessReferencePointer, Reason: "entry_unknown", Detail: "Choose an entry posted in this journal."}}
 }
 
 func kindNotReversibleIssue() requestIssues {
-	return requestIssues{{Pointer: "/business_reference", Reason: "kind_not_reversible", Detail: "Only an Accounting entry with an officer reversal pair can be reversed here."}}
+	return requestIssues{{Pointer: businessReferencePointer, Reason: "kind_not_reversible", Detail: "Only an Accounting entry with an officer reversal pair can be reversed here."}}
 }
 
 func entryAlreadyReversedConflict() error {
-	return domain.NewConflict(domain.ReasonEntryAlreadyReversed, "/business_reference", "The entry has already been reversed.")
+	return domain.NewConflict(domain.ReasonEntryAlreadyReversed, businessReferencePointer, "The entry has already been reversed.")
 }
 
 func (s *Requests) validateReversal(ctx context.Context, tx pgx.Tx, action RequestAction, r reversal) error {
