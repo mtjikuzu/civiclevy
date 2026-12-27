@@ -26,12 +26,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # TEMPORARY DIAGNOSTICS: removed before merge.
-      - name: Start resource sampler (diagnostic)
-        run: |
-          nproc; lscpu | head -20; free -m
-          nohup vmstat -n -t 2 > "$RUNNER_TEMP/vmstat.log" 2>&1 &
-
       # The database is disposable and tests create and drop a database per
       # test. Run it on tmpfs with durability off and enough connections for the
       # parallel packages, so template clones and deletes stay in memory.
@@ -104,15 +98,8 @@ jobs:
       - name: go test
         shell: bash # pipefail keeps a failing test run red through tee
         run: |
-          cg() { pid=$(docker inspect -f '{{.State.Pid}}' civiclevy-pg); cat "/sys/fs/cgroup$(cut -d: -f3 "/proc/$pid/cgroup")/cpu.stat"; }
-          cg > "$RUNNER_TEMP/pg-cpu-before.txt" || true
-          date -u +%FT%T.%NZ > "$RUNNER_TEMP/go-test-start.txt"
-          printf "SELECT now()::time(1)||'|'||coalesce(state,'-')||'|'||coalesce(wait_event_type,'-')||':'||coalesce(wait_event,'-')||'|'||left(regexp_replace(coalesce(query,''),'\\s+',' ','g'),50) FROM pg_stat_activity WHERE backend_type='client backend' AND pid<>pg_backend_pid() AND state <> 'idle' \\\\watch i=0.2\n" |
-            nohup docker exec -i -u postgres civiclevy-pg psql -At -P pager=off > "$RUNNER_TEMP/pg-activity.log" 2>&1 &
-          go test -json -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic ./... |
-            tee "$RUNNER_TEMP/go-test.json" | jq -rj --unbuffered 'select(.Action == "output") | .Output' |
+          go test -vet=off -parallel=8 -count=1 -coverprofile=coverage.out -covermode=atomic ./... |
             tee "$RUNNER_TEMP/go-test.log"
-          cg > "$RUNNER_TEMP/pg-cpu-after.txt" || true
 
       - name: Verify coverage
         run: |
@@ -167,15 +154,3 @@ jobs:
       - name: Report CI timings
         if: always()
         uses: ./.github/actions/ci-times
-
-      - name: Upload diagnostics (diagnostic)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: diag
-          path: |
-            ${{ runner.temp }}/vmstat.log
-            ${{ runner.temp }}/go-test.json
-            ${{ runner.temp }}/pg-activity.log
-            ${{ runner.temp }}/pg-cpu-*.txt
-            ${{ runner.temp }}/go-test-start.txt
