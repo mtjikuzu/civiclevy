@@ -24,6 +24,10 @@ x-catalogue:
     - '#/channels/balances/messages/liability_settlement_changed'
   arrears_escalated:
     - '#/channels/arrears/messages/arrears_escalated'
+  dispute_hold_placed:
+    - '#/channels/audit/messages/dispute_hold_placed'
+  dispute_hold_lifted:
+    - '#/channels/audit/messages/dispute_hold_lifted'
   payment_cleared:
     - '#/channels/payments/messages/payment_cleared'
   refund_reservation_requested:
@@ -133,6 +137,18 @@ channels:
         summary: Collectable debt on an account passed a pack age band. The subject is the account reference.
         x-actions: [arrears_escalated]
         payload: {$ref: '#/components/schemas/ArrearsEscalated'}
+  audit:
+    address: audit.disputes
+    x-source: urn:civiclevy:audit
+    messages:
+      dispute_hold_placed:
+        summary: Audit places a hold on the stated amount from the effective instant.
+        x-actions: [dispute_hold_placed]
+        payload: {$ref: '#/components/schemas/DisputeHoldPlaced'}
+      dispute_hold_lifted:
+        summary: Audit ends the same hold at the effective instant, exclusive.
+        x-actions: [dispute_hold_lifted]
+        payload: {$ref: '#/components/schemas/DisputeHoldLifted'}
   payments:
     address: payments.clearances
     x-source: urn:civiclevy:payments
@@ -281,6 +297,9 @@ operations:
   arrears:
     action: send
     channel: {$ref: '#/channels/arrears'}
+  audit:
+    action: receive
+    channel: {$ref: '#/channels/audit'}
   payments:
     action: receive
     channel: {$ref: '#/channels/payments'}
@@ -678,6 +697,26 @@ components:
         suspense_reference: {type: string, minLength: 1}
         account_reference: {type: string, minLength: 1}
         journal_reference: {type: string, minLength: 1}
+    DisputeHoldPlaced:
+      type: object
+      required: [schema_id, schema_version, hold_reference, liability_reference, amount, effective_at]
+      properties:
+        schema_id: {type: string, const: DisputeHoldPlaced}
+        schema_version: {type: integer, const: 1}
+        hold_reference: {type: string, minLength: 1}
+        liability_reference: {type: string, minLength: 1}
+        amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive disputed amount in the pack currency.}
+        effective_at: {type: string, format: date-time}
+    DisputeHoldLifted:
+      type: object
+      required: [schema_id, schema_version, hold_reference, liability_reference, amount, effective_at]
+      properties:
+        schema_id: {type: string, const: DisputeHoldLifted}
+        schema_version: {type: integer, const: 1}
+        hold_reference: {type: string, minLength: 1}
+        liability_reference: {type: string, minLength: 1}
+        amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive disputed amount in the pack currency.}
+        effective_at: {type: string, format: date-time}
     PaymentCleared:
       type: object
       required: [schema_id, schema_version, payment_reference, amount, currency, value_date, channel, bank_account]

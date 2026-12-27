@@ -132,7 +132,7 @@ func TestBalanceRequiresCompleteJournalEvidence(t *testing.T) {
 		GRANT SELECT ON accounting.taxpayer_account, accounting.account_chain, accounting.ledger_journal,
 			accounting.ledger_entry, accounting.ledger_line, accounting.liability, accounting.liability_due_date,
 			accounting.credit, accounting.credit_reservation, accounting.import_progress, accounting.recalculation, accounting.plan_marker,
-			accounting.reconciliation_difference
+			accounting.reconciliation_difference, accounting.hold
 			TO civiclevy_accounting_runtime;`)
 	q, key := f.balanceRequest()
 	checkIncomplete := func(at time.Time) {

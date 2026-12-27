@@ -65,19 +65,19 @@ func (p journalPoster) applyReceipt(ctx context.Context, tx pgx.Tx, in MovementI
 		return err
 	}
 	if prior.digest != "" {
-		return key.refusePayment(ctx, tx, in.EventID, "instruction_reference_conflict", p.clock.Now(), publish)
+		return key.refuse(ctx, tx, in.EventID, "instruction_reference_conflict", paymentKind, p.clock.Now(), publish)
 	}
 	v, err := r.value(p.pack)
 	if err != nil {
 		return err
 	}
 	if v.reason != "" && r.SettledAmount == nil {
-		return key.refusePayment(ctx, tx, in.EventID, v.reason, p.clock.Now(), publish)
+		return key.refuse(ctx, tx, in.EventID, v.reason, paymentKind, p.clock.Now(), publish)
 	}
 	return p.postReceipt(ctx, tx, key, r, v)
 }
 
-func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, reason string, at time.Time, publish publishRefusal) error {
+func (k instructionKey) refuse(ctx context.Context, tx pgx.Tx, eventID, reason, targetKind string, at time.Time, publish publishRefusal) error {
 	refusal, err := BuildInstructionRefused(k.source, k.message, k.reference, reason)
 	if err != nil {
 		return err
@@ -89,8 +89,8 @@ func (k instructionKey) refusePayment(ctx context.Context, tx pgx.Tx, eventID, r
 		return err
 	}
 	return audit.NewWriter(clock.NewFixedClock(at)).RecordActionFailed(ctx, tx, audit.Event{
-		Actor: paymentcontract.Source, Channel: audit.ChannelService, Purpose: k.message, Correlation: eventID,
-		TargetKind: paymentKind, Target: k.reference, Reason: reason,
+		Actor: domain.PrincipalID(k.source), Channel: audit.ChannelService, Purpose: k.message, Correlation: eventID,
+		TargetKind: targetKind, Target: k.reference, Reason: reason,
 	})
 }
 

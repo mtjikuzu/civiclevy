@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/sender"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -35,22 +36,36 @@ func paymentsOutboxSource(st *store.Store) delivery.Source {
 }
 
 func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
-	var e payments.Event
-	if err := json.Unmarshal(raw, &e); err != nil {
+	event, err := decodeSenderEnvelope(raw, paymentcontract.TypePrefix)
+	if err != nil {
 		return delivery.Event{}, err
 	}
-	action, prefixed := strings.CutPrefix(e.Type, paymentcontract.TypePrefix)
-	_, instruction := paymentcontract.Instructions()[action]
-	event := delivery.Event{SpecVersion: e.SpecVersion, ID: e.ID, Source: e.Source, Type: e.Type,
-		Subject: e.Subject, Time: e.Time, Sequence: e.Sequence, Data: e.Data, Action: action}
+	_, instruction := paymentcontract.Instructions()[event.Action]
 	switch {
-	case instruction && e.Source != payments.Source:
+	case instruction && event.Source != payments.Source:
 		event.PayloadError = accounting.ErrSourceNotAuthorised
-	case !prefixed || (!instruction && action != payments.ActionPaymentCleared),
-		e.SpecVersion != "1.0" || e.ID == "" || e.Subject == "" || e.Time.IsZero() || e.Sequence < 1:
+	case !instruction && event.Action != payments.ActionPaymentCleared:
 		event.PayloadError = domain.ErrMalformedPayload
 	}
 	return event, nil
+}
+
+func decodeSenderEnvelope(raw []byte, prefix string) (delivery.Event, error) {
+	var e sender.Event
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return delivery.Event{}, err
+	}
+	action, prefixed := strings.CutPrefix(e.Type, prefix)
+	event := delivery.Event{SpecVersion: e.SpecVersion, ID: e.ID, Source: e.Source, Type: e.Type,
+		Subject: e.Subject, Time: e.Time, Sequence: e.Sequence, Data: e.Data, Action: action}
+	if !prefixed || e.SpecVersion != "1.0" || e.ID == "" || e.Subject == "" || e.Time.IsZero() || e.Sequence < 1 {
+		event.PayloadError = domain.ErrMalformedPayload
+	}
+	return event, nil
+}
+
+func publishRefusal(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.InstructionRefused) error {
+	return simulated.AppendReply(ctx, tx, "instruction-refused-"+id, simulated.ActionInstructionRefused, r.Reference, at, r)
 }
 
 func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack, realHandoffs bool) (*accounting.Service, error) {
@@ -59,16 +74,13 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 			return rule.Kind == kind
 		})
 	}
-	publish := func(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.InstructionRefused) error {
-		return simulated.AppendReply(ctx, tx, "instruction-refused-"+id, simulated.ActionInstructionRefused, r.Reference, at, r)
-	}
 	handlers := []accounting.MovementHandler{
-		accounting.TouristRefundHandler(st, c, pack, publish),
+		accounting.TouristRefundHandler(st, c, pack, publishRefusal),
 		accounting.AllocationHandler(),
 		accounting.ReallocationHandler(),
 	}
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)
-	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publish)...)
+	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publishRefusal)...)
 	handlers = append(handlers, accounting.ChargeHandlers(pack, c)...)
 	if realHandoffs {
 		handlers = append(handlers, accounting.AssessmentHandlers(pack, c)...)

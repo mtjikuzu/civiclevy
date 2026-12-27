@@ -15,6 +15,7 @@ type balanceMovement struct {
 	revision      int
 	debit, credit int64
 	creditLot     bool
+	disputed      int64
 	due           string
 	firstDebit    time.Time
 }
@@ -44,23 +45,34 @@ func balanceMovements(ctx context.Context, tx pgx.Tx, account string, cutoff tim
 	SELECT coalesce(starts::text,''), coalesce(ends::text,''), revision, debit, credit, credit_lot,
 		coalesce((SELECT due_on::text FROM liability_due_date WHERE liability_id=m.liability_id
 			AND recorded_at <= $2 ORDER BY recorded_at DESC,id DESC LIMIT 1),'') AS due,
-		coalesce(raised,$2)
+		coalesce(raised,$2),
+		coalesce((SELECT least(greatest(m.debit-m.credit,0),sum(h.amount_minor))::bigint
+			FROM accounting.hold h
+			JOIN core.history_record p ON p.target_kind='hold' AND p.target=h.hold_reference
+				AND p.actor=h.source AND p.action='hold_placed' AND p.recorded_at <= $2
+			WHERE h.liability_id=m.liability_id AND h.kind='dispute' AND h.stops_collection
+				AND h.effective_from <= $2 AND (h.effective_to IS NULL OR h.effective_to > $2 OR
+					(h.state='lifted' AND NOT EXISTS (SELECT FROM core.history_record r
+						WHERE r.target_kind='hold' AND r.target=h.hold_reference AND r.actor=h.source
+							AND r.action='hold_lifted' AND r.recorded_at <= $2)))
+			GROUP BY h.liability_id),0)
 	FROM movements m ORDER BY due,raised`, account, cutoff, day)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (balanceMovement, error) {
 		var g balanceMovement
-		err := row.Scan(&g.period.Start, &g.period.End, &g.revision, &g.debit, &g.credit, &g.creditLot, &g.due, &g.firstDebit)
+		err := row.Scan(&g.period.Start, &g.period.End, &g.revision, &g.debit, &g.credit, &g.creditLot, &g.due, &g.firstDebit, &g.disputed)
 		return g, err
 	})
 }
 
 func (g balanceMovement) appendTo(ledger *calc.Ledger, taxType string) error {
 	for _, side := range []struct {
-		name  string
-		minor int64
-	}{{calc.Debit, g.debit}, {calc.Credit, g.credit}} {
+		name     string
+		minor    int64
+		excluded bool
+	}{{calc.Debit, g.debit - g.disputed, false}, {calc.Debit, g.disputed, true}, {calc.Credit, g.credit, false}} {
 		if side.minor == 0 {
 			continue
 		}
@@ -68,7 +80,7 @@ func (g balanceMovement) appendTo(ledger *calc.Ledger, taxType string) error {
 		if err != nil {
 			return err
 		}
-		ledger.Lines = append(ledger.Lines, calc.Line{TaxType: taxType, Period: g.period, Side: side.name, Amount: amount, CreditLot: g.creditLot})
+		ledger.Lines = append(ledger.Lines, calc.Line{TaxType: taxType, Period: g.period, Side: side.name, Amount: amount, CreditLot: g.creditLot, ExcludedFromCollection: side.excluded})
 	}
 	return nil
 }

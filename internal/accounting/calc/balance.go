@@ -71,6 +71,11 @@ func (l Ledger) balance(include func(Line) bool) (domain.Money, error) {
 	return l.money(&total)
 }
 
+// ExcludedDebt reports debt kept in the gross balance but held from collection.
+func (l Ledger) ExcludedDebt() (domain.Money, error) {
+	return l.balance(func(line Line) bool { return line.ExcludedFromCollection })
+}
+
 // CollectableArrears (CE-04) sums positive eligible period balances.
 // Surplus credit cannot offset debt in another period or tax type.
 func (l Ledger) CollectableArrears() (domain.Money, error) {
