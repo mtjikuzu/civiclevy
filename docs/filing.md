@@ -27,7 +27,7 @@ flowchart LR
     M -->|Agent scope| S
     S -->|return_submitted| R
     S --> A[Assessment]
-    A -->|Liability handoff| C[Simulated Accounting]
+    A -->|Liability handoff| C[Accounting ledger]
     C -->|Acknowledgement| F
     D -->|Non-filer case request| E[Simulated Enforcement]
     E -->|Relief hold facts| F
@@ -76,7 +76,7 @@ sequenceDiagram
     participant User as API client
     participant F as Filing
     participant DB as PostgreSQL
-    participant A as Simulated Accounting
+    participant A as Accounting ledger
     User->>F: Submit saved draft with idempotency key
     F->>DB: Commit version, receipt, filed duty, draft removal and event
     F->>DB: Attempt assessment, standing update and handoff separately

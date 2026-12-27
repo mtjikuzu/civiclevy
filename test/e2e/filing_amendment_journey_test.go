@@ -104,7 +104,7 @@ func TestFilingJ19AmendmentWaitsForPriorThroughHTTP(t *testing.T) {
 		t.Fatalf("write unavailable fixture: %v", err)
 	}
 	a := startAppWithDelivery(t, newTestDatabase(t, "filingj19").url, nil,
-		deliveryStepped, map[string]string{"CIVICLEVY_ACCOUNTING_DIR": dir})
+		deliveryStepped, map[string]string{accountingFixtureDir: dir})
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
 	vat := activateVAT(t, a, fx, "", "")
 	a.dispatchPass(t)

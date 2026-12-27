@@ -82,7 +82,7 @@ func TestRealAccountingStartRefusesImportMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := buildOptions{filingStore: filing, accountingStore: ledger, accountingMode: AccountingModeReal}
+	config := buildOptions{filingStore: filing, accountingStore: ledger}
 	if err := prepareModuleStores(t.Context(), config, pack, c); !errors.Is(err, accounting.ErrImportMismatch) {
 		t.Fatalf("real mode start = %v", err)
 	}

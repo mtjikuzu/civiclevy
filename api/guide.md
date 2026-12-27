@@ -1444,7 +1444,13 @@ as Accounting staff. Other authenticated callers receive `403` with
   journal reference will exceed every imported reference. Real delivery
   stays closed and the import makes no repairs.
 
-Starting with `CIVICLEVY_ACCOUNTING_MODE=real` runs a final import pass.
+Accounting defaults to `real` and rejects `CIVICLEVY_ACCOUNTING_MODE=simulated`.
+Finish importing existing simulated handoffs before applying migration 00064.
+It checks for missing ledger entries and makes the simulation's journal and
+acknowledgements read-only for the runtime role. This leaves the registry's
+balance source unchanged.
+
+Startup runs a final import pass.
 If another worker already owns the import, it keeps the job. Until the
 closing check commits `finished`, handoffs stay `requested` in Filing.
 The dispatcher records failed attempts and keeps retrying with its usual

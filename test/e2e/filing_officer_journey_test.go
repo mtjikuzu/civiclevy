@@ -81,7 +81,7 @@ func filingJ30Snapshot(t *testing.T, a *app, ref string) string {
 func TestFilingJ30ArithmeticAutoCorrectionThroughHTTP(t *testing.T) {
 	t.Parallel()
 	a := startAppWithDelivery(t, newTestDatabase(t, "filingj30").url,
-		filingJ30Pack, deliveryStepped, nil)
+		filingJ30Pack, deliveryStepped, map[string]string{accountingFixtureDir: ""})
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
 	vat := activateVAT(t, a, fx, "", "")
 	a.dispatchPass(t)

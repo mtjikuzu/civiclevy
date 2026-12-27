@@ -401,7 +401,7 @@ func TestFilingJ14PaperPathThroughHTTP(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			a := startAppWithDelivery(t, newTestDatabase(t, "filingj14").url, j14Form, deliveryStepped, nil)
+			a := startAppWithDelivery(t, newTestDatabase(t, "filingj14").url, j14Form, deliveryStepped, map[string]string{accountingFixtureDir: ""})
 			clk := newFilingClock(t, a)
 			doc, draft := j14Receipt(t, a, clk, tc.stamp)
 			j14Batch(t, a, doc.Reference)

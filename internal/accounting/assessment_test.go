@@ -30,7 +30,11 @@ func newAssessmentFixture(t *testing.T) assessmentFixture {
 
 func (f *assessmentFixture) setupAssessment(t *testing.T, c clock.Clock) {
 	t.Helper()
-	st := accountStore(t)
+	f.setupAssessmentStore(t, c, accountStore(t))
+}
+
+func (f *assessmentFixture) setupAssessmentStore(t *testing.T, c clock.Clock, st *Store) {
+	t.Helper()
 	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,5 @@
-package accounting
+// Package accountingcontract defines the outbox shared by Accounting and its test double.
+package accountingcontract
 
 import (
 	"encoding/json"
@@ -17,13 +18,6 @@ const (
 	Source = "urn:civiclevy:accounting"
 	// SpecVersion is the CloudEvents version accounting writes to its outbox.
 	SpecVersion = "1.0"
-	// FilingSource is the CloudEvents source of handoff requests accounting consumes.
-	FilingSource = "urn:civiclevy:filing"
-	// FilingHandoffRequestedType is the CloudEvents type of a handoff request.
-	FilingHandoffRequestedType = "io.civiclevy.filing.liability_handoff_requested"
-	// Destination is the dispatcher destination for handoff requests.
-	Destination = "accounting"
-
 	// ActionInstructionRefused names an unapplied non-Filing instruction.
 	ActionInstructionRefused = "instruction_refused"
 	// SchemaInstructionRefused identifies the refusal payload.

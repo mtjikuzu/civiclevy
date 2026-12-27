@@ -135,7 +135,7 @@ func filingRouteSnapshot(t *testing.T, a *app) string {
 	return snapshotBody(resp)
 }
 
-// filingAccountingSnapshot counts the simulated Accounting receiver's journal
+// filingAccountingSnapshot counts the real and simulated journals'
 // rows by kind so a refused step is shown to leave the journal unchanged.
 func filingAccountingSnapshot(t *testing.T, a *app) string {
 	t.Helper()
@@ -144,7 +144,9 @@ func filingAccountingSnapshot(t *testing.T, a *app) string {
 	}
 	return readJSONString(t, a.accountingStore,
 		`SELECT COALESCE(string_agg(kind || '=' || total, ',' ORDER BY kind), '')
-		 FROM (SELECT kind, count(*)::text AS total FROM accounting.journal GROUP BY kind) s`)
+		 FROM (SELECT kind, count(*)::text AS total FROM (
+		     SELECT kind FROM accounting.journal UNION ALL SELECT kind FROM accounting.ledger_entry
+		 ) entries GROUP BY kind) s`)
 }
 
 // restartSettings is the configuration carried across a restart. Options

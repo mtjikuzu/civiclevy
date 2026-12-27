@@ -79,7 +79,7 @@ func filingJ07AssertReturnAlreadyFiled(t *testing.T, step string, resp httpResul
 // the stored reply and a missing key is refused without changing state.
 func TestFilingJ04NilReturnThroughHTTP(t *testing.T) {
 	t.Parallel()
-	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj04").url)
+	a := startAppWithDelivery(t, newTestDatabase(t, "filingj04").url, nil, deliveryStepped, map[string]string{accountingFixtureDir: ""})
 	fx := registerAndApproveTaxpayer(t, a, registrationSetup{})
 	vat := activateVAT(t, a, fx, "", "")
 	a.dispatchPass(t)

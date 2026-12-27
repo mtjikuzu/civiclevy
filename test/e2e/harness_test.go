@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
+	simaccounting "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -30,6 +31,7 @@ import (
 )
 
 const (
+	accountingFixtureDir        = "CIVICLEVY_ACCOUNTING_DIR"
 	testTokenApplicant1         = "applicant-1"
 	testTokenApplicant2         = "applicant-2"
 	testTokenMakerA             = "maker-a"
@@ -355,9 +357,8 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		t.Fatalf("configure Enforcement store: %v", err)
 	}
 
-	// Build the handler set exactly as the binary does with synthetic
-	// principals enabled. Only the clock, the harness-only test principals in
-	// the resolver wrapper and the evidence scanner differ (accepted limits L5, L6).
+	// Only Filing journeys explicitly requesting the test double can script
+	// Accounting responses. All other journeys use the production receiver.
 	getenv := func(key string) string {
 		if value, ok := environment[key]; ok {
 			return value
@@ -371,9 +372,18 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		return ""
 	}
 	logger := slog.New(slog.DiscardHandler)
-	services, err := wiring.Build(st, pack, c, getenv, logger,
+	opts := []wiring.BuildOption{
 		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingStore),
-		wiring.WithEnforcementStore(enforcementStore), wiring.WithPaymentsStore(paymentsStore), wiring.WithAuditStore(auditStore))
+		wiring.WithEnforcementStore(enforcementStore), wiring.WithPaymentsStore(paymentsStore), wiring.WithAuditStore(auditStore),
+	}
+	if dir, ok := environment[accountingFixtureDir]; ok {
+		if err := storetest.EnableAccountingSimulation(t.Context(), accountingStore); err != nil {
+			t.Fatal(err)
+		}
+		double := simaccounting.NewReceiver(accountingStore, c, simaccounting.WithFixtureDirectory(dir))
+		opts = append(opts, wiring.WithHandoffDoubleForTest(double))
+	}
+	services, err := wiring.Build(st, pack, c, getenv, logger, opts...)
 	if err != nil {
 		st.Close()
 		filingStore.Close()

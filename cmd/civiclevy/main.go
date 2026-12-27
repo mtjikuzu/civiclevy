@@ -101,6 +101,9 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 		return fmt.Errorf("load country pack: %w", err)
 	}
 
+	if err := wiring.ValidateAccountingMode(getenv); err != nil {
+		return err
+	}
 	stores, ready, closeStore, err := buildReadiness(ctx, getenv, logger)
 	if err != nil {
 		return err

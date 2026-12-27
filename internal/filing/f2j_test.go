@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
@@ -51,6 +52,9 @@ func openAccountingStoreForFiling(t *testing.T, base string) *store.Store {
 	t.Cleanup(accountingStore.Close)
 	if err := accountingStore.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatalf("apply Accounting runtime grants: %v", err)
+	}
+	if err := storetest.EnableAccountingSimulation(t.Context(), accountingStore); err != nil {
+		t.Fatal(err)
 	}
 	return accountingStore
 }

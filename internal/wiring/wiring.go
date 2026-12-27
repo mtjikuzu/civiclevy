@@ -89,6 +89,7 @@ type buildOptions struct {
 	auditStore       *store.Store
 	filingMode       FilingMode
 	accountingMode   AccountingMode
+	handoffDouble    delivery.EventSender
 }
 
 // An unavailable database leaves readiness down. Once the stores are ready,
@@ -107,23 +108,15 @@ func prepareModuleStores(ctx context.Context, config buildOptions, pack *country
 
 func prepareAccounting(ctx context.Context, config buildOptions, pack *countrypack.Pack, c clock.Clock) error {
 	st := config.accountingStore
-	var err error
-	if config.accountingMode == AccountingModeSimulated {
-		err = accounting.CheckSimulatedModeStart(ctx, st)
-	} else {
-		err = accounting.CheckImportMismatch(ctx, st)
-	}
-	if err != nil {
+	if err := accounting.CheckImportMismatch(ctx, st); err != nil {
 		return fmt.Errorf("configure Accounting mode: %w", err)
 	}
 	if err := accounting.LoadChart(ctx, st, pack.Accounting.Chart); err != nil {
 		return fmt.Errorf("load accounting chart: %w", err)
 	}
-	if config.accountingMode == AccountingModeReal {
-		stores := &Stores{Accounting: st, Filing: config.filingStore}
-		if err := finishAccountingCutover(ctx, stores, pack, c); err != nil {
-			return fmt.Errorf("finish accounting import: %w", err)
-		}
+	stores := &Stores{Accounting: st, Filing: config.filingStore}
+	if err := finishAccountingCutover(ctx, stores, pack, c); err != nil {
+		return fmt.Errorf("finish accounting import: %w", err)
 	}
 	return nil
 }
@@ -169,7 +162,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	config := applyBuildOptions(buildOpts)
-	balanceSource, accountingMode, err := resolveBuildModes(&config, getenv)
+	balanceSource, accountingMode, err := resolveBuildModes(config, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +309,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		deliveryModuleStores{
 			filing: config.filingStore, accounting: config.accountingStore,
 			enforcement: config.enforcementStore, payments: config.paymentsStore, audit: config.auditStore,
-			registrations: regSvc, accountingMode: accountingMode,
+			registrations: regSvc, handoffDouble: config.handoffDouble,
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })

@@ -89,3 +89,12 @@ func applyMigrations(ctx context.Context, u string, opts ...store.Option) error 
 	defer s.Close()
 	return s.Init(ctx)
 }
+
+// EnableAccountingSimulation restores only the two pre-cutover insert grants
+// on a disposable test database. The receiver still runs as the runtime role.
+func EnableAccountingSimulation(ctx context.Context, st *store.Store) error {
+	_, err := st.Exec(ctx, `SET LOCAL ROLE NONE;
+		GRANT INSERT ON accounting.journal, accounting.handoff_acknowledgement
+		TO civiclevy_accounting_runtime`)
+	return err
+}

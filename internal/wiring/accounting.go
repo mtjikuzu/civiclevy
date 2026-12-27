@@ -4,11 +4,11 @@ import (
 	"context"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/server"
-	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -76,8 +76,8 @@ func accountingChargeRunRoutes(st *store.Store, c clock.Clock) []server.Option {
 // delivery dispatcher.
 func accountingOutboxSource(st *store.Store) delivery.Source {
 	return delivery.Source{
-		Name:              simulated.SourceName,
-		CloudEventsSource: simulated.Source,
+		Name:              accountingcontract.SourceName,
+		CloudEventsSource: accountingcontract.Source,
 		Store:             st,
 		Tables: delivery.TableNames{
 			Outbox:      "accounting.outbox",
@@ -90,7 +90,7 @@ func accountingOutboxSource(st *store.Store) delivery.Source {
 }
 
 func decodeAccountingEnvelope(raw []byte) (delivery.Event, error) {
-	event, err := simulated.DecodeEvent(raw)
+	event, err := accountingcontract.DecodeEvent(raw)
 	if err != nil {
 		return delivery.Event{}, err
 	}

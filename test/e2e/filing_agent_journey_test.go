@@ -103,7 +103,7 @@ func j9Start(t *testing.T) (*app, string) {
 	writePracticeRecord(t, dir, j9PracticeKind, j9PracticeNumber, true)
 	a := startAppWithDelivery(t, newTestDatabase(t, "filingj09agent").url, nil,
 		deliveryStepped, map[string]string{
-			"CIVICLEVY_PRACTICE_DIR": dir, "CIVICLEVY_EID_DIR": dir,
+			"CIVICLEVY_PRACTICE_DIR": dir, "CIVICLEVY_EID_DIR": dir, accountingFixtureDir: "",
 		})
 	return a, dir
 }
