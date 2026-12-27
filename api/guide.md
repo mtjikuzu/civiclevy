@@ -610,6 +610,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `return_already_exists`
 - `extension_already_open`
 - `liability_settled`
+- `liability_under_hold`
 - `extension_limit_reached`
 - `handoff_not_refused`
 - `extension_already_pending`
@@ -788,6 +789,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/problem-payments/{problem}/verification` | `post_api_v1_problem_payments_problem_verification` |
 | POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
+| POST | `/api/v1/liabilities/{liability}/write-offs` | `post_api_v1_liabilities_liability_write_offs` |
 | POST | `/api/v1/taxpayer-accounts/{account}/credit-reallocations` | `post_api_v1_taxpayer_accounts_account_credit_reallocations` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
@@ -3319,6 +3321,27 @@ For a penalty of 5,000.00, the example above credits the receivable by
 4,000.00 on approval and debits remission expense by the same amount.
 The original penalty and waiver appear as separate entries, leaving
 1,000.00 outstanding.
+
+### Write-off journals
+
+An accounting officer can save a private write-off draft with
+`POST /api/v1/liabilities/LIAB-42/write-offs`. Send the pack tier, for
+example `{"tier":"W1"}`. Saving records the liability's open amount and
+fixes the draft amount; to replace the draft post the full form with
+`request_reference` and the current `revision`.
+
+Submit through the shared submission route. Submission returns 422 with
+`tier_unknown` at `/tier` for a tier outside `accounting.writeOffs`, and
+422 with `nothing_to_write_off` at `/liability` when the liability has no
+open amount. A liability under an active hold returns 409
+`liability_under_hold`. Each tier carries its own approval chain, so a
+tier whose chain needs more than one level stays pending until the next
+level approves.
+
+On completion the request posts kind `write_off` for the open amount,
+debits write-off expense and credits the receivable. Collectable arrears
+leave the amount. A tier that does not extinguish the legal debt keeps it
+visible on the account and consolidated statements under `written_off`.
 
 ### Credit reallocation journals
 
