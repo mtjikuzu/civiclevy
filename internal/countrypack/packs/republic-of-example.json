@@ -461,6 +461,16 @@
         {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Penalty for {kind} on liability {reference} ({component}) from {period_start} to {period_end}. Amount due is {amount} {currency}."}
       ]
     },
+    "interest_notice": {
+      "templates": [
+        {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Interest on liability {reference} ({component}) from {period_start} to {period_end}. Amount due is {amount} {currency}."}
+      ]
+    },
+    "penalty_correction_notice": {
+      "templates": [
+        {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Correction to {kind} penalty on liability {reference} ({component}) for {period_start} to {period_end}. Reversed amount is {amount} {currency}."}
+      ]
+    },
     "statement_issued": {
       "templates": [
         {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Statement {reference} from {period_start} to {period_end} is available. Document digest {digest}."},
