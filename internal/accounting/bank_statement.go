@@ -70,7 +70,7 @@ func (s bankStatements) load(ctx context.Context, bankAccount string, content []
 			Pointer: "/bank_account", Reason: errUnknownBank.Error(), Detail: "Choose a bank account from the pack.",
 		}}
 	}
-	parsed, err := bankfile.ParseCSV(content, s.pack.FractionalDigits)
+	parsed, err := bankfile.Parse(content, s.pack.FractionalDigits)
 	if err != nil {
 		return BankStatement{}, statementFileIssue(err)
 	}

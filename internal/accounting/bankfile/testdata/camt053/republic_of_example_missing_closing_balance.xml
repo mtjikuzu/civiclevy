@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">
+  <BkToCstmrStmt>
+    <GrpHdr>
+      <MsgId>EXAMPLE-CAMT053-20260228-MISSING-CLOSING</MsgId>
+      <CreDtTm>2026-02-28T18:30:00Z</CreDtTm>
+    </GrpHdr>
+    <Stmt>
+      <Id>EXAMPLE-STMT-BAD-CLOSING</Id>
+      <ElctrncSeqNb>1</ElctrncSeqNb>
+      <CreDtTm>2026-02-28T18:30:00Z</CreDtTm>
+      <Acct>
+        <Id>
+          <IBAN>EX00EXAMPLE0000000001</IBAN>
+        </Id>
+        <Ccy>example</Ccy>
+      </Acct>
+      <Bal>
+        <Tp>
+          <CdOrPrtry>
+            <Cd>OPBD</Cd>
+          </CdOrPrtry>
+        </Tp>
+        <Amt Ccy="example">1000.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt>
+          <Dt>2026-02-27</Dt>
+        </Dt>
+      </Bal>
+      <Ntry>
+        <NtryRef>EXAMPLE-E-001</NtryRef>
+        <Amt Ccy="example">1200.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts>
+          <Cd>BOOK</Cd>
+        </Sts>
+        <BookgDt>
+          <Dt>2026-02-28</Dt>
+        </BookgDt>
+        <ValDt>
+          <Dt>2026-02-10</Dt>
+        </ValDt>
+        <AddtlNtryInf>Receipt from Example taxpayer</AddtlNtryInf>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>

@@ -2556,11 +2556,15 @@ reconciliation returns `409` with `reconciliation_locked`.
 ## Bank statements
 
 Treasury officers with `reconcile_bank` permission and an assigned office load
-a CSV statement with `POST /api/v1/bank-statements` as a multipart request
-carrying `bank_account` and a `file` part. The CSV starts with
-`sequence_no,statement_on,opening_balance,closing_balance` and one statement
-row, then `entry_reference,value_on,amount,reference_text` and one row per
-entry. Signed amounts are decimal strings at the pack scale.
+a CSV or ISO 20022 camt.053 XML statement with `POST /api/v1/bank-statements`
+as a multipart request carrying `bank_account` and a `file` part. The CSV starts
+with `sequence_no,statement_on,opening_balance,closing_balance` and one
+statement row, then `entry_reference,value_on,amount,reference_text` and one row
+per entry. Signed amounts are decimal strings at the pack scale. A booked
+end-of-day camt.053 XML statement carries `ElctrncSeqNb`, booked balances `OPBD`
+and `CLBD`, and booked entries; an unknown XML namespace returns
+`422 file_format_unknown` at `/file`, and a missing or malformed element returns
+`422 file_malformed` at `/file` naming that element.
 
 Each bank account loads statements in sequence from 1. An already loaded file
 returns `409 statement_already_loaded`; a skipped or repeated sequence returns
