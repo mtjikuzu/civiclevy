@@ -29,7 +29,7 @@
   "name": "Republic of Example",
   "accounting": {
     "suspense": {"alertAfterDays": 30},
-    "statements": {"deliveryChannels": ["portal", "email", "post", "print"]},
+    "statements": {"credentialType": "StatementOfAccountCredential", "deliveryChannels": ["portal", "email", "post", "print"]},
     "reports": {
       "arrearsAgeBands": [
         {"code": "0-30", "fromDays": 0, "toDays": 30},

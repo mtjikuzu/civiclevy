@@ -794,6 +794,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/account-statement` | `get_api_v1_taxpayers_taxpayer_reference_account_statement` |
 | POST | `/api/v1/statement-issues` | `post_api_v1_statement_issues` |
 | GET | `/api/v1/statement-issues/{issue}` | `get_api_v1_statement_issues_issue` |
+| GET | `/api/v1/statement-issues/{issue}/verification` | `get_api_v1_statement_issues_issue_verification` |
 | GET | `/api/v1/accounting-periods/{period}` | `get_api_v1_accounting_periods_period` |
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
@@ -2651,6 +2652,21 @@ and publishes it through the notice mechanism. Fetching the issue again with
 send `Accept: application/pdf` for the raw PDF bytes. A later payment never
 changes an already issued document. On channel `post`, a postal notice carrying
 the statement document is queued.
+
+When the pack names an `accounting.statements.credentialType`, the protected
+issue response includes a signed `credential`. It binds the taxpayer, cutoff,
+total and per-account closing balances to the SHA-256 of the delivered PDF.
+Share the printed verification code only with intended recipients. Anyone
+with the code can scan the QR or use it as `{issue}` in
+`GET /api/v1/statement-issues/{issue}/verification` without signing in.
+
+A valid proof returns `valid: true`, `cutoff`, `closing_balance` and
+`document_sha256`. By default the check covers the stored PDF. To check a
+copy, compute its SHA-256 locally and pass the lowercase hexadecimal value
+as the `document_sha256` query parameter. A signature or digest mismatch
+returns only `{"valid":false}`. Unknown references return 404 and unsigned
+issues return 409 `credential_not_issued` at `/issue`. Public lookup limits
+apply. The result confirms the issued statement only.
 
 Only officers can use `GET /api/v1/journals/JRN-000001`. Entries appear in
 posting order, with debits before credits and an empty line list for a nil

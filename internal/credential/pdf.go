@@ -37,14 +37,12 @@ func documentPDF(lines []certificateLine, link, title string, symbol image.Image
 	}
 	fmt.Fprintf(&content, "/Figure <</MCID %d>> BDC q 205 0 0 205 34 70 cm /QR Do Q EMC\n", len(lines))
 	add("Figure", "", "/Alt (QR code for the verification link above)")
-	gray := image.NewGray(symbol.Bounds())
-	draw.Draw(gray, gray.Bounds(), symbol, symbol.Bounds().Min, draw.Src)
 	objects := []string{
 		"<< /Type /Catalog /Pages 2 0 R /Lang (en) /MarkInfo << /Marked true >> /StructTreeRoot 9 0 R /ViewerPreferences << /DisplayDocTitle true >> >>",
 		"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /StructParents 0 /Tabs /S /Resources << /Font << /F1 4 0 R >> /XObject << /QR 5 0 R >> >> /Contents 6 0 R /Annots [8 0 R] >>",
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-		pdfStream(fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8", gray.Rect.Dx(), gray.Rect.Dy()), string(gray.Pix)),
+		pdfImage(symbol),
 		pdfStream("", content.String()),
 		"<< /Title (" + title + ") >>",
 		"<< /Type /Annot /Subtype /Link /StructParent 1 /Rect [54 311 541 330] /Border [0 0 0] /Contents (Verify this document) /A << /S /URI /URI (" + pdfEscape(link) + ") >> >>",
@@ -133,4 +131,10 @@ func pdfFile(objects []string) []byte {
 	}
 	fmt.Fprintf(&file, "trailer\n<< /Size %d /Root 1 0 R /Info 7 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, start)
 	return file.Bytes()
+}
+
+func pdfImage(symbol image.Image) string {
+	gray := image.NewGray(symbol.Bounds())
+	draw.Draw(gray, gray.Bounds(), symbol, symbol.Bounds().Min, draw.Src)
+	return pdfStream(fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8", gray.Rect.Dx(), gray.Rect.Dy()), string(gray.Pix))
 }

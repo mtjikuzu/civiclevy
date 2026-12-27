@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 const (
@@ -63,6 +65,7 @@ type StatementIssue struct {
 	Channel               string    `json:"channel"`
 	DocumentSHA256        string    `json:"document_sha256"`
 	Document              []byte    `json:"document"`
+	Credential            string    `json:"credential,omitempty"`
 }
 
 type statementIssueDraft struct {
@@ -94,17 +97,22 @@ type StatementIssued struct {
 // Schema identifies the versioned statement issue payload for the Accounting outbox.
 func (s StatementIssued) Schema() domain.PayloadSchema { return s.PayloadSchema }
 
+// StatementSigner provides the shared credential and QR implementations.
+type StatementSigner interface {
+	SignStatement(domain.StatementClaims, time.Time) (string, error)
+	VerifyStatement(string) (domain.StatementClaims, bool)
+	StatementQR(string) (string, error)
+}
+
 // StatementIssuer fixes and delivers statements for a taxpayer or registration.
 type StatementIssuer struct {
-	store  *Store
-	pack   *countrypack.Pack
-	clock  clock.Clock
-	lookup ScopeLookup
+	accountReader
+	signer StatementSigner
 }
 
 // NewStatementIssuer builds the Accounting statement issuer.
-func NewStatementIssuer(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup) StatementIssuer {
-	return StatementIssuer{store: st, pack: pack, clock: c, lookup: lookup}
+func NewStatementIssuer(st *Store, pack *countrypack.Pack, c clock.Clock, lookup ScopeLookup, signer StatementSigner) StatementIssuer {
+	return StatementIssuer{accountReader: accountReader{store: st, pack: pack, clock: c, lookup: lookup}, signer: signer}
 }
 
 // Issue validates the request, fixes the statement at its recording cutoff,
@@ -202,50 +210,69 @@ func (s StatementIssuer) issueTx(ctx context.Context, tx pgx.Tx, draft statement
 	}
 	draft.taxpayer = resolved
 	issuedAt := s.clock.Now().UTC().Truncate(time.Microsecond)
-	var number int64
-	if err := tx.QueryRow(ctx, `SELECT nextval('statement_issue_reference_seq')`).Scan(&number); err != nil {
-		return StatementIssue{}, err
+	// The issue reference also grants public access to the signed total.
+	issue := StatementIssue{
+		IssueReference: "SI-" + rand.Text(), StatementType: draft.statementType, TaxpayerReference: resolved,
+		RegistrationReference: draft.registration, From: draft.query.from, To: draft.query.to,
+		Cutoff: draft.cutoff, Channel: draft.channel,
 	}
-	reference := fmt.Sprintf("SI-%d", number)
-	opening, closing, document, taxType, issuedRegistration, err := s.buildStatementDocument(
-		ctx, tx, reference, draft)
+	if draft.query.asOf != nil {
+		issue.AsOf = *draft.query.asOf
+	}
+	doc, err := s.buildStatementDocument(ctx, tx, &issue, draft)
 	if err != nil {
 		return StatementIssue{}, err
 	}
-	hash := fmt.Sprintf("%x", sha256.Sum256(document))
-	var asOf any
-	if draft.query.asOf != nil {
-		asOf = *draft.query.asOf
+	issue.OpeningBalance, issue.ClosingBalance = doc.opening, doc.closing
+	if err := s.renderStatement(&issue, doc, issuedAt); err != nil {
+		return StatementIssue{}, err
+	}
+	opening, closing, err := s.balanceMinor(issue.OpeningBalance, issue.ClosingBalance)
+	if err != nil {
+		return StatementIssue{}, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO statement_issue
 		(issue_reference,subject,registration_reference,statement_type,tax_type,range_from,range_to,as_of,cutoff,
-		 opening_balance_minor,closing_balance_minor,document,document_sha256,channel,generated_by,generated_at)
-		VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,NULLIF($8::text,'')::date,$9,$10,$11,$12,$13,$14,$15,$16)`,
-		reference, draft.taxpayer, issuedRegistration, draft.statementType, taxType,
-		draft.query.from, draft.query.to, asOf, draft.cutoff,
-		opening, closing, document, hash, draft.channel, string(draft.actor.ID), issuedAt)
+		 opening_balance_minor,closing_balance_minor,document,document_sha256,channel,generated_by,generated_at,credential)
+		VALUES ($1,$2,$3,$4,$5,$6::date,$7::date,NULLIF($8::text,'')::date,$9,$10,$11,$12,$13,$14,$15,$16,NULLIF($17,''))`,
+		issue.IssueReference, issue.TaxpayerReference, issue.RegistrationReference, issue.StatementType, issue.TaxType,
+		issue.From, issue.To, issue.AsOf, issue.Cutoff,
+		opening, closing, issue.Document, issue.DocumentSHA256, issue.Channel, string(draft.actor.ID), issuedAt, issue.Credential)
 	if err != nil {
 		return StatementIssue{}, err
 	}
-	if err := enqueueStatementIssued(ctx, tx, StatementIssue{
-		IssueReference: reference, StatementType: draft.statementType, TaxpayerReference: draft.taxpayer,
-		RegistrationReference: issuedRegistration, TaxType: taxType, From: draft.query.from, To: draft.query.to,
-		Cutoff: draft.cutoff, Channel: draft.channel, DocumentSHA256: hash, Document: document,
-	}, issuedAt); err != nil {
-		return StatementIssue{}, err
+	return issue, enqueueStatementIssued(ctx, tx, issue, issuedAt)
+}
+
+func (s StatementIssuer) renderStatement(issue *StatementIssue, doc statementDocument, issuedAt time.Time) error {
+	signed := s.pack.Accounting.Statements.CredentialType != ""
+	if signed {
+		if s.signer == nil {
+			return domain.ErrUnavailable
+		}
+		link := s.pack.Credential.PublicOrigin() + StatementIssuesPath + "/" + issue.IssueReference + "/verification"
+		qr, err := s.signer.StatementQR(link)
+		if err != nil {
+			return err
+		}
+		doc.qr = qr
 	}
-	out := StatementIssue{
-		IssueReference: reference, StatementType: draft.statementType, TaxpayerReference: draft.taxpayer,
-		RegistrationReference: issuedRegistration, TaxType: taxType, From: draft.query.from, To: draft.query.to,
-		Cutoff: draft.cutoff, Channel: draft.channel, DocumentSHA256: hash, Document: document,
+	issue.Document = writeStatementPDF(doc)
+	issue.DocumentSHA256 = fmt.Sprintf("%x", sha256.Sum256(issue.Document))
+	if !signed {
+		return nil
 	}
-	if draft.query.asOf != nil {
-		out.AsOf = *draft.query.asOf
+	balances := make(map[string]string, len(doc.sections))
+	for _, section := range doc.sections {
+		balances[section.account] = section.closing
 	}
-	if err := formatLedgerAmounts(s.pack, ledgerAmount{opening, &out.OpeningBalance}, ledgerAmount{closing, &out.ClosingBalance}); err != nil {
-		return StatementIssue{}, err
-	}
-	return out, nil
+	var err error
+	issue.Credential, err = s.signer.SignStatement(domain.StatementClaims{
+		IssueReference: issue.IssueReference, TaxpayerReference: issue.TaxpayerReference,
+		Cutoff: issue.Cutoff, ClosingBalance: issue.ClosingBalance, ClosingBalances: balances,
+		DocumentSHA256: issue.DocumentSHA256,
+	}, issuedAt)
+	return err
 }
 
 func resolveStatementTaxpayer(ctx context.Context, tx pgx.Tx, taxpayer, registration string) (string, error) {
@@ -270,57 +297,40 @@ func resolveStatementTaxpayer(ctx context.Context, tx pgx.Tx, taxpayer, registra
 	return taxpayer, err
 }
 
-func (s StatementIssuer) buildStatementDocument(ctx context.Context, tx pgx.Tx, reference string,
+func (s StatementIssuer) buildStatementDocument(ctx context.Context, tx pgx.Tx, issue *StatementIssue,
 	draft statementIssueDraft,
-) (opening, closing int64, document []byte, taxType, issuedRegistration string, err error) {
-	reader := accountReader(s)
-	issue := StatementIssue{
-		IssueReference: reference, StatementType: draft.statementType, TaxpayerReference: draft.taxpayer,
-		RegistrationReference: draft.registration, From: draft.query.from, To: draft.query.to, Cutoff: draft.cutoff,
-	}
-	if draft.query.asOf != nil {
-		issue.AsOf = *draft.query.asOf
-	}
+) (statementDocument, error) {
 	if draft.statementType == statementInterim {
 		account, findErr := statementInterimAccount(ctx, tx, draft.taxpayer, draft.registration, draft.request)
 		if findErr != nil {
-			return 0, 0, nil, "", "", findErr
+			return statementDocument{}, findErr
 		}
 		if err := s.authorizeAccount(ctx, tx, draft.actor, draft.requestID, account); err != nil {
-			return 0, 0, nil, "", "", err
+			return statementDocument{}, err
 		}
-		statement, buildErr := reader.buildStatement(ctx, tx, account, draft.query)
+		statement, buildErr := s.buildStatement(ctx, tx, account, draft.query)
 		if buildErr != nil {
-			return 0, 0, nil, "", "", buildErr
+			return statementDocument{}, buildErr
 		}
-		opening, closing, err = s.balanceMinor(statement.OpeningBalance, statement.ClosingBalance)
-		if err != nil {
-			return 0, 0, nil, "", "", err
-		}
-		taxType, issuedRegistration = account.TaxType, account.Registration
-		issue.TaxType, issue.RegistrationReference = taxType, issuedRegistration
-		return opening, closing, renderInterimStatementPDF(s.pack, issue, statement), taxType, issuedRegistration, nil
+		issue.TaxType, issue.RegistrationReference = account.TaxType, account.Registration
+		return interimStatementDocument(s.pack, *issue, statement), nil
 	}
 	accounts, balanceErr := balanceAccounts(ctx, tx, draft.taxpayer, s.pack.Currency)
 	if balanceErr != nil {
-		return 0, 0, nil, "", "", balanceErr
+		return statementDocument{}, balanceErr
 	}
 	if len(accounts) == 0 {
-		return 0, 0, nil, "", "", domain.ErrNotFound
+		return statementDocument{}, domain.ErrNotFound
 	}
 	if err := s.authorizeConsolidated(ctx, tx, draft.actor, draft.requestID, draft.taxpayer, accounts); err != nil {
-		return 0, 0, nil, "", "", err
+		return statementDocument{}, err
 	}
-	statement, buildErr := reader.buildConsolidatedStatement(ctx, tx,
+	statement, buildErr := s.buildConsolidatedStatement(ctx, tx,
 		AccountRead{Actor: draft.actor, RequestID: draft.requestID, Taxpayer: draft.taxpayer}, accounts, draft.query)
 	if buildErr != nil {
-		return 0, 0, nil, "", "", buildErr
+		return statementDocument{}, buildErr
 	}
-	opening, closing, err = s.balanceMinor(statement.TotalOpeningBalance, statement.TotalClosingBalance)
-	if err != nil {
-		return 0, 0, nil, "", "", err
-	}
-	return opening, closing, renderConsolidatedStatementPDF(s.pack, issue, statement), "", draft.registration, nil
+	return consolidatedStatementDocument(s.pack, *issue, statement), nil
 }
 
 func (s StatementIssuer) balanceMinor(opening, closing string) (int64, int64, error) {
@@ -388,9 +398,8 @@ func (s StatementIssuer) authorizeAccount(ctx context.Context, tx pgx.Tx, actor 
 	if actor.HasRole(auth.RoleService) {
 		return nil
 	}
-	reader := accountReader(s)
 	officer := hasAccountRole(actor, s.pack.Permissions[readAccount])
-	visible, denied, err := reader.visibleAccounts(ctx, tx,
+	visible, denied, err := s.visibleAccounts(ctx, tx,
 		AccountRead{Actor: actor, RequestID: requestID, Account: account.Reference}, "", officer)
 	if err != nil {
 		return err
@@ -410,16 +419,15 @@ func (s StatementIssuer) authorizeConsolidated(ctx context.Context, tx pgx.Tx, a
 	if actor.HasRole(auth.RoleService) {
 		return nil
 	}
-	reader := accountReader(s)
 	officer := hasAccountRole(actor, s.pack.Permissions[readAccount])
 	r := AccountRead{Actor: actor, RequestID: requestID, Taxpayer: taxpayer}
 	if denied := r.checkRole(officer); denied != nil {
 		return denied
 	}
-	if !officer && reader.lookup == nil {
+	if !officer && s.lookup == nil {
 		return domain.ErrUnavailable
 	}
-	denied, err := reader.authorize(ctx, tx, r, officer, accounts)
+	denied, err := s.authorize(ctx, tx, r, officer, accounts)
 	if err != nil {
 		return err
 	}
@@ -469,7 +477,7 @@ func (s StatementIssuer) Read(ctx context.Context, actor auth.Principal, request
 	var result StatementIssue
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
-		result, err = s.readIssueTx(ctx, tx, reference)
+		result, err = s.readIssue(ctx, tx, reference)
 		if err != nil {
 			return err
 		}
@@ -481,19 +489,19 @@ func (s StatementIssuer) Read(ctx context.Context, actor auth.Principal, request
 	return result, nil
 }
 
-func (s StatementIssuer) readIssueTx(ctx context.Context, tx pgx.Tx, reference string) (StatementIssue, error) {
+func (s StatementIssuer) readIssue(ctx context.Context, tx store.DBTX, reference string) (StatementIssue, error) {
 	var result StatementIssue
 	var asOf *string
 	var opening, closing int64
 	err := tx.QueryRow(ctx, `SELECT issue_reference,statement_type,subject,registration_reference,tax_type,
 		to_char(range_from,'YYYY-MM-DD'),to_char(range_to,'YYYY-MM-DD'),
 		to_char(as_of,'YYYY-MM-DD'),cutoff,opening_balance_minor,closing_balance_minor,
-		channel,document_sha256,document
+		channel,document_sha256,document,COALESCE(credential,'')
 		FROM statement_issue WHERE issue_reference=$1`, reference).Scan(
 		&result.IssueReference, &result.StatementType, &result.TaxpayerReference,
 		&result.RegistrationReference, &result.TaxType, &result.From, &result.To,
 		&asOf, &result.Cutoff, &opening, &closing, &result.Channel,
-		&result.DocumentSHA256, &result.Document)
+		&result.DocumentSHA256, &result.Document, &result.Credential)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return StatementIssue{}, domain.ErrNotFound
 	}
