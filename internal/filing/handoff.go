@@ -30,6 +30,14 @@ func newHandoffReference() string {
 	return handoffReferencePrefix + strings.ToLower(rand.Text())
 }
 
+func handoffRequestEventID(ref string, attempts int) string {
+	id := "liability-handoff-requested:" + ref
+	if attempts > 0 {
+		id += fmt.Sprintf(":retry:%d", attempts)
+	}
+	return id
+}
+
 // handoffAssessedVersion writes the handoff for an assessed version in the
 // assessment transaction. The first standing version posts alone; a version
 // assessed while another stands reverses the standing posting and posts the
@@ -268,7 +276,7 @@ func publishLiabilityHandoffRequested(ctx context.Context, tx pgx.Tx, handoffRef
 		return err
 	}
 	event, err := NewEvent(
-		"liability-handoff-requested:"+handoffRef,
+		handoffRequestEventID(handoffRef, 0),
 		ActionLiabilityHandoffRequested, record.registrationReference,
 		record.subjectRevision, sequence, input.now, payload)
 	if err != nil {

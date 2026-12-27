@@ -87,6 +87,11 @@ func changeJob(ctx context.Context, tx pgx.Tx, r *JobRun, state string, at time.
 	if err := jobHistory(ctx, tx, next, r.State, at); err != nil {
 		return err
 	}
+	if next.Kind == handoffImportKind {
+		if err := setImportState(ctx, tx, next.State); err != nil {
+			return err
+		}
+	}
 	*r = next
 	return nil
 }

@@ -32,10 +32,11 @@ func (c *chargePosting) record(ctx context.Context, j postedJournal, delta domai
 	err := c.tx.QueryRow(ctx, `INSERT INTO charge
 		(entry_id,liability_id,component,covers_from,covers_to,basis_minor,due_minor,posted_minor,capped,run_id)
 		VALUES ($1,$2,$3,$4::text::date,$5::text::date,$6,$7,$8,$9,nullif($10::bigint,0))
-		RETURNING (SELECT revision FROM taxpayer_account WHERE id=$11),nextval('outbox_sequence_seq')`,
+		RETURNING (SELECT revision FROM taxpayer_account WHERE id=$11),
+		CASE WHEN $12 THEN 0 ELSE nextval('outbox_sequence_seq') END`,
 		j.EntryIDs[0], c.target.LiabilityID, c.Component, c.CoversFrom, c.CoversTo, c.Basis.MinorUnits(),
-		c.Due.MinorUnits(), delta.MinorUnits(), c.Capped, c.RunID, c.target.AccountID).Scan(&revision, &sequence)
-	if err != nil {
+		c.Due.MinorUnits(), delta.MinorUnits(), c.Capped, c.RunID, c.target.AccountID, c.silent).Scan(&revision, &sequence)
+	if err != nil || c.silent {
 		return err
 	}
 	data, err := c.chargeEventData(ctx, delta)
