@@ -122,6 +122,12 @@ jobs:
             exit 1
           fi
 
+      # Vet and lint need no database. Most of the job's time goes to tests and
+      # the Sonar scan, which use the runner's four CPUs unevenly: the tests
+      # saturate them, while the scan leaves two or more idle. So vet and lint
+      # run in the background while the scan runs, and a later step fails the
+      # job if either failed. Nothing is skipped; they only move out of the
+      # serial path.
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
@@ -131,25 +137,6 @@ jobs:
       # The database image is still pulling here; build while it does.
       - name: go build
         run: go build ./...
-
-      # Vet and lint need no database. Run them in the background at the lowest
-      # priority from here on, so they take only the CPU time that the tests
-      # and the Sonar scan leave idle, which includes most of the scan, and
-      # never slow either. A later step fails the job if either failed. Nothing
-      # is skipped; they only move out of the serial path.
-      - name: Start go vet and golangci-lint
-        id: static-checks
-        run: |
-          nohup nice -n 19 bash -c '
-            SECONDS=0
-            go vet ./... > "$RUNNER_TEMP/vet.log" 2>&1
-            echo $? > "$RUNNER_TEMP/vet.rc"
-            echo "go vet exited $(cat "$RUNNER_TEMP/vet.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/vet.log"
-            golangci-lint config verify > "$RUNNER_TEMP/lint.log" 2>&1 &&
-              golangci-lint run --output.text.colors=false >> "$RUNNER_TEMP/lint.log" 2>&1
-            echo $? > "$RUNNER_TEMP/lint.rc"
-            echo "golangci-lint exited $(cat "$RUNNER_TEMP/lint.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/lint.log"
-          ' > /dev/null 2>&1 &
 
       - name: Wait for throwaway test database
         run: |
@@ -216,6 +203,23 @@ jobs:
               }
             }
           ' coverage.out
+
+      # Runs while the Sonar scan below does. The scan reads sources and
+      # coverage.out only, so these checks cannot change what it analyzes.
+      - name: Start go vet and golangci-lint
+        id: static-checks
+        if: ${{ !cancelled() }}
+        run: |
+          nohup bash -c '
+            SECONDS=0
+            go vet ./... > "$RUNNER_TEMP/vet.log" 2>&1
+            echo $? > "$RUNNER_TEMP/vet.rc"
+            echo "go vet exited $(cat "$RUNNER_TEMP/vet.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/vet.log"
+            golangci-lint config verify > "$RUNNER_TEMP/lint.log" 2>&1 &&
+              golangci-lint run --output.text.colors=false >> "$RUNNER_TEMP/lint.log" 2>&1
+            echo $? > "$RUNNER_TEMP/lint.rc"
+            echo "golangci-lint exited $(cat "$RUNNER_TEMP/lint.rc") after ${SECONDS}s" >> "$RUNNER_TEMP/lint.log"
+          ' > /dev/null 2>&1 &
 
       - name: SonarQube Cloud scan
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
