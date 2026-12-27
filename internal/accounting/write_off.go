@@ -151,6 +151,9 @@ func (s *Requests) applyWriteOff(ctx context.Context, in MovementInstruction) er
 // settleWrittenOffLiability derives the settlement state from the new lines
 // before settlement changes publish.
 func (p journalPoster) settleWrittenOffLiability(ctx context.Context, tx pgx.Tx, j postedJournal, id int64, businessRef string) error {
+	if id == 0 {
+		return nil
+	}
 	var reference, previous string
 	var revision int
 	if err := tx.QueryRow(ctx, `SELECT liability_reference, settlement, revision
@@ -174,7 +177,7 @@ func (p journalPoster) settleWrittenOffLiability(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	return audit.NewWriter(clock.NewFixedClock(j.RecordedAt)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: reference, TargetKind: "liability", TargetRevision: revision + 1, PreviousRevision: revision,
+		Target: reference, TargetKind: liabilityTargetKind, TargetRevision: revision + 1, PreviousRevision: revision,
 		PreviousState: previous, NextState: next, Action: writeOffKind,
 		Actor: accountingSource, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: businessRef, BasisReference: j.Reference,

@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	liabilityTargetKind    = "liability"
 	assessmentKind         = "assessment"
 	assessmentReversalKind = "assessment_reversal"
 	liabilityVoid          = "void"
@@ -177,7 +178,7 @@ func (l assessedLiability) settle(ctx context.Context, tx pgx.Tx, correlation st
 	}
 	writer := audit.NewWriter(clock.NewFixedClock(j.RecordedAt))
 	return writer.WriteLocalHistory(ctx, tx, audit.HistoryRecord{
-		Target: l.reference, TargetKind: "liability", TargetRevision: l.revision, PreviousRevision: l.revision - 1,
+		Target: l.reference, TargetKind: liabilityTargetKind, TargetRevision: l.revision, PreviousRevision: l.revision - 1,
 		PreviousState: previous, NextState: l.settlement,
 		Action: action, Actor: handoffSource, Channel: audit.ChannelService,
 		CorrelationReference: correlation, BasisReference: j.Reference, Outcome: audit.OutcomeSuccess,

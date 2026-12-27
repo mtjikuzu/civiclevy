@@ -118,17 +118,28 @@ func NewRequests(st *Store, pack *countrypack.Pack, c clock.Clock) *Requests {
 
 // RegisterRequestKind is called once per kind at startup.
 func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], error) {
+	if err := k.check(s); err != nil {
+		return nil, err
+	}
+	s.kinds[k.Name] = k.rules()
+	return &Drafts[T]{service: s, kind: k.Name}, nil
+}
+
+func (k RequestKind[T]) check(s *Requests) error {
 	if _, exists := s.kinds[k.Name]; exists || k.Name == "" || len(s.pack.Permissions[k.Permission]) == 0 || k.Validate == nil || k.Post == nil {
-		return nil, errors.New("invalid or duplicate accounting request kind")
+		return errors.New("invalid or duplicate accounting request kind")
 	}
 	if k.VoucherType == nil && s.pack.Accounting.Vouchers.Types[k.Name] == "" {
-		return nil, errors.New("missing voucher type for accounting request kind")
+		return errors.New("missing voucher type for accounting request kind")
 	}
 	if k.Approval == nil {
-		if _, err := s.pack.AccountingApproval(k.Name); err != nil {
-			return nil, err
-		}
+		_, err := s.pack.AccountingApproval(k.Name)
+		return err
 	}
+	return nil
+}
+
+func (k RequestKind[T]) rules() requestRules {
 	rules := requestRules{
 		Name: k.Name, Permission: k.Permission,
 		Validate: withPayload(k.Validate), Post: withPayload(k.Post),
@@ -157,8 +168,7 @@ func RegisterRequestKind[T any](s *Requests, k RequestKind[T]) (*Drafts[T], erro
 			return k.VoucherType(payload)
 		}
 	}
-	s.kinds[k.Name] = rules
-	return &Drafts[T]{service: s, kind: k.Name}, nil
+	return rules
 }
 
 type requestChange struct {

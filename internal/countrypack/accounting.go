@@ -143,13 +143,7 @@ func (p *Pack) checkAccounting() error {
 	if err := unique(reasons, p.Accounting.AdjustmentReasons, strings.TrimSpace); err != nil {
 		return err
 	}
-	if err := p.Accounting.Extensions.validate(); err != nil {
-		return err
-	}
-	if err := p.Accounting.Vouchers.validate(); err != nil {
-		return err
-	}
-	if err := p.checkWriteOffs(); err != nil {
+	if err := p.checkAccountingPolicies(); err != nil {
 		return err
 	}
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
@@ -177,6 +171,16 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	return p.Accounting.Interest.validate(p)
+}
+
+func (p *Pack) checkAccountingPolicies() error {
+	if err := p.Accounting.Extensions.validate(); err != nil {
+		return err
+	}
+	if err := p.Accounting.Vouchers.validate(); err != nil {
+		return err
+	}
+	return p.checkWriteOffs()
 }
 
 func checkChart(chart []ChartAccount) (map[string]*ChartAccount, error) {
