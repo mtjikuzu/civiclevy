@@ -19,7 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-const paymentBody = `{"message":"payment_cleared","payment_reference":"PAY-12","amount":"125.25","currency":"example","value_date":"2026-12-12","channel":"bank_transfer","bank_account":"BANK-1","target":{"registration_reference":"CLREG-0000000000000001","tax_type":"vat"}}`
+const paymentBody = `{"message":"payment_cleared","payment_reference":"PAY-12","amount":"125.25","currency":"example","value_date":"2026-12-12","channel":"bank_transfer","bank_account":"collections","payer_text":"Example remittance","target":{"registration_reference":"CLREG-0000000000000099","tax_type":"vat"}}`
 
 func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	t.Parallel()
@@ -50,6 +50,9 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 		t.Fatalf("disabled intake = %d %s", rec.Code, rec.Body)
 	}
 	svc, enabled := start("simulated")
+	assertInstructionDelivery(t, enabled, svc.Dispatcher)
+	assertTouristRefund(t, enabled, svc.Dispatcher, accounting)
+	assertReceiptIntake(t, enabled, svc.Dispatcher, accounting)
 	first := postPayment(t, enabled)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("intake = %d %s", first.Code, first.Body)
@@ -59,18 +62,18 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 		t.Fatalf("replay = %d %s", replay.Code, replay.Body)
 	}
 	var id, source, subject string
-	if err := st.QueryRow(t.Context(), `SELECT event_id,envelope->>'source',subject FROM payments.outbox`).Scan(&id, &source, &subject); err != nil {
+	if err := st.QueryRow(t.Context(), `SELECT event_id,envelope->>'source',subject FROM payments.outbox WHERE subject='CLREG-0000000000000099'`).Scan(&id, &source, &subject); err != nil {
 		t.Fatal(err)
 	}
-	if source != "urn:civiclevy:payments" || subject != wiringRegistration || !strings.Contains(first.Body.String(), id) {
+	if source != "urn:civiclevy:payments" || subject != "CLREG-0000000000000099" || !strings.Contains(first.Body.String(), id) {
 		t.Fatalf("event %q from %q for %q", id, source, subject)
 	}
 	assertAccountingDispatch(t, svc.Dispatcher, 1, 0)
 	assertAccountingDispatch(t, svc.Dispatcher, 0, 0)
 	assertAccountingDelivery(t, svc.Dispatcher, id, delivery.StateAcknowledged, 1, "")
-	assertInstructionDelivery(t, enabled, svc.Dispatcher)
-	assertTouristRefund(t, enabled, svc.Dispatcher, accounting)
-	assertReceiptIntake(t, enabled, svc.Dispatcher, accounting)
+	// Replay the unknown registration with a distinct delivery ID.
+	deliverInstruction(t, enabled, svc.Dispatcher, paymentBody)
+	assertSuspenseIntake(t, enabled, accounting)
 	t.Run("JL40 problem payments", func(t *testing.T) { assertProblemPayments(t, enabled, svc.Dispatcher, accounting) })
 	assertFXReceipts(t, enabled, svc.Dispatcher, accounting)
 	assertAccountingJournalRows(t, accounting, 0)
