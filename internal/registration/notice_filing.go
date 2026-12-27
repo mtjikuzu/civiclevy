@@ -121,7 +121,7 @@ func noticeStringField(raw json.RawMessage) (string, bool) {
 func validateFilingNoticeFields(action string, fields map[string]string) error {
 	for _, name := range []string{
 		"notice_number", "taxpayer_reference", "obligation", "return_type",
-		"period_start", "period_end",
+		noticeFieldStart, noticeFieldEnd,
 	} {
 		if strings.TrimSpace(fields[name]) == "" {
 			return fmt.Errorf("%w: Filing %s notice missing %s",

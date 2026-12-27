@@ -1,0 +1,13 @@
+{
+  "schema_id": "StatementIssued",
+  "schema_version": 1,
+  "issue_reference": "SI-1",
+  "taxpayer_reference": "TP-1",
+  "statement_type": "consolidated",
+  "from": "2026-01-01",
+  "to": "2026-12-31",
+  "cutoff": "2026-06-30T00:00:00Z",
+  "channel": "post",
+  "document_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "document": "JVBERi0xLjcK"
+}

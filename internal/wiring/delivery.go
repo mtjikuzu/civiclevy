@@ -23,6 +23,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -245,9 +246,12 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		handoffs = accounting.NewReceiver(st, c, accounting.WithFixtureDirectory(getenv("CIVICLEVY_ACCOUNTING_DIR")))
 	}
 	dates := ledger.DueDateReceiver{Store: st, Clock: c, ObligationReference: filing.ObligationReference}
-	filingMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
+	holds := ledger.Holds{Store: st, Pack: pack, Clock: c}
+	moduleMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
+		if event.Type == ledger.ReliefHoldPlacedType || event.Type == ledger.ReliefHoldLiftedType {
+			return holds.ReceiveRelief(ctx, event)
+		}
 		if action, ok := strings.CutPrefix(event.Type, disputecontract.TypePrefix); ok {
-			holds := ledger.Holds{Store: st, Pack: pack, Clock: c}
 			return holds.ReceiveDispute(ctx, event.Source, event.ID, action, event.Subject, event.Data, publishRefusal)
 		}
 		if event.Type != filing.EventType(filing.ActionObligationDueDateChanged) {
@@ -258,7 +262,7 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 		}
 		return dates.Receive(ctx, event.ID, event.Subject, event.Data)
 	})
-	return accountingMessages(filingMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}), nil
+	return accountingMessages(moduleMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,
@@ -274,10 +278,13 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 		Source:    filing.SourceName,
 		EventType: filing.EventType(filing.ActionObligationDueDateChanged),
 	})
-	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {
-		subscriptions = append(subscriptions, delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + action})
-	}
-	subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType})
+	subscriptions = append(subscriptions,
+		delivery.Subscription{Source: enforcement.SourceName, EventType: ledger.ReliefHoldPlacedType},
+		delivery.Subscription{Source: enforcement.SourceName, EventType: ledger.ReliefHoldLiftedType},
+		delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + disputecontract.Placed},
+		delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + disputecontract.Lifted},
+		delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType},
+	)
 	for action := range paymentcontract.Instructions() {
 		subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: paymentcontract.TypePrefix + action})
 	}
@@ -400,6 +407,10 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 			subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("charge_posted")})
 			continue
 		}
+		if action == registration.StatementNoticeFamily {
+			subscriptions = append(subscriptions, delivery.Subscription{Source: accounting.SourceName, EventType: accounting.EventType("statement_issued")})
+			continue
+		}
 		if strings.HasPrefix(action, "filing_") {
 			subscriptions = append(subscriptions, delivery.Subscription{
 				Source: filing.SourceName, EventType: filing.EventType(action),
@@ -412,7 +423,9 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		ID:            registration.NoticeDestination,
 		Subscriptions: subscriptions,
 		Grant: auth.Principal{Fields: []string{
-			"/amount", "/component", "/covers_from", "/covers_to", "/liability_reference", "/penalty_kind",
+			"/amount", "/channel", "/component", "/covers_from", "/covers_to", "/cutoff", "/document",
+			"/document_sha256", "/from", "/issue_reference", "/liability_reference", "/penalty_kind",
+			"/statement_type", "/to",
 			"/action", "/assessed_tax_due", "/assessment_notice_number", "/change_summary",
 			"/changed_fields", "/changes", "/corrections", "/currency", "/declared_tax_due",
 			"/digest", "/due_date", "/effective_date", "/filed_at", "/filed_on", "/kind",
@@ -425,6 +438,9 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		Sender: delivery.NewReceiverSender(receiver),
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, destination string, event delivery.Event) error {
 			if event.Source == accounting.Source {
+				if event.Type == accounting.EventType("statement_issued") {
+					return receiver.ReceiveStatementNotice(ctx, destination, event)
+				}
 				return receiver.ReceivePenaltyNotice(ctx, destination, event)
 			}
 			return receiver.SendEvent(ctx, destination, event)

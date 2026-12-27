@@ -29,6 +29,7 @@
   "name": "Republic of Example",
   "accounting": {
     "suspense": {"alertAfterDays": 30},
+    "statements": {"deliveryChannels": ["portal", "email", "post", "print"]},
     "reports": {
       "arrearsAgeBands": [
         {"code": "0-30", "fromDays": 0, "toDays": 30},
@@ -456,6 +457,13 @@
     "penalty_notice": {
       "templates": [
         {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Penalty for {kind} on liability {reference} ({component}) from {period_start} to {period_end}. Amount due is {amount} {currency}."}
+      ]
+    },
+    "statement_issued": {
+      "templates": [
+        {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Statement {reference} from {period_start} to {period_end} is available. Document digest {digest}."},
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Statement {reference} from {period_start} to {period_end} is attached. Document digest {digest}."},
+        {"channel": "letter", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Statement {reference} from {period_start} to {period_end}. Document digest {digest}."}
       ]
     },
     "filing_receipt": {

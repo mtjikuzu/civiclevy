@@ -140,6 +140,7 @@ var schemasByAction = map[string]string{
 	ActionLiabilityHandoffRefused:      SchemaLiabilityHandoffRefused,
 	"liability_settlement_changed":     "LiabilitySettlementChanged",
 	"charge_posted":                    "ChargePosted",
+	"statement_issued":                 "StatementIssued",
 	"payment_held_in_suspense":         "PaymentHeldInSuspense",
 	"payment_allocated":                "PaymentAllocated",
 	"payment_reversed":                 "PaymentReversed",
