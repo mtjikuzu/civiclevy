@@ -30,7 +30,15 @@ func TestFailedRefundRestoresNetCreditAndReleasesJournal(t *testing.T) {
 	}
 	ready := assertReady(t, replies, "12500.00", 1)
 	replies.expectRefusal(t, s.Return(ctx, p.service, "unpaid", refundRecalled, refundReference), "reservation_unknown")
+	// Never reverse an entry from a different currency.
 	broken := s
+	other := *s.Pack
+	other.Currency = "other"
+	broken.Pack = &other
+	if err := broken.Return(ctx, p.service, "wrong-currency", refundFailed, refundReference); err == nil {
+		t.Fatal("returned a payable without its original journal")
+	}
+	broken.Pack = s.Pack
 	broken.PublishReturned = func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error {
 		return domain.ErrUnavailable
 	}
@@ -88,5 +96,18 @@ func TestRefundReturnRejectsUnrelatedInstructions(t *testing.T) {
 	}
 	if err := RefundReversalHandler().Handle(t.Context(), MovementInstruction{}); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("missing return = %v", err)
+	}
+}
+
+func TestRefundReversalRejectsUnpairedLines(t *testing.T) {
+	t.Parallel()
+	var p refundResolution
+	for _, lines := range [][]reversalLine{
+		{{side: debitSide, amountMinor: 100}},
+		{{side: debitSide, amountMinor: 100}, {side: creditSide, amountMinor: 99}},
+	} {
+		if _, err := p.reverseRefundEntry(refundLeg{lines: lines}); err == nil {
+			t.Fatalf("reversed unpaired lines %v", lines)
+		}
 	}
 }

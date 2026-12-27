@@ -263,7 +263,9 @@ func assertRefundRecalled(t *testing.T, h http.Handler, dispatcher *delivery.Dis
 		AND (SELECT count(DISTINCT e.journal_id) FROM ledger_entry e WHERE e.kind='refund_reversal')=1
 		AND (SELECT count(*) FROM ledger_entry e JOIN ledger_entry original ON original.id=e.reverses_entry_id
 			WHERE e.journal_id=j.id AND original.kind='refund' AND e.kind='refund_reversal'
-			AND e.source=$1 AND e.reason='refund_recalled')=2`, payments.Source).Scan(&reply)
+			AND e.source=$1 AND e.reason='refund_recalled')=3
+		AND (SELECT b.available_minor FROM credit c JOIN credit_balance b ON b.credit_id=c.id
+			WHERE c.origin='refund_interest' AND c.origin_reference=o.subject)=2466`, payments.Source).Scan(&reply)
 	if err != nil || reply.Schema() != domain.VersionOne("RefundReturned") || reply.RefundReference != "REF-41" {
 		t.Fatalf("refund recall = %+v, %v", reply, err)
 	}
@@ -275,8 +277,8 @@ func assertRefundRecalled(t *testing.T, h http.Handler, dispatcher *delivery.Dis
 		FROM ledger_line l JOIN ledger_entry e ON e.id=l.entry_id
 		WHERE e.kind='refund_reversal' AND l.ledger_account='1020' AND l.side='debit'
 		AND l.bank_account='refunds'`).Scan(&cash, &available)
-	if err != nil || len(cash) != 1 || cash[0] != 300000 || len(available) != 2 || !slices.Equal(available, want) {
-		t.Fatalf("cash=%v want [300000], available=%v want %v, %v", cash, available, want, err)
+	if err != nil || len(cash) != 1 || cash[0] != 302466 || len(available) != 2 || !slices.Equal(available, want) {
+		t.Fatalf("cash=%v want [302466], available=%v want %v, %v", cash, available, want, err)
 	}
 	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-41'
 		AND data->>'message'='refund_recalled' AND data->>'reason'='refund_already_returned'`) != 1 {

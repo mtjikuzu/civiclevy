@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -77,18 +78,66 @@ func RefundReversalHandler() MovementHandler {
 		if p == nil {
 			return domain.ErrMalformedPayload
 		}
-		legs := []string{refundApproved}
-		if p.payable.state == payableSettled {
-			legs = []string{refundDisbursed, refundApproved}
-		}
-		var entries []postingEntry
-		for _, leg := range legs {
-			entry, err := p.reverseRefundEntry(ctx, refundEntryReference(leg, p.key.reference))
-			if err != nil {
-				return err
-			}
-			entries = append(entries, entry)
+		entries, err := p.returnEntries(ctx)
+		if err != nil {
+			return err
 		}
 		return p.post(ctx, entries, payableReturned)
 	}}
+}
+
+// Interest grants remain earned. Reverse their transfers into the payable
+// alongside the principal, without touching any set-off or later spending.
+func (p *refundResolution) returnEntries(ctx context.Context) ([]postingEntry, error) {
+	legs, err := p.refundLegs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	remaining := p.payable.minor
+	var entries []postingEntry
+	for _, leg := range legs {
+		minor := reversalDebitTotal(leg.lines)
+		if leg.reference == refundEntryReference(refundDisbursed, p.key.reference) {
+			if minor != p.payable.minor {
+				return nil, errors.New("refund settlement does not match payable")
+			}
+		} else {
+			remaining -= minor
+		}
+		entry, err := p.reverseRefundEntry(leg)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	if remaining != 0 {
+		return nil, errors.New("refund transfers do not match payable")
+	}
+	return entries, nil
+}
+
+func (p *refundResolution) reverseRefundEntry(leg refundLeg) (postingEntry, error) {
+	entry := postingEntry{MovementInstruction: MovementInstruction{Kind: refundReversalKind, Source: p.key.source},
+		BusinessReference: leg.reference, Reason: p.key.message, ReversesEntryID: &leg.id, EffectiveOn: leg.day}
+	lines := leg.lines
+	// resolveEntries writes all debits, followed by their credits in the
+	// same order. Mirror each original grant and the exact chart leaves.
+	n := len(lines) / 2
+	if n == 0 || len(lines)%2 != 0 {
+		return entry, errors.New("refund journal does not match payable")
+	}
+	for i, debit := range lines[:n] {
+		credit := lines[n+i]
+		if debit.side != debitSide || credit.side != creditSide || debit.amountMinor != credit.amountMinor {
+			return entry, errors.New("unpaired refund lines")
+		}
+		amount, err := packMoney(p.poster.pack, debit.amountMinor)
+		if err != nil {
+			return entry, err
+		}
+		entry.Parts = append(entry.Parts, postingPart{Amount: amount, TaxType: debit.taxType, BankAccount: debit.bankAccount,
+			Credit:   postingTarget{AccountID: debit.accountID, CreditID: debit.creditID},
+			original: &originalAccounts{debit: debit.ledgerAccount, credit: credit.ledgerAccount}})
+	}
+	return entry, nil
 }
