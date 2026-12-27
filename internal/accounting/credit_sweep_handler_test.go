@@ -29,15 +29,20 @@ func sweepHTTP(t *testing.T, h http.Handler, method, path, body string, role aut
 	return rec
 }
 
-func TestCreditSweepHandlerAccessShapeAndConflict(t *testing.T) {
-	t.Parallel()
+func sweepHandlerFixture(t *testing.T) (assessmentFixture, http.Handler, JobRun, string) {
+	t.Helper()
 	f := newAssessmentFixture(t)
 	h := NewCreditSweepHandler(f.store, f.Pack, f.Clock)
 	run, err := StartCreditSweep(t.Context(), f.store, f.Clock, f.Pack, CreditSweepRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := "/api/v1/credit-sweeps/" + strconv.FormatInt(run.ID, 10)
+	return f, h, run, "/api/v1/credit-sweeps/" + strconv.FormatInt(run.ID, 10)
+}
+
+func TestCreditSweepHandlerAuthorization(t *testing.T) {
+	t.Parallel()
+	f, h, run, item := sweepHandlerFixture(t)
 	if rec := sweepHTTP(t, h, http.MethodGet, item, "", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated read = %d %s", rec.Code, rec.Body)
 	}
@@ -56,6 +61,18 @@ func TestCreditSweepHandlerAccessShapeAndConflict(t *testing.T) {
 			t.Fatalf("%s run = %s, %v", role, rec.Body, err)
 		}
 	}
+	var audited int
+	err := f.store.QueryRow(t.Context(), `SELECT count(*) FROM core.audit_record
+		WHERE actor='sweep-reader' AND request_id='sweep-request' AND target_kind='accounting_job'
+		  AND outcome='success'`).Scan(&audited)
+	if err != nil || audited != 4 {
+		t.Fatalf("audited reads = %d, %v", audited, err)
+	}
+}
+
+func TestCreditSweepHandlerMethodAndMissingReads(t *testing.T) {
+	t.Parallel()
+	f, h, _, item := sweepHandlerFixture(t)
 	if rec := sweepHTTP(t, h, http.MethodGet, "/api/v1/credit-sweeps", "", officer); rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("collection GET = %d %s", rec.Code, rec.Body)
 	}
@@ -73,6 +90,11 @@ func TestCreditSweepHandlerAccessShapeAndConflict(t *testing.T) {
 		"/api/v1/credit-sweeps/"+strconv.FormatInt(other.ID, 10), "", officer); rec.Code != http.StatusNotFound {
 		t.Fatalf("other kind read = %d %s", rec.Code, rec.Body)
 	}
+}
+
+func TestCreditSweepHandlerValidationConflictAndUnavailable(t *testing.T) {
+	t.Parallel()
+	f, h, _, item := sweepHandlerFixture(t)
 	if rec := sweepHTTP(t, h, http.MethodPost, "/api/v1/credit-sweeps", "not json", officer); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad json = %d %s", rec.Code, rec.Body)
 	}
@@ -82,13 +104,6 @@ func TestCreditSweepHandlerAccessShapeAndConflict(t *testing.T) {
 	if rec := sweepHTTP(t, h, http.MethodPost, "/api/v1/credit-sweeps", `{}`, officer); rec.Code != http.StatusConflict ||
 		!strings.Contains(rec.Body.String(), "job_running") {
 		t.Fatalf("active run conflict = %d %s", rec.Code, rec.Body)
-	}
-	var audited int
-	err = f.store.QueryRow(t.Context(), `SELECT count(*) FROM core.audit_record
-		WHERE actor='sweep-reader' AND request_id='sweep-request' AND target_kind='accounting_job'
-		  AND outcome='success'`).Scan(&audited)
-	if err != nil || audited != 4 {
-		t.Fatalf("audited reads = %d, %v", audited, err)
 	}
 	unavailable := NewCreditSweepHandler(nil, f.Pack, f.Clock)
 	if rec := sweepHTTP(t, unavailable, http.MethodPost, "/api/v1/credit-sweeps", `{}`, officer); rec.Code != http.StatusServiceUnavailable {

@@ -95,7 +95,9 @@ func StartCreditSweep(ctx context.Context, db *Store, c clock.Clock, pack *count
 			return err
 		}
 		var err error
-		run, err = insertJobWithParams(ctx, tx, creditSweepKind, day, pack.Edition, now, nil, params)
+		run, err = insertJobWithParams(ctx, tx, jobStart{
+			Kind: creditSweepKind, Day: day, Version: pack.Edition, At: now, Params: params,
+		})
 		return err
 	})
 	return run, err
@@ -163,22 +165,24 @@ func creditSweepItem(pack *countrypack.Pack, c clock.Clock, service *Service) Jo
 		if err != nil || !found {
 			return "", err
 		}
-		return sweepOneAccount(ctx, tx, pack, c, service, run, params, account)
+		poster := journalPoster{service: service, pack: pack, clock: c}
+		return sweepOneAccount(ctx, tx, poster, run, params, account)
 	}
 }
 
-func sweepOneAccount(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, c clock.Clock,
-	service *Service, run JobRun, params sweepParams, account sweepAccountInfo) (string, error) {
+func sweepOneAccount(ctx context.Context, tx pgx.Tx, poster journalPoster,
+	run JobRun, params sweepParams, account sweepAccountInfo) (string, error) {
+	pack := poster.pack
 	if err := lockPostingAccounts(ctx, tx, []int64{account.ID}, pack.Currency); err != nil {
 		return "", err
 	}
 	sweeper := accountSweeper{
 		pack: pack, tx: tx, run: run, params: params, account: account,
-		poster:           journalPoster{service: service, pack: pack, clock: c},
+		poster:           poster,
 		crossTax:         pack.Accounting.Allocation.Sweep.CrossTax,
 		excludeGenerated: pack.Accounting.Allocation.Sweep.ExcludeGenerated,
 		result:           CreditSweepResult{Allocations: []SweepAllocation{}},
-		at:               c.Now().UTC().Truncate(time.Microsecond),
+		at:               poster.clock.Now().UTC().Truncate(time.Microsecond),
 	}
 	sweeper.policy = allocation.Policy{ComponentOrder: pack.Accounting.Allocation.ComponentOrder}
 	for _, tier := range pack.Accounting.Allocation.Tiers {
