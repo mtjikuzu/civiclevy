@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 )
 
 func TestJL2TaxpayerAccountReads(t *testing.T) {
@@ -56,7 +57,11 @@ func postReturnForAccountRead(t *testing.T, a *app, fx approvedTaxpayer) string 
 	t.Helper()
 	f := acctest.New(t)
 	f.Registration, f.Taxpayer = fx.VAT.Reference, mandatesTaxpayerByTIN(t, a, fx.TIN)
-	service, err := accounting.NewService(func(kind string) bool { return kind == "assessment" }, accounting.AssessmentHandler(a.pack, a.clock))
+	handlers := append(accounting.ChargeHandlers(a.pack, a.clock), accounting.AssessmentHandler(a.pack, a.clock))
+	service, err := accounting.NewService(func(kind string) bool {
+		_, err := a.pack.ResolvePostingRule(countrypack.PostingKey{Kind: kind}, a.pack.ValidFrom)
+		return err == nil
+	}, handlers...)
 	if err != nil {
 		t.Fatal(err)
 	}
