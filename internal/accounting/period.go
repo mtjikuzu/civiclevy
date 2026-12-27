@@ -13,7 +13,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-const periodKind = "accounting_period"
+const (
+	periodKind      = "accounting_period"
+	openPeriodState = "open"
+)
 
 // Period identifies a posting month and its fiscal year by ending year.
 type Period struct {
@@ -49,7 +52,7 @@ func openPeriod(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, day stri
 	err = writer.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target: month, TargetKind: periodKind, TargetRevision: 1, Action: "period_opened",
 		Actor: "accounting", Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
-		NextState: "open", CorrelationReference: "period-" + month,
+		NextState: openPeriodState, CorrelationReference: "period-" + month,
 		Metadata: map[string]any{packVersionKey: pack.Edition, "fiscal_year": year, "fiscal_year_start_month": start},
 	})
 	return month, err

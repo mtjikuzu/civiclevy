@@ -31,7 +31,7 @@ func (s *Requests) publishPeriodClosed(ctx context.Context, tx pgx.Tx, month str
 	data := PeriodClosed{PayloadSchema: domain.VersionOne("PeriodClosed"), Period: month,
 		SealSHA256: hex.EncodeToString(seal), Currency: s.pack.Currency, Totals: make(map[string]TreasuryTotal)}
 	rows, err := tx.Query(ctx, `SELECT a.gfs_code,sum(t.debit_minor),sum(t.credit_minor)
- FROM period_total t JOIN ledger_account a ON a.code=t.ledger_account WHERE t.period=$1 GROUP BY a.gfs_code`, month)
+	FROM period_total t JOIN ledger_account a ON a.code=t.ledger_account WHERE t.period=$1 GROUP BY a.gfs_code`, month)
 	if err != nil {
 		return err
 	}

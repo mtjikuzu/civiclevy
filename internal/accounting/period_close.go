@@ -77,7 +77,7 @@ func (s *Requests) validateClose(ctx context.Context, tx pgx.Tx, a RequestAction
 	if p.Revision != d.Revision {
 		return revisionConflict()
 	}
-	if p.State != "open" {
+	if p.State != openPeriodState {
 		return domain.NewConflict(domain.ReasonInvalidState, periodPointer, "Only an open period can enter closing.")
 	}
 	return nil
@@ -99,16 +99,16 @@ func (s *Requests) beginClose(ctx context.Context, tx pgx.Tx, a RequestAction, d
 }
 
 func (s *Requests) releaseClose(ctx context.Context, tx pgx.Tx, a RequestAction, d periodClose) error {
-	return s.movePeriod(ctx, tx, a, d, "open", "period_close_withdrawn")
+	return s.movePeriod(ctx, tx, a, d, openPeriodState, "period_close_withdrawn")
 }
 
 func (s *Requests) movePeriod(ctx context.Context, tx pgx.Tx, a RequestAction, d periodClose, next, action string) error {
 	from, revision := closingPeriod, d.Revision+1
 	if next == closingPeriod {
-		from, revision = "open", d.Revision
+		from, revision = openPeriodState, d.Revision
 	}
 	tag, err := tx.Exec(ctx, `UPDATE accounting_period SET state=$4,revision=revision+1
- WHERE period=$1 AND state=$2 AND revision=$3`, d.Period, from, revision, next)
+	WHERE period=$1 AND state=$2 AND revision=$3`, d.Period, from, revision, next)
 	if err != nil {
 		return err
 	}
@@ -158,10 +158,10 @@ func (s *Requests) checkClose(ctx context.Context, tx pgx.Tx, month string) erro
 	}
 	var difference, missing, alert bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM reconciliation_difference WHERE state='open'),
- EXISTS(SELECT FROM unnest($1::text[]) bank WHERE NOT EXISTS (
-   SELECT FROM bank_reconciliation b WHERE b.bank_account=bank AND b.state='approved_locked'
-    AND ($2 || '-01')::date + interval '1 month - 1 day' BETWEEN b.from_on AND b.to_on)),
- EXISTS(SELECT FROM suspense_item WHERE alerted_at IS NOT NULL AND state='unallocated')`, banks, month).Scan(&difference, &missing, &alert)
+	EXISTS(SELECT FROM unnest($1::text[]) AS banks(code) WHERE NOT EXISTS (
+	  SELECT FROM bank_reconciliation b WHERE b.bank_account=banks.code AND b.state='approved_locked'
+	   AND ($2 || '-01')::date + interval '1 month - 1 day' BETWEEN b.from_on AND b.to_on)),
+	EXISTS(SELECT FROM suspense_item WHERE alerted_at IS NOT NULL AND state='unallocated')`, banks, month).Scan(&difference, &missing, &alert)
 	if err != nil {
 		return err
 	}
