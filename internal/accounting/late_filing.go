@@ -2,7 +2,6 @@ package accounting
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -21,25 +20,36 @@ type standingAssessment struct {
 	amountMinor           int64
 	filedOn, firstFiledOn time.Time
 	daysLate, priorLate   int
+	posted                int64
 	isNil, deemed         bool
 }
 
 func readStandingAssessment(ctx context.Context, tx pgx.Tx, liabilityID int64) (standingAssessment, bool, error) {
 	var a standingAssessment
-	err := tx.QueryRow(ctx, `SELECT a.amount_minor, a.filed_on, a.first_filed_on,
-		a.days_late, a.late_filings_in_lookback, a.nil, a.deemed
+	var found bool
+	err := tx.QueryRow(ctx, `WITH standing AS (
+		SELECT a.amount_minor, a.filed_on, a.first_filed_on,
+			a.days_late, a.late_filings_in_lookback, a.nil, a.deemed
 		FROM assessment a JOIN ledger_entry e ON e.id=a.entry_id
 		WHERE a.liability_id=$1
 		  AND NOT EXISTS (SELECT 1 FROM ledger_entry r WHERE r.reverses_entry_id=e.id)
-		ORDER BY a.entry_id DESC LIMIT 1`, liabilityID).
-		Scan(&a.amountMinor, &a.filedOn, &a.firstFiledOn, &a.daysLate, &a.priorLate, &a.isNil, &a.deemed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return standingAssessment{}, false, nil
-	}
+		ORDER BY a.entry_id DESC LIMIT 1
+	)
+	SELECT s.amount_minor IS NOT NULL,
+		coalesce(s.amount_minor,0), coalesce(s.filed_on,'0001-01-01'::date),
+		coalesce(s.first_filed_on,'0001-01-01'::date),
+		coalesce(s.days_late,0), coalesce(s.late_filings_in_lookback,0),
+		coalesce(s.nil,false), coalesce(s.deemed,false),
+		(SELECT coalesce(sum(posted_minor),0) FROM charge
+		 WHERE liability_id=$1 AND component=$2)
+	FROM (SELECT 1) one LEFT JOIN standing s ON true`,
+		liabilityID, lateFilingComponent).
+		Scan(&found, &a.amountMinor, &a.filedOn, &a.firstFiledOn,
+			&a.daysLate, &a.priorLate, &a.isNil, &a.deemed, &a.posted)
 	if err != nil {
 		return standingAssessment{}, false, err
 	}
-	return a, true, nil
+	return a, found, nil
 }
 
 // A filed return closes its late period on the pinned first filing day; a
@@ -96,6 +106,12 @@ func (p journalPoster) postLateFilingPenalty(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return err
 	}
+	if !result.Relieved && req.Due.MinorUnits() == standing.posted {
+		return nil
+	}
+	if result.Relieved && standing.posted == 0 {
+		return p.recordLateFilingRelief(ctx, tx, liability.id, req)
+	}
 	req.LiabilityReference = liability.reference
 	entryID, err := p.service.PostCharge(ctx, tx, req)
 	if err != nil {
@@ -104,10 +120,16 @@ func (p journalPoster) postLateFilingPenalty(ctx context.Context, tx pgx.Tx,
 	if !result.Relieved || entryID != 0 {
 		return nil
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO charge
+	return p.recordLateFilingRelief(ctx, tx, liability.id, req)
+}
+
+func (p journalPoster) recordLateFilingRelief(ctx context.Context, tx pgx.Tx,
+	liabilityID int64, req ChargeRequest,
+) error {
+	_, err := tx.Exec(ctx, `INSERT INTO charge
 		(liability_id,component,covers_from,covers_to,basis_minor,due_minor,posted_minor,capped,relieved)
 		VALUES ($1,$2,$3::text::date,$4::text::date,$5,0,0,false,true)
 		ON CONFLICT (liability_id, component) WHERE relieved DO NOTHING`,
-		liability.id, req.Component, req.CoversFrom, req.CoversTo, req.Basis.MinorUnits())
+		liabilityID, req.Component, req.CoversFrom, req.CoversTo, req.Basis.MinorUnits())
 	return err
 }
