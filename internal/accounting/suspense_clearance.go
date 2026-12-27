@@ -398,7 +398,10 @@ func (s *Requests) finishSuspenseClearance(ctx context.Context, tx pgx.Tx, j pos
 	if err := s.queueSuspenseRecalculation(ctx, tx, j, done.item.valueOn); err != nil {
 		return err
 	}
-	return s.publishSuspenseCleared(ctx, tx, j, done.item, done.acct, done.clearedRevision)
+	if err := s.publishSuspenseCleared(ctx, tx, j, done.item, done.acct, done.clearedRevision); err != nil {
+		return err
+	}
+	return publishPaymentAllocated(ctx, tx, j, done.creditID, s.pack)
 }
 
 func (s *Requests) recordSuspenseClearanceHistory(ctx context.Context, tx pgx.Tx, j postedJournal, action RequestAction, done clearanceCompletion) error {
