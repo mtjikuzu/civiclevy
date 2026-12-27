@@ -16,7 +16,8 @@ The only country pack shipped is the fictional Republic of Example, so nothing h
 - **Tax types.** Taxpayers request, activate, cancel and withdraw tax-type registrations, with eligibility rules evaluated from the country pack.
 - **Maintenance.** Profile amendments, document replacement, segmentation and effective permissions, each with revision checks and history.
 - **Filing and returns.** [File a return](api/guide.md#filing-a-return) against a dated obligation, validate a draft, obtain a signed receipt and track assessment and posting. Agents can submit batches and intake officers can record paper receipts.
-- **Suspension and closure.** Clearance uses dated balances from simulated Accounting. A future suspension rechecks clearance on its start date. A closure refund needs settlement confirmation, not just delivery of the refund task.
+- **Accounting ledger.** A double-entry ledger posts Filing's assessed liabilities and keeps one set of rows for the taxpayer and revenue views. It allocates payments, charges interest and late-payment penalties, supports bank reconciliation, a suspense queue and approved adjustment, waiver and write-off journals, and closes accounting periods with financial statements. Payment evidence comes from a simulated Payments sender until a real Payments module exists.
+- **Suspension and closure.** Clearance uses dated balances read from the Accounting ledger. Deregistration waits for tax that is posted but not yet due, while suspension and office transfer show it without blocking. A future suspension rechecks clearance on its start date. A closure refund needs settlement confirmation, not just delivery of the refund task.
 - **Office transfers.** [Handover](api/guide.md#handing-over-and-accepting-a-transfer) gives the destination access to the dossier. Only acceptance moves the home office. The daily run also opens promotion transfers and processes dormancy and deregistration.
 - **Structures and ownership.** Parent and branch structures, memberships, mandates and representative agents, and declared and effective beneficial ownership with an export.
 - **Migration screening.** [Screen legacy batches](api/guide.md#screen-quarantine-and-release), correct and release quarantined records, and rank leads for unregistered operators.
@@ -63,7 +64,7 @@ curl localhost:8080/readyz
 
 `CIVICLEVY_SYNTHETIC_PRINCIPALS=enabled` turns on fictional demo identities selected by the `X-Synthetic-Principal` header, for local evaluation only. Without it protected routes answer `401`. The tokens and example requests are in [`api/guide.md`](api/guide.md).
 
-The Filing API and the registry checks run against real Filing by default: the service prepares obligations and checks outstanding returns, drafts and unposted versions against Filing's own tables. The in-memory simulation remains only as a test double for registry unit tests. The real Accounting ledger answers Filing handoffs by default. The service rejects `CIVICLEVY_ACCOUNTING_MODE=simulated`. The registry balance source is configured separately. Enforcement remains simulated. See the [backend and database diagrams](docs/filing.md) and [Filing event catalogue](api/asyncapi-filing.yaml).
+The Filing API and the registry checks run against real Filing by default: the service prepares obligations and checks outstanding returns, drafts and unposted versions against Filing's own tables. The in-memory simulation remains only as a test double for registry unit tests. The real Accounting ledger answers Filing handoffs by default and is the registry's only balance source. The service rejects `CIVICLEVY_ACCOUNTING_MODE=simulated`. Payments, Audit and Enforcement remain simulated. See the [backend and database diagrams](docs/filing.md) and [Filing event catalogue](api/asyncapi-filing.yaml).
 
 ### Database schema and roles
 
@@ -240,14 +241,17 @@ The full suite needs `CIVICLEVY_TEST_DATABASE_URL` pointing to a PostgreSQL serv
 
 ## Roadmap
 
-CivicLevy covers the registry and parts of Filing and Returns. Further domains, in no committed order and without dates, are:
+CivicLevy has three working modules: the Registry, Filing and Returns, and the Accounting ledger. See the [changelog](CHANGELOG.md) for what the first tagged release contains.
 
-- Accounts and payments
-- Notices and objections
+The next release is Payments: a real Payments module to replace the simulated Payments sender, with payment orders and receipts, refund claims and payout, instalment plans, tourist VAT refunds and cash-desk sessions. Later work includes notices and objections, debt management and enforcement, real country packs and certification mappings. Certification mappings are aspirational and not claimed today. The full outline, with no dates and no committed order beyond "next", is in [`ROADMAP.md`](ROADMAP.md).
 
-Country packs for real jurisdictions, and certification or compliance mappings, are longer-term goals and are not claimed today. The detailed registry backlog lives in [`specs/roadmap-v1.2.md`](specs/roadmap-v1.2.md).
+The detailed backlogs are [`specs/roadmap-v1.2.md`](specs/roadmap-v1.2.md) for the registry, [`specs/roadmap-filing-v1.md`](specs/roadmap-filing-v1.md) for Filing, with its [test plan](specs/filing-test-plan.md) and [journey catalogue](specs/filing-journeys.md), and [`specs/roadmap-ledger-v1.md`](specs/roadmap-ledger-v1.md) for Accounting. The Filing and Accounting product requirements the project adopted are private and held outside this repository.
 
-The project adopted the Filing PRD v1.2 and its cover note (both private, held outside this repository). The Filing backlog is [`specs/roadmap-filing-v1.md`](specs/roadmap-filing-v1.md), with the [test plan](specs/filing-test-plan.md) and [journey catalogue](specs/filing-journeys.md).
+## Support and funding
+
+CivicLevy is seeking grants, cloud and developer-tooling credits, and partner revenue authorities or researchers for pilots. Funding would go to the work in [`ROADMAP.md`](ROADMAP.md), starting with the Payments module, and to keeping the quality gates and documentation current.
+
+To get in touch about funding, credits or a pilot, open a GitHub issue with a title starting `partnership`. Discussions are not enabled, so an issue is the way to reach the maintainer. Use the issue for the shape of the partnership and keep any personal or confidential details out of it. For a security problem, use [`SECURITY.md`](SECURITY.md) instead.
 
 ## Provenance and AI assistance
 
@@ -258,7 +262,7 @@ Much of the code and tests were written with AI coding agents under human direct
 
 ## Contributing and community
 
-Contributions are welcome. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report vulnerabilities as described in [`SECURITY.md`](SECURITY.md).
+Contributions are welcome. Start with [`CONTRIBUTING.md`](CONTRIBUTING.md). How the project is run, and how a contributor can become a maintainer, is in [`GOVERNANCE.md`](GOVERNANCE.md). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and report vulnerabilities as described in [`SECURITY.md`](SECURITY.md).
 
 ## Licence
 

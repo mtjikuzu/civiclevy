@@ -43,8 +43,11 @@ can show stale data, but submission needs a ready view.
 Filing derives periods from registration facts, including frequency, year end
 and changes such as suspension or cessation. The [comparison endpoint](../api/guide.md#derivation-comparisons)
 shows differences from legacy instructions; it is not a second queue of
-duties. In the other direction, the registry records each accepted version's
-event once in `registry.filing_return_activity` and uses qualifying activity
+duties. The registry still publishes those legacy instructions beside the
+facts Filing derives from (decision D33 in the
+[Filing roadmap](../specs/roadmap-filing-v1.md)), so the comparison has both
+sides, and nothing retires them yet. In the other direction, the registry
+records each accepted version's event once in `registry.filing_return_activity` and uses qualifying activity
 for dormancy without reading Filing tables. Non-nil submissions count;
 nil submissions count when the pack keeps duties during dormancy.
 

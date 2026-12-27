@@ -43,9 +43,9 @@ func filingOverdueObligation(t *testing.T, a *app, token, registrationRef string
 }
 
 // TestFilingF2oOutstandingReturnsUseRealFilingThroughHTTP proves the registry
-// reads an overdue unfiled period from real Filing when real Filing is
-// selected: a proposed suspension captures the period with its effective due
-// date, while simulated Filing stays the default.
+// reads an overdue unfiled period from real Filing, the only production
+// wiring: a proposed suspension captures the period with its effective due
+// date.
 func TestFilingF2oOutstandingReturnsUseRealFilingThroughHTTP(t *testing.T) {
 	t.Parallel()
 	a := startRealFilingApp(t, "filingf2ooutstanding")

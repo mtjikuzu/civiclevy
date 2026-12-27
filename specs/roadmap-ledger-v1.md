@@ -3100,9 +3100,9 @@ R4-0a first. Then three lanes that do not touch each other's tables: refunds (R4
 
 ## 11. Journeys
 
-Each journey is proved end to end through the API, with the simulated senders standing in for modules that do not exist. 53 journeys belong to Release 3 and 8 to the provisional Release 4 section. [The ledger journey list](journeys-ledger-v1.md) gives the purpose of each, what changed from the two testing plans, and the traceability from every requirement. The step by step scripts are the testing plans' (the original ledger test plan for JL1 to JL30 and its v1.2 addendum for JL31 to JL60), read with the changes listed in [section 1 of the journey list](journeys-ledger-v1.md#1-how-to-read-the-testing-plans-scripts).
+Each journey is to be proved end to end through the API, with the simulated senders standing in for modules that do not exist. Not every journey reaches that level yet (see [the journey test index](journey-test-index.md)). 53 journeys belong to Release 3 and 8 to the provisional Release 4 section. [The ledger journey list](journeys-ledger-v1.md) gives the purpose of each, what changed from the two testing plans, and the traceability from every requirement. The step by step scripts are the testing plans' (the original ledger test plan for JL1 to JL30 and its v1.2 addendum for JL31 to JL60), read with the changes listed in [section 1 of the journey list](journeys-ledger-v1.md#1-how-to-read-the-testing-plans-scripts).
 
-Release 3 journeys run as `TestAccountingJLnn`. Provisional ones would run as `TestPaymentsJLnn`.
+Release 3 journeys were planned to run as `TestAccountingJLnn`, and provisional ones as `TestPaymentsJLnn`. No test uses those prefixes. [The journey test index](journey-test-index.md) names the tests that exist and the level each journey reaches.
 
 | Journey | Title | Release | Items |
 | --- | --- | --- | --- |
