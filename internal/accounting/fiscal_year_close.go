@@ -68,7 +68,7 @@ func (s *Requests) beginYear(ctx context.Context, tx pgx.Tx, a RequestAction, d 
 	if a.Request.State == sentBackState {
 		return nil
 	}
-	snapshot, err := s.yearSnapshot(ctx, tx, d.Last)
+	snapshot, err := s.balancedSnapshot(ctx, tx, d.Last)
 	if err != nil {
 		return err
 	}
@@ -78,12 +78,12 @@ func (s *Requests) beginYear(ctx context.Context, tx pgx.Tx, a RequestAction, d 
 	return s.yearHistory(ctx, tx, a, d.Year, "", yearStage{preCloseStage, 1})
 }
 
-// A final vote must never complete the request without closing entries and a seal.
+// A year close has no cancellation or rejection transition.
 func refuseYearCompletion(context.Context, pgx.Tx, RequestAction, yearClose) error {
 	return domain.NewConflict(domain.ReasonInvalidState, "/stage", "The fiscal year is not ready for a final decision.")
 }
 
-func (s *Requests) yearSnapshot(ctx context.Context, tx pgx.Tx, period string) ([]byte, error) {
+func (s *Requests) balancedSnapshot(ctx context.Context, tx pgx.Tx, period string) ([]byte, error) {
 	report, err := readTrialBalance(ctx, tx, s.pack, period, true)
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func (s *Requests) advanceYear(ctx context.Context, tx pgx.Tx, a RequestAction, 
 	}
 	var adjusted []byte
 	if next.Stage == adjustedStage {
-		adjusted, err = s.yearSnapshot(ctx, tx, current.Last)
+		adjusted, err = s.balancedSnapshot(ctx, tx, current.Last)
 		if err != nil {
 			return yearProgress{}, err
 		}

@@ -110,7 +110,7 @@ func TestFiscalYearCloseFixesBothBalancesAndRoutesOnlyMarkedJournals(t *testing.
 		t.Fatal(after)
 	}
 	checkAdjustedLines(t, after.Adjusted)
-	f.call(t, checker(lastSigner, chiefRole), RequestsPath+before.Reference+decisionPath, approveTwo, 409, "invalid_state")
+	f.call(t, checker(lastSigner, chiefRole), RequestsPath+before.Reference+decisionPath, approveTwo, 409, "previous_period_open")
 	f.maker = maker
 	f.assertRequest(t, maker, RequestsPath+before.Reference, pendingState, 2, "0.00")
 }

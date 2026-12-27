@@ -1,0 +1,14 @@
+{
+  "schema_id": "FiscalYearClosed",
+  "schema_version": 1,
+  "fiscal_year": 2026,
+  "seal_sha256": "5930f4c320dc833a1ef8ad8f42f3ac38e63549211761287c28567c119ba4fcdb",
+  "currency": "example",
+  "totals_by_treasury_code": {
+    "11": {"debit": "900000.00", "credit": "900000.00"},
+    "28": {"debit": "40000.00", "credit": "40000.00"},
+    "6": {"debit": "0.00", "credit": "860000.00"},
+    "6202": {"debit": "859987.66", "credit": "0.00"},
+    "6208": {"debit": "12.34", "credit": "0.00"}
+  }
+}
