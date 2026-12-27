@@ -44,6 +44,15 @@ func (s *Requests) OfficerHandler() (http.Handler, error) {
 	}); err != nil {
 		return nil, err
 	}
+	clearances, err := RegisterRequestKind(s, RequestKind[suspenseClearance]{
+		Name: suspenseClearanceKind, Permission: makeRequest,
+		Validate: s.validateSuspenseClearance, Submit: s.submitSuspenseClearance,
+		Release: s.releaseSuspenseClearance, Post: movements.postSuspenseClearance,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.suspenseClearances = clearances
 	s.adjustments = drafts
 	mux := s.Handler()
 	s.mountProblems(mux)
