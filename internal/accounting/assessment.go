@@ -122,7 +122,13 @@ func (p journalPoster) postAssessment(ctx context.Context, tx pgx.Tx, r Liabilit
 	if err != nil {
 		return postedJournal{}, assessmentPostingError(err)
 	}
-	return j, l.recordAssessment(ctx, tx, r, j, entries)
+	if err := l.recordAssessment(ctx, tx, r, j, entries); err != nil {
+		return postedJournal{}, err
+	}
+	if err := p.postLateFilingPenalty(ctx, tx, l, r); err != nil {
+		return postedJournal{}, err
+	}
+	return j, nil
 }
 
 // Only the completed journal determines settlement. Allocation states are
