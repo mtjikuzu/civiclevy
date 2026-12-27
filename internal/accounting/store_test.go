@@ -48,7 +48,11 @@ func TestAccountingMigrations(t *testing.T) {
 		"00030_cash_reference.sql",
 		"00031_earmark.sql",
 		"00032_account_snapshot.sql",
+<<<<<<< HEAD
 		"00033_reconciliation_difference.sql",
+=======
+		"00033_suspense_clearance.sql",
+>>>>>>> origin/main
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("accounting migrations = %v, want %v", entries, want)
