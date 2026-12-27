@@ -1,8 +1,8 @@
 -- +goose Up
 CREATE TABLE accounting.cash_reference (
     line_id bigint PRIMARY KEY REFERENCES accounting.ledger_line(id),
-    bank_reference text NOT NULL CHECK (btrim(bank_reference) <> ''),
-    added_by text NOT NULL CHECK (btrim(added_by) <> '')
+    bank_reference text NOT NULL CHECK (bank_reference ~ '[^[:space:]]'),
+    added_by text NOT NULL CHECK (added_by ~ '[^[:space:]]')
 );
 
 CREATE TRIGGER cash_reference_append_only

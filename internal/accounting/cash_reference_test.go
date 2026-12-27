@@ -62,7 +62,7 @@ func TestBankReferenceAddsAndRefusesDuplicates(t *testing.T) {
 
 	f.key = "add-reference"
 	first := f.call(t, treasury, cashLinePath(ref), `{"bank_reference":"  BANK-REF-0001  "}`, 200, "")
-	if replay := f.call(t, treasury, cashLinePath(ref), `{"bank_reference":"  BANK-REF-0001  "}`, 200, ""); replay != first {
+	if f.call(t, treasury, cashLinePath(ref), `{"bank_reference":"  BANK-REF-0001  "}`, 200, "") != first {
 		t.Fatal("idempotent retry returned different work")
 	}
 	f.call(t, treasury, cashLinePath(ref), `{"bank_reference":"BANK-REF-0002"}`, 409, "idempotency_key_conflict")
