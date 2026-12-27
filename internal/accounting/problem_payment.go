@@ -65,7 +65,7 @@ func (p problemPayment) decide(actor domain.PrincipalID, d problemDecision) (pro
 		p.State = problemVerified
 	case "close":
 		if p.Reason == "" {
-			return p, requestIssues{{Pointer: "/reason", Reason: "reason_required", Detail: "Explain why the report is closed."}}
+			return p, requestIssues{missingReason("Explain why the report is closed.")}
 		}
 		p.State = problemClosed
 	default:
