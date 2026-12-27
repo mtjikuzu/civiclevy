@@ -6,30 +6,35 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const (
-	normalDebit  = "debit"
-	normalCredit = "credit"
-	chartSetting = "accounting.chart"
-	banksSetting = "accounting.bankAccounts"
-	rulesSetting = "accounting.postingRules"
+	normalDebit             = "debit"
+	normalCredit            = "credit"
+	chartSetting            = "accounting.chart"
+	banksSetting            = "accounting.bankAccounts"
+	rulesSetting            = "accounting.postingRules"
+	reconciliationSetting   = "accounting.bankReconciliation"
+	reconciliationFrequency = "unknown frequency"
 )
 
 // AccountingPolicy defines the edition's chart, bank accounts and accounting rules.
 type AccountingPolicy struct {
-	Extensions        ExtensionPolicy  `json:"extensions"`
-	Suspense          SuspensePolicy   `json:"suspense"`
-	FX                FXPolicy         `json:"fx"`
-	AdjustmentReasons []string         `json:"adjustmentReasons"`
-	Vouchers          VoucherPolicy    `json:"vouchers"`
-	SetOff            SetOffPolicy     `json:"setOff"`
-	Interest          InterestPolicy   `json:"interest"`
-	Penalties         []PenaltyPolicy  `json:"penalties"`
-	Chart             []ChartAccount   `json:"chart"`
-	BankAccounts      []BankAccount    `json:"bankAccounts"`
-	PostingRules      []PostingRule    `json:"postingRules"`
-	Allocation        AllocationPolicy `json:"allocation"`
+	Extensions         ExtensionPolicy          `json:"extensions"`
+	Suspense           SuspensePolicy           `json:"suspense"`
+	FX                 FXPolicy                 `json:"fx"`
+	AdjustmentReasons  []string                 `json:"adjustmentReasons"`
+	Vouchers           VoucherPolicy            `json:"vouchers"`
+	SetOff             SetOffPolicy             `json:"setOff"`
+	Interest           InterestPolicy           `json:"interest"`
+	Penalties          []PenaltyPolicy          `json:"penalties"`
+	Chart              []ChartAccount           `json:"chart"`
+	BankAccounts       []BankAccount            `json:"bankAccounts"`
+	BankReconciliation BankReconciliationPolicy `json:"bankReconciliation"`
+	PostingRules       []PostingRule            `json:"postingRules"`
+	Allocation         AllocationPolicy         `json:"allocation"`
 
 	Approvals map[string]ApprovalSchedule `json:"approvals"`
 }
@@ -101,6 +106,27 @@ type BankAccount struct {
 	StatementFormat string `json:"statementFormat"`
 }
 
+// BankReconciliationPolicy sets the automatic matching date tolerance, the
+// unexplained difference tolerance and how often a reconciliation is due.
+type BankReconciliationPolicy struct {
+	DateToleranceDays int            `json:"dateToleranceDays"`
+	AmountTolerance   domain.Decimal `json:"amountTolerance"`
+	Frequency         string         `json:"frequency"`
+}
+
+func (b BankReconciliationPolicy) validate(p *Pack) error {
+	if b.DateToleranceDays < 0 || b.DateToleranceDays > 366 {
+		return invalid(reconciliationSetting, reasonImpossibleRange)
+	}
+	if _, err := p.MoneyMinor(b.AmountTolerance.String()); err != nil {
+		return invalid(reconciliationSetting, reasonInvalidThreshold)
+	}
+	if !slices.Contains([]string{"daily", "weekly", FrequencyMonthly}, b.Frequency) {
+		return invalid(reconciliationSetting, reconciliationFrequency)
+	}
+	return nil
+}
+
 func (p *Pack) checkAccounting() error {
 	accounts, err := checkChart(p.Accounting.Chart)
 	if err != nil {
@@ -123,6 +149,9 @@ func (p *Pack) checkAccounting() error {
 		return err
 	}
 	if err := checkBankAccounts(p.Accounting.BankAccounts, accounts); err != nil {
+		return err
+	}
+	if err := p.Accounting.BankReconciliation.validate(p); err != nil {
 		return err
 	}
 	if err := p.Accounting.Allocation.validate(p.Accounting.Chart); err != nil {

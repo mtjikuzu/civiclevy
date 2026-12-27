@@ -64,7 +64,7 @@ func (s bankStatements) knownBank(code string) bool {
 	return false
 }
 
-func (s bankStatements) load(ctx context.Context, bankAccount string, content []byte) (BankStatement, error) {
+func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, content []byte) (BankStatement, error) {
 	if !s.knownBank(bankAccount) {
 		return BankStatement{}, requestIssues{{
 			Pointer: "/bank_account", Reason: errUnknownBank.Error(), Detail: "Choose a bank account from the pack.",
@@ -79,7 +79,10 @@ func (s bankStatements) load(ctx context.Context, bankAccount string, content []
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var err error
 		result, err = s.insert(ctx, tx, bankAccount, parsed, digest)
-		return err
+		if err != nil {
+			return err
+		}
+		return matchBankAccount(ctx, tx, s.pack, bankAccount, actorID)
 	})
 	return result, err
 }
