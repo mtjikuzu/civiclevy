@@ -48,6 +48,11 @@ func TestLateFilingPenaltyPostsOnceAndRedeliveryDoesNotRepost(t *testing.T) {
 		AND c.covers_from='2026-02-05' AND c.covers_to='2026-02-16'
 		AND NOT c.capped AND NOT c.relieved AND c.entry_id IS NOT NULL
 		AND b.debit_minor=10000 AND b.credit_minor=0
+		AND (SELECT count(*) FROM accounting.outbox
+		     WHERE event_type='io.civiclevy.accounting.charge_posted'
+		       AND data->>'penalty_kind'='late_filing' AND data->>'taxpayer_reference'='TP-000001'
+		       AND data->>'component'='LFPEN' AND data->>'amount'='100.00'
+		       AND data->>'covers_from'='2026-02-05' AND data->>'covers_to'='2026-02-16')=1
 		FROM charge c JOIN liability_balance b USING (liability_id)
 		WHERE c.component='LFPEN' AND b.component='LFPEN'`)
 }
@@ -69,6 +74,8 @@ func TestLateFilingPenaltyRestatesOnReplacement(t *testing.T) {
 		AND (SELECT count(*) FROM ledger_entry r JOIN ledger_entry o ON o.id=r.reverses_entry_id
 			WHERE r.kind='late_filing_penalty_reversal' AND o.kind='late_filing_penalty')=1
 		AND (SELECT debit_minor-credit_minor FROM liability_balance WHERE component='LFPEN')=5000
+		AND (SELECT count(*) FROM accounting.outbox
+		     WHERE event_type='io.civiclevy.accounting.charge_posted' AND data ? 'taxpayer_reference')=1
 		FROM charge WHERE component='LFPEN'`)
 }
 
@@ -107,6 +114,10 @@ func TestLateFilingPenaltyReversesWhenStandingVersionCancelled(t *testing.T) {
 	assertQuery(t, f, `SELECT array_agg(posted_minor ORDER BY entry_id)=ARRAY[10000,-10000]::bigint[]
 		AND (SELECT count(*) FROM ledger_entry WHERE kind='late_filing_penalty_reversal')=1
 		AND (SELECT debit_minor-credit_minor FROM liability_balance WHERE component='LFPEN')=0
+		AND (SELECT count(*) FROM accounting.outbox
+		     WHERE event_type='io.civiclevy.accounting.charge_posted'
+		       AND data->>'penalty_kind'='late_filing' AND data->>'taxpayer_reference'='TP-000001'
+		       AND data->>'component'='LFPEN' AND data->>'amount'='-100.00')=1
 		FROM charge WHERE component='LFPEN'`)
 }
 
@@ -125,6 +136,8 @@ func TestLateFilingPenaltyRestatesAcrossDeemedReplacement(t *testing.T) {
 		AND array_agg(basis_minor ORDER BY entry_id)=ARRAY[200000,300000]::bigint[]
 		AND array_agg(covers_to::text ORDER BY entry_id)=ARRAY['2026-02-16','2026-02-09']::text[]
 		AND (SELECT debit_minor-credit_minor FROM liability_balance WHERE component='LFPEN')=15000
+		AND (SELECT count(*) FROM accounting.outbox
+		     WHERE event_type='io.civiclevy.accounting.charge_posted' AND data ? 'taxpayer_reference')=1
 		FROM charge WHERE component='LFPEN'`)
 }
 
