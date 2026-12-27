@@ -40,6 +40,7 @@ type creditReservation struct {
 	ReservationResult
 	creditID, amount   int64
 	purpose, reference string
+	refundHeld         bool
 }
 
 // Reserve serialises with postings and other reservations on the same account.
@@ -56,12 +57,18 @@ func (s CreditReservations) Reserve(ctx context.Context, tx pgx.Tx, creditID int
 	if err != nil || r.ID != 0 {
 		return r.ReservationResult, err
 	}
-	if minor > available {
+	switch {
+	case purpose == "refund" && r.refundHeld:
+		r.Refusal = "refund_hold_active"
+	case minor > available:
+		r.Refusal = reservationRefusal
+	}
+	if r.Refusal != "" {
 		err = audit.NewWriter(s.Clock).RecordActionFailed(ctx, tx, audit.Event{
 			Actor: s.Actor, Channel: audit.ChannelService, Correlation: reference, Purpose: purpose,
-			Target: reservationTarget, TargetKind: reservationTarget, Reason: reservationRefusal,
+			Target: reservationTarget, TargetKind: reservationTarget, Reason: r.Refusal,
 		})
-		return ReservationResult{Refusal: reservationRefusal}, err
+		return r.ReservationResult, err
 	}
 	at := s.Clock.Now()
 	if err := r.insert(ctx, tx, at); err != nil {
