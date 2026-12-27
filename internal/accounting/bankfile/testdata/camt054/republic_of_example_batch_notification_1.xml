@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.054.001.08">
+  <BkToCstmrDbtCdtNtfctn>
+    <GrpHdr>
+      <MsgId>EXAMPLE-CAMT054-20260228-BATCH</MsgId>
+      <CreDtTm>2026-02-28T10:30:00Z</CreDtTm>
+    </GrpHdr>
+    <Ntfctn>
+      <Id>EXAMPLE-NTF-BATCH-1</Id>
+      <ElctrncSeqNb>1</ElctrncSeqNb>
+      <CreDtTm>2026-02-28T10:30:00Z</CreDtTm>
+      <Acct>
+        <Id>
+          <IBAN>EX00EXAMPLE0000000001</IBAN>
+        </Id>
+        <Ccy>example</Ccy>
+      </Acct>
+      <Ntry>
+        <NtryRef>EXAMPLE-B-001</NtryRef>
+        <Amt Ccy="example">1200.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts>
+          <Cd>BOOK</Cd>
+        </Sts>
+        <ValDt>
+          <Dt>2026-02-20</Dt>
+        </ValDt>
+        <AcctSvcrRef>EXAMPLE-B-001</AcctSvcrRef>
+        <AddtlNtryInf>Batch receipt</AddtlNtryInf>
+        <NtryDtls>
+          <TxDtls>
+            <Refs>
+              <EndToEndId>EXAMPLE-B-001-I1</EndToEndId>
+            </Refs>
+            <Amt Ccy="example">800.00</Amt>
+            <CdtDbtInd>CRDT</CdtDbtInd>
+            <AddtlTxInf>Item one</AddtlTxInf>
+          </TxDtls>
+          <TxDtls>
+            <Refs>
+              <EndToEndId>EXAMPLE-B-001-I2</EndToEndId>
+            </Refs>
+            <Amt Ccy="example">400.00</Amt>
+            <CdtDbtInd>CRDT</CdtDbtInd>
+            <AddtlTxInf>Item two</AddtlTxInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+    </Ntfctn>
+  </BkToCstmrDbtCdtNtfctn>
+</Document>
