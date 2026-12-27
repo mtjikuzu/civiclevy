@@ -25,9 +25,11 @@ func (s *Requests) officerService() (*Service, error) {
 			return rule.Kind == kind
 		})
 	}, MovementHandler{Kind: adjustmentKind, Handle: s.applyAdjustment},
+		MovementHandler{Kind: reallocationMovementKind, Handle: s.applyReallocation},
 		MovementHandler{Kind: penaltyKind, Handle: s.applyPenalty},
 		MovementHandler{Kind: waiverKind, Handle: s.applyWaiver},
-		MovementHandler{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher})
+		MovementHandler{Kind: ledgerVoucherKind, Handle: s.applyLedgerVoucher},
+		AllocationHandler())
 }
 
 func (s *Service) postAdjustment(ctx context.Context, tx pgx.Tx, action RequestAction, a adjustment) error {

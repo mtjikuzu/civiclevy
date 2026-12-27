@@ -54,8 +54,14 @@ func SpendableCredits(ctx context.Context, tx pgx.Tx, accountID int64, pack *cou
 	if err := lockPostingAccounts(ctx, tx, []int64{accountID}, pack.Currency); err != nil {
 		return nil, err
 	}
+	return spendableCredits(ctx, tx, accountID, pack)
+}
+
+func spendableCredits(ctx context.Context, tx pgx.Tx, accountID int64, pack *countrypack.Pack) ([]SpendableCredit, error) {
 	rows, err := tx.Query(ctx, `SELECT c.id,b.available_minor FROM credit c JOIN credit_balance b ON b.credit_id=c.id
-		WHERE c.account_id=$1 AND b.available_minor>0 ORDER BY c.effective_on,c.id`, accountID)
+		WHERE c.account_id=$1 AND b.available_minor>0
+		AND (NOT $2 OR NOT c.swept)
+		ORDER BY c.effective_on,c.id`, accountID, pack.Accounting.Allocation.Sweep.ExcludeGenerated)
 	if err != nil {
 		return nil, err
 	}

@@ -167,13 +167,8 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 	if err := s.authorize(c.actor, makeRequest); err != nil {
 		return Request{}, err
 	}
-	switch {
-	case c.kind == adjustmentKind && c.account != "":
-		return s.adjustmentDraft(ctx, tx, *c)
-	case c.kind == penaltyKind && c.liability != "":
-		return s.penaltyDraft(ctx, tx, c)
-	case c.kind == waiverKind:
-		return s.waiverDraft(ctx, tx, c)
+	if r, ok, err := s.namedDraft(ctx, tx, c); ok {
+		return r, err
 	}
 	r := Request{Kind: c.kind}
 	if c.reference != "" {
@@ -191,6 +186,24 @@ func (s *Requests) forChange(ctx context.Context, tx pgx.Tx, c *requestChange) (
 		return Request{}, domain.ErrNotFound
 	}
 	return r, s.authorize(c.actor, kind.Permission)
+}
+
+func (s *Requests) namedDraft(ctx context.Context, tx pgx.Tx, c *requestChange) (Request, bool, error) {
+	switch {
+	case c.kind == adjustmentKind && c.account != "":
+		r, err := s.adjustmentDraft(ctx, tx, *c)
+		return r, true, err
+	case c.kind == creditReallocationKind:
+		r, err := s.creditReallocationDraft(ctx, tx, *c)
+		return r, true, err
+	case c.kind == penaltyKind && c.liability != "":
+		r, err := s.penaltyDraft(ctx, tx, c)
+		return r, true, err
+	case c.kind == waiverKind:
+		r, err := s.waiverDraft(ctx, tx, c)
+		return r, true, err
+	}
+	return Request{}, false, nil
 }
 
 func (s *Requests) apply(ctx context.Context, tx pgx.Tx, r Request, c requestChange, at time.Time) (Request, error) {

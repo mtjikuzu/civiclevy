@@ -93,6 +93,7 @@ type Requests struct {
 	clock          clock.Clock
 	kinds          map[string]requestRules
 	adjustments    *Drafts[adjustment]
+	reallocations  *Drafts[creditReallocation]
 	penalties      *Drafts[penaltyImposition]
 	waivers        *Drafts[waiver]
 	ledgerVouchers *Drafts[ledgerVoucher]

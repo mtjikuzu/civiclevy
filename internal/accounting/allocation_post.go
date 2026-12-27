@@ -36,28 +36,74 @@ func AllocationHandler() MovementHandler {
 	}}
 }
 
-// The source entries have passed replay checks and taken the account lock.
-// Append derived entries before hashing the journal. Keep EntryIDs aligned
-// with the source instruction, including on a business-reference replay.
-func (p journalPoster) allocateCredits(ctx context.Context, tx pgx.Tx, j postedJournal, resolved *resolvedJournal) error {
+type creditGrant struct {
+	part      postingPart
+	effective string
+}
+
+func creditGrants(resolved *resolvedJournal) ([]creditGrant, error) {
+	var order []int64
+	grants := make(map[int64]creditGrant)
 	for _, entry := range resolved.entries {
 		for _, part := range entry.Parts {
 			if part.Credit.CreditID == 0 {
 				continue
 			}
-			post := allocationPosting{poster: p, tx: tx, journal: j, day: resolved.day, effective: entry.EffectiveOn, grant: part}
-			err := p.service.DispatchMovement(ctx, MovementInstruction{Kind: allocationKind, Source: accountingSource, allocation: &post})
-			if err != nil {
-				return err
+			if grant, ok := grants[part.Credit.CreditID]; ok {
+				total, err := grant.part.Amount.Add(part.Amount)
+				if err != nil {
+					return nil, err
+				}
+				grant.part.Amount = total
+				grants[part.Credit.CreditID] = grant
+				continue
 			}
-			resolved.rules = append(resolved.rules, post.rules...)
+			grants[part.Credit.CreditID] = creditGrant{part: part, effective: entry.EffectiveOn}
+			order = append(order, part.Credit.CreditID)
 		}
+	}
+	result := make([]creditGrant, len(order))
+	for i, id := range order {
+		result[i] = grants[id]
+	}
+	return result, nil
+}
+
+// The source entries have passed replay checks and taken the account lock.
+// Append derived entries before hashing the journal. Keep EntryIDs aligned
+// with the source instruction, including on a business-reference replay.
+func (p journalPoster) allocateCredits(ctx context.Context, tx pgx.Tx, j postedJournal, resolved *resolvedJournal) error {
+	grants, err := creditGrants(resolved)
+	if err != nil {
+		return err
+	}
+	for _, grant := range grants {
+		post := allocationPosting{poster: p, tx: tx, journal: j, day: resolved.day, effective: grant.effective, grant: grant.part}
+		err := p.service.DispatchMovement(ctx, MovementInstruction{Kind: allocationKind, Source: accountingSource, allocation: &post})
+		if err != nil {
+			return err
+		}
+		resolved.rules = append(resolved.rules, post.rules...)
 	}
 	return nil
 }
 
-func (a *allocationPosting) post(ctx context.Context) error {
+func (a *allocationPosting) openTargetComponents(ctx context.Context) ([]allocation.Component, map[string]int64, error) {
 	open, ids, err := a.openComponents(ctx)
+	if err != nil || a.grant.TargetPeriod == nil {
+		return open, ids, err
+	}
+	filtered := make([]allocation.Component, 0, len(open))
+	for _, c := range open {
+		if c.PeriodStart == a.grant.TargetPeriod.PeriodStart && c.PeriodEnd == a.grant.TargetPeriod.PeriodEnd {
+			filtered = append(filtered, c)
+		}
+	}
+	return filtered, ids, nil
+}
+
+func (a *allocationPosting) post(ctx context.Context) error {
+	open, ids, err := a.openTargetComponents(ctx)
 	if err != nil || len(open) == 0 {
 		return err
 	}
