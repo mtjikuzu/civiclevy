@@ -44,6 +44,17 @@ func NewBankStatementHandler(st *Store, pack *countrypack.Pack, c clock.Clock) h
 	mux := httproute.NewMux()
 	mux.Handle(BankStatementsPath, h.serveCollection, httproute.POST(access))
 	mux.Handle(BankStatementPath, h.serveItem, httproute.GET(access))
+	lines := bankLineHandler{store: st, pack: pack}
+	matchAccess := httproute.Access{
+		Roles: roles, Ownership: noRouteScope, Office: assignedOffice, RequiresPrincipal: true,
+		Description: bankLineMatchDescription,
+	}
+	mux.Handle(BankStatementLineMatchPath, lines.serveMatch, httproute.POST(matchAccess), httproute.DELETE(matchAccess))
+	explanationAccess := httproute.Access{
+		Roles: roles, Ownership: noRouteScope, Office: assignedOffice, RequiresPrincipal: true,
+		Description: bankLineExplanationDescription,
+	}
+	mux.Handle(BankStatementLineExplanationPath, lines.serveExplanation, httproute.POST(explanationAccess))
 	return mux
 }
 
