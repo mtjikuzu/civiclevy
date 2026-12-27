@@ -67,8 +67,8 @@ func TestLatePaymentPenaltyPostsOncePerMonthBegunUnpaid(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("late payment charge = %v, %v", ok, err)
 	}
-	if second := bringLatePaymentPenalty(t, f, charges, "2026-02-02"); second != 0 {
-		t.Fatalf("second bring-up posted %d", second)
+	if bringLatePaymentPenalty(t, f, charges, "2026-02-02") != 0 {
+		t.Fatal("second bring-up posted")
 	}
 	err = f.store.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM ledger_entry WHERE kind='late_payment_penalty')=1
 		AND (SELECT count(*) FROM charge WHERE component='LPPEN')=1`).Scan(&ok)
@@ -83,12 +83,12 @@ func TestLatePaymentPenaltyStopsWhenTaxPaidBeforeNextMonth(t *testing.T) {
 	f := newAssessmentFixture(t)
 	charges := latePaymentCharges(t, f)
 	latePaymentAssessment(t, f, "LATE-2", "2026-01-01")
-	if id := bringLatePaymentPenalty(t, f, charges, "2026-01-02"); id == 0 {
+	if bringLatePaymentPenalty(t, f, charges, "2026-01-02") == 0 {
 		t.Fatal("first month penalty did not post")
 	}
 	f.payValue(t, "LATE-2-PAY", "2026-01-31", 1_100_000)
-	if id := bringLatePaymentPenalty(t, f, charges, "2026-02-15"); id != 0 {
-		t.Fatalf("second month posted %d after full payment", id)
+	if bringLatePaymentPenalty(t, f, charges, "2026-02-15") != 0 {
+		t.Fatal("second month posted after full payment")
 	}
 	var ok bool
 	err := f.store.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM ledger_entry WHERE kind='late_payment_penalty')=1
@@ -108,8 +108,8 @@ func TestLatePaymentPenaltyStopsAtCap(t *testing.T) {
 	if atCap == 0 {
 		t.Fatal("penalty up to cap did not post")
 	}
-	if id := bringLatePaymentPenalty(t, f, charges, "2026-11-01"); id != 0 {
-		t.Fatalf("month past cap posted %d", id)
+	if bringLatePaymentPenalty(t, f, charges, "2026-11-01") != 0 {
+		t.Fatal("month past cap posted")
 	}
 	var ok bool
 	err := f.store.QueryRow(t.Context(), `SELECT c.due_minor=1000000 AND c.posted_minor=1000000
@@ -152,7 +152,7 @@ func TestLatePaymentPenaltySkipsHoldStoppedMonth(t *testing.T) {
 		reference: "STOP-PENALTY", kind: "dispute", penalty: true,
 		from: "2026-02-01T00:00:00Z", state: "active",
 	})
-	if id := bringLatePaymentPenalty(t, f, charges, "2026-02-15"); id == 0 {
+	if bringLatePaymentPenalty(t, f, charges, "2026-02-15") == 0 {
 		t.Fatal("January penalty did not post")
 	}
 	var ok bool
@@ -181,8 +181,8 @@ func TestLatePaymentPenaltyRefusesMissingPackAndEmptyTimeline(t *testing.T) {
 		t.Fatalf("missing policy = %v", err)
 	}
 	latePaymentAssessment(t, f, "LATE-ERR", "2026-02-01")
-	if id := bringLatePaymentPenalty(t, f, charges, "2026-01-31"); id != 0 {
-		t.Fatalf("penalty before due date = %d", id)
+	if bringLatePaymentPenalty(t, f, charges, "2026-01-31") != 0 {
+		t.Fatal("penalty before due date posted")
 	}
 	err := f.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		_, err := charges.BringLatePaymentPenaltyUpToDate(ctx, tx, f.Pack, timelineLiability, "not-a-day", f.Clock.Now(), 0)
