@@ -117,11 +117,10 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 
 	opts := wiring.Routes(pack, nil)
 	if stores != nil {
-		storeOpts, err := wireStoreServices(ctx, stores, pack, c, getenv, logger)
+		opts, err = wireStoreServices(ctx, stores, pack, c, getenv, logger)
 		if err != nil {
 			return err
 		}
-		opts = append(opts, storeOpts...)
 		reporting, err := store.New(ctx, envOr(getenv, "DATABASE_URL", ""), store.ReportingPool())
 		if err != nil {
 			return err
@@ -138,9 +137,10 @@ func runWithListener(ctx context.Context, getenv func(string) string, stdout io.
 	return serveHTTP(ctx, logger, l, srv)
 }
 
-// wireStoreServices builds the database-backed slice services, returns their
-// routes and starts the background work that depends on them: the daily
-// scheduler and the event dispatcher with its after-poll hooks.
+// wireStoreServices builds the database-backed slice services, returns the
+// complete route set (the pack routes, Filing and the slices) and starts the
+// background work that depends on them: the daily scheduler and the event
+// dispatcher with its after-poll hooks.
 func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *countrypack.Pack, c clock.Clock,
 	getenv func(string) string, logger *slog.Logger) ([]server.Option, error) {
 	services, err := wiring.BuildContext(ctx, stores.Registry, pack, c, getenv, logger,
@@ -186,7 +186,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)
 	go wiring.RunAccountingRegistrationFill(ctx, stores, pack, c, logger)
-	return services.Routes, nil
+	return wiring.Routes(pack, services), nil
 }
 
 // startEventDelivery runs the dispatcher loop; afterPoll hooks run after each

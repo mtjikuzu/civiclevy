@@ -253,6 +253,20 @@ func text(t *testing.T, body map[string]any, key string) string {
 // order, each building on the records the previous one made. To prove a new
 // hook, add a row that drives its trigger through HTTP and waits for the
 // durable outcome only that hook produces.
+// TestBootedServiceServesTheFilingRoutes proves the binary mounts Filing's HTTP
+// surface and not only the registry's. Each path answers 403 to an applicant,
+// which only a mounted route can do; an unmounted one answers 404.
+func TestBootedServiceServesTheFilingRoutes(t *testing.T) {
+	t.Parallel()
+	s := bootService(t)
+	for _, path := range []string{
+		"/api/v1/filing-work",
+		"/api/v1/reports/filing-performance",
+	} {
+		s.call(t, http.MethodGet, path, "applicant-1", nil, http.StatusForbidden)
+	}
+}
+
 func TestProductionWiringRunsSchedulerAndDispatcherHooks(t *testing.T) {
 	t.Parallel()
 	s := bootService(t)
