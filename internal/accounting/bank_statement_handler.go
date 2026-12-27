@@ -37,7 +37,7 @@ func NewBankStatementHandler(st *Store, pack *countrypack.Pack, c clock.Clock) h
 		roles = pack.Permissions[reconcileBank]
 	}
 	access := httproute.Access{
-		Roles: roles, Ownership: noRouteScope, Office: "assigned", RequiresPrincipal: true,
+		Roles: roles, Ownership: noRouteScope, Office: assignedOffice, RequiresPrincipal: true,
 		Description: "Treasury officers with reconcile_bank permission and an assigned office can load and read bank statements.",
 	}
 	mux := httproute.NewMux()
