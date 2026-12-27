@@ -79,6 +79,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	_, st, accountingStore := apiStores(t)
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	creditSweeps := accounting.NewCreditSweepHandler(accountingStore, pack, c)
+	chargeRuns := accounting.NewChargeRunHandler(accountingStore, c)
 	writer := audit.NewWriter(c)
 	accountingService := accounting.NewRequests(accountingStore, pack, c)
 	accountingRequests, err := accountingService.OfficerHandler()
@@ -168,6 +169,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
+		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),
+		server.WithRoute(accounting.ChargeRunsPath+"/", chargeRuns),
 		server.WithRoute(delivery.Path, deliveryHandler),
 		server.WithRoute(payments.Path, payments.NewHandler(nil, c, pack.FractionalDigits, "")),
 		server.WithRoute(delivery.Path+"/", deliveryHandler),

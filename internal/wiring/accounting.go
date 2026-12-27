@@ -46,6 +46,17 @@ func accountingCreditSweepRoutes(st *store.Store, c clock.Clock, pack *countrypa
 	}
 }
 
+func accountingChargeRunRoutes(st *store.Store, c clock.Clock) []server.Option {
+	if st == nil || c == nil {
+		return nil
+	}
+	h := accounting.NewChargeRunHandler(st, c)
+	return []server.Option{
+		server.WithRoute(accounting.ChargeRunsPath, h),
+		server.WithRoute(accounting.ChargeRunsPath+"/", h),
+	}
+}
+
 // accountingOutboxSource describes the accounting outbox to the shared
 // delivery dispatcher.
 func accountingOutboxSource(st *store.Store) delivery.Source {

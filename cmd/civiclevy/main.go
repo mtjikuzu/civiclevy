@@ -158,7 +158,8 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		}
 		dailyJobs = append(dailyJobs,
 			accounting.SuspenseAgeing{Store: stores.Accounting, Pack: pack, Clock: c},
-			accounting.ProjectionReconciliation{Store: stores.Accounting, Pack: pack, Clock: c})
+			accounting.ProjectionReconciliation{Store: stores.Accounting, Pack: pack, Clock: c},
+			accounting.Charges{Store: stores.Accounting, Pack: pack, Clock: c})
 		go totals.RunPeriodTotals(ctx, pack, logger)
 		go accounting.RunPeriodOpenings(ctx, stores.Accounting, pack, c, logger)
 		go accounting.RunAccountSnapshots(ctx, stores.Accounting, pack, c, logger)
