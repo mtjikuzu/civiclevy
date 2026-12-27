@@ -130,3 +130,24 @@ func TestAccountingOutboxEventValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestNewEventChecksEncodedAccountingPayload(t *testing.T) {
+	t.Parallel()
+	ack := simulated.LiabilityHandoffAcknowledged{
+		SchemaID: accounting.SchemaLiabilityHandoffRefused, SchemaVersion: 1,
+		HandoffReference: testHandoffReference, AcknowledgedAt: accountingInstant,
+	}
+	build := func() error {
+		_, err := accounting.NewEvent("evt-invalid", accounting.ActionLiabilityHandoffAcknowledged,
+			testHandoffReference, 1, 1, accountingInstant, ack)
+		return err
+	}
+	if err := build(); !errors.Is(err, domain.ErrMalformedPayload) {
+		t.Fatalf("mismatched encoded marker = %v", err)
+	}
+	ack.SchemaID = accounting.SchemaLiabilityHandoffAcknowledged
+	ack.AcknowledgedAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, ok := errors.AsType[*json.MarshalerError](build()); !ok {
+		t.Fatal("expected an encoding error for an out-of-range acknowledgement time")
+	}
+}
