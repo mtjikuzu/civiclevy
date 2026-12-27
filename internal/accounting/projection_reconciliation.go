@@ -194,8 +194,11 @@ func recordLiabilityDifferences(ctx context.Context, tx pgx.Tx, runID, accountID
 		return err
 	}
 	for _, r := range records {
-		err := recordSubjectSides(ctx, tx, runID, accountID, liabilityBalanceStream, r.reference+"/"+r.component,
-			r.expectedDebit, r.expectedCredit, r.foundDebit, r.foundCredit)
+		target := differenceTarget{runID: runID, accountID: accountID,
+			stream: liabilityBalanceStream, subject: r.reference + "/" + r.component}
+		err := recordSubjectSides(ctx, tx, target,
+			projectionSide{expected: r.expectedDebit, found: r.foundDebit},
+			projectionSide{expected: r.expectedCredit, found: r.foundCredit})
 		if err != nil {
 			return err
 		}
@@ -240,8 +243,11 @@ func recordCreditDifferences(ctx context.Context, tx pgx.Tx, runID, accountID in
 		return err
 	}
 	for _, r := range records {
-		err := recordSubjectSides(ctx, tx, runID, accountID, creditBalanceStream, r.reference,
-			r.expectedDebit, r.expectedCredit, r.foundDebit, r.foundCredit)
+		target := differenceTarget{runID: runID, accountID: accountID,
+			stream: creditBalanceStream, subject: r.reference}
+		err := recordSubjectSides(ctx, tx, target,
+			projectionSide{expected: r.expectedDebit, found: r.foundDebit},
+			projectionSide{expected: r.expectedCredit, found: r.foundCredit})
 		if err != nil {
 			return err
 		}
@@ -257,26 +263,34 @@ func collectProjectionRows[T any](rows pgx.Rows, scan func(pgx.CollectableRow, *
 	})
 }
 
-func recordSubjectSides(ctx context.Context, tx pgx.Tx, runID, accountID int64, stream, subject string,
-	expectedDebit, expectedCredit, foundDebit, foundCredit int64,
+type differenceTarget struct {
+	runID, accountID int64
+	stream, subject  string
+}
+
+type projectionSide struct {
+	expected, found int64
+}
+
+func recordSubjectSides(ctx context.Context, tx pgx.Tx, target differenceTarget,
+	debit, credit projectionSide,
 ) error {
-	err := recordDifferenceSide(ctx, tx, runID, accountID, stream, subject, debitSide,
-		expectedDebit, foundDebit)
+	err := recordDifferenceSide(ctx, tx, target, debitSide, debit)
 	if err != nil {
 		return err
 	}
-	return recordDifferenceSide(ctx, tx, runID, accountID, stream, subject, creditSide,
-		expectedCredit, foundCredit)
+	return recordDifferenceSide(ctx, tx, target, creditSide, credit)
 }
 
-func recordDifferenceSide(ctx context.Context, tx pgx.Tx, runID, accountID int64,
-	stream, subject, side string, expected, found int64,
+func recordDifferenceSide(ctx context.Context, tx pgx.Tx, target differenceTarget,
+	side string, figure projectionSide,
 ) error {
-	if expected == found {
+	if figure.expected == figure.found {
 		return nil
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO accounting.reconciliation_difference
 		(run_id,stream,subject,side,account_id,expected_minor,found_minor)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, runID, stream, subject, side, accountID, expected, found)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)`, target.runID, target.stream, target.subject, side,
+		target.accountID, figure.expected, figure.found)
 	return err
 }
