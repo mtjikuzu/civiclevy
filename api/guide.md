@@ -774,6 +774,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/problem-payments/{problem}/verification` | `post_api_v1_problem_payments_problem_verification` |
 | POST | `/api/v1/liabilities/{liability}/penalties` | `post_api_v1_liabilities_liability_penalties` |
 | POST | `/api/v1/liabilities/{liability}/waivers` | `post_api_v1_liabilities_liability_waivers` |
+| POST | `/api/v1/taxpayer-accounts/{account}/credit-reallocations` | `post_api_v1_taxpayer_accounts_account_credit_reallocations` |
 | POST | `/api/v1/taxpayer-accounts/{account}/adjustments` | `post_api_v1_taxpayer_accounts_account_adjustments` |
 | GET | `/api/v1/accounting-requests/{request}` | `get_api_v1_accounting_requests_request` |
 | POST | `/api/v1/accounting-requests/{request}/submission` | `post_api_v1_accounting_requests_request_submission` |
@@ -790,6 +791,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/balance-source-comparisons` | `get_api_v1_balance_source_comparisons` |
 | POST | `/api/v1/credit-sweeps` | `post_api_v1_credit_sweeps` |
 | GET | `/api/v1/credit-sweeps/{run}` | `get_api_v1_credit_sweeps_run` |
+| GET | `/api/v1/charge-runs/{run}` | `get_api_v1_charge_runs_run` |
 | GET | `/api/v1/deliveries` | `get_api_v1_deliveries` |
 | POST | `/api/v1/deliveries/dead-letters/{id}/requeue` | `post_api_v1_deliveries_dead_letters_id_requeue` |
 | GET | `/api/v1/audit/timeline` | `get_api_v1_audit_timeline` |
@@ -1367,6 +1369,16 @@ lists the allocations it would make and counts the generated credits it left
 out. A second start while a run of the kind is `claimed` or `running` returns
 `409` with `job_running`. Starting again after a sweep has finished posts
 nothing when no account still holds both sweepable credit and open debt.
+
+## Charges
+
+Use `GET /api/v1/charge-runs/{run}` to read a `charges` job run: its day,
+frozen cutoff, pack version, state and committed progress. The nightly run
+pages liabilities with unpaid tax past their due date by a stable ID and
+brings each liability's interest and late-payment penalty up to the run day,
+committing each liability with its checkpoint. An unfinished run resumes from
+its checkpoint at the original cutoff. Running the same day again posts
+nothing.
 
 ## Import a historical batch
 
@@ -3030,6 +3042,41 @@ For a penalty of 5,000.00, the example above credits the receivable by
 4,000.00 on approval and debits remission expense by the same amount.
 The original penalty and waiver appear as separate entries, leaving
 1,000.00 outstanding.
+
+### Credit reallocation journals
+
+An accounting officer can save a private credit reallocation draft with
+`POST /api/v1/taxpayer-accounts/ACC-1/credit-reallocations`. The draft moves
+unspent, unreserved credit from this account to another period or to another
+account of the same taxpayer. This illustrative example moves 500.00 to the
+February period of the same account.
+
+```json
+{
+  "amount": "500.00",
+  "target_period_start": "2026-02-01",
+  "target_period_end": "2026-03-01"
+}
+```
+
+Omit `target_account` to stay on the same account, or supply the reference of
+another existing account of the same taxpayer. Supply both target period dates
+or neither. To replace a draft or correct a returned request, include the
+draft's `request_reference` and current `revision`. Submit through the shared
+submission route for a CJ voucher.
+
+Submission returns 422 with one of these errors.
+
+| Reason | Pointer | Correction |
+| --- | --- | --- |
+| `credit_insufficient` | `/amount` | Reduce the amount to the account's unspent credit. |
+| `target_other_taxpayer` | `/target_account` | Choose an account of the same taxpayer or omit the field. |
+| `invalid` | `/amount`, `/target_account`, `/target_period_start` or `/target_period_end` | Correct the named field. |
+
+When the account's credit is reserved, the answer is 409 `credit_reserved`.
+Final approval rechecks the credit and target, posts kind `reallocation` from
+the giving credit to a new generated credit at the target, and allocates that
+credit to the target only. A later sweep skips generated credit.
 
 ### Adjustment journals
 
