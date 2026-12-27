@@ -6057,7 +6057,7 @@ paths:
       operationId: get_api_v1_reconciliation_runs_run
       tags: [Accounting]
       summary: Read a reconciliation run and its differences
-      description: Returns the run and every difference it recorded. Projection runs rebuild the liability and credit projections from lines for accounts changed since the last finished run, and for every account on a Sunday; they only add difference rows. An open difference for an account makes its balance answer incomplete.
+      description: Returns the run and every difference it recorded. Weekly four_stream_reconciliation runs compare assessments and net receipts and refunds by tax type, and cash and booked bank lines by bank account. The as_of date is the last day of the week (Sunday). Repeating a week returns the same run. Projection runs rebuild the liability and credit projections from lines for accounts changed since the last finished run, and for every account on a Sunday; they only add difference rows. An open difference for an account makes its balance answer incomplete.
       parameters:
         - { name: run, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, example: 9 }
       x-access-policy:
@@ -6210,7 +6210,7 @@ paths:
       operationId: get_api_v1_accounting_import
       tags: [Accounting]
       summary: Read handoff import cutover progress
-      description: Returns the handoff import watermark, committed counts and state. The import replays the simulation's acknowledged handoffs into the real journal with the references the simulation issued, without publishing events.
+      description: Returns the handoff import watermark, committed counts, state and closing comparison. The import replays the simulation's acknowledged handoffs into the real journal with the references the simulation issued, without publishing events.
       x-access-policy:
         roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
         ownership: none
@@ -6230,6 +6230,12 @@ paths:
                 journal_reference: JRN-000200
                 handoffs_imported: 200
                 entries_imported: 200
+                simulated_handoffs: 200
+                simulated_entries: 200
+                simulated_acknowledgements: 200
+                real_handoffs: 200
+                real_entries: 200
+                real_acknowledgements: 200
                 revision: 202
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -15990,9 +15996,16 @@ components:
         cleared: { type: string, description: Credit movements recorded in the flow month. }
     AccountingImport:
       type: object
-      required: [state, handoff_reference, journal_reference, handoffs_imported, entries_imported, revision]
+      required: [state, handoff_reference, journal_reference, handoffs_imported, entries_imported, simulated_handoffs, simulated_entries, simulated_acknowledgements, real_handoffs, real_entries, real_acknowledgements, revision]
       properties:
-        state: { type: string, enum: [pending, running, stopped, finished] }
+        state: { type: string, enum: [pending, running, stopped, finished, import_mismatch] }
+        simulated_handoffs: { type: integer, format: int64, minimum: 0, description: Distinct handoffs in the simulated journal at the run cutoff. }
+        simulated_entries: { type: integer, format: int64, minimum: 0, description: Simulated journal entries at the cutoff. }
+        simulated_acknowledgements: { type: integer, format: int64, minimum: 0, description: Acknowledgements issued by the simulation at the cutoff. }
+        real_handoffs: { type: integer, format: int64, minimum: 0, description: Applied instructions for those acknowledgements. }
+        real_entries: { type: integer, format: int64, minimum: 0, description: Filing entries in the corresponding real journals. }
+        real_acknowledgements: { type: integer, format: int64, minimum: 0, description: Applied instructions with the original digest and journal reference. }
+        mismatch_business_reference: { type: string, description: Business reference that failed the closing comparison. Present only for import_mismatch. }
         handoff_reference: { type: string, description: Last imported handoff reference. Empty before the first. }
         journal_reference: { type: string, description: Last imported simulation journal reference. Empty before the first. }
         handoffs_imported: { type: integer, format: int64, minimum: 0, description: Handoffs committed to the real journal. }
@@ -16049,7 +16062,7 @@ components:
         state: { type: string, enum: [claimed, running, stopped, finished] }
         processed: { type: integer, format: int64, minimum: 0, description: Committed items }
         failed: { type: integer, format: int64, minimum: 0, description: Failed item attempts }
-        checkpoint: { type: string, description: Last committed account ID or empty before the first item }
+        checkpoint: { type: string, description: 'Last committed account ID or week ending date, empty before the first item' }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
@@ -16061,11 +16074,11 @@ components:
       required: [id, stream, subject, side, expected, found, state]
       properties:
         id: { type: integer, format: int64, minimum: 1 }
-        stream: { type: string, description: 'Projection table or comparison stream, for example liability_balance or credit_balance.' }
-        subject: { type: string, description: 'Projection row identity, for example LIAB-8/TAXLB or CR-4.' }
+        stream: { type: string, description: 'Projection table or weekly stream (assessments, receipts_refunds, cash, bank_statement).' }
+        subject: { type: string, description: 'Projection row identity, tax type or bank account code.' }
         side: { type: string, description: 'Debit or credit side the figures compare; empty for stream totals.' }
-        expected: { type: string, description: Decimal string rebuilt from the source lines at the pack scale. }
-        found: { type: string, description: Decimal string stored in the projection at the pack scale. }
+        expected: { type: string, description: Expected source total as a decimal string at the pack scale. }
+        found: { type: string, description: Observed projection or comparison total as a decimal string at the pack scale. }
         state: { type: string, enum: [open, explained] }
     ConflictReason:
       type: string

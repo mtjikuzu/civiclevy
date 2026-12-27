@@ -100,10 +100,14 @@ func prepareModuleStores(ctx context.Context, config buildOptions, pack *country
 		}
 	}
 	if st := config.accountingStore; st != nil && st.Ready(ctx) == nil {
+		var err error
 		if config.accountingMode == AccountingModeSimulated {
-			if err := accounting.CheckSimulatedModeStart(ctx, st); err != nil {
-				return fmt.Errorf("configure Accounting mode: %w", err)
-			}
+			err = accounting.CheckSimulatedModeStart(ctx, st)
+		} else {
+			err = accounting.CheckImportMismatch(ctx, st)
+		}
+		if err != nil {
+			return fmt.Errorf("configure Accounting mode: %w", err)
 		}
 		if err := accounting.LoadChart(ctx, st, pack.Accounting.Chart); err != nil {
 			return fmt.Errorf("load accounting chart: %w", err)
