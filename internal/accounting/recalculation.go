@@ -39,7 +39,7 @@ func queueJournalRecalculation(ctx context.Context, tx pgx.Tx, j postedJournal, 
 	_, err := tx.Exec(ctx, `WITH principal AS (
 		SELECT l.liability_id, e.kind, l.side, l.amount_minor,
 			CASE WHEN e.kind IN ('assessment','assessment_reversal') THEN
-				coalesce((SELECT due_on FROM liability_due_date WHERE liability_id=l.liability_id
+				coalesce((SELECT due_on FROM liability_due_date WHERE liability_id=l.liability_id AND cause <> 'payment_extension'
 					ORDER BY recorded_at DESC,id DESC LIMIT 1), e.effective_on)
 			ELSE e.effective_on END AS day
 		FROM ledger_entry e JOIN ledger_line l ON l.entry_id=e.id
@@ -61,7 +61,8 @@ func queueJournalRecalculation(ctx context.Context, tx pgx.Tx, j postedJournal, 
 // each change and let the worker group the ones it can satisfy.
 func queueDueDateRecalculation(ctx context.Context, tx pgx.Tx, id int64, at time.Time) error {
 	_, err := tx.Exec(ctx, `WITH latest AS (
-		SELECT due_on FROM liability_due_date WHERE liability_id=$1 ORDER BY recorded_at DESC,id DESC LIMIT 2
+		SELECT due_on FROM liability_due_date WHERE liability_id=$1 AND cause <> 'payment_extension'
+		ORDER BY recorded_at DESC,id DESC LIMIT 2
 	)
 	INSERT INTO recalculation (liability_id,from_day,cause,queued_at)
 	SELECT $1,min(due_on),'due_date_change',$2 FROM latest
@@ -71,7 +72,7 @@ func queueDueDateRecalculation(ctx context.Context, tx pgx.Tx, id int64, at time
 }
 
 // The caller holds the account locks and has not started the allocating journal.
-func bringQueuedRecalculations(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, at time.Time, accounts []int64) error {
+func bringQueuedRecalculations(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, at time.Time, accounts []int64, silent bool) error {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT r.liability_id FROM recalculation r
 		JOIN liability l ON l.id=r.liability_id
 		WHERE l.account_id=ANY($1) AND r.done_at IS NULL ORDER BY r.liability_id`, accounts)
@@ -87,6 +88,7 @@ func bringQueuedRecalculations(ctx context.Context, tx pgx.Tx, pack *countrypack
 	if err != nil {
 		return err
 	}
+	s.silentCharges = silent
 	for _, id := range ids {
 		if err := s.recalculate(ctx, tx, pack, id, JobRun{Cutoff: at}, c); err != nil {
 			return err

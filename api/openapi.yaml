@@ -6205,6 +6205,35 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/accounting-import:
+    get:
+      operationId: get_api_v1_accounting_import
+      tags: [Accounting]
+      summary: Read handoff import cutover progress
+      description: Returns the handoff import watermark, committed counts and state. The import replays the simulation's acknowledged handoffs into the real journal with the references the simulation issued, without publishing events.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Accounting staff may inspect the handoff import cutover progress.
+      responses:
+        '200':
+          description: Handoff import cutover progress
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountingImport' }
+              example:
+                state: finished
+                handoff_reference: handoff-example
+                journal_reference: JRN-000200
+                handoffs_imported: 200
+                entries_imported: 200
+                revision: 202
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/balance-source-comparisons:
     get:
       operationId: get_api_v1_balance_source_comparisons
@@ -15951,6 +15980,16 @@ components:
         category: { type: string, enum: [collectable, disputed, held, written_off] }
         raised: { type: string, description: Debit movements recorded in the flow month. }
         cleared: { type: string, description: Credit movements recorded in the flow month. }
+    AccountingImport:
+      type: object
+      required: [state, handoff_reference, journal_reference, handoffs_imported, entries_imported, revision]
+      properties:
+        state: { type: string, enum: [pending, running, stopped, finished] }
+        handoff_reference: { type: string, description: Last imported handoff reference. Empty before the first. }
+        journal_reference: { type: string, description: Last imported simulation journal reference. Empty before the first. }
+        handoffs_imported: { type: integer, format: int64, minimum: 0, description: Handoffs committed to the real journal. }
+        entries_imported: { type: integer, format: int64, minimum: 0, description: Handoff entries committed to the real journal. }
+        revision: { type: integer, minimum: 0, description: State revision. Zero before the first run. }
     CreditSweepRequest:
       type: object
       additionalProperties: false

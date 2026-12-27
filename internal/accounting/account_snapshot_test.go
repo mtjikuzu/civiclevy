@@ -276,9 +276,7 @@ func TestAccountSnapshotWaitsForCompleteEvidence(t *testing.T) {
 	if _, err := f.post(t.Context(), f.entry("first")); err != nil {
 		t.Fatal(err)
 	}
-	runPrivileged(t, f, `CREATE TABLE accounting.import_progress (state text);
-		INSERT INTO accounting.import_progress VALUES ('running');
-		GRANT SELECT ON accounting.import_progress TO civiclevy_accounting_runtime`)
+	runPrivileged(t, f, `INSERT INTO accounting.import_progress (state) VALUES ('running')`)
 	asOf := localDayOf(t, f.pack, f.clock.Now())
 	w := jobWorker(t, f.store, f.clock.Now())
 	if _, err := w.SnapshotAccounts(t.Context(), f.pack, asOf); !errors.Is(err, ErrBalanceIncomplete) {

@@ -17,11 +17,16 @@ const officer auth.Role = "accounting_officer"
 
 func jobResponse(ctx context.Context, t *testing.T, h http.Handler, method, path string, role auth.Role, status int) string {
 	t.Helper()
+	return progressResponse(ctx, t, h, method, JobsPath+path, role, status)
+}
+
+func progressResponse(ctx context.Context, t *testing.T, h http.Handler, method, path string, role auth.Role, status int) string {
+	t.Helper()
 	ctx = api.WithRequestID(ctx, "example-request")
 	if role != "" {
 		ctx = auth.WithPrincipal(ctx, auth.Principal{ID: "reader", Roles: []auth.Role{role}, Office: "A"})
 	}
-	r := httptest.NewRequestWithContext(ctx, method, JobsPath+path, nil)
+	r := httptest.NewRequestWithContext(ctx, method, path, nil)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	if w.Code != status || (status >= 400 && w.Header().Get("Content-Type") != api.ProblemMediaType) {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,6 +40,22 @@ type HandoffService struct {
 	store *store.Store
 	pack  *countrypack.Pack
 	clock clock.Clock
+}
+
+// HandoffRequestForService reads the exact payload of the latest attempt.
+// The acknowledgement may still be in transit back to Filing.
+func (s *HandoffService) HandoffRequestForService(ctx context.Context, reference string) ([]byte, error) {
+	record, err := loadHandoffRecord(ctx, s.store, reference, false)
+	if err != nil {
+		return nil, err
+	}
+	var data []byte
+	err = s.store.QueryRow(ctx, "SELECT data FROM outbox WHERE event_id=$1 AND event_type=$2",
+		handoffRequestEventID(record.reference, record.attempts), EventType(ActionLiabilityHandoffRequested)).Scan(&data)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	return data, err
 }
 
 // NewHandoffService builds the handoff service over a Filing store, pack and
@@ -295,8 +310,7 @@ func publishHandoffRetry(ctx context.Context, tx pgx.Tx, record handoffRecord,
 	if err != nil {
 		return err
 	}
-	eventID := "liability-handoff-requested:" + record.reference +
-		":retry:" + strconv.Itoa(record.attempts)
+	eventID := handoffRequestEventID(record.reference, record.attempts)
 	event, err := NewEvent(eventID, ActionLiabilityHandoffRequested,
 		record.registrationReference, revision, sequence, now, payload)
 	if err != nil {

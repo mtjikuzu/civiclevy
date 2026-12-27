@@ -4,7 +4,8 @@ import "fmt"
 
 // Service is the Accounting application service.
 type Service struct {
-	movements map[string]movementKind
+	movements     map[string]movementKind
+	silentCharges bool
 }
 
 // NewService validates the supplied handlers against the pack's posting
