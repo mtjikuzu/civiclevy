@@ -73,6 +73,8 @@ type Services struct {
 	Clock clock.Clock
 	// Signer is the shared credential signer built from the pack.
 	Signer *credential.Signer
+	// AccountingMode names who answers Filing's handoffs.
+	AccountingMode AccountingMode
 }
 
 // BuildOption configures Build.
@@ -84,6 +86,7 @@ type buildOptions struct {
 	enforcementStore *store.Store
 	paymentsStore    *store.Store
 	filingMode       FilingMode
+	accountingMode   AccountingMode
 }
 
 // An unavailable database leaves readiness down. Once the stores are ready,
@@ -95,6 +98,11 @@ func prepareModuleStores(ctx context.Context, config buildOptions, pack *country
 		}
 	}
 	if st := config.accountingStore; st != nil && st.Ready(ctx) == nil {
+		if config.accountingMode == AccountingModeSimulated {
+			if err := accounting.CheckSimulatedModeStart(ctx, st); err != nil {
+				return fmt.Errorf("configure Accounting mode: %w", err)
+			}
+		}
 		if err := accounting.LoadChart(ctx, st, pack.Accounting.Chart); err != nil {
 			return fmt.Errorf("load accounting chart: %w", err)
 		}
@@ -143,7 +151,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	config := applyBuildOptions(buildOpts)
-	balanceSource, err := resolveBuildBalanceSource(config, getenv)
+	balanceSource, accountingMode, err := resolveBuildModes(&config, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +287,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{
 			filing: config.filingStore, accounting: config.accountingStore,
-			enforcement: config.enforcementStore, payments: config.paymentsStore, registrations: regSvc,
+			enforcement: config.enforcementStore, payments: config.paymentsStore,
+			registrations: regSvc, accountingMode: accountingMode,
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
@@ -287,6 +296,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	opts = append(opts, accountingJobRoutes(config.accountingStore, c)...)
+	opts = append(opts, accountingReconciliationRoutes(config.accountingStore, pack, c)...)
 	opts = append(opts, accountingCreditSweepRoutes(config.accountingStore, c, pack)...)
 	opts = append(opts, accountingReportRoutes(config.accountingStore, pack, c)...)
 	opts = append(opts, accountingChargeRunRoutes(config.accountingStore, c)...)
@@ -304,6 +314,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		FilingViewRepairer:  newFilingViewRepairer(config.filingStore, snapshotReader, c),
 		Clock:               c,
 		Signer:              signer,
+		AccountingMode:      accountingMode,
 	}, nil
 }
 
