@@ -528,6 +528,51 @@ func TestPrincipalTimelineHoldWindowDays(t *testing.T) {
 	}
 }
 
+func TestPrincipalTimelineMarksHoldSlices(t *testing.T) {
+	t.Parallel()
+	pack := &countrypack.Pack{Currency: "XTS", FractionalDigits: 2}
+	slice := int64(3_500_000)
+	holds := []holdWindow{
+		{from: "2026-01-01", until: "", amount: &slice,
+			stops: HoldStops{StopsInterest: true, StopsPenalty: true}},
+	}
+	changes := []principalChange{{day: "2026-01-01", delta: 5_000_000}, {day: "2026-01-10", delta: -2_000_000}}
+	timeline, err := assemblePrincipalTimeline(pack, "2026-01-01", changes, holds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(timeline) != 2 {
+		t.Fatalf("timeline = %s, want two segments", formatTimeline(timeline))
+	}
+	first, second := timeline[0], timeline[1]
+	if first.Stops != (HoldStops{StopsInterest: true, StopsPenalty: true}) ||
+		first.Held != (HoldSlices{Interest: 3_500_000, Penalty: 3_500_000}) {
+		t.Fatalf("first held slice = %+v %+v", first.Stops, first.Held)
+	}
+	if second.Unpaid.String() != "30000.00" ||
+		second.Held != (HoldSlices{Interest: 3_000_000, Penalty: 3_000_000}) {
+		t.Fatalf("capped held slice = %s %+v", formatSegment(second), second.Held)
+	}
+	whole, err := assemblePrincipalTimeline(pack, "2026-01-01",
+		[]principalChange{{day: "2026-01-01", delta: 5_000_000}},
+		[]holdWindow{{from: "2026-01-01", until: "", stops: HoldStops{StopsCollection: true}}})
+	if err != nil || len(whole) != 1 || whole[0].Held != (HoldSlices{Collection: 5_000_000}) {
+		t.Fatalf("whole liability hold = %s, %v", formatTimeline(whole), err)
+	}
+}
+
+func TestOverlappingHoldsAccumulateSeparatelyByStop(t *testing.T) {
+	t.Parallel()
+	first, second := int64(30), int64(50)
+	stops, held := holdMarksOn("2026-01-10", []holdWindow{
+		{from: "2026-01-01", amount: &first, stops: HoldStops{StopsInterest: true, StopsPenalty: true}},
+		{from: "2026-01-10", amount: &second, stops: HoldStops{StopsInterest: true, StopsCollection: true}},
+	}, 75)
+	if !stops.StopsInterest || held != (HoldSlices{Interest: 75, Penalty: 30, Collection: 50}) {
+		t.Fatalf("overlapping holds = %+v, %+v", stops, held)
+	}
+}
+
 func TestPrincipalTimelineLastValueEqualsOpenTax(t *testing.T) {
 	t.Parallel()
 	f := newAssessmentFixture(t)

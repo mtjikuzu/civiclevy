@@ -39,8 +39,8 @@ func annualRate(t *testing.T, raw string) domain.Decimal {
 func TestSimpleInterest(t *testing.T) {
 	t.Parallel()
 	full := interestMoney(t, 1_000_000)
-	unpaid := []PrincipalPeriod{{day1, day31, full}}
-	paidDown := []PrincipalPeriod{{day1, day10, full}, {day10, day31, interestMoney(t, 600_000)}}
+	unpaid := []PrincipalPeriod{{day1, day31, full, 0}}
+	paidDown := []PrincipalPeriod{{day1, day10, full, 0}, {day10, day31, interestMoney(t, 600_000), 0}}
 	twelve := annualRate(t, twelvePercent)
 	rates := []InterestRate{{day1, "", twelve}}
 	changed := []InterestRate{{day1, day16, twelve}, {day16, day31, annualRate(t, "0.18")}}
@@ -60,11 +60,17 @@ func TestSimpleInterest(t *testing.T) {
 		{"payment before rate change", paidDown, changed, Act360, 8700},
 		{"31st counts as the 30th", unpaid, rates, Thirty360, 9667},
 		{"February has 30 convention days", []PrincipalPeriod{
-			{february, march, full},
+			{february, march, full, 0},
 		}, rates, Thirty360, 10000},
 		{"leap day earns interest", []PrincipalPeriod{
-			{february, march, full},
+			{february, march, full, 0},
 		}, rates, Act360, 9667},
+		{"held slice earns only on the remainder", []PrincipalPeriod{
+			{day1, day31, interestMoney(t, 5_000_000), 3_500_000},
+		}, rates, Act360, 15_000},
+		{"held slice covering all earns nothing", []PrincipalPeriod{
+			{day1, day31, full, 1_000_000},
+		}, rates, Act360, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -80,7 +86,7 @@ func TestSimpleInterestRoundsOnlyTheTotal(t *testing.T) {
 	t.Parallel()
 	// Two slices of 0.75 and 1.75 minor units sum to exactly 2.5.
 	principal := interestMoney(t, 250)
-	timeline := []PrincipalPeriod{{day1, day10, principal}, {day10, day31, principal}}
+	timeline := []PrincipalPeriod{{day1, day10, principal, 0}, {day10, day31, principal, 0}}
 	rates := []InterestRate{{day1, "", annualRate(t, twelvePercent)}}
 	for policy, want := range map[string]int64{domain.HalfEven: 2, domain.HalfUp: 3} {
 		got, err := SimpleInterest(timeline, rates, Act360, policy)
@@ -97,7 +103,7 @@ func TestSimpleInterestInvariantAtEverySplit(t *testing.T) {
 	end, _ := time.Parse(time.DateOnly, until)
 	amount := interestMoney(t, math.MaxInt64)
 	rate := annualRate(t, "0.123456789")
-	whole := []PrincipalPeriod{{from, until, amount}}
+	whole := []PrincipalPeriod{{from, until, amount, 0}}
 	rates := []InterestRate{{from, day16, rate}, {day16, "", annualRate(t, "0.08")}}
 	for _, count := range []DayCount{Act365, Act360, Thirty360} {
 		want, err := SimpleInterest(whole, rates, count, domain.HalfEven)
@@ -106,7 +112,7 @@ func TestSimpleInterestInvariantAtEverySplit(t *testing.T) {
 		}
 		for day := start.AddDate(0, 0, 1); day.Before(end); day = day.AddDate(0, 0, 1) {
 			split := day.Format(time.DateOnly)
-			parts := []PrincipalPeriod{{from, split, amount}, {split, until, amount}}
+			parts := []PrincipalPeriod{{from, split, amount, 0}, {split, until, amount, 0}}
 			got, err := SimpleInterest(parts, rates, count, domain.HalfEven)
 			if err != nil || got != want {
 				t.Fatalf("%s split at %s = %v, %v, want %v", count, split, got, err, want)
@@ -122,7 +128,7 @@ func TestSimpleInterestRejectsInvalidInputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	timeline := []PrincipalPeriod{{day1, day31, amount}}
+	timeline := []PrincipalPeriod{{day1, day31, amount, 0}}
 	rate := annualRate(t, twelvePercent)
 	rates := []InterestRate{{day1, "", rate}}
 	for _, tc := range []struct {
@@ -132,11 +138,13 @@ func TestSimpleInterestRejectsInvalidInputs(t *testing.T) {
 		count     DayCount
 	}{
 		{"missing timeline", nil, rates, Act365},
-		{"negative unpaid", []PrincipalPeriod{{day1, day31, interestMoney(t, -1)}}, rates, Act365},
-		{"mixed units", []PrincipalPeriod{{day1, day10, amount}, {day10, day31, other}}, rates, Act365},
-		{"timeline gap", []PrincipalPeriod{{day1, day10, amount}, {day16, day31, amount}}, rates, Act365},
-		{"bad start", []PrincipalPeriod{{"2024-01-09x", day31, amount}}, rates, Act365},
-		{"bad end", []PrincipalPeriod{{day1, "2024-02-30", amount}}, rates, Act365},
+		{"negative unpaid", []PrincipalPeriod{{day1, day31, interestMoney(t, -1), 0}}, rates, Act365},
+		{"negative held slice", []PrincipalPeriod{{day1, day31, amount, -1}}, rates, Act365},
+		{"held slice above unpaid", []PrincipalPeriod{{day1, day31, amount, 10_001}}, rates, Act365},
+		{"mixed units", []PrincipalPeriod{{day1, day10, amount, 0}, {day10, day31, other, 0}}, rates, Act365},
+		{"timeline gap", []PrincipalPeriod{{day1, day10, amount, 0}, {day16, day31, amount, 0}}, rates, Act365},
+		{"bad start", []PrincipalPeriod{{"2024-01-09x", day31, amount, 0}}, rates, Act365},
+		{"bad end", []PrincipalPeriod{{day1, "2024-02-30", amount, 0}}, rates, Act365},
 		{"unknown day count", timeline, rates, "unknown"},
 		{"missing initial rate", timeline, []InterestRate{{day10, "", rate}}, Act365},
 		{"expired rate", timeline, []InterestRate{{day1, day16, rate}}, Act365},
@@ -145,7 +153,7 @@ func TestSimpleInterestRejectsInvalidInputs(t *testing.T) {
 		{"invalid rate start", timeline, []InterestRate{{"", "", rate}}, Act365},
 		{"reversed rate", timeline, []InterestRate{{day16, day1, rate}}, Act365},
 		{"unset rate", timeline, []InterestRate{{From: day1}}, Act365},
-		{"overflow", []PrincipalPeriod{{day1, "2035-01-01", interestMoney(t, math.MaxInt64)}}, rates, Act365},
+		{"overflow", []PrincipalPeriod{{day1, "2035-01-01", interestMoney(t, math.MaxInt64), 0}}, rates, Act365},
 	} {
 		if got, err := SimpleInterest(tc.principal, tc.rates, tc.count, domain.HalfUp); err == nil {
 			t.Errorf("%s: unexpected interest %v", tc.name, got)

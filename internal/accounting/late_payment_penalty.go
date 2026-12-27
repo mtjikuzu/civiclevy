@@ -24,9 +24,11 @@ func LatePaymentPenalty(pack *countrypack.Pack, timeline PrincipalTimeline, thro
 	}
 	periods := make([]charge.PenaltyPeriod, len(timeline))
 	for i, segment := range timeline {
+		held := segment.Held.Penalty
 		periods[i] = charge.PenaltyPeriod{
 			From: segment.From, Until: segment.Until, Unpaid: segment.Unpaid,
-			Stopped: segment.Stops.StopsPenalty,
+			Stopped:   segment.Stops.StopsPenalty && (held == 0 || held == segment.Unpaid.MinorUnits()),
+			HeldMinor: held,
 		}
 	}
 	penalty, ok := penaltyFor(pack, latePaymentPenaltyKind)
@@ -54,12 +56,16 @@ func (s *Service) BringLatePaymentPenaltyUpToDate(ctx context.Context, tx pgx.Tx
 	if day < timeline[0].From {
 		return 0, nil
 	}
+	basis, err := packMoney(pack, timeline[0].Unpaid.MinorUnits()-timeline[0].Held.Penalty)
+	if err != nil {
+		return 0, err
+	}
 	return s.PostCharge(ctx, tx, ChargeRequest{
 		LiabilityReference: liabilityReference,
 		Component:          latePaymentPenaltyComponent,
 		CoversFrom:         timeline[0].From,
 		CoversTo:           day,
-		Basis:              timeline[0].Unpaid,
+		Basis:              basis,
 		Due:                result.Amount,
 		Capped:             result.Capped,
 		RunID:              runID,
