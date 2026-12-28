@@ -104,13 +104,18 @@ func (s *Service) storeProfileEffectiveChanges(ctx context.Context, db store.DBT
 	}
 	paths := make([]string, 0, len(changes))
 	pairs := make([]audit.ProtectedChange, 0, len(changes))
+	rows := make([]profileEffectiveChangeRow, 0, len(changes))
 	for _, change := range changes {
 		paths = append(paths, change.FieldPath)
-		pair, err := s.storeProfileEffectiveChange(ctx, db, in, recordedAt, change)
+		pair, row, err := s.sealProfileEffectiveChange(change)
 		if err != nil {
 			return nil, nil, err
 		}
 		pairs = append(pairs, pair)
+		rows = append(rows, row)
+	}
+	if err := insertProfileEffectiveChanges(ctx, db, in, recordedAt, rows); err != nil {
+		return nil, nil, err
 	}
 	return paths, pairs, nil
 }
@@ -130,22 +135,30 @@ func loadPreviousProfileForFact(ctx context.Context, db store.DBTX, partyRef str
 	return &prior, nil
 }
 
-func (s *Service) storeProfileEffectiveChange(ctx context.Context, db store.DBTX,
-	in profileIntervalRecordInput, recordedAt time.Time, change fieldDifference) (audit.ProtectedChange, error) {
-	before, err := s.protectedKey.Seal(change.Before)
-	if err != nil {
-		return audit.ProtectedChange{}, fmt.Errorf("protect profile interval before value for %s: %w", change.FieldPath, err)
+func (s *Service) sealProfileEffectiveChange(change fieldDifference) (audit.ProtectedChange,
+	profileEffectiveChangeRow, error,
+) {
+	var before, after []byte
+	for _, item := range []struct {
+		label string
+		plain []byte
+		out   *[]byte
+	}{
+		{label: "before", plain: change.Before, out: &before},
+		{label: "after", plain: change.After, out: &after},
+	} {
+		sealed, err := s.protectedKey.Seal(item.plain)
+		if err != nil {
+			return audit.ProtectedChange{}, profileEffectiveChangeRow{},
+				fmt.Errorf("protect profile interval %s value for %s: %w", item.label, change.FieldPath, err)
+		}
+		*item.out = sealed
 	}
-	after, err := s.protectedKey.Seal(change.After)
-	if err != nil {
-		return audit.ProtectedChange{}, fmt.Errorf("protect profile interval after value for %s: %w", change.FieldPath, err)
-	}
-	if err := insertProfileEffectiveChange(ctx, db, in, recordedAt, change.FieldPath, before, after); err != nil {
-		return audit.ProtectedChange{}, err
-	}
-	return audit.ProtectedChange{
+	pair := audit.ProtectedChange{
 		FieldPath:        change.FieldPath,
 		BeforeCiphertext: before,
 		AfterCiphertext:  after,
-	}, nil
+	}
+	row := profileEffectiveChangeRow{fieldPath: change.FieldPath, before: before, after: after}
+	return pair, row, nil
 }

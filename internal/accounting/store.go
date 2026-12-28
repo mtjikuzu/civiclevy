@@ -2,16 +2,13 @@ package accounting
 
 import (
 	"context"
-	_ "embed"
 
+	accountingmigrations "github.com/mtjikuzu/civiclevy/internal/accounting/migrations"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // Store shares the pool and transaction API used by the simulated receiver.
 type Store = store.Store
-
-//go:embed core_access.sql
-var coreAccess string
 
 // OpenStore configures the existing Accounting schema and migration history.
 // The registry must initialize core before this store is initialized.
@@ -22,7 +19,7 @@ func OpenStore(ctx context.Context, url string, opts ...store.Option) (*Store, e
 		store.WithVersionTable(VersionTable),
 		store.WithMigrations(Migrations()),
 		store.WithSchemaBootstrap(Schema),
-		store.WithRuntimeGrants(coreAccess),
+		store.WithRuntimeGrants(accountingmigrations.CoreAccess),
 	}
 	options = append(options, opts...)
 	return store.New(ctx, url, options...)

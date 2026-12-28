@@ -1,14 +1,47 @@
 package registration
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/mtjikuzu/civiclevy/internal/protected"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+type failingProfileChangeDB struct{ store.DBTX }
+
+func (failingProfileChangeDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("write failed")
+}
+
+func TestProfileIntervalChangeStorageErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	input := profileIntervalRecordInput{
+		Party: "party-x", Revision: 1, Application: "app-x", EffectiveDate: "2026-12-15",
+	}
+	rows := []profileEffectiveChangeRow{{fieldPath: "/profile/family_name", before: []byte("a"), after: []byte("b")}}
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if err := insertProfileEffectiveChanges(ctx, failingProfileChangeDB{}, input, at, rows); err == nil {
+		t.Fatal("insertProfileEffectiveChanges on failing store = nil, want error")
+	}
+	if err := insertProfileEffectiveChanges(ctx, nil, input, at, nil); err != nil {
+		t.Fatalf("insertProfileEffectiveChanges with no rows = %v, want nil", err)
+	}
+	svc := &Service{}
+	if _, _, err := svc.sealProfileEffectiveChange(fieldDifference{
+		FieldPath: "/profile/family_name", Before: []byte("a"), After: []byte("b"),
+	}); err == nil {
+		t.Fatal("sealProfileEffectiveChange without a key = nil, want error")
+	}
+}
 
 // ProfileFieldFact is one indexed protected field change as the tests read
 // it back from storage. Production only writes these rows, sealed, as part of

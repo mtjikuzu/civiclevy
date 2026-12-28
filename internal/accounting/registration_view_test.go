@@ -24,7 +24,7 @@ const (
 func registrationStore(t *testing.T) *accounting.Store {
 	t.Helper()
 	ctx := t.Context()
-	st, err := accounting.OpenStore(ctx, storetest.MigratedURL(t))
+	st, err := accounting.OpenStore(ctx, storetest.AccountingURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

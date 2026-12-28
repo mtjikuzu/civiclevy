@@ -58,16 +58,6 @@ func newTestStore(t *testing.T, url string) *store.Store {
 	return s
 }
 
-func newAdminTestStore(t *testing.T, url string) *store.Store {
-	t.Helper()
-	s, err := store.New(t.Context(), url, store.WithoutRuntimeRole())
-	if err != nil {
-		t.Fatalf("New admin: %v", err)
-	}
-	t.Cleanup(s.Close)
-	return s
-}
-
 func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, integrationURL(t))
@@ -100,12 +90,8 @@ func TestInitTwiceLeavesSameSchemaVersion(t *testing.T) {
 
 func TestFailedTransactionLeavesNoRows(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := storetest.New(t)
 	ctx := t.Context()
-
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 
 	err := s.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('rolled-back')"); err != nil {
@@ -128,12 +114,8 @@ func TestFailedTransactionLeavesNoRows(t *testing.T) {
 
 func TestRecordWriteCommits(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := storetest.New(t)
 	ctx := t.Context()
-
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 
 	id, err := s.RecordWrite(ctx, "committed")
 	if err != nil {
@@ -211,12 +193,9 @@ func TestUnreachableDatabase(t *testing.T) {
 
 func TestReadyWhenSchemaBehind(t *testing.T) {
 	t.Parallel()
-	s := newAdminTestStore(t, integrationURL(t))
+	s := storetest.NewAdmin(t)
 	ctx := t.Context()
 
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 	if _, err := s.Exec(ctx, "DELETE FROM goose_db_version"); err != nil {
 		t.Fatalf("delete version rows: %v", err)
 	}
@@ -228,12 +207,9 @@ func TestReadyWhenSchemaBehind(t *testing.T) {
 
 func TestReadyWhenSchemaAhead(t *testing.T) {
 	t.Parallel()
-	s := newAdminTestStore(t, integrationURL(t))
+	s := storetest.NewAdmin(t)
 	ctx := t.Context()
 
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 	if _, err := s.Exec(ctx,
 		"INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)",
 		expectedSchemaVersion(t)+1,
@@ -297,12 +273,8 @@ func TestNewWithNoMigrations(t *testing.T) {
 
 func TestClosedPoolWriteAndCountErrors(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := storetest.New(t)
 	ctx := t.Context()
-
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 
 	s.Close()
 
@@ -316,11 +288,8 @@ func TestClosedPoolWriteAndCountErrors(t *testing.T) {
 
 func TestWithTxCommits(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := storetest.New(t)
 	ctx := t.Context()
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 
 	err := s.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('withtx-committed')")
@@ -341,11 +310,8 @@ func TestWithTxCommits(t *testing.T) {
 
 func TestWithTxRollsBackOnError(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := storetest.New(t)
 	ctx := t.Context()
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 
 	err := s.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('withtx-rolled-back')"); err != nil {
@@ -368,11 +334,8 @@ func TestWithTxRollsBackOnError(t *testing.T) {
 
 func TestWithTxRollsBackOnPanic(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := storetest.New(t)
 	ctx := t.Context()
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 
 	func() {
 		defer func() {
@@ -399,11 +362,8 @@ func TestWithTxRollsBackOnPanic(t *testing.T) {
 
 func TestStoreSatisfiesDBTX(t *testing.T) {
 	t.Parallel()
-	s := newTestStore(t, integrationURL(t))
+	s := storetest.New(t)
 	ctx := t.Context()
-	if err := s.Init(ctx); err != nil {
-		t.Fatalf("Init: %v", err)
-	}
 
 	var db store.DBTX = s
 	if _, err := db.Exec(ctx, "INSERT INTO technical_write_probe (note) VALUES ('dbtx')"); err != nil {

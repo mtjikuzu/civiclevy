@@ -65,7 +65,7 @@ func TestDispatchSharingBasis(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			s := storetest.New(t)
+			s := storetest.NewRegistry(t)
 			p := example(t)
 			r := request(p.Grants[0])
 			if tc.change != nil {

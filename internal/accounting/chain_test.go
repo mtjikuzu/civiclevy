@@ -35,7 +35,7 @@ func TestCanonicalChainHashIsRepeatable(t *testing.T) {
 
 func chainDB(t *testing.T) *pgx.Conn {
 	t.Helper()
-	db := acctest.Database(t, storetest.MigratedURL)
+	db := acctest.Database(t, storetest.AccountingURL)
 	_, err := db.Exec(t.Context(), `
 		SET ROLE civiclevy_accounting_runtime;
 		SET search_path = accounting;

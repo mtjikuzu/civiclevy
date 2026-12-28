@@ -15,7 +15,7 @@ import (
 
 func openF3cInternalFilingStore(t *testing.T) *store.Store {
 	t.Helper()
-	base := storetest.MigratedURL(t)
+	base := storetest.FilingURL(t)
 	ctx := t.Context()
 	st, err := store.New(ctx, base,
 		store.WithSchema(Schema),

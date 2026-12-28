@@ -91,6 +91,13 @@ func NewRegistry(t *testing.T, opts ...store.Option) *store.Store {
 	return s
 }
 
+// NewRegistryAdmin is NewRegistry without switching the pool to the runtime
+// role, for tests that deliberately alter schema objects or bypass grants.
+func NewRegistryAdmin(t *testing.T) *store.Store {
+	t.Helper()
+	return NewRegistry(t, store.WithoutRuntimeRole())
+}
+
 func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
 	t.Helper()
 	u, err := scope.provisionMigrated(t, baseURL(t))
@@ -110,6 +117,28 @@ func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Sto
 func MigratedURL(t *testing.T) string {
 	t.Helper()
 	u, err := allModules.provisionMigrated(t, baseURL(t))
+	if err != nil {
+		t.Fatalf(fatalFormat, err)
+	}
+	return u
+}
+
+// FilingURL returns a fresh clone with only the registry and Filing migrations
+// applied, for tests that never open another module's tables.
+func FilingURL(t *testing.T) string {
+	t.Helper()
+	u, err := filingOnly.provisionMigrated(t, baseURL(t))
+	if err != nil {
+		t.Fatalf(fatalFormat, err)
+	}
+	return u
+}
+
+// AccountingURL returns a fresh clone with only the registry and Accounting
+// migrations applied, for tests that never open another module's tables.
+func AccountingURL(t *testing.T) string {
+	t.Helper()
+	u, err := accountingOnly.provisionMigrated(t, baseURL(t))
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
@@ -437,15 +466,41 @@ func (scope templateScope) ensureTemplate(ctx context.Context, base, name string
 	if exists {
 		return nil
 	}
+	return scope.buildTemplate(ctx, base, admin, name)
+}
+
+// buildTemplate builds and seals one template while the caller holds the
+// template advisory lock. Module templates start from a clone of the sealed
+// registry template, so the shared registry migrations run only once.
+func (scope templateScope) buildTemplate(ctx context.Context, base string, admin *pgx.Conn, name string) error {
+	source := ""
+	if scope != registryOnly {
+		registryName, err := registryOnly.name()
+		if err != nil {
+			return err
+		}
+		var registryExists bool
+		if err := admin.QueryRow(ctx,
+			"SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", registryName,
+		).Scan(&registryExists); err != nil {
+			return fmt.Errorf("look up registry template: %w", err)
+		}
+		if !registryExists {
+			if err := registryOnly.buildTemplate(ctx, base, admin, registryName); err != nil {
+				return err
+			}
+		}
+		source = " TEMPLATE " + pgx.Identifier{registryName}.Sanitize() + " STRATEGY = FILE_COPY"
+	}
 
 	staging := pgx.Identifier{name + "_staging"}.Sanitize()
 	if err := execAll(ctx, admin,
 		"DROP DATABASE IF EXISTS "+staging+" WITH (FORCE)",
-		"CREATE DATABASE "+staging,
+		"CREATE DATABASE "+staging+source,
 	); err != nil {
 		return err
 	}
-	if err := scope.migrate(ctx, base, name+"_staging"); err != nil {
+	if err := scope.migrate(ctx, base, name+"_staging", source != ""); err != nil {
 		return err
 	}
 	return execAll(ctx, admin,
@@ -464,11 +519,20 @@ func execAll(ctx context.Context, conn *pgx.Conn, stmts ...string) error {
 	return nil
 }
 
-// migrate applies the template's migrations and closes its connections.
-func (scope templateScope) migrate(ctx context.Context, base, name string) error {
+// migrate applies the template's migrations and trims its clone-only objects.
+// When modulesOnly is true the database is already a copy of the sealed
+// registry template, so only the module migrations run.
+func (scope templateScope) migrate(ctx context.Context, base, name string, modulesOnly bool) error {
 	u, err := DatabaseURL(base, name)
 	if err != nil {
 		return err
 	}
-	return migrateModules(ctx, u, scope.modules())
+	if modulesOnly {
+		if err := applyModuleMigrations(ctx, u, scope.modules()); err != nil {
+			return err
+		}
+	} else if err := migrateModules(ctx, u, scope.modules()); err != nil {
+		return err
+	}
+	return trimTemplate(ctx, u)
 }

@@ -32,7 +32,7 @@ func TestF0qSignerValidityUsesLocalDay(t *testing.T) {
 func TestF0qVerificationUsesLocalDay(t *testing.T) {
 	t.Parallel()
 
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	const taxpayer = "f0q-verify-owner"
 	seedTaxpayer(t, st, taxpayer)
 	pack := e9aPack(t)

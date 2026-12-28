@@ -94,7 +94,7 @@ func newF7bEnv(t *testing.T, pack *countrypack.Pack,
 
 func openF7bStore(t *testing.T) *store.Store {
 	t.Helper()
-	base := storetest.MigratedURL(t)
+	base := storetest.FilingURL(t)
 	st, err := store.New(t.Context(), base,
 		store.WithSchema(filing.Schema),
 		store.WithRuntimeRole(filing.RuntimeRole),

@@ -24,7 +24,7 @@ const testKind = "example"
 func jobFixture(t *testing.T) (*Store, *JobWorker, JobRun) {
 	t.Helper()
 	ctx := t.Context()
-	url := storetest.MigratedURL(t)
+	url := storetest.AccountingURL(t)
 	db, err := OpenStore(ctx, url)
 	if err != nil {
 		t.Fatal(err)

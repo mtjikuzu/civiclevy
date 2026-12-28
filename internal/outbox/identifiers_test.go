@@ -8,7 +8,7 @@ import (
 
 func TestDeregistrationCase302RecordsOneDebitPerTaxType(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	for _, kind := range []string{ActionDeregistrationStatement, ActionDeregistrationPaymentNotice} {
 		for _, taxType := range []string{"vat", "income"} {
 			notice := OwnerNotice{Request: "302", Owner: "owner", Kind: kind, TaxType: taxType, Time: outboxTime}

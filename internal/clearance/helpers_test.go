@@ -52,7 +52,7 @@ func testPack(t *testing.T, c clock.Clock) *countrypack.Pack {
 
 func newTestService(t *testing.T, c clock.Clock, opts ...Option) (*Service, *store.Store, *countrypack.Pack) {
 	t.Helper()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	pack := testPack(t, c)
 	return NewService(st, pack, c, opts...), st, pack
 }

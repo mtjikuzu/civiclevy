@@ -43,7 +43,7 @@ func sampleFilingStart(registration, effective string) FilingRegistrationStartNo
 
 func TestAppendCompulsoryRegistrationNoticeValidatesAndConverges(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	valid := sampleCompulsoryNotice("typereg-e6a-notice")
 	for i, mutate := range []func(*CompulsoryRegistrationNotice){
 		func(n *CompulsoryRegistrationNotice) { n.Request = "" },
@@ -81,7 +81,7 @@ func TestAppendCompulsoryRegistrationNoticeValidatesAndConverges(t *testing.T) {
 
 func TestAppendFilingRegistrationStartValidatesAndReads(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	valid := sampleFilingStart("typereg-e6a-filing", "2026-04-01")
 	for i, mutate := range []func(*FilingRegistrationStartNotice){
 		func(n *FilingRegistrationStartNotice) { n.Registration = "" },

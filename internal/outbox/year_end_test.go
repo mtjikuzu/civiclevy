@@ -52,7 +52,7 @@ func TestYearEndChangeEventIDStableAndScoped(t *testing.T) {
 
 func TestAppendYearEndChangeCarriesDatesRevisionAndReplayConverges(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	notice := sampleYearEndNotice()
 	event, err := AppendYearEndChange(t.Context(), s, notice)
 	if err != nil {
@@ -106,7 +106,7 @@ func TestAppendYearEndChangeCarriesDatesRevisionAndReplayConverges(t *testing.T)
 
 func TestAppendYearEndChangeOrdersChangesPerTaxpayerRevision(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	first := sampleYearEndNotice()
 	first.TaxpayerRevision = 2
 	second := first
@@ -133,7 +133,7 @@ func TestAppendYearEndChangeOrdersChangesPerTaxpayerRevision(t *testing.T) {
 
 func TestAppendYearEndChangeRollsBackAndValidates(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	invalid := []YearEndChangeNotice{
 		{},
 		{Amendment: "a", Party: "p", Taxpayer: "t", PreviousYearEnd: "02-28", NewYearEnd: "12-31", TaxpayerRevision: 2},
@@ -168,7 +168,7 @@ func TestAppendYearEndChangeRollsBackAndValidates(t *testing.T) {
 
 func TestReadYearEndChangeRejectsInvalidEvents(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	validNotice := sampleYearEndNotice()
 	validEvent, err := AppendYearEndChange(t.Context(), s, validNotice)
 	if err != nil {

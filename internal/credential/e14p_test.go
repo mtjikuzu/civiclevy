@@ -9,7 +9,7 @@ import (
 
 func TestE14pCredentialOperations(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	seedTaxpayer(t, st, "taxpayer-1")
 	seedTaxpayer(t, st, "taxpayer-2")
 	seedCredentials(t, st)

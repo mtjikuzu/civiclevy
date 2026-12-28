@@ -14,7 +14,7 @@ import (
 
 func journalDB(t *testing.T) *pgx.Conn {
 	t.Helper()
-	db := acctest.Database(t, storetest.MigratedURL)
+	db := acctest.Database(t, storetest.AccountingURL)
 	execSQL(t, db, `
 		SET ROLE civiclevy_accounting_runtime;
 		SET search_path = accounting;
@@ -235,7 +235,7 @@ func TestLoadFoldsJournalEntryAndLineOrder(t *testing.T) {
 
 func TestLoadReportsFailedReadInsteadOfEmptyBalances(t *testing.T) {
 	t.Parallel()
-	db := acctest.Database(t, storetest.MigratedURL)
+	db := acctest.Database(t, storetest.AccountingURL)
 	execSQL(t, db, `REVOKE SELECT ON accounting.ledger_line FROM civiclevy_accounting_runtime;
 		SET ROLE civiclevy_accounting_runtime`)
 	_, err := acctest.Load(t.Context(), db)

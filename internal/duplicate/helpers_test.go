@@ -34,7 +34,7 @@ func newTestServiceWith(t *testing.T, mutate func(*countrypack.Pack)) (*Service,
 		mutate(&copyPack)
 		pack = &copyPack
 	}
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	svc := NewService(st, pack, nil, c)
 	return svc, st, pack
 }

@@ -14,7 +14,7 @@ import (
 
 func TestE14pTaskAndCaseKeepDistinctOrigins(t *testing.T) {
 	t.Parallel()
-	db := storetest.New(t)
+	db := storetest.NewRegistry(t)
 	ctx := api.WithRequestID(t.Context(), "case-request")
 	err := db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := RecordClearanceCreation(ctx, tx, "case-1", fixedTime()); err != nil {
@@ -46,7 +46,7 @@ func TestE14pTaskAndCaseKeepDistinctOrigins(t *testing.T) {
 
 func TestE14pHistoryCarriesVersionPairAndStaffDevice(t *testing.T) {
 	t.Parallel()
-	db := storetest.New(t)
+	db := storetest.NewRegistry(t)
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{ID: "officer", Roles: []auth.Role{auth.RoleSupervisor}})
 	ctx = auth.WithRequestMetadata(ctx, auth.RequestMetadata{DeviceFingerprint: "office-device"})
 	w := NewWriter(clock.NewFixedClock(fixedTime()))

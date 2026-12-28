@@ -26,7 +26,7 @@ func TestAccountReadScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := OpenStore(ctx, storetest.MigratedURL(t))
+	st, err := OpenStore(ctx, storetest.AccountingURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

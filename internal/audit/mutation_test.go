@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -43,7 +44,7 @@ func e2lThreeChanges(t *testing.T, key protected.Key) []ProtectedChange {
 
 func TestE2lThreeFieldPairsBindContext(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewAdmin(t)
+	s := storetest.NewRegistryAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-audit-test-key"))
 	changes := e2lThreeChanges(t, key)
@@ -130,7 +131,7 @@ func assertMutationValues(t *testing.T, key protected.Key, changes []ProtectedCh
 
 func TestE2lFailedCommitLeavesNoRecords(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewAdmin(t)
+	s := storetest.NewRegistryAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-failed-commit-key"))
 	rec := MutationRecord{
@@ -178,7 +179,7 @@ func TestE2lFailedCommitLeavesNoRecords(t *testing.T) {
 
 func TestE2lServiceIdentityActorPreserved(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewAdmin(t)
+	s := storetest.NewRegistryAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-service-key"))
 	ctx := auth.WithPrincipal(t.Context(), auth.Principal{
@@ -223,7 +224,7 @@ func TestE2lServiceIdentityActorPreserved(t *testing.T) {
 
 func TestE2lTransportContexts(t *testing.T) {
 	t.Parallel()
-	transportStore := storetest.NewAdmin(t)
+	transportStore := storetest.NewRegistryAdmin(t)
 	cases := []struct {
 		name        string
 		context     MutationContext
@@ -303,7 +304,7 @@ func TestE2lTransportContexts(t *testing.T) {
 
 func TestE2lVersionReferenceContext(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewAdmin(t)
+	s := storetest.NewRegistryAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := MutationRecord{
 		Target:               "party-e2l-version",
@@ -342,9 +343,57 @@ func TestE2lVersionReferenceContext(t *testing.T) {
 	}
 }
 
+func TestE2lEmptyMutationRowsAreANoOp(t *testing.T) {
+	t.Parallel()
+	if err := insertMutationRows(t.Context(), nil, nil); err != nil {
+		t.Fatalf("insertMutationRows with no rows = %v, want nil", err)
+	}
+}
+
+func TestE2lManyPairsWriteInOrderAcrossInsertChunks(t *testing.T) {
+	t.Parallel()
+	s := storetest.NewRegistryAdmin(t)
+	w := NewWriter(clock.NewFixedClock(fixedTime()))
+	key := protected.NewKey([]byte("e2l-many-pairs-key"))
+	changes := make([]ProtectedChange, 105)
+	for i := range changes {
+		changes[i] = e2lChange(t, key, fmt.Sprintf("/profile/field-%03d", i), "before", "after")
+	}
+	rec := MutationRecord{
+		Target:               "party-e2l-many",
+		Action:               "profile_amended",
+		Outcome:              OutcomeSuccess,
+		CorrelationReference: "req-e2l-many",
+		Context: MutationContext{
+			Actor: domain.PrincipalID("principal-checker-a"), Role: "checker",
+			Channel: ChannelStaff, Reason: "many fields",
+		},
+		Changes: changes,
+	}
+	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return w.WriteMutation(ctx, tx, rec)
+	})
+	if err != nil {
+		t.Fatalf("WriteMutation = %v, want nil", err)
+	}
+	entries, err := ReadMutationAudit(t.Context(), s, rec.Target)
+	if err != nil {
+		t.Fatalf("ReadMutationAudit: %v", err)
+	}
+	if len(entries) != len(changes) {
+		t.Fatalf("mutation entries = %d, want %d", len(entries), len(changes))
+	}
+	for i, entry := range entries {
+		if entry.FieldPath != changes[i].FieldPath || entry.Sequence != i+1 {
+			t.Fatalf("entry %d = %q/%d, want %q/%d",
+				i, entry.FieldPath, entry.Sequence, changes[i].FieldPath, i+1)
+		}
+	}
+}
+
 func TestE2lRollbackSeveralPairs(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewAdmin(t)
+	s := storetest.NewRegistryAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-partial-key"))
 	rec := MutationRecord{
@@ -392,7 +441,7 @@ func TestE2lRollbackSeveralPairs(t *testing.T) {
 
 func TestE2lMutationAuditValidationAndErrors(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewAdmin(t)
+	s := storetest.NewRegistryAdmin(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	key := protected.NewKey([]byte("e2l-validation-key"))
 	base := MutationRecord{
@@ -439,7 +488,7 @@ func TestE2lMutationAuditValidationAndErrors(t *testing.T) {
 		t.Fatalf("explicit mutation row = %+v", entries)
 	}
 
-	closed := storetest.NewAdmin(t)
+	closed := storetest.NewRegistryAdmin(t)
 	closed.Close()
 	if err := w.WriteMutation(t.Context(), closed, base); err == nil {
 		t.Fatal("WriteMutation on closed store = nil, want error")

@@ -8,7 +8,7 @@ import (
 
 func TestProfileReplacementUsesRequestKeyOnce(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	for range 2 {
 		if err := AppendProfileReplacement(t.Context(), st, "out-test", "taxpayer-test", outboxTime); err != nil {
 			t.Fatal(err)

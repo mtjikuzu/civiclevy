@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	accounting "github.com/mtjikuzu/civiclevy/internal/accounting/migrations"
 	filing "github.com/mtjikuzu/civiclevy/internal/filing/migrations"
 	audit "github.com/mtjikuzu/civiclevy/internal/simulated/audit/migrations"
@@ -18,6 +20,7 @@ import (
 type module struct {
 	schema string
 	files  fs.FS
+	grants string
 }
 
 type templateScope uint8
@@ -25,21 +28,29 @@ type templateScope uint8
 const (
 	allModules templateScope = iota
 	registryOnly
+	filingOnly
+	accountingOnly
 )
 
 // The registry establishes the shared roles and core schema first. Keep the
 // remaining sets in startup order for both hashing and migration. Import only
 // the SQL packages so module tests can use storetest without import cycles.
 func (scope templateScope) modules() []module {
-	if scope == registryOnly {
+	switch scope {
+	case registryOnly:
 		return nil
-	}
-	return []module{
-		{filing.Schema, filing.Files()},
-		{accounting.Schema, accounting.Files()},
-		{enforcement.Schema, enforcement.Files()},
-		{payments.Schema, payments.Files()},
-		{audit.Schema, audit.Files()},
+	case filingOnly:
+		return []module{{schema: filing.Schema, files: filing.Files()}}
+	case accountingOnly:
+		return []module{{schema: accounting.Schema, files: accounting.Files(), grants: accounting.CoreAccess}}
+	default:
+		return []module{
+			{schema: filing.Schema, files: filing.Files()},
+			{schema: accounting.Schema, files: accounting.Files(), grants: accounting.CoreAccess},
+			{schema: enforcement.Schema, files: enforcement.Files()},
+			{schema: payments.Schema, files: payments.Files()},
+			{schema: audit.Schema, files: audit.Files()},
+		}
 	}
 }
 
@@ -66,29 +77,51 @@ func templateName(registry string, modules []module) (string, error) {
 		}
 		_, _ = fmt.Fprintf(h, "%s:%s\n", m.schema, digest)
 	}
+	_, _ = fmt.Fprintln(h, "layout:no-non-unique-indexes+accounting-core-access+compacted+estimates-reset")
 	return fmt.Sprintf("%s%x", templatePrefix, h.Sum(nil)[:12]), nil
 }
 
-// FreshModuleURL migrates a blank database with only the registry prerequisites
-// and the specified module. Use it to test migrations independently of clones.
+// FreshModuleURL migrates a fresh clone with the sealed registry prerequisites
+// and the specified module. The registry schema is already applied by the
+// template, so only the module migrations run in the new database.
 func FreshModuleURL(t *testing.T, schema string, files fs.FS) string {
 	t.Helper()
-	u := URL(t)
-	if err := migrateModules(t.Context(), u, []module{{schema, files}}); err != nil {
+	u, err := registryOnly.provisionMigrated(t, baseURL(t))
+	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
+	m := module{schema: schema, files: files}
+	if schema == accounting.Schema {
+		m.grants = accounting.CoreAccess
+	}
+	err = applyMigrations(t.Context(), u, moduleOptions(m)...)
+	if err != nil {
+		t.Fatalf(fatalFormat, fmt.Errorf("migrate %s: %w", schema, err))
+	}
 	return u
+}
+
+func moduleOptions(m module) []store.Option {
+	return []store.Option{
+		store.WithSchema(m.schema),
+		store.WithSchemaBootstrap(m.schema),
+		store.WithVersionTable(m.schema + ".goose_db_version"),
+		store.WithMigrations(m.files),
+		store.WithRuntimeGrants(m.grants),
+		store.WithoutRuntimeRole(),
+	}
 }
 
 func migrateModules(ctx context.Context, u string, modules []module) error {
 	if err := applyMigrations(ctx, u); err != nil {
 		return fmt.Errorf("migrate registry: %w", err)
 	}
+	return applyModuleMigrations(ctx, u, modules)
+}
+
+func applyModuleMigrations(ctx context.Context, u string, modules []module) error {
 	for _, m := range modules {
-		err := applyMigrations(ctx, u, store.WithSchema(m.schema),
-			store.WithSchemaBootstrap(m.schema), store.WithVersionTable(m.schema+".goose_db_version"),
-			store.WithMigrations(m.files), store.WithoutRuntimeRole())
-		if err != nil {
+		if err := applyMigrations(ctx, u, moduleOptions(m)...); err != nil {
 			return fmt.Errorf("migrate %s: %w", m.schema, err)
 		}
 	}
@@ -102,6 +135,53 @@ func applyMigrations(ctx context.Context, u string, opts ...store.Option) error 
 	}
 	defer s.Close()
 	return s.Init(ctx)
+}
+
+// trimTemplate removes performance-only indexes and compacts the disposable
+// template. The tests still get every table, constraint and uniqueness rule;
+// skipping non-unique secondary indexes keeps each clone smaller and reduces
+// index maintenance on per-test inserts and updates.
+func trimTemplate(ctx context.Context, u string) error {
+	cfg, err := pgx.ParseConfig(u)
+	if err != nil {
+		return fmt.Errorf("parse template url for trim: %w", err)
+	}
+	cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("connect template for trim: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	_, err = conn.Exec(ctx, `DO $$
+DECLARE
+    item record;
+BEGIN
+    FOR item IN
+        SELECT n.nspname, c.relname
+          FROM pg_index i
+          JOIN pg_class c ON c.oid = i.indexrelid
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE NOT i.indisunique
+           AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid)
+           AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+    LOOP
+        EXECUTE format('DROP INDEX %I.%I', item.nspname, item.relname);
+    END LOOP;
+END $$;`)
+	if err != nil {
+		return fmt.Errorf("drop non-unique template indexes: %w", err)
+	}
+	if _, err := conn.Exec(ctx, "VACUUM (FULL)"); err != nil {
+		return fmt.Errorf("compact template: %w", err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE pg_class c
+		SET reltuples = -1, relpages = 0
+		FROM pg_namespace n
+		WHERE n.oid = c.relnamespace
+		  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')`); err != nil {
+		return fmt.Errorf("reset template planner estimates: %w", err)
+	}
+	return nil
 }
 
 // EnableAccountingSimulation restores only the two pre-cutover insert grants

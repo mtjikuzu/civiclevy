@@ -22,7 +22,7 @@ func newTestService(t *testing.T) (*Service, *store.Store, countrypack.TINRule) 
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	svc := NewService(st, pack, audit.NewWriter(c), c)
 	return svc, st, pack.TINRule()
 }
@@ -42,7 +42,7 @@ func newRangeService(t *testing.T, minSerial, maxSerial int64) (*Service, *store
 	pack := *loaded
 	pack.TIN.MinSerial = minSerial
 	pack.TIN.MaxSerial = maxSerial
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	svc := NewService(st, &pack, audit.NewWriter(c), c)
 	return svc, st, pack.TINRule()
 }

@@ -10,7 +10,7 @@ import (
 
 func TestE4iOwnerNoticeReferenceDerivesIndependentStableEventIDs(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	base := OwnerNotice{
 		Request:            "typeregstat-e4i-1",
 		Registration:       "typereg-e4i-1",
@@ -73,7 +73,7 @@ func TestE4iOwnerNoticeReferenceDerivesIndependentStableEventIDs(t *testing.T) {
 
 func TestE4iTaskEventRefundClearanceTypeAndPayload(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	deadline := outboxTime.Add(48 * time.Hour)
 	task := TaskEvent{
 		SchemaVersion:        TaskEventSchemaVersion,

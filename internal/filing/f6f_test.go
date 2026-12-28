@@ -67,7 +67,7 @@ func f6fManagerB() auth.Principal {
 
 func newF6fFixture(t *testing.T) *f6fFixture {
 	t.Helper()
-	base, st := f1sOpenStore(t)
+	base, st := openFilingTestStoreWithAllModules(t)
 	accountingStore := openAccountingStoreForFiling(t, base)
 	c := newDailyTestClock(f6eDay)
 	pack, err := countrypack.Default(c)

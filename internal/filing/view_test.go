@@ -54,7 +54,16 @@ func openFilingTestStore(t *testing.T) *store.Store {
 
 func openFilingTestStoreWithURL(t *testing.T) (string, *store.Store) {
 	t.Helper()
-	base := storetest.MigratedURL(t)
+	return openFilingStoreAt(t, storetest.FilingURL(t))
+}
+
+func openFilingTestStoreWithAllModules(t *testing.T) (string, *store.Store) {
+	t.Helper()
+	return openFilingStoreAt(t, storetest.MigratedURL(t))
+}
+
+func openFilingStoreAt(t *testing.T, base string) (string, *store.Store) {
+	t.Helper()
 	st, err := openFilingOnlyStore(t, base)
 	if err != nil {
 		t.Fatalf("open filing store: %v", err)

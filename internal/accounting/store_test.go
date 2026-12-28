@@ -102,7 +102,7 @@ func TestAccountingMigrations(t *testing.T) {
 func TestAccountingInitializesWithoutReplayingMigrations(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	url := storetest.MigratedURL(t)
+	url := storetest.AccountingURL(t)
 	st, err := accounting.OpenStore(ctx, url)
 	if err != nil {
 		t.Fatal(err)
