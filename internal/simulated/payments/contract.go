@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
-	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -17,98 +16,31 @@ import (
 const (
 	SourceName           = "payments"
 	Source               = paymentcontract.Source
-	ActionPaymentCleared = "payment_cleared"
-	PaymentClearedType   = paymentcontract.TypePrefix + ActionPaymentCleared
-	SchemaPaymentCleared = "PaymentCleared"
+	ActionPaymentCleared = paymentcontract.ActionPaymentCleared
+	PaymentClearedType   = paymentcontract.PaymentClearedType
+	SchemaPaymentCleared = paymentcontract.SchemaPaymentCleared
 )
 
 // Target identifies an account or gives more specific allocation instructions.
-type Target struct {
-	RegistrationReference string `json:"registration_reference,omitempty"`
-	TaxType               string `json:"tax_type,omitempty"`
-	LiabilityReference    string `json:"liability_reference,omitempty"`
-	PeriodStart           string `json:"period_start,omitempty"`
-	PeriodEnd             string `json:"period_end,omitempty"`
-	PlanReference         string `json:"plan_reference,omitempty"`
-	Purpose               string `json:"purpose,omitempty"`
-}
+type Target = paymentcontract.Target
 
 // Evidence is supplied by the caller. The sender owns the schema and envelope.
-type Evidence struct {
-	PaymentReference string  `json:"payment_reference"`
-	Amount           string  `json:"amount"`
-	SettledAmount    *string `json:"settled_amount,omitempty"`
-	Currency         string  `json:"currency"`
-	ValueDate        string  `json:"value_date"`
-	Channel          string  `json:"channel"`
-	BankAccount      string  `json:"bank_account"`
-	PayerText        string  `json:"payer_text,omitempty"`
-	Target           *Target `json:"target,omitempty"`
-}
+type Evidence = paymentcontract.Evidence
 
-// Message is the service request to send a simulated event.
-type Message struct {
-	Message string `json:"message"`
-	Evidence
-}
+// Message is the service request to send a cleared-payment event.
+type Message = paymentcontract.Message
 
 // PaymentCleared is the versioned payload sent to Accounting.
-type PaymentCleared struct {
-	domain.PayloadSchema
-	Evidence
+type PaymentCleared paymentcontract.PaymentCleared
+
+func (p PaymentCleared) subject() string {
+	return paymentcontract.PaymentCleared(p).Subject()
 }
 
 // BuildPaymentCleared preserves the value date and renders money at pack scale.
 func BuildPaymentCleared(in Message, scale int) (PaymentCleared, []api.FieldError) {
-	if in.Message != ActionPaymentCleared {
-		return PaymentCleared{}, []api.FieldError{{Pointer: "/message", Reason: "message_unknown", Detail: "Unknown Payments message."}}
-	}
-	var issues []api.FieldError
-	required := func(pointer, value string) {
-		if strings.TrimSpace(value) == "" {
-			issues = append(issues, api.FieldError{Pointer: pointer, Reason: "required", Detail: "A value is required."})
-		}
-	}
-	required("/payment_reference", in.PaymentReference)
-	required("/currency", in.Currency)
-	required("/channel", in.Channel)
-	required("/bank_account", in.BankAccount)
-	if _, err := time.Parse(time.DateOnly, in.ValueDate); err != nil {
-		issues = append(issues, api.FieldError{Pointer: "/value_date", Reason: "date_invalid", Detail: "Supply a valid calendar date."})
-	}
-	if in.Target != nil && !in.Target.valid() {
-		issues = append(issues, api.FieldError{Pointer: "/target", Reason: "target_invalid", Detail: "Supply a registration and tax type, liability, period, plan or purpose."})
-	}
-	normalise := func(pointer, input string) string {
-		_, minor, err := domain.ParseMoneyInput(input, scale)
-		if err != nil || minor <= 0 {
-			issues = append(issues, api.FieldError{Pointer: pointer, Reason: "amount_scale_invalid", Detail: "Supply a positive decimal within the pack scale."})
-			return ""
-		}
-		amount, _ := domain.NewMoney(in.Currency, scale, minor)
-		return amount.String()
-	}
-	in.Amount = normalise("/amount", in.Amount)
-	if in.SettledAmount != nil {
-		settled := normalise("/settled_amount", *in.SettledAmount)
-		in.SettledAmount = &settled
-	}
-	if len(issues) > 0 {
-		return PaymentCleared{}, issues
-	}
-	return PaymentCleared{PayloadSchema: domain.VersionOne(SchemaPaymentCleared), Evidence: in.Evidence}, nil
-}
-
-func (t Target) valid() bool {
-	return paymentcontract.ValidTarget(t.RegistrationReference, t.TaxType, t.LiabilityReference,
-		t.PeriodStart, t.PeriodEnd, t.PlanReference, t.Purpose)
-}
-
-func (p PaymentCleared) subject() string {
-	if p.Target != nil && p.Target.RegistrationReference != "" {
-		return p.Target.RegistrationReference
-	}
-	return p.PaymentReference
+	payment, issues := paymentcontract.BuildPaymentCleared(in, scale)
+	return PaymentCleared(payment), issues
 }
 
 // BuildMessage decodes only the fields allowed for the requested action.

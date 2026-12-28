@@ -21,7 +21,7 @@ type earmarkDecision struct {
 	result string
 }
 
-func (t *PaymentTarget) earmarks() bool {
+func paymentTargetEarmarks(t *PaymentTarget) bool {
 	return t != nil && (t.LiabilityReference != "" || t.PeriodStart != "" || t.PeriodEnd != "")
 }
 
@@ -46,7 +46,7 @@ func (r *receiptPosting) resolveEarmark(ctx context.Context, tx pgx.Tx, pack *co
 	if t != nil && t.PlanReference != "" {
 		return resolvePlanEarmark(ctx, tx, accountID, t.PlanReference)
 	}
-	if !t.earmarks() {
+	if !paymentTargetEarmarks(t) {
 		return earmarkDecision{}, nil
 	}
 	if !pack.Accounting.Allocation.Earmarking {

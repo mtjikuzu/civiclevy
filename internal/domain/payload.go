@@ -1,6 +1,9 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // PayloadSchema names an AsyncAPI component independently of transport versions.
 type PayloadSchema struct {
@@ -21,15 +24,22 @@ func VersionOne(id string) PayloadSchema {
 	return PayloadSchema{SchemaID: id, SchemaVersion: 1}
 }
 
-// CheckSchema accepts the original unmarked shape. A partial marker is never legacy.
-func (s PayloadSchema) CheckSchema(id string) error {
+// CheckSchema accepts the original unmarked shape and the versions named for a schema.
+// A partial marker is never legacy.
+func (s PayloadSchema) CheckSchema(id string, versions ...int) error {
 	if s == (PayloadSchema{}) {
 		return nil
 	}
-	if s.SchemaVersion != 0 && s.SchemaVersion != 1 {
+	if len(versions) == 0 {
+		versions = []int{1}
+	}
+	if s.SchemaVersion == 0 {
+		return ErrMalformedPayload
+	}
+	if !slices.Contains(versions, s.SchemaVersion) {
 		return ErrUnknownVersion
 	}
-	if s != VersionOne(id) {
+	if s.SchemaID != id {
 		return ErrMalformedPayload
 	}
 	return nil
