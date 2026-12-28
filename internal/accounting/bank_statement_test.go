@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,6 +29,7 @@ type bankFixture struct {
 	handler http.Handler
 	store   *Store
 	actor   auth.Principal
+	pack    *countrypack.Pack
 }
 
 func bankSetup(t *testing.T) bankFixture {
@@ -42,7 +45,7 @@ func bankSetup(t *testing.T) bankFixture {
 	}
 	return bankFixture{
 		handler: NewBankStatementHandler(st, f.Pack, f.Clock),
-		store:   st, actor: actor,
+		store:   st, actor: actor, pack: f.Pack,
 	}
 }
 
@@ -490,5 +493,95 @@ func TestBankStatementUploadHelpers(t *testing.T) {
 	}
 	if got := statementFileIssue(errors.New("plain")); got == nil || got.Error() != "plain" {
 		t.Fatalf("plain file issue = %v", got)
+	}
+}
+
+func TestBankStatementLoadPublishesOneLoadedEvent(t *testing.T) {
+	t.Parallel()
+	f := bankSetup(t)
+	file := statementCSV(1, "2026-02-28", "0.00", "30.00",
+		"E-1,2026-02-10,10.00,One",
+		"E-2,2026-02-11,10.00,Two",
+		"E-3,2026-02-12,10.00,Three")
+	loaded := decodeBankStatement(t, f.upload(t, f.actor, "collections", file, http.StatusOK, "", ""))
+	var count int
+	err := f.store.QueryRow(t.Context(), `SELECT count(*) FROM outbox
+		WHERE event_type=$1 AND data->>'statement_reference'=$2`,
+		BankStatementLoadedType, loaded.Reference).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("loaded events = %d, %v", count, err)
+	}
+	var event accountingEvent[BankStatementLoaded]
+	if err := f.store.QueryRow(t.Context(), `SELECT envelope FROM outbox WHERE event_type=$1`,
+		BankStatementLoadedType).Scan(&event); err != nil {
+		t.Fatal(err)
+	}
+	data := event.Data
+	if event.SpecVersion != cloudEventsVersion || event.Source != accountingSource ||
+		event.Type != BankStatementLoadedType || event.ID != "bank-statement-loaded:"+loaded.Reference ||
+		event.Subject != loaded.Reference || event.Revision != 1 || event.Sequence < 1 ||
+		event.Time.IsZero() || data.SchemaID != SchemaBankStatementLoaded || data.SchemaVersion != 1 ||
+		data.StatementReference != loaded.Reference || data.BankAccount != "collections" ||
+		data.Kind != "statement" || data.LineCount != 3 {
+		t.Fatalf("bank_statement_loaded event = %+v", event)
+	}
+	f.upload(t, f.actor, "collections", file, http.StatusConflict, "statement_already_loaded", "/file")
+	err = f.store.QueryRow(t.Context(), `SELECT count(*) FROM outbox WHERE event_type=$1`,
+		BankStatementLoadedType).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("loaded events after duplicate = %d, %v", count, err)
+	}
+}
+
+func TestBankStatementLinesQueryReturnsLinesAfterCursor(t *testing.T) {
+	t.Parallel()
+	f := bankSetup(t)
+	file := []byte("sequence_no,statement_on,opening_balance,closing_balance\n" +
+		"1,2026-02-28,0.00,30.00\n" +
+		"entry_reference,value_on,amount,reference_text,reference\n" +
+		"E-1,2026-02-10,10.00,One,\n" +
+		"E-2,2026-02-11,10.00,Two,\n" +
+		"E-3,2026-02-12,10.00,Three,RF-EXAMPLE-3\n")
+	loaded := decodeBankStatement(t, f.upload(t, f.actor, "collections", file, http.StatusOK, "", ""))
+	q := BankStatementLinesQuery{Store: f.store, Pack: f.pack}
+	all, err := q.BankStatementLines(t.Context(), " collections ", 0)
+	if err != nil || !reflect.DeepEqual(all, loaded.Lines) {
+		t.Fatalf("all lines = %+v, want %+v, %v", all, loaded.Lines, err)
+	}
+	secondID, err := strconv.ParseInt(loaded.Lines[1].LineReference, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := q.BankStatementLines(t.Context(), "collections", secondID)
+	if err != nil || len(after) != 1 || !reflect.DeepEqual(after[0], loaded.Lines[2]) ||
+		after[0].CreditorReference != "RF-EXAMPLE-3" {
+		t.Fatalf("lines after %d = %+v, want only %+v, %v", secondID, after, loaded.Lines[2], err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := q.BankStatementLines(cancelled, "collections", 0); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("cancelled lines query = %v", err)
+	}
+}
+
+func TestBankStatementLinesQueryRejectsInvalidInputAndUnknownBank(t *testing.T) {
+	t.Parallel()
+	fixtures := acctest.New(t)
+	validBank := "collections"
+	if _, err := (BankStatementLinesQuery{Pack: fixtures.Pack}).
+		BankStatementLines(t.Context(), validBank, 0); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("missing store = %v", err)
+	}
+	if _, err := (BankStatementLinesQuery{Store: &Store{}, Pack: fixtures.Pack}).
+		BankStatementLines(t.Context(), " ", 0); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("blank bank account = %v", err)
+	}
+	if _, err := (BankStatementLinesQuery{Store: &Store{}, Pack: fixtures.Pack}).
+		BankStatementLines(t.Context(), validBank, -1); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("negative cursor = %v", err)
+	}
+	if _, err := (BankStatementLinesQuery{Store: &Store{}, Pack: fixtures.Pack}).
+		BankStatementLines(t.Context(), "unknown", 0); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown bank account = %v", err)
 	}
 }

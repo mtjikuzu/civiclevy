@@ -145,6 +145,7 @@ var schemasByAction = map[string]string{
 	"fiscal_year_closed":               "FiscalYearClosed",
 	"charge_posted":                    "ChargePosted",
 	"statement_issued":                 "StatementIssued",
+	"bank_statement_loaded":            "BankStatementLoaded",
 	"payment_held_in_suspense":         "PaymentHeldInSuspense",
 	"payment_allocated":                "PaymentAllocated",
 	"payment_reversed":                 "PaymentReversed",

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -14,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting/bankfile"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -27,6 +29,13 @@ const (
 	reconcileBank                = "reconcile_bank"
 	reasonSequenceGap            = "sequence_gap"
 	reasonOpeningBalanceChange   = "opening_balance_mismatch"
+
+	// BankStatementLoadedAction is the Accounting outbox action for a loaded bank file.
+	BankStatementLoadedAction = "bank_statement_loaded"
+	// BankStatementLoadedType is the CloudEvents type of a loaded bank file.
+	BankStatementLoadedType = "io.civiclevy.accounting.bank_statement_loaded"
+	// SchemaBankStatementLoaded identifies the versioned bank file load payload.
+	SchemaBankStatementLoaded = "BankStatementLoaded"
 )
 
 // BankStatement is a loaded bank file with its entry lines. Statements carry
@@ -67,10 +76,23 @@ type BankStatementLine struct {
 	Revision                  int      `json:"revision"`
 }
 
+// BankStatementLoaded reports a bank file committed with its line count.
+type BankStatementLoaded struct {
+	domain.PayloadSchema
+	StatementReference string `json:"statement_reference"`
+	BankAccount        string `json:"bank_account"`
+	Kind               string `json:"kind"`
+	LineCount          int    `json:"line_count"`
+}
+
+// Schema identifies the versioned bank file load payload for the Accounting outbox.
+func (s BankStatementLoaded) Schema() domain.PayloadSchema { return s.PayloadSchema }
+
 type bankStatements struct {
 	store  *Store
 	pack   *countrypack.Pack
 	writer *audit.Writer
+	clock  clock.Clock
 }
 
 func unknownBankIssue() requestIssues {
@@ -95,6 +117,7 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, c
 		return BankStatement{}, statementFileIssue(err)
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256(content))
+	at := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var result BankStatement
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockBankAccount(ctx, tx, bankAccount); err != nil {
@@ -102,8 +125,14 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, c
 		}
 		var err error
 		result, err = s.insert(ctx, tx, bankAccount, parsed, digest)
-		if err != nil || parsed.Kind != bankfile.KindStatement {
+		if err != nil {
 			return err
+		}
+		if err := publishBankStatementLoaded(ctx, tx, result, at); err != nil {
+			return err
+		}
+		if parsed.Kind != bankfile.KindStatement {
+			return nil
 		}
 		if err := matchBankAccount(ctx, tx, s.pack, bankAccount, actorID); err != nil {
 			return err
@@ -112,6 +141,26 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, c
 		return err
 	})
 	return result, err
+}
+
+func publishBankStatementLoaded(ctx context.Context, tx pgx.Tx, statement BankStatement, at time.Time) error {
+	var sequence int
+	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
+		return err
+	}
+	event := accountingEvent[BankStatementLoaded]{
+		SpecVersion: cloudEventsVersion, Source: accountingSource, Type: BankStatementLoadedType,
+		ID: "bank-statement-loaded:" + statement.Reference, Subject: statement.Reference,
+		Time: at, Sequence: sequence, Revision: 1,
+		Data: BankStatementLoaded{
+			PayloadSchema:      domain.VersionOne(SchemaBankStatementLoaded),
+			StatementReference: statement.Reference, BankAccount: statement.BankAccount,
+			Kind: statement.Kind, LineCount: len(statement.Lines),
+		},
+	}
+	var batch pgx.Batch
+	event.enqueue(&batch)
+	return tx.SendBatch(ctx, &batch).Close()
 }
 
 func statementFileIssue(err error) error {
@@ -381,21 +430,26 @@ func (s bankStatements) selectStatement(ctx context.Context, tx pgx.Tx, ref stri
 	return result, err
 }
 
+const bankLineSelect = `SELECT l.id, l.entry_reference, to_char(l.value_on, 'YYYY-MM-DD'),
+	l.amount_minor, l.reference_text, l.creditor_reference, l.return_reason_code,
+	l.original_entry_reference, l.original_end_to_end_reference,
+	l.state, l.revision, COALESCE(p.entry_reference, ''), COALESCE(l.explained_reason, ''),
+	ARRAY(SELECT m.ledger_line_id::text FROM bank_match m
+		WHERE m.statement_line_id = l.id
+		  AND NOT EXISTS (SELECT 1 FROM bank_match_removal r WHERE r.match_id = m.id)
+		ORDER BY m.id)
+	FROM bank_statement_line l
+	LEFT JOIN bank_statement_line p ON p.id = l.parent_line_id`
+
 func (s bankStatements) selectStatementLines(ctx context.Context, tx pgx.Tx, statementID int64) ([]BankStatementLine, error) {
-	matches, err := statementLiveMatches(ctx, tx, statementID)
+	rows, err := tx.Query(ctx, bankLineSelect+` WHERE l.statement_id=$1 ORDER BY l.id`, statementID)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT l.id, l.entry_reference, to_char(l.value_on, 'YYYY-MM-DD'),
-		l.amount_minor, l.reference_text, l.creditor_reference, l.return_reason_code,
-		l.original_entry_reference, l.original_end_to_end_reference,
-		l.state, l.revision, COALESCE(p.entry_reference, ''), COALESCE(l.explained_reason, '')
-		FROM bank_statement_line l
-		LEFT JOIN bank_statement_line p ON p.id = l.parent_line_id
-		WHERE l.statement_id=$1 ORDER BY l.id`, statementID)
-	if err != nil {
-		return nil, err
-	}
+	return collectBankLines(rows, s.pack)
+}
+
+func collectBankLines(rows pgx.Rows, pack *countrypack.Pack) ([]BankStatementLine, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (BankStatementLine, error) {
 		var line BankStatementLine
 		var id, amount int64
@@ -403,30 +457,13 @@ func (s bankStatements) selectStatementLines(ctx context.Context, tx pgx.Tx, sta
 			&line.ReferenceText, &line.CreditorReference, &line.ReturnReasonCode,
 			&line.OriginalEntryReference, &line.OriginalEndToEndReference,
 			&line.State, &line.Revision, &line.BatchEntryReference,
-			&line.ExplainedReason); err != nil {
+			&line.ExplainedReason, &line.LedgerLines); err != nil {
 			return line, err
 		}
 		line.LineReference = strconv.FormatInt(id, 10)
-		line.LedgerLines = matches[id]
-		return line, formatLedgerAmounts(s.pack, ledgerAmount{amount, &line.Amount})
+		if len(line.LedgerLines) == 0 {
+			line.LedgerLines = nil
+		}
+		return line, formatLedgerAmounts(pack, ledgerAmount{amount, &line.Amount})
 	})
-}
-
-func statementLiveMatches(ctx context.Context, tx pgx.Tx, statementID int64) (map[int64][]string, error) {
-	rows, err := tx.Query(ctx, `SELECT m.statement_line_id, m.ledger_line_id
-		FROM bank_match m
-		JOIN bank_statement_line l ON l.id = m.statement_line_id
-		WHERE l.statement_id = $1
-		  AND NOT EXISTS (SELECT 1 FROM bank_match_removal r WHERE r.match_id = m.id)
-		ORDER BY m.id`, statementID)
-	if err != nil {
-		return nil, err
-	}
-	matches := make(map[int64][]string)
-	var lineID, ledgerLineID int64
-	_, err = pgx.ForEachRow(rows, []any{&lineID, &ledgerLineID}, func() error {
-		matches[lineID] = append(matches[lineID], strconv.FormatInt(ledgerLineID, 10))
-		return nil
-	})
-	return matches, err
 }
