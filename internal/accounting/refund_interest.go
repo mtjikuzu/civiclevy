@@ -158,10 +158,7 @@ func (p refundInterestPosting) credit(ctx context.Context, result ChargeRequest)
 	}
 	var creditedThisYear int64
 	if yearlyCap > 0 {
-		day, err := time.Parse(time.DateOnly, result.CoversTo)
-		if err != nil {
-			return 0, err
-		}
+		day, _ := time.Parse(time.DateOnly, result.CoversTo)
 		creditedThisYear, err = p.creditedThisYear(ctx, day.Year())
 		if err != nil {
 			return 0, err
@@ -171,12 +168,9 @@ func (p refundInterestPosting) credit(ctx context.Context, result ChargeRequest)
 }
 
 func (p refundInterestPosting) creditedReply(pack *countrypack.Pack, total int64) (RefundInterestCredited, error) {
-	credited, err := packMoney(pack, total)
-	if err != nil {
-		return RefundInterestCredited{}, err
-	}
-	payable, err := packMoney(pack, p.principal+total)
-	if err != nil {
+	credited, creditedErr := packMoney(pack, total)
+	payable, payableErr := packMoney(pack, p.principal+total)
+	if err := errors.Join(creditedErr, payableErr); err != nil {
 		return RefundInterestCredited{}, err
 	}
 	return RefundInterestCredited{

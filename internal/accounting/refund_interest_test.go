@@ -1,10 +1,13 @@
 package accounting
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -209,6 +212,62 @@ func assertPayableInterest(t *testing.T, p assessmentFixture, amount, interest i
 		t.Fatalf("payable=%d interest=%d revision=%d delay=%d credits=%v, %v",
 			gotAmount, gotInterest, gotRevision, delay, gotCredits, err)
 	}
+}
+
+func TestRefundInterestPostingCreditRefusesInvalidInputs(t *testing.T) {
+	t.Parallel()
+	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 2, 16, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	basis := chargeMoney(t, pack, 1250_00)
+	due := chargeMoney(t, pack, 17_12)
+	valid := ChargeRequest{CoversFrom: "2026-02-06", CoversTo: "2026-02-10", Basis: basis, Due: due}
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*countrypack.Pack)
+		posted  int64
+		request ChargeRequest
+	}{
+		{"missing dates", nil, 0, ChargeRequest{Basis: basis, Due: due}},
+		{"lowered due", nil, 20_00, valid},
+		{"invalid floor", func(p *countrypack.Pack) { p.Accounting.Refunds.InterestFloor = "invalid" }, 0, valid},
+		{"invalid annual cap", func(p *countrypack.Pack) { p.Accounting.Refunds.AnnualCap = "invalid" }, 0, valid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			copied := *pack
+			if tc.mutate != nil {
+				tc.mutate(&copied)
+			}
+			posting := refundInterestPosting{poster: journalPoster{pack: &copied}, posted: tc.posted}
+			if _, err := posting.credit(t.Context(), tc.request); err == nil {
+				t.Fatal("invalid credit input was accepted")
+			}
+		})
+	}
+}
+
+func TestRefundInterestPublishFailureRollsBackPayable(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -12500_00))
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	s.PublishInterest = func(context.Context, pgx.Tx, string, time.Time, RefundInterestCredited) error {
+		return domain.ErrUnavailable
+	}
+	in := reserveRefundForSetOff(t, p, s, "12500.00")
+	if _, err := s.Approve(t.Context(), p.service, approvalEvent, in); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, time.February, 10, 12, 0, 0, 0, time.UTC)
+	err := s.CreditInterest(t.Context(), p.service, "credit-publish-fail", at,
+		&paymentcontract.RefundInterestDue{Refund: in.Refund, DaysOfDelay: 5})
+	if !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("publish failure = %v", err)
+	}
+	assertPayableInterest(t, p, 12500_00, 0, 1, []int64{})
 }
 
 func assertInterestPayable(t *testing.T, p assessmentFixture, want int64, amounts []int64) {
