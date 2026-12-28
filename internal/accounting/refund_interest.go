@@ -103,7 +103,7 @@ func (p *refundInterestPosting) apply(ctx context.Context) error {
 		if err := p.post(ctx, result.CoversTo, delta); err != nil {
 			return err
 		}
-		fields = append(fields, "amount_minor", "interest_minor")
+		fields = append(fields, amountMinorKey, "interest_minor")
 	}
 	if err := p.update(ctx, result.Due.MinorUnits()); err != nil {
 		return err

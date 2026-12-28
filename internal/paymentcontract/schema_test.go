@@ -37,7 +37,7 @@ func (p *paymentClearedV2Probe) validate(v *validator) {
 func TestSchemasCoverActionsByVersion(t *testing.T) {
 	t.Parallel()
 	schemas := Schemas()
-	if len(schemas) != 13 || len(schemas[ActionPaymentCleared]) != 2 {
+	if len(schemas) != 14 || len(schemas[ActionPaymentCleared]) != 2 {
 		t.Fatalf("schemas = %+v", schemas)
 	}
 	if _, ok := schemas[ActionPaymentCleared][2]; !ok {

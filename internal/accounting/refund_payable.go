@@ -79,7 +79,7 @@ func (p *refundApproval) raisePayable(ctx context.Context) error {
 		return err
 	}
 	record := payableHistory(p.reference, p.eventID, p.root.reference, "", payableRaised, 1)
-	record.Metadata = map[string]any{voucherNumberKey: p.ready.VoucherNumber, "amount_minor": p.plan.Residual.MinorUnits()}
+	record.Metadata = map[string]any{voucherNumberKey: p.ready.VoucherNumber, amountMinorKey: p.plan.Residual.MinorUnits()}
 	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, record)
 }
 

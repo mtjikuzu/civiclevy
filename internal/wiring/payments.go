@@ -145,29 +145,38 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 		if err != nil {
 			return err
 		}
-		switch msg := in.(type) {
-		case *paymentcontract.RefundReservationRequested:
-			return refunds.Reserve(ctx, event.ID, msg)
-		case *paymentcontract.RefundInterestDue:
-			return refunds.CreditInterest(ctx, service, event.ID, event.Time, msg)
-		case *paymentcontract.RefundAmount:
-			_, err := refunds.Approve(ctx, service, event.ID, msg)
-			return err
-		case *paymentcontract.RefundDisbursed:
-			return refunds.Disburse(ctx, service, event.ID, msg)
-		case *paymentcontract.Refund:
-			return refunds.Return(ctx, service, event.ID, action, msg.RefundReference)
-		case *paymentcontract.RefundHoldReleased:
-			return holds.ReleaseRefund(ctx, event.ID, msg.CreditReference)
-		case *paymentcontract.PlanActivated, *paymentcontract.PlanTerminated:
-			return plans.Receive(ctx, service, event.ID, msg)
-		case *paymentcontract.PaymentProblemReported:
-			return problems.Receive(ctx, event.ID, msg)
-		case *paymentcontract.TouristRefundPaid:
-			return service.DispatchMovement(ctx, accounting.MovementInstruction{
-				Source: event.Source, Kind: accounting.TouristRefundKind, EventID: event.ID, Payment: in,
-			})
-		}
-		return nil
+		return routePaymentInstruction(ctx, event, action, in, service, problems, holds, refunds, plans)
 	})
+}
+
+func routePaymentInstruction(ctx context.Context, event delivery.Event, action string, in paymentcontract.Instruction,
+	service *accounting.Service, problems accounting.ProblemReceiver, holds accounting.Holds,
+	refunds accounting.RefundReservations, plans accounting.PlanActivations,
+) error {
+	switch msg := in.(type) {
+	case *paymentcontract.RefundReservationRequested:
+		return refunds.Reserve(ctx, event.ID, msg)
+	case *paymentcontract.RefundReservationReduced:
+		return refunds.Reduce(ctx, event.ID, msg)
+	case *paymentcontract.RefundInterestDue:
+		return refunds.CreditInterest(ctx, service, event.ID, event.Time, msg)
+	case *paymentcontract.RefundAmount:
+		_, err := refunds.Approve(ctx, service, event.ID, msg)
+		return err
+	case *paymentcontract.RefundDisbursed:
+		return refunds.Disburse(ctx, service, event.ID, msg)
+	case *paymentcontract.Refund:
+		return refunds.Return(ctx, service, event.ID, action, msg.RefundReference)
+	case *paymentcontract.RefundHoldReleased:
+		return holds.ReleaseRefund(ctx, event.ID, msg.CreditReference)
+	case *paymentcontract.PlanActivated, *paymentcontract.PlanTerminated:
+		return plans.Receive(ctx, service, event.ID, msg)
+	case *paymentcontract.PaymentProblemReported:
+		return problems.Receive(ctx, event.ID, msg)
+	case *paymentcontract.TouristRefundPaid:
+		return service.DispatchMovement(ctx, accounting.MovementInstruction{
+			Source: event.Source, Kind: accounting.TouristRefundKind, EventID: event.ID, Payment: in,
+		})
+	}
+	return nil
 }

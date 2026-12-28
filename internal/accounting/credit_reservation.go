@@ -130,11 +130,30 @@ func (s CreditReservations) closeReservation(ctx context.Context, tx pgx.Tx, r c
 	return s.history(ctx, tx, r, reservationActive, at)
 }
 
+// reduce lowers an active reservation to next and releases the difference.
+func (s CreditReservations) reduce(ctx context.Context, tx pgx.Tx, r creditReservation, next int64, at time.Time) error {
+	if next <= 0 || next >= r.amount {
+		return domain.ErrInvalid
+	}
+	previous := r.amount
+	if err := r.reduceAmount(ctx, tx, next); err != nil {
+		return err
+	}
+	r.amount = next
+	return audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
+		Target: fmt.Sprintf("CRR-%d", r.ID), TargetKind: reservationTarget, TargetRevision: r.Revision,
+		Action: reservationTarget + "_reduced", Actor: s.Actor, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
+		PreviousState: reservationActive, NextState: reservationActive, ChangedFields: []string{amountMinorKey},
+		Purpose: r.purpose, CorrelationReference: r.reference,
+		Metadata: map[string]any{"credit_id": r.creditID, amountMinorKey: next, "previous_amount_minor": previous},
+	})
+}
+
 func (s CreditReservations) history(ctx context.Context, tx pgx.Tx, r creditReservation, previous string, at time.Time) error {
 	return audit.NewWriter(clock.NewFixedClock(at)).WriteLocalHistory(ctx, tx, audit.HistoryRecord{
 		Target: fmt.Sprintf("CRR-%d", r.ID), TargetKind: reservationTarget, TargetRevision: r.Revision,
 		Action: reservationTarget + "_" + r.State, Actor: s.Actor, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		PreviousState: previous, NextState: r.State, Purpose: r.purpose, CorrelationReference: r.reference,
-		Metadata: map[string]any{"credit_id": r.creditID, "amount_minor": r.amount},
+		Metadata: map[string]any{"credit_id": r.creditID, amountMinorKey: r.amount},
 	})
 }

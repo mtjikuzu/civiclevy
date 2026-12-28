@@ -130,6 +130,7 @@ func TestPaymentsInstructionsReachAccounting(t *testing.T) {
 	httpSpec, _ := validateDocument(t)
 	for _, tc := range []struct{ action, subject, fields string }{
 		{"refund_reservation_requested", refundRef, `"refund_reference":"REF-2","account_reference":"ACC-1","amount":"25.5"`},
+		{"refund_reservation_reduced", refundRef, `"refund_reference":"REF-2","amount":"25.5"`},
 		{"refund_cancelled", refundRef, referenceOnly},
 		{"refund_hold_released", "CR-1", `"credit_reference":"CR-1"`},
 		{"refund_approved", refundRef, `"refund_reference":"REF-2","amount":"25.50"`},

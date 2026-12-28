@@ -143,6 +143,7 @@ func postPaymentsMessage(t *testing.T, h http.Handler, body, key string) *httpte
 
 const (
 	reserveRefund = `{"message":"refund_reservation_requested","refund_reference":"REF-1","account_reference":"ACC-1","amount":"3000"}`
+	reduceRefund  = `{"message":"refund_reservation_reduced","refund_reference":"REF-1","amount":"2000"}`
 	cancelRefund  = `{"message":"refund_cancelled","refund_reference":"REF-1"}`
 )
 
@@ -187,6 +188,20 @@ func assertRefundReservation(t *testing.T, h http.Handler, dispatcher *delivery.
 	}
 	if countRows(t, st, `SELECT count(*) FROM credit_balance WHERE available_minor=0 AND reserved_minor=150000`) != 2 {
 		t.Fatal("both credits must be reserved")
+	}
+	deliverInstruction(t, h, dispatcher, reduceRefund)
+	deliverInstruction(t, h, dispatcher, reduceRefund)
+	assertAccountingOutboxRows(t, st, "refund_reserved", 2)
+	err = st.QueryRow(t.Context(), `SELECT data FROM outbox WHERE subject='REF-1'
+		AND event_type='io.civiclevy.accounting.refund_reserved'
+		ORDER BY sequence DESC LIMIT 1`).Scan(&reply)
+	if err != nil || reply.RefundReference != "REF-1" || reply.AccountReference != "ACC-1" || reply.Amount != "2000.00" {
+		t.Fatalf("reduced refund reply = %+v, %v", reply, err)
+	}
+	var reserved, available int64
+	if err := st.QueryRow(t.Context(), `SELECT sum(reserved_minor),sum(available_minor) FROM credit_balance`).
+		Scan(&reserved, &available); err != nil || reserved != 200000 || available != 100000 {
+		t.Fatalf("credit totals after reduction = %d/%d, %v, want 200000/100000", reserved, available, err)
 	}
 	deliverInstruction(t, h, dispatcher, cancelRefund)
 	deliverInstruction(t, h, dispatcher, cancelRefund)

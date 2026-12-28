@@ -60,6 +60,15 @@ func loadReservation(ctx context.Context, tx pgx.Tx, id int64) (creditReservatio
 	return r, spent, err
 }
 
+func (r creditReservation) reduceAmount(ctx context.Context, tx pgx.Tx, minor int64) error {
+	tag, err := tx.Exec(ctx, `UPDATE credit_reservation SET amount_minor=$2
+		WHERE id=$1 AND state='active' AND revision=$3`, r.ID, minor, r.Revision)
+	if err == nil && tag.RowsAffected() != 1 {
+		return domain.ErrConflict
+	}
+	return err
+}
+
 func (r creditReservation) end(ctx context.Context, tx pgx.Tx, at time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE credit_reservation SET state=$2,revision=revision+1,ended_at=$3
 		WHERE id=$1 AND state='active' AND revision=$4`, r.ID, r.State, at, r.Revision-1)
