@@ -1,0 +1,408 @@
+package payments_test
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"testing"
+	"testing/fstest"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/payments"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+)
+
+const filingRuntimeRole = "civiclevy_filing_runtime"
+
+func TestPaymentsMigrations(t *testing.T) {
+	t.Parallel()
+	entries, err := fs.ReadDir(payments.Migrations(), ".")
+	if err != nil {
+		t.Fatalf("read payments migrations: %v", err)
+	}
+	want := []string{
+		"00001_payments_outbox.sql",
+		"00002_payments_module_boundary.sql",
+	}
+	assertMigrationNames(t, entries, want)
+	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
+		payments.VersionTable != "payments.goose_db_version" {
+		t.Fatalf("payments constants = %q/%q/%q",
+			payments.Schema, payments.RuntimeRole, payments.VersionTable)
+	}
+}
+
+func assertMigrationNames(t *testing.T, entries []fs.DirEntry, want []string) {
+	t.Helper()
+	if len(entries) != len(want) {
+		t.Fatalf("payments migrations = %v, want %v", entries, want)
+	}
+	for i, entry := range entries {
+		if entry.Name() != want[i] {
+			t.Fatalf("payments migration %d = %q, want %q", i, entry.Name(), want[i])
+		}
+	}
+}
+
+func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, err := payments.OpenStore(ctx, storetest.MigratedURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	assertCoreReadable(t, st)
+	before := migrationHistory(t, st)
+	for range 2 {
+		if err := st.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if version := schemaVersion(t, st); version != 2 {
+			t.Fatalf("payments version = %d, want 2", version)
+		}
+		if after := migrationHistory(t, st); after != before {
+			t.Fatalf("payments migration history changed from %s to %s", before, after)
+		}
+		assertCoreReadable(t, st)
+	}
+}
+
+func TestPaymentsRuntimeRoleBoundary(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := storetest.MigratedURL(t)
+	st, err := payments.OpenStore(ctx, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	if err := st.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertPaymentsSession(t, st)
+	var count int
+	if err := st.QueryRow(ctx, `SELECT count(*) FROM payments.outbox`).Scan(&count); err != nil {
+		t.Fatalf("Payments role reads its outbox: %v", err)
+	}
+	assertOtherModuleTablesRefused(t, st)
+	admin := connectAdmin(t, base)
+	assertPaymentsOwnershipAndRoles(t, admin)
+	assertPaymentsTableGrants(t, admin)
+	assertPaymentsCoreAccess(t, admin, st)
+}
+
+func assertPaymentsSession(t *testing.T, st *store.Store) {
+	t.Helper()
+	var currentUser, schema, path string
+	err := st.QueryRow(t.Context(),
+		`SELECT current_user, current_schema(), current_setting('search_path')`,
+	).Scan(&currentUser, &schema, &path)
+	if err != nil {
+		t.Fatalf("Payments session identity: %v", err)
+	}
+	if currentUser != payments.RuntimeRole || schema != payments.Schema ||
+		path != "payments, core" {
+		t.Fatalf("Payments session = %s/%s/%s", currentUser, schema, path)
+	}
+}
+
+func assertOtherModuleTablesRefused(t *testing.T, st *store.Store) {
+	t.Helper()
+	ctx := t.Context()
+	rows, err := st.Query(ctx, `
+		SELECT schemaname, tablename FROM pg_tables
+		WHERE schemaname IN ('accounting', 'filing', 'registry')
+		ORDER BY schemaname, tablename`)
+	if err != nil {
+		t.Fatalf("list other module tables: %v", err)
+	}
+	var tables []string
+	for rows.Next() {
+		var schema, table string
+		if err := rows.Scan(&schema, &table); err != nil {
+			rows.Close()
+			t.Fatalf("scan table: %v", err)
+		}
+		tables = append(tables, pgx.Identifier{schema, table}.Sanitize())
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate tables: %v", err)
+	}
+	if len(tables) == 0 {
+		t.Fatal("other module schemas have no tables to inspect")
+	}
+	for _, qualified := range tables {
+		var one int
+		err := st.QueryRow(ctx, "SELECT 1 FROM "+qualified+" LIMIT 1").Scan(&one)
+		if !permissionDenied(err) {
+			t.Fatalf("Payments role SELECT from %s = %v, want permission denied",
+				qualified, err)
+		}
+	}
+}
+
+func assertPaymentsOwnershipAndRoles(t *testing.T, admin *pgx.Conn) {
+	t.Helper()
+	owner := queryString(t, admin,
+		`SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'payments'`)
+	if owner != "civiclevy_owner" {
+		t.Fatalf("payments schema owner = %q, want civiclevy_owner", owner)
+	}
+	for _, role := range []string{
+		"civiclevy_runtime", filingRuntimeRole, "civiclevy_accounting_runtime",
+	} {
+		if queryBool(t, admin,
+			`SELECT has_schema_privilege($1, 'payments', 'USAGE')`, role) {
+			t.Fatalf("%s has USAGE on payments", role)
+		}
+		if queryBool(t, admin,
+			`SELECT has_table_privilege($1, 'payments.outbox', 'SELECT')`, role) {
+			t.Fatalf("%s can read payments.outbox", role)
+		}
+	}
+	if !queryBool(t, admin,
+		`SELECT has_schema_privilege($1, 'core', 'USAGE')`, payments.RuntimeRole) {
+		t.Fatal("Payments role has no USAGE on core")
+	}
+	for _, schema := range []string{"accounting", "filing", "registry", "public"} {
+		if queryBool(t, admin,
+			`SELECT has_schema_privilege($1, $2, 'USAGE')`, payments.RuntimeRole, schema) {
+			t.Fatalf("Payments role has USAGE on %s", schema)
+		}
+	}
+}
+
+func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
+	t.Helper()
+	for _, tc := range []struct {
+		table, privilege string
+		want             bool
+	}{
+		{"payments.outbox", "SELECT", true},
+		{"payments.outbox", "INSERT", true},
+		{"payments.outbox", "UPDATE", false},
+		{"payments.event_delivery", "UPDATE", true},
+		{"payments.goose_db_version", "SELECT", true},
+		{"payments.goose_db_version", "INSERT", false},
+	} {
+		got := queryBool(t, admin,
+			`SELECT has_table_privilege($1, $2, $3)`,
+			payments.RuntimeRole, tc.table, tc.privilege)
+		if got != tc.want {
+			t.Fatalf("%s %s = %t, want %t", tc.table, tc.privilege, got, tc.want)
+		}
+	}
+}
+
+func assertPaymentsCoreAccess(t *testing.T, admin *pgx.Conn, st *store.Store) {
+	t.Helper()
+	assertCoreReadable(t, st)
+	// Compare each grant, including append-only limits and future objects,
+	// with the Filing runtime role that shares the same core boundary.
+	const differences = `WITH objects AS (
+		SELECT oid, nspacl AS acl FROM pg_namespace WHERE nspname = 'core'
+		UNION ALL SELECT oid, relacl FROM pg_class WHERE relnamespace = 'core'::regnamespace
+		UNION ALL SELECT oid, proacl FROM pg_proc WHERE pronamespace = 'core'::regnamespace
+		UNION ALL SELECT oid, defaclacl FROM pg_default_acl WHERE defaclnamespace = 'core'::regnamespace
+	)
+	SELECT count(*) FROM (
+		SELECT oid, privilege_type, is_grantable FROM objects, aclexplode(acl)
+		WHERE grantee IN ($1::regrole, $2::regrole)
+		GROUP BY oid, privilege_type, is_grantable
+		HAVING count(DISTINCT grantee) <> 2
+	) AS unmatched`
+	if n := queryCount(t, admin, differences, payments.RuntimeRole, filingRuntimeRole); n != 0 {
+		t.Errorf("Payments and Filing differ on %d core privileges", n)
+	}
+}
+
+func assertCoreReadable(t *testing.T, st *store.Store) {
+	t.Helper()
+	var count int
+	for _, table := range []string{
+		"core.audit_record", "core.job_run", "core.idempotency_record",
+	} {
+		if err := st.QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&count); err != nil {
+			t.Fatalf("Payments role reads %s: %v", table, err)
+		}
+	}
+}
+
+func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	url := storetest.URL(t)
+	registry, err := store.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Init(ctx); err != nil {
+		registry.Close()
+		t.Fatal(err)
+	}
+	registry.Close()
+
+	legacy := openLegacyStore(t, url)
+	if version := schemaVersion(t, legacy); version != 1 {
+		t.Fatalf("simulation version = %d, want 1", version)
+	}
+	versionOne := migrationRow(t, legacy, 1)
+	if _, err := legacy.Exec(ctx, `INSERT INTO payments.outbox
+		(event_id, specversion, event_type, source, subject, revision, sequence,
+		 event_time, data, envelope)
+		VALUES ('evt-sim', '1.0', 'io.civiclevy.payments.payment_cleared',
+		 'urn:civiclevy:payments', 'PAY-SIM', 0, 1, '2027-01-01T00:00:00Z',
+		 '{"schema_id":"PaymentCleared","schema_version":1}'::jsonb,
+		 '{"id":"evt-sim"}'::jsonb)`); err != nil {
+		t.Fatalf("insert simulation outbox row: %v", err)
+	}
+
+	module, err := payments.OpenStore(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(module.Close)
+	if err := module.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if version := schemaVersion(t, module); version != 2 {
+		t.Fatalf("module version = %d, want 2", version)
+	}
+	if after := migrationRow(t, module, 1); after != versionOne {
+		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)
+	}
+	if next := migrationRow(t, module, 2); next.id <= versionOne.id {
+		t.Fatalf("migration 2 id = %d, want after migration 1 id %d",
+			next.id, versionOne.id)
+	}
+	assertOutboxRowKept(t, module)
+	assertCoreReadable(t, module)
+}
+
+func openLegacyStore(t *testing.T, url string) *store.Store {
+	t.Helper()
+	data, err := fs.ReadFile(payments.Migrations(), "00001_payments_outbox.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{
+		"00001_payments_outbox.sql": &fstest.MapFile{Data: data},
+	}
+	legacy, err := store.New(t.Context(), url,
+		store.WithSchema(payments.Schema),
+		store.WithRuntimeRole(payments.RuntimeRole),
+		store.WithVersionTable(payments.VersionTable),
+		store.WithMigrations(files),
+		store.WithSchemaBootstrap(payments.Schema),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(legacy.Close)
+	if err := legacy.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return legacy
+}
+
+func assertOutboxRowKept(t *testing.T, st *store.Store) {
+	t.Helper()
+	var eventID, subject, schemaID, schemaVersion string
+	err := st.QueryRow(t.Context(), `SELECT event_id, subject,
+		data->>'schema_id', data->>'schema_version'
+		FROM payments.outbox WHERE event_id = 'evt-sim'`).Scan(
+		&eventID, &subject, &schemaID, &schemaVersion)
+	if err != nil {
+		t.Fatalf("read simulation outbox row: %v", err)
+	}
+	if eventID != "evt-sim" || subject != "PAY-SIM" ||
+		schemaID != "PaymentCleared" || schemaVersion != "1" {
+		t.Fatalf("kept outbox row = %s/%s/%s/%s",
+			eventID, subject, schemaID, schemaVersion)
+	}
+}
+
+type migrationVersion struct {
+	id int64
+	at string
+}
+
+func migrationRow(t *testing.T, st *store.Store, version int64) migrationVersion {
+	t.Helper()
+	var row migrationVersion
+	err := st.QueryRow(t.Context(), `
+		SELECT id, tstamp::text FROM payments.goose_db_version
+		WHERE version_id = $1 AND is_applied`, version).Scan(&row.id, &row.at)
+	if err != nil {
+		t.Fatalf("read migration %d: %v", version, err)
+	}
+	return row
+}
+
+func schemaVersion(t *testing.T, st *store.Store) int64 {
+	t.Helper()
+	version, err := st.SchemaVersion(t.Context())
+	if err != nil {
+		t.Fatalf("SchemaVersion: %v", err)
+	}
+	return version
+}
+
+func migrationHistory(t *testing.T, st *store.Store) string {
+	t.Helper()
+	var history string
+	err := st.QueryRow(t.Context(),
+		`SELECT json_agg(v ORDER BY id)::text FROM payments.goose_db_version v`,
+	).Scan(&history)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return history
+}
+
+func connectAdmin(t *testing.T, raw string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	return conn
+}
+
+func queryString(t *testing.T, conn *pgx.Conn, query string, args ...any) string {
+	t.Helper()
+	var value string
+	if err := conn.QueryRow(t.Context(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return value
+}
+
+func queryBool(t *testing.T, conn *pgx.Conn, query string, args ...any) bool {
+	t.Helper()
+	var value bool
+	if err := conn.QueryRow(t.Context(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return value
+}
+
+func queryCount(t *testing.T, conn *pgx.Conn, query string, args ...any) int64 {
+	t.Helper()
+	var value int64
+	if err := conn.QueryRow(t.Context(), query, args...).Scan(&value); err != nil {
+		t.Fatalf("query %q: %v", query, err)
+	}
+	return value
+}
+
+func permissionDenied(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42501"
+}

@@ -16,12 +16,21 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/sender"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-// WithPaymentsStore supplies the simulated sender's own runtime pool.
+// OpenPaymentsStore opens a store on url whose connections switch to the
+// Payments runtime role and resolve payments before core. Callers apply
+// registry migrations first.
+func OpenPaymentsStore(ctx context.Context, url string, opts ...store.Option) (*store.Store, error) {
+	return paymentsmodule.OpenStore(ctx, url, opts...)
+}
+
+// WithPaymentsStore supplies the Payments schema store to the services
+// Build constructs.
 func WithPaymentsStore(st *store.Store) BuildOption {
 	return func(o *buildOptions) { o.paymentsStore = st }
 }

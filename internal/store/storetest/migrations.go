@@ -11,9 +11,9 @@ import (
 
 	accounting "github.com/mtjikuzu/civiclevy/internal/accounting/migrations"
 	filing "github.com/mtjikuzu/civiclevy/internal/filing/migrations"
+	payments "github.com/mtjikuzu/civiclevy/internal/payments/migrations"
 	audit "github.com/mtjikuzu/civiclevy/internal/simulated/audit/migrations"
 	enforcement "github.com/mtjikuzu/civiclevy/internal/simulated/enforcement/migrations"
-	payments "github.com/mtjikuzu/civiclevy/internal/simulated/payments/migrations"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -48,7 +48,7 @@ func (scope templateScope) modules() []module {
 			{schema: filing.Schema, files: filing.Files()},
 			{schema: accounting.Schema, files: accounting.Files(), grants: accounting.CoreAccess},
 			{schema: enforcement.Schema, files: enforcement.Files()},
-			{schema: payments.Schema, files: payments.Files()},
+			{schema: payments.Schema, files: payments.Files(), grants: payments.CoreAccess},
 			{schema: audit.Schema, files: audit.Files()},
 		}
 	}
@@ -77,7 +77,7 @@ func templateName(registry string, modules []module) (string, error) {
 		}
 		_, _ = fmt.Fprintf(h, "%s:%s\n", m.schema, digest)
 	}
-	_, _ = fmt.Fprintln(h, "layout:no-non-unique-indexes+accounting-core-access+compacted+estimates-reset")
+	_, _ = fmt.Fprintln(h, "layout:no-non-unique-indexes+accounting-core-access+payments-core-access+compacted+estimates-reset")
 	return fmt.Sprintf("%s%x", templatePrefix, h.Sum(nil)[:12]), nil
 }
 
@@ -91,8 +91,11 @@ func FreshModuleURL(t *testing.T, schema string, files fs.FS) string {
 		t.Fatalf(fatalFormat, err)
 	}
 	m := module{schema: schema, files: files}
-	if schema == accounting.Schema {
+	switch schema {
+	case accounting.Schema:
 		m.grants = accounting.CoreAccess
+	case payments.Schema:
+		m.grants = payments.CoreAccess
 	}
 	err = applyMigrations(t.Context(), u, moduleOptions(m)...)
 	if err != nil {

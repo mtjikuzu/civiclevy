@@ -323,11 +323,14 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 	}
 	var paymentsStore *store.Store
 	if environment[payments.ModeEnv] == payments.ModeSimulated {
-		paymentsStore, err = payments.OpenStore(t.Context(), dbURL)
+		paymentsStore, err = wiring.OpenPaymentsStore(t.Context(), dbURL)
 		if err != nil {
 			t.Fatalf("configure Payments store: %v", err)
 		}
 		t.Cleanup(paymentsStore.Close)
+		if err := paymentsStore.ApplyRuntimeGrants(t.Context()); err != nil {
+			t.Fatalf("apply Payments runtime grants: %v", err)
+		}
 	}
 	st, err := store.New(t.Context(), dbURL)
 	if err != nil {
