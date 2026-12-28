@@ -53,7 +53,7 @@ func (q WorkInFlightQuery) WorkInFlight(ctx context.Context, source string) ([]W
 	if q.Store == nil || q.Pack == nil || strings.TrimSpace(source) == "" {
 		return nil, ErrBalanceUnavailable
 	}
-	items := make([]WorkInFlightItem, 0)
+	var items []WorkInFlightItem
 	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, balanceIsolation); err != nil {
 			return err
@@ -62,15 +62,8 @@ func (q WorkInFlightQuery) WorkInFlight(ctx context.Context, source string) ([]W
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var item WorkInFlightItem
-			if err := rows.Scan(&item.Source, &item.Kind, &item.Reference); err != nil {
-				return err
-			}
-			items = append(items, item)
-		}
-		return rows.Err()
+		items, err = pgx.CollectRows(rows, pgx.RowToStructByPos[WorkInFlightItem])
+		return err
 	})
 	if err != nil {
 		return nil, balanceFailure(err)

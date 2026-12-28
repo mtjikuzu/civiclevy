@@ -126,6 +126,22 @@ func assertLedgerQueryEdgeCases(t *testing.T, p assessmentFixture, ledger Refund
 	if err == nil {
 		t.Fatal("invalid pack formatted refund ledger")
 	}
+	_, err = p.store.Exec(ctx, `INSERT INTO request (kind,taxpayer_reference,office,payload,amount_minor,maker)
+		VALUES ('refund',$1,'office','{"refund_reference":"REF-EMPTY"}',1,$2)`,
+		p.Taxpayer, paymentcontract.Source)
+	mustNoError(t, err)
+	empty, err := ledger.RefundLedger(ctx, "REF-EMPTY")
+	if err != nil || empty.Reservation != nil || empty.Payable != nil || empty.JournalLock.Held {
+		t.Fatalf("refund ledger without a reservation = %+v, %v", empty, err)
+	}
+	_, accountID := accountByRegistration(t, p, p.Registration)
+	_, err = p.store.Exec(ctx, `INSERT INTO refund_payable (refund_reference,account_id,amount_minor)
+		VALUES ('REF-EMPTY',$1,100)`, accountID)
+	mustNoError(t, err)
+	_, err = (RefundLedgerQuery{Store: p.store, Pack: &bad}).RefundLedger(ctx, "REF-EMPTY")
+	if err == nil {
+		t.Fatal("invalid pack formatted refund payable")
+	}
 }
 
 func TestReservableAccountsQueryPagesAccountsWithCredit(t *testing.T) {
@@ -136,6 +152,39 @@ func TestReservableAccountsQueryPagesAccountsWithCredit(t *testing.T) {
 	q := ReservableAccountsQuery{Store: p.store, Pack: p.Pack}
 	items, sizes, cursors := walkReservablePages(t, q, 50)
 	assertReservablePage(t, items, sizes, cursors, reserved)
+	seedMalformedAssessmentCredit(t, p, reserved)
+	if _, err := q.ReservableAccounts(t.Context(), "", 500); err == nil {
+		t.Fatal("malformed assessment credit was not reported")
+	}
+}
+
+func seedMalformedAssessmentCredit(t *testing.T, p assessmentFixture, account string) {
+	t.Helper()
+	_, err := p.store.Exec(t.Context(), `WITH account AS (
+		SELECT id FROM taxpayer_account WHERE account_reference=$1
+	), credit_row AS (
+		INSERT INTO credit (account_id, origin, origin_reference, effective_on, period_start, period_end)
+		SELECT id, 'assessment', 'BAD-REF', '2026-02-16', '2026-01-01', '2026-02-01' FROM account
+		RETURNING id, account_id
+	), seed_journal AS (
+		INSERT INTO ledger_journal (journal_reference, recorded_at, posting_period, actor, pack_version)
+		VALUES ('p0r-bad-credit-seed', $2, '2026-02', 'test', $3)
+		RETURNING id
+	), seed_entry AS (
+		INSERT INTO ledger_entry (journal_id, source, kind, business_reference, content_sha256, effective_on, currency)
+		SELECT id, 'urn:civiclevy:filing', 'assessment', 'P0R-BAD-ASSESSMENT', repeat('b',64), '2026-02-16', $4
+		FROM seed_journal
+		RETURNING id
+	), seed_debit AS (
+		INSERT INTO ledger_line (entry_id, line_no, ledger_account, side, amount_minor)
+		SELECT id, 1, '4100', 'debit', 10000 FROM seed_entry
+		RETURNING id
+	)
+	INSERT INTO ledger_line (entry_id, line_no, ledger_account, side, amount_minor, account_id, credit_id)
+	SELECT seed_entry.id, 2, '2100', 'credit', 10000, credit_row.account_id, credit_row.id
+	FROM seed_entry CROSS JOIN credit_row`,
+		account, p.Clock.Now(), p.Pack.Edition, p.Pack.Currency)
+	mustNoError(t, err)
 }
 
 func seedReservableAccounts(t *testing.T, p assessmentFixture, visible int, minor int64) string {
