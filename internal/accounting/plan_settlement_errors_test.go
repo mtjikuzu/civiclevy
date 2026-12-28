@@ -105,6 +105,14 @@ func TestPlanFactsReportEveryDatabaseFailure(t *testing.T) {
 		_, err := q.read(ctx, tx, account, cutoff)
 		return err
 	})
+	failEachCall(t, p, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := q.readInstalments(ctx, tx, planReference)
+		return err
+	})
+	failEachCall(t, p, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := q.readActiveInstalments(ctx, tx, account)
+		return err
+	})
 }
 
 func TestPlanSettlementReportsEveryDatabaseFailure(t *testing.T) {

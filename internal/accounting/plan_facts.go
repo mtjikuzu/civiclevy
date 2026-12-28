@@ -44,6 +44,23 @@ type PlanFactLiability struct {
 	OpenByComponent    map[string]string `json:"open_by_component"`
 }
 
+// States of an instalment in a plan's whole list.
+const (
+	PlanInstalmentOpen    = "open"
+	PlanInstalmentSettled = "settled"
+	PlanInstalmentUnwound = "unwound"
+)
+
+// PlanInstalment is one instalment of a plan with its derived number and
+// current state. Amount is the original capital and interest together.
+type PlanInstalment struct {
+	Number             int    `json:"number"`
+	LiabilityReference string `json:"liability_reference"`
+	DueDate            string `json:"due_date"`
+	Amount             string `json:"amount"`
+	State              string `json:"state"`
+}
+
 // PlanFactHold is a hold in force at the cutoff.
 type PlanFactHold struct {
 	HoldReference      string     `json:"hold_reference"`
@@ -77,6 +94,120 @@ func (q PlanFactsQuery) PlanFacts(ctx context.Context, account string, cutoff ti
 		return PlanFacts{}, balanceFailure(err)
 	}
 	return facts, nil
+}
+
+// PlanInstalments reads the whole instalment list of one plan reference in
+// instalment order, including settled and unwound instalments. A reference
+// with no instalments has an empty list.
+func (q PlanFactsQuery) PlanInstalments(ctx context.Context, planReference string) ([]PlanInstalment, error) {
+	if q.Store == nil || q.Pack == nil || strings.TrimSpace(planReference) == "" {
+		return nil, ErrBalanceUnavailable
+	}
+	var result []PlanInstalment
+	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		result, err = q.readInstalments(ctx, tx, planReference)
+		return err
+	})
+	if err != nil {
+		return nil, balanceFailure(err)
+	}
+	return result, nil
+}
+
+func (q PlanFactsQuery) readInstalments(ctx context.Context, tx pgx.Tx, planReference string) ([]PlanInstalment, error) {
+	if _, err := tx.Exec(ctx, balanceIsolation); err != nil {
+		return nil, err
+	}
+	if _, err := readBalanceSources(ctx, tx); err != nil {
+		return nil, err
+	}
+	return q.instalments(ctx, tx, 0, planReference)
+}
+
+// ActivePlanInstalments reads the whole instalment list of one account's
+// active plan in instalment order. An account with no active plan has an
+// empty list, and an unknown account is not found.
+func (q PlanFactsQuery) ActivePlanInstalments(ctx context.Context, account string) ([]PlanInstalment, error) {
+	if q.Store == nil || q.Pack == nil || strings.TrimSpace(account) == "" {
+		return nil, ErrBalanceUnavailable
+	}
+	var result []PlanInstalment
+	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		result, err = q.readActiveInstalments(ctx, tx, account)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, balanceFailure(err)
+	}
+	return result, nil
+}
+
+func (q PlanFactsQuery) readActiveInstalments(ctx context.Context, tx pgx.Tx, account string) ([]PlanInstalment, error) {
+	if _, err := tx.Exec(ctx, balanceIsolation); err != nil {
+		return nil, err
+	}
+	if _, err := readBalanceSources(ctx, tx); err != nil {
+		return nil, err
+	}
+	return q.activeInstalments(ctx, tx, account)
+}
+
+func (q PlanFactsQuery) activeInstalments(ctx context.Context, tx pgx.Tx, account string) ([]PlanInstalment, error) {
+	var accountID int64
+	err := tx.QueryRow(ctx, `SELECT id FROM taxpayer_account WHERE account_reference=$1 AND currency=$2`,
+		account, q.Pack.Currency).Scan(&accountID)
+	if err != nil {
+		return nil, err
+	}
+	var planReference string
+	err = tx.QueryRow(ctx, `SELECT plan_reference FROM plan_marker WHERE account_id=$1 AND state=$2`,
+		accountID, planStateActive).Scan(&planReference)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []PlanInstalment{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return q.instalments(ctx, tx, accountID, planReference)
+}
+
+// instalments numbers the plan's liabilities from their stored due order and
+// reads the latest due day, original amount and state of each.
+func (q PlanFactsQuery) instalments(ctx context.Context, tx pgx.Tx, accountID int64, planReference string) ([]PlanInstalment, error) {
+	rows, err := tx.Query(ctx, `SELECT row_number() OVER (ORDER BY l.period_start, l.id)::int,
+			l.liability_reference,
+			coalesce((SELECT due_on::text FROM liability_due_date WHERE liability_id=l.id
+				ORDER BY recorded_at DESC, id DESC LIMIT 1),''),
+			coalesce((SELECT sum(debit_minor) FROM liability_balance WHERE liability_id=l.id),0)::bigint,
+			CASE WHEN EXISTS (SELECT FROM ledger_entry re JOIN ledger_line rl ON rl.entry_id=re.id
+					WHERE rl.liability_id=l.id AND re.kind IN ($4,$5)) THEN 'unwound'
+				WHEN l.settlement='settled' THEN 'settled'
+				ELSE 'open' END
+		FROM liability l
+		WHERE l.origin=$2 AND l.origin_reference=$3 AND ($1::bigint=0 OR l.account_id=$1)
+		ORDER BY l.period_start, l.id`,
+		accountID, planKind, planReference, planCapitalReversalKind, planInterestReversal)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PlanInstalment, error) {
+		var item PlanInstalment
+		var amount int64
+		if err := row.Scan(&item.Number, &item.LiabilityReference, &item.DueDate, &amount, &item.State); err != nil {
+			return item, err
+		}
+		money, err := domain.NewMoney(q.Pack.Currency, q.Pack.FractionalDigits, amount)
+		if err != nil {
+			return item, err
+		}
+		item.Amount = money.String()
+		return item, nil
+	})
 }
 
 func (q PlanFactsQuery) read(ctx context.Context, tx pgx.Tx, account string, cutoff time.Time) (PlanFacts, error) {

@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
@@ -18,6 +19,7 @@ type LedgerFacts struct {
 	refundLedger       accounting.RefundLedgerQuery
 	workInFlight       accounting.WorkInFlightQuery
 	reservableAccounts accounting.ReservableAccountsQuery
+	planFacts          accounting.PlanFactsQuery
 }
 
 // NewLedgerFacts builds the ledger facts adapter from the Accounting store.
@@ -31,6 +33,7 @@ func NewLedgerFacts(st *store.Store, pack *countrypack.Pack) *LedgerFacts {
 		refundLedger:       accounting.RefundLedgerQuery{Store: st, Pack: pack},
 		workInFlight:       accounting.WorkInFlightQuery{Store: st, Pack: pack},
 		reservableAccounts: accounting.ReservableAccountsQuery{Store: st, Pack: pack},
+		planFacts:          accounting.PlanFactsQuery{Store: st, Pack: pack},
 	}
 }
 
@@ -106,4 +109,30 @@ func (f *LedgerFacts) ReservableAccounts(ctx context.Context,
 		return accounting.ReservableAccountPage{}, err
 	}
 	return f.reservableAccounts.ReservableAccounts(ctx, cursor, limit)
+}
+
+// PlanFacts returns one account's open liabilities, holds and active plan at
+// a recording cutoff.
+func (f *LedgerFacts) PlanFacts(ctx context.Context, account string, cutoff time.Time) (accounting.PlanFacts, error) {
+	if err := ctx.Err(); err != nil {
+		return accounting.PlanFacts{}, err
+	}
+	return f.planFacts.PlanFacts(ctx, account, cutoff)
+}
+
+// PlanInstalments returns the whole instalment list of one plan reference.
+func (f *LedgerFacts) PlanInstalments(ctx context.Context, planReference string) ([]accounting.PlanInstalment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return f.planFacts.PlanInstalments(ctx, planReference)
+}
+
+// ActivePlanInstalments returns the whole instalment list of an account's
+// active plan, empty when the account has no active plan.
+func (f *LedgerFacts) ActivePlanInstalments(ctx context.Context, account string) ([]accounting.PlanInstalment, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return f.planFacts.ActivePlanInstalments(ctx, account)
 }

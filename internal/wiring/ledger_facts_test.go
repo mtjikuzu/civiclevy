@@ -94,6 +94,33 @@ func TestLedgerFactsRefundQueriesRejectUnavailableInput(t *testing.T) {
 	}
 }
 
+func TestLedgerFactsPlanQueriesRejectUnavailableInput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	facts := NewLedgerFacts(nil, nil)
+	cutoff := time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)
+	if _, err := facts.PlanFacts(ctx, "ACC-1", cutoff); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("plan facts without store = %v", err)
+	}
+	if _, err := facts.PlanInstalments(ctx, "PLAN-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("plan instalments without store = %v", err)
+	}
+	if _, err := facts.ActivePlanInstalments(ctx, "ACC-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("active plan instalments without store = %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := facts.PlanFacts(cancelled, "ACC-1", cutoff); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled plan facts = %v", err)
+	}
+	if _, err := facts.PlanInstalments(cancelled, "PLAN-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled plan instalments = %v", err)
+	}
+	if _, err := facts.ActivePlanInstalments(cancelled, "ACC-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled active plan instalments = %v", err)
+	}
+}
+
 func TestLedgerFactsArrearsReport(t *testing.T) {
 	t.Parallel()
 	_, pack := wiringPack(t)
