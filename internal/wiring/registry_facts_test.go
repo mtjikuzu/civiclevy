@@ -1,0 +1,295 @@
+package wiring
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/payments"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
+)
+
+func TestPaymentsRegistryFactMapping(t *testing.T) {
+	t.Parallel()
+	cutoff := time.Date(2026, 2, 16, 12, 0, 0, 0, time.UTC)
+	ended := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{
+			"registration with dated facts",
+			paymentsRegistrationFacts(registration.Snapshot{
+				RegistrationReference: "REG-1", TaxpayerReference: "TP-1",
+				TIN: "000000012", Office: "A", Segment: "small",
+				OwnerPrincipal: "principal-owner", Eligibility: "eligible",
+				Date: "2026-02-16", Cutoff: cutoff,
+				DatedFacts: &registration.DatedFacts{
+					ParentState: "active", Type: "vat", Revision: 2, State: "active",
+					FIN: "VAT-ABC234", Frequency: "monthly",
+					EffectiveStart: "2026-01-01", EffectiveEnd: "", Dormant: false, Exempt: false,
+				},
+			}),
+			payments.RegistrationFacts{
+				RegistrationReference: "REG-1", TaxpayerReference: "TP-1",
+				TIN: "000000012", TaxType: "vat", FIN: "VAT-ABC234", Office: "A",
+				Segment: "small", OwnerPrincipal: "principal-owner",
+				Eligibility: "eligible", ParentState: "active", State: "active",
+				Frequency: "monthly", EffectiveStart: "2026-01-01",
+				Revision: 2, Date: "2026-02-16", Cutoff: cutoff,
+			},
+		},
+		{
+			"registration without dated facts",
+			paymentsRegistrationFacts(registration.Snapshot{
+				RegistrationReference: "REG-2", Eligibility: "missing_evidence",
+			}),
+			payments.RegistrationFacts{
+				RegistrationReference: "REG-2", Eligibility: "missing_evidence",
+			},
+		},
+		{
+			"account scope",
+			paymentsAccountScope("principal-owner", []registration.MandateSnapshot{{
+				MandateReference: "M-1", ClientReference: "TP-1",
+				RepresentativeReference: "REP-1", RepresentativePrincipal: "principal-agent",
+				Actions: []string{"read_account"}, TaxTypes: []string{"vat"},
+				ValidFrom: "2026-01-01", ValidUntil: "2027-01-01",
+				State: "ended", EndedAt: &ended, Revision: 3,
+			}}),
+			payments.AccountScope{
+				Owner: domain.PrincipalID("principal-owner"),
+				Mandates: []payments.AccountMandate{{
+					Reference: "M-1", Client: "TP-1", Representative: "REP-1",
+					RepresentativePrincipal: domain.PrincipalID("principal-agent"),
+					Actions:                 []string{"read_account"}, TaxTypes: []string{"vat"},
+					ValidFrom: "2026-01-01", ValidUntil: "2027-01-01",
+					State: "ended", EndedAt: &ended, Revision: 3,
+				}},
+			},
+		},
+		{
+			"empty account scope",
+			paymentsAccountScope("", nil),
+			payments.AccountScope{Mandates: []payments.AccountMandate{}},
+		},
+		{
+			"closure refund requests",
+			paymentsClosureRefundRequests([]registration.DeregistrationRefundRequest{{
+				CaseReference: "CASE-1", Registration: "REG-1", Reference: "REF-1",
+				TaxType: "vat", Amount: "50.00", State: "requested",
+			}}),
+			[]payments.ClosureRefundRequest{{
+				CaseReference: "CASE-1", Registration: "REG-1",
+				RefundReference: "REF-1", TaxType: "vat", Amount: "50.00",
+			}},
+		},
+		{
+			"empty closure refund requests",
+			paymentsClosureRefundRequests(nil),
+			[]payments.ClosureRefundRequest{},
+		},
+	}
+	for _, tc := range cases {
+		if !reflect.DeepEqual(tc.got, tc.want) {
+			t.Errorf("%s = %#v, want %#v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+type fakeRegistryFactsSource struct {
+	snapshot          registration.Snapshot
+	snapshotErr       error
+	snapshotRequestID string
+	snapshotReference string
+	owner             domain.PrincipalID
+	mandates          []registration.MandateSnapshot
+	scopeErr          error
+	scopeTaxpayer     string
+	scopeActor        domain.PrincipalID
+	vatStatus         string
+	vatErr            error
+	vatNumber         string
+	displayName       string
+	displayErr        error
+	displayTaxpayer   string
+	refunds           []registration.DeregistrationRefundRequest
+	refundsErr        error
+}
+
+func (f *fakeRegistryFactsSource) RegistrationSnapshotForService(_ context.Context,
+	requestID, ref string,
+) (registration.Snapshot, error) {
+	f.snapshotRequestID, f.snapshotReference = requestID, ref
+	return f.snapshot, f.snapshotErr
+}
+
+func (f *fakeRegistryFactsSource) AccountScopeForService(_ context.Context,
+	taxpayer string, actor domain.PrincipalID,
+) (domain.PrincipalID, []registration.MandateSnapshot, error) {
+	f.scopeTaxpayer, f.scopeActor = taxpayer, actor
+	return f.owner, f.mandates, f.scopeErr
+}
+
+func (f *fakeRegistryFactsSource) SellerVATStatusForService(_ context.Context,
+	number string,
+) (string, error) {
+	f.vatNumber = number
+	return f.vatStatus, f.vatErr
+}
+
+func (f *fakeRegistryFactsSource) PayerDisplayNameForService(_ context.Context,
+	taxpayer string,
+) (string, error) {
+	f.displayTaxpayer = taxpayer
+	return f.displayName, f.displayErr
+}
+
+func (f *fakeRegistryFactsSource) OpenClosureRefundRequestsForService(
+	_ context.Context,
+) ([]registration.DeregistrationRefundRequest, error) {
+	return f.refunds, f.refundsErr
+}
+
+func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
+	t.Parallel()
+	cutoff := time.Date(2026, 2, 16, 12, 0, 0, 0, time.UTC)
+	source := &fakeRegistryFactsSource{
+		snapshot: registration.Snapshot{
+			RegistrationReference: "REG-1", TaxpayerReference: "TP-1", TIN: "000000012",
+			Office: "A", Segment: "small", Eligibility: "eligible",
+			Date: "2026-02-16", Cutoff: cutoff,
+			DatedFacts: &registration.DatedFacts{
+				Type: "vat", State: "active", ParentState: "active",
+				Revision: 2, EffectiveStart: "2026-01-01",
+			},
+		},
+		owner:       "principal-owner",
+		mandates:    []registration.MandateSnapshot{{MandateReference: "M-1", ClientReference: "TP-1", RepresentativePrincipal: "principal-agent", Actions: []string{"read_account"}, State: "accepted"}},
+		vatStatus:   registration.VATStatusActive,
+		displayName: "Ada L.",
+		refunds:     []registration.DeregistrationRefundRequest{{CaseReference: "CASE-1", Registration: "REG-1", Reference: "REF-1", TaxType: "vat", Amount: "50.00"}},
+	}
+	facts := NewRegistryFacts(source)
+
+	reg, err := facts.Registration(t.Context(), "REG-1")
+	if err != nil || reg.RegistrationReference != "REG-1" || reg.Office != "A" ||
+		reg.Segment != "small" || reg.TaxType != "vat" || reg.State != "active" ||
+		reg.Revision != 2 || !reg.Cutoff.Equal(cutoff) ||
+		source.snapshotRequestID != "payments-facts:REG-1" || source.snapshotReference != "REG-1" {
+		t.Fatalf("registration facts = %+v, %v; request %q/%q", reg, err,
+			source.snapshotRequestID, source.snapshotReference)
+	}
+	scope, err := facts.AccountScope(t.Context(), "TP-1", "principal-agent")
+	if err != nil || scope.Owner != "principal-owner" || len(scope.Mandates) != 1 ||
+		scope.Mandates[0].Reference != "M-1" || scope.Mandates[0].RepresentativePrincipal != "principal-agent" ||
+		source.scopeTaxpayer != "TP-1" || source.scopeActor != "principal-agent" {
+		t.Fatalf("account scope = %+v, %v", scope, err)
+	}
+	status, err := facts.SellerVATStatus(t.Context(), "VAT-ABC234")
+	if err != nil || status != payments.VATStatusActive || source.vatNumber != "VAT-ABC234" {
+		t.Fatalf("seller VAT status = %q, %v; number %q", status, err, source.vatNumber)
+	}
+	name, err := facts.PayerDisplayName(t.Context(), "TP-1")
+	if err != nil || name != "Ada L." || source.displayTaxpayer != "TP-1" {
+		t.Fatalf("payer display name = %q, %v; taxpayer %q", name, err, source.displayTaxpayer)
+	}
+	refunds, err := facts.OpenClosureRefundRequests(t.Context())
+	if err != nil || !reflect.DeepEqual(refunds, []payments.ClosureRefundRequest{{
+		CaseReference: "CASE-1", Registration: "REG-1", RefundReference: "REF-1",
+		TaxType: "vat", Amount: "50.00",
+	}}) {
+		t.Fatalf("open closure refund requests = %+v, %v", refunds, err)
+	}
+}
+
+type registryFactLookup struct {
+	name string
+	run  func(*RegistryFacts, context.Context) error
+}
+
+var registryFactLookups = []registryFactLookup{
+	{"registration", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.Registration(c, "REG-1")
+		return err
+	}},
+	{"account scope", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.AccountScope(c, "TP-1", "principal-1")
+		return err
+	}},
+	{"seller VAT status", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.SellerVATStatus(c, "VAT-1")
+		return err
+	}},
+	{"payer display name", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.PayerDisplayName(c, "TP-1")
+		return err
+	}},
+	{"open closure refund requests", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.OpenClosureRefundRequests(c)
+		return err
+	}},
+}
+
+func TestRegistryFactsAdapterRejectsUnavailableInput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name string
+		fact *RegistryFacts
+	}{
+		{"nil adapter", nil},
+		{"nil source", NewRegistryFacts(nil)},
+		{"zero adapter", &RegistryFacts{}},
+	} {
+		for _, lookup := range registryFactLookups {
+			if err := lookup.run(tc.fact, ctx); err == nil {
+				t.Errorf("%s %s succeeded", tc.name, lookup.name)
+			}
+		}
+	}
+}
+
+func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	sentinel := errors.New("registry source failed")
+	source := &fakeRegistryFactsSource{
+		snapshotErr: sentinel, scopeErr: sentinel, vatErr: sentinel,
+		displayErr: sentinel, refundsErr: sentinel,
+	}
+	facts := NewRegistryFacts(source)
+	for _, lookup := range registryFactLookups {
+		if err := lookup.run(facts, ctx); !errors.Is(err, sentinel) {
+			t.Errorf("%s error = %v, want source error", lookup.name, err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		run  func() error
+	}{
+		{"registration", func() error { _, err := facts.Registration(ctx, ""); return err }},
+		{"account scope", func() error { _, err := facts.AccountScope(ctx, "", "principal-1"); return err }},
+	} {
+		if err := tc.run(); err == nil || errors.Is(err, sentinel) {
+			t.Errorf("%s blank input = %v, want validation error", tc.name, err)
+		}
+	}
+}
+
+func TestRegistryFactsAdapterHonoursCancellation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	facts := NewRegistryFacts(&fakeRegistryFactsSource{})
+	for _, lookup := range registryFactLookups {
+		if err := lookup.run(facts, cancelled); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s on cancelled context = %v, want context canceled", lookup.name, err)
+		}
+	}
+}

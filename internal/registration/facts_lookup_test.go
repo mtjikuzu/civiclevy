@@ -1,0 +1,187 @@
+package registration
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+func TestSellerVATStatusRules(t *testing.T) {
+	t.Parallel()
+	const day = "2026-06-01"
+	cases := []struct {
+		name, parent, state, start, end, want string
+	}{
+		{"active", TaxpayerStatusActive, TypeRegistrationStateActive, "2026-01-01", "", VATStatusActive},
+		{"type suspended", TaxpayerStatusActive, TypeRegistrationStateSuspended, "2026-01-01", "", VATStatusSuspended},
+		{"parent suspended", TaxpayerStatusSuspended, TypeRegistrationStateActive, "2026-01-01", "", VATStatusSuspended},
+		{"closed", TaxpayerStatusActive, TypeRegistrationStateClosed, "2026-01-01", "", VATStatusDeregistered},
+		{"charged ended", TaxpayerStatusActive, TypeRegistrationStateActive, "2026-01-01", day, VATStatusDeregistered},
+		{"not yet started", TaxpayerStatusActive, TypeRegistrationStateActive, "2026-06-02", "", VATStatusInactive},
+		{"approved but inactive", TaxpayerStatusActive, TypeRegistrationStateApproved, "2026-01-01", "", VATStatusInactive},
+		{"parent dormant", TaxpayerStatusDormant, TypeRegistrationStateActive, "2026-01-01", "", VATStatusInactive},
+		{"parent deregistered", TaxpayerStatusDeregistered, TypeRegistrationStateActive, "2026-01-01", "", VATStatusDeregistered},
+	}
+	for _, tc := range cases {
+		if got := sellerVATStatus(tc.parent, tc.state, tc.start, tc.end, day); got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSellerVATStatusForServiceReadsRegistrationNumber(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	verifiedTurnoverProof(t, s, app.Reference)
+	vat := f0oActivateTypes(t, s, app.Taxpayer.TIN, "vat")["vat"]
+	number := scalarString(t, s.store,
+		`SELECT fin FROM type_registration WHERE reference = $1`, vat.Reference)
+	if number == "" {
+		t.Fatal("activated VAT registration has no VAT registration number")
+	}
+	status, err := s.svc.SellerVATStatusForService(t.Context(), number)
+	if err != nil || status != VATStatusActive {
+		t.Fatalf("seller VAT status = %q, %v", status, err)
+	}
+	if _, err := s.store.Exec(t.Context(),
+		`UPDATE type_registration SET state = 'closed', effective_end = $2 WHERE reference = $1`,
+		vat.Reference, fixedInstant.Format(time.DateOnly)); err != nil {
+		t.Fatalf("close VAT registration: %v", err)
+	}
+	status, err = s.svc.SellerVATStatusForService(t.Context(), number)
+	if err != nil || status != VATStatusDeregistered {
+		t.Fatalf("closed seller VAT status = %q, %v", status, err)
+	}
+	unknown, err := s.svc.SellerVATStatusForService(t.Context(), "VAT-UNKNOWN234")
+	if err != nil || unknown != VATStatusInactive {
+		t.Fatalf("unknown seller VAT status = %q, %v", unknown, err)
+	}
+	if _, err := s.svc.SellerVATStatusForService(t.Context(), " "); err == nil {
+		t.Fatal("blank registration number succeeded")
+	}
+}
+
+func TestPayerDisplayNameForServiceMasksBusinessName(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveNewProfile(t, s, "organisation", validOrganisation())
+	got, err := s.svc.PayerDisplayNameForService(t.Context(), app.TaxpayerRef)
+	if err != nil {
+		t.Fatalf("PayerDisplayNameForService: %v", err)
+	}
+	if got != "Example H. L." {
+		t.Fatalf("masked display name = %q, want %q", got, "Example H. L.")
+	}
+	if _, err := s.svc.PayerDisplayNameForService(t.Context(), "taxpayer-unknown"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown payer error = %v, want not found", err)
+	}
+	if _, err := s.svc.PayerDisplayNameForService(t.Context(), ""); err == nil {
+		t.Fatal("blank payer reference succeeded")
+	}
+}
+
+func TestOpenClosureRefundRequestsForServiceListsOnlyUnconfirmed(t *testing.T) {
+	t.Parallel()
+	fx := newE4cFixtureWithoutBalance(t, "000000981", "Cleo", "Lake")
+	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("50.00"))
+	statusReq := e4cProposeDeregistration(t, fx, "CESS-P0I-1")
+	e4cRunDaily(t, fx, "p0i-daily")
+
+	requests, err := fx.s.svc.OpenClosureRefundRequestsForService(t.Context())
+	if err != nil {
+		t.Fatalf("OpenClosureRefundRequestsForService: %v", err)
+	}
+	refundRef := statusReq.Reference + "-refund-vat"
+	if len(requests) != 1 {
+		t.Fatalf("open closure refund requests = %+v, want one", requests)
+	}
+	request := requests[0]
+	if request.CaseReference != statusReq.Reference ||
+		request.Registration != fx.vat.Reference ||
+		request.Reference != refundRef || request.TaxType != "vat" ||
+		request.Amount != "50.00" || request.State != DeregistrationRefundStateRequested {
+		t.Fatalf("open closure refund request = %+v", request)
+	}
+
+	settled := e4cSettle(t, fx, tokenService, fx.vat.Reference, statusReq.Reference, refundRef, "")
+	assertStatus(t, settled, http.StatusOK)
+	open, err := fx.s.svc.OpenClosureRefundRequestsForService(t.Context())
+	if err != nil || len(open) != 0 || open == nil {
+		t.Fatalf("open requests after confirmation = %#v, %v; want empty non-nil", open, err)
+	}
+}
+
+func TestAccountScopeForServiceOmitsUngrantedMandateAction(t *testing.T) {
+	t.Parallel()
+	s := newTestServerWithPack(t, e8aTestPack(t))
+	mc := useMutableClock(t, s)
+	client := e8aApprove(t, s, e12eProfile("000000002", "Ada", "Lovelace"))
+	rep := e8bApproveAs(t, s, tokenOther, e12eProfile("000000009", "Grace", "Hopper"))
+	agent := e8bRegisterAgent(t, s, tokenOther, rep.Taxpayer.TIN, "PR-000001")
+	mc.Set(time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC))
+	offer := s.request(t, tokenOwner, http.MethodPost, e8bMandatePath(client.Taxpayer.TIN),
+		mustJSON(t, map[string]any{
+			"representative": agent.Reference,
+			"actions":        []string{"read_account"},
+			"tax_types":      []string{"vat"},
+			"valid_from":     "2026-05-01",
+			"valid_until":    "2027-05-01",
+		}), "")
+	assertStatus(t, offer, http.StatusOK)
+	accepted := decodeMandate(t, offer.Body.Bytes())
+	mc.Set(time.Date(2026, 5, 3, 10, 0, 0, 0, time.UTC))
+	assertStatus(t, s.request(t, tokenOther, http.MethodPost,
+		e8bMandatePath(client.Taxpayer.TIN)+"/"+accepted.Reference+"/accept", `{}`, ""), http.StatusOK)
+
+	owner, mandates, err := s.svc.AccountScopeForService(t.Context(), accepted.Client,
+		f4aRepresentativePrincipal)
+	if err != nil || string(owner) != "principal-owner" || len(mandates) != 1 {
+		t.Fatalf("account scope = %s %+v, %v", owner, mandates, err)
+	}
+	if !slices.Equal(mandates[0].Actions, []string{"read_account"}) ||
+		slices.Contains(mandates[0].Actions, "request_refund") {
+		t.Fatalf("mandate actions = %v, want only read_account", mandates[0].Actions)
+	}
+}
+
+func TestRegistryFactLookupsRejectUnavailableInput(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	var nilSvc *Service
+	unavailable := []struct {
+		name string
+		run  func(*Service, context.Context) error
+	}{
+		{"seller VAT status", func(svc *Service, c context.Context) error {
+			_, err := svc.SellerVATStatusForService(c, "VAT-1")
+			return err
+		}},
+		{"payer display name", func(svc *Service, c context.Context) error {
+			_, err := svc.PayerDisplayNameForService(c, "TP-1")
+			return err
+		}},
+		{"open closure refund requests", func(svc *Service, c context.Context) error {
+			_, err := svc.OpenClosureRefundRequestsForService(c)
+			return err
+		}},
+	}
+	for _, tc := range unavailable {
+		if err := tc.run(nilSvc, ctx); err == nil {
+			t.Errorf("%s without service succeeded", tc.name)
+		}
+	}
+	s := newTestServer(t)
+	for _, tc := range unavailable {
+		if err := tc.run(s.svc, cancelled); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s on cancelled context = %v, want context canceled", tc.name, err)
+		}
+	}
+}
