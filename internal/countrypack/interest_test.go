@@ -98,9 +98,9 @@ func TestRefundPolicy(t *testing.T) {
 	if err != nil || floor != 0 {
 		t.Fatalf("reference interest floor = %d, %v", floor, err)
 	}
-	cap, err := refunds.AnnualCapMinor(p)
-	if err != nil || cap != 0 {
-		t.Fatalf("reference annual cap = %d, %v", cap, err)
+	capMinor, err := refunds.AnnualCapMinor(p)
+	if err != nil || capMinor != 0 {
+		t.Fatalf("reference annual cap = %d, %v", capMinor, err)
 	}
 	for field, value := range map[string]any{"ageLimitDays": 0, "interestRates": nil} {
 		_, err := loadMutated(t, func(m map[string]any) {
@@ -123,9 +123,9 @@ func TestRefundPolicyLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	floor, err := p.Accounting.Refunds.InterestFloorMinor(p)
-	cap, err2 := p.Accounting.Refunds.AnnualCapMinor(p)
-	if err != nil || err2 != nil || floor != 100 || cap != 10000 {
-		t.Fatalf("refund limits = %d/%d, %v/%v", floor, cap, err, err2)
+	capMinor, err2 := p.Accounting.Refunds.AnnualCapMinor(p)
+	if err != nil || err2 != nil || floor != 100 || capMinor != 10000 {
+		t.Fatalf("refund limits = %d/%d, %v/%v", floor, capMinor, err, err2)
 	}
 	omitted, err := loadMutated(t, func(m map[string]any) {
 		refunds := obj(obj(m, "accounting"), "refunds")

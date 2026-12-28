@@ -98,15 +98,6 @@ func (p *refundInterestPosting) apply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	delta, err := result.remainder(pack, p.posted)
-	if err != nil {
-		return err
-	}
-	// Extending the same principal at nonnegative rates cannot reduce
-	// accrued interest. Never lower a payable without an inverse posting.
-	if delta.MinorUnits() < 0 {
-		return errors.New("refund interest decreased for a longer delay")
-	}
 	credited, err := p.credit(ctx, result)
 	if err != nil {
 		return err
@@ -148,16 +139,25 @@ func (p *refundInterestPosting) apply(ctx context.Context) error {
 
 func (p refundInterestPosting) credit(ctx context.Context, result ChargeRequest) (int64, error) {
 	pack := p.poster.pack
+	delta, err := result.remainder(pack, p.posted)
+	if err != nil {
+		return 0, err
+	}
+	// Extending the same principal at nonnegative rates cannot reduce
+	// accrued interest. Never lower a payable without an inverse posting.
+	if delta.MinorUnits() < 0 {
+		return 0, errors.New("refund interest decreased for a longer delay")
+	}
 	floor, err := pack.Accounting.Refunds.InterestFloorMinor(pack)
 	if err != nil {
 		return 0, err
 	}
-	cap, err := pack.Accounting.Refunds.AnnualCapMinor(pack)
+	yearlyCap, err := pack.Accounting.Refunds.AnnualCapMinor(pack)
 	if err != nil {
 		return 0, err
 	}
 	var creditedThisYear int64
-	if cap > 0 {
+	if yearlyCap > 0 {
 		day, err := time.Parse(time.DateOnly, result.CoversTo)
 		if err != nil {
 			return 0, err
@@ -167,7 +167,7 @@ func (p refundInterestPosting) credit(ctx context.Context, result ChargeRequest)
 			return 0, err
 		}
 	}
-	return refundInterestCredit(result.Due.MinorUnits(), p.posted, floor, cap, creditedThisYear), nil
+	return refundInterestCredit(result.Due.MinorUnits(), p.posted, floor, yearlyCap, creditedThisYear), nil
 }
 
 func (p refundInterestPosting) creditedReply(pack *countrypack.Pack, total int64) (RefundInterestCredited, error) {
