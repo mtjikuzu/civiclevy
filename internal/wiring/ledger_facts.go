@@ -10,12 +10,20 @@ import (
 
 // LedgerFacts adapts Accounting's published queries for other modules.
 type LedgerFacts struct {
-	lines accounting.BankStatementLinesQuery
+	lines        accounting.BankStatementLinesQuery
+	reservable   accounting.ReservableCreditQuery
+	journalLock  accounting.JournalLockQuery
+	returnCredit accounting.ReturnCreditQuery
 }
 
 // NewLedgerFacts builds the ledger facts adapter from the Accounting store.
 func NewLedgerFacts(st *store.Store, pack *countrypack.Pack) *LedgerFacts {
-	return &LedgerFacts{lines: accounting.BankStatementLinesQuery{Store: st, Pack: pack}}
+	return &LedgerFacts{
+		lines:        accounting.BankStatementLinesQuery{Store: st, Pack: pack},
+		reservable:   accounting.ReservableCreditQuery{Store: st, Pack: pack},
+		journalLock:  accounting.JournalLockQuery{Store: st, Pack: pack},
+		returnCredit: accounting.ReturnCreditQuery{Store: st, Pack: pack},
+	}
 }
 
 // BankStatementLines returns one bank account's lines after the given line id.
@@ -26,4 +34,31 @@ func (f *LedgerFacts) BankStatementLines(ctx context.Context,
 		return nil, err
 	}
 	return f.lines.BankStatementLines(ctx, bankAccount, afterLineID)
+}
+
+// ReservableCredit returns the credit a refund reservation can take on one
+// account, split into lots free of a hold and lots under a hold.
+func (f *LedgerFacts) ReservableCredit(ctx context.Context, account string) (accounting.ReservableCredit, error) {
+	if err := ctx.Err(); err != nil {
+		return accounting.ReservableCredit{}, err
+	}
+	return f.reservable.ReservableCredit(ctx, account)
+}
+
+// JournalLock returns whether an open root journal request holds the
+// taxpayer's lock and names the request.
+func (f *LedgerFacts) JournalLock(ctx context.Context, taxpayer string) (accounting.JournalLockFacts, error) {
+	if err := ctx.Err(); err != nil {
+		return accounting.JournalLockFacts{}, err
+	}
+	return f.journalLock.JournalLock(ctx, taxpayer)
+}
+
+// ReturnCredit returns the credit posted for one return version and whether a
+// verification hold stands on it.
+func (f *LedgerFacts) ReturnCredit(ctx context.Context, returnReference string, version int) (accounting.ReturnCredit, error) {
+	if err := ctx.Err(); err != nil {
+		return accounting.ReturnCredit{}, err
+	}
+	return f.returnCredit.ReturnCredit(ctx, returnReference, version)
 }
