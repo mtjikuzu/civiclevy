@@ -63,6 +63,15 @@ func TestLedgerFactsRefundQueriesRejectUnavailableInput(t *testing.T) {
 	if _, err := facts.ReturnCredit(ctx, "RET-1", 1); !errors.Is(err, accounting.ErrBalanceUnavailable) {
 		t.Fatalf("return credit without store = %v", err)
 	}
+	if _, err := facts.RefundLedger(ctx, "REF-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("refund ledger without store = %v", err)
+	}
+	if _, err := facts.WorkInFlight(ctx, "urn:civiclevy:payments"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("work in flight without store = %v", err)
+	}
+	if _, err := facts.ReservableAccounts(ctx, "", 50); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("reservable accounts without store = %v", err)
+	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := facts.ReservableCredit(cancelled, "ACC-1"); !errors.Is(err, context.Canceled) {
@@ -73,6 +82,15 @@ func TestLedgerFactsRefundQueriesRejectUnavailableInput(t *testing.T) {
 	}
 	if _, err := facts.ReturnCredit(cancelled, "RET-1", 1); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled return credit = %v", err)
+	}
+	if _, err := facts.RefundLedger(cancelled, "REF-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled refund ledger = %v", err)
+	}
+	if _, err := facts.WorkInFlight(cancelled, "urn:civiclevy:payments"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled work in flight = %v", err)
+	}
+	if _, err := facts.ReservableAccounts(cancelled, "", 50); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled reservable accounts = %v", err)
 	}
 }
 

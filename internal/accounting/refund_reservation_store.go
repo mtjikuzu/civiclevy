@@ -71,9 +71,9 @@ type refundCredit struct {
 func refundCredits(ctx context.Context, tx pgx.Tx, accountID int64) ([]refundCredit, error) {
 	rows, err := tx.Query(ctx, `SELECT c.id,c.credit_reference,b.available_minor,c.origin,c.origin_reference,
 		h.credit_id IS NOT NULL
-		FROM credit c JOIN credit_balance b ON b.credit_id=c.id
+		FROM `+reservableLots+`
 		LEFT JOIN accounting.hold h ON h.credit_id=c.id AND h.state='active'
-		WHERE c.account_id=$1 AND c.earmark IS NULL AND b.available_minor>0
+		WHERE c.account_id=$1 AND `+reservableLotFilter+`
 		ORDER BY h.credit_id IS NOT NULL,c.effective_on,c.id`, accountID)
 	if err != nil {
 		return nil, err
