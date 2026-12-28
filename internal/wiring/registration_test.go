@@ -9,18 +9,18 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestTaxpayerAllocatorWiresRegistrationSeam(t *testing.T) {
 	t.Parallel()
 	instant := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

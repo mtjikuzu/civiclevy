@@ -16,13 +16,14 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestAccountReadScope(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	c := clock.NewFixedClock(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC))
-	p, err := countrypack.Default(c)
+	p, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,7 @@ func checkReadAudit(t *testing.T, st *Store, id, action, target, outcome string)
 func TestAccountMandateScope(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC))
-	p, err := countrypack.Default(c)
+	p, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,11 +11,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func datedInterestPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 2, 16, 12, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 2, 16, 12, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatal(err)
 	}

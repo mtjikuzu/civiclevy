@@ -10,8 +10,8 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func e5eArchivePath(reference string) string {
@@ -24,7 +24,7 @@ func e5eArchivePath(reference string) string {
 // duplicate-barcode stories are TestE5TransferJourneyThroughHTTP.
 func e5eFixture(t *testing.T, archiveEnabled bool) (*e5bFixture, TransferCase) {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

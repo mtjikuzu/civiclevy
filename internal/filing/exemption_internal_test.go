@@ -9,8 +9,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestF3jExemptionAndDormancyErrorBranches(t *testing.T) {
@@ -28,7 +28,7 @@ func TestF3jExemptionAndDormancyErrorBranches(t *testing.T) {
 		Action: "accreditation_status_approved", NextState: "active",
 	}
 	event := Event{ID: "evt-error", Type: EventTypeAccreditationStatusApproved}
-	pack, err := countrypack.Default(clock.NewFixedClock(now))
+	pack, err := testpack.Default(clock.NewFixedClock(now))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestF3jExemptionStaleRevisionAndNilEligibilityEdges(t *testing.T) {
 	if nilEligibleReturnType(nil, "vat_monthly", "2027-01-01") {
 		t.Fatal("nil pack reported a nil-eligible return type")
 	}
-	pack, err := countrypack.Default(clock.NewFixedClock(now))
+	pack, err := testpack.Default(clock.NewFixedClock(now))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

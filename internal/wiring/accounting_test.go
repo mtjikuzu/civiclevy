@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -474,7 +475,7 @@ func TestAccountingFixtureRefusalAndRegistryTaskRoutingThroughWiring(t *testing.
 		[]byte(`{"`+wiringPostReference+`":"account_closed"}`))
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

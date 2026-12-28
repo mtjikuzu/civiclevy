@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const a1rCaseRef = "case-a1r-balances"
@@ -26,7 +27,7 @@ const a1rCaseRef = "case-a1r-balances"
 func a1rPack(t *testing.T) (clock.Clock, *countrypack.Pack) {
 	t.Helper()
 	c := clock.NewFixedClock(time.Date(2027, 1, 21, 9, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

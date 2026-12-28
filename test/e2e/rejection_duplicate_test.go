@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 // journeyDecision is the registration decision record exposed to screens.
@@ -720,7 +721,7 @@ func TestJ17DuplicateResolutionJourneyThroughHTTP(t *testing.T) {
 	t.Parallel()
 	db := newTestDatabase(t, "j17duplicate")
 	a := startApp(t, db.url)
-	pack, err := countrypack.Default(clock.NewFixedClock(testInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(testInstant))
 	if err != nil {
 		t.Fatalf("load country pack: %v", err)
 	}

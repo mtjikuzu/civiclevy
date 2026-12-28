@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/micro"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -35,7 +36,7 @@ func serveMicro(t *testing.T, m microAdapter, path string, form url.Values, want
 func TestMicroScreensUseDraftRevisionAndIdempotentConfirmation(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

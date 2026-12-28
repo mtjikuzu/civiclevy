@@ -7,13 +7,14 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var f3iInternalInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 
 func f3iInternalPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(f3iInternalInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(f3iInternalInstant))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

@@ -14,12 +14,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -95,7 +95,7 @@ func testResolver() auth.Resolver {
 func newTestServer(t *testing.T) *testServer {
 	t.Helper()
 	c := clock.NewFixedClock(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

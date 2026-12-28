@@ -11,12 +11,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var twinInstant = time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
@@ -329,7 +329,7 @@ func handoffTwinSequences() []handoffTwinSequence {
 func TestHandoffContractTwin(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(twinInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

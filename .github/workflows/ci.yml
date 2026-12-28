@@ -120,6 +120,20 @@ jobs:
           restore-keys: |
             go-build-${{ runner.os }}-
 
+      # The Sonar scanner provisions a JRE and downloads language analyzers on
+      # every fresh runner. Restore the newest main run's copy; only main saves
+      # it below. Pull requests restore but never write this cache.
+      - name: Restore Sonar scanner cache
+        id: sonar-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.sonar
+            ${{ runner.tool_cache }}/sonar-scanner-cli
+          key: sonar-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            sonar-${{ runner.os }}-
+
       # Go refreshes a build cache entry's time on use only when it is over an
       # hour old. Age the restored entries so that, before saving, entries this
       # run neither used nor created can be told apart and dropped.
@@ -239,12 +253,22 @@ jobs:
           ' > /dev/null 2>&1 &
 
       - name: SonarQube Cloud scan
+        id: sonar-scan
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >
             -Dsonar.qualitygate.wait=true
+
+      - name: Save Sonar scanner cache
+        if: ${{ !cancelled() && steps.sonar-scan.outcome == 'success' && env.SAVE_GO_CACHE == 'true' && steps.sonar-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.sonar
+            ${{ runner.tool_cache }}/sonar-scanner-cli
+          key: ${{ steps.sonar-cache.outputs.cache-primary-key }}
 
       - name: Wait for go vet and golangci-lint
         if: ${{ !cancelled() && steps.static-checks.outcome == 'success' }}

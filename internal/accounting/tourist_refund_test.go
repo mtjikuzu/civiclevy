@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -33,7 +34,7 @@ func TestTouristRefundConcurrentReplayAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

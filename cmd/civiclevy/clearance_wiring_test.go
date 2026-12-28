@@ -17,8 +17,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clearance"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
@@ -40,7 +40,7 @@ func TestBuildClearanceWiresServiceForHandlerAndScheduler(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(now)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

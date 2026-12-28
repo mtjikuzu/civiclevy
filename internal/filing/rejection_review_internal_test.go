@@ -10,12 +10,12 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestF7lCounterToleranceBoundary(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatal(err)
 	}

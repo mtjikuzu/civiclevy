@@ -39,6 +39,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
@@ -73,7 +74,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	t.Helper()
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(now)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

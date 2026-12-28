@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 type recordingRunner struct {
@@ -43,7 +44,7 @@ func (r *recordingRunner) callCount() int {
 func schedulerTestPack(t *testing.T, now time.Time) *countrypack.Pack {
 	t.Helper()
 	c := clock.NewFixedClock(now)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

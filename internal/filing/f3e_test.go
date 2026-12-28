@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 type f3eObligation struct {
@@ -290,7 +291,7 @@ func TestF3eClosureMakesEarlierCancellationsFinal(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 	const registration = "typereg-vat"
-	pack, err := countrypack.Default(clock.NewFixedClock(at))
+	pack, err := testpack.Default(clock.NewFixedClock(at))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

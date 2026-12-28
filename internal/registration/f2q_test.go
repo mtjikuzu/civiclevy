@@ -7,6 +7,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func f2qFilingActivityCount(t *testing.T, s *testServer, taxpayer string) int64 {
@@ -84,7 +85,7 @@ func TestF2qFilingActivityConsumerRecordsAcceptedReturnOnceAndWaivesNil(t *testi
 func TestF2qFilingActivityConsumerCountsNilWhenPackKeepsDormantDuties(t *testing.T) {
 	t.Parallel()
 	c := fixedClockAt(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
@@ -106,17 +107,19 @@ func TestF2qFilingActivityConsumerCountsNilWhenPackKeepsDormantDuties(t *testing
 	}
 }
 
+type f2qInvalidActivityEvent struct {
+	name        string
+	destination string
+	mutate      func(*FilingActivityEvent)
+	want        error
+}
+
 func TestF2qFilingActivityConsumerRefusesMalformedEventsWithoutWriting(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
 	app := approveBusiness(t, s, "000000253", "Hana", "Held", "500000.00", []any{})
 	base := f2qActivityEvent(app, "return-submitted:return-f2q:v1", false, "2026-12-10")
-	cases := []struct {
-		name        string
-		destination string
-		mutate      func(*FilingActivityEvent)
-		want        error
-	}{
+	cases := []f2qInvalidActivityEvent{
 		{"wrong destination", "other", func(*FilingActivityEvent) {}, nil},
 		{"missing event", "", func(e *FilingActivityEvent) { e.EventID = "" }, domain.ErrMalformedPayload},
 		{"missing taxpayer", "", func(e *FilingActivityEvent) { e.TaxpayerReference = "" }, domain.ErrMalformedPayload},
@@ -130,20 +133,33 @@ func TestF2qFilingActivityConsumerRefusesMalformedEventsWithoutWriting(t *testin
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			event := base
-			tc.mutate(&event)
-			err := consumer.Receive(t.Context(), tc.destination, event)
-			if err == nil || (tc.want != nil && !strings.Contains(err.Error(), tc.want.Error())) {
-				t.Fatalf("Receive = %v, want error %v", err, tc.want)
-			}
-			if got := f2qProjectionCount(t, s); got != 0 {
-				t.Fatalf("projection rows after refused event = %d, want 0", got)
-			}
-			if got := f2qFilingActivityCount(t, s, app.TaxpayerRef); got != 0 {
-				t.Fatalf("filing activity rows after refused event = %d, want 0", got)
-			}
+			assertF2qRefusedActivityEvent(t, consumer, s, app, base, tc)
 		})
 	}
+	assertF2qUnknownActivityRefused(t, consumer, s, base)
+	assertF2qNilActivityConsumersRefused(t, s, base)
+}
+
+func assertF2qRefusedActivityEvent(t *testing.T, consumer *FilingActivityConsumer, s *testServer,
+	app Application, base FilingActivityEvent, tc f2qInvalidActivityEvent,
+) {
+	t.Helper()
+	event := base
+	tc.mutate(&event)
+	err := consumer.Receive(t.Context(), tc.destination, event)
+	if err == nil || (tc.want != nil && !strings.Contains(err.Error(), tc.want.Error())) {
+		t.Fatalf("Receive = %v, want error %v", err, tc.want)
+	}
+	if got := f2qProjectionCount(t, s); got != 0 {
+		t.Fatalf("projection rows after refused event = %d, want 0", got)
+	}
+	if got := f2qFilingActivityCount(t, s, app.TaxpayerRef); got != 0 {
+		t.Fatalf("filing activity rows after refused event = %d, want 0", got)
+	}
+}
+
+func assertF2qUnknownActivityRefused(t *testing.T, consumer *FilingActivityConsumer, s *testServer, base FilingActivityEvent) {
+	t.Helper()
 	unknown := base
 	unknown.EventID = "return-submitted:return-missing:v1"
 	unknown.TaxpayerReference = "taxpayer-missing"
@@ -153,6 +169,10 @@ func TestF2qFilingActivityConsumerRefusesMalformedEventsWithoutWriting(t *testin
 	if got := f2qProjectionCount(t, s); got != 0 {
 		t.Fatalf("projection rows after unknown taxpayer = %d, want 0", got)
 	}
+}
+
+func assertF2qNilActivityConsumersRefused(t *testing.T, s *testServer, base FilingActivityEvent) {
+	t.Helper()
 	var nilConsumer *FilingActivityConsumer
 	if err := nilConsumer.Receive(t.Context(), "", base); err == nil {
 		t.Fatal("nil consumer Receive = nil, want error")

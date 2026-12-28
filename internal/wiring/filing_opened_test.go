@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func openFilingOpenedStore(t *testing.T) *store.Store {
@@ -37,7 +37,7 @@ func insertOpenedPeriod(t *testing.T, st *store.Store, periodStart, periodEnd,
 func TestFilingOpenedPeriodsPortReadsRealObligations(t *testing.T) {
 	t.Parallel()
 	st := openFilingOpenedStore(t)
-	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
@@ -73,7 +73,7 @@ func TestFilingOpenedPeriodsPortReadsRealObligations(t *testing.T) {
 func TestFilingOpenedPeriodsPortRefusesInvalidUse(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(time.Date(2026, 9, 15, 12, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func f5fIntPointer(value int) *int {
@@ -296,7 +297,7 @@ func f5fAssertReceiptRevocation(t *testing.T) {
 
 func f5fInternalPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(f1sInternalNow))
+	pack, err := testpack.Default(clock.NewFixedClock(f1sInternalNow))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

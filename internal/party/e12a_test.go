@@ -6,13 +6,14 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const e12aToday = "2026-12-15"
 
 func e12aPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

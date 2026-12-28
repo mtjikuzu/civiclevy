@@ -9,6 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func december(day int) time.Time { return time.Date(2026, 12, day, 12, 0, 0, 0, time.UTC) }
@@ -16,7 +17,7 @@ func december(day int) time.Time { return time.Date(2026, 12, day, 12, 0, 0, 0, 
 func expiringRegistration(t *testing.T) (*testServer, *mutableClock, Application, string) {
 	t.Helper()
 	c := &mutableClock{at: december(0)}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

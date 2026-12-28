@@ -10,12 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestPassRangeIsDisjointAndBounded(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatal(err)
 	}

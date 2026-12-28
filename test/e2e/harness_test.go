@@ -27,6 +27,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
@@ -305,7 +306,7 @@ func startAppWithDelivery(t *testing.T, dbURL string, adjust func(*countrypack.P
 // a restart can continue at the instant the stopped app had reached.
 func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack), mode deliveryMode, environment map[string]string, c *mutableClock) *app {
 	t.Helper()
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load country pack: %v", err)
 	}

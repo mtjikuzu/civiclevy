@@ -267,6 +267,45 @@ seconds, `internal/filing` at 67.6, `test/e2e` at 61.1,
 `internal/store/storetest` at 17.9, `internal/store` at 16.1 and
 `internal/filing/paper` at 14.4. No check, test or coverage gate was removed.
 
+## Release 4 second CI recovery
+
+On 28 December 2026 the build job's two largest remaining steps were the
+SonarQube Cloud scan and `go test`. On the slowest recent main run, the
+528-second job on an Intel Xeon 8370C runner, `go test` took 270 seconds and
+the scan 201. The scan spent 86 seconds in the Go sensor on 1,989 Go files
+across the 66 packages (903 product files and 1,098 test files), 12 in the Go
+security sensor, 9 in the JavaScript/CSS sensor, 3 in the PL/SQL sensor and
+about 50 in report processing and the quality gate. Scanner CLI download,
+JRE provisioning, analyzer plugin downloads and loading took roughly 19
+seconds on every fresh runner; the workflow cached none of them. There are no
+generated Go files, vendored trees or large fixture directories to exclude,
+and no Sonar exclusion or rule changed.
+
+The slow test packages were driven by per-test setup. Each test server called
+`countrypack.Default`, which decoded, validated and compiled the embedded
+reference pack from scratch. Go CPU profiles measured that work as 6.3 of
+49.3 seconds in Registration, 3.2 of 13.1 in Filing, 2.2 of 12.5 in
+Accounting and 0.8 of 17.6 in the e2e package. A test-only helper now caches
+the parsed template and deep-copies it for each caller, so tests that mutate
+their pack stay isolated and the clock gates still run. Production loading is
+unchanged.
+
+The Sonar scanner CLI and `~/.sonar` are now restored from the newest main run
+and saved only by main. The scanner cache restore takes 7 to 9 seconds and
+saves about 11 seconds of scan work on a paired EPYC 7763 comparison (158 to
+147 seconds).
+
+| Run | Runner CPU | Full job | `go test` | Scan |
+| --- | --- | ---: | ---: | ---: |
+| [Before, main](https://github.com/mtjikuzu/civiclevy/actions/runs/52240044138) | AMD EPYC 9V74 | 457 | 238 | 171 |
+| [Before, main](https://github.com/mtjikuzu/civiclevy/actions/runs/52229447108) | AMD EPYC 9V74 | 461 | 244 | 171 |
+| [After, PR #626 attempt 1](https://github.com/mtjikuzu/civiclevy/actions/runs/52279591003/attempts/1) | AMD EPYC 9V74 | 305 | 191 | 68 |
+| [After, PR #626 attempt 2](https://github.com/mtjikuzu/civiclevy/actions/runs/52279591003/attempts/2) | Intel Xeon 6975P-C | 259 | 151 | 64 |
+
+Both after runs restored the PR's own warm build, lint and Sonar caches, so
+they measure the steady state; a main run after merge starts with the previous
+main caches. No test, assertion, check or coverage threshold was removed.
+
 ## Test budget
 
 Release 3 had to bring `go test` to **230 seconds or less before adding any

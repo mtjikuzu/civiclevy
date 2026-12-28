@@ -11,7 +11,7 @@ import (
 	"github.com/makiuchi-d/gozxing"
 	"github.com/makiuchi-d/gozxing/qrcode"
 
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -159,7 +159,7 @@ func j44AssertReplacementCredentials(t *testing.T, a *app, taxpayer, oldSerial s
 
 func j44AssertScannedQR(t *testing.T, a *app, pdf []byte, newSerial string) {
 	t.Helper()
-	pack, err := countrypack.Default(a.clock)
+	pack, err := testpack.Default(a.clock)
 	if err != nil {
 		t.Fatalf("load country pack: %v", err)
 	}

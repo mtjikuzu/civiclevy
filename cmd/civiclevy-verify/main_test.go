@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/credential"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestVerifierOfflineAndOnReconnect(t *testing.T) {
@@ -20,7 +20,7 @@ func TestVerifierOfflineAndOnReconnect(t *testing.T) {
 	st := storetest.New(t)
 	now := time.Date(2026, 6, 18, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(now)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

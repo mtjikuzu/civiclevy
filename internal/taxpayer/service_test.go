@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 // TestAllocateWorkedSerialsAndSkipForbidden proves allocation follows the
@@ -221,8 +222,19 @@ func TestExhaustedRangeFailsCleanlyNoPartialRegistration(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	svc, st, _ := newLimitedService(t, 5)
-
 	wantTINs := []string{"000000012", "000000024", "000000036", "000000048"}
+	assertExhaustedRangeReservations(t, svc, st, wantTINs)
+
+	exhaustedCmd := testCommand("party-exhausted", "req-exhausted")
+	_, err := svc.Reserve(t.Context(), exhaustedCmd)
+	assertErrorIs(t, err, ErrExhausted)
+	assertExhaustionLeavesNoPartialRows(t, st, exhaustedCmd, 4)
+	assertExhaustionRetryKeepsExisting(t, svc, st, wantTINs[0])
+	assertReserveTxExhaustionRollsBack(t, svc, st)
+}
+
+func assertExhaustedRangeReservations(t *testing.T, svc *Service, st *store.Store, wantTINs []string) {
+	t.Helper()
 	for index, wantTIN := range wantTINs {
 		party := fmt.Sprintf("party-%d", index+1)
 		rec, err := svc.Reserve(t.Context(), testCommand(party, fmt.Sprintf("req-%d", index+1)))
@@ -237,19 +249,18 @@ func TestExhaustedRangeFailsCleanlyNoPartialRegistration(t *testing.T) {
 	if got := scalarInt(t, st, `SELECT next_serial FROM tin_sequence WHERE id = 1`); got != 5 {
 		t.Fatalf("sequence before exhaustion = %d, want 5", got)
 	}
+}
 
-	exhaustedCmd := testCommand("party-exhausted", "req-exhausted")
-	_, err := svc.Reserve(t.Context(), exhaustedCmd)
-	assertErrorIs(t, err, ErrExhausted)
-
-	if got := scalarInt(t, st, `SELECT count(*) FROM taxpayer`); got != 4 {
-		t.Fatalf("taxpayer rows after exhaustion = %d, want 4", got)
+func assertExhaustionLeavesNoPartialRows(t *testing.T, st *store.Store, exhaustedCmd Command, wantRows int64) {
+	t.Helper()
+	if got := scalarInt(t, st, `SELECT count(*) FROM taxpayer`); got != wantRows {
+		t.Fatalf("taxpayer rows after exhaustion = %d, want %d", got, wantRows)
 	}
 	if got := scalarInt(t, st, `SELECT count(*) FROM taxpayer WHERE party = $1`, exhaustedCmd.Party); got != 0 {
 		t.Fatalf("exhausted party rows = %d, want 0", got)
 	}
-	if got := scalarInt(t, st, `SELECT count(*) FROM history_record WHERE action = $1`, HistoryActionTINAssigned); got != 4 {
-		t.Fatalf("history rows after exhaustion = %d, want 4", got)
+	if got := scalarInt(t, st, `SELECT count(*) FROM history_record WHERE action = $1`, HistoryActionTINAssigned); got != wantRows {
+		t.Fatalf("history rows after exhaustion = %d, want %d", got, wantRows)
 	}
 	if got := scalarInt(t, st, `SELECT next_serial FROM tin_sequence WHERE id = 1`); got != 5 {
 		t.Fatalf("sequence after exhaustion = %d, want 5", got)
@@ -260,13 +271,16 @@ func TestExhaustedRangeFailsCleanlyNoPartialRegistration(t *testing.T) {
 	); got != 1 {
 		t.Fatalf("exhaustion refusal audit rows = %d, want 1", got)
 	}
+}
 
+func assertExhaustionRetryKeepsExisting(t *testing.T, svc *Service, st *store.Store, wantTIN string) {
+	t.Helper()
 	retry, err := svc.Reserve(t.Context(), testCommand("party-1", "req-retry-existing"))
 	if err != nil {
 		t.Fatalf("retry existing taxpayer after exhaustion error = %v", err)
 	}
-	if string(retry.TIN) != wantTINs[0] {
-		t.Fatalf("retry existing TIN = %q, want %q", retry.TIN, wantTINs[0])
+	if string(retry.TIN) != wantTIN {
+		t.Fatalf("retry existing TIN = %q, want %q", retry.TIN, wantTIN)
 	}
 	if got := scalarInt(t, st, `SELECT count(*) FROM taxpayer`); got != 4 {
 		t.Fatalf("taxpayer rows after existing retry = %d, want 4", got)
@@ -274,8 +288,11 @@ func TestExhaustedRangeFailsCleanlyNoPartialRegistration(t *testing.T) {
 	if got := scalarInt(t, st, `SELECT count(*) FROM history_record WHERE action = $1`, HistoryActionTINAssigned); got != 4 {
 		t.Fatalf("history rows after existing retry = %d, want 4", got)
 	}
+}
 
-	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+func assertReserveTxExhaustionRollsBack(t *testing.T, svc *Service, st *store.Store) {
+	t.Helper()
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		_, txErr := svc.ReserveTx(ctx, tx, testCommand("party-tx-exhausted", "req-tx-exhausted"))
 		return txErr
 	})
@@ -578,7 +595,7 @@ func TestInvalidRuleIssueRollsBack(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	c := clock.NewFixedClock(fixedInstant)
-	loaded, err := countrypack.Default(c)
+	loaded, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const f6eConsistentContent = `{"fields":{"box_01_std_sales":50000000,` +
@@ -57,7 +58,7 @@ type f6eFixture struct {
 func newF6eFixture(t *testing.T, now time.Time) *f6eFixture {
 	t.Helper()
 	c := newDailyTestClock(now)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}
@@ -616,7 +617,7 @@ func TestF6eNoPriorManualFieldsAndActualReturnThroughHTTP(t *testing.T) {
 func TestF6eAcceptsOverdueNotEscalatedBecausePackSetsEligibility(t *testing.T) {
 	t.Parallel()
 	clock := newDailyTestClock(time.Date(2027, time.March, 2, 12, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(clock)
+	pack, err := testpack.Default(clock)
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}
@@ -710,7 +711,7 @@ func TestF6eBaselineReportsEligibilityReasonsAndWithoutStandingReturn(t *testing
 
 func TestF6eHandlerMethodsAndNotFound(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(newDailyTestClock(f6eDay))
+	pack, err := testpack.Default(newDailyTestClock(f6eDay))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

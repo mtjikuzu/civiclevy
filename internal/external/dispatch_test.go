@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/external"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 type receiver struct {
@@ -29,7 +30,7 @@ func (r *receiver) Receive(_ context.Context, _ string, fields map[string]string
 
 func example(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	p, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)))
+	p, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatal(err)
 	}

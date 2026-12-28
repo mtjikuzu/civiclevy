@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const validityPath = "/api/v1/public/validity?number="
@@ -16,7 +16,7 @@ const validityPath = "/api/v1/public/validity?number="
 func validityServer(t *testing.T) (*testServer, *mutableClock) {
 	t.Helper()
 	c := &mutableClock{at: fixedInstant}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

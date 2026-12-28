@@ -6,6 +6,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestF0pLocalDayResolvesInPackZone(t *testing.T) {
@@ -34,7 +35,7 @@ func TestF0pDailyRunUsesNextLocalDayForAheadPack(t *testing.T) {
 
 	start := time.Date(2026, time.December, 15, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(start)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

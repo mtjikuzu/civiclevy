@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const f7bStampDate = "2027-01-19"
@@ -69,7 +70,7 @@ func (f7bEmptySigner) SignReceipt(filing.ReceiptSigningInput) (filing.SignedRece
 
 func f7bPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(f7bInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(f7bInstant))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

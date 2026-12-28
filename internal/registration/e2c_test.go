@@ -13,11 +13,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func e2cPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	base, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	base, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatalf("load base pack: %v", err)
 	}

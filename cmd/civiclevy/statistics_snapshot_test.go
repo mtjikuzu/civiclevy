@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 type snapshotFixture struct {
@@ -29,7 +30,7 @@ type snapshotFixture struct {
 func newSnapshotFixture(t *testing.T) snapshotFixture {
 	t.Helper()
 	c := clock.RealClock{}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

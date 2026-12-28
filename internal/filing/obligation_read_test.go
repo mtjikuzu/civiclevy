@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var f1eDay = time.Date(2027, 1, 1, 1, 30, 0, 0, time.UTC)
@@ -25,7 +26,7 @@ func f1eReadClock() clock.Clock {
 
 func f1ePack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(f1eReadClock())
+	pack, err := testpack.Default(f1eReadClock())
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}
