@@ -73,108 +73,104 @@ func TestDigestValue(t *testing.T) {
 	}
 }
 
-func TestHistoryRecordAddsPaymentAttribution(t *testing.T) {
+func TestHistoryRecordOfficerAttribution(t *testing.T) {
 	t.Parallel()
-	t.Run("officer request", func(t *testing.T) {
-		t.Parallel()
-		ctx := officerContext(t)
-		original := map[string]any{
-			testCustomMetadata:       testCustomValue,
-			MetadataSessionReference: testStaleSession,
-			MetadataJobRun:           testStaleJobRun,
-		}
-		record, err := historyRecord(ctx, HistoryChange{
-			Record: audit.HistoryRecord{
-				Target: testTarget, Action: testAction, Metadata: original,
-			},
-			Before: beforeRow,
-			After:  afterRow,
-		})
-		if err != nil {
-			t.Fatalf(testErrorFormat, err)
-		}
-		if record.Actor != testOfficerID || record.Office != "A" ||
-			record.CorrelationReference != testRequestID || record.Outcome != audit.OutcomeSuccess {
-			t.Fatalf("record attribution = %+v", record)
-		}
-		assertMetadata(t, record.Metadata, map[string]any{
-			MetadataRole:             RolePaymentsOfficer,
-			MetadataSessionReference: testSession,
-			MetadataClientAddress:    testClientAddress,
-			testCustomMetadata:       testCustomValue,
-		})
-		if original[MetadataSessionReference] != testStaleSession || original[testCustomMetadata] != testCustomValue {
-			t.Fatalf("caller metadata changed: %+v", original)
-		}
-		if _, exists := record.Metadata[MetadataJobRun]; exists {
-			t.Fatalf("request metadata kept a job run: %+v", record.Metadata)
-		}
-		assertDigests(t, record.Metadata, beforeRow, afterRow)
+	original := map[string]any{
+		testCustomMetadata:       testCustomValue,
+		MetadataSessionReference: testStaleSession,
+		MetadataJobRun:           testStaleJobRun,
+	}
+	record, err := historyRecord(officerContext(t), HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: testTarget, Action: testAction, Metadata: original,
+		},
+		Before: beforeRow,
+		After:  afterRow,
 	})
+	if err != nil {
+		t.Fatalf(testErrorFormat, err)
+	}
+	if record.Actor != testOfficerID || record.Office != "A" ||
+		record.CorrelationReference != testRequestID || record.Outcome != audit.OutcomeSuccess {
+		t.Fatalf("record attribution = %+v", record)
+	}
+	assertMetadata(t, record.Metadata, map[string]any{
+		MetadataRole:             RolePaymentsOfficer,
+		MetadataSessionReference: testSession,
+		MetadataClientAddress:    testClientAddress,
+		testCustomMetadata:       testCustomValue,
+	})
+	if original[MetadataSessionReference] != testStaleSession || original[testCustomMetadata] != testCustomValue {
+		t.Fatalf("caller metadata changed: %+v", original)
+	}
+	assertAbsent(t, record.Metadata, MetadataJobRun)
+	assertDigests(t, record.Metadata, beforeRow, afterRow)
+}
 
-	t.Run("job run replaces session", func(t *testing.T) {
-		t.Parallel()
-		ctx := jobContext(t)
-		record, err := historyRecord(ctx, HistoryChange{
-			Record: audit.HistoryRecord{Target: testTarget, Action: testAction},
-			Before: beforeRow,
-			After:  afterRow,
-			JobRun: testJobRun,
-		})
-		if err != nil {
-			t.Fatalf(testErrorFormat, err)
-		}
-		if record.Actor != testServiceID {
-			t.Fatalf("actor = %q, want %q", record.Actor, testServiceID)
-		}
-		assertMetadata(t, record.Metadata, map[string]any{
-			MetadataRole:          string(auth.RoleService),
-			MetadataJobRun:        testJobRun,
-			MetadataClientAddress: testClientAddress,
-		})
-		if _, exists := record.Metadata[MetadataSessionReference]; exists {
-			t.Fatalf("job metadata kept a session: %+v", record.Metadata)
-		}
-		assertDigests(t, record.Metadata, beforeRow, afterRow)
+func TestHistoryRecordJobAttribution(t *testing.T) {
+	t.Parallel()
+	record, err := historyRecord(jobContext(t), HistoryChange{
+		Record: audit.HistoryRecord{Target: testTarget, Action: testAction},
+		Before: beforeRow,
+		After:  afterRow,
+		JobRun: testJobRun,
 	})
+	if err != nil {
+		t.Fatalf(testErrorFormat, err)
+	}
+	if record.Actor != testServiceID {
+		t.Fatalf("actor = %q, want %q", record.Actor, testServiceID)
+	}
+	assertMetadata(t, record.Metadata, map[string]any{
+		MetadataRole:          string(auth.RoleService),
+		MetadataJobRun:        testJobRun,
+		MetadataClientAddress: testClientAddress,
+	})
+	assertAbsent(t, record.Metadata, MetadataSessionReference)
+	assertDigests(t, record.Metadata, beforeRow, afterRow)
+}
 
-	t.Run("creation differs from nil", func(t *testing.T) {
-		t.Parallel()
-		record, err := historyRecord(officerContext(t), HistoryChange{
-			Record: audit.HistoryRecord{Target: testTarget, Action: "payment_created"},
-			After:  afterRow,
-		})
-		if err != nil {
-			t.Fatalf(testErrorFormat, err)
-		}
-		assertDigests(t, record.Metadata, nil, afterRow)
+func TestHistoryRecordCreationDigests(t *testing.T) {
+	t.Parallel()
+	record, err := historyRecord(officerContext(t), HistoryChange{
+		Record: audit.HistoryRecord{Target: testTarget, Action: "payment_created"},
+		After:  afterRow,
 	})
+	if err != nil {
+		t.Fatalf(testErrorFormat, err)
+	}
+	assertDigests(t, record.Metadata, nil, afterRow)
+}
 
-	t.Run("missing request metadata omits empty fields", func(t *testing.T) {
-		t.Parallel()
-		ctx := auth.WithRequestMetadata(t.Context(), auth.RequestMetadata{IPAddress: testFallbackIP})
-		ctx = auth.WithPrincipal(ctx, auth.Principal{
-			ID: testServiceID, Roles: []auth.Role{auth.RoleService},
-		})
-		record, err := historyRecord(ctx, HistoryChange{
-			Record: audit.HistoryRecord{
-				Target: testTarget, Action: testAction,
-				Metadata: map[string]any{MetadataSessionReference: testStaleSession, MetadataJobRun: testStaleJobRun},
-			},
-			Before: beforeRow,
-			After:  afterRow,
-		})
-		if err != nil {
-			t.Fatalf(testErrorFormat, err)
-		}
-		assertMetadata(t, record.Metadata, map[string]any{MetadataClientAddress: testFallbackIP})
-		for _, key := range []string{MetadataSessionReference, MetadataJobRun} {
-			if _, exists := record.Metadata[key]; exists {
-				t.Fatalf("metadata kept %q without provenance: %+v", key, record.Metadata)
-			}
-		}
-		assertDigests(t, record.Metadata, beforeRow, afterRow)
+func TestHistoryRecordMissingRequestMetadata(t *testing.T) {
+	t.Parallel()
+	ctx := auth.WithRequestMetadata(t.Context(), auth.RequestMetadata{IPAddress: testFallbackIP})
+	ctx = auth.WithPrincipal(ctx, auth.Principal{
+		ID: testServiceID, Roles: []auth.Role{auth.RoleService},
 	})
+	record, err := historyRecord(ctx, HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: testTarget, Action: testAction,
+			Metadata: map[string]any{MetadataSessionReference: testStaleSession, MetadataJobRun: testStaleJobRun},
+		},
+		Before: beforeRow,
+		After:  afterRow,
+	})
+	if err != nil {
+		t.Fatalf(testErrorFormat, err)
+	}
+	assertMetadata(t, record.Metadata, map[string]any{MetadataClientAddress: testFallbackIP})
+	assertAbsent(t, record.Metadata, MetadataSessionReference, MetadataJobRun)
+	assertDigests(t, record.Metadata, beforeRow, afterRow)
+}
+
+func assertAbsent(t *testing.T, metadata map[string]any, keys ...string) {
+	t.Helper()
+	for _, key := range keys {
+		if _, exists := metadata[key]; exists {
+			t.Fatalf("metadata kept %q: %+v", key, metadata)
+		}
+	}
 }
 
 func TestHistoryRecordRejectsUndigestableRow(t *testing.T) {
