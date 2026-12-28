@@ -2,14 +2,51 @@ package party
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+type evidenceErrRows struct {
+	pgx.Rows
+	err error
+}
+
+func (r evidenceErrRows) Close()     {}
+func (r evidenceErrRows) Next() bool { return false }
+func (r evidenceErrRows) Err() error { return r.err }
+
+type evidenceRowsDB struct {
+	store.DBTX
+	rows pgx.Rows
+}
+
+func (d evidenceRowsDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return d.rows, nil
+}
+
+func TestReadEvidenceMapsRowsErrorToUnavailable(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("row read failed")
+	got, err := ReadEvidence(t.Context(), evidenceRowsDB{rows: evidenceErrRows{err: boom}},
+		"app", 1, protected.Key{}, countrypack.EvidenceRules{}, fixedInstant)
+	if !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("ReadEvidence rows error = %v, want ErrUnavailable", err)
+	}
+	if got != nil {
+		t.Fatalf("ReadEvidence returned %d attachments on rows error, want nil", len(got))
+	}
+}
 
 func TestEvidenceDateBoundariesAndSignatures(t *testing.T) {
 	t.Parallel()

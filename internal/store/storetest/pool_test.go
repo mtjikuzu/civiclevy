@@ -3,14 +3,41 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+func registerPool(t *testing.T, scope templateScope, variant string, p *slotPool) {
+	t.Helper()
+	key := fmt.Sprintf("%s|%d|%s", baseURL(t), scope, variant)
+	slotPoolsMu.Lock()
+	slotPools[key] = p
+	slotPoolsMu.Unlock()
+	t.Cleanup(func() {
+		slotPoolsMu.Lock()
+		delete(slotPools, key)
+		slotPoolsMu.Unlock()
+	})
+}
+
+func baseWithParam(t *testing.T, key, value string) string {
+	t.Helper()
+	u, err := url.Parse(baseURL(t))
+	if err != nil {
+		t.Fatalf("parse base url: %v", err)
+	}
+	q := u.Query()
+	q.Set(key, value)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
 
 func testSlotPool(t *testing.T) (*slotPool, *slot) {
 	t.Helper()
@@ -139,7 +166,7 @@ func TestCachedStoreClosedIsNotReused(t *testing.T) {
 
 func TestPoolWaitForClosedSessions(t *testing.T) {
 	t.Parallel()
-	_, s := testSlotPool(t)
+	p, s := testSlotPool(t)
 	conn, err := pgx.Connect(t.Context(), s.url)
 	if err != nil {
 		t.Fatalf("connect slot: %v", err)
@@ -158,6 +185,9 @@ func TestPoolWaitForClosedSessions(t *testing.T) {
 	defer func() { _ = blocked.Close(context.Background()) }()
 	if err := waitForClosedSessions(t.Context(), s.reset); err == nil {
 		t.Fatal("wait with open session = nil, want timeout error")
+	}
+	if err := p.prepare(t.Context(), s); err == nil {
+		t.Fatal("prepare with open session = nil, want timeout error")
 	}
 }
 
@@ -353,5 +383,303 @@ func TestPoolRejectsNonSuperuser(t *testing.T) {
 	p := &slotPool{base: parsed.String(), scope: registryOnly}
 	if _, err := p.get(ctx); !errors.Is(err, errNoPool) {
 		t.Fatalf("get as non-superuser = %v, want errNoPool", err)
+	}
+}
+
+func TestPoolAcquireSlotErrors(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		variant string
+		free    []*slot
+	}{
+		{"acquire-no-free-" + randomSuffix(), nil},
+		{"acquire-free-" + randomSuffix(), []*slot{{name: "broken"}}},
+	}
+	for _, tc := range cases {
+		p := &slotPool{base: "://bad", scope: registryOnly, variant: tc.variant, free: tc.free}
+		registerPool(t, registryOnly, tc.variant, p)
+		if _, err := acquireSlot(t, registryOnly, tc.variant); err == nil {
+			t.Fatalf("%s: acquireSlot error = nil, want error", tc.variant)
+		}
+	}
+}
+
+func TestPoolSetupStoreStoreError(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	scope := templateScope(99)
+	pool := poolFor(base, scope, "default")
+	pool.next = 900000
+	t.Cleanup(func() {
+		pool.mu.Lock()
+		free := pool.free
+		pool.free = nil
+		pool.mu.Unlock()
+		for _, s := range free {
+			_ = pool.destroySlot(context.Background(), s)
+		}
+	})
+	if _, err := scope.setupStore(t, false, store.WithMigrations(fstest.MapFS{})); err == nil {
+		t.Fatal("setupStore with empty migrations = nil, want error")
+	}
+}
+
+func TestPoolCreateDuplicateDatabaseCleansUp(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := baseURL(t)
+	k, err := keeperFor(ctx, base)
+	if err != nil {
+		t.Fatalf("keeper: %v", err)
+	}
+	p := &slotPool{base: base, scope: registryOnly, variant: "duplicate-" + randomSuffix()}
+	name := fmt.Sprintf("%s%s%s%d_%s", poolPrefix, p.scopeCode(), p.variantCode(), 0, processToken)
+	if err := k.lock(ctx, name); err != nil {
+		t.Fatalf("lock duplicate slot: %v", err)
+	}
+	if err := CreateDatabase(ctx, base, name, "", 0); err != nil {
+		t.Fatalf("create duplicate slot database: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = DropDatabase(context.Background(), base, name, true, 30*time.Second)
+	})
+	if _, err := p.get(ctx); err == nil {
+		t.Fatal("get with pre-existing slot database = nil, want error")
+	}
+	conn, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect base for duplicate check: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	var exists bool
+	if err := conn.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+		t.Fatalf("check duplicate slot database: %v", err)
+	}
+	if exists {
+		t.Fatal("duplicate slot database was not dropped")
+	}
+}
+
+func TestPoolCreateTemplateAndLockErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	templateBase := baseWithParam(t, "application_name", "tplfail_"+randomSuffix())
+	tk, err := keeperFor(ctx, templateBase)
+	if err != nil {
+		t.Fatalf("template keeper: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = tk.conn.Close(context.Background())
+		keepersMu.Lock()
+		delete(keepers, templateBase)
+		keepersMu.Unlock()
+	})
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	tp := &slotPool{base: templateBase, scope: registryOnly, variant: "tpl-" + randomSuffix()}
+	if _, err := tp.get(canceled); err == nil {
+		t.Fatal("get with canceled template lookup = nil, want error")
+	}
+
+	lockBase := baseWithParam(t, "application_name", "lockfail_"+randomSuffix())
+	lk, err := keeperFor(ctx, lockBase)
+	if err != nil {
+		t.Fatalf("lock keeper: %v", err)
+	}
+	if err := lk.conn.Close(ctx); err != nil {
+		t.Fatalf("close lock keeper connection: %v", err)
+	}
+	t.Cleanup(func() {
+		keepersMu.Lock()
+		delete(keepers, lockBase)
+		keepersMu.Unlock()
+	})
+	lp := &slotPool{base: lockBase, scope: registryOnly, variant: "lock-" + randomSuffix()}
+	if _, err := lp.get(ctx); err == nil {
+		t.Fatal("get with closed keeper connection = nil, want error")
+	}
+}
+
+func TestPoolInitSlotConfigurationError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := baseURL(t)
+	admin, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect admin: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close(context.Background()) })
+	role := "pool_createdb_" + randomSuffix()
+	if _, err := admin.Exec(ctx, "CREATE ROLE "+role+" LOGIN CREATEDB"); err != nil {
+		t.Fatalf("create createdb role: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), "DROP ROLE IF EXISTS "+role)
+	})
+	parsed, err := url.Parse(base)
+	if err != nil {
+		t.Fatalf("parse base url: %v", err)
+	}
+	parsed.User = url.User(role)
+	name := "pool_configure_" + randomSuffix()
+	t.Cleanup(func() {
+		_ = DropDatabase(context.Background(), base, name, true, 30*time.Second)
+	})
+	p := &slotPool{base: parsed.String(), scope: registryOnly}
+	s := &slot{name: name}
+	if err := p.initSlot(ctx, s); err == nil {
+		t.Fatal("initSlot as non-superuser = nil, want configure error")
+	}
+	if s.reset != nil {
+		t.Fatal("initSlot kept reset connection after configure error")
+	}
+}
+
+func TestPoolInitSlotGuardError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := baseURL(t)
+	template := "pool_guard_tpl_" + randomSuffix()
+	if err := CreateDatabase(ctx, base, template, "", 0); err != nil {
+		t.Fatalf("create guard template: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = DropDatabase(context.Background(), base, template, true, 30*time.Second)
+	})
+	tplURL, err := DatabaseURL(base, template)
+	if err != nil {
+		t.Fatalf("template url: %v", err)
+	}
+	conn, err := pgx.Connect(ctx, tplURL)
+	if err != nil {
+		t.Fatalf("connect guard template: %v", err)
+	}
+	if _, err := conn.Exec(ctx, "CREATE SCHEMA "+guardSchema); err != nil {
+		t.Fatalf("create guard schema: %v", err)
+	}
+	if err := conn.Close(ctx); err != nil {
+		t.Fatalf("close guard template: %v", err)
+	}
+	name := "pool_guard_" + randomSuffix()
+	t.Cleanup(func() {
+		_ = DropDatabase(context.Background(), base, name, true, 30*time.Second)
+	})
+	p := &slotPool{base: base, scope: registryOnly}
+	s := &slot{name: name, template: template}
+	if err := p.initSlot(ctx, s); err == nil {
+		t.Fatal("initSlot with existing guard schema = nil, want error")
+	}
+	if s.reset != nil {
+		t.Fatal("initSlot kept reset connection after guard error")
+	}
+}
+
+func TestPoolPrepareReadOnlyDeleteError(t *testing.T) {
+	t.Parallel()
+	p, s := testSlotPool(t)
+	if _, err := s.reset.Exec(t.Context(), "SET default_transaction_read_only = on"); err != nil {
+		t.Fatalf("set read-only reset connection: %v", err)
+	}
+	stats, err := readStats(t.Context(), s.reset)
+	if err != nil {
+		t.Fatalf("read current stats: %v", err)
+	}
+	stats["registry.technical_write_probe"]--
+	bad := &slot{reset: s.reset, meta: s.meta, marker: s.marker, stats: stats}
+	if err := p.prepare(t.Context(), bad); err == nil {
+		t.Fatal("prepare with read-only reset connection = nil, want error")
+	}
+}
+
+func TestPoolPrepareSequenceResetError(t *testing.T) {
+	t.Parallel()
+	p, s := testSlotPool(t)
+	current, err := readStats(t.Context(), s.reset)
+	if err != nil {
+		t.Fatalf("read current stats: %v", err)
+	}
+	meta := &guardMeta{
+		goose:      s.meta.goose,
+		seed:       s.meta.seed,
+		seqByTable: s.meta.seqByTable,
+		seqUnowned: []string{"SELECT no_such_function()"},
+	}
+	bad := &slot{reset: s.reset, meta: meta, marker: s.marker, stats: current}
+	if err := p.prepare(t.Context(), bad); err == nil {
+		t.Fatal("prepare with invalid sequence reset = nil, want error")
+	}
+}
+
+func TestPoolResetDirtyTableSeedError(t *testing.T) {
+	t.Parallel()
+	_, s := testSlotPool(t)
+	ident := `"registry"."technical_write_probe"`
+	meta := &guardMeta{seed: map[string][]byte{ident: []byte("malformed row\n")}}
+	bad := &slot{reset: s.reset, meta: meta}
+	if err := resetDirtyTables(t.Context(), bad, []string{ident}); err == nil {
+		t.Fatal("resetDirtyTables with malformed seed = nil, want error")
+	}
+}
+
+type poolScanErrorRows struct{ pgx.Rows }
+
+func (poolScanErrorRows) Scan(...any) error { return errors.New("scan failed") }
+
+func TestPoolClosedConnectionAndDirtyTableErrors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	closed, err := pgx.Connect(ctx, baseURL(t))
+	if err != nil {
+		t.Fatalf("connect base: %v", err)
+	}
+	if err := closed.Close(ctx); err != nil {
+		t.Fatalf("close base connection: %v", err)
+	}
+	if err := waitForClosedSessions(ctx, closed); err == nil {
+		t.Fatal("waitForClosedSessions on closed connection = nil, want error")
+	}
+	if err := cleanupPoolDatabases(ctx, baseURL(t), &keeper{conn: closed}); err == nil {
+		t.Fatal("cleanupPoolDatabases on closed connection = nil, want error")
+	}
+	dirty, err := (&slot{stats: map[string]int64{}}).dirtyTables(map[string]int64{"nodot": 1})
+	if err != nil || len(dirty) != 0 {
+		t.Fatalf("dirtyTables for name without dot = %v, %v; want empty, nil", dirty, err)
+	}
+	if err := captureSequenceRow(poolScanErrorRows{}, &guardMeta{}); err == nil {
+		t.Fatal("captureSequenceRow scan error = nil, want error")
+	}
+}
+
+func TestCleanupPoolDatabasesDropError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	base := baseURL(t)
+	kconn, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect cleanup connection: %v", err)
+	}
+	defer func() { _ = kconn.Close(context.Background()) }()
+	k := &keeper{conn: kconn, eligible: true}
+	name := poolPrefix + "dropfail_" + randomSuffix()
+	if err := k.lock(ctx, name); err != nil {
+		t.Fatalf("lock drop-failure slot: %v", err)
+	}
+	if err := CreateDatabase(ctx, base, name, "", 0); err != nil {
+		t.Fatalf("create drop-failure slot database: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = DropDatabase(context.Background(), base, name, true, 30*time.Second)
+	})
+	if err := cleanupPoolDatabases(ctx, "://bad", k); err != nil {
+		t.Fatalf("cleanupPoolDatabases with malformed base = %v", err)
+	}
+	var exists bool
+	if err := kconn.QueryRow(ctx,
+		"SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+		t.Fatalf("check drop-failure slot database: %v", err)
+	}
+	if !exists {
+		t.Fatal("cleanup dropped slot database despite malformed base")
 	}
 }
