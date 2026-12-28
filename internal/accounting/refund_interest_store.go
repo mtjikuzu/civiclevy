@@ -38,3 +38,15 @@ func (p refundInterestPosting) update(ctx context.Context, due int64) error {
 	}
 	return err
 }
+
+func (p refundInterestPosting) recordIntervals(ctx context.Context, revision int) error {
+	for i, row := range p.intervals {
+		if _, err := p.tx.Exec(ctx, `INSERT INTO refund_interest_interval
+			(refund_reference,revision,position,from_day,to_day)
+			VALUES ($1,$2,$3,$4::date,$5::date)`,
+			p.reference, revision, i+1, row.From, row.To); err != nil {
+			return err
+		}
+	}
+	return nil
+}

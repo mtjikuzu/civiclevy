@@ -169,7 +169,7 @@ func (r paymentRoute) deliver(ctx context.Context, event delivery.Event, action 
 		return r.refunds.Reserve(ctx, event.ID, msg)
 	case *paymentcontract.RefundReservationReduced:
 		return r.refunds.Reduce(ctx, event.ID, msg)
-	case *paymentcontract.RefundInterestDue:
+	case *paymentcontract.RefundInterestDue, *paymentcontract.RefundInterestDueV2:
 		return r.refunds.CreditInterest(ctx, r.service, event.ID, event.Time, msg)
 	case *paymentcontract.RefundAmount:
 		_, err := r.refunds.Approve(ctx, r.service, event.ID, msg)

@@ -37,11 +37,14 @@ func (p *paymentClearedV2Probe) validate(v *validator) {
 func TestSchemasCoverActionsByVersion(t *testing.T) {
 	t.Parallel()
 	schemas := Schemas()
-	if len(schemas) != 14 || len(schemas[ActionPaymentCleared]) != 2 {
+	if len(schemas) != 14 || len(schemas[ActionPaymentCleared]) != 2 || len(schemas["refund_interest_due"]) != 2 {
 		t.Fatalf("schemas = %+v", schemas)
 	}
 	if _, ok := schemas[ActionPaymentCleared][2]; !ok {
 		t.Fatal("cleared payment version 2 missing")
+	}
+	if _, ok := schemas["refund_interest_due"][2]; !ok {
+		t.Fatal("refund interest version 2 missing")
 	}
 	for action, def := range Instructions() {
 		if got := schemas[action][1].Schema; got != def.Schema {

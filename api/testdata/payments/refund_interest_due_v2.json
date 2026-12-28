@@ -1,0 +1,8 @@
+{
+  "schema_id": "RefundInterestDue",
+  "schema_version": 2,
+  "refund_reference": "REF-2",
+  "intervals": [
+    {"from": "2026-02-06", "to": "2026-02-10"}
+  ]
+}
