@@ -1,0 +1,8 @@
+{
+  "schema_id": "BankStatementLoaded",
+  "schema_version": 1,
+  "statement_reference": "BS-1",
+  "bank_account": "collections",
+  "kind": "statement",
+  "line_count": 3
+}

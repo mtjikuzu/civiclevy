@@ -244,6 +244,23 @@ func TestStatementIssuedCatalogue(t *testing.T) {
 	checkAccountingFixture(t, "statements", action, map[string]any{"outbox": event.Data})
 }
 
+func TestBankStatementLoadedCatalogue(t *testing.T) {
+	t.Parallel()
+	const action = "bank_statement_loaded"
+	var payload accounting.BankStatementLoaded
+	readPublishedFixture(t, "bank_statements", action, "BankStatementLoaded", &payload)
+	if payload.StatementReference != "BS-1" || payload.BankAccount != "collections" ||
+		payload.Kind != "statement" || payload.LineCount != 3 {
+		t.Fatalf("bank statement loaded payload = %+v", payload)
+	}
+	event, err := accountingcontract.NewEvent("statement-loaded", action, payload.StatementReference, 1, 1,
+		time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkAccountingFixture(t, "bank_statements", action, map[string]any{"outbox": event.Data})
+}
+
 func TestChargePostedCatalogue(t *testing.T) {
 	t.Parallel()
 	const action = "charge_posted"

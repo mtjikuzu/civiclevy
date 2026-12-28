@@ -22,6 +22,8 @@ x-catalogue:
     - '#/channels/periods/messages/fiscal_year_closed'
   statement_issued:
     - '#/channels/statements/messages/statement_issued'
+  bank_statement_loaded:
+    - '#/channels/bank_statements/messages/bank_statement_loaded'
   account_balance_changed:
     - '#/channels/balances/messages/account_balance_changed'
   liability_settlement_changed:
@@ -137,6 +139,14 @@ channels:
         x-notice-family: statement_issued
         x-notice-fields: [reference, period_start, period_end, digest]
         payload: {$ref: '#/components/schemas/StatementIssued'}
+  bank_statements:
+    address: accounting.bank_statements
+    x-source: urn:civiclevy:accounting
+    messages:
+      bank_statement_loaded:
+        summary: A bank file committed with its account, kind and line count. The subject is the statement reference.
+        x-actions: [bank_statement_loaded]
+        payload: {$ref: '#/components/schemas/BankStatementLoaded'}
   balances:
     address: accounting.balances
     x-source: urn:civiclevy:accounting
@@ -322,6 +332,9 @@ operations:
   statements:
     action: send
     channel: {$ref: '#/channels/statements'}
+  bank_statements:
+    action: send
+    channel: {$ref: '#/channels/bank_statements'}
   balances:
     action: send
     channel: {$ref: '#/channels/balances'}
@@ -390,6 +403,7 @@ components:
             - {$ref: '#/components/schemas/PeriodClosed'}
             - {$ref: '#/components/schemas/FiscalYearClosed'}
             - {$ref: '#/components/schemas/StatementIssued'}
+            - {$ref: '#/components/schemas/BankStatementLoaded'}
             - {$ref: '#/components/schemas/ArrearsEscalated'}
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
@@ -455,6 +469,17 @@ components:
         channel: {type: string, enum: [portal, email, post, print]}
         document_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
         document: {type: string, format: byte, description: Base64-encoded statement document bytes.}
+    BankStatementLoaded:
+      type: object
+      description: A bank file committed with its account, kind and number of lines.
+      required: [schema_id, schema_version, statement_reference, bank_account, kind, line_count]
+      properties:
+        schema_id: {type: string, const: BankStatementLoaded}
+        schema_version: {type: integer, const: 1}
+        statement_reference: {type: string, minLength: 1}
+        bank_account: {type: string, minLength: 1}
+        kind: {type: string, enum: [statement, notification, intraday]}
+        line_count: {type: integer, minimum: 0}
     ChargePosted:
       type: object
       description: Signed remainder posted for an inclusive range of pack days. Negative amounts reduce previous charges. A full penalty reversal identifies the days of the charge it removes.

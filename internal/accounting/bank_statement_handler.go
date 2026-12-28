@@ -32,7 +32,10 @@ type bankStatementHandler struct {
 // NewBankStatementHandler exposes CSV and camt.052, camt.053 and camt.054 bank
 // file intake and lookup.
 func NewBankStatementHandler(st *Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
-	h := bankStatementHandler{statements: bankStatements{store: st, pack: pack, writer: audit.NewWriter(c)}}
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	h := bankStatementHandler{statements: bankStatements{store: st, pack: pack, writer: audit.NewWriter(c), clock: c}}
 	var roles []string
 	if pack != nil {
 		roles = pack.Permissions[reconcileBank]
