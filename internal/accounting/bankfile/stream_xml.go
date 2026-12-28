@@ -12,6 +12,7 @@ import (
 type xmlStream struct {
 	decoder *xml.Decoder
 	scale   int
+	format  string
 	sink    StreamSink
 }
 
@@ -43,7 +44,7 @@ func parseXMLStream(r io.Reader, scale int, sink StreamSink) (Statement, error) 
 		return Statement{}, issue(pointerFile, ReasonFileMalformed,
 			"statement XML root element must be Document, not "+root.Name.Local)
 	}
-	parser := xmlStream{decoder: decoder, scale: scale, sink: sink}
+	parser := xmlStream{decoder: decoder, scale: scale, format: camtFormat(family), sink: sink}
 	var result Statement
 	switch family {
 	case "052":
@@ -292,7 +293,7 @@ func (p xmlStream) statementHeader(fields statementFields) (Statement, error) {
 		return Statement{}, err
 	}
 	return Statement{
-		Kind: KindStatement, SequenceNo: int(sequence), StatementOn: statementOn,
+		Kind: KindStatement, Format: p.format, SequenceNo: int(sequence), StatementOn: statementOn,
 		OpeningBalance: opening, ClosingBalance: closing,
 	}, nil
 }
@@ -322,7 +323,7 @@ func (s *feedState) ensureHeader(parser xmlStream, firstLine *Line) error {
 	if err != nil {
 		return err
 	}
-	header := Statement{Kind: s.kind, SequenceNo: int(sequence), StatementOn: statementOn}
+	header := Statement{Kind: s.kind, Format: parser.format, SequenceNo: int(sequence), StatementOn: statementOn}
 	s.emitted = true
 	s.result = header
 	return parser.sink.header(header)

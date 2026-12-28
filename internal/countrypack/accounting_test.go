@@ -123,6 +123,7 @@ func TestAccountingRejectsInvalidSettings(t *testing.T) {
 		{"duplicate bank", func(a *AccountingPolicy) { a.BankAccounts[1].Code = a.BankAccounts[0].Code }, banksSetting},
 		{"bank purpose", func(a *AccountingPolicy) { a.BankAccounts[0].Purpose = unknown }, banksSetting},
 		{"bank format", func(a *AccountingPolicy) { a.BankAccounts[0].StatementFormat = "" }, banksSetting},
+		{"bank format unknown", func(a *AccountingPolicy) { a.BankAccounts[0].StatementFormat = "json" }, banksSetting},
 		{"bank link", func(a *AccountingPolicy) { a.BankAccounts[0].ChartAccount = unknown }, banksSetting},
 		{"inactive cash", func(a *AccountingPolicy) { a.Chart[2].Active = false }, banksSetting},
 		{"missing rule", func(a *AccountingPolicy) { a.PostingRules = a.PostingRules[1:] }, assessmentKind},
@@ -148,6 +149,29 @@ func TestAccountingRejectsInvalidSettings(t *testing.T) {
 				t.Fatalf("expected %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestReferencePackUsesSupportedStatementFormats(t *testing.T) {
+	t.Parallel()
+	p, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundMT940 := false
+	for _, bank := range p.Accounting.BankAccounts {
+		if !validStatementFormat(bank.StatementFormat) {
+			t.Fatalf("bank %s statement format = %q", bank.Code, bank.StatementFormat)
+		}
+		foundMT940 = foundMT940 || bank.StatementFormat == "mt940"
+	}
+	if !foundMT940 {
+		t.Fatal("reference pack has no MT940 bank account")
+	}
+	for _, format := range []string{"csv", "camt", "camt052", "camt053", "camt054", "mt940"} {
+		if !validStatementFormat(format) {
+			t.Fatalf("supported format %q was refused", format)
+		}
 	}
 }
 

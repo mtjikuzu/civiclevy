@@ -118,6 +118,17 @@ func camtNamespaceFamily(space string) (string, bool) {
 	return "", false
 }
 
+func camtFormat(family string) string {
+	switch family {
+	case "052":
+		return FormatCamt052
+	case "054":
+		return FormatCamt054
+	default:
+		return FormatCamt053
+	}
+}
+
 func camtDigits(text string) bool {
 	for i := range len(text) {
 		if text[i] < '0' || text[i] > '9' {

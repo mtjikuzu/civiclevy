@@ -42,7 +42,7 @@ func entryLineCount(t *testing.T, st *Store, account, entryReference string) int
 
 func TestBankFeedNotificationAndLaterStatementKeepOneLine(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt")
 	notification := decodeBankStatement(t, f.upload(t, f.actor, "collections",
 		bankFeedFixture(t, "camt054", "republic_of_example_notification_1.xml"), http.StatusOK, "", ""))
 	if notification.Kind != "notification" || notification.SequenceNo != 1 ||
@@ -71,7 +71,7 @@ func TestBankFeedNotificationAndLaterStatementKeepOneLine(t *testing.T) {
 
 func TestBankFeedStatementThenNotificationKeepOneLine(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt")
 	f.upload(t, f.actor, "collections",
 		camtFixture(t, "republic_of_example_statement_1.xml"), http.StatusOK, "", "")
 	notification := decodeBankStatement(t, f.upload(t, f.actor, "collections",
@@ -89,7 +89,7 @@ func TestBankFeedStatementThenNotificationKeepOneLine(t *testing.T) {
 
 func TestBankFeedBatchSplitsItemsAndCountsMoneyOnce(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt")
 	loaded := decodeBankStatement(t, f.upload(t, f.actor, "collections",
 		bankFeedFixture(t, "camt054", "republic_of_example_batch_notification_1.xml"), http.StatusOK, "", ""))
 	want := []BankStatementLine{
@@ -132,7 +132,7 @@ func TestBankFeedBatchSplitsItemsAndCountsMoneyOnce(t *testing.T) {
 
 func TestBankFeedIntradayLeavesStatementBalancesUnchanged(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt")
 	statement := decodeBankStatement(t, f.upload(t, f.actor, "collections",
 		camtFixture(t, "republic_of_example_statement_1.xml"), http.StatusOK, "", ""))
 	intraday := decodeBankStatement(t, f.upload(t, f.actor, "collections",
@@ -155,7 +155,7 @@ func TestBankFeedIntradayLeavesStatementBalancesUnchanged(t *testing.T) {
 
 func TestBankFeedRefusesMalformedFilesAndDuplicates(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt")
 	notificationFile := bankFeedFixture(t, "camt054", "republic_of_example_notification_1.xml")
 	f.upload(t, f.actor, "collections", notificationFile, http.StatusOK, "", "")
 	f.upload(t, f.actor, "collections", notificationFile, http.StatusConflict, "statement_already_loaded", "/file")

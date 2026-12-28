@@ -2973,22 +2973,32 @@ reconciliation returns `409` with `reconciliation_locked`.
 ## Bank statements
 
 Treasury officers with `reconcile_bank` permission and an assigned office load
-a CSV or ISO 20022 camt.052, camt.053 or camt.054 bank file with
+a CSV, MT940 or ISO 20022 camt.052, camt.053 or camt.054 bank file with
 `POST /api/v1/bank-statements` as a multipart request carrying `bank_account`
-and a `file` part. The CSV starts with
-`sequence_no,statement_on,opening_balance,closing_balance` and one statement
-row, then `entry_reference,value_on,amount,reference_text` and one row per
-entry. A final optional `reference` column carries the structured creditor
+and a `file` part. Each pack bank account names its accepted `statementFormat`:
+`csv`, `mt940`, `camt052`, `camt053`, `camt054` or `camt` for any camt family.
+A file in another format returns `422 file_format_unknown` at `/file`. The CSV
+starts with `sequence_no,statement_on,opening_balance,closing_balance` and one
+statement row, then `entry_reference,value_on,amount,reference_text` and one row
+per entry. A final optional `reference` column carries the structured creditor
 reference apart from the free text. Signed amounts are decimal strings at the
 pack scale. A booked end-of-day camt.053 XML statement carries `ElctrncSeqNb`,
 booked balances `OPBD` and `CLBD`, and booked entries. A camt.054 debit and
 credit notification or camt.052 intraday report carries `ElctrncSeqNb`,
 `CreDtTm` and entries and adds lines only: it stores no balances and changes no
-statement balance. XML records a structured creditor reference separately from
-free text, and a returned entry carries its return reason code and original
-entry and end to end references. An unknown XML namespace returns
-`422 file_format_unknown` at `/file`, and a missing or malformed element
-returns `422 file_malformed` at `/file` naming that element.
+statement balance. An MT940 statement carries `:28C:` statement number with an
+optional sequence number, `:60F:` opening balance, `:61:` statement lines and
+`:62F:` closing balance. Each `:61:` line supplies a value date, optional entry
+date, C, D, RC or RD mark, optional funds code, comma decimal amount,
+transaction type and the customer and optional `//` bank reference. Its `:86:`
+information field supplies free or structured remittance text, the structured
+creditor reference and return reason, and original entry and end to end
+references when present. XML and MT940 record a structured creditor reference
+separately from free text, and a returned entry carries its return reason code
+and original entry and end to end references. An unknown XML namespace or
+unknown statement shape returns `422 file_format_unknown` at `/file`, and a
+missing or malformed element or field returns `422 file_malformed` at `/file`
+naming that element or field.
 
 A file above the configured statement upload limit returns `413` and stores
 nothing. Each bank account loads statements in sequence from 1. An already loaded file

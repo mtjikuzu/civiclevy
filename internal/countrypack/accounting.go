@@ -436,7 +436,7 @@ func checkBankAccounts(banks []BankAccount, accounts map[string]*ChartAccount) e
 		return err
 	}
 	for _, b := range banks {
-		if !validDetailCode(b.Code) || strings.TrimSpace(b.StatementFormat) == "" ||
+		if !validDetailCode(b.Code) || !validStatementFormat(b.StatementFormat) ||
 			!slices.Contains([]string{"collection", "refund", "cash_on_hand"}, b.Purpose) {
 			return invalid(banksSetting, "invalid bank account")
 		}
@@ -446,6 +446,14 @@ func checkBankAccounts(banks []BankAccount, accounts map[string]*ChartAccount) e
 		}
 	}
 	return nil
+}
+
+func validStatementFormat(format string) bool {
+	switch format {
+	case "csv", "camt", "camt052", "camt053", "camt054", "mt940":
+		return true
+	}
+	return false
 }
 
 func (a *ChartAccount) postable() bool {

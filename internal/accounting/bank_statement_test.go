@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
@@ -30,6 +32,7 @@ type bankFixture struct {
 	store   *Store
 	actor   auth.Principal
 	pack    *countrypack.Pack
+	clock   clock.Clock
 }
 
 func bankSetup(t *testing.T) bankFixture {
@@ -45,12 +48,32 @@ func bankSetup(t *testing.T) bankFixture {
 	}
 	return bankFixture{
 		handler: NewBankStatementHandler(st, f.Pack, f.Clock),
-		store:   st, actor: actor, pack: f.Pack,
+		store:   st, actor: actor, pack: f.Pack, clock: f.Clock,
 	}
 }
 
 func (f bankFixture) limited(limit int64) bankFixture {
-	f.handler = NewBankStatementHandler(f.store, f.pack, nil, WithBankStatementUploadLimit(limit))
+	f.handler = NewBankStatementHandler(f.store, f.pack, f.clock, WithBankStatementUploadLimit(limit))
+	return f
+}
+
+func (f bankFixture) withCollectionFormat(t *testing.T, format string) bankFixture {
+	t.Helper()
+	pack := *f.pack
+	pack.Accounting = f.pack.Accounting
+	pack.Accounting.BankAccounts = slices.Clone(f.pack.Accounting.BankAccounts)
+	found := false
+	for i := range pack.Accounting.BankAccounts {
+		if pack.Accounting.BankAccounts[i].Code == "collections" {
+			pack.Accounting.BankAccounts[i].StatementFormat = format
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("bank account collections not found")
+	}
+	f.pack = &pack
+	f.handler = NewBankStatementHandler(f.store, f.pack, f.clock)
 	return f
 }
 
@@ -150,6 +173,15 @@ func camtFixture(t *testing.T, name string) []byte {
 	return data
 }
 
+func mt940Fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("bankfile", "testdata", "mt940", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func bankProblemDetail(t *testing.T, body string) string {
 	t.Helper()
 	var problem api.Problem
@@ -161,7 +193,7 @@ func bankProblemDetail(t *testing.T, body string) string {
 
 func TestBankStatementLoadsCamt053XML(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt053")
 	created := f.upload(t, f.actor, "collections",
 		camtFixture(t, "republic_of_example_statement_1.xml"), http.StatusOK, "", "")
 	var loaded BankStatement
@@ -200,7 +232,7 @@ func TestBankStatementLoadsCamt053XML(t *testing.T) {
 
 func TestBankStatementLoadsStructuredReferenceAndReturnDetails(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt053")
 	created := f.upload(t, f.actor, "collections",
 		camtFixture(t, "republic_of_example_references_1.xml"), http.StatusOK, "", "")
 	var loaded BankStatement
@@ -260,7 +292,7 @@ func TestBankStatementLoadsCSVReferenceColumn(t *testing.T) {
 
 func TestBankStatementRefusesMalformedCamt053XML(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
+	f := bankSetup(t).withCollectionFormat(t, "camt053")
 	missing := f.upload(t, f.actor, "collections",
 		camtFixture(t, "republic_of_example_missing_closing_balance.xml"),
 		http.StatusUnprocessableEntity, "file_malformed", "/file")
@@ -400,8 +432,8 @@ func TestBankStatementReadAndRefusals(t *testing.T) {
 
 	f.upload(t, f.actor, "absent", file, http.StatusUnprocessableEntity, "bank_account_unknown", "/bank_account")
 	f.upload(t, f.actor, "", file, http.StatusUnprocessableEntity, "invalid", "/bank_account")
-	f.upload(t, f.actor, "refunds", nil, http.StatusUnprocessableEntity, "file_malformed", "/file")
-	f.upload(t, f.actor, "refunds", []byte("not a csv"), http.StatusUnprocessableEntity, "file_malformed", "/file")
+	f.upload(t, f.actor, "collections", nil, http.StatusUnprocessableEntity, "file_malformed", "/file")
+	f.upload(t, f.actor, "collections", []byte("not a csv"), http.StatusUnprocessableEntity, "file_malformed", "/file")
 }
 
 func TestBankStatementMethodAndUnavailable(t *testing.T) {
