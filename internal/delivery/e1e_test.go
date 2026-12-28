@@ -149,7 +149,7 @@ func waitForHealthyAcknowledgements(t *testing.T, dispatcher *Dispatcher, eventI
 // recovery.
 func TestE1eGivenTwoSubscribersWhenOneOfflineThenOtherAcknowledgesAndOfflineReceivesSameEventOnRecovery(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	online := &delayRecorder{online: true}
 	offline := &delayRecorder{}
@@ -223,7 +223,7 @@ func TestE1eGivenTwoSubscribersWhenOneOfflineThenOtherAcknowledgesAndOfflineRece
 // it receives no payload or delivery record.
 func TestE1eGivenUnsubscribedRecipientWhenTaxpayerStatusChangeCommitsThenNoPayloadOrDeliveryRecord(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	subscribed := &delayRecorder{online: true}
 	unsubscribed := &delayRecorder{online: true}
@@ -382,7 +382,7 @@ func TestE1eRegistryLookupAndSubscriptionMatching(t *testing.T) {
 
 func TestE1eEmptySubscriptionSetReceivesNothing(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	empty := &delayRecorder{online: true}
 	subscribed := &delayRecorder{online: true}
@@ -427,7 +427,7 @@ func TestE1eEmptySubscriptionSetReceivesNothing(t *testing.T) {
 
 func TestE1eSubscriptionMatchingRoutesAAndNotBAndBoth(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	onlyEventA := &delayRecorder{online: true}
 	onlyKindB := &delayRecorder{online: true}
@@ -490,7 +490,7 @@ func TestE1eGrantFilteringProducesDifferentPerDestinationProjections(t *testing.
 
 func runGrantFilteringDispatch(t *testing.T) (outbox.Event, outbox.Event, outbox.Event) {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	nextOnly := &delayRecorder{online: true}
 	previousAndTarget := &delayRecorder{online: true}
@@ -583,7 +583,7 @@ func assertGrantProjections(t *testing.T, event, first, second outbox.Event) {
 
 func TestE1eGrantPermittingNothingRecordsEventWithEmptyProjection(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	nothing := &delayRecorder{online: true}
 	registry := NewRegistry()
@@ -680,7 +680,7 @@ type dispatchOutcome struct {
 
 func TestE1eFailingDestinationDoesNotDelayOrReorderHealthyDestination(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	healthy := &delayRecorder{online: true}
 	failing := newBlockingFailingSender()
@@ -845,7 +845,7 @@ func assertFailingRetry(ctx context.Context, t *testing.T, dispatcher *Dispatche
 
 func TestE1ePerDestinationOrderingAcrossOfflineRecovery(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	ordered := &delayRecorder{}
 	registry := NewRegistry()
@@ -938,7 +938,7 @@ func assertPostRecoveryIdle(t *testing.T, dispatcher *Dispatcher, ordered *delay
 
 func TestE1eSingleDeliveryPerSubscribedDestinationAndNoRedeliveryAfterRecovery(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	firstDestination := &delayRecorder{online: true}
 	secondDestination := &delayRecorder{online: true}

@@ -15,7 +15,7 @@ import (
 
 func accountStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := OpenStore(t.Context(), storetest.MigratedURL(t))
+	st, err := OpenStore(t.Context(), storetest.AccountingURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

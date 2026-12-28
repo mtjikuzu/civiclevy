@@ -18,6 +18,7 @@ import (
 type module struct {
 	schema string
 	files  fs.FS
+	grants string
 }
 
 type templateScope uint8
@@ -25,21 +26,29 @@ type templateScope uint8
 const (
 	allModules templateScope = iota
 	registryOnly
+	filingOnly
+	accountingOnly
 )
 
 // The registry establishes the shared roles and core schema first. Keep the
 // remaining sets in startup order for both hashing and migration. Import only
 // the SQL packages so module tests can use storetest without import cycles.
 func (scope templateScope) modules() []module {
-	if scope == registryOnly {
+	switch scope {
+	case registryOnly:
 		return nil
-	}
-	return []module{
-		{filing.Schema, filing.Files()},
-		{accounting.Schema, accounting.Files()},
-		{enforcement.Schema, enforcement.Files()},
-		{payments.Schema, payments.Files()},
-		{audit.Schema, audit.Files()},
+	case filingOnly:
+		return []module{{schema: filing.Schema, files: filing.Files()}}
+	case accountingOnly:
+		return []module{{schema: accounting.Schema, files: accounting.Files(), grants: accounting.CoreAccess}}
+	default:
+		return []module{
+			{schema: filing.Schema, files: filing.Files()},
+			{schema: accounting.Schema, files: accounting.Files(), grants: accounting.CoreAccess},
+			{schema: enforcement.Schema, files: enforcement.Files()},
+			{schema: payments.Schema, files: payments.Files()},
+			{schema: audit.Schema, files: audit.Files()},
+		}
 	}
 }
 
@@ -69,15 +78,35 @@ func templateName(registry string, modules []module) (string, error) {
 	return fmt.Sprintf("%s%x", templatePrefix, h.Sum(nil)[:12]), nil
 }
 
-// FreshModuleURL migrates a blank database with only the registry prerequisites
-// and the specified module. Use it to test migrations independently of clones.
+// FreshModuleURL migrates a fresh clone with the sealed registry prerequisites
+// and the specified module. The registry schema is already applied by the
+// template, so only the module migrations run in the new database.
 func FreshModuleURL(t *testing.T, schema string, files fs.FS) string {
 	t.Helper()
-	u := URL(t)
-	if err := migrateModules(t.Context(), u, []module{{schema, files}}); err != nil {
+	u, err := registryOnly.provisionMigrated(t, baseURL(t))
+	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
+	m := module{schema: schema, files: files}
+	if schema == accounting.Schema {
+		m.grants = accounting.CoreAccess
+	}
+	err = applyMigrations(t.Context(), u, moduleOptions(m)...)
+	if err != nil {
+		t.Fatalf(fatalFormat, fmt.Errorf("migrate %s: %w", schema, err))
+	}
 	return u
+}
+
+func moduleOptions(m module) []store.Option {
+	return []store.Option{
+		store.WithSchema(m.schema),
+		store.WithSchemaBootstrap(m.schema),
+		store.WithVersionTable(m.schema + ".goose_db_version"),
+		store.WithMigrations(m.files),
+		store.WithRuntimeGrants(m.grants),
+		store.WithoutRuntimeRole(),
+	}
 }
 
 func migrateModules(ctx context.Context, u string, modules []module) error {
@@ -85,10 +114,7 @@ func migrateModules(ctx context.Context, u string, modules []module) error {
 		return fmt.Errorf("migrate registry: %w", err)
 	}
 	for _, m := range modules {
-		err := applyMigrations(ctx, u, store.WithSchema(m.schema),
-			store.WithSchemaBootstrap(m.schema), store.WithVersionTable(m.schema+".goose_db_version"),
-			store.WithMigrations(m.files), store.WithoutRuntimeRole())
-		if err != nil {
+		if err := applyMigrations(ctx, u, moduleOptions(m)...); err != nil {
 			return fmt.Errorf("migrate %s: %w", m.schema, err)
 		}
 	}

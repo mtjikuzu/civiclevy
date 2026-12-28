@@ -50,7 +50,7 @@ func deliveryRequest(t *testing.T, d *Dispatcher, role auth.Role, method, path s
 
 func failedApplication(t *testing.T, second, subscriber bool) (*Dispatcher, *eventRecorder, []string) {
 	t.Helper()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	tr := transition("draft-one", "application_submitted", "draft", "submitted")
 	tr.Office = "A"
 	ids := []string{commitEvent(t, st, tr).ID}

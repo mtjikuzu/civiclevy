@@ -11,7 +11,7 @@ import (
 
 func TestE16dLegacyAndVersionOneApplyOnce(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	receiver := NewLocalReceiver(st, newTestClock(testInstant))
 	current := outbox.NewEvent(transition("sample", "application_submitted", "draft", "submitted"), 1)
 	var legacy outbox.Event
@@ -35,7 +35,7 @@ func TestE16dLegacyAndVersionOneApplyOnce(t *testing.T) {
 
 func TestE16dUnknownVersionAndMalformedPayloadRecordedWithoutChanges(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	receiver := NewLocalReceiver(st, c)
 	for _, step := range []struct {

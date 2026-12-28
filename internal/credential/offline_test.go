@@ -12,7 +12,7 @@ import (
 
 func TestBundleRejectsSubstitutionAndUntrustedProofs(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	signer, pack := e9aSigner(t)
 	pin := pack.Credential
 	b, link := exportTestBundle(t, st, signer)

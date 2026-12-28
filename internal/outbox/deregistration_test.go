@@ -9,7 +9,7 @@ import (
 
 func TestAppendDeregistrationNoticeAndCertificateIdempotently(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	notice := DeregistrationNotice{
 		CaseReference: "taxpayerstat-1",
 		Taxpayer:      "taxpayer-1",
@@ -62,7 +62,7 @@ func TestAppendDeregistrationNoticeAndCertificateIdempotently(t *testing.T) {
 
 func TestAppendDeregistrationNoticeValidation(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	base := DeregistrationNotice{
 		CaseReference: "taxpayerstat-1",
 		Recipient:     "principal-owner",

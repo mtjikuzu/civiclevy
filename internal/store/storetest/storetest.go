@@ -91,6 +91,13 @@ func NewRegistry(t *testing.T, opts ...store.Option) *store.Store {
 	return s
 }
 
+// NewRegistryAdmin is NewRegistry without switching the pool to the runtime
+// role, for tests that deliberately alter schema objects or bypass grants.
+func NewRegistryAdmin(t *testing.T) *store.Store {
+	t.Helper()
+	return NewRegistry(t, store.WithoutRuntimeRole())
+}
+
 func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
 	t.Helper()
 	u, err := scope.provisionMigrated(t, baseURL(t))
@@ -110,6 +117,28 @@ func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Sto
 func MigratedURL(t *testing.T) string {
 	t.Helper()
 	u, err := allModules.provisionMigrated(t, baseURL(t))
+	if err != nil {
+		t.Fatalf(fatalFormat, err)
+	}
+	return u
+}
+
+// FilingURL returns a fresh clone with only the registry and Filing migrations
+// applied, for tests that never open another module's tables.
+func FilingURL(t *testing.T) string {
+	t.Helper()
+	u, err := filingOnly.provisionMigrated(t, baseURL(t))
+	if err != nil {
+		t.Fatalf(fatalFormat, err)
+	}
+	return u
+}
+
+// AccountingURL returns a fresh clone with only the registry and Accounting
+// migrations applied, for tests that never open another module's tables.
+func AccountingURL(t *testing.T) string {
+	t.Helper()
+	u, err := accountingOnly.provisionMigrated(t, baseURL(t))
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}

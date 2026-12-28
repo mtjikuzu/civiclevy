@@ -8,7 +8,7 @@ import (
 
 func TestSuccessionDebtReplayCreatesOneComplianceAlert(t *testing.T) {
 	t.Parallel()
-	db := storetest.New(t)
+	db := storetest.NewRegistry(t)
 	for range 2 {
 		if err := AppendSuccessionDebt(t.Context(), db, "purchase-1", "taxpayer-1", "req-1", outboxTime); err != nil {
 			t.Fatal(err)

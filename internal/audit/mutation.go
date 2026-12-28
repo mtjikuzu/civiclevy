@@ -115,20 +115,22 @@ func (w *Writer) WriteMutation(ctx context.Context, db store.DBTX, r MutationRec
 		mutationID = fmt.Sprintf("%s:%d:%s:%s", r.Target, r.TargetRevision, r.Action, r.CorrelationReference)
 	}
 	if len(changes) == 0 {
-		return insertMutationRow(ctx, db, mutationRow{
+		return insertMutationRows(ctx, db, []mutationRow{{
 			mutationID: mutationID, record: r, context: context, recordedAt: now,
 			versionReference: r.VersionReference, sequence: 0,
-		})
+		}})
 	}
+	rows := make([]mutationRow, 0, len(changes))
 	for index, change := range changes {
-		if err := insertMutationRow(ctx, db, mutationRow{
+		rows = append(rows, mutationRow{
 			mutationID: mutationID, record: r, context: context, recordedAt: now,
 			fieldPath: change.FieldPath, before: change.BeforeCiphertext,
 			after: change.AfterCiphertext, versionReference: r.VersionReference,
 			sequence: index + 1,
-		}); err != nil {
-			return fmt.Errorf("write mutation audit pair %q: %w", change.FieldPath, err)
-		}
+		})
+	}
+	if err := insertMutationRows(ctx, db, rows); err != nil {
+		return fmt.Errorf("write mutation audit pairs: %w", err)
 	}
 	return nil
 }
@@ -173,7 +175,54 @@ type mutationRow struct {
 	versionReference string
 }
 
-func insertMutationRow(ctx context.Context, db store.DBTX, row mutationRow) error {
+const mutationInsertColumns = 24
+
+func insertMutationRows(ctx context.Context, db store.DBTX, rows []mutationRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if len(rows) == 1 {
+		return insertMutationRow(ctx, db, rows[0])
+	}
+	const chunkSize = 100
+	for start := 0; start < len(rows); start += chunkSize {
+		end := min(start+chunkSize, len(rows))
+		if err := insertMutationChunk(ctx, db, rows[start:end]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func insertMutationChunk(ctx context.Context, db store.DBTX, rows []mutationRow) error {
+	var query strings.Builder
+	query.WriteString(`INSERT INTO mutation_audit
+		(mutation_id, target, target_kind, target_revision, action, outcome, purpose,
+		 actor, role, channel, ip_address, device_fingerprint, recorded_at, reason,
+		 correlation_reference, sequence, field_path, before_ciphertext, after_ciphertext,
+		 version_reference, previous_version_reference, previous_state, next_state, origin) VALUES `)
+	args := make([]any, 0, len(rows)*mutationInsertColumns)
+	for i, row := range rows {
+		if i > 0 {
+			query.WriteString(", ")
+		}
+		query.WriteByte('(')
+		for column, value := range mutationRowValues(row) {
+			if column > 0 {
+				query.WriteByte(',')
+			}
+			fmt.Fprintf(&query, "$%d", len(args)+1)
+			args = append(args, value)
+		}
+		query.WriteByte(')')
+	}
+	if _, err := db.Exec(ctx, query.String(), args...); err != nil {
+		return fmt.Errorf("write mutation audit: %w", err)
+	}
+	return nil
+}
+
+func mutationRowValues(row mutationRow) [mutationInsertColumns]any {
 	before := row.before
 	if before == nil {
 		before = []byte{}
@@ -182,6 +231,19 @@ func insertMutationRow(ctx context.Context, db store.DBTX, row mutationRow) erro
 	if after == nil {
 		after = []byte{}
 	}
+	return [mutationInsertColumns]any{
+		row.mutationID, row.record.Target, row.record.TargetKind, row.record.TargetRevision,
+		row.record.Action, row.record.Outcome, row.record.Purpose,
+		string(row.context.Actor), row.context.Role, row.context.Channel,
+		row.context.IPAddress, row.context.DeviceFingerprint, row.recordedAt,
+		row.context.Reason, row.record.CorrelationReference, row.sequence,
+		row.fieldPath, before, after, row.versionReference,
+		row.record.PreviousVersionReference, row.record.PreviousState, row.record.NextState, row.context.Origin,
+	}
+}
+
+func insertMutationRow(ctx context.Context, db store.DBTX, row mutationRow) error {
+	values := mutationRowValues(row)
 	_, err := db.Exec(ctx,
 		`INSERT INTO mutation_audit
 		 (mutation_id, target, target_kind, target_revision, action, outcome, purpose,
@@ -190,13 +252,7 @@ func insertMutationRow(ctx context.Context, db store.DBTX, row mutationRow) erro
 		  version_reference, previous_version_reference, previous_state, next_state, origin)
 		 VALUES ($1, $2, $3, NULLIF($4, 0), $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
 		         $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
-		row.mutationID, row.record.Target, row.record.TargetKind, row.record.TargetRevision,
-		row.record.Action, row.record.Outcome, row.record.Purpose,
-		string(row.context.Actor), row.context.Role, row.context.Channel,
-		row.context.IPAddress, row.context.DeviceFingerprint, row.recordedAt,
-		row.context.Reason, row.record.CorrelationReference, row.sequence,
-		row.fieldPath, before, after, row.versionReference,
-		row.record.PreviousVersionReference, row.record.PreviousState, row.record.NextState, row.context.Origin,
+		values[:]...,
 	)
 	if err != nil {
 		return fmt.Errorf("write mutation audit: %w", err)

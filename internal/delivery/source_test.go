@@ -163,7 +163,7 @@ func commitSecondEvent(t *testing.T, st *store.Store, envelope secondEnvelope) {
 
 func TestSecondOutboxSourceDeliversOnlyToItsSubscribersOnce(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	createSecondSourceTables(t, st)
 	c := newTestClock(testInstant)
 	registry := NewRegistry()

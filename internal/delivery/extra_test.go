@@ -133,7 +133,7 @@ func assertConfigFromEnvInvalid(t *testing.T) {
 
 func TestLocalReceiverApplyRollbackAndDuplicate(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("receiver-subject", "application_submitted", "draft", "submitted"))
 
@@ -196,7 +196,7 @@ func TestLocalReceiverApplyRollbackAndDuplicate(t *testing.T) {
 
 func TestQueriesOnEmptyStore(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	dispatcher := NewDispatcher(st, c, testConfig(), testRegistry(t, map[string]Sender{}))
 	if _, found, err := dispatcher.Delivery(t.Context(), "local", "missing"); err != nil || found {
@@ -253,7 +253,7 @@ func TestQueriesAndDispatcherWithoutStore(t *testing.T) {
 
 func TestNilSenderRecordsFailureAndLogs(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("nil-sender-subject", "application_submitted", "draft", "submitted"))
 	var logs bytes.Buffer
@@ -279,7 +279,7 @@ func TestNilSenderRecordsFailureAndLogs(t *testing.T) {
 
 func TestRunDispatchesAndStopsOnCancellation(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("run-subject", "application_submitted", "draft", "submitted"))
 	delivered := make(chan outbox.Event, 1)
@@ -334,7 +334,7 @@ func TestDispatchAndLogRecordsPassErrors(t *testing.T) {
 
 func TestRequeueDeadLetterRejectsInconsistentState(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("inconsistent-subject", "application_submitted", "draft", "submitted"))
 	cfg := testConfig()

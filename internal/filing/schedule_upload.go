@@ -695,18 +695,27 @@ func (s *ReturnService) commitUploadPage(ctx context.Context, lease *jobs.Lease,
 func insertStagedUploadRows(ctx context.Context, tx pgx.Tx, ref string,
 	staged []scheduleUploadStagedRow,
 ) error {
-	for _, row := range staged {
+	if len(staged) == 0 {
+		return nil
+	}
+	var query strings.Builder
+	query.WriteString("INSERT INTO schedule_upload_row (upload, row_no, row_key, content, issues) VALUES ")
+	args := make([]any, 0, len(staged)*5)
+	for i, row := range staged {
 		issuesJSON, err := encodeUploadRowIssues(row.issues)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO schedule_upload_row (upload, row_no, row_key, content, issues)
-			 VALUES ($1, $2, $3, $4, $5)
-			 ON CONFLICT (upload, row_no) DO NOTHING`,
-			ref, row.rowNo, row.rowKey, row.content, issuesJSON); err != nil {
-			return fmt.Errorf("insert schedule upload row %s/%d: %w", ref, row.rowNo, err)
+		if i > 0 {
+			query.WriteString(", ")
 		}
+		base := len(args) + 1
+		fmt.Fprintf(&query, "($%d, $%d, $%d, $%d, $%d)", base, base+1, base+2, base+3, base+4)
+		args = append(args, ref, row.rowNo, row.rowKey, row.content, issuesJSON)
+	}
+	query.WriteString(" ON CONFLICT (upload, row_no) DO NOTHING")
+	if _, err := tx.Exec(ctx, query.String(), args...); err != nil {
+		return fmt.Errorf("insert schedule upload rows %s: %w", ref, err)
 	}
 	return nil
 }

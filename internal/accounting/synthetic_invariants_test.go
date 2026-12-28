@@ -39,7 +39,7 @@ func newSyntheticFixture(t *testing.T) syntheticFixture {
 	t.Helper()
 	ctx := t.Context()
 	fixtures := acctest.New(t)
-	url := storetest.MigratedURL(t)
+	url := storetest.AccountingURL(t)
 	stores := make([]*Store, 4)
 	for i := range stores {
 		st, err := OpenStore(ctx, url)

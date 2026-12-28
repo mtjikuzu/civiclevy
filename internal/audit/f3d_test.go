@@ -10,7 +10,7 @@ import (
 
 func TestF3dWriteHistoryEmitsFilingStatusFacts(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	actions := []string{
 		"taxpayer_status_proposed", "type_status_proposed",

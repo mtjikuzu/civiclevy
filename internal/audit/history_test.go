@@ -36,7 +36,7 @@ func TestWriteAndReadHistory(t *testing.T) {
 	if t.Context().Err() != nil {
 		t.Fatal("context cancelled")
 	}
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := historyRecord()
 
@@ -73,7 +73,7 @@ func TestWriteHistoryDefaultsFields(t *testing.T) {
 	if t.Context().Err() != nil {
 		t.Fatal("context cancelled")
 	}
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := historyRecord()
 	rec.TargetRevision = 0
@@ -99,7 +99,7 @@ func TestReadHistoryEmpty(t *testing.T) {
 	if t.Context().Err() != nil {
 		t.Fatal("context cancelled")
 	}
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	entries, err := ReadHistory(t.Context(), s, "missing")
 	if err != nil {
 		t.Fatalf("ReadHistory = %v", err)
@@ -114,7 +114,7 @@ func TestHistoryTriggerRejectsMutation(t *testing.T) {
 	if t.Context().Err() != nil {
 		t.Fatal("context cancelled")
 	}
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	if err := w.WriteHistory(t.Context(), s, historyRecord()); err != nil {
 		t.Fatalf("WriteHistory = %v", err)
@@ -132,7 +132,7 @@ func TestHistoryRollsBackWithTransaction(t *testing.T) {
 	if t.Context().Err() != nil {
 		t.Fatal("context cancelled")
 	}
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		if err := w.WriteHistory(ctx, tx, historyRecord()); err != nil {
@@ -157,7 +157,7 @@ func TestHistoryWriteReadErrors(t *testing.T) {
 	if t.Context().Err() != nil {
 		t.Fatal("context cancelled")
 	}
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	s.Close()
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	if err := w.WriteHistory(t.Context(), s, historyRecord()); err == nil {
@@ -171,7 +171,7 @@ func TestHistoryWriteReadErrors(t *testing.T) {
 func TestLocalTransitionAuditsWithoutPublishing(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	writer := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := HistoryRecord{
 		Target: "AR-1", TargetKind: "accounting_request", TargetRevision: 2,

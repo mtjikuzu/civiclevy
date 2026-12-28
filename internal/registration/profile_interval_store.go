@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -28,18 +29,35 @@ func insertProfileEffectiveInterval(ctx context.Context, db store.DBTX, in profi
 	return tag.RowsAffected() == 1, nil
 }
 
-func insertProfileEffectiveChange(ctx context.Context, db store.DBTX, in profileIntervalRecordInput,
-	recordedAt time.Time, fieldPath string, before, after []byte) error {
-	_, err := db.Exec(ctx,
-		`INSERT INTO profile_effective_change
-		 (party, revision, field_path, application, change_set, effective_date, recorded_at,
-		  before_ciphertext, after_ciphertext)
-		 VALUES ($1, $2, $3, $4, $5, $6::date, $7, $8, $9)
-		 ON CONFLICT (party, revision, field_path) DO NOTHING`,
-		in.Party, in.Revision, fieldPath, in.Application, in.ChangeSet,
-		in.EffectiveDate, recordedAt, before, after,
-	)
-	if err != nil {
+type profileEffectiveChangeRow struct {
+	fieldPath string
+	before    []byte
+	after     []byte
+}
+
+func insertProfileEffectiveChanges(ctx context.Context, db store.DBTX, in profileIntervalRecordInput,
+	recordedAt time.Time, rows []profileEffectiveChangeRow,
+) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	var query strings.Builder
+	query.WriteString(`INSERT INTO profile_effective_change
+		(party, revision, field_path, application, change_set, effective_date, recorded_at,
+		 before_ciphertext, after_ciphertext) VALUES `)
+	args := make([]any, 0, len(rows)*9)
+	for i, row := range rows {
+		if i > 0 {
+			query.WriteString(", ")
+		}
+		base := len(args) + 1
+		fmt.Fprintf(&query, "($%d, $%d, $%d, $%d, $%d, $%d::date, $%d, $%d, $%d)",
+			base, base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8)
+		args = append(args, in.Party, in.Revision, row.fieldPath, in.Application, in.ChangeSet,
+			in.EffectiveDate, recordedAt, row.before, row.after)
+	}
+	query.WriteString(" ON CONFLICT (party, revision, field_path) DO NOTHING")
+	if _, err := db.Exec(ctx, query.String(), args...); err != nil {
 		return fmt.Errorf("insert profile effective change: %w", err)
 	}
 	return nil

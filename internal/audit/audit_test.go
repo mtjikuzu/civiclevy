@@ -60,7 +60,7 @@ func countRows(t *testing.T, s *store.Store) int64 {
 
 func TestWriteRecordsRow(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := testRecord()
 
@@ -85,7 +85,7 @@ func TestWriteRecordsRow(t *testing.T) {
 
 func TestProtectedReadHelper(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 
 	err := w.ProtectedRead(t.Context(), s, domain.PrincipalID("p"), "B", "req-2", "party-1", "law")
@@ -100,7 +100,7 @@ func TestProtectedReadHelper(t *testing.T) {
 
 func TestRefusalHelper(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 
 	err := w.Refusal(t.Context(), s, domain.PrincipalID("p"), "B", "req-3", "party-1", "duplicate")
@@ -115,7 +115,7 @@ func TestRefusalHelper(t *testing.T) {
 
 func TestTriggerRejectsUpdateAndDelete(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 
 	if err := w.Write(t.Context(), s, testRecord()); err != nil {
@@ -149,7 +149,7 @@ func assertAppendOnlyError(t *testing.T, err error) {
 
 func TestRolledBackTransactionLeavesNoAuditRow(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 
 	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
@@ -169,7 +169,7 @@ func TestRolledBackTransactionLeavesNoAuditRow(t *testing.T) {
 
 func TestCommittedTransactionKeepsAuditRow(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 
 	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {

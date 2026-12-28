@@ -49,7 +49,7 @@ func TestMissingActiveTINAndRepeatedInvalidChecksum(t *testing.T) {
 
 func TestCurrentProfilesMixProtectedAndLegacyEmailAtExactCap(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	ctx := t.Context()
 	_, err := st.Exec(ctx, `
  INSERT INTO party_application(reference,kind,purpose,state,source,maker,office,pack_version,revision,created_at,updated_at,lineage)
@@ -80,7 +80,7 @@ func TestCurrentProfilesMixProtectedAndLegacyEmailAtExactCap(t *testing.T) {
 
 func TestDetailsRequireScopedStaffAndAuditAccess(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	handler := NewHandler(NewService(st, testPack(t), audit.NewWriter(clock.RealClock{})))
 	for _, tc := range []struct {
 		role            auth.Role

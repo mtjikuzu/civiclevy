@@ -66,7 +66,7 @@ func TestDatabaseClonesSealedTemplate(t *testing.T) {
 	// Compare with a direct template clone so a replay cannot pass.
 	const query = "SELECT xmin::text FROM accounting.goose_db_version ORDER BY version_id DESC LIMIT 1"
 	reference := storetest.NewAdmin(t)
-	db := acctest.Database(t, storetest.MigratedURL)
+	db := acctest.Database(t, storetest.AccountingURL)
 	var want, got string
 	if err := reference.QueryRow(t.Context(), query).Scan(&want); err != nil {
 		t.Fatal(err)

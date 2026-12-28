@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
@@ -186,6 +188,23 @@ func TestNewAdminProvisionsMigratedStore(t *testing.T) {
 	}
 }
 
+func TestNewRegistryAdminProvisionsRegistryStore(t *testing.T) {
+	t.Parallel()
+	s := NewRegistryAdmin(t)
+
+	if err := s.Ready(t.Context()); err != nil {
+		t.Fatalf("Ready after NewRegistryAdmin = %v, want nil", err)
+	}
+	var present bool
+	if err := s.QueryRow(t.Context(),
+		"SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'filing')").Scan(&present); err != nil {
+		t.Fatalf("look up Filing schema: %v", err)
+	}
+	if present {
+		t.Fatal("registry admin clone includes Filing schema")
+	}
+}
+
 func TestRegistryClonesExcludeOtherModulesAndKeepWritesIsolated(t *testing.T) {
 	t.Parallel()
 	// Exercise both templates on the same server in the same process.
@@ -219,6 +238,44 @@ func TestURLBuildsFreshDatabase(t *testing.T) {
 
 	if !strings.Contains(u, "civiclevy_test_") {
 		t.Fatalf("URL = %q, want civiclevy_test_ database", u)
+	}
+}
+
+func TestModuleScopedURLsContainOnlyTheirSchema(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		open   func(*testing.T) string
+		schema string
+	}{
+		{name: "filing", open: FilingURL, schema: filing.Schema},
+		{name: "accounting", open: AccountingURL, schema: accounting.Schema},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			u := tc.open(t)
+			assertScopedSchemas(t, u, tc.schema)
+		})
+	}
+}
+
+func assertScopedSchemas(t *testing.T, u, included string) {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), u)
+	if err != nil {
+		t.Fatalf("connect scoped clone: %v", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	for _, m := range allModules.modules() {
+		var present bool
+		if err := conn.QueryRow(t.Context(),
+			"SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $1)", m.schema,
+		).Scan(&present); err != nil {
+			t.Fatalf("look up schema %s: %v", m.schema, err)
+		}
+		if present != (m.schema == included) {
+			t.Errorf("schema %s present = %v, want %v", m.schema, present, m.schema == included)
+		}
 	}
 }
 
@@ -435,7 +492,7 @@ func TestBrokenModuleMigrationNamesSchemaAndFile(t *testing.T) {
 	t.Parallel()
 	const file = "00001_broken.sql"
 	files := fstest.MapFS{file: {Data: []byte("-- +goose Up\nSELECT missing_function();")}}
-	err := migrateModules(t.Context(), URL(t), []module{{"probe", files}})
+	err := migrateModules(t.Context(), URL(t), []module{{schema: "probe", files: files}})
 	if err == nil || !strings.Contains(err.Error(), "probe") || !strings.Contains(err.Error(), file) {
 		t.Fatalf("migrateModules = %v, want schema and failing migration file", err)
 	}
@@ -443,7 +500,7 @@ func TestBrokenModuleMigrationNamesSchemaAndFile(t *testing.T) {
 
 func TestTemplateNameReportsUnreadableModule(t *testing.T) {
 	t.Parallel()
-	modules := []module{{"unreadable", fstest.MapFS{".": {}}}}
+	modules := []module{{schema: "unreadable", files: fstest.MapFS{".": {}}}}
 	if _, err := templateName("registry", modules); err == nil || !strings.Contains(err.Error(), "unreadable") {
 		t.Fatalf("templateName = %v, want error naming the module", err)
 	}
@@ -514,10 +571,10 @@ func TestEnsureTemplateRebuildsFromStaleStaging(t *testing.T) {
 		t.Fatalf("create stale staging database: %v", err)
 	}
 
-	if err := allModules.ensureTemplate(t.Context(), base, name); err != nil {
+	if err := registryOnly.ensureTemplate(t.Context(), base, name); err != nil {
 		t.Fatalf("ensureTemplate: %v", err)
 	}
-	if err := allModules.ensureTemplate(t.Context(), base, name); err != nil {
+	if err := registryOnly.ensureTemplate(t.Context(), base, name); err != nil {
 		t.Fatalf("ensureTemplate on existing template: %v", err)
 	}
 
@@ -557,7 +614,14 @@ func assertCloneReady(t *testing.T, base, template string) {
 	if err != nil {
 		t.Fatalf("clone template: %v", err)
 	}
-	assertModulesReady(t, u)
+	s, err := store.New(t.Context(), u)
+	if err != nil {
+		t.Fatalf("open registry store: %v", err)
+	}
+	defer s.Close()
+	if err := s.Ready(t.Context()); err != nil {
+		t.Fatalf("registry clone readiness: %v", err)
+	}
 }
 
 // TestEnsureTemplateConcurrentBuildersAgree races several sessions, as
@@ -575,7 +639,7 @@ func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range builders {
 		wg.Go(func() {
-			if err := allModules.ensureTemplate(t.Context(), base, name); err != nil {
+			if err := registryOnly.ensureTemplate(t.Context(), base, name); err != nil {
 				errs[i] = err
 				return
 			}
@@ -588,13 +652,21 @@ func TestEnsureTemplateConcurrentBuildersAgree(t *testing.T) {
 		if errs[i] != nil {
 			t.Fatalf("concurrent build and clone: %v", errs[i])
 		}
-		assertModulesReady(t, u)
+		s, err := store.New(t.Context(), u)
+		if err != nil {
+			t.Fatalf("open registry clone: %v", err)
+		}
+		if err := s.Ready(t.Context()); err != nil {
+			s.Close()
+			t.Fatalf("registry clone readiness: %v", err)
+		}
+		s.Close()
 		// File copies preserve the transaction ID that recorded the final
 		// migration. Replaying the migrations would give a different ID.
 		conn := connectBoundaryURL(t, u)
 		var xid string
 		if err := conn.QueryRow(t.Context(),
-			"SELECT xmin::text FROM enforcement.goose_db_version ORDER BY version_id DESC LIMIT 1",
+			"SELECT xmin::text FROM registry.goose_db_version ORDER BY version_id DESC LIMIT 1",
 		).Scan(&xid); err != nil {
 			t.Fatal(err)
 		}

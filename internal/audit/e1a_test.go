@@ -72,7 +72,7 @@ func readAuditOutboxRows(t *testing.T, db interface {
 
 func TestE1aWriteHistoryAppendsVersionedCloudEvent(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := transitionRecord()
 	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
@@ -116,7 +116,7 @@ func TestE1aWriteHistoryAppendsVersionedCloudEvent(t *testing.T) {
 
 func TestE1aWriteHistorySkipsOutboxForNonTransitions(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	records := []HistoryRecord{
 		{Target: "draft-e1a-2", Action: "draft_created", NextState: "draft"},
@@ -151,7 +151,7 @@ func scalarCount(t *testing.T, db interface {
 
 func TestE1aMultipleTransitionsInOneTransactionAreOrderedAndDistinct(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	approved := transitionRecord()
 	completed := transitionRecord()
@@ -190,7 +190,7 @@ func TestE1aMultipleTransitionsInOneTransactionAreOrderedAndDistinct(t *testing.
 
 func TestE1aRollbackRemovesTransitionHistoryAndOutboxTogether(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	w := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := transitionRecord()
 	err := s.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {

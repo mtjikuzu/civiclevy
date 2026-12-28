@@ -15,7 +15,7 @@ import (
 
 func TestRegistrationPDFUsesVerifiedClaimsInReadingOrder(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	const taxpayer = "pdf-owner"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
@@ -69,7 +69,7 @@ func TestLongPhysicalAddressFitsAboveVerificationRule(t *testing.T) {
 
 func TestE15aPDFGroupsOnlyThePrintedTIN(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	const taxpayer = "grouped-pdf"
 	seedTaxpayer(t, st, taxpayer)
 	pack := e9aPack(t)
@@ -94,7 +94,7 @@ func TestE15aPDFGroupsOnlyThePrintedTIN(t *testing.T) {
 
 func TestClosurePDFSurvivesLaterTaxpayerRevocation(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	const taxpayer = "closed-owner"
 	seedTaxpayer(t, st, taxpayer)
 	signer, pack := e9aSigner(t)
@@ -152,7 +152,7 @@ func assertClosureRefusals(t *testing.T, st *store.Store, signer *Signer, taxpay
 
 func TestRefundPDFRequiresVerifiedUnexpiredOwnerClaims(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	const taxpayer = "refund-owner"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)

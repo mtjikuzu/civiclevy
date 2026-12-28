@@ -9,7 +9,7 @@ import (
 
 func TestWriteHistoryPersistsMetadata(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	writer := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := historyRecord()
 	rec.Metadata = map[string]any{
@@ -46,7 +46,7 @@ func TestWriteHistoryPersistsMetadata(t *testing.T) {
 
 func TestDelegationOverridesOnlyAttributionAndDoesNotMutateCallerMetadata(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	writer := NewWriter(clock.NewFixedClock(fixedTime()))
 	rec := historyRecord()
 	ctx := WithDelegation(t.Context(), "client", "party", "verified")

@@ -44,7 +44,7 @@ func TestTaskEscalationEventIDIsStableAndScoped(t *testing.T) {
 
 func TestAppendTaskEscalationIsStableAndIdempotent(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	escalation := sampleTaskEscalation()
 	first, err := AppendTaskEscalation(t.Context(), s, escalation)
 	if err != nil {
@@ -86,7 +86,7 @@ func TestAppendTaskEscalationIsStableAndIdempotent(t *testing.T) {
 
 func TestAppendTaskEscalationValidatesAndPropagatesErrors(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	valid := sampleTaskEscalation()
 	invalid := []TaskEscalation{
 		{CaseReference: "c", Destination: "d", TaskAction: "a", Deadline: outboxTime, Time: outboxTime},

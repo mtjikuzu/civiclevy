@@ -53,7 +53,7 @@ func TestE9cVerificationQRMatchesVectorAndDecodes(t *testing.T) {
 
 func TestE9cTwoSignaturesVerifyOnlyOneIsCurrent(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	signer, _ := e9aSigner(t)
 	const taxpayer = "taxpayer-link"
 	seedTaxpayer(t, st, taxpayer)
@@ -115,7 +115,7 @@ func TestE9cTwoSignaturesVerifyOnlyOneIsCurrent(t *testing.T) {
 
 func TestE9cVerificationProblems(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	signer, _ := e9aSigner(t)
 	srv := server.New(clock.NewFixedClock(testNow), nil, nil, auth.NewSyntheticResolver(nil), server.WithVerification(signer.VerificationHandler(st, clock.NewFixedClock(testNow))))
 	for _, tc := range []struct {

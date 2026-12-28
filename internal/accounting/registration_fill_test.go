@@ -21,7 +21,7 @@ func (page snapshotPage) Page(_ context.Context, cutoff time.Time, after string,
 func TestRegistrationFillResumesWithBufferedChanges(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st, err := accounting.OpenStore(ctx, storetest.MigratedURL(t))
+	st, err := accounting.OpenStore(ctx, storetest.AccountingURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func bufferTransfers(t *testing.T, receiver accounting.RegistrationReceiver, row
 func TestRegistrationFillRollsBackPageAndReplay(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st, err := accounting.OpenStore(ctx, storetest.MigratedURL(t))
+	st, err := accounting.OpenStore(ctx, storetest.AccountingURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

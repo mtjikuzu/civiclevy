@@ -16,7 +16,7 @@ import (
 
 func TestE14tRevokedCredentialCannotBecomeValid(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	const taxpayer = "taxpayer-revoked"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
@@ -70,7 +70,7 @@ func TestCredentialTransitionTable(t *testing.T) {
 
 func TestRefundLapseThenRevocationKeepsSeparateHistory(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	const taxpayer = "refund-lifecycle"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
@@ -108,7 +108,7 @@ func TestRefundLapseThenRevocationKeepsSeparateHistory(t *testing.T) {
 
 func TestSignedIssueRollsBackWhenHistoryFails(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	seedTaxpayer(t, st, "issuer")
 	signer, _ := e9aSigner(t)
 	req := e9aSignedIssueRequest(t, signer, "issue", "issuer")
@@ -130,7 +130,7 @@ func TestSignedIssueRollsBackWhenHistoryFails(t *testing.T) {
 
 func TestSupersessionRefusesStaleRevisionAndRollsBackWriteFailures(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	const taxpayer = "supersession"
 	seedTaxpayer(t, st, taxpayer)
 	signer, _ := e9aSigner(t)
@@ -188,7 +188,7 @@ func assertSupersessionRollsBackWriteFailures(t *testing.T, st *store.Store, tax
 
 func TestCredentialChangesRequireUsableTransaction(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewAdmin(t)
+	st := storetest.NewRegistryAdmin(t)
 	if _, err := IssueSigned(t.Context(), signedRowsDB{}, SignedIssueRequest{}, testNow); err == nil {
 		t.Fatal("accepted a nontransactional handle")
 	}

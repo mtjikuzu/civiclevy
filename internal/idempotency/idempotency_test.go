@@ -73,7 +73,7 @@ func storeWithPoolLimit(t *testing.T, maxConns int) *store.Store {
 
 func TestReplaySameKeySameContent(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	handler := New(s).Handler(okHandler(http.StatusCreated, "created"))
 
 	first := httptest.NewRecorder()
@@ -95,7 +95,7 @@ func TestReplaySameKeySameContent(t *testing.T) {
 
 func TestReplayRefreshFailsClosedWithoutChangingReceipt(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	var executions, refreshes int
 	handler := New(s).WithReplayRefresh(func(_ context.Context, body []byte) ([]byte, error) {
 		refreshes++
@@ -138,7 +138,7 @@ func TestReplayRefreshFailsClosedWithoutChangingReceipt(t *testing.T) {
 
 func TestConflictSameKeyDifferentContent(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	handler := New(s).Handler(okHandler(http.StatusCreated, "created"))
 
 	first := httptest.NewRecorder()
@@ -160,7 +160,7 @@ func TestConflictSameKeyDifferentContent(t *testing.T) {
 
 func TestKeyReuseWithDifferentQueryIsConflict(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	handler := New(s).Handler(okHandler(http.StatusCreated, "created"))
 
 	firstReq := newRequest(t, http.MethodPost, `{"purpose":"full"}`, "key-1", principal())
@@ -183,7 +183,7 @@ func TestKeyReuseWithDifferentQueryIsConflict(t *testing.T) {
 
 func TestInProgressDuplicateReturns409WithRetryAfter(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -224,7 +224,7 @@ func TestInProgressDuplicateReturns409WithRetryAfter(t *testing.T) {
 
 func TestServerErrorNotStoredAndRetryReexecutes(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 
 	var runs atomic.Int32
 	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -248,7 +248,7 @@ func TestServerErrorNotStoredAndRetryReexecutes(t *testing.T) {
 
 func TestCompletionFailureDoesNotAllowReexecution(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 
 	var runs atomic.Int32
 	m := New(s)
@@ -280,7 +280,7 @@ func TestCompletionFailureDoesNotAllowReexecution(t *testing.T) {
 
 func TestConcurrentDuplicatesExecuteHandlerOnce(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 
 	var runs atomic.Int32
 	start := make(chan struct{})
@@ -359,7 +359,7 @@ func TestMiddlewareHoldsNoTransactionWhileHandlerRuns(t *testing.T) {
 
 func TestBodyOverLimitReturns413(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 
 	var runs atomic.Int32
 	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -384,7 +384,7 @@ func TestBodyOverLimitReturns413(t *testing.T) {
 
 func TestNonMutatingPassesThrough(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	var runs atomic.Int32
 	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		runs.Add(1)
@@ -402,7 +402,7 @@ func TestNonMutatingPassesThrough(t *testing.T) {
 
 func TestMutatingWithoutKeyPassesThrough(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	var runs atomic.Int32
 	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		runs.Add(1)
@@ -420,7 +420,7 @@ func TestMutatingWithoutKeyPassesThrough(t *testing.T) {
 
 func TestKeysScopedToPrincipal(t *testing.T) {
 	t.Parallel()
-	s := storetest.New(t)
+	s := storetest.NewRegistry(t)
 	var runs atomic.Int32
 	handler := New(s).Handler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		runs.Add(1)
@@ -462,7 +462,7 @@ func TestHashRequestStableAndDistinct(t *testing.T) {
 
 func TestForbiddenReplayDoesNotReturnStoredReceipt(t *testing.T) {
 	t.Parallel()
-	m := New(storetest.New(t)).WithReplayRefresh(func(context.Context, []byte) ([]byte, error) { return nil, domain.ErrForbidden })
+	m := New(storetest.NewRegistry(t)).WithReplayRefresh(func(context.Context, []byte) ([]byte, error) { return nil, domain.ErrForbidden })
 	h := m.Handler(okHandler(http.StatusOK, "private receipt"))
 	for _, want := range []int{http.StatusOK, http.StatusForbidden} {
 		rec := httptest.NewRecorder()

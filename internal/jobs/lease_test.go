@@ -15,7 +15,7 @@ import (
 func TestHeartbeatProtectsCommittedClaimAndStopsOnDisplacement(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	now := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
 	key := Key{"job", "scope", now}
 	claim := func(at time.Time) *Lease {
@@ -61,7 +61,7 @@ func TestHeartbeatProtectsCommittedClaimAndStopsOnDisplacement(t *testing.T) {
 func TestWindowRetryAndCompletion(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	now := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(now)
 	key := Key{"job", "scope", now}
@@ -107,7 +107,7 @@ func TestWindowRetryAndCompletion(t *testing.T) {
 func TestFailureCountSurvivesReclaimWithoutAdvancingProgress(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	now := time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)
 	key := Key{"escalate", "office", now}
 	claim := func(at time.Time) *Lease {

@@ -36,7 +36,7 @@ const (
 
 func f2jStores(t *testing.T) (string, *store.Store, *store.Store, http.Handler) {
 	t.Helper()
-	base, filingStore := openFilingTestStoreWithURL(t)
+	base, filingStore := openFilingTestStoreWithAllModules(t)
 	accountingStore := openAccountingStoreForFiling(t, base)
 	handler := filing.NewReturnHandler(filingStore, f1iPack(t), f1iClock(),
 		f1oTestOptions()...)

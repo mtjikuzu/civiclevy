@@ -17,7 +17,7 @@ import (
 
 func TestPublicListOmitsRegisterAndFailsClosed(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	signer, pack := e9aSigner(t)
 	const taxpayer = "synthetic-private"
 	seedTaxpayer(t, st, taxpayer)

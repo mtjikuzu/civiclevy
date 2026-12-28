@@ -30,7 +30,7 @@ func seedTaxpayer(t *testing.T, st *store.Store, reference string) {
 
 func TestIssueListAndInvalidateCredentials(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	seedTaxpayer(t, st, "taxpayer-1")
 	seedTaxpayer(t, st, "taxpayer-2")
 
@@ -152,7 +152,7 @@ func assertPersistedInvalidated(t *testing.T, after []Credential) {
 
 func TestCredentialValidationAndErrorPaths(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	seedTaxpayer(t, st, "taxpayer-3")
 	assertListErrorPaths(t, st)
 	assertInvalidationValidation(t, st)
@@ -222,7 +222,7 @@ func assertCanceledContextErrors(t *testing.T, st *store.Store) {
 
 func TestInvalidateForTaxTypeOnlyAffectsSelectedAccount(t *testing.T) {
 	t.Parallel()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	seedTaxpayer(t, st, "taxpayer-4")
 	seedTaxTypeCredentials(t, st)
 	assertTaxTypeTxRequired(t)

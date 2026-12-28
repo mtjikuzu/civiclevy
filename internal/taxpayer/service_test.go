@@ -127,7 +127,7 @@ func TestAllocateSkipsUsedValuesAndPreservesPriorAssignments(t *testing.T) {
 func TestDatabaseConstraintsEnforceOneTINPerSubject(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	first := Record{
 		Reference:    "taxpayer-one",
 		Party:        "party-one",
@@ -584,7 +584,7 @@ func TestInvalidRuleIssueRollsBack(t *testing.T) {
 	}
 	badPack := *loaded
 	badPack.TIN.Algorithm = "unknown"
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 	svc := NewService(st, &badPack, nil, c)
 	_, err = svc.Reserve(t.Context(), testCommand("party-bad-rule", "req-bad"))
 	if err == nil {
@@ -598,7 +598,7 @@ func TestInvalidRuleIssueRollsBack(t *testing.T) {
 func TestStoreHelpersAndErrorPaths(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
-	st := storetest.New(t)
+	st := storetest.NewRegistry(t)
 
 	if err := insertTaxpayer(t.Context(), st, Record{
 		Reference: "taxpayer-bad-day", Party: "party-bad-day", TIN: domain.TIN("000000012"),
