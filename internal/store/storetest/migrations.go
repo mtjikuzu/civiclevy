@@ -18,7 +18,6 @@ import (
 type module struct {
 	schema string
 	files  fs.FS
-	grants string
 }
 
 type templateScope uint8
@@ -40,11 +39,11 @@ func (scope templateScope) modules() []module {
 	case filingOnly:
 		return []module{{schema: filing.Schema, files: filing.Files()}}
 	case accountingOnly:
-		return []module{{schema: accounting.Schema, files: accounting.Files(), grants: accounting.CoreAccess}}
+		return []module{{schema: accounting.Schema, files: accounting.Files()}}
 	default:
 		return []module{
 			{schema: filing.Schema, files: filing.Files()},
-			{schema: accounting.Schema, files: accounting.Files(), grants: accounting.CoreAccess},
+			{schema: accounting.Schema, files: accounting.Files()},
 			{schema: enforcement.Schema, files: enforcement.Files()},
 			{schema: payments.Schema, files: payments.Files()},
 			{schema: audit.Schema, files: audit.Files()},
@@ -87,11 +86,7 @@ func FreshModuleURL(t *testing.T, schema string, files fs.FS) string {
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
-	m := module{schema: schema, files: files}
-	if schema == accounting.Schema {
-		m.grants = accounting.CoreAccess
-	}
-	err = applyMigrations(t.Context(), u, moduleOptions(m)...)
+	err = applyMigrations(t.Context(), u, moduleOptions(module{schema: schema, files: files})...)
 	if err != nil {
 		t.Fatalf(fatalFormat, fmt.Errorf("migrate %s: %w", schema, err))
 	}
@@ -104,7 +99,6 @@ func moduleOptions(m module) []store.Option {
 		store.WithSchemaBootstrap(m.schema),
 		store.WithVersionTable(m.schema + ".goose_db_version"),
 		store.WithMigrations(m.files),
-		store.WithRuntimeGrants(m.grants),
 		store.WithoutRuntimeRole(),
 	}
 }
