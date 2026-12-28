@@ -24,57 +24,81 @@ func cloneValue(v reflect.Value) reflect.Value {
 	}
 	switch v.Kind() {
 	case reflect.Pointer:
-		if v.IsNil() || v.Type().Elem() == guardType {
-			return v
-		}
-		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(cloneValue(v.Elem()))
-		return out
+		return clonePointer(v)
 	case reflect.Interface:
-		if v.IsNil() {
-			return v
-		}
-		out := reflect.New(v.Type()).Elem()
-		out.Set(cloneValue(v.Elem()))
-		return out
+		return cloneInterface(v)
 	case reflect.Slice:
-		if v.IsNil() {
-			return v
-		}
-		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-		for i := range v.Len() {
-			out.Index(i).Set(cloneValue(v.Index(i)))
-		}
-		return out
+		return cloneSlice(v)
 	case reflect.Array:
-		out := reflect.New(v.Type()).Elem()
-		for i := range v.Len() {
-			out.Index(i).Set(cloneValue(v.Index(i)))
-		}
-		return out
+		return cloneArray(v)
 	case reflect.Map:
-		if v.IsNil() {
-			return v
-		}
-		out := reflect.MakeMapWithSize(v.Type(), v.Len())
-		iter := v.MapRange()
-		for iter.Next() {
-			out.SetMapIndex(cloneValue(iter.Key()), cloneValue(iter.Value()))
-		}
-		return out
+		return cloneMap(v)
 	case reflect.Struct:
-		if v.Type() == guardType {
-			return v
-		}
-		out := reflect.New(v.Type()).Elem()
-		out.Set(v)
-		for i := range v.NumField() {
-			if out.Field(i).CanSet() {
-				out.Field(i).Set(cloneValue(v.Field(i)))
-			}
-		}
-		return out
+		return cloneStruct(v)
 	default:
 		return v
 	}
+}
+
+func clonePointer(v reflect.Value) reflect.Value {
+	if v.IsNil() || v.Type().Elem() == guardType {
+		return v
+	}
+	out := reflect.New(v.Type().Elem())
+	out.Elem().Set(cloneValue(v.Elem()))
+	return out
+}
+
+func cloneInterface(v reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	out := reflect.New(v.Type()).Elem()
+	out.Set(cloneValue(v.Elem()))
+	return out
+}
+
+func cloneSlice(v reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+	for i := range v.Len() {
+		out.Index(i).Set(cloneValue(v.Index(i)))
+	}
+	return out
+}
+
+func cloneArray(v reflect.Value) reflect.Value {
+	out := reflect.New(v.Type()).Elem()
+	for i := range v.Len() {
+		out.Index(i).Set(cloneValue(v.Index(i)))
+	}
+	return out
+}
+
+func cloneMap(v reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return v
+	}
+	out := reflect.MakeMapWithSize(v.Type(), v.Len())
+	iter := v.MapRange()
+	for iter.Next() {
+		out.SetMapIndex(cloneValue(iter.Key()), cloneValue(iter.Value()))
+	}
+	return out
+}
+
+func cloneStruct(v reflect.Value) reflect.Value {
+	if v.Type() == guardType {
+		return v
+	}
+	out := reflect.New(v.Type()).Elem()
+	out.Set(v)
+	for i := range v.NumField() {
+		if out.Field(i).CanSet() {
+			out.Field(i).Set(cloneValue(v.Field(i)))
+		}
+	}
+	return out
 }
