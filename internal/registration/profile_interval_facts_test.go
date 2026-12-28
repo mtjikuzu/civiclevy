@@ -28,10 +28,11 @@ func TestProfileIntervalChangeStorageErrors(t *testing.T) {
 		Party: "party-x", Revision: 1, Application: "app-x", EffectiveDate: "2026-12-15",
 	}
 	rows := []profileEffectiveChangeRow{{fieldPath: "/profile/family_name", before: []byte("a"), after: []byte("b")}}
-	if err := insertProfileEffectiveChanges(ctx, failingProfileChangeDB{}, input, time.Now(), rows); err == nil {
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if err := insertProfileEffectiveChanges(ctx, failingProfileChangeDB{}, input, at, rows); err == nil {
 		t.Fatal("insertProfileEffectiveChanges on failing store = nil, want error")
 	}
-	if err := insertProfileEffectiveChanges(ctx, nil, input, time.Now(), nil); err != nil {
+	if err := insertProfileEffectiveChanges(ctx, nil, input, at, nil); err != nil {
 		t.Fatalf("insertProfileEffectiveChanges with no rows = %v, want nil", err)
 	}
 	svc := &Service{}
