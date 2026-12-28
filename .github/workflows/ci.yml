@@ -38,7 +38,7 @@ jobs:
     env:
       CIVICLEVY_REQUIRE_DB: "1"
       # Only main saves the build and lint caches that every run restores.
-      SAVE_GO_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      SAVE_GO_CACHE: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
