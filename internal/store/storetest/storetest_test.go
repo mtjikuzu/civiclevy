@@ -450,6 +450,25 @@ func TestClonedTemplateKeepsRegistryRoleGrants(t *testing.T) {
 	}
 }
 
+func TestTemplateOmitsPerformanceOnlyIndexes(t *testing.T) {
+	t.Parallel()
+	s := New(t)
+	var count int
+	if err := s.QueryRow(t.Context(), `
+		SELECT count(*)
+		  FROM pg_index i
+		  JOIN pg_class c ON c.oid = i.indexrelid
+		  JOIN pg_namespace n ON n.oid = c.relnamespace
+		 WHERE NOT i.indisunique
+		   AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.indexrelid)
+		   AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')`).Scan(&count); err != nil {
+		t.Fatalf("count non-unique indexes: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("template non-unique index count = %d, want 0", count)
+	}
+}
+
 func TestDropDatabaseUnreachable(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"
@@ -697,10 +716,10 @@ func TestMigratedTemplateDoesNotCacheFailure(t *testing.T) {
 
 func TestMigrateUnreachable(t *testing.T) {
 	t.Parallel()
-	if err := allModules.migrate(t.Context(), "://not-a-url", "x"); err == nil {
+	if err := allModules.migrate(t.Context(), "://not-a-url", "x", false); err == nil {
 		t.Fatal("migrate with malformed base = nil, want error")
 	}
-	if err := allModules.migrate(t.Context(), "postgres://nobody@127.0.0.1:1/nope?sslmode=disable", "x"); err == nil {
+	if err := allModules.migrate(t.Context(), "postgres://nobody@127.0.0.1:1/nope?sslmode=disable", "x", false); err == nil {
 		t.Fatal("migrate against a closed port = nil, want error")
 	}
 }

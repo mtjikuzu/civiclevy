@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
@@ -77,7 +79,15 @@ func checkFillStartup(t *testing.T, st *accounting.Store) {
 	if _, err := receiver.Fill(cancelled, c, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled startup = %v", err)
 	}
-	// A newly migrated store still needs its grants for the shared job lease.
+	// Without its runtime grants a store cannot claim the shared job lease.
+	err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		_, revokeErr := tx.Exec(ctx,
+			`SET LOCAL ROLE NONE; REVOKE USAGE ON SCHEMA core FROM civiclevy_accounting_runtime`)
+		return revokeErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := receiver.Fill(ctx, c, nil); err == nil {
 		t.Fatal("claimed a job before runtime grants were applied")
 	}
