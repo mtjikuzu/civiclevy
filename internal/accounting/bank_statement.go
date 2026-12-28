@@ -2,9 +2,10 @@ package accounting
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strconv"
 	"time"
 
@@ -89,10 +90,11 @@ type BankStatementLoaded struct {
 func (s BankStatementLoaded) Schema() domain.PayloadSchema { return s.PayloadSchema }
 
 type bankStatements struct {
-	store  *Store
-	pack   *countrypack.Pack
-	writer *audit.Writer
-	clock  clock.Clock
+	store       *Store
+	pack        *countrypack.Pack
+	writer      *audit.Writer
+	clock       clock.Clock
+	uploadLimit int64
 }
 
 func unknownBankIssue() requestIssues {
@@ -108,39 +110,66 @@ func (s bankStatements) knownBank(code string) bool {
 	return false
 }
 
-func (s bankStatements) load(ctx context.Context, actorID, bankAccount string, content []byte) (BankStatement, error) {
+func (s bankStatements) load(ctx context.Context, actorID, bankAccount, path, digest string) (BankStatement, error) {
 	if !s.knownBank(bankAccount) {
 		return BankStatement{}, unknownBankIssue()
 	}
-	parsed, err := bankfile.Parse(content, s.pack.FractionalDigits)
+	content, err := os.Open(path) //nolint:gosec // path is the server-created temporary upload file
 	if err != nil {
-		return BankStatement{}, statementFileIssue(err)
+		return BankStatement{}, err
 	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(content))
+	defer func() { _ = content.Close() }()
 	at := s.clock.Now().UTC().Truncate(time.Microsecond)
 	var result BankStatement
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockBankAccount(ctx, tx, bankAccount); err != nil {
-			return err
-		}
-		var err error
-		result, err = s.insert(ctx, tx, bankAccount, parsed, digest)
-		if err != nil {
-			return err
-		}
-		if err := publishBankStatementLoaded(ctx, tx, result, at); err != nil {
-			return err
-		}
-		if parsed.Kind != bankfile.KindStatement {
-			return nil
-		}
-		if err := matchBankAccount(ctx, tx, s.pack, bankAccount, actorID); err != nil {
-			return err
-		}
-		result, err = s.selectStatement(ctx, tx, result.Reference)
-		return err
+		var txErr error
+		result, txErr = s.loadInTx(ctx, tx, actorID, bankAccount, digest, content, at)
+		return txErr
 	})
-	return result, err
+	if err != nil {
+		return BankStatement{}, err
+	}
+	return result, nil
+}
+
+func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, actorID, bankAccount, digest string,
+	content io.Reader, at time.Time,
+) (BankStatement, error) {
+	if err := lockBankAccount(ctx, tx, bankAccount); err != nil {
+		return BankStatement{}, err
+	}
+	loaded, err := statementFileLoaded(ctx, tx, bankAccount, digest)
+	if err != nil || loaded {
+		return BankStatement{}, err
+	}
+	batch := bankLineBatch{
+		tx: tx, pack: s.pack, bankAccount: bankAccount, ids: make(map[string]int64),
+	}
+	sink := bankfile.StreamSink{
+		Header: func(header bankfile.Statement) error {
+			return batch.start(ctx, header, digest)
+		},
+		Line: func(line bankfile.Line) error {
+			return batch.add(ctx, line)
+		},
+	}
+	if _, err := bankfile.ParseStream(content, s.pack.FractionalDigits, sink); err != nil {
+		return BankStatement{}, statementFileIssue(err)
+	}
+	if err := batch.flush(ctx); err != nil {
+		return BankStatement{}, err
+	}
+	result := batch.result
+	if err := publishBankStatementLoaded(ctx, tx, result, at); err != nil {
+		return BankStatement{}, err
+	}
+	if result.Kind != bankfile.KindStatement {
+		return result, nil
+	}
+	if err := matchBankAccount(ctx, tx, s.pack, bankAccount, actorID); err != nil {
+		return BankStatement{}, err
+	}
+	return s.selectStatement(ctx, tx, result.Reference)
 }
 
 func publishBankStatementLoaded(ctx context.Context, tx pgx.Tx, statement BankStatement, at time.Time) error {
@@ -169,21 +198,6 @@ func statementFileIssue(err error) error {
 		return requestIssues{{Pointer: issue.Pointer, Reason: issue.Reason, Detail: issue.Detail}}
 	}
 	return err
-}
-
-func (s bankStatements) insert(ctx context.Context, tx pgx.Tx, bankAccount string,
-	parsed bankfile.Statement, digest string,
-) (BankStatement, error) {
-	loaded, err := statementFileLoaded(ctx, tx, bankAccount, digest)
-	if err != nil || loaded {
-		return BankStatement{}, err
-	}
-	if parsed.Kind == bankfile.KindStatement {
-		if err := checkStatementSequence(ctx, tx, bankAccount, parsed); err != nil {
-			return BankStatement{}, err
-		}
-	}
-	return s.insertRow(ctx, tx, bankAccount, parsed, digest)
 }
 
 func checkStatementSequence(ctx context.Context, tx pgx.Tx, bankAccount string,
@@ -236,20 +250,55 @@ func lastStatement(ctx context.Context, tx pgx.Tx, bankAccount string) (int, int
 	return sequence, closing, err == nil, err
 }
 
-func (s bankStatements) insertRow(ctx context.Context, tx pgx.Tx, bankAccount string,
-	parsed bankfile.Statement, digest string,
-) (BankStatement, error) {
+const bankLineBatchSize = 250
+
+type bankLineBatch struct {
+	tx          pgx.Tx
+	pack        *countrypack.Pack
+	bankAccount string
+	statementID int64
+	sequenceNo  int
+	ids         map[string]int64
+	pending     []bankLinePending
+	result      BankStatement
+}
+
+type bankLinePending struct {
+	line     bankfile.Line
+	amount   string
+	parentID *int64
+}
+
+func (b *bankLineBatch) start(ctx context.Context, header bankfile.Statement, digest string) error {
+	if header.Kind == bankfile.KindStatement {
+		if err := checkStatementSequence(ctx, b.tx, b.bankAccount, header); err != nil {
+			return err
+		}
+	}
+	id, result, err := insertBankStatementRow(ctx, b.tx, b.pack, b.bankAccount, header, digest)
+	if err != nil {
+		return err
+	}
+	b.statementID = id
+	b.sequenceNo = header.SequenceNo
+	b.result = result
+	return nil
+}
+
+func insertBankStatementRow(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
+	bankAccount string, parsed bankfile.Statement, digest string,
+) (int64, BankStatement, error) {
 	result := BankStatement{
 		BankAccount: bankAccount, Kind: parsed.Kind, SequenceNo: parsed.SequenceNo,
 		StatementOn: parsed.StatementOn, FileSHA256: digest, State: bankStatementLoaded,
-		Revision: 1, Lines: make([]BankStatementLine, 0, len(parsed.Lines)),
+		Revision: 1, Lines: []BankStatementLine{},
 	}
 	var opening, closing any
 	if parsed.Kind == bankfile.KindStatement {
-		if err := formatLedgerAmounts(s.pack,
+		if err := formatLedgerAmounts(pack,
 			ledgerAmount{parsed.OpeningBalance, &result.OpeningBalance},
 			ledgerAmount{parsed.ClosingBalance, &result.ClosingBalance}); err != nil {
-			return BankStatement{}, err
+			return 0, BankStatement{}, err
 		}
 		opening, closing = parsed.OpeningBalance, parsed.ClosingBalance
 	}
@@ -262,54 +311,113 @@ func (s bankStatements) insertRow(ctx context.Context, tx pgx.Tx, bankAccount st
 		bankAccount, parsed.Kind, parsed.SequenceNo, parsed.StatementOn, digest,
 		opening, closing).Scan(&id, &result.Reference)
 	if err != nil {
-		return BankStatement{}, bankStatementConflict(err)
+		return 0, BankStatement{}, bankStatementConflict(err)
 	}
-	if err := s.insertLines(ctx, tx, id, bankAccount, parsed, &result); err != nil {
-		return BankStatement{}, err
-	}
-	return result, nil
+	return id, result, nil
 }
 
-type bankLineInsert struct {
-	statementID int64
-	bankAccount string
-	sequenceNo  int
-	line        bankfile.Line
-	parentID    *int64
+func (b *bankLineBatch) add(ctx context.Context, line bankfile.Line) error {
+	if line.BatchEntryReference != "" {
+		if _, ok := b.ids[line.BatchEntryReference]; !ok {
+			if err := b.flush(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	parentID, err := batchLineParent(b.ids, line.BatchEntryReference)
+	if err != nil {
+		return err
+	}
+	var amount string
+	if err := formatLedgerAmounts(b.pack, ledgerAmount{line.Amount, &amount}); err != nil {
+		return err
+	}
+	b.pending = append(b.pending, bankLinePending{line: line, amount: amount, parentID: parentID})
+	if len(b.pending) >= bankLineBatchSize {
+		return b.flush(ctx)
+	}
+	return nil
 }
 
-func (s bankStatements) insertLines(ctx context.Context, tx pgx.Tx, statementID int64,
-	bankAccount string, parsed bankfile.Statement, result *BankStatement,
-) error {
-	ids := make(map[string]int64, len(parsed.Lines))
-	for _, line := range parsed.Lines {
-		var amount string
-		if err := formatLedgerAmounts(s.pack, ledgerAmount{line.Amount, &amount}); err != nil {
-			return err
-		}
-		parentID, err := batchLineParent(ids, line.BatchEntryReference)
-		if err != nil {
-			return err
-		}
-		id, err := insertBankLine(ctx, tx, bankLineInsert{
-			statementID: statementID, bankAccount: bankAccount, sequenceNo: parsed.SequenceNo,
-			line: line, parentID: parentID,
-		})
-		if err != nil {
-			return err
-		}
-		ids[line.EntryReference] = id
-		result.Lines = append(result.Lines, BankStatementLine{
+func (b *bankLineBatch) flush(ctx context.Context) error {
+	if len(b.pending) == 0 {
+		return nil
+	}
+	ids, err := b.insertPending(ctx)
+	if err != nil {
+		return err
+	}
+	for i, pending := range b.pending {
+		id := ids[i]
+		line := pending.line
+		b.ids[line.EntryReference] = id
+		b.result.Lines = append(b.result.Lines, BankStatementLine{
 			LineReference:  strconv.FormatInt(id, 10),
 			EntryReference: line.EntryReference, BatchEntryReference: line.BatchEntryReference,
-			ValueOn: line.ValueOn, Amount: amount, ReferenceText: line.ReferenceText,
+			ValueOn: line.ValueOn, Amount: pending.amount, ReferenceText: line.ReferenceText,
 			CreditorReference: line.CreditorReference, ReturnReasonCode: line.ReturnReasonCode,
 			OriginalEntryReference:    line.OriginalEntryReference,
 			OriginalEndToEndReference: line.OriginalEndToEndReference,
 			State:                     bankStatementLineUnexplained, Revision: 1,
 		})
 	}
+	b.pending = b.pending[:0]
 	return nil
+}
+
+func (b *bankLineBatch) insertPending(ctx context.Context) ([]int64, error) {
+	batch := &pgx.Batch{}
+	for _, pending := range b.pending {
+		batch.Queue(bankLineInsertSQL, b.statementID, b.bankAccount, b.sequenceNo,
+			pending.line.EntryReference, pending.line.ValueOn, pending.line.Amount,
+			pending.line.ReferenceText, pending.line.CreditorReference,
+			pending.line.ReturnReasonCode, pending.line.OriginalEntryReference,
+			pending.line.OriginalEndToEndReference, pending.parentID)
+	}
+	results := b.tx.SendBatch(ctx, batch)
+	ids := make([]int64, len(b.pending))
+	var missing []int
+	for i := range b.pending {
+		err := results.QueryRow().Scan(&ids[i])
+		if errors.Is(err, pgx.ErrNoRows) {
+			missing = append(missing, i)
+			continue
+		}
+		if err != nil {
+			_ = results.Close()
+			return nil, bankStatementConflict(err)
+		}
+	}
+	if err := results.Close(); err != nil {
+		return nil, bankStatementConflict(err)
+	}
+	for _, i := range missing {
+		id, err := selectBankLineID(ctx, b.tx, b.bankAccount, b.sequenceNo,
+			b.pending[i].line.EntryReference)
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = id
+	}
+	return ids, nil
+}
+
+const bankLineInsertSQL = `INSERT INTO bank_statement_line
+	(statement_id, bank_account, sequence_no, entry_reference, value_on, amount_minor,
+	 reference_text, creditor_reference, return_reason_code,
+	 original_entry_reference, original_end_to_end_reference, parent_line_id)
+	VALUES ($1, $2, $3, $4, $5::text::date, $6, $7, $8, $9, $10, $11, $12)
+	ON CONFLICT (bank_account, sequence_no, entry_reference) DO NOTHING
+	RETURNING id`
+
+func selectBankLineID(ctx context.Context, tx pgx.Tx, bankAccount string,
+	sequenceNo int, reference string,
+) (int64, error) {
+	var id int64
+	err := tx.QueryRow(ctx, `SELECT id FROM bank_statement_line
+		WHERE bank_account=$1 AND sequence_no=$2 AND entry_reference=$3`,
+		bankAccount, sequenceNo, reference).Scan(&id)
+	return id, err
 }
 
 func batchLineParent(ids map[string]int64, batchReference string) (*int64, error) {
@@ -324,31 +432,6 @@ func batchLineParent(ids map[string]int64, batchReference string) (*int64, error
 		}}
 	}
 	return &id, nil
-}
-
-func insertBankLine(ctx context.Context, tx pgx.Tx, in bankLineInsert) (int64, error) {
-	var id int64
-	err := tx.QueryRow(ctx, `INSERT INTO bank_statement_line
-		(statement_id, bank_account, sequence_no, entry_reference, value_on, amount_minor,
-		 reference_text, creditor_reference, return_reason_code,
-		 original_entry_reference, original_end_to_end_reference, parent_line_id)
-		VALUES ($1, $2, $3, $4, $5::text::date, $6, $7, $8, $9, $10, $11, $12)
-		ON CONFLICT (bank_account, sequence_no, entry_reference) DO NOTHING
-		RETURNING id`,
-		in.statementID, in.bankAccount, in.sequenceNo, in.line.EntryReference,
-		in.line.ValueOn, in.line.Amount, in.line.ReferenceText, in.line.CreditorReference,
-		in.line.ReturnReasonCode, in.line.OriginalEntryReference,
-		in.line.OriginalEndToEndReference, in.parentID).Scan(&id)
-	if err == nil {
-		return id, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return 0, bankStatementConflict(err)
-	}
-	err = tx.QueryRow(ctx, `SELECT id FROM bank_statement_line
-		WHERE bank_account=$1 AND sequence_no=$2 AND entry_reference=$3`,
-		in.bankAccount, in.sequenceNo, in.line.EntryReference).Scan(&id)
-	return id, err
 }
 
 func bankStatementConflict(err error) error {

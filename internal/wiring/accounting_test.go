@@ -727,3 +727,25 @@ func assertAccountingCoreAccess(t *testing.T, admin *pgx.Conn, st *store.Store) 
 		t.Errorf("Accounting and Filing differ on %d core privileges", n)
 	}
 }
+
+func TestBankStatementUploadLimitSetting(t *testing.T) {
+	t.Parallel()
+	got, err := bankStatementUploadLimit(func(string) string { return "" })
+	if err != nil || got != ledger.DefaultBankStatementUploadLimit {
+		t.Fatalf("default bank statement upload limit = %d, %v; want %d", got, err, ledger.DefaultBankStatementUploadLimit)
+	}
+	got, err = bankStatementUploadLimit(func(key string) string {
+		if key == BankStatementUploadLimitEnv {
+			return "2097152"
+		}
+		return ""
+	})
+	if err != nil || got != 2<<20 {
+		t.Fatalf("configured bank statement upload limit = %d, %v; want 2097152", got, err)
+	}
+	for _, value := range []string{"0", "-1", "many"} {
+		if _, err := bankStatementUploadLimit(func(string) string { return value }); err == nil {
+			t.Fatalf("bank statement upload limit %q = nil error, want refusal", value)
+		}
+	}
+}

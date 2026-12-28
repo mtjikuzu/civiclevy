@@ -1,8 +1,6 @@
 package bankfile
 
 import (
-	"bytes"
-	"encoding/xml"
 	"fmt"
 	"strconv"
 	"strings"
@@ -13,55 +11,6 @@ const (
 	camtNamespacePrefix = "urn:iso:std:iso:20022:tech:xsd:camt."
 	entryPrefix         = "entry "
 )
-
-type camtDocument053 struct {
-	XMLName       xml.Name
-	StatementRoot camtStatementRoot `xml:"BkToCstmrStmt"`
-}
-
-type camtDocument054 struct {
-	XMLName          xml.Name
-	NotificationRoot camtNotificationRoot `xml:"BkToCstmrDbtCdtNtfctn"`
-}
-
-type camtDocument052 struct {
-	XMLName    xml.Name
-	ReportRoot camtReportRoot `xml:"BkToCstmrAcctRpt"`
-}
-
-type camtStatementRoot struct {
-	Statements []camtStatement `xml:"Stmt"`
-}
-
-type camtNotificationRoot struct {
-	Notifications []camtNotification `xml:"Ntfctn"`
-}
-
-type camtReportRoot struct {
-	Reports []camtReport `xml:"Rpt"`
-}
-
-type camtStatement struct {
-	ID                       string        `xml:"Id"`
-	ElectronicSequenceNumber string        `xml:"ElctrncSeqNb"`
-	CreationDateTime         string        `xml:"CreDtTm"`
-	Balances                 []camtBalance `xml:"Bal"`
-	Entries                  []camtEntry   `xml:"Ntry"`
-}
-
-type camtNotification struct {
-	ID                       string      `xml:"Id"`
-	ElectronicSequenceNumber string      `xml:"ElctrncSeqNb"`
-	CreationDateTime         string      `xml:"CreDtTm"`
-	Entries                  []camtEntry `xml:"Ntry"`
-}
-
-type camtReport struct {
-	ID                       string      `xml:"Id"`
-	ElectronicSequenceNumber string      `xml:"ElctrncSeqNb"`
-	CreationDateTime         string      `xml:"CreDtTm"`
-	Entries                  []camtEntry `xml:"Ntry"`
-}
 
 type camtBalance struct {
 	Type                 camtBalanceType `xml:"Tp"`
@@ -153,34 +102,6 @@ type camtReturnReason struct {
 	Code string `xml:"Cd"`
 }
 
-// ParseXML reads an ISO 20022 camt.052 intraday report, camt.053 end-of-day
-// statement or camt.054 debit and credit notification at the pack money scale.
-// Only statements carry balances and must reconcile them with their entries.
-func ParseXML(data []byte, scale int) (Statement, error) {
-	trimmed := bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-	var root struct{ XMLName xml.Name }
-	if err := xml.Unmarshal(trimmed, &root); err != nil {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed, "statement XML is not well formed: "+err.Error())
-	}
-	family, ok := camtNamespaceFamily(root.XMLName.Space)
-	if !ok {
-		return Statement{}, issue(pointerFile, ReasonFileFormatUnknown,
-			fmt.Sprintf("statement XML namespace %q is not a supported camt.052, camt.053 or camt.054 namespace", root.XMLName.Space))
-	}
-	if root.XMLName.Local != "Document" {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed,
-			"statement XML root element must be Document, not "+root.XMLName.Local)
-	}
-	switch family {
-	case "052":
-		return parseCamt052XML(trimmed, scale)
-	case "054":
-		return parseCamt054XML(trimmed, scale)
-	default:
-		return parseCamt053XML(trimmed, scale)
-	}
-}
-
 func camtNamespaceFamily(space string) (string, bool) {
 	rest, ok := strings.CutPrefix(space, camtNamespacePrefix)
 	if !ok {
@@ -204,76 +125,6 @@ func camtDigits(text string) bool {
 		}
 	}
 	return true
-}
-
-func parseCamt053XML(data []byte, scale int) (Statement, error) {
-	var doc camtDocument053
-	if err := xml.Unmarshal(data, &doc); err != nil {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed, "statement XML is not well formed: "+err.Error())
-	}
-	if len(doc.StatementRoot.Statements) != 1 {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed,
-			"statement XML must contain exactly one BkToCstmrStmt/Stmt element")
-	}
-	result, err := parseCamtStatement(doc.StatementRoot.Statements[0], scale)
-	if err != nil {
-		return Statement{}, err
-	}
-	if err := uniqueReferences(result.Lines); err != nil {
-		return Statement{}, err
-	}
-	if err := result.check(); err != nil {
-		return Statement{}, err
-	}
-	return result, nil
-}
-
-func parseCamt054XML(data []byte, scale int) (Statement, error) {
-	var doc camtDocument054
-	if err := xml.Unmarshal(data, &doc); err != nil {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed, "notification XML is not well formed: "+err.Error())
-	}
-	if len(doc.NotificationRoot.Notifications) != 1 {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed,
-			"notification XML must contain exactly one BkToCstmrDbtCdtNtfctn/Ntfctn element")
-	}
-	notification := doc.NotificationRoot.Notifications[0]
-	return parseCamtFeed(notification.ElectronicSequenceNumber, notification.CreationDateTime,
-		notification.Entries, KindNotification, scale)
-}
-
-func parseCamt052XML(data []byte, scale int) (Statement, error) {
-	var doc camtDocument052
-	if err := xml.Unmarshal(data, &doc); err != nil {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed, "report XML is not well formed: "+err.Error())
-	}
-	if len(doc.ReportRoot.Reports) != 1 {
-		return Statement{}, issue(pointerFile, ReasonFileMalformed,
-			"report XML must contain exactly one BkToCstmrAcctRpt/Rpt element")
-	}
-	report := doc.ReportRoot.Reports[0]
-	return parseCamtFeed(report.ElectronicSequenceNumber, report.CreationDateTime,
-		report.Entries, KindIntraday, scale)
-}
-
-func parseCamtFeed(sequenceText, creation string, entries []camtEntry, kind string, scale int) (Statement, error) {
-	label := xmlLabel(kind)
-	sequence, err := camtSequence(sequenceText, label)
-	if err != nil {
-		return Statement{}, err
-	}
-	lines, err := parseCamtEntries(entries, scale, label)
-	if err != nil {
-		return Statement{}, err
-	}
-	statementOn, err := camtFeedDate(creation, lines, label)
-	if err != nil {
-		return Statement{}, err
-	}
-	if err := uniqueReferences(lines); err != nil {
-		return Statement{}, err
-	}
-	return Statement{Kind: kind, SequenceNo: int(sequence), StatementOn: statementOn, Lines: lines}, nil
 }
 
 func xmlLabel(kind string) string {
@@ -308,30 +159,6 @@ func camtFeedDate(creation string, lines []Line, label string) (string, error) {
 		return lines[0].ValueOn, nil
 	}
 	return "", issue(pointerFile, ReasonFileMalformed, label+"is missing the date element CreDtTm")
-}
-
-func parseCamtStatement(statement camtStatement, scale int) (Statement, error) {
-	label := xmlLabel(KindStatement)
-	sequence, err := camtSequence(statement.ElectronicSequenceNumber, label)
-	if err != nil {
-		return Statement{}, err
-	}
-	opening, closing, closingDate, err := parseCamtBalances(statement.Balances, scale)
-	if err != nil {
-		return Statement{}, err
-	}
-	statementOn, err := camtStatementDate(closingDate, statement.CreationDateTime)
-	if err != nil {
-		return Statement{}, err
-	}
-	lines, err := parseCamtEntries(statement.Entries, scale, label)
-	if err != nil {
-		return Statement{}, err
-	}
-	return Statement{
-		Kind: KindStatement, SequenceNo: int(sequence), StatementOn: statementOn,
-		OpeningBalance: opening, ClosingBalance: closing, Lines: lines,
-	}, nil
 }
 
 type camtBalanceValue struct {
@@ -429,21 +256,6 @@ func camtStatementDate(closing camtDateChoice, creation string) (string, error) 
 	}
 	return "", issue(pointerFile, ReasonFileMalformed,
 		"statement XML element Stmt/CreDtTm must be a date in YYYY-MM-DD or ISO 8601 date-time format")
-}
-
-func parseCamtEntries(entries []camtEntry, scale int, label string) ([]Line, error) {
-	lines := make([]Line, 0, len(entries))
-	for _, entry := range entries {
-		if status := strings.TrimSpace(entry.Status.Code); status != "" && status != "BOOK" {
-			continue
-		}
-		entryLines, err := parseCamtEntry(entry, scale, label)
-		if err != nil {
-			return nil, err
-		}
-		lines = append(lines, entryLines...)
-	}
-	return lines, nil
 }
 
 func parseCamtEntry(entry camtEntry, scale int, label string) ([]Line, error) {
