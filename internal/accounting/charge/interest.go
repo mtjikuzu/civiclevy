@@ -209,6 +209,14 @@ func (a *accrual) addInterest(chargeable int64, annual *big.Rat, start, end time
 	a.earned.Add(&a.earned, interest)
 }
 
+// DayFraction returns the exact year fraction of one calendar day under the convention.
+func (count DayCount) DayFraction(day time.Time) (*big.Rat, error) {
+	if count != Act365 && count != Act360 && count != Thirty360 {
+		return nil, ErrDayCount
+	}
+	return count.yearFraction(day, day.AddDate(0, 0, 1)), nil
+}
+
 func (count DayCount) yearFraction(start, end time.Time) *big.Rat {
 	// Dates are UTC midnights so clock changes cannot alter the count.
 	days := (end.Unix() - start.Unix()) / 86400

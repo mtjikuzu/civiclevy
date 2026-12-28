@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -51,6 +53,8 @@ func TestAccountingPaymentsCatalogue(t *testing.T) {
 			t.Errorf("HTTP request for %s selects %v", def.Schema, message["const"])
 		}
 	}
+	assertPaymentSchema(t, spec, "RefundInterestDueV2", paymentcontract.RefundInterestDueV2{})
+	assertSchema(t, spec, "RefundInterestInterval", reflect.TypeFor[paymentcontract.RefundInterestInterval](), nil, true)
 	for action, reply := range paymentReplies() {
 		schema := reply.Schema().SchemaID
 		messages = append(messages, paymentMessage{"instructions", "send", accountingcontract.Source, action, schema})
@@ -67,11 +71,37 @@ func TestAccountingPaymentsCatalogue(t *testing.T) {
 		}
 		ref := link + "/messages/" + tc.action
 		message := contractObject(t, spec, ref)
+		wantPayload := []string{"#/components/schemas/" + tc.schema}
+		if tc.action == "refund_interest_due" {
+			wantPayload = append(wantPayload, "#/components/schemas/RefundInterestDueV2")
+		}
 		if !slices.Equal(stringList(t, asMap(t, spec["x-catalogue"])[tc.action]), []string{ref}) ||
 			!slices.Equal(stringList(t, message["x-actions"]), []string{tc.action}) ||
-			asMap(t, message["payload"])["$ref"] != "#/components/schemas/"+tc.schema {
+			!slices.Equal(messagePayloadRefs(t, message), wantPayload) {
 			t.Errorf("incorrect catalogue entry for %s", tc.action)
 		}
+	}
+}
+
+func TestRefundInterestDatedMessageMatchesCatalogue(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("testdata", "payments", "refund_interest_due_v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := accounting.ReadPaymentInstruction(payments.Source, "refund_interest_due", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due, ok := parsed.(*paymentcontract.RefundInterestDueV2)
+	if !ok || due.Subject() != refundRef || due.SchemaVersion != 2 || len(due.Intervals) != 1 ||
+		due.Intervals[0] != (paymentcontract.RefundInterestInterval{From: "2026-02-06", To: "2026-02-10"}) {
+		t.Fatalf("dated instruction = %T %+v", parsed, parsed)
+	}
+	spec := readEventCatalogue(t, accountingCatalogue)
+	schema := schemaMap(t, spec, "RefundInterestDueV2")
+	for _, failure := range validateValueAgainstSchema(spec, schema, normalizeJSON(t, json.RawMessage(raw)), "refund_interest_due", 0) {
+		t.Error(failure)
 	}
 }
 
@@ -103,6 +133,19 @@ func TestPaymentsEvidenceAndRefusalFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkAccountingFixture(t, "payments", event.Action(), map[string]any{"builder": refusal, "outbox": event.Data})
+}
+
+func messagePayloadRefs(t *testing.T, message map[string]any) []string {
+	t.Helper()
+	payload := asMap(t, message["payload"])
+	if ref, ok := payload["$ref"].(string); ok {
+		return []string{ref}
+	}
+	var refs []string
+	for _, variant := range asSlice(t, payload["oneOf"]) {
+		refs = append(refs, asString(t, asMap(t, variant)["$ref"]))
+	}
+	return refs
 }
 
 func assertPaymentVariant(t *testing.T, union map[string]any, schema string) {

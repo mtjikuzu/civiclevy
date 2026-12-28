@@ -228,9 +228,12 @@ channels:
         x-actions: [refund_recalled]
         payload: {$ref: '#/components/schemas/RefundRecalled'}
       refund_interest_due:
-        summary: Payments reports the cumulative delay in days.
+        summary: Payments reports the cumulative delay in days or dated intervals.
         x-actions: [refund_interest_due]
-        payload: {$ref: '#/components/schemas/RefundInterestDue'}
+        payload:
+          oneOf:
+            - {$ref: '#/components/schemas/RefundInterestDue'}
+            - {$ref: '#/components/schemas/RefundInterestDueV2'}
       payment_problem_reported:
         summary: Payments reports an attributed problem with a cleared payment.
         x-actions: [payment_problem_reported]
@@ -649,12 +652,32 @@ components:
         refund_reference: {type: string, minLength: 1}
     RefundInterestDue:
       type: object
+      description: Version 1 reports a cumulative count of inclusive days of delay.
       required: [schema_id, schema_version, refund_reference, days_of_delay]
       properties:
         schema_id: {type: string, const: RefundInterestDue}
         schema_version: {type: integer, const: 1}
         refund_reference: {type: string, minLength: 1}
         days_of_delay: {type: integer, minimum: 1}
+    RefundInterestInterval:
+      type: object
+      description: One inclusive calendar-day interval. Intervals in an instruction do not overlap.
+      required: [from, to]
+      properties:
+        from: {type: string, format: date}
+        to: {type: string, format: date}
+    RefundInterestDueV2:
+      type: object
+      description: Version 2 reports cumulative dated intervals whose rates apply day by day.
+      required: [schema_id, schema_version, refund_reference, intervals]
+      properties:
+        schema_id: {type: string, const: RefundInterestDue}
+        schema_version: {type: integer, const: 2}
+        refund_reference: {type: string, minLength: 1}
+        intervals:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/RefundInterestInterval'}
     PaymentProblemReported:
       type: object
       required: [schema_id, schema_version, payment_reference, class, source_party]
