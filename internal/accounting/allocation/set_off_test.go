@@ -214,10 +214,10 @@ func TestSetOffRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
-func planComponent(t *testing.T, account, liability, due, code string, minor int64) Component {
+func planComponent(t *testing.T, liability, due, code string, minor int64) Component {
 	t.Helper()
 	return Component{
-		AccountReference: account, LiabilityReference: liability, LiabilityType: planKind,
+		AccountReference: "A", LiabilityReference: liability, LiabilityType: planKind,
 		TaxType: vat, DueDate: due, Code: code, Open: money(t, minor),
 	}
 }
@@ -226,10 +226,10 @@ func TestSetOffTakesPlanInstalmentsAtTail(t *testing.T) {
 	t.Parallel()
 	ordinary := debt(t, "A", income, "DEBT", 100_00)
 	ordinary.DueDate = "2027-01-25"
-	latest := planComponent(t, "A", "P3", "2026-05-01", tax, 20_00)
-	middle := planComponent(t, "A", "P2", "2026-04-01", tax, 20_00)
-	middleInterest := planComponent(t, "A", "P2", "2026-04-01", interest, 5_00)
-	oldest := planComponent(t, "A", "P1", "2026-03-01", tax, 20_00)
+	latest := planComponent(t, "P3", "2026-05-01", tax, 20_00)
+	middle := planComponent(t, "P2", "2026-04-01", tax, 20_00)
+	middleInterest := planComponent(t, "P2", "2026-04-01", interest, 5_00)
+	oldest := planComponent(t, "P1", "2026-03-01", tax, 20_00)
 	open := []Component{oldest, middle, latest, middleInterest, ordinary}
 	for _, tc := range []struct {
 		name   string
@@ -271,7 +271,7 @@ func TestSetOffTakesPlanInstalmentsAtTail(t *testing.T) {
 func TestSetOffPlanInstalmentsIgnorePlanHold(t *testing.T) {
 	t.Parallel()
 	ordinary := debt(t, "A", income, "DEBT", 100)
-	instalment := planComponent(t, "A", "P1", "2026-03-01", tax, 100)
+	instalment := planComponent(t, "P1", "2026-03-01", tax, 100)
 	policy := setOffPolicy()
 	policy.PlanInstalmentsTailFirst = true
 	policy.ExcludedHolds = []string{dispute, planKind}
@@ -288,8 +288,8 @@ func TestSetOffPlanInstalmentsIgnorePlanHold(t *testing.T) {
 
 func TestSetOffPlanInstalmentsRejectInvalidInputs(t *testing.T) {
 	t.Parallel()
-	instalment := planComponent(t, "A", "P1", "2026-03-01", tax, 100)
-	unranked := planComponent(t, "A", "P1", "2026-03-01", tax, 100)
+	instalment := planComponent(t, "P1", "2026-03-01", tax, 100)
+	unranked := planComponent(t, "P1", "2026-03-01", tax, 100)
 	unranked.TaxType = "paye"
 	for _, tc := range []struct {
 		name   string
@@ -297,7 +297,7 @@ func TestSetOffPlanInstalmentsRejectInvalidInputs(t *testing.T) {
 		policy func(SetOffPolicy) SetOffPolicy
 	}{
 		{"unknown component", []Component{
-			planComponent(t, "A", "P1", "2026-03-01", "UNKNOWN", 100),
+			planComponent(t, "P1", "2026-03-01", "UNKNOWN", 100),
 		}, func(p SetOffPolicy) SetOffPolicy { return p }},
 		{"unranked tax type", []Component{unranked}, func(p SetOffPolicy) SetOffPolicy { return p }},
 		{"duplicate component", []Component{instalment, instalment}, func(p SetOffPolicy) SetOffPolicy { return p }},

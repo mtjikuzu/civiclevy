@@ -39,6 +39,14 @@ func (s SetOffPolicy) EffectivePlanInstalments() string {
 	return s.PlanInstalments
 }
 
+func (s SetOffPolicy) checkPlanInstalments() error {
+	if s.PlanInstalments != "" && s.PlanInstalments != setOffPlanInstalmentsExcluded &&
+		s.PlanInstalments != setOffPlanInstalmentsTailFirst {
+		return invalid(setOffPlanInstalmentsSetting, "unknown plan instalment set-off rule")
+	}
+	return nil
+}
+
 func (p *Pack) checkSetOff() error {
 	const order = "accounting.setOff.accountOrder"
 	const holds = "accounting.setOff.excludedHolds"
@@ -49,9 +57,8 @@ func (p *Pack) checkSetOff() error {
 	if s.Order != "" && s.Order != setOffOrderAccount && s.Order != setOffOrderOldestDueFirst {
 		return invalid(setOffOrderSetting, "unknown set-off order")
 	}
-	if s.PlanInstalments != "" && s.PlanInstalments != setOffPlanInstalmentsExcluded &&
-		s.PlanInstalments != setOffPlanInstalmentsTailFirst {
-		return invalid(setOffPlanInstalmentsSetting, "unknown plan instalment set-off rule")
+	if err := s.checkPlanInstalments(); err != nil {
+		return err
 	}
 	if len(s.AccountOrder) != len(p.Taxes.Types) {
 		return invalid(order, "rank every tax type exactly once")
