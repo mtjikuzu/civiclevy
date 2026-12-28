@@ -77,7 +77,7 @@ func templateName(registry string, modules []module) (string, error) {
 		}
 		_, _ = fmt.Fprintf(h, "%s:%s\n", m.schema, digest)
 	}
-	_, _ = fmt.Fprintln(h, "layout:no-non-unique-indexes+accounting-core-access+compacted")
+	_, _ = fmt.Fprintln(h, "layout:no-non-unique-indexes+accounting-core-access+compacted+estimates-reset")
 	return fmt.Sprintf("%s%x", templatePrefix, h.Sum(nil)[:12]), nil
 }
 
@@ -171,8 +171,15 @@ END $$;`)
 	if err != nil {
 		return fmt.Errorf("drop non-unique template indexes: %w", err)
 	}
-	if _, err := conn.Exec(ctx, "VACUUM (FULL, ANALYZE)"); err != nil {
+	if _, err := conn.Exec(ctx, "VACUUM (FULL)"); err != nil {
 		return fmt.Errorf("compact template: %w", err)
+	}
+	if _, err := conn.Exec(ctx, `UPDATE pg_class c
+		SET reltuples = -1, relpages = 0
+		FROM pg_namespace n
+		WHERE n.oid = c.relnamespace
+		  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')`); err != nil {
+		return fmt.Errorf("reset template planner estimates: %w", err)
 	}
 	return nil
 }
