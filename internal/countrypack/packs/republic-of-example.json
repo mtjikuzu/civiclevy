@@ -120,6 +120,7 @@
       "earmarking": true,
       "sweep": {"crossTax": false, "excludeGenerated": true}
     },
+    "plans": {"allocation": "oldest_instalment_first"},
     "locks": {
       "oneOpenJournalPerTaxpayer": ["credit_reallocation", "adjustment", "reversal", "penalty", "waiver", "write_off", "reinstatement", "suspense_clearance", "refund", "set_off"]
     },

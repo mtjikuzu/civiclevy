@@ -22,9 +22,12 @@ const (
 )
 
 // Policy lists the tiers and component codes in decreasing priority.
+// LeadComponent, when set, is settled across every liability in tier order
+// before any other component.
 type Policy struct {
 	Tiers          []Tier
 	ComponentOrder []string
+	LeadComponent  string
 }
 
 // Component is one balance per liability reference and component code.
@@ -145,6 +148,9 @@ func (policy Policy) order(open []Component, credit domain.Money) ([]Component, 
 
 func (policy Policy) sortComponents(ordered []Component, ranks map[string]int, componentFirst bool) {
 	slices.SortFunc(ordered, func(a, b Component) int {
+		if order := policy.compareLead(a, b); order != 0 {
+			return order
+		}
 		if componentFirst {
 			if order := cmp.Compare(ranks[a.Code], ranks[b.Code]); order != 0 {
 				return order
@@ -217,7 +223,22 @@ func (policy Policy) ranks() (map[string]int, error) {
 		}
 		ranks[code] = i
 	}
+	if policy.LeadComponent != "" {
+		if _, ok := ranks[policy.LeadComponent]; !ok {
+			return nil, fmt.Errorf("no allocation priority for component %q", policy.LeadComponent)
+		}
+	}
 	return ranks, nil
+}
+
+func (policy Policy) compareLead(a, b Component) int {
+	if policy.LeadComponent == "" || (a.Code == policy.LeadComponent) == (b.Code == policy.LeadComponent) {
+		return 0
+	}
+	if a.Code == policy.LeadComponent {
+		return -1
+	}
+	return 1
 }
 
 func (tier Tier) compare(a, b Component) int {

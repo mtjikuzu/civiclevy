@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
@@ -15,7 +16,12 @@ import (
 // 50.00 interest over three arrears, with the plan hold on the account.
 func planInstalmentFixture(t *testing.T) (requestFixture, assessmentFixture) {
 	t.Helper()
-	f, p := creditReallocationSetup(t)
+	return planInstalmentFixtureWith(t, func(*countrypack.Pack) {})
+}
+
+func planInstalmentFixtureWith(t *testing.T, configure func(*countrypack.Pack)) (requestFixture, assessmentFixture) {
+	t.Helper()
+	f, p := creditReallocationSetupWith(t, configure)
 	planDebts(t, p)
 	account, _ := accountByRegistration(t, p, p.Registration)
 	var replies planReplies
@@ -119,6 +125,27 @@ func TestPlanPaymentClearsInstalmentsInDueOrder(t *testing.T) {
 		AND (SELECT coalesce(sum(amount_minor),0) FROM allocation a JOIN liability l ON l.id=a.liability_id
 			JOIN liability_due_date d ON d.liability_id=l.id WHERE l.origin='plan' AND d.due_on>'2026-04-01')=0
 		AND (SELECT sum(debit_minor-credit_minor) FROM liability_balance WHERE component='RPPISTL')=1040000`)
+}
+
+func TestPlanPaymentPrincipalFirstSettlesCapitalBeforeInterest(t *testing.T) {
+	t.Parallel()
+	_, p := planInstalmentFixtureWith(t, func(pack *countrypack.Pack) {
+		pack.Accounting.Plans.Allocation = countrypack.PlanAllocationPrincipalFirst
+	})
+	p.payPlan(t, "PLAN-PRINCIPAL", planReference, 2000_00)
+	states := instalmentStates(t, p)
+	if states[0] != "part_settled" || states[1] != "part_settled" ||
+		slices.Contains(states[2:], "settled") || slices.Contains(states[2:], "part_settled") {
+		t.Fatalf("instalments = %v", states)
+	}
+	expectPlanInterest(t, p, 12*50_00, 0)
+	assertQuery(t, p, `SELECT (SELECT count(*) FROM allocation)=2
+		AND (SELECT count(*) FROM allocation a JOIN liability l ON l.id=a.liability_id
+			WHERE l.origin='plan' AND a.component='RPPISTL' AND a.amount_minor=100000)=2
+		AND NOT EXISTS (SELECT FROM allocation WHERE component='RPPIN')
+		AND NOT EXISTS (SELECT FROM ledger_entry WHERE kind='plan_interest_recognition')
+		AND (SELECT count(*) FROM liability l JOIN liability_balance b ON b.liability_id=l.id
+			WHERE l.origin='plan' AND b.component='RPPIN' AND b.debit_minor-b.credit_minor=5000)=12`)
 }
 
 func TestPlanPaymentForUnknownPlanFallsBackToThePolicy(t *testing.T) {
