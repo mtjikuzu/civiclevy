@@ -21,6 +21,14 @@ type ReservableCreditQuery struct {
 	Pack  *countrypack.Pack
 }
 
+// reservableLots and reservableLotFilter are the one definition of the credit
+// lots a refund reservation can take. The reservation walk, the single-account
+// query and the paged account query share them so they cannot drift.
+const (
+	reservableLots      = `credit c JOIN credit_balance b ON b.credit_id=c.id`
+	reservableLotFilter = `c.earmark IS NULL AND b.available_minor>0`
+)
+
 // ReservableCredit is one account's credit that a refund reservation can take.
 type ReservableCredit struct {
 	AccountReference string                `json:"account_reference"`
@@ -56,17 +64,15 @@ func (q ReservableCreditQuery) ReservableCredit(ctx context.Context, account str
 			return err
 		}
 		var accountID int64
+		var reference, currency string
 		err := tx.QueryRow(ctx, `SELECT id,account_reference,currency FROM taxpayer_account
 			WHERE account_reference=$1 AND currency=$2`, account, q.Pack.Currency).
-			Scan(&accountID, &result.AccountReference, &result.Currency)
+			Scan(&accountID, &reference, &currency)
 		if err != nil {
 			return err
 		}
-		credits, err := refundCredits(ctx, tx, accountID)
-		if err != nil {
-			return err
-		}
-		return result.load(q.Pack, credits)
+		result, err = readReservableCredit(ctx, tx, q.Pack, accountID, reference, currency)
+		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ReservableCredit{}, domain.ErrNotFound
@@ -75,6 +81,20 @@ func (q ReservableCreditQuery) ReservableCredit(ctx context.Context, account str
 		return ReservableCredit{}, balanceFailure(err)
 	}
 	return result, nil
+}
+
+// readReservableCredit loads one account's reservable credit through the same
+// credit lots a refund reservation reads.
+func readReservableCredit(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
+	accountID int64, accountReference, currency string,
+) (ReservableCredit, error) {
+	credits, err := refundCredits(ctx, tx, accountID)
+	if err != nil {
+		return ReservableCredit{}, err
+	}
+	result := ReservableCredit{AccountReference: accountReference, Currency: currency}
+	err = result.load(pack, credits)
+	return result, err
 }
 
 func (r *ReservableCredit) load(pack *countrypack.Pack, credits []refundCredit) error {

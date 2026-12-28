@@ -27,6 +27,8 @@ type RefundReservations struct {
 	PublishRefusal  publishRefusal
 }
 
+const refundResidualPurpose = "refund_residual"
+
 type refundRefusal string
 
 func (r refundRefusal) Error() string { return string(r) }

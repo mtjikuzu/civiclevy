@@ -10,21 +10,27 @@ import (
 
 // LedgerFacts adapts Accounting's published queries for other modules.
 type LedgerFacts struct {
-	lines        accounting.BankStatementLinesQuery
-	reservable   accounting.ReservableCreditQuery
-	journalLock  accounting.JournalLockQuery
-	returnCredit accounting.ReturnCreditQuery
-	arrears      accounting.ArrearsReportQuery
+	lines              accounting.BankStatementLinesQuery
+	reservable         accounting.ReservableCreditQuery
+	journalLock        accounting.JournalLockQuery
+	returnCredit       accounting.ReturnCreditQuery
+	arrears            accounting.ArrearsReportQuery
+	refundLedger       accounting.RefundLedgerQuery
+	workInFlight       accounting.WorkInFlightQuery
+	reservableAccounts accounting.ReservableAccountsQuery
 }
 
 // NewLedgerFacts builds the ledger facts adapter from the Accounting store.
 func NewLedgerFacts(st *store.Store, pack *countrypack.Pack) *LedgerFacts {
 	return &LedgerFacts{
-		lines:        accounting.BankStatementLinesQuery{Store: st, Pack: pack},
-		reservable:   accounting.ReservableCreditQuery{Store: st, Pack: pack},
-		journalLock:  accounting.JournalLockQuery{Store: st, Pack: pack},
-		returnCredit: accounting.ReturnCreditQuery{Store: st, Pack: pack},
-		arrears:      accounting.ArrearsReportQuery{Store: st, Pack: pack},
+		lines:              accounting.BankStatementLinesQuery{Store: st, Pack: pack},
+		reservable:         accounting.ReservableCreditQuery{Store: st, Pack: pack},
+		journalLock:        accounting.JournalLockQuery{Store: st, Pack: pack},
+		returnCredit:       accounting.ReturnCreditQuery{Store: st, Pack: pack},
+		arrears:            accounting.ArrearsReportQuery{Store: st, Pack: pack},
+		refundLedger:       accounting.RefundLedgerQuery{Store: st, Pack: pack},
+		workInFlight:       accounting.WorkInFlightQuery{Store: st, Pack: pack},
+		reservableAccounts: accounting.ReservableAccountsQuery{Store: st, Pack: pack},
 	}
 }
 
@@ -71,4 +77,33 @@ func (f *LedgerFacts) ArrearsReport(ctx context.Context) (accounting.ArrearsRepo
 		return accounting.ArrearsReport{}, err
 	}
 	return f.arrears.ArrearsReport(ctx)
+}
+
+// RefundLedger returns what the ledger holds for one refund reference: its
+// reservation, its raised payable and the taxpayer journal lock.
+func (f *LedgerFacts) RefundLedger(ctx context.Context, refundReference string) (accounting.RefundLedger, error) {
+	if err := ctx.Err(); err != nil {
+		return accounting.RefundLedger{}, err
+	}
+	return f.refundLedger.RefundLedger(ctx, refundReference)
+}
+
+// WorkInFlight lists the open refund references and active plan markers
+// opened by one instruction source.
+func (f *LedgerFacts) WorkInFlight(ctx context.Context, source string) ([]accounting.WorkInFlightItem, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return f.workInFlight.WorkInFlight(ctx, source)
+}
+
+// ReservableAccounts returns one page of accounts with reservable credit after
+// the opaque cursor.
+func (f *LedgerFacts) ReservableAccounts(ctx context.Context,
+	cursor string, limit int,
+) (accounting.ReservableAccountPage, error) {
+	if err := ctx.Err(); err != nil {
+		return accounting.ReservableAccountPage{}, err
+	}
+	return f.reservableAccounts.ReservableAccounts(ctx, cursor, limit)
 }
