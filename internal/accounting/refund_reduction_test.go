@@ -230,64 +230,82 @@ func releaseReducedReservation(t *testing.T, p assessmentFixture) {
 	}
 }
 
-func checkCancelledReductionQueries(t *testing.T, s RefundReservations, p assessmentFixture, account string) {
+type cancelledQuery func(context.Context, context.Context, pgx.Tx) error
+
+func expectCancelledReduction(t *testing.T, p assessmentFixture, label string, run cancelledQuery) {
 	t.Helper()
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := p.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
-		return s.applyReduction(cancelled, tx, "locked", reductionInput(refundReference, "600.00"))
-	}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled reservation lock = %v", err)
+	err := p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return run(ctx, cancelled, tx)
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("%s = %v", label, err)
 	}
-	for _, check := range []func(context.Context, pgx.Tx) error{
-		func(ctx context.Context, tx pgx.Tx) error {
-			root, err := lockRefund(ctx, tx, refundReference)
-			if err != nil {
-				return err
-			}
-			_, err = s.planReduction(cancelled, tx, refundReference, root, 600_00)
-			return err
-		},
-		func(ctx context.Context, tx pgx.Tx) error {
-			root, err := lockRefund(ctx, tx, refundReference)
-			if err != nil {
-				return err
-			}
-			_, err = currentAmountReduction(cancelled, tx, root.id, 1000_00, reductionPlan{total: 1000_00})
-			return err
-		},
-		func(ctx context.Context, tx pgx.Tx) error {
-			root, err := lockRefund(ctx, tx, refundReference)
-			if err != nil {
-				return err
-			}
-			parts, err := activeRefundParts(ctx, tx, refundReference, account)
-			if err != nil {
-				return err
-			}
-			return s.applyReductionPlan(cancelled, tx, root, reductionPlan{parts: parts, total: parts[0].amount},
-				parts[0].amount-1, "apply", p.Clock.Now())
-		},
-	} {
-		err := p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			return check(ctx, tx)
-		})
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled reduction query = %v", err)
-		}
-	}
+}
+
+func checkCancelledReductionQueries(t *testing.T, s RefundReservations, p assessmentFixture, account string) {
+	t.Helper()
+	expectCancelledReduction(t, p, "cancelled reservation lock", cancelledApplyReduction(s))
+	expectCancelledReduction(t, p, "cancelled plan query", cancelledPlanReduction(s))
+	expectCancelledReduction(t, p, "cancelled current amount query", cancelledCurrentAmountReduction())
+	expectCancelledReduction(t, p, "cancelled plan write", cancelledApplyReductionPlan(s, p, account))
 	for _, difference := range []int64{1000_00, 500_00} {
-		err := p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-			parts, err := activeRefundParts(ctx, tx, refundReference, account)
-			if err != nil {
-				return err
-			}
-			reservations := CreditReservations{Clock: p.Clock, Actor: paymentcontract.Source}
-			return releaseReservationDifference(cancelled, tx, reservations, parts, difference)
-		})
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancelled reservation release = %v", err)
+		expectCancelledReduction(t, p, "cancelled reservation release", cancelledReleaseDifference(p, account, difference))
+	}
+}
+
+func cancelledApplyReduction(s RefundReservations) cancelledQuery {
+	return func(_, cancelled context.Context, tx pgx.Tx) error {
+		return s.applyReduction(cancelled, tx, "locked", reductionInput(refundReference, "600.00"))
+	}
+}
+
+func cancelledPlanReduction(s RefundReservations) cancelledQuery {
+	return func(ctx, cancelled context.Context, tx pgx.Tx) error {
+		root, err := lockRefund(ctx, tx, refundReference)
+		if err != nil {
+			return err
 		}
+		_, err = s.planReduction(cancelled, tx, refundReference, root, 600_00)
+		return err
+	}
+}
+
+func cancelledCurrentAmountReduction() cancelledQuery {
+	return func(ctx, cancelled context.Context, tx pgx.Tx) error {
+		root, err := lockRefund(ctx, tx, refundReference)
+		if err != nil {
+			return err
+		}
+		_, err = currentAmountReduction(cancelled, tx, root.id, 1000_00, reductionPlan{total: 1000_00})
+		return err
+	}
+}
+
+func cancelledApplyReductionPlan(s RefundReservations, p assessmentFixture, account string) cancelledQuery {
+	return func(ctx, cancelled context.Context, tx pgx.Tx) error {
+		root, err := lockRefund(ctx, tx, refundReference)
+		if err != nil {
+			return err
+		}
+		parts, err := activeRefundParts(ctx, tx, refundReference, account)
+		if err != nil {
+			return err
+		}
+		return s.applyReductionPlan(cancelled, tx, root, reductionPlan{parts: parts, total: parts[0].amount},
+			parts[0].amount-1, "apply", p.Clock.Now())
+	}
+}
+
+func cancelledReleaseDifference(p assessmentFixture, account string, difference int64) cancelledQuery {
+	return func(ctx, cancelled context.Context, tx pgx.Tx) error {
+		parts, err := activeRefundParts(ctx, tx, refundReference, account)
+		if err != nil {
+			return err
+		}
+		reservations := CreditReservations{Clock: p.Clock, Actor: paymentcontract.Source}
+		return releaseReservationDifference(cancelled, tx, reservations, parts, difference)
 	}
 }
 
