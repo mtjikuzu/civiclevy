@@ -129,7 +129,7 @@ type RefundDisbursed struct {
 
 func (p *RefundDisbursed) validate(v *validator) {
 	p.RefundAmount.validate(v)
-	v.required("/bank_account", p.BankAccount)
+	v.required(bankAccountPath, p.BankAccount)
 }
 
 // RefundInterestDue reports the cumulative days of delay for a refund.
@@ -156,7 +156,7 @@ func (p TouristRefundPaid) Subject() string { return p.ClaimReference }
 func (p *TouristRefundPaid) validate(v *validator) {
 	v.required("/claim_reference", p.ClaimReference)
 	v.money(amountPath, &p.Amount, false)
-	v.required("/bank_account", p.BankAccount)
+	v.required(bankAccountPath, p.BankAccount)
 }
 
 // VerificationDepositPaid reports one small deposit paid to verify a payout account.
@@ -172,7 +172,7 @@ func (p VerificationDepositPaid) Subject() string { return p.DepositReference }
 func (p *VerificationDepositPaid) validate(v *validator) {
 	v.required("/deposit_reference", p.DepositReference)
 	v.money(amountPath, &p.Amount, false)
-	v.required("/bank_account", p.BankAccount)
+	v.required(bankAccountPath, p.BankAccount)
 }
 
 // PlanActivated lists the covered liabilities and the instalment schedule.
@@ -244,7 +244,10 @@ type Issue struct {
 	Pointer, Reason string
 }
 
-const amountPath = "/amount"
+const (
+	amountPath      = "/amount"
+	bankAccountPath = "/bank_account"
+)
 
 type validator struct {
 	scale  *int
