@@ -7,6 +7,10 @@ CivicLevy is in early development and is not ready for live data. The only count
 
 ## [Unreleased]
 
+### Added
+
+- A hosting kit for a public demo under `demo/hosting`: a rate-limiting reverse proxy with a short landing page, memory and CPU caps and restart policies for every container, a nightly reset of the demo to fresh fictional data, and a check that runs in CI.
+
 ## [0.3.0] - 2026-12-28
 
 The first tagged release. It covers three working modules in one service: the Registry, Filing and Returns, and the Accounting ledger. Everything before this release was developed on `main` without tags.

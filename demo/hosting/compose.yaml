@@ -1,0 +1,95 @@
+# HOSTING A PUBLIC DEMO. Layer this file over demo/compose.yaml:
+#
+#   docker compose -f demo/compose.yaml -f demo/hosting/compose.yaml up --detach --wait
+#
+# It keeps the demo's fictional-data switches (synthetic principals, the
+# demonstration clock, simulated Payments) and adds what an always-on public copy
+# needs: a rate-limiting reverse proxy that is the only published port, memory
+# and CPU caps on every container, log rotation, and restart policies. Nothing in
+# this file names a host, a domain or an account; those belong to whoever hosts
+# the demo. Needs Docker Compose 2.24 or later for `!reset`.
+#
+# Everything the demo holds is fictional and is wiped by reset.sh. Never point it
+# at real data.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  db:
+    restart: unless-stopped
+    logging: *logging
+    # The database lives in memory (tmpfs, 1 GiB in demo/compose.yaml) and tmpfs
+    # counts against the container's memory limit, so the cap leaves room for
+    # PostgreSQL itself on top of a full data directory.
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.0
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+
+  civiclevy:
+    restart: unless-stopped
+    logging: *logging
+    # Only the proxy is published. The service is reachable on the compose
+    # network alone.
+    ports: !reset []
+    environment:
+      # Make the Go runtime collect garbage before the container limit is hit.
+      GOMEMLIMIT: 768MiB
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 1.5
+    pids_limit: 200
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  proxy:
+    # Pinned by digest. Update it deliberately, then rerun check.sh.
+    image: ${DEMO_PROXY_IMAGE:-nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236}
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      civiclevy:
+        condition: service_healthy
+    # The only published port, and only on the loopback interface. Put a tunnel
+    # or a TLS-terminating front end in front of it; do not publish it wider.
+    ports:
+      - "127.0.0.1:${CIVICLEVY_DEMO_PORT:-8080}:8080"
+    user: "101:101"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    # Relative paths resolve against demo/, the directory of the first compose file.
+    volumes:
+      - ./hosting/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./hosting/site:/srv/site:ro
+      - ../api/openapi.yaml:/srv/api/openapi.yaml:ro
+      - ../api/guide.md:/srv/api/guide.md:ro
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--output-document=/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

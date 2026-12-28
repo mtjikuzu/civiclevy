@@ -66,6 +66,8 @@ The demo is for local evaluation only. Its compose file switches on things that 
 
 None of these is on by default anywhere else, and the compose file holds no secrets. The demo image is built from [`demo/Dockerfile`](demo/Dockerfile) and started from [`demo/compose.yaml`](demo/compose.yaml). The walkthrough lives in [`internal/demo`](internal/demo), and CI runs it against the service on every change.
 
+To keep a copy running for others to try, with a rate-limiting proxy, resource caps and a nightly reset to fictional data, see [Hosting a public demo](demo/hosting/README.md).
+
 ## Quick start
 
 You need Go (the version in [`go.mod`](go.mod)) and a PostgreSQL database. For example, a throwaway local one with Docker:
