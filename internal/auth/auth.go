@@ -188,8 +188,13 @@ func Middleware(resolver Resolver) func(http.Handler) http.Handler {
 				})
 				return
 			}
+			metadata := RequestMetadataFromHTTP(r)
 			ctx := WithPrincipal(r.Context(), p)
-			ctx = WithRequestMetadata(ctx, RequestMetadataFromHTTP(r))
+			ctx = WithRequestMetadata(ctx, metadata)
+			ctx = api.WithRequestMetadata(ctx, api.RequestMetadata{
+				SessionReference: strings.TrimSpace(r.Header.Get(api.SessionReferenceHeader)),
+				ClientAddress:    metadata.IPAddress,
+			})
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

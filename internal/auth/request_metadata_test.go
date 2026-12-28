@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
 )
 
 func TestRequestMetadataRoundTrip(t *testing.T) {
@@ -72,13 +74,16 @@ func TestMiddlewareAttachesRequestMetadata(t *testing.T) {
 	t.Parallel()
 	p := testPrincipal()
 	var got RequestMetadata
+	var gotAttribution api.RequestMetadata
 	handler := Middleware(NewStaticResolver(p))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = RequestMetadataFrom(r.Context())
+		gotAttribution = api.RequestMetadataFrom(r.Context())
 		w.WriteHeader(http.StatusOK)
 	}))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
 	req.RemoteAddr = "198.51.100.20:5555"
 	req.Header.Set(DeviceFingerprintHeader, " device-fp-20 ")
+	req.Header.Set(api.SessionReferenceHeader, " session-20 ")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -87,5 +92,9 @@ func TestMiddlewareAttachesRequestMetadata(t *testing.T) {
 	want := RequestMetadata{IPAddress: "198.51.100.20", DeviceFingerprint: "device-fp-20"}
 	if got != want {
 		t.Fatalf("attached request metadata = %+v, want %+v", got, want)
+	}
+	wantAttribution := api.RequestMetadata{SessionReference: "session-20", ClientAddress: "198.51.100.20"}
+	if gotAttribution != wantAttribution {
+		t.Fatalf("attached request attribution = %+v, want %+v", gotAttribution, wantAttribution)
 	}
 }
