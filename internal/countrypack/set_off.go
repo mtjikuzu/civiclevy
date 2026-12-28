@@ -7,6 +7,23 @@ type SetOffPolicy struct {
 	MandatoryBeforeRefund bool     `json:"mandatoryBeforeRefund"`
 	AccountOrder          []string `json:"accountOrder"`
 	ExcludedHolds         []string `json:"excludedHolds"`
+	SkipStatuteBarred     bool     `json:"skipStatuteBarred"`
+	Order                 string   `json:"order"`
+}
+
+const (
+	setOffOrderSetting        = "accounting.setOff.order"
+	setOffOrderAccount        = "account_order"
+	setOffOrderOldestDueFirst = "oldest_due_first"
+)
+
+// EffectiveOrder returns the configured set-off order. A pack that predates
+// the setting keeps the historical account order.
+func (s SetOffPolicy) EffectiveOrder() string {
+	if s.Order == "" {
+		return setOffOrderAccount
+	}
+	return s.Order
 }
 
 func (p *Pack) checkSetOff() error {
@@ -15,6 +32,9 @@ func (p *Pack) checkSetOff() error {
 	s := p.Accounting.SetOff
 	if !s.MandatoryBeforeRefund {
 		return invalid("accounting.setOff.mandatoryBeforeRefund", "set-off is required before refund")
+	}
+	if s.Order != "" && s.Order != setOffOrderAccount && s.Order != setOffOrderOldestDueFirst {
+		return invalid(setOffOrderSetting, "unknown set-off order")
 	}
 	if len(s.AccountOrder) != len(p.Taxes.Types) {
 		return invalid(order, "rank every tax type exactly once")

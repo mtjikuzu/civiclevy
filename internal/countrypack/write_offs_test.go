@@ -42,6 +42,22 @@ func TestReferenceWriteOffTiersAndChains(t *testing.T) {
 	}
 }
 
+func TestWriteOffLimitationYearsUsesLongestTier(t *testing.T) {
+	t.Parallel()
+	p, err := loadMutated(t, func(m map[string]any) {
+		tiers := obj(obj(obj(m, "accounting"), "writeOffs"), "tiers")
+		for tier, raw := range tiers {
+			raw.(map[string]any)["statuteBarYears"] = map[string]int{"W1": 4, "W2": 7, "W3": 5, "W4": 6}[tier]
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := p.Accounting.WriteOffs.LimitationYears(); got != 7 {
+		t.Fatalf("limitation years = %d, want 7", got)
+	}
+}
+
 func TestWriteOffPackValidation(t *testing.T) {
 	t.Parallel()
 	const validTiers = `{"tiers":{

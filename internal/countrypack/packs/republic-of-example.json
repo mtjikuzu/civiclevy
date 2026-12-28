@@ -102,7 +102,9 @@
       "mandatoryBeforeRefund": true,
       "clearingAccount": "2500",
       "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],
-      "excludedHolds": ["dispute"]
+      "excludedHolds": ["dispute"],
+      "skipStatuteBarred": false,
+      "order": "account_order"
     },
     "holds": {
       "dispute": {"stopsInterest": true, "stopsPenalty": true, "stopsCollection": true},
