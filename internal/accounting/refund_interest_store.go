@@ -3,11 +3,23 @@ package accounting
 import "context"
 
 func (p *refundInterestPosting) lockPayable(ctx context.Context) error {
-	return p.tx.QueryRow(ctx, `SELECT f.account_id,a.tax_type,f.amount_minor-f.interest_minor,
-		f.interest_minor,f.delay_days,f.interest_from,f.revision
+	return p.tx.QueryRow(ctx, `SELECT f.account_id,a.tax_type,a.taxpayer_reference,
+		f.amount_minor-f.interest_minor,f.interest_minor,f.delay_days,f.interest_from,f.revision
 		FROM refund_payable f JOIN taxpayer_account a ON a.id=f.account_id
 		WHERE f.refund_reference=$1 AND f.state='raised' FOR UPDATE OF f`, p.reference).
-		Scan(&p.accountID, &p.taxType, &p.principal, &p.posted, &p.previousDays, &p.from, &p.revision)
+		Scan(&p.accountID, &p.taxType, &p.taxpayer, &p.principal, &p.posted, &p.previousDays, &p.from, &p.revision)
+}
+
+// creditedThisYear totals interest already granted to the taxpayer across
+// its accounts in the calendar year selected by effective_on.
+func (p refundInterestPosting) creditedThisYear(ctx context.Context, year int) (int64, error) {
+	var total int64
+	err := p.tx.QueryRow(ctx, `SELECT coalesce(sum(b.granted_minor),0)::bigint
+		FROM credit c JOIN credit_balance b ON b.credit_id=c.id
+		JOIN taxpayer_account a ON a.id=c.account_id
+		WHERE a.taxpayer_reference=$1 AND c.origin='refund_interest'
+		  AND date_part('year', c.effective_on)::int=$2`, p.taxpayer, year).Scan(&total)
+	return total, err
 }
 
 func (p refundInterestPosting) grant(ctx context.Context, day string) (postingTarget, error) {

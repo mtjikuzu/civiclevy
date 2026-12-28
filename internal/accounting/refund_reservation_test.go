@@ -19,6 +19,7 @@ type refundReplies struct {
 	reserved []RefundReserved
 	ready    []RefundReady
 	returned []RefundJournal
+	credited []RefundInterestCredited
 	applied  []InstructionApplied
 	refused  []InstructionRefused
 }
@@ -35,6 +36,10 @@ func (r *refundReplies) receiver(f *Requests) RefundReservations {
 		},
 		PublishReturned: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundJournal) error {
 			r.returned = append(r.returned, reply)
+			return nil
+		},
+		PublishInterest: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundInterestCredited) error {
+			r.credited = append(r.credited, reply)
 			return nil
 		},
 		PublishApplied: func(_ context.Context, _ pgx.Tx, _ time.Time, reply InstructionApplied) error {

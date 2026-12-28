@@ -40,8 +40,12 @@ func (i InterestPolicy) validate(p *Pack) error {
 
 // RefundPolicy gives Payments the claim age limit and Accounting the
 // annual fractions to apply to the eligible delay reported by Payments.
+// InterestFloor and AnnualCap are optional money amounts at the pack scale;
+// an empty or zero amount disables the floor or the cap.
 type RefundPolicy struct {
 	AgeLimitDays  int                        `json:"ageLimitDays"`
+	InterestFloor string                     `json:"interestFloor,omitempty"`
+	AnnualCap     string                     `json:"annualCap,omitempty"`
 	InterestRates DatedTable[domain.Decimal] `json:"interestRates"`
 }
 
@@ -49,7 +53,30 @@ func (r RefundPolicy) validate(p *Pack) error {
 	if r.AgeLimitDays < 1 {
 		return invalid("accounting.refunds.ageLimitDays", reasonImpossibleRange)
 	}
+	if _, err := r.InterestFloorMinor(p); err != nil {
+		return invalid("accounting.refunds.interestFloor", reasonInvalidThreshold)
+	}
+	if _, err := r.AnnualCapMinor(p); err != nil {
+		return invalid("accounting.refunds.annualCap", reasonInvalidThreshold)
+	}
 	return validateInterestRates(p, "accounting.refunds.interestRates", r.InterestRates)
+}
+
+// InterestFloorMinor parses the smallest interest worth crediting.
+func (r RefundPolicy) InterestFloorMinor(p *Pack) (int64, error) {
+	return optionalMoneyMinor(p, r.InterestFloor)
+}
+
+// AnnualCapMinor parses the yearly interest limit for one taxpayer.
+func (r RefundPolicy) AnnualCapMinor(p *Pack) (int64, error) {
+	return optionalMoneyMinor(p, r.AnnualCap)
+}
+
+func optionalMoneyMinor(p *Pack, raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	return p.MoneyMinor(raw)
 }
 
 func validateInterestRates(p *Pack, rates string, rows DatedTable[domain.Decimal]) error {

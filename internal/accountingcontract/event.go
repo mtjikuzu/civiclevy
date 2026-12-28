@@ -30,6 +30,10 @@ const (
 	ActionPaymentProblemClosed = "payment_problem_closed"
 	// SchemaPaymentProblemClosed identifies the closed problem payload.
 	SchemaPaymentProblemClosed = "PaymentProblemClosed"
+	// ActionRefundInterestCredited names interest credited to a refund payable.
+	ActionRefundInterestCredited = "refund_interest_credited"
+	// SchemaRefundInterestCredited identifies the credited interest payload.
+	SchemaRefundInterestCredited = "RefundInterestCredited"
 	// ActionLiabilityHandoffAcknowledged is accounting's acknowledgement action.
 	ActionLiabilityHandoffAcknowledged = "liability_handoff_acknowledged"
 	// ActionLiabilityHandoffRefused is accounting's refusal action.
@@ -166,6 +170,7 @@ var schemasByAction = map[string]string{
 	"refund_ready":                     "RefundReady",
 	"refund_settled":                   "RefundSettled",
 	"refund_returned":                  "RefundReturned",
+	ActionRefundInterestCredited:       SchemaRefundInterestCredited,
 	"plan_booked":                      "PlanBooked",
 	"plan_settled":                     "PlanSettled",
 	"plan_unwound":                     "PlanUnwound",

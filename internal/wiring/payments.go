@@ -102,6 +102,11 @@ func publishReturned(ctx context.Context, tx pgx.Tx, id string, at time.Time, r 
 	return accountingcontract.AppendReply(ctx, tx, "refund-returned-"+id, "refund_returned", r.RefundReference, at, r)
 }
 
+func publishInterestCredited(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundInterestCredited) error {
+	return accountingcontract.AppendReply(ctx, tx, "refund-interest-credited-"+id,
+		accountingcontract.ActionRefundInterestCredited, r.RefundReference, at, r)
+}
+
 func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack) (*accounting.Service, error) {
 	hasRule := func(kind string) bool {
 		return slices.ContainsFunc(pack.Accounting.PostingRules, func(rule countrypack.PostingRule) bool {

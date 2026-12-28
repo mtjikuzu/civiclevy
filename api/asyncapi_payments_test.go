@@ -180,6 +180,7 @@ func paymentReplies() map[string]accountingcontract.Payload {
 		"suspense_cleared":         accounting.SuspenseCleared{PaymentReply: header("SuspenseCleared"), SuspenseReference: "SUS-1", AccountReference: "ACC-1", JournalReference: "JRN-2"},
 		"refund_reserved":          accounting.RefundReserved{PaymentReply: header("RefundReserved"), RefundReference: refundRef, AccountReference: "ACC-1", Amount: "25.50"},
 		"refund_ready":             accounting.RefundReady{PaymentReply: header("RefundReady"), RefundReference: refundRef, SetOffs: []paymentcontract.LiabilityAmount{{LiabilityReference: "LIA-7", Amount: "10.00"}}, NetResidual: "15.50", VoucherNumber: "26RP000001"},
+		"refund_interest_credited": accounting.RefundInterestCredited{PaymentReply: header("RefundInterestCredited"), RefundReference: refundRef, DaysOfDelay: 30, InterestCredited: "24.66", Payable: "3024.66"},
 		"refund_settled":           accounting.RefundJournal{PaymentReply: header("RefundSettled"), RefundReference: refundRef, JournalReference: "JRN-2"},
 		"refund_returned":          accounting.RefundJournal{PaymentReply: header("RefundReturned"), RefundReference: refundRef, JournalReference: "JRN-3"},
 		"plan_booked":              accounting.PlanBooked{PaymentReply: header("PlanBooked"), PlanReference: planRef, InstalmentLiabilityReferences: []string{"LIA-3", "LIA-4"}},
