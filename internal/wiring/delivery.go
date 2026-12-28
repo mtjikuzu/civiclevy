@@ -243,7 +243,7 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 			Intake: ledger.HandoffIntake{Pack: pack, Clock: c}}
 	}
 	dates := ledger.DueDateReceiver{Store: st, Clock: c, ObligationReference: filing.ObligationReference}
-	holds := ledger.Holds{Store: st, Pack: pack, Clock: c}
+	holds := ledger.Holds{Store: st, Pack: pack, Clock: c, PublishApplied: publishInstructionApplied}
 	moduleMessages := delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		if event.Type == ledger.ReliefHoldPlacedType || event.Type == ledger.ReliefHoldLiftedType {
 			return holds.ReceiveRelief(ctx, event)
@@ -261,10 +261,12 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 	})
 	refunds := ledger.RefundReservations{Store: st, Pack: pack, Clock: c,
 		PublishReserved: publishReserved, PublishReady: publishReady, PublishSettled: publishSettled,
-		PublishReturned: publishReturned, PublishRefusal: publishRefusal}
+		PublishReturned: publishReturned, PublishApplied: publishInstructionApplied, PublishRefusal: publishRefusal}
 	plans := ledger.PlanActivations{Store: st, Pack: pack, Clock: c, PublishBooked: publishBooked,
 		PublishUnwound: publishUnwound, PublishRefusal: publishRefusal}
-	return accountingMessages(moduleMessages, service, ledger.ProblemReceiver{Store: st, Clock: c}, holds, refunds, plans), nil
+	return accountingMessages(moduleMessages, service,
+		ledger.ProblemReceiver{Store: st, Clock: c, PublishApplied: publishInstructionApplied},
+		holds, refunds, plans), nil
 }
 
 func accountingDestinationSetup(subscriptions []delivery.Subscription,

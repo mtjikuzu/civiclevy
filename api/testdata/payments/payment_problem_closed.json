@@ -1,0 +1,7 @@
+{
+  "schema_id": "PaymentProblemClosed",
+  "schema_version": 1,
+  "payment_reference": "PAY-12",
+  "problem_reference": "PP-7",
+  "outcome": "no_reversal"
+}

@@ -1,10 +1,14 @@
 package accounting
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -35,6 +39,11 @@ func TestProblemPayment(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewRequests(r.st, r.Pack, r.Clock)
+	var closed []PaymentProblemClosed
+	s.SetProblemClosedPublisher(func(_ context.Context, _ pgx.Tx, _ time.Time, c PaymentProblemClosed) error {
+		closed = append(closed, c)
+		return nil
+	})
 	h, err := s.OfficerHandler()
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +60,11 @@ func TestProblemPayment(t *testing.T) {
 	// Exercise the whole lifecycle against one receipt, ending with the reversal guard.
 	checkProblemAttribution(t, f, path)
 	checkProblemClosure(t, f, path)
+	if len(closed) != 1 || closed[0].PaymentReference != "PAY-40" || closed[0].ProblemReference == "" ||
+		closed[0].Outcome != ProblemClosedNoReversal ||
+		closed[0].Schema() != domain.VersionOne(SchemaPaymentProblemClosed) {
+		t.Fatalf("closed after no-reversal closure = %+v", closed)
+	}
 	checkProblemEvidence(t, r)
 	for _, body := range []string{
 		`{"class":"dishonoured","source_party":"authority"}`,
@@ -61,6 +75,10 @@ func TestProblemPayment(t *testing.T) {
 	}
 	pending := problemResult(t, f.call(t, maker, path, dishonourReport, 200, ""), problemReported)
 	checkFraudReport(t, f, path)
+	if len(closed) != 2 || closed[1].PaymentReference != "PAY-40" ||
+		closed[1].Outcome != ProblemClosedReversed {
+		t.Fatalf("closed after reversed closure = %+v", closed)
+	}
 	checkReversedReceipt(t, f, path, pending)
 }
 
@@ -93,6 +111,7 @@ func checkProblemClosure(t *testing.T, f requestFixture, path string) {
 	if p.Reason != "resolved" || p.AuditReferral || p.DecidedBy != other.ID {
 		t.Fatal(p)
 	}
+	f.call(t, other, verify, `{"decision":"close","revision":1,"reason":" resolved ","evidence":"custody-1"}`, 409, "revision_conflict")
 }
 
 func checkFraudReport(t *testing.T, f requestFixture, path string) {
@@ -152,8 +171,16 @@ func checkReferralOutcome(t *testing.T, f requestFixture, verify string) {
 
 func checkProblemEvidence(t *testing.T, r receiptFixture) {
 	t.Helper()
-	receiver := ProblemReceiver{Store: r.st, Clock: r.Clock}
 	msg := &paymentcontract.PaymentProblemReported{PaymentReference: "missing", Problem: paymentcontract.Problem{Class: "written_back", SourceParty: "authority"}}
+	if err := (ProblemReceiver{}).Receive(t.Context(), "no-store", msg); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("unconfigured receiver = %v", err)
+	}
+	var applied []InstructionApplied
+	receiver := ProblemReceiver{Store: r.st, Clock: r.Clock,
+		PublishApplied: func(_ context.Context, _ pgx.Tx, _ time.Time, a InstructionApplied) error {
+			applied = append(applied, a)
+			return nil
+		}}
 	if err := receiver.Receive(t.Context(), "", msg); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatal(err)
 	}
@@ -167,9 +194,30 @@ func checkProblemEvidence(t *testing.T, r receiptFixture) {
 		}
 	}
 	var count int
-	err := r.st.QueryRow(t.Context(), `SELECT count(*) FROM problem_payment WHERE reported_by=$1`, paymentcontract.Source).Scan(&count)
+	var ref string
+	err := r.st.QueryRow(t.Context(), `SELECT count(*), min(problem_reference) FROM problem_payment
+		WHERE reported_by=$1`, paymentcontract.Source).Scan(&count, &ref)
 	if err != nil || count != 1 {
 		t.Fatalf("Payments reports = %d, %v", count, err)
+	}
+	if len(applied) != 1 || applied[0].Message != "payment_problem_reported" ||
+		applied[0].Reference != ref || applied[0].Subject != "PAY-40" ||
+		applied[0].Schema() != domain.VersionOne(SchemaInstructionApplied) {
+		t.Fatalf("applied = %+v, report %s", applied, ref)
+	}
+}
+
+func TestProblemClosedAnswerRejectsMissingReferences(t *testing.T) {
+	t.Parallel()
+	s := NewRequests(nil, nil, nil)
+	published := false
+	s.SetProblemClosedPublisher(func(context.Context, pgx.Tx, time.Time, PaymentProblemClosed) error {
+		published = true
+		return nil
+	})
+	err := s.publishClosedProblem(t.Context(), nil, problemPayment{})
+	if !errors.Is(err, domain.ErrMalformedPayload) || published {
+		t.Fatalf("malformed closure answer = %v, published %v", err, published)
 	}
 }
 

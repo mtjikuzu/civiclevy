@@ -60,12 +60,22 @@ func TestRefundVerificationBlocksOnlyRefundReservation(t *testing.T) {
 	}
 }
 
+func noApplied(context.Context, pgx.Tx, time.Time, InstructionApplied) error { return nil }
+
 func checkRefundRelease(t *testing.T, f assessmentFixture, ref string) {
 	t.Helper()
 	ctx := t.Context()
-	holds := Holds{Store: f.store, Pack: f.Pack, Clock: f.Clock}
+	var applied []InstructionApplied
+	holds := Holds{Store: f.store, Pack: f.Pack, Clock: f.Clock,
+		PublishApplied: func(_ context.Context, _ pgx.Tx, _ time.Time, r InstructionApplied) error {
+			applied = append(applied, r)
+			return nil
+		}}
 	if err := (Holds{}).ReleaseRefund(ctx, "release", ref); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("unconfigured release = %v", err)
+	}
+	if err := (Holds{Store: f.store, Pack: f.Pack, Clock: f.Clock}).ReleaseRefund(ctx, "release", ref); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("release without publisher = %v", err)
 	}
 	if err := holds.ReleaseRefund(ctx, "", ref); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("missing event id = %v", err)
@@ -82,6 +92,11 @@ func checkRefundRelease(t *testing.T, f assessmentFixture, ref string) {
 	holds.Clock = clock.NewFixedClock(f.Clock.Now().Add(time.Hour))
 	if err := holds.ReleaseRefund(ctx, "retry", ref); err != nil {
 		t.Fatal(err)
+	}
+	if len(applied) != 1 || applied[0].Message != "refund_hold_released" ||
+		applied[0].Reference != ref || applied[0].Subject != ref ||
+		applied[0].Schema() != domain.VersionOne(SchemaInstructionApplied) {
+		t.Fatalf("applied = %+v", applied)
 	}
 	var ok bool
 	err := f.store.QueryRow(ctx, `SELECT h.state='lifted' AND h.revision=2 AND h.effective_to=$2

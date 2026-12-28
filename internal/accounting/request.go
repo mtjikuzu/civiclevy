@@ -111,7 +111,8 @@ type Requests struct {
 	reversals          *Drafts[reversal]
 	movements          *Service
 
-	extensionAuthority ExtensionAuthority
+	extensionAuthority   ExtensionAuthority
+	publishProblemClosed problemClosedPublisher
 }
 
 // NewRequests starts with no enabled kinds.

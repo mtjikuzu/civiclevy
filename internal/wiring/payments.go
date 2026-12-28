@@ -68,6 +68,16 @@ func publishRefusal(ctx context.Context, tx pgx.Tx, id string, at time.Time, r a
 	return accountingcontract.AppendReply(ctx, tx, "instruction-refused-"+id, accountingcontract.ActionInstructionRefused, r.Reference, at, r)
 }
 
+func publishInstructionApplied(ctx context.Context, tx pgx.Tx, at time.Time, r accounting.InstructionApplied) error {
+	return accountingcontract.AppendReply(ctx, tx, "instruction-applied:"+r.Message+":"+r.Reference,
+		accountingcontract.ActionInstructionApplied, r.Subject, at, r)
+}
+
+func publishProblemClosed(ctx context.Context, tx pgx.Tx, at time.Time, r accounting.PaymentProblemClosed) error {
+	return accountingcontract.AppendReply(ctx, tx, "payment-problem-closed:"+r.ProblemReference,
+		accountingcontract.ActionPaymentProblemClosed, r.PaymentReference, at, r)
+}
+
 func publishReserved(ctx context.Context, tx pgx.Tx, id string, at time.Time, r accounting.RefundReserved) error {
 	return accountingcontract.AppendReply(ctx, tx, "refund-reserved-"+id, "refund_reserved", r.RefundReference, at, r)
 }
@@ -99,7 +109,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 		})
 	}
 	handlers := []accounting.MovementHandler{
-		accounting.TouristRefundHandler(st, c, pack, publishRefusal),
+		accounting.TouristRefundHandler(st, c, pack, publishRefusal, publishInstructionApplied),
 		accounting.AllocationHandler(),
 		accounting.SetOffHandler(),
 		accounting.RefundHandler(),

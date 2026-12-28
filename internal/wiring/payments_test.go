@@ -189,8 +189,15 @@ func assertRefundReservation(t *testing.T, h http.Handler, dispatcher *delivery.
 		t.Fatal("both credits must be reserved")
 	}
 	deliverInstruction(t, h, dispatcher, cancelRefund)
+	deliverInstruction(t, h, dispatcher, cancelRefund)
 	if countRows(t, st, `SELECT count(*) FROM credit_reservation WHERE reference='REF-1' AND state='released'`) != 2 {
 		t.Fatal("cancellation did not release both credits")
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-1'
+		AND event_type='io.civiclevy.accounting.instruction_applied'
+		AND data->>'message'='refund_cancelled' AND data->>'reference'='REF-1'
+		AND data->>'subject'='REF-1'`) != 1 {
+		t.Fatal("refund cancellation must publish one instruction_applied")
 	}
 }
 
@@ -201,6 +208,10 @@ func assertRefundReady(t *testing.T, h http.Handler, dispatcher *delivery.Dispat
 	deliverInstruction(t, h, dispatcher, approval)
 	deliverInstruction(t, h, dispatcher, approval)
 	assertAccountingOutboxRows(t, st, "refund_ready", 1)
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-41'
+		AND event_type='io.civiclevy.accounting.instruction_applied'`) != 0 {
+		t.Fatal("refund approval must not publish instruction_applied")
+	}
 	var reply accounting.RefundReady
 	err := st.QueryRow(t.Context(), `SELECT data FROM outbox WHERE subject='REF-41'
 		AND event_type='io.civiclevy.accounting.refund_ready'`).Scan(&reply)
@@ -317,6 +328,12 @@ func assertTouristRefund(t *testing.T, h http.Handler, dispatcher *delivery.Disp
 		deliverInstruction(t, h, dispatcher, paid)
 		assertTouristJournal(t, st)
 		assertAccountingOutboxRows(t, st, "instruction_refused", 0)
+		if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='CLM-1'
+			AND event_type='io.civiclevy.accounting.instruction_applied'
+			AND data->>'message'='tourist_refund_paid' AND data->>'reference'='CLM-1'
+			AND data->>'subject'='CLM-1'`) != 1 {
+			t.Fatal("repeat tourist claim must publish one instruction_applied")
+		}
 	})
 	t.Run("changed tourist claim amount is refused without posting", func(t *testing.T) {
 		deliverInstruction(t, h, dispatcher, strings.Replace(paid, "240.00", "241.00", 1))
@@ -329,7 +346,8 @@ func assertTouristRefund(t *testing.T, h http.Handler, dispatcher *delivery.Disp
 func assertClaimRefusal(t *testing.T, st *store.Store) {
 	t.Helper()
 	var envelope []byte
-	if err := st.QueryRow(t.Context(), `SELECT envelope FROM accounting.outbox`).Scan(&envelope); err != nil {
+	if err := st.QueryRow(t.Context(), `SELECT envelope FROM accounting.outbox
+		WHERE event_type='io.civiclevy.accounting.instruction_refused'`).Scan(&envelope); err != nil {
 		t.Fatal(err)
 	}
 	event, err := accountingOutboxSource(st).Decode(envelope)

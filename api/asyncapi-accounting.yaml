@@ -82,6 +82,10 @@ x-catalogue:
     - '#/channels/instructions/messages/suspense_cleared'
   instruction_refused:
     - '#/channels/instructions/messages/instruction_refused'
+  instruction_applied:
+    - '#/channels/instructions/messages/instruction_applied'
+  payment_problem_closed:
+    - '#/channels/instructions/messages/payment_problem_closed'
   liability_handoff_acknowledged:
     - '#/channels/accounting/messages/liability_handoff_acknowledged'
   liability_handoff_refused:
@@ -277,6 +281,14 @@ channels:
         summary: Accounting could not apply an instruction from a source other than Filing.
         x-actions: [instruction_refused]
         payload: {$ref: '#/components/schemas/InstructionRefused'}
+      instruction_applied:
+        summary: Accounting applied an instruction that has no other answer. The subject is the instruction key.
+        x-actions: [instruction_applied]
+        payload: {$ref: '#/components/schemas/InstructionApplied'}
+      payment_problem_closed:
+        summary: An officer closed a problem payment, with or without reversing its receipt. The subject is the payment reference.
+        x-actions: [payment_problem_closed]
+        payload: {$ref: '#/components/schemas/PaymentProblemClosed'}
   accounting:
     address: accounting.liability_handoffs
     x-source: urn:civiclevy:accounting
@@ -382,6 +394,8 @@ components:
             - {$ref: '#/components/schemas/LiabilityHandoffAcknowledged'}
             - {$ref: '#/components/schemas/LiabilityHandoffRefused'}
             - {$ref: '#/components/schemas/InstructionRefused'}
+            - {$ref: '#/components/schemas/InstructionApplied'}
+            - {$ref: '#/components/schemas/PaymentProblemClosed'}
             - {$ref: '#/components/schemas/PaymentHeldInSuspense'}
             - {$ref: '#/components/schemas/PaymentAllocated'}
             - {$ref: '#/components/schemas/PaymentReversed'}
@@ -702,6 +716,26 @@ components:
         message: {type: string, minLength: 1}
         reference: {type: string, minLength: 1}
         reason: {type: string, minLength: 1}
+    InstructionApplied:
+      type: object
+      description: An applied instruction and the ledger record it changed.
+      required: [schema_id, schema_version, message, reference, subject]
+      properties:
+        schema_id: {type: string, const: InstructionApplied}
+        schema_version: {type: integer, const: 1}
+        message: {type: string, minLength: 1}
+        reference: {type: string, minLength: 1}
+        subject: {type: string, minLength: 1}
+    PaymentProblemClosed:
+      type: object
+      description: A closed problem payment and whether its receipt had been reversed.
+      required: [schema_id, schema_version, payment_reference, problem_reference, outcome]
+      properties:
+        schema_id: {type: string, const: PaymentProblemClosed}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        problem_reference: {type: string, minLength: 1}
+        outcome: {type: string, enum: [reversed, no_reversal]}
     PaymentHeldInSuspense:
       type: object
       required: [schema_id, schema_version, payment_reference, suspense_reference]

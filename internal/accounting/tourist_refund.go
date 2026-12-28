@@ -20,11 +20,15 @@ import (
 // TouristRefundKind books a paid claim entirely on the general ledger.
 const TouristRefundKind = "tourist_refund"
 
+const touristRefundPaid = "tourist_refund_paid"
+
 type publishRefusal func(context.Context, pgx.Tx, string, time.Time, InstructionRefused) error
 
 // TouristRefundHandler consumes paid evidence from Payments. The instruction
 // supplies no value date, so use the recording day in the pack's zone.
-func TouristRefundHandler(st *Store, c clock.Clock, pack *countrypack.Pack, publish publishRefusal) MovementHandler {
+func TouristRefundHandler(st *Store, c clock.Clock, pack *countrypack.Pack, publish publishRefusal,
+	publishApplied publishInstructionApplied,
+) MovementHandler {
 	return MovementHandler{Kind: TouristRefundKind, Handle: func(ctx context.Context, in MovementInstruction) error {
 		paid, ok := in.Payment.(*paymentcontract.TouristRefundPaid)
 		if !ok || paid == nil || in.EventID == "" || !paymentcontract.Valid(paid) {
@@ -37,7 +41,7 @@ func TouristRefundHandler(st *Store, c clock.Clock, pack *countrypack.Pack, publ
 		claim := touristPosting{reference: paid.ClaimReference, bank: paid.BankAccount, minor: minor,
 			digest: paidRefundDigest(paid.ClaimReference, pack.Currency, minor, paid.BankAccount), eventID: in.EventID}
 		return st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			return claim.apply(ctx, tx, pack, c.Now(), publish)
+			return claim.apply(ctx, tx, pack, c.Now(), publish, publishApplied)
 		})
 	}}
 }
@@ -60,7 +64,9 @@ type touristPosting struct {
 	minor                            int64
 }
 
-func (p touristPosting) apply(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, now time.Time, publish publishRefusal) error {
+func (p touristPosting) apply(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, now time.Time,
+	publish publishRefusal, publishApplied publishInstructionApplied,
+) error {
 	previous, err := p.priorDigest(ctx, tx)
 	if err != nil || previous == p.digest {
 		return err
@@ -85,15 +91,22 @@ func (p touristPosting) apply(ctx context.Context, tx pgx.Tx, pack *countrypack.
 	if err := AppendAccountChains(ctx, tx, id); err != nil {
 		return err
 	}
-	return writer.WriteHistory(ctx, tx, audit.HistoryRecord{
+	if err := writer.WriteHistory(ctx, tx, audit.HistoryRecord{
 		Target: ref, TargetKind: journalKind, TargetRevision: 1, Action: TouristRefundKind,
 		Actor: paymentcontract.Source, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		BasisReference: p.reference, CorrelationReference: p.eventID,
-	})
+	}); err != nil {
+		return err
+	}
+	applied, err := BuildInstructionApplied(touristRefundPaid, p.reference, p.reference)
+	if err != nil {
+		return err
+	}
+	return publishApplied(ctx, tx, now, applied)
 }
 
 func (p touristPosting) refuse(ctx context.Context, tx pgx.Tx, now time.Time, writer *audit.Writer, publish publishRefusal) error {
-	r, err := BuildInstructionRefused(paymentcontract.Source, "tourist_refund_paid", p.reference, "instruction_reference_conflict")
+	r, err := BuildInstructionRefused(paymentcontract.Source, touristRefundPaid, p.reference, "instruction_reference_conflict")
 	if err != nil {
 		return err
 	}

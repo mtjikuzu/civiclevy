@@ -62,6 +62,9 @@ func TestRefundSetOffSettlesOtherTaxOnce(t *testing.T) {
 	if err != nil || child == "" {
 		t.Fatalf("set-off child = %q, %v, refusals %v", child, err, replies.refused)
 	}
+	if len(replies.applied) != 0 {
+		t.Fatalf("refund approval must not publish instruction_applied: %+v", replies.applied)
+	}
 	checkSetOff(t, p, 0, 1)
 	p.targetDebt(t, p.Registration, "AFTER", februaryStart, marchStart, 500_00)
 	replay, err := s.Approve(ctx, p.service, "replay", in)
@@ -76,8 +79,9 @@ func TestRefundSetOffSettlesOtherTaxOnce(t *testing.T) {
 	}
 	var available int64
 	err = p.store.QueryRow(ctx, "SELECT available_minor FROM credit_balance").Scan(&available)
-	if err != nil || available != 12500_00 || len(replies.returned) != 1 {
-		t.Fatalf("available after cancellation = %d, returns = %+v, %v", available, replies.returned, err)
+	if err != nil || available != 12500_00 || len(replies.returned) != 1 || len(replies.applied) != 0 {
+		t.Fatalf("available after cancellation = %d, returns = %+v applied = %+v, %v",
+			available, replies.returned, replies.applied, err)
 	}
 }
 

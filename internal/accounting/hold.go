@@ -60,9 +60,10 @@ type Hold struct {
 
 // Holds records and lifts accrual and collection holds.
 type Holds struct {
-	Store *Store
-	Pack  *countrypack.Pack
-	Clock clock.Clock
+	Store          *Store
+	Pack           *countrypack.Pack
+	Clock          clock.Clock
+	PublishApplied publishInstructionApplied
 }
 
 // Place records a hold, or returns the existing recording for a repeated

@@ -19,6 +19,7 @@ type refundReplies struct {
 	reserved []RefundReserved
 	ready    []RefundReady
 	returned []RefundJournal
+	applied  []InstructionApplied
 	refused  []InstructionRefused
 }
 
@@ -34,6 +35,10 @@ func (r *refundReplies) receiver(f *Requests) RefundReservations {
 		},
 		PublishReturned: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundJournal) error {
 			r.returned = append(r.returned, reply)
+			return nil
+		},
+		PublishApplied: func(_ context.Context, _ pgx.Tx, _ time.Time, reply InstructionApplied) error {
+			r.applied = append(r.applied, reply)
 			return nil
 		},
 		PublishRefusal: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply InstructionRefused) error {
@@ -105,9 +110,17 @@ func TestRefundReservationLocksJournalUntilCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	balance.checkBalance(t, p.clock.Now(), 0, 500000)
+	if len(replies.applied) != 1 || replies.applied[0].Message != refundCancelled ||
+		replies.applied[0].Reference != refundReference || replies.applied[0].Subject != refundReference ||
+		replies.applied[0].Schema() != domain.VersionOne(SchemaInstructionApplied) {
+		t.Fatalf("applied after cancellation = %+v", replies.applied)
+	}
 	f.submitVoucher(t, path, revOne, firstVoucher)
 	if err := s.Return(ctx, p.service, "cancel-again", refundCancelled, refundReference); err != nil {
 		t.Fatal(err)
+	}
+	if len(replies.applied) != 1 {
+		t.Fatalf("repeat cancellation published again: %+v", replies.applied)
 	}
 	if err := s.Reserve(ctx, "late", input); err != nil {
 		t.Fatal(err)
