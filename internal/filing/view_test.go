@@ -62,37 +62,13 @@ func openFilingTestStoreWithAllModules(t *testing.T) (string, *store.Store) {
 	return openFilingStoreAt(t, storetest.MigratedURL(t))
 }
 
-var (
-	filingStoresMu sync.Mutex
-	filingStores   = map[string]*store.Store{}
-)
-
 func openFilingStoreAt(t *testing.T, base string) (string, *store.Store) {
 	t.Helper()
-	filingStoresMu.Lock()
-	st := filingStores[base]
-	filingStoresMu.Unlock()
-	if st != nil {
-		if _, err := st.Exec(t.Context(), "SELECT 1"); err != nil {
-			st.Close()
-			st = nil
-		}
+	st, err := openFilingOnlyStore(t, base)
+	if err != nil {
+		t.Fatalf("open filing store: %v", err)
 	}
-	if st == nil {
-		var err error
-		st, err = openFilingOnlyStore(t, base)
-		if err != nil {
-			t.Fatalf("open filing store: %v", err)
-		}
-		filingStoresMu.Lock()
-		filingStores[base] = st
-		filingStoresMu.Unlock()
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		st.FlushTableStatistics(ctx)
-	})
+	t.Cleanup(st.Close)
 	return base, st
 }
 
