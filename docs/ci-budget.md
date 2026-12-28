@@ -186,6 +186,85 @@ on the slower runner model, took 504 here, so a slow runner and a core change
 together can still reach the limit. If the median is above 430 or any run
 reaches 500, the next recovery has to cut database work in tests, as above.
 
+## Release 4 database recovery
+
+The P0b gate was missed: the six main runs after it merged took 440, 591,
+340, 353, 434 and 357 seconds. The
+[591-second run](https://github.com/mtjikuzu/civiclevy/actions/runs/52188576476/job/161382653321)
+ran on an AMD EPYC 7763 runner with `go test` at 330 seconds and the
+SonarQube Cloud scan at 203 seconds. Its slowest packages were:
+
+| Package | Seconds |
+| --- | ---: |
+| `internal/registration` | 201 |
+| `internal/filing` | 111 |
+| `test/e2e` | 81 |
+| `internal/accounting` | 79 |
+| `internal/wiring` | 34 |
+| `internal/store` | 28 |
+| `internal/store/storetest` | 22 |
+| `internal/filing/paper` | 20 |
+
+The 203-second scan did not overlap `go test`: the test step finished at
+23:38:12 and the scan started at 23:38:13. It shared the runner with the
+background `go vet` (33 seconds) and `golangci-lint` (139 seconds), which is
+why the scan analysis took 3:00 against 85 to 99 seconds when it ran alone.
+Serialising the scan and those checks would add their CPU time instead of
+hiding it in the scan's network waits, so their order is unchanged.
+
+**Where the database work went.** Locally under
+`flock /tmp/civiclevy-fullsuite.lock`, after pinning PostgreSQL and Go to four
+CPUs, a registration run spent about 313 CPU seconds in PostgreSQL. Of that,
+about 140 seconds went to 1,422 template clones and drops (about 105
+milliseconds of server CPU per clone and drop under four admin slots), while
+the rest was query work. The largest repeated queries were 110,232 audit
+chain appends (15 seconds of execution), 36,880 mutation audit inserts (14
+seconds before batching), 35,558 profile change inserts (5.8 seconds) and
+36,666 history inserts (3.5 seconds). A module template with every migration
+copied 1,862 files and cost 113 milliseconds per clone and drop on the same
+machine, against 67 milliseconds for the registry template. The same pattern
+held in filing and accounting: clone and drop cost most of their server CPU,
+and the same per-test writes repeated across packages.
+
+**What changed.**
+
+- Templates are scoped to the schemas a package uses: registry only, Filing
+  only, Accounting only, or all modules. Module templates start from a clone
+  of the sealed registry template, so the registry migrations run once. The
+  template compacts its relations, omits performance-only non-unique indexes
+  and resets planner estimates so tests still see the same schema and
+  uniqueness rules. Compaction reduced the registry template from 17 MB to
+  14 MB and the all-module template from 26 MB to 22 MB.
+- `FreshModuleURL` clones the sealed registry template and applies only the
+  requested module migrations instead of replaying the registry migrations in
+  each migration package.
+- Migration 00207 collapses each deferred audit chain append into one
+  statement and encodes the payload in the trigger. Chain order and digest
+  bytes are unchanged; a 5,000-row commit benchmark fell from 559 to 850
+  milliseconds to 463 to 526 milliseconds.
+- Mutation audit rows, profile effective changes, chart rows and staged
+  schedule upload rows use multi-row statements instead of one round trip per
+  row. Accounting core grants are sealed into the template, so each test
+  clone no longer reruns the grant block.
+- Store tests that do not exercise migrations use the migrated template, and
+  core packages that only use registry and core tables use the smaller
+  registry template.
+
+**Measured after.** On pull request
+[#615](https://github.com/mtjikuzu/civiclevy/pull/615), final commit
+`5c85b9a4`, the build job on an AMD EPYC 9V74 runner took 408 seconds:
+
+| Run | Runner CPU | Full job | `go test` | Scan |
+| --- | --- | ---: | ---: | ---: |
+| [Before, main](https://github.com/mtjikuzu/civiclevy/actions/runs/52188576476/job/161382653321) | AMD EPYC 7763 | 591 | 330 | 203 |
+| [After, PR #615](https://github.com/mtjikuzu/civiclevy/actions/runs/52224616600/job/161498245404) | AMD EPYC 9V74 | 408 | 236 | 124 |
+
+The slowest packages on the after run were `internal/registration` at 143.9
+seconds, `internal/filing` at 67.6, `test/e2e` at 61.1,
+`internal/accounting` at 56.6, `internal/wiring` at 20.5,
+`internal/store/storetest` at 17.9, `internal/store` at 16.1 and
+`internal/filing/paper` at 14.4. No check, test or coverage gate was removed.
+
 ## Test budget
 
 Release 3 had to bring `go test` to **230 seconds or less before adding any
