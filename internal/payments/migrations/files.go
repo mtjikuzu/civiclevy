@@ -1,4 +1,4 @@
-// Package migrations embeds the simulated Payments outbox independently of its sender.
+// Package migrations embeds the Payments schema migrations independently of its service.
 package migrations
 
 import (
@@ -6,7 +6,7 @@ import (
 	"io/fs"
 )
 
-// Schema owns the simulated Payments delivery state.
+// Schema owns the Payments delivery state.
 const Schema = "payments"
 
 //go:embed *.sql

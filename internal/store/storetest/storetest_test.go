@@ -15,7 +15,6 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
@@ -291,7 +290,7 @@ func assertModulesReady(t *testing.T, u string) {
 		"filing":      wiring.OpenFilingStore,
 		"accounting":  wiring.OpenAccountingStore,
 		"enforcement": wiring.OpenEnforcementStore,
-		"payments":    payments.OpenStore,
+		"payments":    wiring.OpenPaymentsStore,
 	} {
 		s, err := open(t.Context(), u)
 		if err != nil {

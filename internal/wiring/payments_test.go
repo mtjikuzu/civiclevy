@@ -28,8 +28,11 @@ const paymentBody = `{"message":"payment_cleared","payment_reference":"PAY-12","
 func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	t.Parallel()
 	base, registry, filing, accounting := openAccountingModuleStores(t)
-	st, err := payments.OpenStore(t.Context(), base)
+	st, err := OpenPaymentsStore(t.Context(), base)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	stores := &Stores{Registry: registry, Filing: filing, Accounting: accounting, Payments: st}

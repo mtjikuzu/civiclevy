@@ -26,7 +26,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
@@ -311,7 +310,7 @@ func openConfiguredStores(ctx context.Context, dbURL string,
 		{&stores.Filing, wiring.OpenFilingStore, nil},
 		{&stores.Accounting, wiring.OpenAccountingStore, nil},
 		{&stores.Enforcement, wiring.OpenEnforcementStore, nil},
-		{&stores.Payments, payments.OpenStore, nil},
+		{&stores.Payments, wiring.OpenPaymentsStore, nil},
 		{&stores.Audit, simaudit.OpenStore, nil},
 	} {
 		st, err := module.open(ctx, dbURL, module.options...)

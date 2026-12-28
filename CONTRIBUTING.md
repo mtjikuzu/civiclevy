@@ -53,13 +53,13 @@ make cover
 go tool cover -func=coverage.out
 ```
 
-CI enforces the roadmap's 85% per-package minimum for `internal/filing/...`, `internal/simulated/...` and `internal/accounting/...` from the existing `coverage.out` profile, in addition to SonarQube Cloud's 80% new-code gate.
+CI enforces the roadmap's 85% per-package minimum for `internal/filing/...`, `internal/simulated/...`, `internal/accounting/...` and `internal/payments/...` from the existing `coverage.out` profile, in addition to SonarQube Cloud's 80% new-code gate.
 
 ### Test time budget
 
 The single CI job has a 10-minute limit. Aim for seven minutes or less by reducing setup costs while keeping the full test suite.
 
-`storetest.New(t)` clones a sealed template with the Registry, Filing, simulated Accounting and simulated Enforcement migrations already applied. Use `storetest.MigratedURL(t)` when multiple stores need the same database. Use `storetest.URL(t)` when testing migrations from a blank database.
+`storetest.New(t)` clones a sealed template with the Registry, Filing, Accounting, Enforcement, Payments and Audit migrations already applied. Use `storetest.MigratedURL(t)` when multiple stores need the same database. Use `storetest.URL(t)` when testing migrations from a blank database.
 
 CI turns off durability and autovacuum on its throwaway PostgreSQL server. To do the same on a disposable local server, add `-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c autovacuum=off` to the `docker run` command above.
 

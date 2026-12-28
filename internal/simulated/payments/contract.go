@@ -10,7 +10,14 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+	"github.com/mtjikuzu/civiclevy/internal/simulated/sender"
 )
+
+// Event is the stored Payments envelope.
+type Event = sender.Event
+
+// Outgoing carries a validated payload before enqueue.
+type Outgoing = sender.Outgoing
 
 // Payments publishes these CloudEvents identifiers and payload schema.
 const (
