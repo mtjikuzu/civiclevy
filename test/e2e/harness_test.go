@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -66,23 +67,41 @@ func newTestDatabase(t *testing.T, label string) *testDatabase {
 	if base == "" {
 		t.Fatal("CIVICLEVY_TEST_DATABASE_URL is required; the registry journey suite fails loudly instead of skipping")
 	}
-	name := storetest.DatabaseName("r14b_" + label)
-	url, err := storetest.DatabaseURL(base, name)
-	if err != nil {
-		t.Fatalf("build test database URL: %v", err)
-	}
-	db := &testDatabase{t: t, baseURL: base, name: name, url: url}
-	if err := db.create(); err != nil {
-		t.Fatalf("create test database %s: %v", name, err)
-	}
-	db.owned = true
-	t.Cleanup(func() {
-		db.t = t
-		if err := db.drop(); err != nil {
-			t.Errorf("drop test database %s: %v", name, err)
+	if label == "reset" {
+		// The reset regression drops and recreates this database, so it owns
+		// a private clone rather than a reusable slot.
+		name := storetest.DatabaseName("r14b_" + label)
+		url, err := storetest.DatabaseURL(base, name)
+		if err != nil {
+			t.Fatalf("build test database URL: %v", err)
 		}
-	})
-	return db
+		db := &testDatabase{t: t, baseURL: base, name: name, url: url}
+		if err := db.create(); err != nil {
+			t.Fatalf("create test database %s: %v", name, err)
+		}
+		db.owned = true
+		t.Cleanup(func() {
+			db.t = t
+			if err := db.drop(); err != nil {
+				t.Errorf("drop test database %s: %v", name, err)
+			}
+		})
+		return db
+	}
+	dbURL := storetest.MigratedURL(t)
+	name, err := databaseNameFromURL(dbURL)
+	if err != nil {
+		t.Fatalf("read pooled database name: %v", err)
+	}
+	return &testDatabase{t: t, baseURL: base, name: name, url: dbURL}
+}
+
+func databaseNameFromURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(u.Path, "/"), nil
 }
 
 // dbStatementTimeout bounds each administrative database statement. Creation
