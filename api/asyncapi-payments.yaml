@@ -37,6 +37,8 @@ x-catalogue:
     - '#/channels/payment_instructions/messages/payment_problem_reported'
   tourist_refund_paid:
     - '#/channels/payment_instructions/messages/tourist_refund_paid'
+  verification_deposit_paid:
+    - '#/channels/payment_instructions/messages/verification_deposit_paid'
   plan_activated:
     - '#/channels/payment_instructions/messages/plan_activated'
   plan_terminated:
@@ -133,6 +135,10 @@ channels:
         summary: Payments confirms a tourist refund.
         x-actions: [tourist_refund_paid]
         payload: {$ref: '#/components/schemas/TouristRefundPaid'}
+      verification_deposit_paid:
+        summary: Payments confirms a small deposit paid to verify a payout account.
+        x-actions: [verification_deposit_paid]
+        payload: {$ref: '#/components/schemas/VerificationDepositPaid'}
       plan_activated:
         summary: Payments provides the debts and ordered instalment schedule.
         x-actions: [plan_activated]
@@ -245,6 +251,7 @@ components:
             - {$ref: '#/components/schemas/RefundInterestDueV2'}
             - {$ref: '#/components/schemas/PaymentProblemReported'}
             - {$ref: '#/components/schemas/TouristRefundPaid'}
+            - {$ref: '#/components/schemas/VerificationDepositPaid'}
             - {$ref: '#/components/schemas/PlanActivated'}
             - {$ref: '#/components/schemas/PlanTerminated'}
     BalanceAmount:
@@ -375,6 +382,15 @@ components:
         schema_id: {type: string, const: TouristRefundPaid}
         schema_version: {type: integer, const: 1}
         claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+        bank_account: {type: string, minLength: 1}
+    VerificationDepositPaid:
+      type: object
+      required: [schema_id, schema_version, deposit_reference, amount, bank_account]
+      properties:
+        schema_id: {type: string, const: VerificationDepositPaid}
+        schema_version: {type: integer, const: 1}
+        deposit_reference: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/InstructionAmount'}
         bank_account: {type: string, minLength: 1}
     PlanActivated:

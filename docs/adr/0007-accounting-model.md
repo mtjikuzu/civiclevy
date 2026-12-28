@@ -27,7 +27,7 @@ Use positive integer minor units and an explicit debit or credit side. A deferre
 | Source | Forward kinds |
 | --- | --- |
 | Filing | `assessment` |
-| Payments | `payment`, `refund`, `refund_interest`, `tourist_refund`, `plan_capital`, `plan_interest` |
+| Payments | `payment`, `refund`, `refund_interest`, `tourist_refund`, `verification_deposit`, `plan_capital`, `plan_interest` |
 | Accounting | `allocation`, `reallocation`, `interest`, `late_payment_penalty`, `late_filing_penalty`, `penalty`, `waiver`, `adjustment`, `write_off`, `suspense_clearance`, `dishonour_penalty`, `set_off`, `ledger_voucher`, `fx_difference`, `impairment`, `closing` |
 
 An entry's identity is `(source, kind, business_reference)` across the journal, independent of delivery ID. Compare the content digest on retry. An exact replay returns the original result. A change conflicts and posts nothing. Storage forbids updates and deletes. Reverse a posted entry once by appending its linked opposite with a reason, then append any replacement under a fresh reference. Reverse allocations by reference once as well.

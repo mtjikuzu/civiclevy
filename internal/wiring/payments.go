@@ -123,6 +123,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 	}
 	handlers := []accounting.MovementHandler{
 		accounting.TouristRefundHandler(st, c, pack, publishRefusal, publishInstructionApplied),
+		accounting.VerificationDepositHandler(st, c, pack, publishRefusal, publishInstructionApplied),
 		accounting.AllocationHandler(),
 		accounting.SetOffHandler(),
 		accounting.RefundHandler(),
@@ -195,6 +196,10 @@ func (r paymentRoute) deliver(ctx context.Context, event delivery.Event, action 
 	case *paymentcontract.TouristRefundPaid:
 		return r.service.DispatchMovement(ctx, accounting.MovementInstruction{
 			Source: event.Source, Kind: accounting.TouristRefundKind, EventID: event.ID, Payment: in,
+		})
+	case *paymentcontract.VerificationDepositPaid:
+		return r.service.DispatchMovement(ctx, accounting.MovementInstruction{
+			Source: event.Source, Kind: accounting.VerificationDepositKind, EventID: event.ID, Payment: in,
 		})
 	}
 	return nil

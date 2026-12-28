@@ -14740,6 +14740,7 @@ components:
         - {$ref: '#/components/schemas/SimulatedRefundInterestDue'}
         - {$ref: '#/components/schemas/SimulatedPaymentProblemReported'}
         - {$ref: '#/components/schemas/SimulatedTouristRefundPaid'}
+        - {$ref: '#/components/schemas/SimulatedVerificationDepositPaid'}
         - {$ref: '#/components/schemas/SimulatedPlanActivated'}
         - {$ref: '#/components/schemas/SimulatedPlanTerminated'}
     SimulatedInstructionAmount:
@@ -14848,6 +14849,15 @@ components:
       properties:
         message: {type: string, const: tourist_refund_paid}
         claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
+        bank_account: {type: string, minLength: 1}
+    SimulatedVerificationDepositPaid:
+      type: object
+      additionalProperties: false
+      required: [message, deposit_reference, amount, bank_account]
+      properties:
+        message: {type: string, const: verification_deposit_paid}
+        deposit_reference: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
         bank_account: {type: string, minLength: 1}
     SimulatedPlanActivated:
