@@ -130,9 +130,13 @@ jobs:
           path: |
             ~/.sonar
             ${{ runner.tool_cache }}/sonar-scanner-cli
-          key: sonar-${{ runner.os }}-${{ github.sha }}
+          # A stable key lets subsequent main runs hit exactly and skip the
+          # six-second save step. The scanner still refreshes plugins from its
+          # server when the cached copy is older. Bump the version suffix when
+          # the scanner major or minor version changes.
+          key: sonar-v1-${{ runner.os }}
           restore-keys: |
-            sonar-${{ runner.os }}-
+            sonar-
 
       # Go refreshes a build cache entry's time on use only when it is over an
       # hour old. Age the restored entries so that, before saving, entries this

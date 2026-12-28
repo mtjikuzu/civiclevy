@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -169,12 +170,25 @@ func WithoutRuntimeRole() Option {
 
 // configurePool sets the shared search_path and makes service connections run
 // as the least-privileged runtime role.
+// pooledTestDatabasePrefix names databases leased by storetest for reuse
+// between tests. Closing a test connection flushes its pending table statistics
+// so the next reset can see every table the test touched.
+const pooledTestDatabasePrefix = "civiclevy_test_pool_"
+
 func configurePool(poolCfg *pgxpool.Config, schema, runtimeRole string) {
 	// Before a module schema exists, fresh migrations resolve unqualified names
 	// in public. Once it exists, it is the first schema for every migrated
 	// query and core holds the shared mechanisms; the runtime role has no
 	// public rights.
 	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ", " + CoreSchema + ", public"
+	if strings.HasPrefix(poolCfg.ConnConfig.Database, pooledTestDatabasePrefix) {
+		poolCfg.ConnConfig.RuntimeParams["application_name"] = "civiclevy_test_pool"
+		poolCfg.BeforeClose = func(conn *pgx.Conn) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, _ = conn.Exec(ctx, "SELECT pg_stat_force_next_flush()")
+		}
+	}
 	if runtimeRole == "" {
 		return
 	}
@@ -449,6 +463,16 @@ func (s *Store) WithTx(ctx context.Context, fn func(ctx context.Context, tx pgx.
 	}()
 	err = fn(ctx, profileTx{tx, s.key})
 	return err
+}
+
+// FlushTableStatistics forces pending per-table statistics on every idle
+// connection to be written, so a caller that reuses a test database can see
+// every table the last test changed.
+func (s *Store) FlushTableStatistics(ctx context.Context) {
+	for _, conn := range s.pool.AcquireAllIdle(ctx) {
+		_, _ = conn.Exec(ctx, "SELECT pg_stat_force_next_flush()")
+		conn.Release()
+	}
 }
 
 // Close releases the pool and the goose provider.
