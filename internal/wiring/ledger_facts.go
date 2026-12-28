@@ -14,6 +14,7 @@ type LedgerFacts struct {
 	reservable   accounting.ReservableCreditQuery
 	journalLock  accounting.JournalLockQuery
 	returnCredit accounting.ReturnCreditQuery
+	arrears      accounting.ArrearsReportQuery
 }
 
 // NewLedgerFacts builds the ledger facts adapter from the Accounting store.
@@ -23,6 +24,7 @@ func NewLedgerFacts(st *store.Store, pack *countrypack.Pack) *LedgerFacts {
 		reservable:   accounting.ReservableCreditQuery{Store: st, Pack: pack},
 		journalLock:  accounting.JournalLockQuery{Store: st, Pack: pack},
 		returnCredit: accounting.ReturnCreditQuery{Store: st, Pack: pack},
+		arrears:      accounting.ArrearsReportQuery{Store: st, Pack: pack},
 	}
 }
 
@@ -61,4 +63,12 @@ func (f *LedgerFacts) ReturnCredit(ctx context.Context, returnReference string, 
 		return accounting.ReturnCredit{}, err
 	}
 	return f.returnCredit.ReturnCredit(ctx, returnReference, version)
+}
+
+// ArrearsReport returns the latest complete arrears report with its period revenue.
+func (f *LedgerFacts) ArrearsReport(ctx context.Context) (accounting.ArrearsReport, error) {
+	if err := ctx.Err(); err != nil {
+		return accounting.ArrearsReport{}, err
+	}
+	return f.arrears.ArrearsReport(ctx)
 }

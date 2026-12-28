@@ -83,7 +83,8 @@ type reportRow struct {
 	Policy       *refundReportPolicy `json:"policy,omitempty"`
 }
 
-type reportSnapshotRecord struct {
+// ReportSnapshot is one stored report build for a report kind and cutoff.
+type ReportSnapshot struct {
 	Kind        string
 	Cutoff      time.Time
 	State       string
@@ -94,32 +95,41 @@ type reportSnapshotRecord struct {
 
 const reportSnapshotColumns = `kind, cutoff, state, pack_version, rows, built_at`
 
-func loadLatestCompleteReport(ctx context.Context, tx pgx.Tx, kind string) (reportSnapshotRecord, error) {
+// LoadLatestCompleteReport reads the latest complete snapshot of one report kind.
+func LoadLatestCompleteReport(ctx context.Context, tx pgx.Tx, kind string) (ReportSnapshot, error) {
 	row := tx.QueryRow(ctx, `SELECT `+reportSnapshotColumns+`
 		FROM report_snapshot WHERE kind=$1 AND state='complete'
 		ORDER BY cutoff DESC LIMIT 1`, kind)
 	snap, err := scanReportSnapshot(row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return reportSnapshotRecord{}, domain.ErrNotFound
+		return ReportSnapshot{}, domain.ErrNotFound
 	}
 	return snap, err
 }
 
-func scanReportSnapshot(row pgx.Row) (reportSnapshotRecord, error) {
-	var snap reportSnapshotRecord
+func scanReportSnapshot(row pgx.Row) (ReportSnapshot, error) {
+	var snap ReportSnapshot
 	var raw []byte
 	err := row.Scan(&snap.Kind, &snap.Cutoff, &snap.State, &snap.PackVersion, &raw, &snap.BuiltAt)
 	if err != nil {
-		return reportSnapshotRecord{}, err
+		return ReportSnapshot{}, err
 	}
 	snap.Cutoff = snap.Cutoff.UTC()
 	if err := json.Unmarshal(raw, &snap.Rows); err != nil {
-		return reportSnapshotRecord{}, err
+		return ReportSnapshot{}, err
 	}
 	return snap, nil
 }
 
-func reportHeader(pack *countrypack.Pack, snap reportSnapshotRecord) (ReportView, error) {
+func latestReportView(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, kind string) (ReportView, error) {
+	snap, err := LoadLatestCompleteReport(ctx, tx, kind)
+	if err != nil {
+		return ReportView{}, err
+	}
+	return formatReportView(pack, snap)
+}
+
+func reportHeader(pack *countrypack.Pack, snap ReportSnapshot) (ReportView, error) {
 	report := ReportView{
 		Kind: snap.Kind, Currency: pack.Currency, Cutoff: snap.Cutoff,
 		Stock: []ReportStockRow{}, Flow: []ReportFlowRow{},
@@ -141,7 +151,7 @@ func reportHeader(pack *countrypack.Pack, snap reportSnapshotRecord) (ReportView
 	return report, nil
 }
 
-func formatReportView(pack *countrypack.Pack, snap reportSnapshotRecord) (ReportView, error) {
+func formatReportView(pack *countrypack.Pack, snap ReportSnapshot) (ReportView, error) {
 	report, err := reportHeader(pack, snap)
 	if err != nil {
 		return ReportView{}, err

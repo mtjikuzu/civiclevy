@@ -411,7 +411,7 @@ func assertMalformedCompleteRefused(ctx context.Context, tx pgx.Tx, f postingFix
 		VALUES ('arrears',$1,'complete',$2,'[1]'::jsonb,$3)`, badCutoff, f.pack.Edition, f.clock.Now()); err != nil {
 		return err
 	}
-	if _, err := loadLatestCompleteReport(ctx, tx, reportKindArrears); err == nil || errors.Is(err, domain.ErrNotFound) {
+	if _, err := LoadLatestCompleteReport(ctx, tx, reportKindArrears); err == nil || errors.Is(err, domain.ErrNotFound) {
 		return errors.New("malformed complete report was accepted")
 	}
 	return nil
@@ -468,7 +468,7 @@ func TestReportFormattingAndCoverageHelpers(t *testing.T) {
 		t.Fatal(err)
 	}
 	cutoff := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	snap := reportSnapshotRecord{Kind: reportKindArrears, Cutoff: cutoff, Rows: []reportRow{{
+	snap := ReportSnapshot{Kind: reportKindArrears, Cutoff: cutoff, Rows: []reportRow{{
 		Section: reportStockSection, TaxType: "vat", AgeBand: "0-30", Category: categoryCollectable, AmountMinor: 100,
 	}}}
 	badTZ := *pack

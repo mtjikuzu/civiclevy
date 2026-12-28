@@ -105,17 +105,13 @@ func (h reportHandler) read(ctx context.Context, principal auth.Principal,
 			event.Reason = string(domain.ReasonRoleMissing)
 			return writer.RecordReadDenied(ctx, tx, event)
 		}
-		snap, err := loadLatestCompleteReport(ctx, tx, kind)
+		report, err := latestReportView(ctx, tx, h.pack, kind)
 		if errors.Is(err, domain.ErrNotFound) {
 			denied = domain.NewConflict(domain.ReasonReportNotReady, "/kind",
 				"No complete report snapshot is available.")
 			event.Reason = string(domain.ReasonReportNotReady)
 			return writer.RecordReadDenied(ctx, tx, event)
 		}
-		if err != nil {
-			return err
-		}
-		report, err := formatReportView(h.pack, snap)
 		if err != nil {
 			return err
 		}
