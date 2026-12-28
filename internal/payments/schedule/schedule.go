@@ -22,6 +22,8 @@ var (
 	ErrCount     = errors.New("schedule count must be positive")
 	ErrRate      = errors.New("schedule rate must be a non-negative decimal")
 	ErrRounding  = errors.New("unsupported schedule rounding")
+	ErrStep      = errors.New("schedule step must be a non-negative decimal")
+	ErrWeights   = errors.New("schedule weights must match the count, be non-negative and total positive")
 )
 
 type inputs struct {
@@ -129,17 +131,118 @@ func EqualPrincipal(principal domain.Money, rate domain.Decimal, count int, roun
 }
 
 func equalPrincipal(in inputs, rounding string) ([]Instalment, error) {
-	step := new(big.Rat).SetFrac(big.NewInt(in.minor), big.NewInt(int64(in.count)))
-	equalCapital, err := in.zero.RoundMinorUnits(step, rounding)
+	equal := new(big.Rat).SetFrac(big.NewInt(in.minor), big.NewInt(int64(in.count)))
+	exact := make([]*big.Rat, in.count)
+	for i := range exact {
+		exact[i] = new(big.Rat).Set(equal)
+	}
+	return in.assemble(rounding, exact, roundedPicker(in, rounding))
+}
+
+// Seasonal returns capital spread across the instalments by the given weights,
+// with interest charged on the exact remaining balance. There must be one
+// non-negative weight per instalment and their total must be positive. Each
+// instalment except the last rounds its exact share once by the policy; the
+// final instalment takes whatever principal remains.
+func Seasonal(principal domain.Money, rate domain.Decimal, count int, rounding string, weights []int) ([]Instalment, error) {
+	in, err := prepare(principal, rate, count, rounding)
 	if err != nil {
 		return nil, err
 	}
-	equalMinor := equalCapital.MinorUnits()
+	if len(weights) != in.count {
+		return nil, ErrWeights
+	}
+	exact, ok := seasonalExact(in.minor, weights)
+	if !ok {
+		return nil, ErrWeights
+	}
+	return in.assemble(rounding, exact, roundedPicker(in, rounding))
+}
 
+func seasonalExact(minor int64, weights []int) ([]*big.Rat, bool) {
+	total := new(big.Int)
+	for _, weight := range weights {
+		if weight < 0 {
+			return nil, false
+		}
+		total.Add(total, big.NewInt(int64(weight)))
+	}
+	if total.Sign() <= 0 {
+		return nil, false
+	}
+	exact := make([]*big.Rat, len(weights))
+	for i, weight := range weights {
+		numerator := new(big.Int).Mul(big.NewInt(minor), big.NewInt(int64(weight)))
+		exact[i] = new(big.Rat).SetFrac(numerator, new(big.Int).Set(total))
+	}
+	return exact, true
+}
+
+// StepUp returns capital that grows by step from each instalment to the next,
+// with interest charged on the exact remaining balance. A step of 0.05 raises
+// each instalment's capital by five percent over the one before. The first
+// capitals come from the exact geometric series; each except the last rounds
+// once by the policy while staying non-decreasing and leaving room for the
+// instalments still to come. The final capital absorbs the remainder.
+func StepUp(principal domain.Money, rate domain.Decimal, count int, rounding string, step domain.Decimal) ([]Instalment, error) {
+	in, err := prepare(principal, rate, count, rounding)
+	if err != nil {
+		return nil, err
+	}
+	growth, ok := new(big.Rat).SetString(step.String())
+	if !ok || growth.Sign() < 0 {
+		return nil, ErrStep
+	}
+	return in.assemble(rounding, stepUpExact(in.minor, growth, in.count), stepUpPicker(in, rounding))
+}
+
+func stepUpExact(minor int64, step *big.Rat, count int) []*big.Rat {
+	growth := new(big.Rat).Add(new(big.Rat).SetInt64(1), step)
+	powers := make([]*big.Rat, count)
+	power := new(big.Rat).SetInt64(1)
+	sum := new(big.Rat)
+	for i := range powers {
+		powers[i] = new(big.Rat).Set(power)
+		sum.Add(sum, power)
+		power.Mul(power, growth)
+	}
+	base := new(big.Rat).SetInt64(minor)
+	base.Quo(base, sum)
+	for i := range powers {
+		powers[i].Mul(powers[i], base)
+	}
+	return powers
+}
+
+type capitalPicker func(index int, exact *big.Rat, remaining, previous int64) (int64, error)
+
+func roundedPicker(in inputs, rounding string) capitalPicker {
+	return func(_ int, exact *big.Rat, remaining, _ int64) (int64, error) {
+		capital, err := in.zero.RoundMinorUnits(exact, rounding)
+		if err != nil {
+			return 0, err
+		}
+		return min(capital.MinorUnits(), remaining), nil
+	}
+}
+
+func stepUpPicker(in inputs, rounding string) capitalPicker {
+	return func(index int, exact *big.Rat, remaining, previous int64) (int64, error) {
+		capital, err := in.zero.RoundMinorUnits(exact, rounding)
+		if err != nil {
+			return 0, err
+		}
+		capMinor := remaining / int64(in.count-index)
+		return max(min(capital.MinorUnits(), capMinor), previous), nil
+	}
+}
+
+func (in inputs) assemble(rounding string, exact []*big.Rat, pick capitalPicker) ([]Instalment, error) {
 	balance := new(big.Rat).SetInt64(in.minor)
 	remaining := in.minor
+	var previous int64
 	instalments := make([]Instalment, 0, in.count)
-	for i := range in.count {
+	for i, exactCapital := range exact {
 		interestExact := new(big.Rat).Mul(balance, in.rate)
 		interest, err := in.zero.RoundMinorUnits(interestExact, rounding)
 		if err != nil {
@@ -147,15 +250,19 @@ func equalPrincipal(in inputs, rounding string) ([]Instalment, error) {
 		}
 		capitalMinor := remaining
 		if i < in.count-1 {
-			capitalMinor = min(equalMinor, remaining)
+			capitalMinor, err = pick(i, exactCapital, remaining, previous)
+			if err != nil {
+				return nil, err
+			}
 		}
 		remaining -= capitalMinor
+		previous = capitalMinor
 		capital, err := in.money(capitalMinor, rounding)
 		if err != nil {
 			return nil, err
 		}
 		instalments = append(instalments, Instalment{Capital: capital, Interest: interest})
-		balance.Sub(balance, step)
+		balance.Sub(balance, exactCapital)
 	}
 	return instalments, nil
 }
