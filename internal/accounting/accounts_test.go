@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -13,13 +14,38 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
+var (
+	accountStoresMu sync.Mutex
+	accountStores   = map[string]*Store{}
+)
+
 func accountStore(t *testing.T) *Store {
 	t.Helper()
-	st, err := OpenStore(t.Context(), storetest.AccountingURL(t))
-	if err != nil {
-		t.Fatal(err)
+	url := storetest.AccountingURL(t)
+	accountStoresMu.Lock()
+	st := accountStores[url]
+	accountStoresMu.Unlock()
+	if st != nil {
+		if _, err := st.Exec(t.Context(), "SELECT 1"); err != nil {
+			st.Close()
+			st = nil
+		}
 	}
-	t.Cleanup(st.Close)
+	if st == nil {
+		var err error
+		st, err = OpenStore(t.Context(), url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		accountStoresMu.Lock()
+		accountStores[url] = st
+		accountStoresMu.Unlock()
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st.FlushTableStatistics(ctx)
+	})
 	return st
 }
 

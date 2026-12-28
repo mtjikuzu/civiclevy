@@ -239,7 +239,10 @@ func ReadEvidence(ctx context.Context, db store.DBTX, id string, revision int, k
 		}
 		result = append(result, e)
 	}
-	return result, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, domain.ErrUnavailable
+	}
+	return result, nil
 }
 
 func (e Attachment) content(key protected.Key, id string, sealed []byte) []byte {

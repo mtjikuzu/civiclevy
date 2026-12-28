@@ -266,7 +266,7 @@ func newTestServerWithPack(t *testing.T, pack *countrypack.Pack, opts ...Option)
 
 func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts ...Option) *testServer {
 	t.Helper()
-	st := storetest.NewRegistry(t, store.WithoutRuntimeRole())
+	st := storetest.NewRegistryAdmin(t)
 	writer := audit.NewWriter(c)
 	partySvc := party.NewService(st, pack, writer, c)
 	partySvc.SetEvidenceScanner(func(context.Context, []byte) (string, error) { return "clean", nil })

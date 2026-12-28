@@ -58,7 +58,7 @@ func New(t *testing.T) *store.Store {
 // failures.
 func Setup(t *testing.T) (*store.Store, error) {
 	t.Helper()
-	return allModules.setup(t)
+	return allModules.setupStore(t, false)
 }
 
 // NewAdmin returns the same fresh migrated database as New, but leaves the
@@ -77,14 +77,22 @@ func NewAdmin(t *testing.T) *store.Store {
 // SetupAdmin is the error-returning form of NewAdmin.
 func SetupAdmin(t *testing.T) (*store.Store, error) {
 	t.Helper()
-	return allModules.setup(t, store.WithoutRuntimeRole())
+	return allModules.setupStore(t, true, store.WithoutRuntimeRole())
 }
 
 // NewRegistry clones just the registry and core schemas for tests that use
 // no other module's tables. As with New, each clone is private to the test.
 func NewRegistry(t *testing.T, opts ...store.Option) *store.Store {
 	t.Helper()
-	s, err := registryOnly.setup(t, opts...)
+	var (
+		s   *store.Store
+		err error
+	)
+	if len(opts) == 0 {
+		s, err = registryOnly.setupStore(t, false)
+	} else {
+		s, err = registryOnly.setup(t, opts...)
+	}
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
@@ -95,7 +103,11 @@ func NewRegistry(t *testing.T, opts ...store.Option) *store.Store {
 // role, for tests that deliberately alter schema objects or bypass grants.
 func NewRegistryAdmin(t *testing.T) *store.Store {
 	t.Helper()
-	return NewRegistry(t, store.WithoutRuntimeRole())
+	s, err := registryOnly.setupStore(t, true, store.WithoutRuntimeRole())
+	if err != nil {
+		t.Fatalf(fatalFormat, err)
+	}
+	return s
 }
 
 func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Store, error) {
@@ -116,6 +128,12 @@ func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Sto
 // Use URL for tests that need a blank database.
 func MigratedURL(t *testing.T) string {
 	t.Helper()
+	if u, pooled, err := acquireSlot(t, allModules, "url"); pooled {
+		if err != nil {
+			t.Fatalf(fatalFormat, err)
+		}
+		return u
+	}
 	u, err := allModules.provisionMigrated(t, baseURL(t))
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
@@ -127,6 +145,12 @@ func MigratedURL(t *testing.T) string {
 // applied, for tests that never open another module's tables.
 func FilingURL(t *testing.T) string {
 	t.Helper()
+	if u, pooled, err := acquireSlot(t, filingOnly, "url"); pooled {
+		if err != nil {
+			t.Fatalf(fatalFormat, err)
+		}
+		return u
+	}
 	u, err := filingOnly.provisionMigrated(t, baseURL(t))
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
@@ -138,6 +162,12 @@ func FilingURL(t *testing.T) string {
 // migrations applied, for tests that never open another module's tables.
 func AccountingURL(t *testing.T) string {
 	t.Helper()
+	if u, pooled, err := acquireSlot(t, accountingOnly, "url"); pooled {
+		if err != nil {
+			t.Fatalf(fatalFormat, err)
+		}
+		return u
+	}
 	u, err := accountingOnly.provisionMigrated(t, baseURL(t))
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
