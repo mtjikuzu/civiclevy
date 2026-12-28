@@ -27,6 +27,7 @@ type Pack struct {
 	Evidence          EvidenceRules               `json:"evidence"`
 	Filing            FilingPolicy                `json:"filing"`
 	Accounting        AccountingPolicy            `json:"accounting"`
+	Payments          PaymentsPolicy              `json:"payments"`
 	RegistryAccess    RegistryAccess              `json:"registryAccess"`
 	AccountBinding    struct {
 		Maximum       int `json:"maximum"`
