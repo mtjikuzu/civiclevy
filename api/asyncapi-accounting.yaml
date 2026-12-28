@@ -66,6 +66,8 @@ x-catalogue:
     - '#/channels/instructions/messages/refund_reserved'
   refund_ready:
     - '#/channels/instructions/messages/refund_ready'
+  refund_interest_credited:
+    - '#/channels/instructions/messages/refund_interest_credited'
   refund_settled:
     - '#/channels/instructions/messages/refund_settled'
   refund_returned:
@@ -257,6 +259,10 @@ channels:
         summary: Accounting applied set-offs and raised a payable only for a positive residual. The voucher number identifies the refund request.
         x-actions: [refund_ready]
         payload: {$ref: '#/components/schemas/RefundReady'}
+      refund_interest_credited:
+        summary: Accounting credited delay interest and reports the payable after the instruction. The subject is the refund reference.
+        x-actions: [refund_interest_credited]
+        payload: {$ref: '#/components/schemas/RefundInterestCredited'}
       refund_settled:
         summary: Accounting settled the refund payable.
         x-actions: [refund_settled]
@@ -422,6 +428,7 @@ components:
             - {$ref: '#/components/schemas/SuspenseCleared'}
             - {$ref: '#/components/schemas/RefundReserved'}
             - {$ref: '#/components/schemas/RefundReady'}
+            - {$ref: '#/components/schemas/RefundInterestCredited'}
             - {$ref: '#/components/schemas/RefundSettled'}
             - {$ref: '#/components/schemas/RefundReturned'}
             - {$ref: '#/components/schemas/PlanBooked'}
@@ -703,6 +710,17 @@ components:
         set_offs: {type: array, items: {$ref: '#/components/schemas/LiabilityAmount'}}
         net_residual: {$ref: '#/components/schemas/InstructionAmount'}
         voucher_number: {type: string, minLength: 1}
+    RefundInterestCredited:
+      type: object
+      description: The cumulative delay, total interest credited on the refund and the current payable.
+      required: [schema_id, schema_version, refund_reference, days_of_delay, interest_credited, payable]
+      properties:
+        schema_id: {type: string, const: RefundInterestCredited}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        days_of_delay: {type: integer, minimum: 1}
+        interest_credited: {$ref: '#/components/schemas/InstructionAmount'}
+        payable: {$ref: '#/components/schemas/InstructionAmount'}
     RefundSettled:
       type: object
       required: [schema_id, schema_version, refund_reference, journal_reference]

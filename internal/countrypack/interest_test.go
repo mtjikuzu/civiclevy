@@ -94,12 +94,73 @@ func TestRefundPolicy(t *testing.T) {
 	if err != nil || refunds.AgeLimitDays != 30 || row.Value.String() != "0.10" {
 		t.Fatalf("reference refund policy = %+v, %v", refunds, err)
 	}
+	floor, err := refunds.InterestFloorMinor(p)
+	if err != nil || floor != 0 {
+		t.Fatalf("reference interest floor = %d, %v", floor, err)
+	}
+	capMinor, err := refunds.AnnualCapMinor(p)
+	if err != nil || capMinor != 0 {
+		t.Fatalf("reference annual cap = %d, %v", capMinor, err)
+	}
 	for field, value := range map[string]any{"ageLimitDays": 0, "interestRates": nil} {
 		_, err := loadMutated(t, func(m map[string]any) {
 			obj(obj(m, "accounting"), "refunds")[field] = value
 		})
 		if err == nil || !strings.Contains(err.Error(), "accounting.refunds."+field) {
 			t.Errorf("expected invalid refund %s, got %v", field, err)
+		}
+	}
+}
+
+func TestRefundPolicyLimits(t *testing.T) {
+	t.Parallel()
+	p, err := loadMutated(t, func(m map[string]any) {
+		refunds := obj(obj(m, "accounting"), "refunds")
+		refunds["interestFloor"] = "1.00"
+		refunds["annualCap"] = "100.00"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	floor, err := p.Accounting.Refunds.InterestFloorMinor(p)
+	capMinor, err2 := p.Accounting.Refunds.AnnualCapMinor(p)
+	if err != nil || err2 != nil || floor != 100 || capMinor != 10000 {
+		t.Fatalf("refund limits = %d/%d, %v/%v", floor, capMinor, err, err2)
+	}
+	omitted, err := loadMutated(t, func(m map[string]any) {
+		refunds := obj(obj(m, "accounting"), "refunds")
+		delete(refunds, "interestFloor")
+		delete(refunds, "annualCap")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, fErr := omitted.Accounting.Refunds.InterestFloorMinor(omitted); fErr != nil || f != 0 {
+		t.Fatalf("omitted floor = %d, %v", f, fErr)
+	}
+	if c, cErr := omitted.Accounting.Refunds.AnnualCapMinor(omitted); cErr != nil || c != 0 {
+		t.Fatalf("omitted cap = %d, %v", c, cErr)
+	}
+	for field, value := range map[string]any{
+		"interestFloor": " ",
+		"annualCap":     "-1.00",
+	} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(obj(m, "accounting"), "refunds")[field] = value
+		})
+		if err == nil || !strings.Contains(err.Error(), "accounting.refunds."+field) {
+			t.Errorf("expected invalid %s, got %v", field, err)
+		}
+	}
+	for field, value := range map[string]any{
+		"interestFloor": "1.001",
+		"annualCap":     "abc",
+	} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(obj(m, "accounting"), "refunds")[field] = value
+		})
+		if err == nil || !strings.Contains(err.Error(), "accounting.refunds."+field) {
+			t.Errorf("expected invalid %s, got %v", field, err)
 		}
 	}
 }

@@ -167,6 +167,8 @@
     "bankReconciliation": {"dateToleranceDays": 3, "amountTolerance": "0.01", "frequency": "weekly"},
     "refunds": {
       "ageLimitDays": 30,
+      "interestFloor": "0.00",
+      "annualCap": "0.00",
       "interestRates": [{"id": "refund-delay-interest", "from": "2026-01-01", "value": "0.10"}]
     },
     "interest": {

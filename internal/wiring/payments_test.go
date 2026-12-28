@@ -246,6 +246,15 @@ func assertRefundInterest(t *testing.T, h http.Handler, dispatcher *delivery.Dis
 		AND state='raised' AND amount_minor=302466 AND revision=2`) != 1 {
 		t.Fatal("expected 24.66 interest on the raised refund exactly once")
 	}
+	assertAccountingOutboxRows(t, st, "refund_interest_credited", 1)
+	var credit accounting.RefundInterestCredited
+	err := st.QueryRow(t.Context(), `SELECT data FROM outbox WHERE subject='REF-41'
+		AND event_type='io.civiclevy.accounting.refund_interest_credited'`).Scan(&credit)
+	if err != nil || credit.Schema() != domain.VersionOne("RefundInterestCredited") ||
+		credit.RefundReference != "REF-41" || credit.DaysOfDelay != 30 ||
+		credit.InterestCredited != "24.66" || credit.Payable != "3024.66" {
+		t.Fatalf("refund interest credited = %+v, %v", credit, err)
+	}
 	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-4'
 		AND data->>'message'='refund_interest_due' AND data->>'reason'='reservation_unknown'`) != 1 {
 		t.Fatal("interest without a payable was not refused")

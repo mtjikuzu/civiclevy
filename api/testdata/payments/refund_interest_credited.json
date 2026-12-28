@@ -1,0 +1,8 @@
+{
+  "schema_id": "RefundInterestCredited",
+  "schema_version": 1,
+  "refund_reference": "REF-2",
+  "days_of_delay": 30,
+  "interest_credited": "24.66",
+  "payable": "3024.66"
+}

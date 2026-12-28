@@ -34,7 +34,7 @@ func (s RefundReservations) CreditInterest(ctx context.Context, service *Service
 		p := refundInterestPosting{
 			poster: journalPoster{service, s.Pack, clock.NewFixedClock(now)},
 			tx:     tx, reference: in.RefundReference, office: root.office, eventID: eventID,
-			at: at, days: in.DaysOfDelay,
+			at: at, days: in.DaysOfDelay, publish: s.PublishInterest,
 		}
 		err = p.lockPayable(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -51,12 +51,24 @@ func (s RefundReservations) CreditInterest(ctx context.Context, service *Service
 type refundInterestPosting struct {
 	poster                       journalPoster
 	tx                           pgx.Tx
+	publish                      func(context.Context, pgx.Tx, string, time.Time, RefundInterestCredited) error
 	reference, office, eventID   string
+	taxpayer                     string
 	at                           time.Time
 	days, previousDays, revision int
 	accountID, principal, posted int64
 	taxType                      string
 	from                         *time.Time
+}
+
+// RefundInterestCredited answers an interest instruction with the cumulative
+// delay, total interest credited on the refund and the current payable.
+type RefundInterestCredited struct {
+	PaymentReply
+	RefundReference  string `json:"refund_reference"`
+	DaysOfDelay      int    `json:"days_of_delay"`
+	InterestCredited string `json:"interest_credited"`
+	Payable          string `json:"payable"`
 }
 
 // RefundInterestHandler credits the taxpayer and immediately moves that same
@@ -86,26 +98,33 @@ func (p *refundInterestPosting) apply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	delta, err := result.remainder(pack, p.posted)
+	credited, err := p.credit(ctx, result)
 	if err != nil {
 		return err
 	}
-	// Extending the same principal at nonnegative rates cannot reduce
-	// accrued interest. Never lower a payable without an inverse posting.
-	if delta.MinorUnits() < 0 {
-		return errors.New("refund interest decreased for a longer delay")
-	}
+	total := p.posted + credited
 	fields := []string{"delay_days"}
 	if p.previousDays == 0 {
 		fields = append(fields, "interest_from")
 	}
-	if delta.MinorUnits() > 0 {
-		if err := p.post(ctx, result.CoversTo, delta); err != nil {
+	if credited > 0 {
+		amount, err := packMoney(pack, credited)
+		if err != nil {
+			return err
+		}
+		if err := p.post(ctx, result.CoversTo, amount); err != nil {
 			return err
 		}
 		fields = append(fields, amountMinorKey, "interest_minor")
 	}
-	if err := p.update(ctx, result.Due.MinorUnits()); err != nil {
+	if err := p.update(ctx, total); err != nil {
+		return err
+	}
+	reply, err := p.creditedReply(pack, total)
+	if err != nil {
+		return err
+	}
+	if err := p.publish(ctx, p.tx, p.eventID, p.poster.clock.Now(), reply); err != nil {
 		return err
 	}
 	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
@@ -113,9 +132,54 @@ func (p *refundInterestPosting) apply(ctx context.Context) error {
 		ChangedFields: fields, Action: "refund_interest_credited",
 		Actor: paymentcontract.Source, Office: p.office, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: p.eventID, Metadata: map[string]any{packVersionKey: pack.Edition,
-			"days_of_delay": p.days, "interest_from": result.CoversFrom, "interest_minor": result.Due.MinorUnits(),
-			"credited_minor": delta.MinorUnits(), "principal_minor": p.principal},
+			"days_of_delay": p.days, "interest_from": result.CoversFrom, "interest_minor": total,
+			"credited_minor": credited, "principal_minor": p.principal},
 	})
+}
+
+func (p refundInterestPosting) credit(ctx context.Context, result ChargeRequest) (int64, error) {
+	pack := p.poster.pack
+	delta, err := result.remainder(pack, p.posted)
+	if err != nil {
+		return 0, err
+	}
+	// Extending the same principal at nonnegative rates cannot reduce
+	// accrued interest. Never lower a payable without an inverse posting.
+	if delta.MinorUnits() < 0 {
+		return 0, errors.New("refund interest decreased for a longer delay")
+	}
+	floor, err := pack.Accounting.Refunds.InterestFloorMinor(pack)
+	if err != nil {
+		return 0, err
+	}
+	yearlyCap, err := pack.Accounting.Refunds.AnnualCapMinor(pack)
+	if err != nil {
+		return 0, err
+	}
+	var creditedThisYear int64
+	if yearlyCap > 0 {
+		day, _ := time.Parse(time.DateOnly, result.CoversTo)
+		creditedThisYear, err = p.creditedThisYear(ctx, day.Year())
+		if err != nil {
+			return 0, err
+		}
+	}
+	return refundInterestCredit(result.Due.MinorUnits(), p.posted, floor, yearlyCap, creditedThisYear), nil
+}
+
+func (p refundInterestPosting) creditedReply(pack *countrypack.Pack, total int64) (RefundInterestCredited, error) {
+	credited, creditedErr := packMoney(pack, total)
+	payable, payableErr := packMoney(pack, p.principal+total)
+	if err := errors.Join(creditedErr, payableErr); err != nil {
+		return RefundInterestCredited{}, err
+	}
+	return RefundInterestCredited{
+		PaymentReply:     PaymentReply{domain.VersionOne("RefundInterestCredited")},
+		RefundReference:  p.reference,
+		DaysOfDelay:      p.days,
+		InterestCredited: credited.String(),
+		Payable:          payable.String(),
+	}, nil
 }
 
 func (p refundInterestPosting) calculate() (ChargeRequest, error) {
