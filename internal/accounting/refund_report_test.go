@@ -121,7 +121,7 @@ func assertRefundStock(t *testing.T, report ReportView, trial TrialBalance, cuto
 func TestRefundReportRejectsMissingPolicyAndOverflow(t *testing.T) {
 	t.Parallel()
 	pack := acctest.New(t).Pack
-	snap := reportSnapshotRecord{Kind: refundKind}
+	snap := ReportSnapshot{Kind: refundKind}
 	if _, err := formatReportView(pack, snap); err == nil {
 		t.Fatal("refund report without its age policy was accepted")
 	}

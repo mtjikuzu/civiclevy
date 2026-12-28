@@ -100,40 +100,40 @@ func (r ReportSnapshots) item() JobItem {
 }
 
 // Publish both kinds atomically with the final job checkpoint.
-func (r ReportSnapshots) finishReports(ctx context.Context, tx pgx.Tx, arrears reportSnapshotRecord, month string) error {
+func (r ReportSnapshots) finishReports(ctx context.Context, tx pgx.Tx, arrears ReportSnapshot, month string) error {
 	if err := r.publishRefundReport(ctx, tx, arrears.Cutoff, month); err != nil {
 		return err
 	}
 	return completeReportSnapshot(ctx, tx, arrears, r.Clock.Now())
 }
 
-func (r ReportSnapshots) openBuildingSnapshot(ctx context.Context, tx pgx.Tx, run JobRun) (reportSnapshotRecord, error) {
+func (r ReportSnapshots) openBuildingSnapshot(ctx context.Context, tx pgx.Tx, run JobRun) (ReportSnapshot, error) {
 	if run.Checkpoint != "" {
 		return loadBuildingReport(ctx, tx, reportKindArrears)
 	}
 	cutoff, err := r.reportCutoff(ctx, tx, run)
 	if err != nil {
-		return reportSnapshotRecord{}, err
+		return ReportSnapshot{}, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO report_snapshot (kind,cutoff,state,pack_version,rows)
 		VALUES ($1,$2,'building',$3,'[]'::jsonb)
 		ON CONFLICT (kind,cutoff) DO NOTHING`, reportKindArrears, cutoff, r.Pack.Edition); err != nil {
-		return reportSnapshotRecord{}, err
+		return ReportSnapshot{}, err
 	}
 	snap, err := scanReportSnapshot(tx.QueryRow(ctx, `SELECT `+reportSnapshotColumns+`
 		FROM report_snapshot WHERE kind=$1 AND cutoff=$2 FOR UPDATE`, reportKindArrears, cutoff))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return reportSnapshotRecord{}, errors.New("report snapshot disappeared")
+		return ReportSnapshot{}, errors.New("report snapshot disappeared")
 	}
 	return snap, err
 }
 
-func loadBuildingReport(ctx context.Context, tx pgx.Tx, kind string) (reportSnapshotRecord, error) {
+func loadBuildingReport(ctx context.Context, tx pgx.Tx, kind string) (ReportSnapshot, error) {
 	snap, err := scanReportSnapshot(tx.QueryRow(ctx, `SELECT `+reportSnapshotColumns+`
 		FROM report_snapshot WHERE kind=$1 AND state='building'
 		ORDER BY cutoff DESC LIMIT 1 FOR UPDATE`, kind))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return reportSnapshotRecord{}, errors.New("building report snapshot is missing")
+		return ReportSnapshot{}, errors.New("building report snapshot is missing")
 	}
 	return snap, err
 }
@@ -181,7 +181,7 @@ func nextReportAccount(ctx context.Context, tx pgx.Tx, cutoff time.Time, after i
 	return a, err == nil, err
 }
 
-func completeReportSnapshot(ctx context.Context, tx pgx.Tx, snap reportSnapshotRecord, at time.Time) error {
+func completeReportSnapshot(ctx context.Context, tx pgx.Tx, snap ReportSnapshot, at time.Time) error {
 	tag, err := tx.Exec(ctx, `UPDATE report_snapshot
 		SET state='complete', built_at=$3, revision=revision+1
 		WHERE kind=$1 AND cutoff=$2 AND state='building'`, snap.Kind, snap.Cutoff, at)
@@ -194,7 +194,7 @@ func completeReportSnapshot(ctx context.Context, tx pgx.Tx, snap reportSnapshotR
 	return nil
 }
 
-func updateReportRows(ctx context.Context, tx pgx.Tx, snap reportSnapshotRecord, rows []reportRow) error {
+func updateReportRows(ctx context.Context, tx pgx.Tx, snap ReportSnapshot, rows []reportRow) error {
 	raw, err := json.Marshal(rows)
 	if err != nil {
 		return err

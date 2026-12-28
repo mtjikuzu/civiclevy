@@ -10,6 +10,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+const periodClosedEventType = "io.civiclevy.accounting.period_closed"
+
 // PeriodClosed identifies the immutable seal and the month's movement by GFS code.
 type PeriodClosed struct {
 	domain.PayloadSchema
@@ -37,7 +39,7 @@ func (s *Requests) publishPeriodClosed(ctx context.Context, tx pgx.Tx, month str
 		return err
 	}
 	return s.publishSeal(ctx, tx, rows, data.Totals, accountingEvent[any]{
-		ID: "period-closed:" + month, Type: "io.civiclevy.accounting.period_closed", Subject: month, Revision: revision, Data: data,
+		ID: "period-closed:" + month, Type: periodClosedEventType, Subject: month, Revision: revision, Data: data,
 	})
 }
 
