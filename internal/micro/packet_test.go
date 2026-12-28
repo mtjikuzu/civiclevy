@@ -5,12 +5,12 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestPacketMustMatchCachedForm(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatal(err)
 	}

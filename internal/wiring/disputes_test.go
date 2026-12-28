@@ -13,12 +13,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/disputecontract"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestDisputeInstructionsFromAudit(t *testing.T) {
@@ -31,7 +31,7 @@ func TestDisputeInstructionsFromAudit(t *testing.T) {
 	t.Cleanup(st.Close)
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

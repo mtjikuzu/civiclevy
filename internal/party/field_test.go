@@ -10,14 +10,14 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/micro"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestFieldOfficerAndSignedEnvelope(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestFieldOfficerAndSignedEnvelope(t *testing.T) {
 
 func TestFieldPacketSchema(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatal(err)
 	}

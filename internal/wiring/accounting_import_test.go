@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestAccountingImportRetainsSimulatedReferenceOnRedelivery(t *testing.T) {
@@ -16,7 +16,7 @@ func TestAccountingImportRetainsSimulatedReferenceOnRedelivery(t *testing.T) {
 	ctx := t.Context()
 	c := &accountingMutableClock{at: time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)}
 	registry, filing, ledger, sender := newAccountingDispatcher(t, t.TempDir(), c)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

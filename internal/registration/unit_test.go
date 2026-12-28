@@ -13,10 +13,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func stringPtr(value string) *string {
@@ -237,7 +237,7 @@ func assertGateAndRefusalHelpers(t *testing.T) {
 func assertAuthorizationRules(t *testing.T) {
 	t.Helper()
 	c := clock.NewFixedClock(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
@@ -312,7 +312,7 @@ func assertServiceHelpers(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
 	c := clock.NewFixedClock(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

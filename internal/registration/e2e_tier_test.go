@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const e2eNewBankToken = "BANKNEW00009"
@@ -641,7 +642,7 @@ func TestE2eTierPackConfigurationAndUnitHelpers(t *testing.T) {
 
 func assertDefaultPackTiers(t *testing.T) {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
@@ -662,7 +663,7 @@ func assertDefaultPackTiers(t *testing.T) {
 
 func assertCustomPackTiers(t *testing.T) {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -45,7 +46,7 @@ func newSuspenseClearanceFixture(t *testing.T) suspenseClearanceFixture {
 	ctx := t.Context()
 	at := time.Date(2026, 4, 2, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(at)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

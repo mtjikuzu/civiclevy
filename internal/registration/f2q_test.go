@@ -7,6 +7,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func f2qFilingActivityCount(t *testing.T, s *testServer, taxpayer string) int64 {
@@ -84,7 +85,7 @@ func TestF2qFilingActivityConsumerRecordsAcceptedReturnOnceAndWaivesNil(t *testi
 func TestF2qFilingActivityConsumerCountsNilWhenPackKeepsDormantDuties(t *testing.T) {
 	t.Parallel()
 	c := fixedClockAt(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

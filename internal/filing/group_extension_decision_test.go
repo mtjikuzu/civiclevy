@@ -11,10 +11,10 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func f5lSupervisorA2() auth.Principal {
@@ -35,7 +35,7 @@ func newF5lFixtureWithBase(t *testing.T) (*f5kFixture, string) {
 	t.Helper()
 	base, st := openFilingTestStoreWithURL(t)
 	c := newDailyTestClock(f2fStart)
-	pack, err := countrypack.Default(clock.NewFixedClock(f2fStart))
+	pack, err := testpack.Default(clock.NewFixedClock(f2fStart))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

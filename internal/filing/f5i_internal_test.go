@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestF5iDecodeReattributionPayloadRefusesMissingPins(t *testing.T) {
@@ -42,7 +42,7 @@ func TestF5iReattributionRequiresCancellationSubjectAndDefinition(t *testing.T) 
 		reattributionSubject{}); err == nil {
 		t.Fatal("applyReattributionDecision without cancellation subject accepted")
 	}
-	pack, err := countrypack.Default(clock.NewFixedClock(f1sInternalNow))
+	pack, err := testpack.Default(clock.NewFixedClock(f1sInternalNow))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

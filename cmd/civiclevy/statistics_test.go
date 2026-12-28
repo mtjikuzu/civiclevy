@@ -12,11 +12,11 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/duplicate"
 	"github.com/mtjikuzu/civiclevy/internal/statistics"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const applicationSeed = `
@@ -82,7 +82,7 @@ func seedSignedResolutions(t *testing.T, url string) {
 	}
 	defer st.Close()
 	c := clock.RealClock{}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestAccountingFillFromRegistry(t *testing.T) {
@@ -20,7 +21,7 @@ func TestAccountingFillFromRegistry(t *testing.T) {
 	_, registry, _, ledger := openAccountingModuleStores(t)
 	stores := &Stores{Registry: registry, Accounting: ledger}
 	c := clock.NewFixedClock(filingInboxInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

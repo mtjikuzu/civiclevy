@@ -49,26 +49,12 @@ var editionPattern = regexp.MustCompile(`^[A-Z][A-Z0-9-]*$`)
 
 // validate runs every startup gate in order and returns the first failure.
 func (p *Pack) validate(now time.Time) error {
-	return p.runChecks(&now)
-}
-
-// validateStatic runs every startup gate that does not depend on the current
-// instant. The embedded pack uses it once to cache its validated template;
-// each Default call still checks the clock-dependent edition and notice gates.
-func (p *Pack) validateStatic() error {
-	return p.runChecks(nil)
-}
-
-func (p *Pack) runChecks(now *time.Time) error {
-	checks := []func() error{p.checkIdentity}
-	if now != nil {
-		checks = append(checks, func() error { return p.checkEditionActive(*now) })
-	}
-	checks = append(checks, p.checkCalendarAndUnits, p.checkLanguages)
-	if now != nil {
-		checks = append(checks, func() error { return p.checkNotices(*now) })
-	}
-	checks = append(checks,
+	checks := []func() error{
+		p.checkIdentity,
+		func() error { return p.checkEditionActive(now) },
+		p.checkCalendarAndUnits,
+		p.checkLanguages,
+		func() error { return p.checkNotices(now) },
 		p.checkCatalogues,
 		p.checkPermissions,
 		p.checkApprovalSchedules,
@@ -108,7 +94,7 @@ func (p *Pack) runChecks(now *time.Time) error {
 		p.checkCredentialValidity,
 		p.checkFiling,
 		p.checkAccounting,
-	)
+	}
 	for _, check := range checks {
 		if err := check(); err != nil {
 			return err

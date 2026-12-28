@@ -173,20 +173,6 @@ func loadPack(data []byte, fsys fs.FS, baseDir string, c clock.Clock) (*Pack, er
 		c = clock.RealClock{}
 	}
 
-	p, err := parsePack(data, fsys, baseDir)
-	if err != nil {
-		return nil, err
-	}
-	if err := p.validate(c.Now()); err != nil {
-		return nil, err
-	}
-
-	return p.compile()
-}
-
-// parsePack decodes a pack and reads its form definitions. It does not
-// validate or compile guards so callers can cache a validated template.
-func parsePack(data []byte, fsys fs.FS, baseDir string) (*Pack, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 
@@ -203,17 +189,17 @@ func parsePack(data []byte, fsys fs.FS, baseDir string) (*Pack, error) {
 	}
 
 	p.shareCalendar()
-	return &p, nil
-}
+	if err := p.validate(c.Now()); err != nil {
+		return nil, err
+	}
 
-// compile builds the CEL guards for a validated pack.
-func (p *Pack) compile() (*Pack, error) {
 	guards, err := celguard.Compile(p.Inputs, p.Guards)
 	if err != nil {
 		return nil, fmt.Errorf("pack %s: %w", p.Name, err)
 	}
 	p.Guards = guards
-	return p, nil
+
+	return &p, nil
 }
 
 // checkTrailingJSON rejects content after the first JSON value.

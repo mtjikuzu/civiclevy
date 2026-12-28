@@ -12,12 +12,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestOnlyKnownCodesReachBreakdowns(t *testing.T) {
 	t.Parallel()
 	st := storetest.NewRegistryAdmin(t)
-	pack, err := countrypack.Default(clock.RealClock{})
+	pack, err := testpack.Default(clock.RealClock{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +83,7 @@ func TestE11fAgeBandsUseCompletedYearsAndPackStarts(t *testing.T) {
 	t.Parallel()
 	st := storetest.NewRegistryAdmin(t)
 	c := clock.NewFixedClock(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,7 @@ func TestE11fAgeBandsUseCompletedYearsAndPackStarts(t *testing.T) {
 func TestE11iMissingSnapshotUnavailable(t *testing.T) {
 	t.Parallel()
 	c := clock.RealClock{}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +138,7 @@ func TestE11iOlderWindowCannotReplaceNewerSnapshotAndExpiryIsExclusive(t *testin
 	t.Parallel()
 	st := storetest.NewRegistryAdmin(t)
 	cutoff := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-	pack, err := countrypack.Default(clock.NewFixedClock(cutoff))
+	pack, err := testpack.Default(clock.NewFixedClock(cutoff))
 	if err != nil {
 		t.Fatal(err)
 	}

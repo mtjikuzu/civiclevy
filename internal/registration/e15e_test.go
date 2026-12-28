@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const bankLetter = "BANKLETTER"
@@ -87,7 +88,7 @@ func TestE15eApprovalRequiresBothMandatoryReviews(t *testing.T) {
 func TestE15eDeleteRefusedAndExpiredDownloadAudited(t *testing.T) {
 	t.Parallel()
 	c := &mutableClock{at: fixedInstant}
-	p, err := countrypack.Default(c)
+	p, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

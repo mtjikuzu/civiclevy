@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func queryMoney(t *testing.T, pack *countrypack.Pack, raw string) domain.Money {
@@ -124,7 +125,7 @@ func TestArrearsReportQueryHandlesMissingSnapshotAndHelpers(t *testing.T) {
 	if _, err := q.ArrearsReport(ctx); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing snapshot error = %v", err)
 	}
-	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatal(err)
 	}

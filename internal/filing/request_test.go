@@ -18,6 +18,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var f2fStart = time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
@@ -33,7 +34,7 @@ type f2fFixture struct {
 func newF2fFixture(t *testing.T) *f2fFixture {
 	t.Helper()
 	c := newDailyTestClock(f2fStart)
-	pack, err := countrypack.Default(clock.NewFixedClock(f2fStart))
+	pack, err := testpack.Default(clock.NewFixedClock(f2fStart))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

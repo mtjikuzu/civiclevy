@@ -9,11 +9,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestF1lCanonicalFieldValueCoversEveryFieldType(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(fixedSubmissionTestClock{})
+	pack, err := testpack.Default(fixedSubmissionTestClock{})
 	if err != nil {
 		t.Fatalf("load default pack: %v", err)
 	}
@@ -81,7 +82,7 @@ func (fixedSubmissionTestClock) Now() time.Time {
 
 func TestF1lSubmittedFieldWireCoversEveryFieldType(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(fixedSubmissionTestClock{})
+	pack, err := testpack.Default(fixedSubmissionTestClock{})
 	if err != nil {
 		t.Fatalf("load default pack: %v", err)
 	}
@@ -131,7 +132,7 @@ func TestF1lSubmittedFieldWireCoversEveryFieldType(t *testing.T) {
 
 func TestF1lDecodeSubmittedContentAndDefinitionRefusals(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(fixedSubmissionTestClock{})
+	pack, err := testpack.Default(fixedSubmissionTestClock{})
 	if err != nil {
 		t.Fatalf("load default pack: %v", err)
 	}

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 type fakeSnapshotService struct {
@@ -26,7 +26,7 @@ func (f *fakeSnapshotService) RegistrationSnapshotForService(_ context.Context, 
 func TestFilingSnapshotReaderTranslatesRegistrationSnapshot(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

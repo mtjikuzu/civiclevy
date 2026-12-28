@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func assertConflictInfo(t *testing.T, err error, pointer string, reason domain.Code) {
@@ -27,7 +28,7 @@ func assertConflictInfo(t *testing.T, err error, pointer string, reason domain.C
 
 func testConflictPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatal(err)
 	}

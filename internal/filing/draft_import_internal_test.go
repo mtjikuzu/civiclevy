@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const f4gInternalCSV = "box_01_std_sales,box_02_output_vat,box_03_input_vat," +
@@ -18,7 +19,7 @@ const f4gInternalCSV = "box_01_std_sales,box_02_output_vat,box_03_input_vat," +
 
 func f4gInternalPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

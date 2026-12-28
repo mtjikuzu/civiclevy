@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const j53ValidityPath = "/api/v1/public/validity?number="
@@ -114,7 +114,7 @@ func (j *j53Journey) prepare() {
 	if j.vatFIN == "" {
 		t.Fatalf("active VAT registration missing FIN: %+v", types)
 	}
-	pack, err := countrypack.Default(a.clock)
+	pack, err := testpack.Default(a.clock)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

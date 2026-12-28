@@ -19,11 +19,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func e9aPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(testNow))
+	pack, err := testpack.Default(clock.NewFixedClock(testNow))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

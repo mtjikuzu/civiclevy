@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func e3cDay(offset int) string {
@@ -39,7 +40,7 @@ func e3cAssertIssue(t *testing.T, err error, pointer, reason string) {
 
 func e3cPackWithLeadDays(t *testing.T, days int) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

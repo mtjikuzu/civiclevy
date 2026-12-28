@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var testInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -43,7 +44,7 @@ func (c *stepClock) Advance(d time.Duration) {
 
 func testPack(t *testing.T, c clock.Clock) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

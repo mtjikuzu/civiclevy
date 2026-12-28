@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func openF3cInternalFilingStore(t *testing.T) *store.Store {
@@ -34,7 +35,7 @@ func openF3cInternalFilingStore(t *testing.T) *store.Store {
 func TestF3cCessationGuardsAndErrors(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
-	pack, err := countrypack.Default(clock.NewFixedClock(now))
+	pack, err := testpack.Default(clock.NewFixedClock(now))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

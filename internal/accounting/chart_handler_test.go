@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func setupChartHandler(t *testing.T) (*Store, http.Handler) {
@@ -22,7 +23,7 @@ func setupChartHandler(t *testing.T) (*Store, http.Handler) {
 		t.Fatal(err)
 	}
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

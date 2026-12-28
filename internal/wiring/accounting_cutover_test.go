@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func realHandoffDispatcher(t *testing.T, stores *Stores, c clock.Clock) *delivery.Dispatcher {
@@ -37,7 +38,7 @@ func TestRealHandoffWaitsForImportThenDispatcherRetriesOnce(t *testing.T) {
 	t.Parallel()
 	_, registry, filing, ledger := openAccountingModuleStores(t)
 	c := &accountingMutableClock{at: accountingHandoffRequest(t).FiledAt}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestSupervisorRetriesSimulatedRefusalAfterRealSwitch(t *testing.T) {
 	assertFixtureRefusal(t, sender, ledger, event.ID)
 	assertFilingHandoffRefused(t, sender, filing)
 
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

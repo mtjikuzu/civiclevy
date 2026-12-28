@@ -9,8 +9,8 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func assertPartyConflictInfo(t *testing.T, err error, pointer string, reason domain.Code) {
@@ -27,7 +27,7 @@ func assertPartyConflictInfo(t *testing.T, err error, pointer string, reason dom
 
 func TestPartyConflictGuards(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,13 +12,14 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing/calendar"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var f3gInternalNow = time.Date(2026, time.October, 10, 9, 0, 0, 0, time.UTC)
 
 func f3gInternalPack(t *testing.T, mutate func(*countrypack.ReturnType)) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(f3gInternalNow))
+	pack, err := testpack.Default(clock.NewFixedClock(f3gInternalNow))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var assignmentActions = map[string]string{
@@ -155,7 +156,7 @@ func assertTransferredAssignmentView(t *testing.T, st *store.Store) {
 
 func assertTransferScope(t *testing.T, st *store.Store) {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(inboxInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(inboxInstant))
 	if err != nil {
 		t.Fatalf("load default pack: %v", err)
 	}

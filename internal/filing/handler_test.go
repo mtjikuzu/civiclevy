@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func f1fClock() clock.Clock {
@@ -24,7 +25,7 @@ func f1fClock() clock.Clock {
 
 func f1fReferencePack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(f1fClock())
+	pack, err := testpack.Default(f1fClock())
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

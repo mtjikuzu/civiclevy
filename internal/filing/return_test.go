@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var f1iInstant = time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
@@ -23,7 +24,7 @@ func f1iClock() clock.Clock { return clock.NewFixedClock(f1iInstant) }
 
 func f1iPack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(f1iClock())
+	pack, err := testpack.Default(f1iClock())
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

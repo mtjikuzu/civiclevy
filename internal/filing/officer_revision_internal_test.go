@@ -7,8 +7,8 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func f5cRevisionInput() OfficerRevisionRequestInput {
@@ -62,7 +62,7 @@ func TestF5cRevisionContentMergeHelpers(t *testing.T) {
 
 func TestF5cRevisionDefinitionAndContentErrors(t *testing.T) {
 	t.Parallel()
-	pack, err := countrypack.Default(clock.NewFixedClock(
+	pack, err := testpack.Default(clock.NewFixedClock(
 		time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)

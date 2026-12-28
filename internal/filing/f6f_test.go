@@ -16,6 +16,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing/canon"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -70,7 +71,7 @@ func newF6fFixture(t *testing.T) *f6fFixture {
 	base, st := openFilingTestStoreWithAllModules(t)
 	accountingStore := openAccountingStoreForFiling(t, base)
 	c := newDailyTestClock(f6eDay)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

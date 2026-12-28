@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 // TestAllocateWorkedSerialsAndSkipForbidden proves allocation follows the
@@ -578,7 +579,7 @@ func TestInvalidRuleIssueRollsBack(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	c := clock.NewFixedClock(fixedInstant)
-	loaded, err := countrypack.Default(c)
+	loaded, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

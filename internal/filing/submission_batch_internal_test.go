@@ -12,8 +12,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const f4dInternalVATFields = `{"box_01_std_sales":"250000.00","box_02_output_vat":"25000.00",` +
@@ -100,7 +100,7 @@ func f4dInternalSubmitTen(t *testing.T) (*store.Store, *SubmissionBatchService,
 	st := openF3cInternalFilingStore(t)
 	now := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	fixed := clock.NewFixedClock(now)
-	pack, err := countrypack.Default(fixed)
+	pack, err := testpack.Default(fixed)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
@@ -313,7 +313,7 @@ func TestF4eBatchJudgesItemMandateWhenAccepted(t *testing.T) {
 	st := openF3cInternalFilingStore(t)
 	now := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	fixed := clock.NewFixedClock(now)
-	pack, err := countrypack.Default(fixed)
+	pack, err := testpack.Default(fixed)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

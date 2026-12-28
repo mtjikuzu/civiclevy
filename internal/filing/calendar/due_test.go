@@ -6,6 +6,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing/calendar"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 type fixedClock time.Time
@@ -23,7 +24,7 @@ func testCalendar() countrypack.StatutoryCalendar {
 
 func referencePack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(fixedClock(time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(fixedClock(time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatal(err)
 	}

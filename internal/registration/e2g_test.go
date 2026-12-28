@@ -7,6 +7,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbound"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func e2gCompanyProfile(sector, yearEnd, firstLine string) map[string]any {
@@ -169,7 +170,7 @@ func TestE2gYearEndChangeReplayConvergesToOne(t *testing.T) {
 
 func TestE2gPackWithoutDesignationsQueuesNoTransferOrCertificate(t *testing.T) {
 	t.Parallel()
-	base, err := countrypack.Default(clock.NewFixedClock(fixedInstant))
+	base, err := testpack.Default(clock.NewFixedClock(fixedInstant))
 	if err != nil {
 		t.Fatalf("load default pack: %v", err)
 	}

@@ -8,13 +8,14 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestNormalizeKeyNormalisesSpacingCaseAndIssuers(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	c := clock.NewFixedClock(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
@@ -120,7 +121,7 @@ func TestNameRuleNormalisationAndThresholds(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()
 	c := clock.NewFixedClock(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

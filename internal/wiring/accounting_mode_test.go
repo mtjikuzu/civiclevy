@@ -13,9 +13,9 @@ import (
 	acct "github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestAccountingModeNormalizesAndDefaults(t *testing.T) {
@@ -88,7 +88,7 @@ func TestDefaultAccountingModeDeliversHandoffToRealJournalOnly(t *testing.T) {
 	_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestSimulatedAccountingModeRefusesAfterRealJournalMovedOn(t *testing.T) {
 	_, registry, filingStore, ledgerStore := openAccountingModuleStores(t)
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(instant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

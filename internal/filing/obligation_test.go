@@ -14,11 +14,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func f1dReferencePack(t *testing.T) *countrypack.Pack {
 	t.Helper()
-	pack, err := countrypack.Default(clock.NewFixedClock(inboxInstant))
+	pack, err := testpack.Default(clock.NewFixedClock(inboxInstant))
 	if err != nil {
 		t.Fatalf("load reference pack: %v", err)
 	}

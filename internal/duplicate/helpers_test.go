@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 var fixedInstant = time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
@@ -25,7 +26,7 @@ func newTestService(t *testing.T) (*Service, *store.Store, *countrypack.Pack) {
 func newTestServiceWith(t *testing.T, mutate func(*countrypack.Pack)) (*Service, *store.Store, *countrypack.Pack) {
 	t.Helper()
 	c := clock.NewFixedClock(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

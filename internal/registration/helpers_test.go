@@ -27,6 +27,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/taxpayer"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -251,7 +252,7 @@ func newTestServer(t *testing.T) *testServer {
 func newTestServerWith(t *testing.T, opts ...Option) *testServer {
 	t.Helper()
 	c := clock.NewFixedClock(fixedInstant)
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}

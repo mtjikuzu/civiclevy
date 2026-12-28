@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestReliefHoldsSuspendChargesUntilLiftDay(t *testing.T) {
@@ -21,7 +21,7 @@ func TestReliefHoldsSuspendChargesUntilLiftDay(t *testing.T) {
 	}
 	t.Cleanup(source.Close)
 	c := &accountingMutableClock{at: accountingHandoffRequest(t).FiledAt}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

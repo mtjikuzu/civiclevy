@@ -6,9 +6,9 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
-	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	simulated "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 func TestRealAccountingRepublishesAcknowledgementThroughDispatcher(t *testing.T) {
@@ -16,7 +16,7 @@ func TestRealAccountingRepublishesAcknowledgementThroughDispatcher(t *testing.T)
 	_, registry, filingStore, ledger := openAccountingModuleStores(t)
 	instant := time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC)
 	c := &accountingMutableClock{at: instant}
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

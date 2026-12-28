@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const latePayment = "late_payment"
@@ -17,7 +18,7 @@ const latePayment = "late_payment"
 func TestPenaltyUsesRateOnFirstDayOfEachMonth(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC))
-	p, err := countrypack.Default(c)
+	p, err := testpack.Default(c)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
@@ -126,7 +127,7 @@ func indexInventory(t *testing.T, ops map[string]specOperation, inventory []http
 func productionWiringInventory(t *testing.T) []httproute.Route {
 	t.Helper()
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
-	pack, err := countrypack.Default(c)
+	pack, err := testpack.Default(c)
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
@@ -764,7 +765,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 
 	// TraderEnquiry has a custom flat JSON representation: envelope metadata plus
 	// the union of fields granted for trader enquiries by the reference pack.
-	pack, err := countrypack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
