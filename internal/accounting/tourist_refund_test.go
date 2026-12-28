@@ -43,11 +43,15 @@ func TestTouristRefundConcurrentReplayAndConflict(t *testing.T) {
 	}
 	unavailable := errors.New("outbox unavailable")
 	refused := make(chan InstructionRefused, 3)
+	applied := make(chan InstructionApplied, 3)
 	handler := TouristRefundHandler(st, c, pack, func(_ context.Context, _ pgx.Tx, id string, _ time.Time, r InstructionRefused) error {
 		if id == "outage" {
 			return unavailable
 		}
 		refused <- r
+		return nil
+	}, func(_ context.Context, _ pgx.Tx, _ time.Time, r InstructionApplied) error {
+		applied <- r
 		return nil
 	})
 	checkTouristInputs(t, handler)
@@ -61,8 +65,18 @@ func TestTouristRefundConcurrentReplayAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	raceTouristClaim(t, handler)
+	if err := handler.Handle(ctx, paidClaim("repeat", claimAmount, refundBank)); err != nil {
+		t.Fatal(err)
+	}
 	if len(refused) != 0 {
 		t.Fatal("identical amount refused")
+	}
+	if len(applied) != 1 {
+		t.Fatalf("applied answers = %d, want 1", len(applied))
+	}
+	if got := <-applied; got.Message != "tourist_refund_paid" || got.Reference != "CLM-8" ||
+		got.Subject != "CLM-8" || got.Schema() != domain.VersionOne(SchemaInstructionApplied) {
+		t.Fatalf("applied = %+v", got)
 	}
 	checkTouristConflict(t, handler, refused, unavailable)
 	assertSingleGeneralPosting(t, st)

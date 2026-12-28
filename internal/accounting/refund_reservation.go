@@ -23,6 +23,7 @@ type RefundReservations struct {
 	PublishReady    func(context.Context, pgx.Tx, string, time.Time, RefundReady) error
 	PublishSettled  func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error
 	PublishReturned func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error
+	PublishApplied  publishInstructionApplied
 	PublishRefusal  publishRefusal
 }
 
@@ -126,7 +127,14 @@ func (s RefundReservations) cancelReservation(ctx context.Context, p *refundReso
 			return err
 		}
 	}
-	return p.root.change(ctx, p.tx, cancelledState, p.eventID, at)
+	if err := p.root.change(ctx, p.tx, cancelledState, p.eventID, at); err != nil {
+		return err
+	}
+	applied, err := BuildInstructionApplied(refundCancelled, p.key.reference, p.key.reference)
+	if err != nil {
+		return err
+	}
+	return s.PublishApplied(ctx, p.tx, at, applied)
 }
 
 // Approval here concerns the system reservation only. The refund claim and

@@ -178,6 +178,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	}
 	writer := audit.NewWriter(c)
 	requests := accounting.NewRequests(config.accountingStore, pack, c)
+	requests.SetProblemClosedPublisher(publishProblemClosed)
 	accountingRequests, err := requests.OfficerHandler()
 	if err != nil {
 		return nil, err

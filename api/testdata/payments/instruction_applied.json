@@ -1,0 +1,7 @@
+{
+  "schema_id": "InstructionApplied",
+  "schema_version": 1,
+  "message": "refund_cancelled",
+  "reference": "REF-2",
+  "subject": "REF-2"
+}

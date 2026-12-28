@@ -174,6 +174,8 @@ func paymentReplies() map[string]accountingcontract.Payload {
 		"payment_held_in_suspense": accounting.PaymentHeldInSuspense{PaymentReply: header("PaymentHeldInSuspense"), PaymentReference: "PAY-12", SuspenseReference: "SUS-1"},
 		"payment_allocated":        accounting.PaymentAllocated{PaymentReply: header("PaymentAllocated"), PaymentReference: "PAY-12", AccountReference: "ACC-1", Allocations: []accounting.PaymentAllocation{{LiabilityReference: "LIA-1", Component: "TAXLB", Amount: "25.50"}}, UnspentCredit: "0.00", JournalReference: "JRN-2"},
 		"payment_reversed":         accounting.PaymentReversed{PaymentReply: header("PaymentReversed"), PaymentReference: "PAY-12", Class: "dishonoured", PenaltyAmount: "0.00", JournalReference: "JRN-2"},
+		"instruction_applied":      accounting.InstructionApplied{PaymentReply: header("InstructionApplied"), Message: "refund_cancelled", Reference: refundRef, Subject: refundRef},
+		"payment_problem_closed":   accounting.PaymentProblemClosed{PaymentReply: header("PaymentProblemClosed"), PaymentReference: "PAY-12", ProblemReference: "PP-7", Outcome: "no_reversal"},
 		"suspense_cleared":         accounting.SuspenseCleared{PaymentReply: header("SuspenseCleared"), SuspenseReference: "SUS-1", AccountReference: "ACC-1", JournalReference: "JRN-2"},
 		"refund_reserved":          accounting.RefundReserved{PaymentReply: header("RefundReserved"), RefundReference: refundRef, AccountReference: "ACC-1", Amount: "25.50"},
 		"refund_ready":             accounting.RefundReady{PaymentReply: header("RefundReady"), RefundReference: refundRef, SetOffs: []paymentcontract.LiabilityAmount{{LiabilityReference: "LIA-7", Amount: "10.00"}}, NetResidual: "15.50", VoucherNumber: "26RP000001"},

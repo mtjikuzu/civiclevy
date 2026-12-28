@@ -47,7 +47,14 @@ func TestPaymentsReleasesFilingRefundHold(t *testing.T) {
 		t.Fatalf("release = %v, %v", issues, err)
 	}
 	send(payments.Source, release.EventType, release.Payload)
+	send(payments.Source, release.EventType, release.Payload)
 	if countRows(t, st, `SELECT count(*) FROM accounting.hold WHERE kind='refund_verify' AND state='lifted'`) != 1 {
 		t.Fatal("Payments release did not lift the Filing hold")
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='CR-1'
+		AND event_type='io.civiclevy.accounting.instruction_applied'
+		AND data->>'message'='refund_hold_released' AND data->>'reference'='CR-1'
+		AND data->>'subject'='CR-1'`) != 1 {
+		t.Fatal("repeat release must publish one instruction_applied")
 	}
 }

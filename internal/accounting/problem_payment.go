@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -36,6 +37,7 @@ type problemPayment struct {
 	ClosedBy      domain.PrincipalID `json:"closed_by,omitempty"`
 	AuditReferral bool               `json:"audit_referral"`
 	reversed      bool
+	payment       string
 }
 
 type problemDecision struct {
@@ -84,22 +86,25 @@ func (p problemPayment) record(ctx context.Context, tx pgx.Tx, c clock.Clock, ev
 	})
 }
 
-func openProblem(ctx context.Context, tx pgx.Tx, c clock.Clock, event audit.Event, r problemReceipt, report paymentcontract.Problem) (problemPayment, error) {
-	p := problemPayment{Problem: report, Receipt: r.reference, ReportedBy: event.Actor}
+func openProblem(ctx context.Context, tx pgx.Tx, c clock.Clock, event audit.Event, r problemReceipt,
+	report paymentcontract.Problem,
+) (problemPayment, bool, error) {
+	p := problemPayment{Problem: report, Receipt: r.reference, payment: r.payment, ReportedBy: event.Actor}
 	if r.reversed {
-		return p, alreadyReversed()
+		return p, false, alreadyReversed()
 	}
 	created, err := p.insert(ctx, tx, r.id)
 	if err != nil || !created {
-		return p, err
+		return p, false, err
 	}
-	return p, p.record(ctx, tx, c, event, "")
+	return p, true, p.record(ctx, tx, c, event, "")
 }
 
 // ProblemReceiver consumes validated Payments reports without posting a movement.
 type ProblemReceiver struct {
-	Store *Store
-	Clock clock.Clock
+	Store          *Store
+	Clock          clock.Clock
+	PublishApplied publishInstructionApplied
 }
 
 // Receive matches the sender's payment reference to its original receipt.
@@ -107,14 +112,24 @@ func (s ProblemReceiver) Receive(ctx context.Context, id string, in *paymentcont
 	if id == "" || in == nil || !paymentcontract.Valid(in) {
 		return domain.ErrMalformedPayload
 	}
+	if s.Store == nil || s.Clock == nil || s.PublishApplied == nil {
+		return domain.ErrUnavailable
+	}
 	event := audit.Event{Actor: paymentcontract.Source, Channel: audit.ChannelService, Correlation: id}
 	return s.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		r, err := receiptForEvidence(ctx, tx, in.PaymentReference)
 		if err != nil {
 			return err
 		}
-		_, err = openProblem(ctx, tx, s.Clock, event, r, in.Problem)
-		return err
+		p, created, err := openProblem(ctx, tx, s.Clock, event, r, in.Problem)
+		if err != nil || !created {
+			return err
+		}
+		applied, err := BuildInstructionApplied("payment_problem_reported", p.Reference, in.PaymentReference)
+		if err != nil {
+			return err
+		}
+		return s.PublishApplied(ctx, tx, s.Clock.Now(), applied)
 	})
 }
 
@@ -171,7 +186,8 @@ func (s *Requests) reportProblem(ctx context.Context, tx pgx.Tx, event audit.Eve
 	if err != nil {
 		return problemPayment{}, err
 	}
-	return openProblem(ctx, tx, s.clock, event, r, in.report)
+	p, _, err := openProblem(ctx, tx, s.clock, event, r, in.report)
+	return p, err
 }
 
 func (s *Requests) reviewProblem(ctx context.Context, tx pgx.Tx, event audit.Event, in problemChange) (problemPayment, error) {
@@ -189,6 +205,12 @@ func (s *Requests) reviewProblem(ctx context.Context, tx pgx.Tx, event audit.Eve
 	if err := p.record(ctx, tx, s.clock, event, current.State); err != nil {
 		return p, err
 	}
+	if p.State == problemClosed {
+		if err := s.publishClosedProblem(ctx, tx, p); err != nil {
+			return p, err
+		}
+		return p, nil
+	}
 	if !p.requiresReversal() {
 		return p, nil
 	}
@@ -203,6 +225,29 @@ func (s *Requests) reviewProblem(ctx context.Context, tx pgx.Tx, event audit.Eve
 		return p, err
 	}
 	return p, p.record(ctx, tx, s.clock, event, problemVerified)
+}
+
+// SetProblemClosedPublisher publishes the closure answer to Payments once wired.
+func (s *Requests) SetProblemClosedPublisher(publish func(context.Context, pgx.Tx, time.Time, PaymentProblemClosed) error) {
+	s.publishProblemClosed = publish
+}
+
+func (s *Requests) publishClosedProblem(ctx context.Context, tx pgx.Tx, p problemPayment) error {
+	if s.publishProblemClosed == nil {
+		return nil
+	}
+	closed, err := BuildPaymentProblemClosed(p.payment, p.Reference, p.closedOutcome())
+	if err != nil {
+		return err
+	}
+	return s.publishProblemClosed(ctx, tx, s.clock.Now(), closed)
+}
+
+func (p problemPayment) closedOutcome() string {
+	if p.reversed {
+		return ProblemClosedReversed
+	}
+	return ProblemClosedNoReversal
 }
 
 func (p problemPayment) requiresReversal() bool {

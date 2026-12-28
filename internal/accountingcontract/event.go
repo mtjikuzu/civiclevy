@@ -22,6 +22,14 @@ const (
 	ActionInstructionRefused = "instruction_refused"
 	// SchemaInstructionRefused identifies the refusal payload.
 	SchemaInstructionRefused = "InstructionRefused"
+	// ActionInstructionApplied names an instruction that changed the ledger.
+	ActionInstructionApplied = "instruction_applied"
+	// SchemaInstructionApplied identifies the applied instruction payload.
+	SchemaInstructionApplied = "InstructionApplied"
+	// ActionPaymentProblemClosed names a closed problem payment answer.
+	ActionPaymentProblemClosed = "payment_problem_closed"
+	// SchemaPaymentProblemClosed identifies the closed problem payload.
+	SchemaPaymentProblemClosed = "PaymentProblemClosed"
 	// ActionLiabilityHandoffAcknowledged is accounting's acknowledgement action.
 	ActionLiabilityHandoffAcknowledged = "liability_handoff_acknowledged"
 	// ActionLiabilityHandoffRefused is accounting's refusal action.
@@ -139,6 +147,8 @@ func (e OutboxEvent) ValidatePayload() error {
 var schemasByAction = map[string]string{
 	ActionLiabilityHandoffAcknowledged: SchemaLiabilityHandoffAcknowledged,
 	ActionInstructionRefused:           SchemaInstructionRefused,
+	ActionInstructionApplied:           SchemaInstructionApplied,
+	ActionPaymentProblemClosed:         SchemaPaymentProblemClosed,
 	ActionLiabilityHandoffRefused:      SchemaLiabilityHandoffRefused,
 	"liability_settlement_changed":     "LiabilitySettlementChanged",
 	"period_closed":                    "PeriodClosed",

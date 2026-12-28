@@ -38,7 +38,7 @@ func (p journalPoster) placeRefundHolds(ctx context.Context, tx pgx.Tx, req jour
 // ReleaseRefund applies a validated Payments release. The credit reference
 // identifies the original Filing hold across distinct delivery attempts.
 func (h Holds) ReleaseRefund(ctx context.Context, eventID, creditReference string) error {
-	if h.Store == nil || h.Pack == nil || h.Clock == nil {
+	if h.Store == nil || h.Pack == nil || h.Clock == nil || h.PublishApplied == nil {
 		return domain.ErrUnavailable
 	}
 	if eventID == "" || creditReference == "" {
@@ -55,7 +55,13 @@ func (h Holds) ReleaseRefund(ctx context.Context, eventID, creditReference strin
 			return nil
 		}
 		at := h.Clock.Now()
-		_, err = row.lift(ctx, tx, h.Pack, at, paymentcontract.Source, eventID, at)
-		return err
+		if _, err := row.lift(ctx, tx, h.Pack, at, paymentcontract.Source, eventID, at); err != nil {
+			return err
+		}
+		applied, err := BuildInstructionApplied("refund_hold_released", creditReference, creditReference)
+		if err != nil {
+			return err
+		}
+		return h.PublishApplied(ctx, tx, at, applied)
 	})
 }

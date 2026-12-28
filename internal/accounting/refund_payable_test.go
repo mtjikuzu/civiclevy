@@ -87,7 +87,7 @@ func TestRefundApprovalRechecksHoldAndRollsBackSetOffOnPayableFailure(t *testing
 	_, err = s.Approve(ctx, p.service, "held", in)
 	replies.expectRefusal(t, err, "refund_hold_active")
 	assertNoRefundPosting(t, p)
-	holds := Holds{Store: p.store, Pack: p.Pack, Clock: p.Clock}
+	holds := Holds{Store: p.store, Pack: p.Pack, Clock: p.Clock, PublishApplied: noApplied}
 	if err := holds.ReleaseRefund(ctx, "verified", ref); err != nil {
 		t.Fatal(err)
 	}

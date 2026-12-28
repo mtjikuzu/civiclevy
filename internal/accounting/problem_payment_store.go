@@ -14,6 +14,7 @@ import (
 type problemReceipt struct {
 	id        int64
 	reference string
+	payment   string
 	reversed  bool
 }
 
@@ -28,18 +29,18 @@ const receiptReversed = `(r.state='reversed' OR EXISTS (
 		SELECT 1 FROM ledger_entry e WHERE e.reverses_entry_id=r.entry_id))`
 
 func receiptForReport(ctx context.Context, tx pgx.Tx, ref string, office auth.Office) (problemReceipt, error) {
-	return scanProblemReceipt(tx.QueryRow(ctx, `SELECT r.id,r.receipt_reference,`+receiptReversed+
+	return scanProblemReceipt(tx.QueryRow(ctx, `SELECT r.id,r.receipt_reference,r.payment_reference,`+receiptReversed+
 		` FROM receipt r `+receiptOffice+` WHERE r.receipt_reference=$1 AND v.office=$2 FOR SHARE OF v`, ref, office))
 }
 
 func receiptForEvidence(ctx context.Context, tx pgx.Tx, ref string) (problemReceipt, error) {
-	return scanProblemReceipt(tx.QueryRow(ctx, `SELECT r.id,r.receipt_reference,`+receiptReversed+
+	return scanProblemReceipt(tx.QueryRow(ctx, `SELECT r.id,r.receipt_reference,r.payment_reference,`+receiptReversed+
 		` FROM receipt r WHERE r.source=$1 AND r.payment_reference=$2`, paymentcontract.Source, ref))
 }
 
 func scanProblemReceipt(row pgx.Row) (problemReceipt, error) {
 	var r problemReceipt
-	err := row.Scan(&r.id, &r.reference, &r.reversed)
+	err := row.Scan(&r.id, &r.reference, &r.payment, &r.reversed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, domain.ErrNotFound
 	}
@@ -60,11 +61,13 @@ func (p *problemPayment) insert(ctx context.Context, tx pgx.Tx, receiptID int64)
 
 func readProblem(ctx context.Context, tx pgx.Tx, ref string, office auth.Office) (problemPayment, error) {
 	var p problemPayment
-	err := tx.QueryRow(ctx, `SELECT p.problem_reference,r.receipt_reference,p.class,p.source_party,p.reported_by,
-		coalesce(p.decided_by,''),coalesce(p.closed_by,''),p.evidence,p.reason,p.state,p.revision,p.audit_referral,`+receiptReversed+
+	err := tx.QueryRow(ctx, `SELECT p.problem_reference,r.receipt_reference,r.payment_reference,
+		p.class,p.source_party,p.reported_by,coalesce(p.decided_by,''),coalesce(p.closed_by,''),
+		p.evidence,p.reason,p.state,p.revision,p.audit_referral,`+receiptReversed+
 		` FROM problem_payment p JOIN receipt r ON r.id=p.receipt_id `+receiptOffice+
 		` WHERE p.problem_reference=$1 AND v.office=$2 FOR SHARE OF v`, ref, office).
-		Scan(&p.Reference, &p.Receipt, &p.Class, &p.SourceParty, &p.ReportedBy, &p.DecidedBy, &p.ClosedBy, &p.Evidence, &p.Reason, &p.State, &p.Revision, &p.AuditReferral, &p.reversed)
+		Scan(&p.Reference, &p.Receipt, &p.payment, &p.Class, &p.SourceParty, &p.ReportedBy, &p.DecidedBy,
+			&p.ClosedBy, &p.Evidence, &p.Reason, &p.State, &p.Revision, &p.AuditReferral, &p.reversed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, domain.ErrNotFound
 	}

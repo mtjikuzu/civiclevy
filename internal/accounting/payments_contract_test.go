@@ -74,6 +74,44 @@ func TestInstructionRefusedNamesNonFilingInstruction(t *testing.T) {
 	}
 }
 
+func TestInstructionAppliedEchoesMessageAndReferences(t *testing.T) {
+	t.Parallel()
+	const message = "refund_cancelled"
+	const reference = "REF-9"
+	const subject = "PAY-9"
+	a, err := BuildInstructionApplied(message, reference, subject)
+	if err != nil || a.Schema() != domain.VersionOne(SchemaInstructionApplied) ||
+		a.Message != message || a.Reference != reference || a.Subject != subject {
+		t.Fatalf("applied = %+v, err=%v", a, err)
+	}
+	for _, blank := range [][3]string{
+		{"", reference, subject}, {message, "", subject}, {message, reference, ""}, {" ", reference, subject},
+	} {
+		if _, err := BuildInstructionApplied(blank[0], blank[1], blank[2]); !errors.Is(err, domain.ErrMalformedPayload) {
+			t.Errorf("blank fields %v: %v", blank, err)
+		}
+	}
+}
+
+func TestPaymentProblemClosedOutcomes(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{ProblemClosedReversed, ProblemClosedNoReversal} {
+		closed, err := BuildPaymentProblemClosed("PAY-12", "PP-7", outcome)
+		if err != nil || closed.Schema() != domain.VersionOne(SchemaPaymentProblemClosed) ||
+			closed.PaymentReference != "PAY-12" || closed.ProblemReference != "PP-7" || closed.Outcome != outcome {
+			t.Fatalf("closed = %+v, err=%v", closed, err)
+		}
+	}
+	for _, tc := range [][3]string{
+		{"", "PP-7", ProblemClosedNoReversal}, {"PAY-12", "", ProblemClosedNoReversal},
+		{"PAY-12", "PP-7", ""}, {"PAY-12", "PP-7", "other"},
+	} {
+		if _, err := BuildPaymentProblemClosed(tc[0], tc[1], tc[2]); !errors.Is(err, domain.ErrMalformedPayload) {
+			t.Errorf("closed %v: %v", tc, err)
+		}
+	}
+}
+
 func TestPaymentInstructionSourceVersionAndShape(t *testing.T) {
 	t.Parallel()
 	const approval = "refund_approved"
