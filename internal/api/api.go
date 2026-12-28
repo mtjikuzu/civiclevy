@@ -235,6 +235,42 @@ func LoggerFrom(ctx context.Context) *slog.Logger {
 	return slog.Default()
 }
 
+// SessionReferenceHeader carries the caller's opaque session reference for
+// request attribution. It is recorded as request metadata and never used for
+// authorization.
+const SessionReferenceHeader = "X-Session-Reference"
+
+// RequestMetadata is the trusted request attribution attached to a context:
+// the caller's session reference and client address.
+type RequestMetadata struct {
+	SessionReference string
+	ClientAddress    string
+}
+
+type requestMetadataContextKey struct{}
+
+// WithRequestMetadata attaches m to ctx.
+func WithRequestMetadata(ctx context.Context, m RequestMetadata) context.Context {
+	return context.WithValue(ctx, requestMetadataContextKey{}, m)
+}
+
+// RequestMetadataFrom returns the request metadata attached to ctx, or the
+// zero value.
+func RequestMetadataFrom(ctx context.Context) RequestMetadata {
+	m, _ := ctx.Value(requestMetadataContextKey{}).(RequestMetadata)
+	return m
+}
+
+// SessionReference returns the session reference attached to ctx, or "".
+func SessionReference(ctx context.Context) string {
+	return RequestMetadataFrom(ctx).SessionReference
+}
+
+// ClientAddress returns the client address attached to ctx, or "".
+func ClientAddress(ctx context.Context) string {
+	return RequestMetadataFrom(ctx).ClientAddress
+}
+
 type limitKey struct{}
 
 // WithRequestLimit gives the idempotency reader and JSON decoder the same bound.

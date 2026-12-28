@@ -200,6 +200,24 @@ func TestRequestIDContextRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRequestMetadataContextRoundTrip(t *testing.T) {
+	t.Parallel()
+	if got := RequestMetadataFrom(t.Context()); got != (RequestMetadata{}) {
+		t.Fatalf("RequestMetadataFrom without value = %+v, want empty", got)
+	}
+	metadata := RequestMetadata{SessionReference: "session-1", ClientAddress: "203.0.113.7"}
+	ctx := WithRequestMetadata(t.Context(), metadata)
+	if got := RequestMetadataFrom(ctx); got != metadata {
+		t.Fatalf("RequestMetadataFrom = %+v, want %+v", got, metadata)
+	}
+	if got := SessionReference(ctx); got != metadata.SessionReference {
+		t.Fatalf("SessionReference = %q, want %q", got, metadata.SessionReference)
+	}
+	if got := ClientAddress(ctx); got != metadata.ClientAddress {
+		t.Fatalf("ClientAddress = %q, want %q", got, metadata.ClientAddress)
+	}
+}
+
 func TestLoggerContextRoundTrip(t *testing.T) {
 	t.Parallel()
 	l := slog.New(slog.DiscardHandler)
