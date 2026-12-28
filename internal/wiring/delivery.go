@@ -21,10 +21,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/enforcement"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -288,10 +288,10 @@ func accountingDestinationSetup(subscriptions []delivery.Subscription,
 		delivery.Subscription{Source: enforcement.SourceName, EventType: ledger.ReliefHoldLiftedType},
 		delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + disputecontract.Placed},
 		delivery.Subscription{Source: simaudit.SourceName, EventType: disputecontract.TypePrefix + disputecontract.Lifted},
-		delivery.Subscription{Source: payments.SourceName, EventType: payments.PaymentClearedType},
+		delivery.Subscription{Source: paymentsmodule.SourceName, EventType: paymentsmodule.PaymentClearedType},
 	)
 	for action := range paymentcontract.Instructions() {
-		subscriptions = append(subscriptions, delivery.Subscription{Source: payments.SourceName, EventType: paymentcontract.TypePrefix + action})
+		subscriptions = append(subscriptions, delivery.Subscription{Source: paymentsmodule.SourceName, EventType: paymentcontract.TypePrefix + action})
 	}
 	return subscriptions, receiver
 }

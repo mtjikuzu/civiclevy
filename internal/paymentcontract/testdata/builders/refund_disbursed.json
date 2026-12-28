@@ -1,0 +1,6 @@
+{
+  "message": "refund_disbursed",
+  "refund_reference": "REF-2",
+  "amount": "15.50",
+  "bank_account": "BANK-2"
+}

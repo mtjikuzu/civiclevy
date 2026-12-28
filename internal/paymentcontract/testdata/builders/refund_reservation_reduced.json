@@ -1,0 +1,5 @@
+{
+  "message": "refund_reservation_reduced",
+  "refund_reference": "REF-2",
+  "amount": "25.50"
+}

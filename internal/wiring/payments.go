@@ -17,7 +17,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/sender"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -37,7 +36,7 @@ func WithPaymentsStore(st *store.Store) BuildOption {
 
 func paymentsOutboxSource(st *store.Store) delivery.Source {
 	return delivery.Source{
-		Name: payments.SourceName, CloudEventsSource: payments.Source, Store: st,
+		Name: paymentsmodule.SourceName, CloudEventsSource: paymentsmodule.Source, Store: st,
 		Tables: delivery.TableNames{Outbox: "payments.outbox", Deliveries: "payments.event_delivery",
 			Attempts: "payments.event_delivery_attempt", DeadLetters: "payments.event_dead_letter"},
 		Decode: decodePaymentEnvelope,
@@ -51,9 +50,9 @@ func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
 	}
 	_, instruction := paymentcontract.Instructions()[event.Action]
 	switch {
-	case instruction && event.Source != payments.Source:
+	case instruction && event.Source != paymentsmodule.Source:
 		event.PayloadError = accounting.ErrSourceNotAuthorised
-	case !instruction && event.Action != payments.ActionPaymentCleared:
+	case !instruction && event.Action != paymentsmodule.ActionPaymentCleared:
 		event.PayloadError = domain.ErrMalformedPayload
 	}
 	return event, nil
@@ -147,13 +146,13 @@ func accountingMessages(handoffs delivery.EventSender, service *accounting.Servi
 	route := paymentRoute{service: service, problems: problems, holds: holds, refunds: refunds, plans: plans}
 	return delivery.EventSenderFunc(func(ctx context.Context, dest string, event delivery.Event) error {
 		action, prefixed := strings.CutPrefix(event.Type, paymentcontract.TypePrefix)
-		if _, ok := paymentcontract.Instructions()[event.Action]; ok && event.Source != payments.Source {
+		if _, ok := paymentcontract.Instructions()[event.Action]; ok && event.Source != paymentsmodule.Source {
 			return accounting.ErrSourceNotAuthorised
 		}
 		if !prefixed {
 			return handoffs.SendEvent(ctx, dest, event)
 		}
-		if action == payments.ActionPaymentCleared {
+		if action == paymentsmodule.ActionPaymentCleared {
 			return service.ReceivePayment(ctx, event.Source, event.ID, event.Data)
 		}
 		in, err := accounting.ReadPaymentInstruction(event.Source, action, event.Data)
