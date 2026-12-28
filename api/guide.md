@@ -3251,6 +3251,7 @@ all amounts and ISO calendar dates for instalments.
 | Message | Fields |
 | --- | --- |
 | `refund_reservation_requested` | `refund_reference`, `account_reference`, `amount` |
+| `refund_reservation_reduced` | `refund_reference`, `amount` |
 | `refund_hold_released` | `credit_reference` |
 | `refund_cancelled`, `refund_failed`, `refund_recalled` | `refund_reference` |
 | `refund_approved` | `refund_reference`, `amount` |

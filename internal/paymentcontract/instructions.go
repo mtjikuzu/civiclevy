@@ -29,6 +29,7 @@ type Definition struct {
 func Instructions() map[string]Definition {
 	return map[string]Definition{
 		"refund_reservation_requested": {"RefundReservationRequested", func() Instruction { return &RefundReservationRequested{} }},
+		"refund_reservation_reduced":   {"RefundReservationReduced", func() Instruction { return &RefundReservationReduced{} }},
 		"refund_hold_released":         {"RefundHoldReleased", func() Instruction { return &RefundHoldReleased{} }},
 		"refund_cancelled":             {"RefundCancelled", func() Instruction { return &Refund{} }},
 		"refund_approved":              {"RefundApproved", func() Instruction { return &RefundAmount{} }},
@@ -98,6 +99,17 @@ type RefundReservationRequested struct {
 func (p *RefundReservationRequested) validate(v *validator) {
 	p.RefundAmount.validate(v)
 	v.required("/account_reference", p.AccountReference)
+}
+
+// RefundReservationReduced asks to shrink a reservation to a new amount.
+// A zero amount is a wire-valid reduction that the ledger refuses.
+type RefundReservationReduced struct {
+	RefundAmount
+}
+
+func (p *RefundReservationReduced) validate(v *validator) {
+	p.Refund.validate(v)
+	v.money(amountPath, &p.Amount, true)
 }
 
 // RefundDisbursed reports the amount paid and the bank account used.
