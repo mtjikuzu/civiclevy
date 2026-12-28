@@ -467,25 +467,25 @@ type mt940Balance struct {
 
 func parseMT940Balance(raw string, scale int, label string) (mt940Balance, error) {
 	text := strings.TrimSpace(raw)
-	if len(text) < 11 {
-		return mt940Balance{}, mt940FileIssue("field " + label + " " + mt940BalanceDetail)
-	}
-	mark := text[0]
-	if mark != 'C' && mark != 'D' {
-		return mt940Balance{}, mt940FileIssue("field " + label + " " + mt940BalanceDetail)
+	if len(text) < 11 || (text[0] != 'C' && text[0] != 'D') {
+		return mt940Balance{}, mt940BalanceFieldIssue(label)
 	}
 	day, ok := parseMT940Date(text[1:7])
 	if !ok || !mt940UpperLetters(text[7:10]) {
-		return mt940Balance{}, mt940FileIssue("field " + label + " " + mt940BalanceDetail)
+		return mt940Balance{}, mt940BalanceFieldIssue(label)
 	}
 	amount, ok := parseMT940Money(text[10:], scale)
 	if !ok {
-		return mt940Balance{}, mt940FileIssue("field " + label + " " + mt940BalanceDetail)
+		return mt940Balance{}, mt940BalanceFieldIssue(label)
 	}
-	if mark == 'D' {
+	if text[0] == 'D' {
 		amount = -amount
 	}
 	return mt940Balance{minor: amount, day: day}, nil
+}
+
+func mt940BalanceFieldIssue(label string) error {
+	return mt940FileIssue("field " + label + " " + mt940BalanceDetail)
 }
 
 func parseMT940StatementLine(raw string, scale int) (Line, string, error) {
@@ -954,11 +954,7 @@ func parseMT940GVCInfo(text string) (mt940Info, bool) {
 	var texts []string
 	for _, segment := range segments {
 		switch segment.code {
-		case "":
-			if segment.value != "" {
-				texts = append(texts, segment.value)
-			}
-		case mt940TagRemittance:
+		case "", mt940TagRemittance:
 			if segment.value != "" {
 				texts = append(texts, segment.value)
 			}

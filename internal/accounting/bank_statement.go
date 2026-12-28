@@ -125,7 +125,10 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount, path, di
 	var result BankStatement
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var txErr error
-		result, txErr = s.loadInTx(ctx, tx, actorID, bankAccount, bank.StatementFormat, digest, content, at)
+		result, txErr = s.loadInTx(ctx, tx, bankStatementLoad{
+			actorID: actorID, bankAccount: bankAccount, statementFormat: bank.StatementFormat,
+			digest: digest, content: content, at: at,
+		})
 		return txErr
 	})
 	if err != nil {
@@ -134,42 +137,49 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount, path, di
 	return result, nil
 }
 
-func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, actorID, bankAccount, statementFormat, digest string,
-	content io.Reader, at time.Time,
-) (BankStatement, error) {
-	if err := lockBankAccount(ctx, tx, bankAccount); err != nil {
+type bankStatementLoad struct {
+	actorID         string
+	bankAccount     string
+	statementFormat string
+	digest          string
+	content         io.Reader
+	at              time.Time
+}
+
+func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, load bankStatementLoad) (BankStatement, error) {
+	if err := lockBankAccount(ctx, tx, load.bankAccount); err != nil {
 		return BankStatement{}, err
 	}
-	loaded, err := statementFileLoaded(ctx, tx, bankAccount, digest)
+	loaded, err := statementFileLoaded(ctx, tx, load.bankAccount, load.digest)
 	if err != nil || loaded {
 		return BankStatement{}, err
 	}
 	batch := bankLineBatch{
-		tx: tx, pack: s.pack, bankAccount: bankAccount, statementFormat: statementFormat,
+		tx: tx, pack: s.pack, bankAccount: load.bankAccount, statementFormat: load.statementFormat,
 		ids: make(map[string]int64),
 	}
 	sink := bankfile.StreamSink{
 		Header: func(header bankfile.Statement) error {
-			return batch.start(ctx, header, digest)
+			return batch.start(ctx, header, load.digest)
 		},
 		Line: func(line bankfile.Line) error {
 			return batch.add(ctx, line)
 		},
 	}
-	if _, err := bankfile.ParseStream(content, s.pack.FractionalDigits, sink); err != nil {
+	if _, err := bankfile.ParseStream(load.content, s.pack.FractionalDigits, sink); err != nil {
 		return BankStatement{}, statementFileIssue(err)
 	}
 	if err := batch.flush(ctx); err != nil {
 		return BankStatement{}, err
 	}
 	result := batch.result
-	if err := publishBankStatementLoaded(ctx, tx, result, at); err != nil {
+	if err := publishBankStatementLoaded(ctx, tx, result, load.at); err != nil {
 		return BankStatement{}, err
 	}
 	if result.Kind != bankfile.KindStatement {
 		return result, nil
 	}
-	if err := matchBankAccount(ctx, tx, s.pack, bankAccount, actorID); err != nil {
+	if err := matchBankAccount(ctx, tx, s.pack, load.bankAccount, load.actorID); err != nil {
 		return BankStatement{}, err
 	}
 	return s.selectStatement(ctx, tx, result.Reference)
