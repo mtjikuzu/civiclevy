@@ -105,7 +105,7 @@ func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 	if err != nil || !errors.Is(event.PayloadError, domain.ErrMalformedPayload) {
 		t.Fatalf("invalid envelope: %v, %v", event.PayloadError, err)
 	}
-	future := delivery.Event{Source: payments.Source, Type: payments.PaymentClearedType, Data: []byte(`{"schema_id":"PaymentCleared","schema_version":2}`)}
+	future := delivery.Event{Source: payments.Source, Type: payments.PaymentClearedType, Data: []byte(`{"schema_id":"PaymentCleared","schema_version":3}`)}
 	if err := accountingMessages(nil, nil, accounting.ProblemReceiver{}, accounting.Holds{}, accounting.RefundReservations{}, accounting.PlanActivations{}).SendEvent(t.Context(), "accounting", future); !errors.Is(err, domain.ErrUnknownVersion) {
 		t.Fatalf("unsupported evidence version = %v", err)
 	}
