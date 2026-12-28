@@ -6,12 +6,16 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+var _ payments.LedgerFacts = (*LedgerFacts)(nil)
 
 // LedgerFacts adapts Accounting's published queries for other modules.
 type LedgerFacts struct {
 	lines              accounting.BankStatementLinesQuery
+	refundable         accounting.RefundableBalanceQuery
 	reservable         accounting.ReservableCreditQuery
 	journalLock        accounting.JournalLockQuery
 	returnCredit       accounting.ReturnCreditQuery
@@ -26,6 +30,7 @@ type LedgerFacts struct {
 func NewLedgerFacts(st *store.Store, pack *countrypack.Pack) *LedgerFacts {
 	return &LedgerFacts{
 		lines:              accounting.BankStatementLinesQuery{Store: st, Pack: pack},
+		refundable:         accounting.RefundableBalanceQuery{Store: st, Pack: pack},
 		reservable:         accounting.ReservableCreditQuery{Store: st, Pack: pack},
 		journalLock:        accounting.JournalLockQuery{Store: st, Pack: pack},
 		returnCredit:       accounting.ReturnCreditQuery{Store: st, Pack: pack},
@@ -47,31 +52,122 @@ func (f *LedgerFacts) BankStatementLines(ctx context.Context,
 	return f.lines.BankStatementLines(ctx, bankAccount, afterLineID)
 }
 
+// RefundableBalance returns a taxpayer's accounts, collectable debt and
+// refundable net credit at one recording cutoff.
+func (f *LedgerFacts) RefundableBalance(ctx context.Context,
+	taxpayer string, cutoff time.Time,
+) (payments.RefundableBalance, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.RefundableBalance{}, err
+	}
+	balance, err := f.refundable.RefundableBalance(ctx, taxpayer, cutoff)
+	if err != nil {
+		return payments.RefundableBalance{}, err
+	}
+	return paymentsRefundableBalance(balance), nil
+}
+
+func paymentsRefundableBalance(b accounting.ConsolidatedBalance) payments.RefundableBalance {
+	accounts := make([]payments.RefundableAccount, 0, len(b.Accounts))
+	for _, account := range b.Accounts {
+		accounts = append(accounts, payments.RefundableAccount{
+			AccountReference:      account.Reference,
+			RegistrationReference: account.Registration,
+			TaxType:               account.TaxType,
+			Credit:                account.Credit,
+			ReservedCredit:        account.ReservedCredit,
+			AvailableCredit:       account.AvailableCredit,
+			NotYetDue:             account.NotYetDue,
+		})
+	}
+	return payments.RefundableBalance{
+		Taxpayer:            b.Taxpayer,
+		Currency:            b.Currency,
+		Cutoff:              b.Cutoff,
+		CollectableDebt:     b.CollectableArrears,
+		RefundableNetCredit: b.RefundableNetCredit,
+		Accounts:            accounts,
+	}
+}
+
 // ReservableCredit returns the credit a refund reservation can take on one
 // account, split into lots free of a hold and lots under a hold.
-func (f *LedgerFacts) ReservableCredit(ctx context.Context, account string) (accounting.ReservableCredit, error) {
+func (f *LedgerFacts) ReservableCredit(ctx context.Context, account string) (payments.ReservableCredit, error) {
 	if err := ctx.Err(); err != nil {
-		return accounting.ReservableCredit{}, err
+		return payments.ReservableCredit{}, err
 	}
-	return f.reservable.ReservableCredit(ctx, account)
+	credit, err := f.reservable.ReservableCredit(ctx, account)
+	if err != nil {
+		return payments.ReservableCredit{}, err
+	}
+	return paymentsReservableCredit(credit), nil
+}
+
+func paymentsReservableCredit(c accounting.ReservableCredit) payments.ReservableCredit {
+	lots := make([]payments.ReservableCreditLot, 0, len(c.Credits))
+	for _, credit := range c.Credits {
+		lots = append(lots, payments.ReservableCreditLot{
+			CreditReference: credit.CreditReference,
+			Amount:          credit.Amount,
+			Origin:          credit.Origin,
+			ReturnReference: credit.ReturnReference,
+			Version:         credit.Version,
+			Held:            credit.Held,
+		})
+	}
+	return payments.ReservableCredit{
+		AccountReference: c.AccountReference,
+		Currency:         c.Currency,
+		Reservable:       c.Reservable,
+		Free:             c.Free,
+		Held:             c.Held,
+		Credits:          lots,
+	}
 }
 
 // JournalLock returns whether an open root journal request holds the
 // taxpayer's lock and names the request.
-func (f *LedgerFacts) JournalLock(ctx context.Context, taxpayer string) (accounting.JournalLockFacts, error) {
+func (f *LedgerFacts) JournalLock(ctx context.Context, taxpayer string) (payments.JournalLock, error) {
 	if err := ctx.Err(); err != nil {
-		return accounting.JournalLockFacts{}, err
+		return payments.JournalLock{}, err
 	}
-	return f.journalLock.JournalLock(ctx, taxpayer)
+	lock, err := f.journalLock.JournalLock(ctx, taxpayer)
+	if err != nil {
+		return payments.JournalLock{}, err
+	}
+	return paymentsJournalLock(lock), nil
+}
+
+func paymentsJournalLock(lock accounting.JournalLockFacts) payments.JournalLock {
+	return payments.JournalLock{
+		Taxpayer: lock.Taxpayer,
+		Held:     lock.Held,
+		Request:  lock.Request,
+	}
 }
 
 // ReturnCredit returns the credit posted for one return version and whether a
 // verification hold stands on it.
-func (f *LedgerFacts) ReturnCredit(ctx context.Context, returnReference string, version int) (accounting.ReturnCredit, error) {
+func (f *LedgerFacts) ReturnCredit(ctx context.Context,
+	returnReference string, version int,
+) (payments.ReturnCredit, error) {
 	if err := ctx.Err(); err != nil {
-		return accounting.ReturnCredit{}, err
+		return payments.ReturnCredit{}, err
 	}
-	return f.returnCredit.ReturnCredit(ctx, returnReference, version)
+	credit, err := f.returnCredit.ReturnCredit(ctx, returnReference, version)
+	if err != nil {
+		return payments.ReturnCredit{}, err
+	}
+	return paymentsReturnCredit(credit), nil
+}
+
+func paymentsReturnCredit(credit accounting.ReturnCredit) payments.ReturnCredit {
+	return payments.ReturnCredit{
+		ReturnReference: credit.ReturnReference,
+		Version:         credit.Version,
+		CreditReference: credit.CreditReference,
+		Held:            credit.Held,
+	}
 }
 
 // ArrearsReport returns the latest complete arrears report with its period revenue.
