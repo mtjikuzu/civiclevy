@@ -51,7 +51,7 @@ func TestReinstatementEventIDIsStableAndScoped(t *testing.T) {
 
 func TestAppendReinstatementEventsWritesBothAndConverges(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewRegistry(t)
+	s := storetest.New(t)
 	notice := sampleReinstatementNotice()
 	events, err := AppendReinstatementEvents(t.Context(), s, notice)
 	if err != nil {
@@ -101,7 +101,7 @@ func TestAppendReinstatementEventsWritesBothAndConverges(t *testing.T) {
 
 func TestReadFilingResumptionDecodesValidEvent(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewRegistry(t)
+	s := storetest.New(t)
 	notice := sampleReinstatementNotice()
 	event, err := AppendFilingResumption(t.Context(), s, notice)
 	if err != nil {
@@ -165,7 +165,7 @@ func TestReadFilingResumptionRejectsMalformedEvents(t *testing.T) {
 
 func TestAppendFilingResumptionAndCertificateReplacementDirectly(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewRegistry(t)
+	s := storetest.New(t)
 	notice := sampleReinstatementNotice()
 	notice.Revision = 0
 	filing, err := AppendFilingResumption(t.Context(), s, notice)
@@ -186,7 +186,7 @@ func TestAppendFilingResumptionAndCertificateReplacementDirectly(t *testing.T) {
 
 func TestReinstatementEventsValidateAndPropagateErrors(t *testing.T) {
 	t.Parallel()
-	s := storetest.NewRegistry(t)
+	s := storetest.New(t)
 	valid := sampleReinstatementNotice()
 	invalid := []ReinstatementNotice{
 		{EffectiveDate: "2026-07-01", Time: outboxTime},

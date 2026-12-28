@@ -136,7 +136,7 @@ func scalarCount(t *testing.T, st *store.Store, query string, args ...any) int {
 
 func TestOrderRestoredAfterOutageAndRestart(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	first := commitEvent(t, st, transition("order-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("order-subject", "application_approved", "submitted", "approved"))
@@ -196,7 +196,7 @@ func TestOrderRestoredAfterOutageAndRestart(t *testing.T) {
 
 func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("lost-ack-subject", "application_submitted", "draft", "submitted"))
 	cfg := testConfig()
@@ -265,7 +265,7 @@ func TestLostAcknowledgementDuplicateAppliedOnce(t *testing.T) {
 
 func TestAttemptLimitAndHeadOfLineBlocking(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	first := commitEvent(t, st, transition("blocked-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("blocked-subject", "application_approved", "submitted", "approved"))
@@ -338,7 +338,7 @@ func assertHeadOfLineBlocked(t *testing.T, dispatcher *Dispatcher, recorder *eve
 
 func TestRetryDeadlineSuppressesDispatchUntilDeadlineThenRetryFires(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("retry-deadline-subject", "application_submitted", "draft", "submitted"))
 	cfg := testConfig()
@@ -406,7 +406,7 @@ func assertRetryPending(t *testing.T, dispatcher *Dispatcher, eventID string, de
 
 func TestLeaseExpiryAfterCrashAbandonCausesReclaimAndRedeliveryInOrder(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	first := commitEvent(t, st, transition("lease-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("lease-subject", "application_approved", "submitted", "approved"))
@@ -473,7 +473,7 @@ func assertAttemptOutcomes(t *testing.T, dispatcher *Dispatcher, eventID, first,
 
 func TestRecoveryRequeueDeadLetteredEventLetsOrderKeyDrainInOrder(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	first := commitEvent(t, st, transition("requeue-subject", "application_submitted", "draft", "submitted"))
 	second := commitEvent(t, st, transition("requeue-subject", "application_approved", "submitted", "approved"))
@@ -543,7 +543,7 @@ func assertRequeueResolution(t *testing.T, dispatcher *Dispatcher, eventID strin
 
 func TestIndependenceAcrossSubjectsAndDestinations(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	a1 := commitEvent(t, st, transition("subject-a", "application_submitted", "draft", "submitted"))
 	a2 := commitEvent(t, st, transition("subject-a", "application_approved", "submitted", "approved"))
@@ -610,7 +610,7 @@ type deliverySubjectEvents struct {
 
 func TestConcurrentDispatchersDoNotClaimTwiceOrBreakOrdering(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	subjects := commitConcurrentSubjects(t, st)
 	cfg := testConfig()
@@ -700,7 +700,7 @@ func assertAllAcknowledged(t *testing.T, dispatcher *Dispatcher, want int) {
 
 func TestDuplicateDeliveryOfAppliedEventReturnsAckWithoutReapplicationAfterRestart(t *testing.T) {
 	t.Parallel()
-	st := storetest.NewRegistry(t)
+	st := storetest.New(t)
 	c := newTestClock(testInstant)
 	event := commitEvent(t, st, transition("duplicate-subject", "application_submitted", "draft", "submitted"))
 

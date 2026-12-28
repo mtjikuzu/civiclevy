@@ -138,15 +138,21 @@ func loadPreviousProfileForFact(ctx context.Context, db store.DBTX, partyRef str
 func (s *Service) sealProfileEffectiveChange(change fieldDifference) (audit.ProtectedChange,
 	profileEffectiveChangeRow, error,
 ) {
-	before, err := s.protectedKey.Seal(change.Before)
-	if err != nil {
-		return audit.ProtectedChange{}, profileEffectiveChangeRow{},
-			fmt.Errorf("protect profile interval before value for %s: %w", change.FieldPath, err)
-	}
-	after, err := s.protectedKey.Seal(change.After)
-	if err != nil {
-		return audit.ProtectedChange{}, profileEffectiveChangeRow{},
-			fmt.Errorf("protect profile interval after value for %s: %w", change.FieldPath, err)
+	var before, after []byte
+	for _, item := range []struct {
+		label string
+		plain []byte
+		out   *[]byte
+	}{
+		{label: "before", plain: change.Before, out: &before},
+		{label: "after", plain: change.After, out: &after},
+	} {
+		sealed, err := s.protectedKey.Seal(item.plain)
+		if err != nil {
+			return audit.ProtectedChange{}, profileEffectiveChangeRow{},
+				fmt.Errorf("protect profile interval %s value for %s: %w", item.label, change.FieldPath, err)
+		}
+		*item.out = sealed
 	}
 	pair := audit.ProtectedChange{
 		FieldPath:        change.FieldPath,

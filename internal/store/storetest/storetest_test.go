@@ -469,6 +469,43 @@ func TestTemplateOmitsPerformanceOnlyIndexes(t *testing.T) {
 	}
 }
 
+func TestPrivateModuleTemplateBuildsFromRegistry(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	name := "civiclevy_test_" + randomSuffix() + "_modbuild"
+	staging := name + "_staging"
+	dropOnCleanup(t, base, name, staging)
+	if err := filingOnly.ensureTemplate(t.Context(), base, name); err != nil {
+		t.Fatalf("ensure module template: %v", err)
+	}
+	assertTemplatePublished(t, base, staging, name)
+	u, err := provision(t, base, name)
+	if err != nil {
+		t.Fatalf("clone module template: %v", err)
+	}
+	conn := connectBoundaryURL(t, u)
+	var filing, accounting bool
+	if err := conn.QueryRow(t.Context(),
+		`SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'filing'),
+		        EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'accounting')`,
+	).Scan(&filing, &accounting); err != nil {
+		t.Fatalf("look up module schemas: %v", err)
+	}
+	if !filing || accounting {
+		t.Fatalf("module clone filing=%v accounting=%v, want filing only", filing, accounting)
+	}
+}
+
+func TestTrimTemplateRejectsBadConnections(t *testing.T) {
+	t.Parallel()
+	if err := trimTemplate(t.Context(), "://not-a-url"); err == nil {
+		t.Fatal("trimTemplate with malformed URL = nil, want error")
+	}
+	if err := trimTemplate(t.Context(), "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"); err == nil {
+		t.Fatal("trimTemplate against a closed port = nil, want error")
+	}
+}
+
 func TestDropDatabaseUnreachable(t *testing.T) {
 	t.Parallel()
 	base := "postgres://nobody@127.0.0.1:1/nope?sslmode=disable"

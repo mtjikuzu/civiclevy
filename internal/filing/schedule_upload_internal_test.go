@@ -51,6 +51,13 @@ func f4jInternalCSV(t *testing.T, pack *countrypack.Pack, count int) string {
 	return builder.String()
 }
 
+func TestInsertStagedUploadRowsEmptyIsNoOp(t *testing.T) {
+	t.Parallel()
+	if err := insertStagedUploadRows(t.Context(), nil, "upload-empty", nil); err != nil {
+		t.Fatalf("insertStagedUploadRows with no rows = %v, want nil", err)
+	}
+}
+
 func f4jInternalService(t *testing.T) (*ReturnService, string) {
 	t.Helper()
 	st := openF3cInternalFilingStore(t)

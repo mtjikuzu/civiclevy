@@ -52,7 +52,7 @@ func makerA() auth.Principal {
 
 func newTimelineStore(t *testing.T) *store.Store {
 	t.Helper()
-	return storetest.NewRegistry(t)
+	return storetest.New(t)
 }
 
 func writeTimelineHistory(t *testing.T, s *store.Store, at time.Time, r HistoryRecord) {

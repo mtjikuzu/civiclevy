@@ -343,6 +343,13 @@ func TestE2lVersionReferenceContext(t *testing.T) {
 	}
 }
 
+func TestE2lEmptyMutationRowsAreANoOp(t *testing.T) {
+	t.Parallel()
+	if err := insertMutationRows(t.Context(), nil, nil); err != nil {
+		t.Fatalf("insertMutationRows with no rows = %v, want nil", err)
+	}
+}
+
 func TestE2lManyPairsWriteInOrderAcrossInsertChunks(t *testing.T) {
 	t.Parallel()
 	s := storetest.NewRegistryAdmin(t)
