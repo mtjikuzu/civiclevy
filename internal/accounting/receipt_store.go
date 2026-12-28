@@ -76,6 +76,33 @@ func periodEarmark(start, end string) string {
 	return "period:" + start + "/" + end
 }
 
+// recordBankEntryReference stores the optional entry reference from version 2
+// on the receipt's cash line and lets automatic matching use it immediately.
+func (p journalPoster) recordBankEntryReference(ctx context.Context, tx pgx.Tx, entryID int64, r *receiptPosting) error {
+	if r.BankEntryReference == "" {
+		return nil
+	}
+	ledgerAccount, ok := bankLedgerAccount(p.pack, r.BankAccount)
+	if !ok {
+		return errUnknownBank
+	}
+	if err := lockBankAccount(ctx, tx, r.BankAccount); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO cash_reference (line_id, bank_reference, added_by)
+		SELECT l.id, $2, $3 FROM ledger_line l
+		WHERE l.entry_id = $1 AND l.ledger_account = $4
+		  AND l.bank_account = $5 AND l.side = 'debit'`,
+		entryID, r.BankEntryReference, paymentcontract.Source, ledgerAccount, r.BankAccount)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("receipt cash line missing for bank entry reference")
+	}
+	return matchBankAccount(ctx, tx, p.pack, r.BankAccount, paymentcontract.Source)
+}
+
 func (r PaymentCleared) insertReceipt(ctx context.Context, tx pgx.Tx, entryID, creditID int64, v receiptValue, earmarkResult string) (string, error) {
 	var ref string
 	var t PaymentTarget

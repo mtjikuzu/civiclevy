@@ -179,6 +179,23 @@ func checkHandoffFixture[T any](t *testing.T, action string, built any, data jso
 	checkAccountingFixture(t, "handoff", action, map[string]any{"builder": built, "outbox": data, "parser": parsed})
 }
 
+func schemaMarkerMatches(t *testing.T, property map[string]any, want any) bool {
+	t.Helper()
+	if value, ok := property["const"]; ok {
+		return valuesEqual(value, want)
+	}
+	values, ok := property["enum"].([]any)
+	if !ok {
+		t.Fatalf("schema marker has neither const nor enum: %v", property)
+	}
+	for _, value := range values {
+		if valuesEqual(value, want) {
+			return true
+		}
+	}
+	return false
+}
+
 func checkAccountingFixture(t *testing.T, directory, action string, stages map[string]any) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", directory, action+".json"))
@@ -190,7 +207,7 @@ func checkAccountingFixture(t *testing.T, directory, action string, stages map[s
 	schema := schemaMap(t, spec, asString(t, want["schema_id"]))
 	properties := asMap(t, schema["properties"])
 	for _, key := range []string{"schema_id", "schema_version"} {
-		if !valuesEqual(asMap(t, properties[key])["const"], want[key]) {
+		if !schemaMarkerMatches(t, asMap(t, properties[key]), want[key]) {
 			t.Errorf("%s: %s disagrees with fixture", action, key)
 		}
 	}

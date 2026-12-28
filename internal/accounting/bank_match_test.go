@@ -300,11 +300,15 @@ func TestMatchLineReportsQueryFailure(t *testing.T) {
 	m := matchingSetup(t)
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	err := m.service.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
-		matcher := bankMatcher{tx: tx, ledgerAccount: "1010", tolerance: 1, actor: matchTreasuryID}
-		return matcher.matchLine(cancelled, unmatchedStatementLine{id: 1, valueOn: matchValueDate, amountMinor: 1})
-	})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled query error = %v", err)
+	for _, reference := range []string{"", matchEntryRef} {
+		err := m.service.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
+			matcher := bankMatcher{tx: tx, ledgerAccount: "1010", bankAccount: matchBank,
+				tolerance: 1, actor: matchTreasuryID}
+			return matcher.matchLine(cancelled, unmatchedStatementLine{id: 1, entryReference: reference,
+				valueOn: matchValueDate, amountMinor: 1})
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled query error for %q = %v", reference, err)
+		}
 	}
 }
