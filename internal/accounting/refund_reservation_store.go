@@ -60,12 +60,17 @@ func (r refundRequest) update(ctx context.Context, tx pgx.Tx, next string) error
 	return err
 }
 
-type refundCredit struct{ id, available int64 }
+type refundCredit struct {
+	id, available                            int64
+	creditReference, origin, originReference string
+	held                                     bool
+}
 
 // Use unrestricted credit first. Reserve performs the final hold check
 // if the amount would need a credit under verification.
 func refundCredits(ctx context.Context, tx pgx.Tx, accountID int64) ([]refundCredit, error) {
-	rows, err := tx.Query(ctx, `SELECT c.id,b.available_minor
+	rows, err := tx.Query(ctx, `SELECT c.id,c.credit_reference,b.available_minor,c.origin,c.origin_reference,
+		h.credit_id IS NOT NULL
 		FROM credit c JOIN credit_balance b ON b.credit_id=c.id
 		LEFT JOIN accounting.hold h ON h.credit_id=c.id AND h.state='active'
 		WHERE c.account_id=$1 AND c.earmark IS NULL AND b.available_minor>0
@@ -75,7 +80,7 @@ func refundCredits(ctx context.Context, tx pgx.Tx, accountID int64) ([]refundCre
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (refundCredit, error) {
 		var c refundCredit
-		err := row.Scan(&c.id, &c.available)
+		err := row.Scan(&c.id, &c.creditReference, &c.available, &c.origin, &c.originReference, &c.held)
 		return c, err
 	})
 }
