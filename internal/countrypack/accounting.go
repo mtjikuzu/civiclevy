@@ -39,6 +39,7 @@ type AccountingPolicy struct {
 	BankReconciliation BankReconciliationPolicy `json:"bankReconciliation"`
 	PostingRules       []PostingRule            `json:"postingRules"`
 	Allocation         AllocationPolicy         `json:"allocation"`
+	Plans              PlansPolicy              `json:"plans"`
 	Statements         StatementPolicy          `json:"statements"`
 	Holds              map[string]HoldPolicy    `json:"holds"`
 	Locks              LockPolicy               `json:"locks"`
@@ -295,6 +296,9 @@ func (b BankReconciliationPolicy) validate(p *Pack) error {
 
 func (p *Pack) validateAllocationAndStatements() error {
 	if err := p.Accounting.Allocation.validate(p.Accounting.Chart); err != nil {
+		return err
+	}
+	if err := p.Accounting.Plans.validate(); err != nil {
 		return err
 	}
 	return p.Accounting.Statements.validate()

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/allocation"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -26,12 +27,18 @@ var planAllocatableComponents = strings.Replace(allocatableComponents,
 
 // planAllocationOrder spends the instalments in due order. Within an
 // instalment the pack's component order decides between interest and capital,
-// so both of one instalment clear before the next instalment is touched.
+// so both of one instalment clear before the next instalment is touched. When
+// the pack takes principal first, every instalment's capital clears in due
+// order before any plan interest.
 func (p journalPoster) planAllocationOrder() allocation.Policy {
-	return allocation.Policy{
+	order := allocation.Policy{
 		Tiers:          []allocation.Tier{allocation.DueDate},
 		ComponentOrder: p.pack.Accounting.Allocation.ComponentOrder,
 	}
+	if p.pack.Accounting.Plans.EffectiveAllocation() == countrypack.PlanAllocationPrincipalFirst {
+		order.LeadComponent = planCapitalComponent
+	}
+	return order
 }
 
 // activePlan reports whether a plan is booked and still active on the account.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -27,7 +28,14 @@ const (
 
 func creditReallocationSetup(t *testing.T) (requestFixture, assessmentFixture) {
 	t.Helper()
-	p := newAssessmentFixture(t)
+	return creditReallocationSetupWith(t, func(*countrypack.Pack) {})
+}
+
+func creditReallocationSetupWith(t *testing.T, configure func(*countrypack.Pack)) (requestFixture, assessmentFixture) {
+	t.Helper()
+	p := assessmentFixture{Fixtures: acctest.New(t)}
+	configure(p.Pack)
+	p.setupAssessment(t, p.Clock)
 	if _, err := p.store.Exec(t.Context(),
 		`INSERT INTO registration_view VALUES ($1,'vat',$2,'A','active','active',1)`, p.Registration, p.Taxpayer); err != nil {
 		t.Fatal(err)

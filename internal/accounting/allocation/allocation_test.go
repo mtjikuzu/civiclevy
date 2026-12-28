@@ -207,6 +207,7 @@ func TestRejectsAmbiguousOrInvalidInputsBeforeApplyingCredit(t *testing.T) {
 		{"repeated component", nil, unit, Policy{ComponentOrder: []string{tax, tax}}},
 		{"unknown tier", nil, unit, Policy{Tiers: []Tier{"oldest"}}},
 		{"repeated tier", nil, unit, Policy{Tiers: []Tier{DueDate, DueDate}}},
+		{"unranked lead component", nil, unit, Policy{ComponentOrder: []string{tax}, LeadComponent: penalty}},
 	} {
 		if got, err := Allocate(tc.open, tc.credit, tc.policy); err == nil || len(got.Allocations) != 0 {
 			t.Errorf("%s: got %+v, %v", tc.name, got, err)
