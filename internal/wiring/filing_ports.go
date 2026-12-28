@@ -8,6 +8,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -105,45 +106,20 @@ func (p *filingPorts) OutstandingReturns(ctx context.Context,
 	if err := p.requireStore("outstanding returns"); err != nil {
 		return nil, err
 	}
-	if err := requireFilingReadQuery("outstanding returns", query); err != nil {
+	items, err := (&filing.OutstandingReturnsQuery{Store: p.store}).OutstandingReturns(
+		ctx, query.Taxpayer, query.TaxType, query.Through)
+	if err != nil {
 		return nil, err
 	}
-	if !registration.ValidDay(query.Through) {
-		return nil, fmt.Errorf("filing outstanding returns through date %q is invalid", query.Through)
+	return registrationOutstandingReturns(items), nil
+}
+
+func registrationOutstandingReturns(items []filing.OutstandingReturn) []registration.OutstandingReturn {
+	out := make([]registration.OutstandingReturn, 0, len(items))
+	for _, item := range items {
+		out = append(out, registration.OutstandingReturn(item))
 	}
-	rows, err := p.store.Query(ctx,
-		`SELECT o.reference, o.period_start, o.period_end,
-		        CASE WHEN o.extended_due_date <> '' THEN o.extended_due_date
-		             ELSE o.effective_due_date END AS due_date
-		 FROM obligation o
-		 JOIN registration_view rv
-		   ON rv.registration_reference = o.registration_reference
-		 WHERE rv.taxpayer_reference = $1
-		   AND rv.tax_type = $2
-		   AND o.state NOT IN ('filed', 'cancelled', 'waived')
-		   AND o.filed_return = ''
-		   AND (CASE WHEN o.extended_due_date <> '' THEN o.extended_due_date
-		             ELSE o.effective_due_date END) <= $3
-		 ORDER BY due_date, o.period_start, o.period_end, o.reference`,
-		query.Taxpayer, query.TaxType, query.Through)
-	if err != nil {
-		return nil, fmt.Errorf("read filing outstanding returns for %s/%s: %w",
-			query.Taxpayer, query.TaxType, err)
-	}
-	defer rows.Close()
-	items := make([]registration.OutstandingReturn, 0)
-	for rows.Next() {
-		var item registration.OutstandingReturn
-		if err := rows.Scan(&item.Obligation, &item.PeriodStart, &item.PeriodEnd,
-			&item.DueDate); err != nil {
-			return nil, fmt.Errorf("scan filing outstanding return: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate filing outstanding returns: %w", err)
-	}
-	return items, nil
+	return out
 }
 
 // UnpostedReturns lists accepted return versions for one taxpayer and tax type

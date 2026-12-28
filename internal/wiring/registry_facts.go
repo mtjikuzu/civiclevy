@@ -1,0 +1,197 @@
+package wiring
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/payments"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
+)
+
+var _ payments.RegistryFacts = (*RegistryFacts)(nil)
+
+type registryFactsService interface {
+	RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (registration.Snapshot, error)
+	AccountScopeForService(ctx context.Context, taxpayer string, actor domain.PrincipalID) (domain.PrincipalID, []registration.MandateSnapshot, error)
+	SellerVATStatusForService(ctx context.Context, number string) (string, error)
+	PayerDisplayNameForService(ctx context.Context, taxpayer string) (string, error)
+	OpenClosureRefundRequestsForService(ctx context.Context) ([]registration.DeregistrationRefundRequest, error)
+}
+
+var _ registryFactsService = (*registration.Service)(nil)
+
+// RegistryFacts adapts the registry's service reads for Payments.
+type RegistryFacts struct {
+	registry registryFactsService
+}
+
+// NewRegistryFacts builds the registry facts adapter over the registration
+// service.
+func NewRegistryFacts(registry registryFactsService) *RegistryFacts {
+	return &RegistryFacts{registry: registry}
+}
+
+func registryFactsAvailable(f *RegistryFacts, operation string) error {
+	if f == nil || f.registry == nil {
+		return errors.New("registry facts " + operation + " unavailable")
+	}
+	return nil
+}
+
+// Registration returns one registration's service snapshot, including its
+// office and segment.
+func (f *RegistryFacts) Registration(ctx context.Context,
+	registrationReference string,
+) (payments.RegistrationFacts, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.RegistrationFacts{}, err
+	}
+	if err := registryFactsAvailable(f, "registration"); err != nil {
+		return payments.RegistrationFacts{}, err
+	}
+	if strings.TrimSpace(registrationReference) == "" {
+		return payments.RegistrationFacts{}, errors.New("registry registration facts: registration reference is required")
+	}
+	snap, err := f.registry.RegistrationSnapshotForService(ctx,
+		"payments-facts:"+registrationReference, registrationReference)
+	if err != nil {
+		return payments.RegistrationFacts{}, err
+	}
+	return paymentsRegistrationFacts(snap), nil
+}
+
+func paymentsRegistrationFacts(snap registration.Snapshot) payments.RegistrationFacts {
+	out := payments.RegistrationFacts{
+		RegistrationReference: snap.RegistrationReference,
+		TaxpayerReference:     snap.TaxpayerReference,
+		TIN:                   snap.TIN,
+		Office:                snap.Office,
+		Segment:               snap.Segment,
+		OwnerPrincipal:        snap.OwnerPrincipal,
+		Eligibility:           snap.Eligibility,
+		Date:                  snap.Date,
+		Cutoff:                snap.Cutoff,
+	}
+	if snap.DatedFacts == nil {
+		return out
+	}
+	facts := snap.DatedFacts
+	out.TaxType = facts.Type
+	out.FIN = facts.FIN
+	out.ParentState = facts.ParentState
+	out.State = facts.State
+	out.Frequency = facts.Frequency
+	out.EffectiveStart = facts.EffectiveStart
+	out.EffectiveEnd = facts.EffectiveEnd
+	out.Dormant = facts.Dormant
+	out.Exempt = facts.Exempt
+	out.Revision = facts.Revision
+	return out
+}
+
+// AccountScope returns the current owner and only this actor's verified
+// mandates for one taxpayer.
+func (f *RegistryFacts) AccountScope(ctx context.Context, taxpayer string,
+	actor domain.PrincipalID,
+) (payments.AccountScope, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.AccountScope{}, err
+	}
+	if err := registryFactsAvailable(f, "account scope"); err != nil {
+		return payments.AccountScope{}, err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return payments.AccountScope{}, errors.New("registry account scope: taxpayer reference is required")
+	}
+	owner, mandates, err := f.registry.AccountScopeForService(ctx, taxpayer, actor)
+	if err != nil {
+		return payments.AccountScope{}, err
+	}
+	return paymentsAccountScope(owner, mandates), nil
+}
+
+func paymentsAccountScope(owner domain.PrincipalID,
+	mandates []registration.MandateSnapshot,
+) payments.AccountScope {
+	out := payments.AccountScope{
+		Owner:    owner,
+		Mandates: make([]payments.AccountMandate, 0, len(mandates)),
+	}
+	for _, mandate := range mandates {
+		out.Mandates = append(out.Mandates, payments.AccountMandate{
+			Reference:               mandate.MandateReference,
+			Client:                  mandate.ClientReference,
+			Representative:          mandate.RepresentativeReference,
+			RepresentativePrincipal: domain.PrincipalID(mandate.RepresentativePrincipal),
+			Actions:                 slices.Clone(mandate.Actions),
+			TaxTypes:                slices.Clone(mandate.TaxTypes),
+			ValidFrom:               mandate.ValidFrom,
+			ValidUntil:              mandate.ValidUntil,
+			State:                   mandate.State,
+			EndedAt:                 mandate.EndedAt,
+			Revision:                mandate.Revision,
+		})
+	}
+	return out
+}
+
+// SellerVATStatus returns a seller's VAT status by VAT registration number.
+func (f *RegistryFacts) SellerVATStatus(ctx context.Context,
+	registrationNumber string,
+) (payments.VATStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := registryFactsAvailable(f, "seller VAT status"); err != nil {
+		return "", err
+	}
+	status, err := f.registry.SellerVATStatusForService(ctx, registrationNumber)
+	if err != nil {
+		return "", err
+	}
+	return payments.VATStatus(status), nil
+}
+
+// PayerDisplayName returns a payer's display name masked with protected.Name.
+func (f *RegistryFacts) PayerDisplayName(ctx context.Context, taxpayer string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := registryFactsAvailable(f, "payer display name"); err != nil {
+		return "", err
+	}
+	return f.registry.PayerDisplayNameForService(ctx, taxpayer)
+}
+
+// OpenClosureRefundRequests lists the closure refund requests the registry has
+// raised and not yet confirmed.
+func (f *RegistryFacts) OpenClosureRefundRequests(ctx context.Context) ([]payments.ClosureRefundRequest, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := registryFactsAvailable(f, "open closure refund requests"); err != nil {
+		return nil, err
+	}
+	requests, err := f.registry.OpenClosureRefundRequestsForService(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return paymentsClosureRefundRequests(requests), nil
+}
+
+func paymentsClosureRefundRequests(requests []registration.DeregistrationRefundRequest) []payments.ClosureRefundRequest {
+	out := make([]payments.ClosureRefundRequest, 0, len(requests))
+	for _, request := range requests {
+		out = append(out, payments.ClosureRefundRequest{
+			CaseReference:   request.CaseReference,
+			Registration:    request.Registration,
+			RefundReference: request.Reference,
+			TaxType:         request.TaxType,
+			Amount:          request.Amount,
+		})
+	}
+	return out
+}
