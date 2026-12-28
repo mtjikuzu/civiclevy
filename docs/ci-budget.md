@@ -251,13 +251,15 @@ and the same per-test writes repeated across packages.
   registry template.
 
 **Measured after.** On pull request
-[#615](https://github.com/mtjikuzu/civiclevy/pull/615), final commit
-`5c85b9a4`, the build job on an AMD EPYC 9V74 runner took 408 seconds:
+[#615](https://github.com/mtjikuzu/civiclevy/pull/615), final code commit
+`5c85b9a4`, the build job took 408 seconds on an AMD EPYC 9V74 runner and
+489 seconds on an AMD EPYC 7763 runner:
 
 | Run | Runner CPU | Full job | `go test` | Scan |
 | --- | --- | ---: | ---: | ---: |
 | [Before, main](https://github.com/mtjikuzu/civiclevy/actions/runs/52188576476/job/161382653321) | AMD EPYC 7763 | 591 | 330 | 203 |
 | [After, PR #615](https://github.com/mtjikuzu/civiclevy/actions/runs/52224616600/job/161498245404) | AMD EPYC 9V74 | 408 | 236 | 124 |
+| [After, PR #615](https://github.com/mtjikuzu/civiclevy/actions/runs/52225788520/job/161501981344) | AMD EPYC 7763 | 489 | 297 | 154 |
 
 The slowest packages on the after run were `internal/registration` at 143.9
 seconds, `internal/filing` at 67.6, `test/e2e` at 61.1,
