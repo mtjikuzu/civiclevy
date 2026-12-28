@@ -72,8 +72,33 @@ func scopeMetaFor(ctx context.Context, conn *pgx.Conn, base string, scope templa
 	return entry.meta, entry.err
 }
 
+type slotTable struct {
+	name  string
+	ident string
+}
+
 func captureGuardMeta(ctx context.Context, conn *pgx.Conn) (*guardMeta, error) {
-	m := &guardMeta{goose: map[string]bool{}, seed: map[string][]byte{}, seqByTable: map[string][]string{}}
+	m := &guardMeta{
+		goose:      map[string]bool{},
+		seed:       map[string][]byte{},
+		seqByTable: map[string][]string{},
+	}
+	tables, err := listSlotTables(ctx, conn)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range tables {
+		if err := captureSlotTable(ctx, conn, m, t); err != nil {
+			return nil, err
+		}
+	}
+	if err := captureSlotSequences(ctx, conn, m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func listSlotTables(ctx context.Context, conn *pgx.Conn) ([]slotTable, error) {
 	rows, err := conn.Query(ctx, `
 		SELECT n.nspname, c.relname
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -84,36 +109,40 @@ func captureGuardMeta(ctx context.Context, conn *pgx.Conn) (*guardMeta, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list slot tables: %w", err)
 	}
-	type tbl struct{ schema, name, ident string }
-	var tables []tbl
+	defer rows.Close()
+	var tables []slotTable
 	for rows.Next() {
-		var t tbl
-		if err := rows.Scan(&t.schema, &t.name); err != nil {
-			rows.Close()
+		var schema, name string
+		if err := rows.Scan(&schema, &name); err != nil {
 			return nil, err
 		}
-		t.ident = pgx.Identifier{t.schema, t.name}.Sanitize()
-		tables = append(tables, t)
+		tables = append(tables, slotTable{
+			name:  name,
+			ident: pgx.Identifier{schema, name}.Sanitize(),
+		})
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for _, t := range tables {
-		if t.name == "goose_db_version" {
-			m.goose[strings.ToLower(t.ident)] = true
-			continue
-		}
-		var buf bytes.Buffer
-		if _, err := conn.PgConn().CopyTo(ctx, &buf, "COPY (SELECT * FROM "+t.ident+") TO STDOUT"); err != nil {
-			return nil, fmt.Errorf("snapshot %s: %w", t.ident, err)
-		}
-		if buf.Len() > 0 {
-			m.seed[strings.ToLower(t.ident)] = append([]byte(nil), buf.Bytes()...)
-		}
-	}
+	return tables, rows.Err()
+}
 
-	seqRows, err := conn.Query(ctx, `
+func captureSlotTable(ctx context.Context, conn *pgx.Conn, m *guardMeta, t slotTable) error {
+	key := strings.ToLower(t.ident)
+	if t.name == "goose_db_version" {
+		m.goose[key] = true
+		return nil
+	}
+	var buf bytes.Buffer
+	if _, err := conn.PgConn().CopyTo(ctx, &buf,
+		"COPY (SELECT * FROM "+t.ident+") TO STDOUT"); err != nil {
+		return fmt.Errorf("snapshot %s: %w", t.ident, err)
+	}
+	if buf.Len() > 0 {
+		m.seed[key] = append([]byte(nil), buf.Bytes()...)
+	}
+	return nil
+}
+
+func captureSlotSequences(ctx context.Context, conn *pgx.Conn, m *guardMeta) error {
+	rows, err := conn.Query(ctx, `
 		SELECT DISTINCT ON (s.schemaname, s.sequencename)
 		       s.schemaname, s.sequencename, s.start_value, s.last_value,
 		       onsp.nspname, o.relname
@@ -130,42 +159,43 @@ func captureGuardMeta(ctx context.Context, conn *pgx.Conn) (*guardMeta, error) {
 		  AND s.schemaname <> $1
 		ORDER BY s.schemaname, s.sequencename, d.deptype`, guardSchema)
 	if err != nil {
-		return nil, fmt.Errorf("list slot sequences: %w", err)
+		return fmt.Errorf("list slot sequences: %w", err)
 	}
-	for seqRows.Next() {
-		var schema, name string
-		var start int64
-		var last *int64
-		var ownerSchema, ownerTable *string
-		if err := seqRows.Scan(&schema, &name, &start, &last, &ownerSchema, &ownerTable); err != nil {
-			seqRows.Close()
-			return nil, err
+	defer rows.Close()
+	for rows.Next() {
+		if err := captureSequenceRow(rows, m); err != nil {
+			return err
 		}
-		value, called := start, false
-		if last != nil {
-			value, called = *last, true
-		}
-		ident := pgx.Identifier{schema, name}.Sanitize()
-		stmt := fmt.Sprintf("SELECT setval(%s, %d, %t)", quoteLiteral(ident), value, called)
-		if ownerSchema == nil || ownerTable == nil {
-			m.seqUnowned = append(m.seqUnowned, stmt)
-			continue
-		}
-		key := strings.ToLower(pgx.Identifier{*ownerSchema, *ownerTable}.Sanitize())
-		m.seqByTable[key] = append(m.seqByTable[key], stmt)
 	}
-	seqRows.Close()
-	if err := seqRows.Err(); err != nil {
-		return nil, err
+	return rows.Err()
+}
+
+func captureSequenceRow(rows pgx.Rows, m *guardMeta) error {
+	var schema, name string
+	var start int64
+	var last *int64
+	var ownerSchema, ownerTable *string
+	if err := rows.Scan(&schema, &name, &start, &last, &ownerSchema, &ownerTable); err != nil {
+		return err
 	}
-	return m, nil
+	value, called := start, false
+	if last != nil {
+		value, called = *last, true
+	}
+	ident := pgx.Identifier{schema, name}.Sanitize()
+	stmt := fmt.Sprintf("SELECT setval(%s, %d, %t)", quoteLiteral(ident), value, called)
+	if ownerSchema == nil || ownerTable == nil {
+		m.seqUnowned = append(m.seqUnowned, stmt)
+		return nil
+	}
+	key := strings.ToLower(pgx.Identifier{*ownerSchema, *ownerTable}.Sanitize())
+	m.seqByTable[key] = append(m.seqByTable[key], stmt)
+	return nil
 }
 
 func quoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
-
-func lowerIdent(ident string) string { return strings.ToLower(ident) }
 
 type slot struct {
 	pool     *slotPool
@@ -194,6 +224,7 @@ var (
 )
 
 func acquireSlot(t *testing.T, scope templateScope, variant string) (string, bool, error) {
+	t.Helper()
 	s, pooled, err := acquireSlotRecord(t, scope, variant, nil)
 	if pooled && err == nil {
 		return s.url, true, nil
@@ -203,16 +234,10 @@ func acquireSlot(t *testing.T, scope templateScope, variant string) (string, boo
 
 func acquireSlotRecord(t *testing.T, scope templateScope, variant string, opts []store.Option) (*slot, bool, error) {
 	t.Helper()
-	base := baseURL(t)
-	key := fmt.Sprintf("%s|%d|%s", base, scope, variant)
-	slotPoolsMu.Lock()
-	pool := slotPools[key]
-	if pool == nil {
-		pool = &slotPool{base: base, scope: scope, variant: variant}
-		slotPools[key] = pool
+	pool, err := poolFor(baseURL(t), scope, variant)
+	if err != nil {
+		return nil, true, err
 	}
-	slotPoolsMu.Unlock()
-
 	ctx := t.Context()
 	s, err := pool.get(ctx)
 	if errors.Is(err, errNoPool) {
@@ -221,38 +246,57 @@ func acquireSlotRecord(t *testing.T, scope templateScope, variant string, opts [
 	if err != nil {
 		return nil, true, err
 	}
-	if s.cached != nil {
-		if _, err := s.cached.Exec(ctx, "SELECT 1"); err != nil {
-			s.cached.Close()
-			s.cached = nil
-		} else {
-			s.cached.FlushTableStatistics(ctx)
-		}
-	}
-	if err := pool.prepare(ctx, s); err != nil {
-		// The previous test may have left an open session or an unexpected
-		// state. Replace the slot once with a fresh clone.
-		if rerr := pool.rebuild(ctx, s); rerr != nil {
-			return nil, true, errors.Join(err, rerr)
-		}
-		if perr := pool.prepare(ctx, s); perr != nil {
-			return nil, true, perr
-		}
-	}
-	if variant != "url" {
-		if s.cached == nil {
-			st, err := store.New(ctx, s.url, opts...)
-			if err != nil {
-				pool.release(s)
-				return nil, true, err
-			}
-			s.cached = st
-		}
+	if err := reuseSlot(ctx, pool, s, opts); err != nil {
+		return nil, true, err
 	}
 	t.Cleanup(func() {
 		pool.release(s)
 	})
 	return s, true, nil
+}
+
+func poolFor(base string, scope templateScope, variant string) (*slotPool, error) {
+	key := fmt.Sprintf("%s|%d|%s", base, scope, variant)
+	slotPoolsMu.Lock()
+	defer slotPoolsMu.Unlock()
+	pool := slotPools[key]
+	if pool == nil {
+		pool = &slotPool{base: base, scope: scope, variant: variant}
+		slotPools[key] = pool
+	}
+	return pool, nil
+}
+
+func reuseSlot(ctx context.Context, pool *slotPool, s *slot, opts []store.Option) error {
+	if s.cached != nil && !cachedStoreUsable(ctx, s.cached) {
+		s.cached.Close()
+		s.cached = nil
+	}
+	if err := pool.prepare(ctx, s); err != nil {
+		// The previous test may have left an open session or an unexpected
+		// state. Replace the slot once with a fresh clone.
+		if rerr := pool.rebuild(ctx, s); rerr != nil {
+			return errors.Join(err, rerr)
+		}
+	}
+	if pool.variant == "url" || s.cached != nil {
+		return nil
+	}
+	st, err := store.New(ctx, s.url, opts...)
+	if err != nil {
+		pool.release(s)
+		return err
+	}
+	s.cached = st
+	return nil
+}
+
+func cachedStoreUsable(ctx context.Context, st *store.Store) bool {
+	if _, err := st.Exec(ctx, "SELECT 1"); err != nil {
+		return false
+	}
+	st.FlushTableStatistics(ctx)
+	return true
 }
 
 func (scope templateScope) setupStore(t *testing.T, admin bool, opts ...store.Option) (*store.Store, error) {
@@ -452,10 +496,11 @@ func readStats(ctx context.Context, conn *pgx.Conn) (map[string]int64, error) {
 }
 
 func waitForClosedSessions(ctx context.Context, conn *pgx.Conn) error {
-	deadline := time.Now().Add(200 * time.Millisecond)
+	waitCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
 	for {
 		var others int
-		if err := conn.QueryRow(ctx, `
+		if err := conn.QueryRow(waitCtx, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid()
 			  AND coalesce(application_name, '') <> 'civiclevy_test_pool'`).Scan(&others); err != nil {
@@ -464,7 +509,7 @@ func waitForClosedSessions(ctx context.Context, conn *pgx.Conn) error {
 		if others == 0 {
 			return nil
 		}
-		if time.Now().After(deadline) {
+		if waitCtx.Err() != nil {
 			return fmt.Errorf("%d test session(s) still connected", others)
 		}
 		time.Sleep(time.Millisecond)
@@ -475,12 +520,8 @@ func (p *slotPool) prepare(ctx context.Context, s *slot) error {
 	if s.reset == nil {
 		return errors.New("slot reset connection missing")
 	}
-	marker, err := readMarker(ctx, s.reset)
-	if err != nil {
+	if err := checkMarker(ctx, s.reset, s.marker); err != nil {
 		return err
-	}
-	if marker != s.marker {
-		return errors.New("schema changed")
 	}
 	if s.cached == nil {
 		if err := waitForClosedSessions(ctx, s.reset); err != nil {
@@ -491,54 +532,105 @@ func (p *slotPool) prepare(ctx context.Context, s *slot) error {
 	if err != nil {
 		return err
 	}
+	dirty, err := s.dirtyTables(current)
+	if err != nil {
+		return err
+	}
+	if err := resetDirtyTables(ctx, s, dirty); err != nil {
+		return err
+	}
+	if err := resetChangedSequences(ctx, s, dirty); err != nil {
+		return err
+	}
+	return refreshStats(ctx, s)
+}
+
+func checkMarker(ctx context.Context, conn *pgx.Conn, want string) error {
+	marker, err := readMarker(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if marker != want {
+		return errors.New("schema changed")
+	}
+	return nil
+}
+
+func (s *slot) dirtyTables(current map[string]int64) ([]string, error) {
 	var dirty []string
 	for name, n := range current {
-		if old, ok := s.stats[name]; !ok || old != n {
-			if s.meta.goose[lowerIdent(pgx.Identifier{strings.SplitN(name, ".", 2)[0], strings.SplitN(name, ".", 2)[1]}.Sanitize())] {
-				return errors.New("goose table changed")
-			}
-			dirty = append(dirty, pgx.Identifier{strings.SplitN(name, ".", 2)[0], strings.SplitN(name, ".", 2)[1]}.Sanitize())
+		old, ok := s.stats[name]
+		if ok && old == n {
+			continue
+		}
+		schema, table, ok := strings.Cut(name, ".")
+		if !ok {
+			continue
+		}
+		ident := pgx.Identifier{schema, table}.Sanitize()
+		if s.meta.goose[strings.ToLower(ident)] {
+			return nil, errors.New("goose table changed")
+		}
+		dirty = append(dirty, ident)
+	}
+	return dirty, nil
+}
+
+func resetDirtyTables(ctx context.Context, s *slot, dirty []string) error {
+	if len(dirty) == 0 {
+		return nil
+	}
+	var stmt strings.Builder
+	stmt.WriteString("BEGIN;\n")
+	for _, ident := range dirty {
+		stmt.WriteString("DELETE FROM ")
+		stmt.WriteString(ident)
+		stmt.WriteString(";\n")
+	}
+	stmt.WriteString("COMMIT;")
+	if _, err := s.reset.Exec(ctx, stmt.String()); err != nil {
+		return fmt.Errorf("clear dirty slot rows: %w", err)
+	}
+	for _, ident := range dirty {
+		if err := restoreSeedTable(ctx, s.reset, ident, s.meta.seed[strings.ToLower(ident)]); err != nil {
+			return err
 		}
 	}
-	if len(dirty) > 0 {
-		var stmt strings.Builder
-		stmt.WriteString("BEGIN;\n")
-		for _, ident := range dirty {
-			stmt.WriteString("DELETE FROM ")
-			stmt.WriteString(ident)
-			stmt.WriteString(";\n")
-		}
-		stmt.WriteString("COMMIT;")
-		if _, err := s.reset.Exec(ctx, stmt.String()); err != nil {
-			return fmt.Errorf("clear dirty slot rows: %w", err)
-		}
-		for _, ident := range dirty {
-			seed, ok := s.meta.seed[lowerIdent(ident)]
-			if !ok {
-				continue
-			}
-			reader := io.NopCloser(bytes.NewReader(seed))
-			if _, err := s.reset.PgConn().CopyFrom(ctx, reader, "COPY "+ident+" FROM STDIN"); err != nil {
-				return fmt.Errorf("restore seeded rows to %s: %w", ident, err)
-			}
-		}
+	return nil
+}
+
+func restoreSeedTable(ctx context.Context, conn *pgx.Conn, ident string, seed []byte) error {
+	if len(seed) == 0 {
+		return nil
 	}
+	reader := io.NopCloser(bytes.NewReader(seed))
+	if _, err := conn.PgConn().CopyFrom(ctx, reader, "COPY "+ident+" FROM STDIN"); err != nil {
+		return fmt.Errorf("restore seeded rows to %s: %w", ident, err)
+	}
+	return nil
+}
+
+func resetChangedSequences(ctx context.Context, s *slot, dirty []string) error {
 	seqs := append([]string(nil), s.meta.seqUnowned...)
 	for _, ident := range dirty {
-		seqs = append(seqs, s.meta.seqByTable[lowerIdent(ident)]...)
+		seqs = append(seqs, s.meta.seqByTable[strings.ToLower(ident)]...)
 	}
-	if len(seqs) > 0 {
-		if _, err := s.reset.Exec(ctx, strings.Join(seqs, ";\n")+";"); err != nil {
-			return fmt.Errorf("reset slot sequences: %w", err)
-		}
+	if len(seqs) == 0 {
+		return nil
 	}
+	if _, err := s.reset.Exec(ctx, strings.Join(seqs, ";\n")+";"); err != nil {
+		return fmt.Errorf("reset slot sequences: %w", err)
+	}
+	return nil
+}
+
+func refreshStats(ctx context.Context, s *slot) error {
 	if _, err := s.reset.Exec(ctx, "SELECT pg_stat_force_next_flush()"); err != nil {
 		return fmt.Errorf("flush slot statistics: %w", err)
 	}
-	if s.stats, err = readStats(ctx, s.reset); err != nil {
-		return err
-	}
-	return nil
+	var err error
+	s.stats, err = readStats(ctx, s.reset)
+	return err
 }
 
 func (p *slotPool) rebuild(ctx context.Context, s *slot) error {
@@ -549,16 +641,18 @@ func (p *slotPool) rebuild(ctx context.Context, s *slot) error {
 }
 
 func (p *slotPool) destroySlot(ctx context.Context, s *slot) error {
+	dropCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	if s.cached != nil {
 		s.cached.Close()
 		s.cached = nil
 	}
 	if s.reset != nil {
-		_ = s.reset.Close(context.Background())
+		_ = s.reset.Close(dropCtx)
 		s.reset = nil
 	}
 	s.url = ""
-	if err := DropDatabase(context.Background(), p.base, s.name, true, 30*time.Second); err != nil {
+	if err := DropDatabase(dropCtx, p.base, s.name, true, 30*time.Second); err != nil {
 		return fmt.Errorf("drop pooled database %s: %w", s.name, err)
 	}
 	return nil
@@ -659,5 +753,5 @@ func slotLockKey(name string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("civiclevy_test_pool_slot:"))
 	_, _ = h.Write([]byte(name))
-	return int64(h.Sum64())
+	return int64(h.Sum64() >> 1) //nolint:gosec // advisory lock keys use only the low 63 bits
 }
