@@ -72,7 +72,13 @@ func refundInterestAmount(pack *countrypack.Pack, principal int64, rows []paymen
 }
 
 func packCoversRefundInterest(pack *countrypack.Pack, first, last string) bool {
-	return !((pack.ValidFrom != "" && first < pack.ValidFrom) || (pack.ValidUntil != "" && last > pack.ValidUntil))
+	if pack.ValidFrom != "" && first < pack.ValidFrom {
+		return false
+	}
+	if pack.ValidUntil != "" && last > pack.ValidUntil {
+		return false
+	}
+	return true
 }
 
 func refundInterestTotal(pack *countrypack.Pack, principal int64, ordered []paymentcontract.RefundInterestInterval) (*big.Rat, error) {

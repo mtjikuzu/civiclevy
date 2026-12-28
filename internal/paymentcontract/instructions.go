@@ -16,6 +16,10 @@ const (
 	TypePrefix = "io.civiclevy.payments."
 	// PurposeAdvance names a cleared payment earmarked for a tax period.
 	PurposeAdvance = "advance"
+	// RefundInterestAction names the refund interest instruction.
+	RefundInterestAction = "refund_interest_due"
+	// RefundInterestSchema identifies the refund interest payload.
+	RefundInterestSchema = "RefundInterestDue"
 )
 
 // Definition identifies the schema and allocates an empty destination for decoding.
@@ -36,7 +40,7 @@ func Instructions() map[string]Definition {
 		"refund_disbursed":             {"RefundDisbursed", func() Instruction { return &RefundDisbursed{} }},
 		"refund_failed":                {"RefundFailed", func() Instruction { return &Refund{} }},
 		"refund_recalled":              {"RefundRecalled", func() Instruction { return &Refund{} }},
-		"refund_interest_due":          {"RefundInterestDue", func() Instruction { return &RefundInterestDue{} }},
+		RefundInterestAction:           {RefundInterestSchema, func() Instruction { return &RefundInterestDue{} }},
 		"tourist_refund_paid":          {"TouristRefundPaid", func() Instruction { return &TouristRefundPaid{} }},
 		"payment_problem_reported":     {"PaymentProblemReported", func() Instruction { return &PaymentProblemReported{} }},
 		"plan_activated":               {"PlanActivated", func() Instruction { return &PlanActivated{} }},

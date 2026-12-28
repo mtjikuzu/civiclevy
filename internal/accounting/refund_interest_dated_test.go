@@ -54,8 +54,8 @@ func TestRefundInterestSpanOrdersAndCountsIntervals(t *testing.T) {
 
 func TestRefundInterestAmountSumsExactDailyFractions(t *testing.T) {
 	t.Parallel()
-	early := func(t *testing.T) domain.Decimal { return rateDecimal(t, "0.10") }
-	late := func(t *testing.T) domain.Decimal { return rateDecimal(t, "0.12") }
+	early := rateDecimal(t, "0.10")
+	late := rateDecimal(t, "0.12")
 	for _, tc := range []struct {
 		name      string
 		principal int64
@@ -66,26 +66,26 @@ func TestRefundInterestAmountSumsExactDailyFractions(t *testing.T) {
 		want      string
 	}{
 		{"one interval of five days", 12500_00, []paymentcontract.RefundInterestInterval{interestInterval("2026-02-06", "2026-02-10")},
-			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early(t)}}, "act_365", domain.HalfUp, "17.12"},
+			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early}}, "act_365", domain.HalfUp, "17.12"},
 		{"two intervals with a rate change", 12500_00, []paymentcontract.RefundInterestInterval{
 			interestInterval("2026-02-06", "2026-02-07"), interestInterval("2026-02-08", "2026-02-09"),
 		}, countrypack.DatedTable[domain.Decimal]{
-			{ID: "early", From: "2026-01-01", Until: "2026-02-08", Value: early(t)},
-			{ID: "late", From: "2026-02-08", Value: late(t)},
+			{ID: "early", From: "2026-01-01", Until: "2026-02-08", Value: early},
+			{ID: "late", From: "2026-02-08", Value: late},
 		}, "act_365", domain.HalfUp, "15.07"},
 		{"rate change inside one interval", 12500_00, []paymentcontract.RefundInterestInterval{interestInterval("2026-02-06", "2026-02-09")},
 			countrypack.DatedTable[domain.Decimal]{
-				{ID: "early", From: "2026-01-01", Until: "2026-02-08", Value: early(t)},
-				{ID: "late", From: "2026-02-08", Value: late(t)},
+				{ID: "early", From: "2026-01-01", Until: "2026-02-08", Value: early},
+				{ID: "late", From: "2026-02-08", Value: late},
 			}, "act_365", domain.HalfUp, "15.07"},
 		{"seven days rounds once", 12500_00, []paymentcontract.RefundInterestInterval{interestInterval("2026-02-04", "2026-02-10")},
-			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early(t)}}, "act_365", domain.HalfUp, "23.97"},
+			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early}}, "act_365", domain.HalfUp, "23.97"},
 		{"act 360", 12500_00, []paymentcontract.RefundInterestInterval{interestInterval("2026-02-06", "2026-02-07")},
-			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early(t)}}, "act_360", domain.HalfUp, "6.94"},
+			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early}}, "act_360", domain.HalfUp, "6.94"},
 		{"exact half rounds half up", 365, []paymentcontract.RefundInterestInterval{interestInterval("2026-02-06", "2026-02-10")},
-			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early(t)}}, "act_365", domain.HalfUp, "0.01"},
+			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early}}, "act_365", domain.HalfUp, "0.01"},
 		{"exact half rounds half even", 365, []paymentcontract.RefundInterestInterval{interestInterval("2026-02-06", "2026-02-10")},
-			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early(t)}}, "act_365", domain.HalfEven, "0.00"},
+			countrypack.DatedTable[domain.Decimal]{{ID: "flat", From: "2026-01-01", Value: early}}, "act_365", domain.HalfEven, "0.00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

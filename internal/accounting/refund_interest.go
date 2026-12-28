@@ -70,7 +70,7 @@ func (s RefundReservations) CreditInterest(ctx context.Context, service *Service
 		}
 		err = p.lockPayable(ctx)
 		if errors.Is(err, pgx.ErrNoRows) {
-			key := instructionKey{paymentcontract.Source, "refund_interest_due", p.reference}
+			key := instructionKey{paymentcontract.Source, paymentcontract.RefundInterestAction, p.reference}
 			return key.refuse(ctx, tx, eventID, "reservation_unknown", refundKind, now, s.PublishRefusal)
 		}
 		if err != nil || (len(p.intervals) == 0 && p.days <= p.previousDays) {
@@ -116,26 +116,8 @@ func RefundInterestHandler() MovementHandler {
 }
 
 func (p *refundInterestPosting) apply(ctx context.Context) error {
-	pack := p.poster.pack
-	if len(p.intervals) > 0 {
-		ordered, days, first, _, err := refundInterestSpan(p.intervals)
-		if err != nil {
-			return err
-		}
-		start, err := time.Parse(time.DateOnly, first)
-		if err != nil {
-			return err
-		}
-		p.intervals, p.days, p.from = ordered, days, &start
-	} else if p.from == nil {
-		// The first count ends on the instruction day, inclusive. Further
-		// counts extend this same interval, preserving earlier rate slices.
-		first := countrypack.StatutoryDayPlus(pack, p.at, 1-p.days)
-		start, err := time.Parse(time.DateOnly, first)
-		if err != nil {
-			return err
-		}
-		p.from = &start
+	if err := p.prepare(); err != nil {
+		return err
 	}
 	result, err := p.calculate()
 	if err != nil {
@@ -146,28 +128,73 @@ func (p *refundInterestPosting) apply(ctx context.Context) error {
 		return err
 	}
 	total := p.posted + credited
-	fields := []string{"delay_days"}
-	if p.previousDays == 0 {
-		fields = append(fields, "interest_from")
-	}
-	if credited > 0 {
-		amount, err := packMoney(pack, credited)
-		if err != nil {
-			return err
-		}
-		if err := p.post(ctx, result.CoversTo, amount); err != nil {
-			return err
-		}
-		fields = append(fields, amountMinorKey, "interest_minor")
+	fields, err := p.recordCredit(ctx, result, credited)
+	if err != nil {
+		return err
 	}
 	if err := p.update(ctx, total); err != nil {
 		return err
 	}
+	if err := p.recordDatedIntervals(ctx); err != nil {
+		return err
+	}
+	return p.replyAndAudit(ctx, result, total, credited, fields)
+}
+
+func (p *refundInterestPosting) prepare() error {
 	if len(p.intervals) > 0 {
-		if err := p.recordIntervals(ctx, p.revision+1); err != nil {
+		ordered, days, first, _, err := refundInterestSpan(p.intervals)
+		if err != nil {
 			return err
 		}
+		start, err := time.Parse(time.DateOnly, first)
+		if err != nil {
+			return err
+		}
+		p.intervals, p.days, p.from = ordered, days, &start
+		return nil
 	}
+	if p.from != nil {
+		return nil
+	}
+	// The first count ends on the instruction day, inclusive. Further
+	// counts extend this same interval, preserving earlier rate slices.
+	first := countrypack.StatutoryDayPlus(p.poster.pack, p.at, 1-p.days)
+	start, err := time.Parse(time.DateOnly, first)
+	if err != nil {
+		return err
+	}
+	p.from = &start
+	return nil
+}
+
+func (p *refundInterestPosting) recordCredit(ctx context.Context, result ChargeRequest, credited int64) ([]string, error) {
+	fields := []string{"delay_days"}
+	if p.previousDays == 0 {
+		fields = append(fields, "interest_from")
+	}
+	if credited <= 0 {
+		return fields, nil
+	}
+	amount, err := packMoney(p.poster.pack, credited)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.post(ctx, result.CoversTo, amount); err != nil {
+		return nil, err
+	}
+	return append(fields, amountMinorKey, "interest_minor"), nil
+}
+
+func (p *refundInterestPosting) recordDatedIntervals(ctx context.Context) error {
+	if len(p.intervals) == 0 {
+		return nil
+	}
+	return p.recordIntervals(ctx, p.revision+1)
+}
+
+func (p *refundInterestPosting) replyAndAudit(ctx context.Context, result ChargeRequest, total, credited int64, fields []string) error {
+	pack := p.poster.pack
 	reply, err := p.creditedReply(pack, total)
 	if err != nil {
 		return err
