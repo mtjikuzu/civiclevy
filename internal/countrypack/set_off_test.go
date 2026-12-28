@@ -16,8 +16,25 @@ func TestReferenceSetOffPolicy(t *testing.T) {
 	}
 	s := p.Accounting.SetOff
 	if !s.MandatoryBeforeRefund || !slices.Equal(s.AccountOrder, []string{TaxTypeIncome, TaxTypeVAT, TaxTypePAYE, TaxTypeCustomsExcise}) ||
-		!slices.Contains(s.ExcludedHolds, disputeHold) {
+		!slices.Contains(s.ExcludedHolds, disputeHold) || s.SkipStatuteBarred || s.Order != setOffOrderAccount ||
+		s.EffectiveOrder() != setOffOrderAccount {
 		t.Fatalf("unexpected set-off policy: %+v", s)
+	}
+}
+
+func TestSetOffPolicyDefaultsKeepAccountOrder(t *testing.T) {
+	t.Parallel()
+	p, err := loadMutated(t, func(m map[string]any) {
+		setOff := obj(obj(m, "accounting"), "setOff")
+		delete(setOff, "order")
+		delete(setOff, "skipStatuteBarred")
+	})
+	if err != nil {
+		t.Fatalf("load pack without optional set-off settings: %v", err)
+	}
+	s := p.Accounting.SetOff
+	if s.Order != "" || s.SkipStatuteBarred || s.EffectiveOrder() != setOffOrderAccount {
+		t.Fatalf("defaults changed set-off behaviour: %+v", s)
 	}
 }
 
@@ -38,6 +55,7 @@ func TestLoadRejectsInvalidSetOffPolicy(t *testing.T) {
 		{excluded, nil},
 		{excluded, []string{"unknown"}},
 		{excluded, []string{disputeHold, disputeHold}},
+		{"order", "newest_first"},
 	} {
 		_, err := loadMutated(t, func(m map[string]any) {
 			obj(obj(m, "accounting"), "setOff")[tc.field] = tc.value
@@ -45,5 +63,21 @@ func TestLoadRejectsInvalidSetOffPolicy(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "accounting.setOff."+tc.field) {
 			t.Errorf("%s = %v: got %v", tc.field, tc.value, err)
 		}
+	}
+}
+
+func TestSetOffPolicyAcceptsOldestDueFirst(t *testing.T) {
+	t.Parallel()
+	p, err := loadMutated(t, func(m map[string]any) {
+		setOff := obj(obj(m, "accounting"), "setOff")
+		setOff["order"] = setOffOrderOldestDueFirst
+		setOff["skipStatuteBarred"] = true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := p.Accounting.SetOff
+	if s.EffectiveOrder() != setOffOrderOldestDueFirst || !s.SkipStatuteBarred {
+		t.Fatalf("set-off policy = %+v", s)
 	}
 }

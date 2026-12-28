@@ -1,6 +1,7 @@
 package allocation
 
 import (
+	"errors"
 	"slices"
 	"testing"
 )
@@ -104,6 +105,90 @@ func TestSetOffListsPolicyExclusionsEvenWhenCreditRunsOut(t *testing.T) {
 		got.Residual != money(t, 0) || len(got.Excluded) != 1 || got.Excluded[0].Component != held ||
 		!slices.Equal(got.Excluded[0].HoldReferences, []string{"H2"}) {
 		t.Fatalf("plan = %+v, %v", got, err)
+	}
+}
+
+func TestSetOffSkipsStatuteBarredDebt(t *testing.T) {
+	t.Parallel()
+	older := debt(t, "A", vat, "OLD", 100)
+	older.DueDate = "2019-02-16"
+	newer := debt(t, "A", vat, "NEW", 100)
+	newer.DueDate = "2025-02-16"
+	for _, tc := range []struct {
+		name         string
+		skip         bool
+		wantRef      string
+		wantExcluded bool
+	}{
+		{"skips older than limitation", true, "NEW", true},
+		{"keeps barred debt when default is off", false, "OLD", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			policy := setOffPolicy()
+			if tc.skip {
+				policy.StatuteBarred = func(c Component) (bool, error) { return c.DueDate == older.DueDate, nil }
+			}
+			got, err := SetOff([]Component{older, newer}, nil, money(t, 100), policy)
+			if err != nil || len(got.Allocations) != 1 || got.Allocations[0].LiabilityReference != tc.wantRef ||
+				got.Residual != money(t, 0) || len(got.Excluded) != boolCount(tc.wantExcluded) {
+				t.Fatalf("plan = %+v, %v", got, err)
+			}
+			if tc.wantExcluded && (got.Excluded[0].Component != older || !got.Excluded[0].StatuteBarred || len(got.Excluded[0].HoldReferences) != 0) {
+				t.Fatalf("exclusion = %+v", got.Excluded[0])
+			}
+		})
+	}
+}
+
+func boolCount(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
+
+func TestSetOffOrdersDebtsAcrossAccounts(t *testing.T) {
+	t.Parallel()
+	march := debt(t, "B", vat, "MARCH", 1000_00)
+	march.DueDate = "2026-03-25"
+	january := debt(t, "A", income, "JANUARY", 1000_00)
+	january.DueDate = "2026-01-25"
+	for _, tc := range []struct {
+		name           string
+		oldestDueFirst bool
+		credit         int64
+		want           []string
+		residual       int64
+	}{
+		{"account order", false, 400_00, []string{"MARCH"}, 0},
+		{"oldest due first", true, 400_00, []string{"JANUARY"}, 0},
+		{"account order takes both", false, 1500_00, []string{"MARCH", "JANUARY"}, 0},
+		{"oldest due first takes both", true, 1500_00, []string{"JANUARY", "MARCH"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			policy := setOffPolicy()
+			policy.OldestDueFirst = tc.oldestDueFirst
+			got, err := SetOff([]Component{january, march}, nil, money(t, tc.credit), policy)
+			refs := make([]string, len(got.Allocations))
+			for i, item := range got.Allocations {
+				refs[i] = item.LiabilityReference
+			}
+			if err != nil || !slices.Equal(refs, tc.want) || got.Residual != money(t, tc.residual) {
+				t.Fatalf("plan = %+v, %v; want order %v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSetOffReportsStatuteBarError(t *testing.T) {
+	t.Parallel()
+	c := debt(t, "A", vat, "L1", 100)
+	policy := setOffPolicy()
+	policy.StatuteBarred = func(Component) (bool, error) { return false, errors.New("bad day") }
+	if got, err := SetOff([]Component{c}, nil, money(t, 100), policy); err == nil || len(got.Allocations) != 0 {
+		t.Fatalf("statute bar error = %+v, %v", got, err)
 	}
 }
 

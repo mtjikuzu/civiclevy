@@ -3,10 +3,12 @@ package accounting
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/accounting/calc"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
@@ -28,12 +30,34 @@ func refundDebt(t *testing.T, f assessmentFixture, ref string, minor int64) {
 
 func reserveForSetOff(t *testing.T, f assessmentFixture, s RefundReservations) *paymentcontract.RefundAmount {
 	t.Helper()
+	return reserveRefundForSetOff(t, f, s, refundTotal)
+}
+
+func reserveRefundForSetOff(t *testing.T, f assessmentFixture, s RefundReservations, amount string) *paymentcontract.RefundAmount {
+	t.Helper()
 	account, _ := accountByRegistration(t, f, f.Registration)
-	in := refundInput(account, refundTotal)
+	in := refundInput(account, amount)
 	if err := s.Reserve(t.Context(), "reserve", in); err != nil {
 		t.Fatal(err)
 	}
 	return &in.RefundAmount
+}
+
+func copyRefundPack(p assessmentFixture) *countrypack.Pack {
+	pack := *p.Pack
+	pack.Accounting.WriteOffs.Tiers = maps.Clone(pack.Accounting.WriteOffs.Tiers)
+	return &pack
+}
+
+func liabilityReferenceFor(t *testing.T, p assessmentFixture, returnReference string) string {
+	t.Helper()
+	var reference string
+	err := p.store.QueryRow(t.Context(), `SELECT l.liability_reference FROM liability l
+		JOIN assessment a ON a.liability_id=l.id WHERE a.return_reference=$1`, returnReference).Scan(&reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reference
 }
 
 func checkSetOff(t *testing.T, f assessmentFixture, residual int64, settled int) {
@@ -104,6 +128,81 @@ func assertSetOffVoucher(t *testing.T, p assessmentFixture, child string) {
 	if err != nil || !ok {
 		t.Fatalf("expected one completed NP child with balanced clearing legs: %v", err)
 	}
+}
+
+func TestRefundSetOffSkipsStatuteBarredDebt(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -1000_00))
+	oldDue := countrypack.StatutoryDay(p.Pack, p.Clock.Now().AddDate(-7, 0, 0))
+	newDue := countrypack.StatutoryDay(p.Pack, p.Clock.Now().AddDate(-1, 0, 0))
+	postSweepDebt(t, p, sweepDebt{registration: "REFUND-PAYE", taxpayer: p.Taxpayer, taxType: "paye",
+		reference: "STATUTE-OLD", start: "2018-12-01", end: "2019-01-01", due: oldDue, minor: 1000_00})
+	postSweepDebt(t, p, sweepDebt{registration: "REFUND-PAYE", taxpayer: p.Taxpayer, taxType: "paye",
+		reference: "STATUTE-NEW", start: "2024-12-01", end: "2025-01-01", due: newDue, minor: 1000_00})
+	oldRef, newRef := liabilityReferenceFor(t, p, "STATUTE-OLD"), liabilityReferenceFor(t, p, "STATUTE-NEW")
+	pack := copyRefundPack(p)
+	pack.Accounting.SetOff.SkipStatuteBarred = true
+	for tier, policy := range pack.Accounting.WriteOffs.Tiers {
+		policy.StatuteBarYears = 5
+		pack.Accounting.WriteOffs.Tiers[tier] = policy
+	}
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	s.Pack = pack
+	in := reserveRefundForSetOff(t, p, s, "1000.00")
+	child, err := s.Approve(t.Context(), p.service, approvalEvent, in)
+	if err != nil || child == "" {
+		t.Fatalf("set-off child = %q, %v, refusals %v", child, err, replies.refused)
+	}
+	ready := assertReady(t, replies, "0.00", 1)
+	if ready.SetOffs[0].LiabilityReference != newRef || ready.SetOffs[0].Amount != "1000.00" {
+		t.Fatalf("set-offs = %+v, want %s", ready.SetOffs, newRef)
+	}
+	var oldState, newState string
+	var oldOpen int64
+	err = p.store.QueryRow(t.Context(), `SELECT
+		(SELECT settlement FROM liability WHERE liability_reference=$1),
+		(SELECT settlement FROM liability WHERE liability_reference=$2),
+		(SELECT debit_minor-credit_minor FROM liability_balance b JOIN liability l ON l.id=b.liability_id
+		 WHERE l.liability_reference=$1)`, oldRef, newRef).Scan(&oldState, &newState, &oldOpen)
+	if err != nil || oldState != "open" || newState != "settled" || oldOpen != 1000_00 {
+		t.Fatalf("old=%s open=%d new=%s: %v", oldState, oldOpen, newState, err)
+	}
+	checkLiabilityProjection(t, p.store)
+}
+
+func TestRefundSetOffTakesOldestDueAcrossAccounts(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -1000_00))
+	postSweepDebt(t, p, sweepDebt{registration: "REFUND-PAYE", taxpayer: p.Taxpayer, taxType: "paye",
+		reference: "DEBT-JAN", start: "2025-12-01", end: "2026-01-01", due: "2026-01-25", minor: 1500_00})
+	postSweepDebt(t, p, sweepDebt{registration: p.Registration, taxpayer: p.Taxpayer, taxType: "vat",
+		reference: "DEBT-MAR", start: "2026-02-01", end: "2026-03-01", due: "2026-03-25", minor: 1500_00})
+	janRef, marRef := liabilityReferenceFor(t, p, "DEBT-JAN"), liabilityReferenceFor(t, p, "DEBT-MAR")
+	pack := copyRefundPack(p)
+	pack.Accounting.SetOff.Order = calc.SetOffOrderOldestDueFirst
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	s.Pack = pack
+	in := reserveRefundForSetOff(t, p, s, "1000.00")
+	child, err := s.Approve(t.Context(), p.service, approvalEvent, in)
+	if err != nil || child == "" {
+		t.Fatalf("set-off child = %q, %v, refusals %v", child, err, replies.refused)
+	}
+	ready := assertReady(t, replies, "0.00", 1)
+	if ready.SetOffs[0].LiabilityReference != janRef || ready.SetOffs[0].Amount != "1000.00" {
+		t.Fatalf("set-offs = %+v, want %s", ready.SetOffs, janRef)
+	}
+	var janState, marState string
+	err = p.store.QueryRow(t.Context(), `SELECT
+		(SELECT settlement FROM liability WHERE liability_reference=$1),
+		(SELECT settlement FROM liability WHERE liability_reference=$2)`, janRef, marRef).Scan(&janState, &marState)
+	if err != nil || janState != "part_settled" || marState != "open" {
+		t.Fatalf("january=%s march=%s: %v", janState, marState, err)
+	}
+	checkLiabilityProjection(t, p.store)
 }
 
 func TestRefundSetOffIncludesNewDebtAcrossReservedCredits(t *testing.T) {
@@ -234,6 +333,19 @@ func TestRefundSetOffSkipsExcludedHoldAndRollsBackFailedPosting(t *testing.T) {
 	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err == nil {
 		t.Fatal("set-off posted without a clearing leaf")
 	}
+	broken.Accounting.SetOff.ClearingAccount = p.Pack.Accounting.SetOff.ClearingAccount
+	broken.Accounting.SetOff.Order = "unknown_order"
+	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err == nil {
+		t.Fatal("set-off posted with an unknown order")
+	}
+	broken.Accounting.SetOff.Order = p.Pack.Accounting.SetOff.Order
+	broken.Accounting.SetOff.SkipStatuteBarred = true
+	broken.Timezone = ""
+	if _, err := s.Approve(ctx, p.service, approvalEvent, in); err == nil {
+		t.Fatal("set-off posted without a pack timezone")
+	}
+	broken.Accounting.SetOff.SkipStatuteBarred = p.Pack.Accounting.SetOff.SkipStatuteBarred
+	broken.Timezone = p.Pack.Timezone
 	checkSetOff(t, p, 20000_00, 0)
 	s.Pack = p.Pack
 	if child, err := s.Approve(ctx, p.service, approvalEvent, in); err != nil || child == "" {

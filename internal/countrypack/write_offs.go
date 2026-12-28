@@ -25,6 +25,18 @@ type WriteOffTier struct {
 	Chain           []approval.Level `json:"chain"`
 }
 
+// LimitationYears returns the longest time bar declared by the write-off
+// tiers, the point past which debt is statute barred under every tier.
+func (w WriteOffPolicy) LimitationYears() int {
+	longest := 0
+	for _, tier := range w.Tiers {
+		if tier.StatuteBarYears > longest {
+			longest = tier.StatuteBarYears
+		}
+	}
+	return longest
+}
+
 var writeOffTiers = []string{"W1", "W2", "W3", "W4"}
 
 func (p *Pack) checkWriteOffs() error {

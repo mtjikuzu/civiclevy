@@ -8,8 +8,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/allocation"
+	"github.com/mtjikuzu/civiclevy/internal/accounting/calc"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
@@ -122,9 +124,18 @@ func (p *refundApproval) setOff(ctx context.Context) error {
 		return err
 	}
 	policy := p.poster.pack.Accounting.SetOff
+	order, err := calc.ParseSetOffOrder(policy.EffectiveOrder())
+	if err != nil {
+		return err
+	}
+	statuteBarred, err := p.statuteBarPolicy(policy, at)
+	if err != nil {
+		return err
+	}
 	p.plan, err = allocation.SetOff(open, holds, p.reserved, allocation.SetOffPolicy{
 		AccountOrder: policy.AccountOrder, ExcludedHolds: policy.ExcludedHolds,
-		WithinAccount: p.poster.allocationOrder(),
+		WithinAccount: p.poster.allocationOrder(), OldestDueFirst: order == calc.SetOffOrderOldestDueFirst,
+		StatuteBarred: statuteBarred,
 	})
 	if err != nil {
 		return err
@@ -135,6 +146,20 @@ func (p *refundApproval) setOff(ctx context.Context) error {
 		return err
 	}
 	return p.postPlan(ctx, spend, targets, debits)
+}
+
+func (p *refundApproval) statuteBarPolicy(policy countrypack.SetOffPolicy, at time.Time) (func(allocation.Component) (bool, error), error) {
+	if !policy.SkipStatuteBarred {
+		return nil, nil
+	}
+	day, err := p.poster.pack.LocalDay(at)
+	if err != nil {
+		return nil, err
+	}
+	years := p.poster.pack.Accounting.WriteOffs.LimitationYears()
+	return func(c allocation.Component) (bool, error) {
+		return calc.StatuteBarred(c.DueDate, day, years)
+	}, nil
 }
 
 func (p *refundApproval) postPlan(ctx context.Context, spend int64, targets map[string]setOffTarget, parts []postingPart) error {
