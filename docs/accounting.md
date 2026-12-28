@@ -1,5 +1,10 @@
 # Accounting
 
+## Deployment settings
+
+- `CIVICLEVY_ACCOUNTING_MODE` selects the handoff receiver. The service accepts `real`; simulation is a test double only.
+- `CIVICLEVY_ACCOUNTING_BANK_STATEMENT_MAX_BYTES` is the largest accepted bank statement upload in bytes. It defaults to 64 MiB (67108864). A file above the limit answers 413 and stores nothing.
+
 ## From a filed return to a journal
 
 [Filing](filing.md) records a liability handoff and publishes

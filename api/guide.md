@@ -415,7 +415,8 @@ destination supervisor can reject it.
   Domain codes map to `bad_request` 400, `unauthorized` 401, `forbidden` 403,
   `not_found` 404, `conflict` 409, `invalid` 422 and `unavailable` 503. Malformed JSON, unknown
   fields or multiple JSON values are 400. A body over 1 MiB is 413 except for
-  evidence uploads, which allow a larger base64 envelope. Panics
+  evidence uploads, which allow a larger base64 envelope, and bank statement
+  uploads, which use the configured statement upload limit (64 MiB by default). Panics
   become a safe 500. Example validation problem:
 
 ```json
@@ -2989,7 +2990,8 @@ entry and end to end references. An unknown XML namespace returns
 `422 file_format_unknown` at `/file`, and a missing or malformed element
 returns `422 file_malformed` at `/file` naming that element.
 
-Each bank account loads statements in sequence from 1. An already loaded file
+A file above the configured statement upload limit returns `413` and stores
+nothing. Each bank account loads statements in sequence from 1. An already loaded file
 returns `409 statement_already_loaded`; a statement skipped or repeated sequence
 returns `422 sequence_gap` at `/sequence_no`; an opening balance that differs
 from the previous closing balance returns `422 opening_balance_mismatch` at

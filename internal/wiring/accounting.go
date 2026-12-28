@@ -2,6 +2,8 @@ package wiring
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
@@ -11,6 +13,22 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+// BankStatementUploadLimitEnv names the deployment setting for the largest
+// bank statement file in bytes. An unset value uses 64 MiB.
+const BankStatementUploadLimitEnv = "CIVICLEVY_ACCOUNTING_BANK_STATEMENT_MAX_BYTES"
+
+func bankStatementUploadLimit(getenv func(string) string) (int64, error) {
+	raw := getenv(BankStatementUploadLimitEnv)
+	if raw == "" {
+		return accounting.DefaultBankStatementUploadLimit, nil
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value < 1 {
+		return 0, fmt.Errorf("%s must be a positive integer", BankStatementUploadLimitEnv)
+	}
+	return value, nil
+}
 
 // OpenAccountingStore opens a store on url whose connections switch to the
 // Accounting runtime role and resolve accounting before core. Callers apply

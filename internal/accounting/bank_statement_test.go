@@ -49,6 +49,11 @@ func bankSetup(t *testing.T) bankFixture {
 	}
 }
 
+func (f bankFixture) limited(limit int64) bankFixture {
+	f.handler = NewBankStatementHandler(f.store, f.pack, nil, WithBankStatementUploadLimit(limit))
+	return f
+}
+
 func statementCSV(sequence int, statementOn, opening, closing string, lines ...string) []byte {
 	var file strings.Builder
 	fmt.Fprintf(&file, "sequence_no,statement_on,opening_balance,closing_balance\n%d,%s,%s,%s\n", sequence, statementOn, opening, closing)
@@ -435,9 +440,49 @@ func TestBankStatementMethodAndUnavailable(t *testing.T) {
 
 func TestBankStatementRefusesOversizedUpload(t *testing.T) {
 	t.Parallel()
-	f := bankSetup(t)
-	large := bytes.Repeat([]byte("a"), api.MaxRequestBytes+1)
+	f := bankSetup(t).limited(1024)
+	large := bytes.Repeat([]byte("a"), 1025)
 	f.upload(t, f.actor, "collections", large, http.StatusRequestEntityTooLarge, "", "")
+}
+
+func largeStatementCSV(sequence, opening, closing, entries int) []byte {
+	var file strings.Builder
+	fmt.Fprintf(&file, "sequence_no,statement_on,opening_balance,closing_balance\n%d,2026-02-28,%d.00,%d.00\n",
+		sequence, opening, closing)
+	file.WriteString("entry_reference,value_on,amount,reference_text\n")
+	padding := strings.Repeat("x", 1240)
+	for i := 1; i <= entries; i++ {
+		fmt.Fprintf(&file, "E-%06d,2026-02-10,10.00,%s\n", i, padding)
+	}
+	return []byte(file.String())
+}
+
+func TestBankStatementLargeUploads(t *testing.T) {
+	t.Parallel()
+	f := bankSetup(t)
+	balanced := largeStatementCSV(1, 0, 12000, 1200)
+	if len(balanced) <= api.MaxRequestBytes {
+		t.Fatalf("balanced file = %d bytes, want above the old 1 MiB limit", len(balanced))
+	}
+	loaded := decodeBankStatement(t, f.upload(t, f.actor, "collections", balanced, http.StatusOK, "", ""))
+	if len(loaded.Lines) != 1200 {
+		t.Fatalf("loaded lines = %d, want 1200", len(loaded.Lines))
+	}
+	if statements, lines := f.counts(t); statements != 1 || lines != 1200 {
+		t.Fatalf("stored after large load = %d statements, %d lines", statements, lines)
+	}
+	limited := f.limited(2 << 20)
+	oversized := bytes.Repeat([]byte("a"), (2<<20)+1)
+	limited.upload(t, f.actor, "collections", oversized, http.StatusRequestEntityTooLarge, "", "")
+	if statements, lines := f.counts(t); statements != 1 || lines != 1200 {
+		t.Fatalf("stored after oversized load = %d statements, %d lines", statements, lines)
+	}
+	unbalanced := largeStatementCSV(2, 12000, 23990, 1200)
+	f.upload(t, f.actor, "collections", unbalanced,
+		http.StatusUnprocessableEntity, "statement_total_mismatch", "/closing_balance")
+	if statements, lines := f.counts(t); statements != 1 || lines != 1200 {
+		t.Fatalf("stored after unbalanced large load = %d statements, %d lines", statements, lines)
+	}
 }
 
 func TestBankStatementConflictMapping(t *testing.T) {
@@ -493,6 +538,50 @@ func TestBankStatementUploadHelpers(t *testing.T) {
 	}
 	if got := statementFileIssue(errors.New("plain")); got == nil || got.Error() != "plain" {
 		t.Fatalf("plain file issue = %v", got)
+	}
+}
+
+func twoFileUploadBody(t *testing.T, first, second []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("bank_account", "collections"); err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range [][]byte{first, second} {
+		part, err := writer.CreateFormFile("file", "statement.csv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &body, writer.FormDataContentType()
+}
+
+func TestBankStatementUploadReadsFirstFileAndDrainsRepeatedFile(t *testing.T) {
+	t.Parallel()
+	body, contentType := twoFileUploadBody(t, []byte("first"), []byte("second"))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, BankStatementsPath, body)
+	req.Header.Set("Content-Type", contentType)
+	upload, err := readBankStatementUpload(httptest.NewRecorder(), req, 1024)
+	defer upload.cleanup()
+	if err != nil || upload.bankAccount != "collections" || !upload.hasFile || upload.contentPath == "" {
+		t.Fatalf("upload = %+v, %v", upload, err)
+	}
+	data, readErr := os.ReadFile(upload.contentPath)
+	if readErr != nil || string(data) != "first" {
+		t.Fatalf("stored upload content = %q, %v; want first", data, readErr)
+	}
+	large, largeType := twoFileUploadBody(t, []byte("first"), bytes.Repeat([]byte("x"), 1025))
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodPost, BankStatementsPath, large)
+	req.Header.Set("Content-Type", largeType)
+	if _, err := readBankStatementUpload(httptest.NewRecorder(), req, 1024); !errors.Is(err, api.ErrBodyTooLarge) {
+		t.Fatalf("repeated oversized file = %v, want %v", err, api.ErrBodyTooLarge)
 	}
 }
 

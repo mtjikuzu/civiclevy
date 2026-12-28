@@ -119,6 +119,7 @@ func TestBuildRefusesInvalidConfiguration(t *testing.T) {
 		{"malformed field keys", "CIVICLEVY_FIELD_KEYS", "not json", "invalid field key configuration"},
 		{"short officer key", "CIVICLEVY_FIELD_KEYS", `{"principal-field-a":"AAAA"}`, "invalid officer public key"},
 		{"invalid delivery attempts", "CIVICLEVY_DELIVERY_MAX_ATTEMPTS", "0", "configure event delivery"},
+		{"invalid bank statement upload limit", BankStatementUploadLimitEnv, "0", "configure accounting bank statements"},
 	}
 	for _, tc := range cases {
 		services, err := Build(st, pack, c, func(key string) string {

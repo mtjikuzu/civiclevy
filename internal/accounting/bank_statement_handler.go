@@ -1,10 +1,13 @@
 package accounting
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/bankfile"
@@ -19,23 +22,49 @@ import (
 
 // Bank statement routes for treasury officers.
 const (
-	BankStatementsPath    = "/api/v1/bank-statements"
-	BankStatementPath     = BankStatementsPath + "/{statement}"
-	bankUploadOverhead    = 64 << 10
-	bankAccountFieldBytes = 128
+	// BankStatementsPath is the collection route for loading bank files.
+	BankStatementsPath = "/api/v1/bank-statements"
+	// BankStatementPath reads one loaded statement.
+	BankStatementPath = BankStatementsPath + "/{statement}"
+	// DefaultBankStatementUploadLimit is the default largest bank file, 64 MiB.
+	DefaultBankStatementUploadLimit int64 = 64 << 20
+	bankUploadOverhead                    = 64 << 10
+	bankAccountFieldBytes                 = 128
 )
 
 type bankStatementHandler struct {
 	statements bankStatements
 }
 
+// BankStatementOption configures the bank statement handler.
+type BankStatementOption func(*bankStatementHandler)
+
+// WithBankStatementUploadLimit sets the largest accepted statement file in bytes.
+func WithBankStatementUploadLimit(limit int64) BankStatementOption {
+	return func(h *bankStatementHandler) {
+		if limit > 0 {
+			h.statements.uploadLimit = limit
+		}
+	}
+}
+
 // NewBankStatementHandler exposes CSV and camt.052, camt.053 and camt.054 bank
 // file intake and lookup.
-func NewBankStatementHandler(st *Store, pack *countrypack.Pack, c clock.Clock) http.Handler {
+func NewBankStatementHandler(st *Store, pack *countrypack.Pack, c clock.Clock,
+	opts ...BankStatementOption,
+) http.Handler {
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	h := bankStatementHandler{statements: bankStatements{store: st, pack: pack, writer: audit.NewWriter(c), clock: c}}
+	h := bankStatementHandler{statements: bankStatements{
+		store: st, pack: pack, writer: audit.NewWriter(c), clock: c,
+		uploadLimit: DefaultBankStatementUploadLimit,
+	}}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&h)
+		}
+	}
 	var roles []string
 	if pack != nil {
 		roles = pack.Permissions[reconcileBank]
@@ -80,7 +109,8 @@ func (h bankStatementHandler) serveCollection(w http.ResponseWriter, r *http.Req
 		api.WriteErrorProblem(w, r, err)
 		return
 	}
-	upload, err := readBankStatementUpload(w, r)
+	upload, err := readBankStatementUpload(w, r, h.statements.uploadLimit)
+	defer upload.cleanup()
 	if err != nil {
 		api.WriteErrorProblem(w, r, err)
 		return
@@ -90,7 +120,8 @@ func (h bankStatementHandler) serveCollection(w http.ResponseWriter, r *http.Req
 		writeRequestResult(w, r, nil, issues)
 		return
 	}
-	result, err := h.statements.load(r.Context(), string(actor.ID), bankAccount, upload.content)
+	result, err := h.statements.load(r.Context(), string(actor.ID), bankAccount,
+		upload.contentPath, upload.digest)
 	writeRequestResult(w, r, result, err)
 }
 
@@ -134,9 +165,16 @@ func writeMethodNotAllowed(w http.ResponseWriter, r *http.Request, allow string)
 
 type bankStatementUpload struct {
 	bankAccount string
-	content     []byte
+	contentPath string
+	digest      string
 	hasAccount  bool
 	hasFile     bool
+}
+
+func (u *bankStatementUpload) cleanup() {
+	if u.contentPath != "" {
+		_ = os.Remove(u.contentPath) //nolint:gosec // path is the server-created temporary upload file
+	}
 }
 
 func (u bankStatementUpload) validate() (string, requestIssues) {
@@ -156,9 +194,9 @@ func (u bankStatementUpload) validate() (string, requestIssues) {
 	return bankAccount, nil
 }
 
-func readBankStatementUpload(w http.ResponseWriter, r *http.Request) (bankStatementUpload, error) {
+func readBankStatementUpload(w http.ResponseWriter, r *http.Request, limit int64) (bankStatementUpload, error) {
 	var upload bankStatementUpload
-	r.Body = http.MaxBytesReader(w, r.Body, int64(api.MaxRequestBytes)+bankUploadOverhead)
+	r.Body = http.MaxBytesReader(w, r.Body, limit+bankUploadOverhead)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		return upload, domain.ErrBadRequest
@@ -171,15 +209,16 @@ func readBankStatementUpload(w http.ResponseWriter, r *http.Request) (bankStatem
 		if nextErr != nil {
 			return upload, bankUploadReadError(nextErr)
 		}
-		err := readBankStatementPart(part, &upload)
+		err := readBankStatementPart(part, &upload, limit)
 		_ = part.Close()
 		if err != nil {
-			return upload, err
+			upload.cleanup()
+			return bankStatementUpload{}, err
 		}
 	}
 }
 
-func readBankStatementPart(part *multipart.Part, upload *bankStatementUpload) error {
+func readBankStatementPart(part *multipart.Part, upload *bankStatementUpload, limit int64) error {
 	switch part.FormName() {
 	case "bank_account":
 		data, err := io.ReadAll(io.LimitReader(part, bankAccountFieldBytes))
@@ -190,17 +229,49 @@ func readBankStatementPart(part *multipart.Part, upload *bankStatementUpload) er
 			upload.bankAccount, upload.hasAccount = string(data), true
 		}
 	case "file":
-		data, err := io.ReadAll(io.LimitReader(part, int64(api.MaxRequestBytes)+1))
-		if err != nil {
-			return bankUploadReadError(err)
+		if upload.hasFile {
+			return drainBankFilePart(part, limit)
 		}
-		if len(data) > api.MaxRequestBytes {
-			return api.ErrBodyTooLarge
-		}
-		if !upload.hasFile {
-			upload.content, upload.hasFile = data, true
-		}
+		return readBankFilePart(part, upload, limit)
 	}
+	return nil
+}
+
+func drainBankFilePart(part *multipart.Part, limit int64) error {
+	written, err := io.Copy(io.Discard, io.LimitReader(part, limit+1))
+	if err != nil {
+		return bankUploadReadError(err)
+	}
+	if written > limit {
+		return api.ErrBodyTooLarge
+	}
+	return nil
+}
+
+func readBankFilePart(part *multipart.Part, upload *bankStatementUpload, limit int64) error {
+	file, err := os.CreateTemp("", "civiclevy-bank-statement-*")
+	if err != nil {
+		return err
+	}
+	path := file.Name()
+	digest := sha256.New()
+	written, copyErr := io.Copy(io.MultiWriter(file, digest), io.LimitReader(part, limit+1))
+	closeErr := file.Close()
+	if copyErr != nil {
+		_ = os.Remove(path)
+		return bankUploadReadError(copyErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(path)
+		return closeErr
+	}
+	if written > limit {
+		_ = os.Remove(path)
+		return api.ErrBodyTooLarge
+	}
+	upload.contentPath = path
+	upload.digest = fmt.Sprintf("%x", digest.Sum(nil))
+	upload.hasFile = true
 	return nil
 }
 
