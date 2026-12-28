@@ -6,10 +6,6 @@ on:
     branches:
       - main
 
-permissions:
-  actions: read
-  contents: read
-
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -20,6 +16,8 @@ jobs:
   demo-hosting:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     env:
       # The runner pulls from a mirror to stay clear of Docker Hub rate limits;
       # the digest is the same as the one in demo/hosting/compose.yaml.
@@ -34,6 +32,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     env:
       CIVICLEVY_REQUIRE_DB: "1"
       # Only main saves the build and lint caches that every run restores.
