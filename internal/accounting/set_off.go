@@ -115,16 +115,21 @@ func (p *refundApproval) setOff(ctx context.Context) error {
 	if err := bringQueuedRecalculations(ctx, p.tx, p.poster.pack, at, ids, false); err != nil {
 		return err
 	}
-	open, targets, err := p.debts(ctx, ids)
+	policy := p.poster.pack.Accounting.SetOff
+	order, err := calc.ParseSetOffOrder(policy.EffectiveOrder())
+	if err != nil {
+		return err
+	}
+	planInstalments, err := calc.ParseSetOffPlanInstalments(policy.EffectivePlanInstalments())
+	if err != nil {
+		return err
+	}
+	tailFirst := planInstalments == calc.SetOffPlanInstalmentsTailFirst
+	open, targets, err := p.debts(ctx, ids, tailFirst)
 	if err != nil {
 		return err
 	}
 	holds, err := p.holds(ctx, ids)
-	if err != nil {
-		return err
-	}
-	policy := p.poster.pack.Accounting.SetOff
-	order, err := calc.ParseSetOffOrder(policy.EffectiveOrder())
 	if err != nil {
 		return err
 	}
@@ -135,7 +140,7 @@ func (p *refundApproval) setOff(ctx context.Context) error {
 	p.plan, err = allocation.SetOff(open, holds, p.reserved, allocation.SetOffPolicy{
 		AccountOrder: policy.AccountOrder, ExcludedHolds: policy.ExcludedHolds,
 		WithinAccount: p.poster.allocationOrder(), OldestDueFirst: order == calc.SetOffOrderOldestDueFirst,
-		StatuteBarred: statuteBarred,
+		StatuteBarred: statuteBarred, PlanInstalmentsTailFirst: tailFirst,
 	})
 	if err != nil {
 		return err

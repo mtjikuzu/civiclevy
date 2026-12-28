@@ -10,6 +10,9 @@ import (
 const (
 	SetOffOrderAccountOrder   = "account_order"
 	SetOffOrderOldestDueFirst = "oldest_due_first"
+
+	SetOffPlanInstalmentsExcluded  = "excluded"
+	SetOffPlanInstalmentsTailFirst = "tail_first"
 )
 
 // ParseSetOffOrder returns the effective ordering strategy. An empty setting
@@ -22,6 +25,19 @@ func ParseSetOffOrder(order string) (string, error) {
 		return SetOffOrderOldestDueFirst, nil
 	default:
 		return "", errors.New("unknown set-off order")
+	}
+}
+
+// ParseSetOffPlanInstalments returns how a refund's set-off treats plan
+// instalments. An empty setting keeps the behaviour of packs that predate it.
+func ParseSetOffPlanInstalments(value string) (string, error) {
+	switch value {
+	case "", SetOffPlanInstalmentsExcluded:
+		return SetOffPlanInstalmentsExcluded, nil
+	case SetOffPlanInstalmentsTailFirst:
+		return SetOffPlanInstalmentsTailFirst, nil
+	default:
+		return "", errors.New("unknown set-off plan instalments rule")
 	}
 }
 

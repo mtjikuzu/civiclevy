@@ -17,7 +17,8 @@ func TestReferenceSetOffPolicy(t *testing.T) {
 	s := p.Accounting.SetOff
 	if !s.MandatoryBeforeRefund || !slices.Equal(s.AccountOrder, []string{TaxTypeIncome, TaxTypeVAT, TaxTypePAYE, TaxTypeCustomsExcise}) ||
 		!slices.Contains(s.ExcludedHolds, disputeHold) || s.SkipStatuteBarred || s.Order != setOffOrderAccount ||
-		s.EffectiveOrder() != setOffOrderAccount {
+		s.EffectiveOrder() != setOffOrderAccount || s.PlanInstalments != setOffPlanInstalmentsExcluded ||
+		s.EffectivePlanInstalments() != setOffPlanInstalmentsExcluded {
 		t.Fatalf("unexpected set-off policy: %+v", s)
 	}
 }
@@ -28,12 +29,14 @@ func TestSetOffPolicyDefaultsKeepAccountOrder(t *testing.T) {
 		setOff := obj(obj(m, "accounting"), "setOff")
 		delete(setOff, "order")
 		delete(setOff, "skipStatuteBarred")
+		delete(setOff, "planInstalments")
 	})
 	if err != nil {
 		t.Fatalf("load pack without optional set-off settings: %v", err)
 	}
 	s := p.Accounting.SetOff
-	if s.Order != "" || s.SkipStatuteBarred || s.EffectiveOrder() != setOffOrderAccount {
+	if s.Order != "" || s.SkipStatuteBarred || s.EffectiveOrder() != setOffOrderAccount ||
+		s.PlanInstalments != "" || s.EffectivePlanInstalments() != setOffPlanInstalmentsExcluded {
 		t.Fatalf("defaults changed set-off behaviour: %+v", s)
 	}
 }
@@ -56,6 +59,7 @@ func TestLoadRejectsInvalidSetOffPolicy(t *testing.T) {
 		{excluded, []string{"unknown"}},
 		{excluded, []string{disputeHold, disputeHold}},
 		{"order", "newest_first"},
+		{"planInstalments", "first"},
 	} {
 		_, err := loadMutated(t, func(m map[string]any) {
 			obj(obj(m, "accounting"), "setOff")[tc.field] = tc.value
@@ -72,12 +76,14 @@ func TestSetOffPolicyAcceptsOldestDueFirst(t *testing.T) {
 		setOff := obj(obj(m, "accounting"), "setOff")
 		setOff["order"] = setOffOrderOldestDueFirst
 		setOff["skipStatuteBarred"] = true
+		setOff["planInstalments"] = setOffPlanInstalmentsTailFirst
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := p.Accounting.SetOff
-	if s.EffectiveOrder() != setOffOrderOldestDueFirst || !s.SkipStatuteBarred {
+	if s.EffectiveOrder() != setOffOrderOldestDueFirst || !s.SkipStatuteBarred ||
+		s.EffectivePlanInstalments() != setOffPlanInstalmentsTailFirst {
 		t.Fatalf("set-off policy = %+v", s)
 	}
 }

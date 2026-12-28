@@ -213,3 +213,106 @@ func TestSetOffRejectsInvalidInputs(t *testing.T) {
 		}
 	}
 }
+
+func planComponent(t *testing.T, account, liability, due, code string, minor int64) Component {
+	t.Helper()
+	return Component{
+		AccountReference: account, LiabilityReference: liability, LiabilityType: planKind,
+		TaxType: vat, DueDate: due, Code: code, Open: money(t, minor),
+	}
+}
+
+func TestSetOffTakesPlanInstalmentsAtTail(t *testing.T) {
+	t.Parallel()
+	ordinary := debt(t, "A", income, "DEBT", 100_00)
+	ordinary.DueDate = "2027-01-25"
+	latest := planComponent(t, "A", "P3", "2026-05-01", tax, 20_00)
+	middle := planComponent(t, "A", "P2", "2026-04-01", tax, 20_00)
+	middleInterest := planComponent(t, "A", "P2", "2026-04-01", interest, 5_00)
+	oldest := planComponent(t, "A", "P1", "2026-03-01", tax, 20_00)
+	open := []Component{oldest, middle, latest, middleInterest, ordinary}
+	for _, tc := range []struct {
+		name   string
+		credit int64
+		want   []Allocation
+	}{
+		{"ordinary debt first despite later due day", 100_00, []Allocation{
+			{AccountReference: "A", LiabilityReference: "DEBT", Component: tax, Amount: money(t, 100_00)},
+		}},
+		{"latest instalment first with components in pack order", 130_00, []Allocation{
+			{AccountReference: "A", LiabilityReference: "DEBT", Component: tax, Amount: money(t, 100_00)},
+			{AccountReference: "A", LiabilityReference: "P3", Component: tax, Amount: money(t, 20_00)},
+			{AccountReference: "A", LiabilityReference: "P2", Component: interest, Amount: money(t, 5_00)},
+			{AccountReference: "A", LiabilityReference: "P2", Component: tax, Amount: money(t, 5_00)},
+		}},
+		{"older instalments follow newer ones", 165_00, []Allocation{
+			{AccountReference: "A", LiabilityReference: "DEBT", Component: tax, Amount: money(t, 100_00)},
+			{AccountReference: "A", LiabilityReference: "P3", Component: tax, Amount: money(t, 20_00)},
+			{AccountReference: "A", LiabilityReference: "P2", Component: interest, Amount: money(t, 5_00)},
+			{AccountReference: "A", LiabilityReference: "P2", Component: tax, Amount: money(t, 20_00)},
+			{AccountReference: "A", LiabilityReference: "P1", Component: tax, Amount: money(t, 20_00)},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			policy := setOffPolicy()
+			policy.PlanInstalmentsTailFirst = true
+			for _, components := range [][]Component{slices.Clone(open), slices.Clone(open)} {
+				slices.Reverse(components)
+				got, err := SetOff(components, nil, money(t, tc.credit), policy)
+				if err != nil || !slices.Equal(got.Allocations, tc.want) || got.Residual != money(t, 0) {
+					t.Fatalf("plan = %+v, %v; want %+v", got, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestSetOffPlanInstalmentsIgnorePlanHold(t *testing.T) {
+	t.Parallel()
+	ordinary := debt(t, "A", income, "DEBT", 100)
+	instalment := planComponent(t, "A", "P1", "2026-03-01", tax, 100)
+	policy := setOffPolicy()
+	policy.PlanInstalmentsTailFirst = true
+	policy.ExcludedHolds = []string{dispute, planKind}
+	holds := []Hold{{LiabilityReference: "P1", Kind: planKind, Reference: "PLAN-1"}}
+	got, err := SetOff([]Component{instalment, ordinary}, holds, money(t, 200), policy)
+	want := []Allocation{
+		{AccountReference: "A", LiabilityReference: "DEBT", Component: tax, Amount: money(t, 100)},
+		{AccountReference: "A", LiabilityReference: "P1", Component: tax, Amount: money(t, 100)},
+	}
+	if err != nil || !slices.Equal(got.Allocations, want) || len(got.Excluded) != 0 || got.Residual != money(t, 0) {
+		t.Fatalf("plan = %+v, %v", got, err)
+	}
+}
+
+func TestSetOffPlanInstalmentsRejectInvalidInputs(t *testing.T) {
+	t.Parallel()
+	instalment := planComponent(t, "A", "P1", "2026-03-01", tax, 100)
+	unranked := planComponent(t, "A", "P1", "2026-03-01", tax, 100)
+	unranked.TaxType = "paye"
+	for _, tc := range []struct {
+		name   string
+		open   []Component
+		policy func(SetOffPolicy) SetOffPolicy
+	}{
+		{"unknown component", []Component{
+			planComponent(t, "A", "P1", "2026-03-01", "UNKNOWN", 100),
+		}, func(p SetOffPolicy) SetOffPolicy { return p }},
+		{"unranked tax type", []Component{unranked}, func(p SetOffPolicy) SetOffPolicy { return p }},
+		{"duplicate component", []Component{instalment, instalment}, func(p SetOffPolicy) SetOffPolicy { return p }},
+		{"statute bar error", []Component{instalment}, func(p SetOffPolicy) SetOffPolicy {
+			p.StatuteBarred = func(Component) (bool, error) { return false, errors.New("bad day") }
+			return p
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			policy := tc.policy(setOffPolicy())
+			policy.PlanInstalmentsTailFirst = true
+			if got, err := SetOff(tc.open, nil, money(t, 100), policy); err == nil || len(got.Allocations) != 0 {
+				t.Fatalf("got %+v, %v", got, err)
+			}
+		})
+	}
+}
