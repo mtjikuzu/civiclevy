@@ -159,7 +159,8 @@
       {"code": "5120", "name": "Refund interest expense", "parent": "5000", "level": 3, "class": "expense", "normalSide": "debit", "gfsCode": "24", "active": true},
       {"code": "5130", "name": "Tourist refunds", "parent": "5000", "level": 3, "class": "expense", "normalSide": "debit", "gfsCode": "28", "active": true},
       {"code": "5140", "name": "Impairment expense", "parent": "5000", "level": 3, "class": "expense", "normalSide": "debit", "gfsCode": "28", "active": true},
-      {"code": "5150", "name": "Exchange losses", "parent": "5000", "level": 3, "class": "expense", "normalSide": "debit", "gfsCode": "28", "active": true}
+      {"code": "5150", "name": "Exchange losses", "parent": "5000", "level": 3, "class": "expense", "normalSide": "debit", "gfsCode": "28", "active": true},
+      {"code": "5160", "name": "Verification deposits", "parent": "5000", "level": 3, "class": "expense", "normalSide": "debit", "gfsCode": "28", "active": true}
     ],
     "bankAccounts": [
       {"code": "collections", "chartAccount": "1010", "purpose": "collection", "statementFormat": "csv"},
@@ -264,6 +265,8 @@
       {"id": "reverse-refund-interest", "kind": "refund_interest_reversal", "debit": "2100", "credit": "5120"},
       {"id": "tourist-refund", "kind": "tourist_refund", "debit": "5130", "credit": "1020"},
       {"id": "reverse-tourist-refund", "kind": "tourist_refund_reversal", "debit": "1020", "credit": "5130"},
+      {"id": "verification-deposit", "kind": "verification_deposit", "debit": "5160", "credit": "1020"},
+      {"id": "reverse-verification-deposit", "kind": "verification_deposit_reversal", "debit": "1020", "credit": "5160"},
       {"id": "plan-capital", "kind": "plan_capital", "debit": "1160", "credit": "1100"},
       {"id": "plan-capital-intres", "kind": "plan_capital", "component": "INTRES", "debit": "1160", "credit": "1110"},
       {"id": "plan-capital-lppen", "kind": "plan_capital", "component": "LPPEN", "debit": "1160", "credit": "1120"},
@@ -287,7 +290,11 @@
       {"id": "closing", "kind": "closing", "debit": "4100", "credit": "3100"}
     ]
   },
-  "payments": {},
+  "payments": {
+    "verificationDeposit": {
+      "maxAmount": "1.00"
+    }
+  },
   "filing": {
     "amendments": {
       "review": {

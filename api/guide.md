@@ -3259,6 +3259,7 @@ all amounts and ISO calendar dates for instalments.
 | `refund_interest_due` | `refund_reference`, `days_of_delay` |
 | `payment_problem_reported` | `payment_reference`, `class`, `source_party` |
 | `tourist_refund_paid` | `claim_reference`, `amount`, `bank_account` |
+| `verification_deposit_paid` | `deposit_reference`, `amount`, `bank_account` |
 | `plan_activated` | `plan_reference`, `account_reference`, `covered_liabilities`, `instalments` |
 | `plan_terminated` | `plan_reference` and optional `penalty` |
 

@@ -29,6 +29,7 @@ var movementKinds = []string{
 	"refund", "refund_reversal",
 	"refund_interest", "refund_interest_reversal",
 	"tourist_refund", "tourist_refund_reversal",
+	"verification_deposit", "verification_deposit_reversal",
 	"plan_capital", "plan_capital_reversal",
 	"plan_interest", "plan_interest_reversal",
 	"plan_interest_recognition", "plan_interest_recognition_reversal",

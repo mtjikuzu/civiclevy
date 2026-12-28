@@ -1,0 +1,6 @@
+{
+  "message": "verification_deposit_paid",
+  "deposit_reference": "VD-3",
+  "amount": "0.37",
+  "bank_account": "refunds"
+}

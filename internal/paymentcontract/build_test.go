@@ -146,7 +146,7 @@ func fixtureSubject(payload any) string {
 			return reference
 		}
 	}
-	for _, field := range []string{"payment_reference", "refund_reference", "credit_reference", "claim_reference", "plan_reference"} {
+	for _, field := range []string{"payment_reference", "refund_reference", "credit_reference", "claim_reference", "deposit_reference", "plan_reference"} {
 		if reference, _ := object[field].(string); reference != "" {
 			return reference
 		}

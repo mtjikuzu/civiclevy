@@ -20,6 +20,10 @@ const (
 	RefundInterestAction = "refund_interest_due"
 	// RefundInterestSchema identifies the refund interest payload.
 	RefundInterestSchema = "RefundInterestDue"
+	// VerificationDepositAction names the paid verification deposit instruction.
+	VerificationDepositAction = "verification_deposit_paid"
+	// VerificationDepositSchema identifies the verification deposit payload.
+	VerificationDepositSchema = "VerificationDepositPaid"
 )
 
 // Definition identifies the schema and allocates an empty destination for decoding.
@@ -42,6 +46,7 @@ func Instructions() map[string]Definition {
 		"refund_recalled":              {"RefundRecalled", func() Instruction { return &Refund{} }},
 		RefundInterestAction:           {RefundInterestSchema, func() Instruction { return &RefundInterestDue{} }},
 		"tourist_refund_paid":          {"TouristRefundPaid", func() Instruction { return &TouristRefundPaid{} }},
+		VerificationDepositAction:      {VerificationDepositSchema, func() Instruction { return &VerificationDepositPaid{} }},
 		"payment_problem_reported":     {"PaymentProblemReported", func() Instruction { return &PaymentProblemReported{} }},
 		"plan_activated":               {"PlanActivated", func() Instruction { return &PlanActivated{} }},
 		"plan_terminated":              {"PlanTerminated", func() Instruction { return &PlanTerminated{} }},
@@ -150,6 +155,22 @@ type TouristRefundPaid struct {
 func (p TouristRefundPaid) Subject() string { return p.ClaimReference }
 func (p *TouristRefundPaid) validate(v *validator) {
 	v.required("/claim_reference", p.ClaimReference)
+	v.money(amountPath, &p.Amount, false)
+	v.required("/bank_account", p.BankAccount)
+}
+
+// VerificationDepositPaid reports one small deposit paid to verify a payout account.
+type VerificationDepositPaid struct {
+	header
+	DepositReference string `json:"deposit_reference"`
+	Amount           string `json:"amount"`
+	BankAccount      string `json:"bank_account"`
+}
+
+// Subject orders delivery by deposit reference.
+func (p VerificationDepositPaid) Subject() string { return p.DepositReference }
+func (p *VerificationDepositPaid) validate(v *validator) {
+	v.required("/deposit_reference", p.DepositReference)
 	v.money(amountPath, &p.Amount, false)
 	v.required("/bank_account", p.BankAccount)
 }
