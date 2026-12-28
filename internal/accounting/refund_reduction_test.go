@@ -40,6 +40,8 @@ func TestRefundReservationReductionKeepsLockAndAllowsLowerApproval(t *testing.T)
 	assertRefundLockStands(t, p, root)
 	expectReductionRefusal(t, &replies, reduceRefund(t, s, "scale", refundReference, "1.001"),
 		refundReference, "amount_scale_invalid")
+	expectReductionRefusal(t, &replies, reduceRefund(t, s, "equal", refundReference, "1000.00"),
+		refundReference, refundReductionInvalid)
 
 	if err := reduceRefund(t, s, "reduce", refundReference, "600.00"); err != nil {
 		t.Fatal(err)
@@ -81,28 +83,42 @@ func TestRefundReservationReductionReleasesInReverseOrder(t *testing.T) {
 	f, p := creditReallocationSetup(t)
 	ctx := t.Context()
 	p.post(t, p.Handoff("FIRST", -500_00))
-	p.post(t, p.Handoff("SECOND", -1500_00))
+	p.post(t, p.Handoff("SECOND", -500_00))
+	p.post(t, p.Handoff("THIRD", -1000_00))
 	account, _ := accountByRegistration(t, p, p.Registration)
 	var replies refundReplies
 	s := replies.receiver(f.service)
 	if err := s.Reserve(ctx, "reserve", refundInput(account, "2000.00")); err != nil {
 		t.Fatal(err)
 	}
-	if err := reduceRefund(t, s, "reduce", refundReference, "400.00"); err != nil {
+	if err := reduceRefund(t, s, "reduce", refundReference, "500.00"); err != nil {
 		t.Fatal(err)
 	}
-	assertLastReservationReply(t, replies.reserved, 2, "400.00", account)
-	assertCreditTotals(t, p, 400_00, 1600_00)
-	assertReservationAmounts(t, p, 400_00, 0, 1500_00)
+	assertLastReservationReply(t, replies.reserved, 2, "500.00", account)
+	assertCreditTotals(t, p, 500_00, 1500_00)
+	assertReservationAmounts(t, p, 500_00, 0, 1500_00)
+	if err := reduceRefund(t, s, "reduce-further", refundReference, "100.00"); err != nil {
+		t.Fatal(err)
+	}
+	assertLastReservationReply(t, replies.reserved, 3, "100.00", account)
+	assertCreditTotals(t, p, 100_00, 1900_00)
+	assertReservationAmounts(t, p, 100_00, 0, 1500_00)
+	assertReverseReleaseOrder(t, p)
+}
+
+func assertReverseReleaseOrder(t *testing.T, p assessmentFixture) {
+	t.Helper()
 	var reversed bool
-	err := p.store.QueryRow(ctx, `SELECT
+	err := p.store.QueryRow(t.Context(), `SELECT
 		EXISTS (SELECT FROM credit_reservation cr JOIN credit c ON c.id=cr.credit_id
 		 WHERE cr.reference=$1 AND cr.state='released' AND c.origin_reference LIKE 'SECOND/%') AND
+		EXISTS (SELECT FROM credit_reservation cr JOIN credit c ON c.id=cr.credit_id
+		 WHERE cr.reference=$1 AND cr.state='released' AND c.origin_reference LIKE 'THIRD/%') AND
 		(SELECT cr.amount_minor FROM credit_reservation cr JOIN credit c ON c.id=cr.credit_id
-		 WHERE cr.reference=$1 AND cr.state='active' AND c.origin_reference LIKE 'FIRST/%')=40000`,
+		 WHERE cr.reference=$1 AND cr.state='active' AND c.origin_reference LIKE 'FIRST/%')=10000`,
 		refundReference).Scan(&reversed)
 	if err != nil || !reversed {
-		t.Fatalf("reduction did not release the last reservation first: %v", err)
+		t.Fatalf("reduction did not release the last reservations first: %v", err)
 	}
 }
 
@@ -140,6 +156,171 @@ func TestRefundReservationReductionRollsBackFailedAnswer(t *testing.T) {
 	assertCreditTotals(t, p, 1000_00, 0)
 	assertReservationAmounts(t, p, 1000_00, 0, 0)
 	assertReductionRecorded(t, p, refundReference, 0)
+	releaseReducedReservation(t, p)
+	expectReductionRefusal(t, &replies, reduceRefund(t, s, "empty", refundReference, "600.00"),
+		refundReference, "reservation_unknown")
+	root := refundRootReference(t, p, refundReference)
+	if _, err := p.store.Exec(ctx, `UPDATE request
+		SET payload = jsonb_set(payload, '{account_reference}', '"missing"')
+		WHERE request_reference=$1`, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := reduceRefund(t, s, "missing-account", refundReference, "600.00"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("reduction on a missing account = %v", err)
+	}
+}
+
+func TestRefundReservationReductionRefusesCancelledRefund(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	ctx := t.Context()
+	p.post(t, p.Handoff("REFUND-CANCELLED", -1000_00))
+	account, _ := accountByRegistration(t, p, p.Registration)
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	if err := s.Reserve(ctx, "reserve", refundInput(account, "1000.00")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Return(ctx, p.service, "cancel", refundCancelled, refundReference); err != nil {
+		t.Fatal(err)
+	}
+	expectReductionRefusal(t, &replies, reduceRefund(t, s, "cancelled", refundReference, "600.00"),
+		refundReference, "reservation_unknown")
+}
+
+func TestRefundReservationReductionReportsQueryAndWriteFailures(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	ctx := t.Context()
+	p.post(t, p.Handoff("REFUND-ERRORS", -1000_00))
+	account, _ := accountByRegistration(t, p, p.Registration)
+	var replies refundReplies
+	s := replies.receiver(f.service)
+	if err := s.Reserve(ctx, "reserve", refundInput(account, "1000.00")); err != nil {
+		t.Fatal(err)
+	}
+	checkCancelledReductionQueries(t, s, p, account)
+	checkStaleReductionWrites(t, s, p, account)
+}
+
+func TestCreditReservationReductionRejectsNonLowerAmount(t *testing.T) {
+	t.Parallel()
+	var s CreditReservations
+	r := creditReservation{ReservationResult: ReservationResult{ID: 1, Revision: 1}, amount: 100}
+	for _, next := range []int64{0, 100, 200} {
+		if err := s.reduce(t.Context(), nil, r, next, time.Time{}); !errors.Is(err, domain.ErrInvalid) {
+			t.Fatalf("reducing %d to %d = %v", r.amount, next, err)
+		}
+	}
+}
+
+func releaseReducedReservation(t *testing.T, p assessmentFixture) {
+	t.Helper()
+	ctx := t.Context()
+	err := p.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var id int64
+		if err := tx.QueryRow(ctx, `SELECT id FROM credit_reservation WHERE reference=$1 AND state='active'`,
+			refundReference).Scan(&id); err != nil {
+			return err
+		}
+		return (CreditReservations{Clock: p.Clock, Actor: paymentcontract.Source}).Release(ctx, tx, id, 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkCancelledReductionQueries(t *testing.T, s RefundReservations, p assessmentFixture, account string) {
+	t.Helper()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := p.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
+		return s.applyReduction(cancelled, tx, "locked", reductionInput(refundReference, "600.00"))
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled reservation lock = %v", err)
+	}
+	for _, check := range []func(context.Context, pgx.Tx) error{
+		func(ctx context.Context, tx pgx.Tx) error {
+			root, err := lockRefund(ctx, tx, refundReference)
+			if err != nil {
+				return err
+			}
+			_, err = s.planReduction(cancelled, tx, refundReference, root, 600_00)
+			return err
+		},
+		func(ctx context.Context, tx pgx.Tx) error {
+			root, err := lockRefund(ctx, tx, refundReference)
+			if err != nil {
+				return err
+			}
+			_, err = currentAmountReduction(cancelled, tx, root.id, 1000_00, reductionPlan{total: 1000_00})
+			return err
+		},
+		func(ctx context.Context, tx pgx.Tx) error {
+			root, err := lockRefund(ctx, tx, refundReference)
+			if err != nil {
+				return err
+			}
+			parts, err := activeRefundParts(ctx, tx, refundReference, account)
+			if err != nil {
+				return err
+			}
+			return s.applyReductionPlan(cancelled, tx, root, reductionPlan{parts: parts, total: parts[0].amount},
+				parts[0].amount-1, "apply", p.Clock.Now())
+		},
+	} {
+		err := p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			return check(ctx, tx)
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled reduction query = %v", err)
+		}
+	}
+	for _, difference := range []int64{1000_00, 500_00} {
+		err := p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			parts, err := activeRefundParts(ctx, tx, refundReference, account)
+			if err != nil {
+				return err
+			}
+			reservations := CreditReservations{Clock: p.Clock, Actor: paymentcontract.Source}
+			return releaseReservationDifference(cancelled, tx, reservations, parts, difference)
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled reservation release = %v", err)
+		}
+	}
+}
+
+func checkStaleReductionWrites(t *testing.T, s RefundReservations, p assessmentFixture, account string) {
+	t.Helper()
+	err := p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		root, err := lockRefund(ctx, tx, refundReference)
+		if err != nil {
+			return err
+		}
+		parts, err := activeRefundParts(ctx, tx, refundReference, account)
+		if err != nil {
+			return err
+		}
+		root.revision++
+		return s.applyReductionPlan(ctx, tx, root, reductionPlan{parts: parts, total: parts[0].amount},
+			parts[0].amount-1, "stale", p.Clock.Now())
+	})
+	if err == nil {
+		t.Fatal("stale refund request revision accepted")
+	}
+	err = p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		parts, err := activeRefundParts(ctx, tx, refundReference, account)
+		if err != nil {
+			return err
+		}
+		stale := parts[0].creditReservation
+		stale.Revision++
+		return stale.reduceAmount(ctx, tx, stale.amount-1)
+	})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("stale reservation revision = %v", err)
+	}
 }
 
 func approveForReductionTest(t *testing.T, s RefundReservations, p assessmentFixture, replies *refundReplies,

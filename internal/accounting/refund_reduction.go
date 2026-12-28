@@ -138,7 +138,7 @@ func (s RefundReservations) applyReductionPlan(ctx context.Context, tx pgx.Tx, r
 func releaseReservationDifference(ctx context.Context, tx pgx.Tx, reservations CreditReservations, parts []refundPart, difference int64) error {
 	for _, part := range parts {
 		if difference == 0 {
-			return nil
+			break
 		}
 		if part.amount <= difference {
 			if err := reservations.closeReservation(ctx, tx, part.creditReservation, part.Revision, reservationReleased); err != nil {
@@ -150,7 +150,7 @@ func releaseReservationDifference(ctx context.Context, tx pgx.Tx, reservations C
 		if err := reservations.reduce(ctx, tx, part.creditReservation, part.amount-difference, reservations.Clock.Now()); err != nil {
 			return err
 		}
-		return nil
+		difference = 0
 	}
 	return nil
 }
