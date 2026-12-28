@@ -656,6 +656,44 @@ type camtReturnFields struct {
 	originalEndToEnd string
 }
 
+func (fields camtReturnFields) present() bool {
+	return fields.reasonCode != "" || fields.originalEntry != "" || fields.originalEndToEnd != ""
+}
+
+func (fields camtReturnFields) firstMissing(other camtReturnFields) camtReturnFields {
+	if fields.reasonCode == "" {
+		fields.reasonCode = other.reasonCode
+	}
+	if fields.originalEntry == "" {
+		fields.originalEntry = other.originalEntry
+	}
+	if fields.originalEndToEnd == "" {
+		fields.originalEndToEnd = other.originalEndToEnd
+	}
+	return fields
+}
+
+func (fields camtReturnFields) withReferences(references camtReferences) camtReturnFields {
+	if !fields.present() {
+		return fields
+	}
+	if fields.originalEntry == "" {
+		fields.originalEntry = strings.TrimSpace(references.AccountServicerReference)
+	}
+	if fields.originalEndToEnd == "" {
+		fields.originalEndToEnd = strings.TrimSpace(references.EndToEndID)
+	}
+	return fields
+}
+
+func camtEntryTransactions(entry camtEntry) []camtTransactionDetail {
+	var transactions []camtTransactionDetail
+	for _, detail := range entry.Details {
+		transactions = append(transactions, detail.Transactions...)
+	}
+	return transactions
+}
+
 func camtTransactionCreditorReference(transaction camtTransactionDetail) string {
 	for _, structured := range transaction.Remittance.Structured {
 		if reference := strings.TrimSpace(structured.CreditorReferenceInformation.Reference); reference != "" {
@@ -666,22 +704,21 @@ func camtTransactionCreditorReference(transaction camtTransactionDetail) string 
 }
 
 func camtEntryCreditorReference(entry camtEntry) string {
-	for _, detail := range entry.Details {
-		for _, transaction := range detail.Transactions {
-			if reference := camtTransactionCreditorReference(transaction); reference != "" {
-				return reference
-			}
+	for _, transaction := range camtEntryTransactions(entry) {
+		if reference := camtTransactionCreditorReference(transaction); reference != "" {
+			return reference
 		}
 	}
 	return ""
 }
 
 func camtTransactionReturn(transaction camtTransactionDetail) camtReturnFields {
-	return camtReturnFields{
+	fields := camtReturnFields{
 		reasonCode:       strings.TrimSpace(transaction.ReturnInformation.Reason.Code),
 		originalEntry:    firstText(transaction.OriginalEntryReference, transaction.ReturnInformation.OriginalEntryReference),
 		originalEndToEnd: firstText(transaction.OriginalEndToEndID, transaction.ReturnInformation.OriginalEndToEndID),
-	}.withTransactionReferences(transaction)
+	}
+	return fields.withReferences(transaction.References)
 }
 
 func camtEntryLevelReturn(entry camtEntry) camtReturnFields {
@@ -694,47 +731,14 @@ func camtEntryLevelReturn(entry camtEntry) camtReturnFields {
 
 func camtEntryReturn(entry camtEntry) camtReturnFields {
 	result := camtEntryLevelReturn(entry)
-	var fallback camtTransactionDetail
-	foundFallback := false
-	for _, detail := range entry.Details {
-		for _, transaction := range detail.Transactions {
-			if !foundFallback {
-				fallback, foundFallback = transaction, true
-			}
-			item := camtTransactionReturn(transaction)
-			if result.reasonCode == "" {
-				result.reasonCode = item.reasonCode
-			}
-			if result.originalEntry == "" {
-				result.originalEntry = item.originalEntry
-			}
-			if result.originalEndToEnd == "" {
-				result.originalEndToEnd = item.originalEndToEnd
-			}
-		}
+	transactions := camtEntryTransactions(entry)
+	for _, transaction := range transactions {
+		result = result.firstMissing(camtTransactionReturn(transaction))
 	}
-	if foundFallback && (result.reasonCode != "" || result.originalEntry != "" || result.originalEndToEnd != "") {
-		if result.originalEntry == "" {
-			result.originalEntry = strings.TrimSpace(fallback.References.AccountServicerReference)
-		}
-		if result.originalEndToEnd == "" {
-			result.originalEndToEnd = strings.TrimSpace(fallback.References.EndToEndID)
-		}
+	if len(transactions) == 0 {
+		return result
 	}
-	return result
-}
-
-func (fields camtReturnFields) withTransactionReferences(transaction camtTransactionDetail) camtReturnFields {
-	if fields.reasonCode == "" && fields.originalEntry == "" && fields.originalEndToEnd == "" {
-		return fields
-	}
-	if fields.originalEntry == "" {
-		fields.originalEntry = strings.TrimSpace(transaction.References.AccountServicerReference)
-	}
-	if fields.originalEndToEnd == "" {
-		fields.originalEndToEnd = strings.TrimSpace(transaction.References.EndToEndID)
-	}
-	return fields
+	return result.withReferences(transactions[0].References)
 }
 
 func firstText(values ...string) string {
