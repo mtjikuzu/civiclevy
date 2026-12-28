@@ -223,39 +223,34 @@ var (
 	slotPools   = map[string]*slotPool{}
 )
 
-func acquireSlot(t *testing.T, scope templateScope, variant string) (string, bool, error) {
+func acquireSlot(t *testing.T, scope templateScope, variant string) (string, error) {
 	t.Helper()
-	s, pooled, err := acquireSlotRecord(t, scope, variant, nil)
-	if pooled && err == nil {
-		return s.url, true, nil
+	s, err := acquireSlotRecord(t, scope, variant, nil)
+	if err != nil {
+		return "", err
 	}
-	return "", pooled, err
+	return s.url, nil
 }
 
-func acquireSlotRecord(t *testing.T, scope templateScope, variant string, opts []store.Option) (*slot, bool, error) {
+func acquireSlotRecord(t *testing.T, scope templateScope, variant string, opts []store.Option) (*slot, error) {
 	t.Helper()
-	pool, err := poolFor(baseURL(t), scope, variant)
-	if err != nil {
-		return nil, true, err
-	}
+	pool := poolFor(baseURL(t), scope, variant)
 	ctx := t.Context()
 	s, err := pool.get(ctx)
-	if errors.Is(err, errNoPool) {
-		return nil, false, nil
-	}
 	if err != nil {
-		return nil, true, err
+		return nil, err
 	}
 	if err := reuseSlot(ctx, pool, s, opts); err != nil {
-		return nil, true, err
+		pool.release(s)
+		return nil, err
 	}
 	t.Cleanup(func() {
 		pool.release(s)
 	})
-	return s, true, nil
+	return s, nil
 }
 
-func poolFor(base string, scope templateScope, variant string) (*slotPool, error) {
+func poolFor(base string, scope templateScope, variant string) *slotPool {
 	key := fmt.Sprintf("%s|%d|%s", base, scope, variant)
 	slotPoolsMu.Lock()
 	defer slotPoolsMu.Unlock()
@@ -264,7 +259,7 @@ func poolFor(base string, scope templateScope, variant string) (*slotPool, error
 		pool = &slotPool{base: base, scope: scope, variant: variant}
 		slotPools[key] = pool
 	}
-	return pool, nil
+	return pool
 }
 
 func reuseSlot(ctx context.Context, pool *slotPool, s *slot, opts []store.Option) error {
@@ -284,7 +279,6 @@ func reuseSlot(ctx context.Context, pool *slotPool, s *slot, opts []store.Option
 	}
 	st, err := store.New(ctx, s.url, opts...)
 	if err != nil {
-		pool.release(s)
 		return err
 	}
 	s.cached = st
@@ -305,23 +299,11 @@ func (scope templateScope) setupStore(t *testing.T, admin bool, opts ...store.Op
 	if admin {
 		variant = "admin"
 	}
-	s, pooled, err := acquireSlotRecord(t, scope, variant, opts)
-	if pooled {
-		if err != nil {
-			return nil, err
-		}
-		return s.cached, nil
-	}
-	u, err := scope.provisionMigrated(t, baseURL(t))
+	s, err := acquireSlotRecord(t, scope, variant, opts)
 	if err != nil {
 		return nil, err
 	}
-	st, err := store.New(context.Background(), u, opts...)
-	if err != nil {
-		return nil, err
-	}
-	t.Cleanup(st.Close)
-	return st, nil
+	return s.cached, nil
 }
 
 func (p *slotPool) get(ctx context.Context) (*slot, error) {
@@ -356,7 +338,7 @@ func (p *slotPool) create(ctx context.Context, id int) (*slot, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := fmt.Sprintf("%s%c%c%d_%s", poolPrefix, p.scopeLetter(), p.variantLetter(), id, processToken)
+	name := fmt.Sprintf("%s%s%s%d_%s", poolPrefix, p.scopeCode(), p.variantCode(), id, processToken)
 	if len(name) > 63 {
 		return nil, fmt.Errorf("pool database name too long: %s", name)
 	}
@@ -371,31 +353,41 @@ func (p *slotPool) create(ctx context.Context, id int) (*slot, error) {
 	return s, nil
 }
 
-func (p *slotPool) variantLetter() byte {
+func (p *slotPool) variantCode() string {
 	switch p.variant {
 	case "admin":
-		return 'a'
+		return "a"
 	case "url":
-		return 'u'
+		return "u"
+	case "default":
+		return "d"
 	default:
-		return 'd'
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(p.variant))
+		return fmt.Sprintf("x%04x", h.Sum32()&0xffff)
 	}
 }
 
-func (p *slotPool) scopeLetter() byte {
+func (p *slotPool) scopeCode() string {
 	switch p.scope {
 	case registryOnly:
-		return 'r'
+		return "r"
 	case filingOnly:
-		return 'f'
+		return "f"
 	case accountingOnly:
-		return 'a'
+		return "a"
 	default:
-		return 'm'
+		return "m"
 	}
 }
 
-func (p *slotPool) initSlot(ctx context.Context, s *slot) error {
+func (p *slotPool) initSlot(ctx context.Context, s *slot) (err error) {
+	defer func() {
+		if err != nil && s.reset != nil {
+			_ = s.reset.Close(context.WithoutCancel(ctx))
+			s.reset = nil
+		}
+	}()
 	if err := CreateDatabase(ctx, p.base, s.name, s.template, 0); err != nil {
 		return fmt.Errorf("create pooled database %s: %w", s.name, err)
 	}
@@ -421,31 +413,21 @@ func (p *slotPool) initSlot(ctx context.Context, s *slot) error {
 		"SET stats_fetch_consistency = none",
 	} {
 		if _, err := conn.Exec(ctx, q); err != nil {
-			_ = conn.Close(ctx)
-			s.reset = nil
 			return fmt.Errorf("configure pooled database %s: %w", s.name, err)
 		}
 	}
 	if err := setupGuard(ctx, conn); err != nil {
-		_ = conn.Close(ctx)
-		s.reset = nil
 		return fmt.Errorf("install guard on %s: %w", s.name, err)
 	}
 	m, err := scopeMetaFor(ctx, conn, p.base, p.scope)
 	if err != nil {
-		_ = conn.Close(ctx)
-		s.reset = nil
 		return err
 	}
 	s.meta = m
 	if s.marker, err = readMarker(ctx, conn); err != nil {
-		_ = conn.Close(ctx)
-		s.reset = nil
 		return err
 	}
 	if s.stats, err = readStats(ctx, conn); err != nil {
-		_ = conn.Close(ctx)
-		s.reset = nil
 		return err
 	}
 	return nil
@@ -500,7 +482,7 @@ func waitForClosedSessions(ctx context.Context, conn *pgx.Conn) error {
 	defer cancel()
 	for {
 		var others int
-		if err := conn.QueryRow(waitCtx, `
+		if err := conn.QueryRow(ctx, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid()
 			  AND coalesce(application_name, '') <> 'civiclevy_test_pool'`).Scan(&others); err != nil {

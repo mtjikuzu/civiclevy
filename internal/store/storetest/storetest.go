@@ -128,13 +128,7 @@ func (scope templateScope) setup(t *testing.T, opts ...store.Option) (*store.Sto
 // Use URL for tests that need a blank database.
 func MigratedURL(t *testing.T) string {
 	t.Helper()
-	if u, pooled, err := acquireSlot(t, allModules, "url"); pooled {
-		if err != nil {
-			t.Fatalf(fatalFormat, err)
-		}
-		return u
-	}
-	u, err := allModules.provisionMigrated(t, baseURL(t))
+	u, err := acquireSlot(t, allModules, "url")
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
@@ -145,13 +139,7 @@ func MigratedURL(t *testing.T) string {
 // applied, for tests that never open another module's tables.
 func FilingURL(t *testing.T) string {
 	t.Helper()
-	if u, pooled, err := acquireSlot(t, filingOnly, "url"); pooled {
-		if err != nil {
-			t.Fatalf(fatalFormat, err)
-		}
-		return u
-	}
-	u, err := filingOnly.provisionMigrated(t, baseURL(t))
+	u, err := acquireSlot(t, filingOnly, "url")
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
@@ -162,13 +150,7 @@ func FilingURL(t *testing.T) string {
 // migrations applied, for tests that never open another module's tables.
 func AccountingURL(t *testing.T) string {
 	t.Helper()
-	if u, pooled, err := acquireSlot(t, accountingOnly, "url"); pooled {
-		if err != nil {
-			t.Fatalf(fatalFormat, err)
-		}
-		return u
-	}
-	u, err := accountingOnly.provisionMigrated(t, baseURL(t))
+	u, err := acquireSlot(t, accountingOnly, "url")
 	if err != nil {
 		t.Fatalf(fatalFormat, err)
 	}
