@@ -104,7 +104,8 @@
       "accountOrder": ["income_tax", "vat", "paye", "customs_excise"],
       "excludedHolds": ["dispute"],
       "skipStatuteBarred": false,
-      "order": "account_order"
+      "order": "account_order",
+      "planInstalments": "excluded"
     },
     "holds": {
       "dispute": {"stopsInterest": true, "stopsPenalty": true, "stopsCollection": true},

@@ -9,12 +9,16 @@ type SetOffPolicy struct {
 	ExcludedHolds         []string `json:"excludedHolds"`
 	SkipStatuteBarred     bool     `json:"skipStatuteBarred"`
 	Order                 string   `json:"order"`
+	PlanInstalments       string   `json:"planInstalments"`
 }
 
 const (
-	setOffOrderSetting        = "accounting.setOff.order"
-	setOffOrderAccount        = "account_order"
-	setOffOrderOldestDueFirst = "oldest_due_first"
+	setOffOrderSetting             = "accounting.setOff.order"
+	setOffOrderAccount             = "account_order"
+	setOffOrderOldestDueFirst      = "oldest_due_first"
+	setOffPlanInstalmentsSetting   = "accounting.setOff.planInstalments"
+	setOffPlanInstalmentsExcluded  = "excluded"
+	setOffPlanInstalmentsTailFirst = "tail_first"
 )
 
 // EffectiveOrder returns the configured set-off order. A pack that predates
@@ -26,6 +30,23 @@ func (s SetOffPolicy) EffectiveOrder() string {
 	return s.Order
 }
 
+// EffectivePlanInstalments returns how a refund's set-off treats plan
+// instalments. A pack that predates the setting leaves them excluded.
+func (s SetOffPolicy) EffectivePlanInstalments() string {
+	if s.PlanInstalments == "" {
+		return setOffPlanInstalmentsExcluded
+	}
+	return s.PlanInstalments
+}
+
+func (s SetOffPolicy) checkPlanInstalments() error {
+	if s.PlanInstalments != "" && s.PlanInstalments != setOffPlanInstalmentsExcluded &&
+		s.PlanInstalments != setOffPlanInstalmentsTailFirst {
+		return invalid(setOffPlanInstalmentsSetting, "unknown plan instalment set-off rule")
+	}
+	return nil
+}
+
 func (p *Pack) checkSetOff() error {
 	const order = "accounting.setOff.accountOrder"
 	const holds = "accounting.setOff.excludedHolds"
@@ -35,6 +56,9 @@ func (p *Pack) checkSetOff() error {
 	}
 	if s.Order != "" && s.Order != setOffOrderAccount && s.Order != setOffOrderOldestDueFirst {
 		return invalid(setOffOrderSetting, "unknown set-off order")
+	}
+	if err := s.checkPlanInstalments(); err != nil {
+		return err
 	}
 	if len(s.AccountOrder) != len(p.Taxes.Types) {
 		return invalid(order, "rank every tax type exactly once")

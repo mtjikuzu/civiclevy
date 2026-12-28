@@ -25,6 +25,29 @@ func TestParseSetOffOrder(t *testing.T) {
 	}
 }
 
+func TestParseSetOffPlanInstalments(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		value   string
+		want    string
+		wantErr bool
+	}{
+		{"empty defaults to excluded", "", SetOffPlanInstalmentsExcluded, false},
+		{"excluded", SetOffPlanInstalmentsExcluded, SetOffPlanInstalmentsExcluded, false},
+		{"tail first", SetOffPlanInstalmentsTailFirst, SetOffPlanInstalmentsTailFirst, false},
+		{"unknown rule", "head_first", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := ParseSetOffPlanInstalments(tc.value)
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("ParseSetOffPlanInstalments(%q) = %q, %v; want %q, error %t", tc.value, got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestStatuteBarred(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

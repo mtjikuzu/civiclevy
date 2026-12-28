@@ -3,11 +3,21 @@ package accounting
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/allocation"
 )
+
+// setOffPlanComponents is the ordinary collectable reading with the plan hold
+// lifted for the instalment liabilities of active plans. Other collection
+// holds still stop them, and ordinary debts keep the plan hold.
+var setOffPlanComponents = strings.Replace(allocatableComponents,
+	"AND h.stops_collection",
+	`AND h.stops_collection AND NOT (h.kind='plan' AND l.origin='plan'
+		AND h.hold_reference=l.origin_reference AND EXISTS (SELECT FROM plan_marker m
+			WHERE m.account_id=l.account_id AND m.plan_reference=l.origin_reference AND m.state='active'))`, 1)
 
 func previousSetOff(ctx context.Context, tx pgx.Tx, refund int64) (string, bool, error) {
 	var child string
@@ -55,14 +65,20 @@ type setOffTarget struct {
 	credit  postingTarget
 }
 
-func (p *refundApproval) debts(ctx context.Context, ids []int64) ([]allocation.Component, map[string]setOffTarget, error) {
+func (p *refundApproval) debts(ctx context.Context, ids []int64, tailFirst bool) ([]allocation.Component, map[string]setOffTarget, error) {
+	components, planFilter := allocatableComponents, ""
+	if tailFirst {
+		components = setOffPlanComponents
+		planFilter = ` AND (l.origin<>'plan' OR EXISTS (SELECT FROM plan_marker m
+			WHERE m.account_id=l.account_id AND m.plan_reference=l.origin_reference AND m.state='active'))`
+	}
 	rows, err := p.tx.Query(ctx, `SELECT a.id,a.account_reference,a.tax_type,l.id,l.liability_reference,l.origin,
 		l.period_start::text,l.period_end::text,
 		(SELECT due_on::text FROM liability_due_date WHERE liability_id=l.id ORDER BY recorded_at DESC,id DESC LIMIT 1),
 		b.component,b.available
-		FROM liability l `+allocatableComponents+`
+		FROM liability l `+components+`
 		JOIN taxpayer_account a ON a.id=l.account_id
-		WHERE l.account_id=ANY($2) AND b.available>0 AND NOT holds.blocked`, p.poster.clock.Now(), ids)
+		WHERE l.account_id=ANY($2) AND b.available>0 AND NOT holds.blocked`+planFilter, p.poster.clock.Now(), ids)
 	if err != nil {
 		return nil, nil, err
 	}
