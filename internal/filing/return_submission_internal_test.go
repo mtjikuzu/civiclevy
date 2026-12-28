@@ -12,6 +12,13 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
+type canonicalFieldCase struct {
+	name  string
+	field countrypack.ReturnField
+	raw   string
+	want  any
+}
+
 func TestF1lCanonicalFieldValueCoversEveryFieldType(t *testing.T) {
 	t.Parallel()
 	pack, err := testpack.Default(fixedSubmissionTestClock{})
@@ -22,12 +29,7 @@ func TestF1lCanonicalFieldValueCoversEveryFieldType(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tests := []struct {
-		name  string
-		field countrypack.ReturnField
-		raw   string
-		want  any
-	}{
+	tests := []canonicalFieldCase{
 		{"money", countrypack.ReturnField{ID: "m", Type: countrypack.FieldTypeMoney}, `"123.45"`, money},
 		{"whole number", countrypack.ReturnField{ID: "n", Type: countrypack.FieldTypeWholeNumber}, `42`, int64(42)},
 		{"rate", countrypack.ReturnField{ID: "r", Type: countrypack.FieldTypeRate}, `"12.5"`, "12.5"},
@@ -36,6 +38,12 @@ func TestF1lCanonicalFieldValueCoversEveryFieldType(t *testing.T) {
 		{"choice", countrypack.ReturnField{ID: "c", Type: countrypack.FieldTypeChoice}, `"yes"`, "yes"},
 		{"boolean", countrypack.ReturnField{ID: "b", Type: countrypack.FieldTypeBoolean}, `true`, true},
 	}
+	assertCanonicalFieldValues(t, pack, tests)
+	assertCanonicalFieldRejections(t, pack)
+}
+
+func assertCanonicalFieldValues(t *testing.T, pack *countrypack.Pack, tests []canonicalFieldCase) {
+	t.Helper()
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -54,6 +62,10 @@ func TestF1lCanonicalFieldValueCoversEveryFieldType(t *testing.T) {
 			}
 		})
 	}
+}
+
+func assertCanonicalFieldRejections(t *testing.T, pack *countrypack.Pack) {
+	t.Helper()
 	for _, tc := range []struct {
 		field countrypack.ReturnField
 		raw   string
