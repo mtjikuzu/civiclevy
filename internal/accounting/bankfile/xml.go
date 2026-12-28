@@ -89,15 +89,18 @@ type camtDateChoice struct {
 }
 
 type camtEntry struct {
-	Reference                string            `xml:"NtryRef"`
-	Amount                   camtAmount        `xml:"Amt"`
-	CreditDebitIndicator     string            `xml:"CdtDbtInd"`
-	Status                   camtStatus        `xml:"Sts"`
-	BookingDate              camtDateChoice    `xml:"BookgDt"`
-	ValueDate                camtDateChoice    `xml:"ValDt"`
-	AccountServicerReference string            `xml:"AcctSvcrRef"`
-	AdditionalInfo           string            `xml:"AddtlNtryInf"`
-	Details                  []camtEntryDetail `xml:"NtryDtls"`
+	Reference                string                `xml:"NtryRef"`
+	OriginalEntryReference   string                `xml:"OrgnlNtryRef"`
+	OriginalEndToEndID       string                `xml:"OrgnlEndToEndId"`
+	Amount                   camtAmount            `xml:"Amt"`
+	CreditDebitIndicator     string                `xml:"CdtDbtInd"`
+	Status                   camtStatus            `xml:"Sts"`
+	BookingDate              camtDateChoice        `xml:"BookgDt"`
+	ValueDate                camtDateChoice        `xml:"ValDt"`
+	AccountServicerReference string                `xml:"AcctSvcrRef"`
+	AdditionalInfo           string                `xml:"AddtlNtryInf"`
+	ReturnInformation        camtReturnInformation `xml:"RtrInf"`
+	Details                  []camtEntryDetail     `xml:"NtryDtls"`
 }
 
 type camtStatus struct {
@@ -109,22 +112,45 @@ type camtEntryDetail struct {
 }
 
 type camtTransactionDetail struct {
-	Amount               camtAmount     `xml:"Amt"`
-	CreditDebitIndicator string         `xml:"CdtDbtInd"`
-	References           camtReferences `xml:"Refs"`
-	AdditionalInfo       string         `xml:"AddtlTxInf"`
-	Remittance           camtRemittance `xml:"RmtInf"`
+	Amount                 camtAmount            `xml:"Amt"`
+	CreditDebitIndicator   string                `xml:"CdtDbtInd"`
+	References             camtReferences        `xml:"Refs"`
+	AdditionalInfo         string                `xml:"AddtlTxInf"`
+	Remittance             camtRemittance        `xml:"RmtInf"`
+	ReturnInformation      camtReturnInformation `xml:"RtrInf"`
+	OriginalEntryReference string                `xml:"OrgnlNtryRef"`
+	OriginalEndToEndID     string                `xml:"OrgnlEndToEndId"`
 }
 
 type camtReferences struct {
-	InstructionID string `xml:"InstrId"`
-	EndToEndID    string `xml:"EndToEndId"`
-	TransactionID string `xml:"TxId"`
-	MessageID     string `xml:"MsgId"`
+	AccountServicerReference string `xml:"AcctSvcrRef"`
+	InstructionID            string `xml:"InstrId"`
+	EndToEndID               string `xml:"EndToEndId"`
+	TransactionID            string `xml:"TxId"`
+	MessageID                string `xml:"MsgId"`
 }
 
 type camtRemittance struct {
-	Unstructured []string `xml:"Ustrd"`
+	Unstructured []string                  `xml:"Ustrd"`
+	Structured   []camtStructuredRemitInfo `xml:"Strd"`
+}
+
+type camtStructuredRemitInfo struct {
+	CreditorReferenceInformation camtCreditorReferenceInformation `xml:"CdtrRefInf"`
+}
+
+type camtCreditorReferenceInformation struct {
+	Reference string `xml:"Ref"`
+}
+
+type camtReturnInformation struct {
+	Reason                 camtReturnReason `xml:"Rsn"`
+	OriginalEntryReference string           `xml:"OrgnlNtryRef"`
+	OriginalEndToEndID     string           `xml:"OrgnlEndToEndId"`
+}
+
+type camtReturnReason struct {
+	Code string `xml:"Cd"`
 }
 
 // ParseXML reads an ISO 20022 camt.052 intraday report, camt.053 end-of-day
@@ -443,7 +469,18 @@ func parseCamtEntry(entry camtEntry, scale int, label string) ([]Line, error) {
 		return nil, issue(pointerFile, ReasonFileMalformed, label+detail)
 	}
 	text := camtEntryText(entry)
-	lines := []Line{{EntryReference: reference, ValueOn: valueOn, Amount: amount, ReferenceText: text}}
+	creditorReference := camtEntryCreditorReference(entry)
+	returned := camtEntryReturn(entry)
+	if isBatch {
+		creditorReference = ""
+		returned = camtEntryLevelReturn(entry)
+	}
+	lines := []Line{{
+		EntryReference: reference, ValueOn: valueOn, Amount: amount, ReferenceText: text,
+		CreditorReference: creditorReference,
+		ReturnReasonCode:  returned.reasonCode, OriginalEntryReference: returned.originalEntry,
+		OriginalEndToEndReference: returned.originalEndToEnd,
+	}}
 	if !isBatch {
 		return lines, nil
 	}
@@ -518,10 +555,14 @@ func parseCamtItem(transaction camtTransactionDetail, index int, batch camtBatch
 	if text == "" {
 		text = batch.text
 	}
+	returned := camtTransactionReturn(transaction)
 	return Line{
 		EntryReference: camtTransactionReference(transaction, batch.reference, index),
 		ValueOn:        batch.valueOn, Amount: amount, ReferenceText: text,
-		BatchEntryReference: batch.reference,
+		CreditorReference: camtTransactionCreditorReference(transaction),
+		ReturnReasonCode:  returned.reasonCode, OriginalEntryReference: returned.originalEntry,
+		OriginalEndToEndReference: returned.originalEndToEnd,
+		BatchEntryReference:       batch.reference,
 	}, nil
 }
 
@@ -607,6 +648,102 @@ func camtTransactionText(transaction camtTransactionDetail) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+type camtReturnFields struct {
+	reasonCode       string
+	originalEntry    string
+	originalEndToEnd string
+}
+
+func camtTransactionCreditorReference(transaction camtTransactionDetail) string {
+	for _, structured := range transaction.Remittance.Structured {
+		if reference := strings.TrimSpace(structured.CreditorReferenceInformation.Reference); reference != "" {
+			return reference
+		}
+	}
+	return ""
+}
+
+func camtEntryCreditorReference(entry camtEntry) string {
+	for _, detail := range entry.Details {
+		for _, transaction := range detail.Transactions {
+			if reference := camtTransactionCreditorReference(transaction); reference != "" {
+				return reference
+			}
+		}
+	}
+	return ""
+}
+
+func camtTransactionReturn(transaction camtTransactionDetail) camtReturnFields {
+	return camtReturnFields{
+		reasonCode:       strings.TrimSpace(transaction.ReturnInformation.Reason.Code),
+		originalEntry:    firstText(transaction.OriginalEntryReference, transaction.ReturnInformation.OriginalEntryReference),
+		originalEndToEnd: firstText(transaction.OriginalEndToEndID, transaction.ReturnInformation.OriginalEndToEndID),
+	}.withTransactionReferences(transaction)
+}
+
+func camtEntryLevelReturn(entry camtEntry) camtReturnFields {
+	return camtReturnFields{
+		reasonCode:       strings.TrimSpace(entry.ReturnInformation.Reason.Code),
+		originalEntry:    firstText(entry.OriginalEntryReference, entry.ReturnInformation.OriginalEntryReference),
+		originalEndToEnd: firstText(entry.OriginalEndToEndID, entry.ReturnInformation.OriginalEndToEndID),
+	}
+}
+
+func camtEntryReturn(entry camtEntry) camtReturnFields {
+	result := camtEntryLevelReturn(entry)
+	var fallback camtTransactionDetail
+	foundFallback := false
+	for _, detail := range entry.Details {
+		for _, transaction := range detail.Transactions {
+			if !foundFallback {
+				fallback, foundFallback = transaction, true
+			}
+			item := camtTransactionReturn(transaction)
+			if result.reasonCode == "" {
+				result.reasonCode = item.reasonCode
+			}
+			if result.originalEntry == "" {
+				result.originalEntry = item.originalEntry
+			}
+			if result.originalEndToEnd == "" {
+				result.originalEndToEnd = item.originalEndToEnd
+			}
+		}
+	}
+	if foundFallback && (result.reasonCode != "" || result.originalEntry != "" || result.originalEndToEnd != "") {
+		if result.originalEntry == "" {
+			result.originalEntry = strings.TrimSpace(fallback.References.AccountServicerReference)
+		}
+		if result.originalEndToEnd == "" {
+			result.originalEndToEnd = strings.TrimSpace(fallback.References.EndToEndID)
+		}
+	}
+	return result
+}
+
+func (fields camtReturnFields) withTransactionReferences(transaction camtTransactionDetail) camtReturnFields {
+	if fields.reasonCode == "" && fields.originalEntry == "" && fields.originalEndToEnd == "" {
+		return fields
+	}
+	if fields.originalEntry == "" {
+		fields.originalEntry = strings.TrimSpace(transaction.References.AccountServicerReference)
+	}
+	if fields.originalEndToEnd == "" {
+		fields.originalEndToEnd = strings.TrimSpace(transaction.References.EndToEndID)
+	}
+	return fields
+}
+
+func firstText(values ...string) string {
+	for _, value := range values {
+		if text := strings.TrimSpace(value); text != "" {
+			return text
+		}
+	}
+	return ""
 }
 
 func camtEntryDate(valueDate, bookingDate camtDateChoice, reference string) (string, string) {

@@ -1673,7 +1673,7 @@ paths:
       operationId: post_api_v1_bank_statements
       tags: [Accounting]
       summary: Load a CSV or ISO 20022 bank statement, notification or intraday report for a pack bank account
-      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text and one row per entry. An ISO 20022 camt.053 booked end-of-day statement carries ElctrncSeqNb, booked balances OPBD and CLBD, and booked entries. An ISO 20022 camt.054 debit and credit notification or camt.052 intraday report carries ElctrncSeqNb, CreDtTm and entries and adds lines only, without balances and without changing any statement balance. An unknown namespace answers 422 file_format_unknown at /file and a missing or malformed element answers 422 file_malformed at /file. A line is deduplicated against the statement by bank_account, sequence_no and entry_reference, whichever file arrives first, and a batch entry with two or more itemised transactions is split into item lines under the batch line while totals count the money once. Statement sequence numbers continue the bank account statement sequence from 1, the opening balance must equal the previous statement closing balance and the statement lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a statement skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference in one file answers 422 duplicate_entry_reference at /lines, and statement lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
+      description: Upload a multipart request with a bank_account field and a file part named file. The CSV has a statement header sequence_no,statement_on,opening_balance,closing_balance, one statement row, then a line header entry_reference,value_on,amount,reference_text optionally followed by reference and one row per entry; the optional reference column carries the structured creditor reference apart from the free text. An ISO 20022 camt.053 booked end-of-day statement carries ElctrncSeqNb, booked balances OPBD and CLBD, and booked entries. An ISO 20022 camt.054 debit and credit notification or camt.052 intraday report carries ElctrncSeqNb, CreDtTm and entries and adds lines only, without balances and without changing any statement balance. XML records a structured creditor reference separately from free text, and a returned entry carries its return reason code and original entry and end to end references. An unknown namespace answers 422 file_format_unknown at /file and a missing or malformed element answers 422 file_malformed at /file. A line is deduplicated against the statement by bank_account, sequence_no and entry_reference, whichever file arrives first, and a batch entry with two or more itemised transactions is split into item lines under the batch line while totals count the money once. Statement sequence numbers continue the bank account statement sequence from 1, the opening balance must equal the previous statement closing balance and the statement lines must sum from opening to closing. A file already loaded answers 409 statement_already_loaded, a statement skipped or repeated sequence answers 422 sequence_gap at /sequence_no, an opening balance that differs from the last closing balance answers 422 opening_balance_mismatch at /opening_balance, a duplicate entry reference in one file answers 422 duplicate_entry_reference at /lines, and statement lines that do not sum to the closing balance answer 422 statement_total_mismatch at /closing_balance with nothing stored.
       x-access-policy:
         roles: [treasury_officer]
         ownership: none
@@ -1697,9 +1697,9 @@ paths:
               file: |-
                 sequence_no,statement_on,opening_balance,closing_balance
                 1,2026-02-28,100.00,145.50
-                entry_reference,value_on,amount,reference_text
-                E-001,2026-02-10,50.00,Receipt from TP-1
-                E-002,2026-02-11,-4.50,Bank fee
+                entry_reference,value_on,amount,reference_text,reference
+                E-001,2026-02-10,50.00,Receipt from TP-1,RF18539007547034
+                E-002,2026-02-11,-4.50,Bank fee,
       responses:
         '200':
           description: Loaded bank statement with decimal balances and signed lines
@@ -1718,7 +1718,7 @@ paths:
                 state: loaded
                 revision: 1
                 lines:
-                  - { line_reference: '1', entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unexplained, revision: 1 }
+                  - { line_reference: '1', entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, creditor_reference: RF18539007547034, state: unexplained, revision: 1 }
                   - { line_reference: '2', entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unexplained, revision: 1 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1766,7 +1766,7 @@ paths:
                 state: loaded
                 revision: 1
                 lines:
-                  - { line_reference: '1', entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, state: unexplained, revision: 1 }
+                  - { line_reference: '1', entry_reference: E-001, value_on: '2026-02-10', amount: '50.00', reference_text: Receipt from TP-1, creditor_reference: RF18539007547034, state: unexplained, revision: 1 }
                   - { line_reference: '2', entry_reference: E-002, value_on: '2026-02-11', amount: '-4.50', reference_text: Bank fee, state: unexplained, revision: 1 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -15393,6 +15393,10 @@ components:
         value_on: { type: string, format: date }
         amount: { type: string, description: Signed decimal amount at the pack scale. }
         reference_text: { type: string }
+        creditor_reference: { type: string, description: Structured creditor reference carried separately from the free-text reference. }
+        return_reason_code: { type: string, description: Return reason code reported for a returned entry. }
+        original_entry_reference: { type: string, description: Original entry reference reported for a returned entry. }
+        original_end_to_end_reference: { type: string, description: Original end to end reference reported for a returned entry. }
         state: { type: string, enum: [unexplained, matched, explained], description: 'Unexplained when no live match or explanation exists, matched when matched to cash lines, explained when an explained difference reason is recorded.' }
         explained_reason: { type: string, description: Reason recorded for an explained difference. }
         ledger_lines:

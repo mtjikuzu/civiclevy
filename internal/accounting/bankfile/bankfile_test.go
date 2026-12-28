@@ -34,6 +34,25 @@ func TestParseCSVStatement(t *testing.T) {
 	}
 }
 
+func TestParseCSVCarriesStructuredReferenceColumn(t *testing.T) {
+	t.Parallel()
+	file := "sequence_no,statement_on,opening_balance,closing_balance\n" +
+		"1,2026-02-28,0.00,50.00\n" +
+		"entry_reference,value_on,amount,reference_text,reference\n" +
+		"E-001,2026-02-10,50.00,Receipt from TP-1,RF18539007547034\n"
+	got, err := ParseCSV([]byte(file), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Line{
+		EntryReference: "E-001", ValueOn: "2026-02-10", Amount: 5000,
+		ReferenceText: "Receipt from TP-1", CreditorReference: "RF18539007547034",
+	}
+	if len(got.Lines) != 1 || got.Lines[0] != want {
+		t.Fatalf("lines = %+v, want [%+v]", got.Lines, want)
+	}
+}
+
 func TestParseCSVAllowsEmptyStatementAndScaleZero(t *testing.T) {
 	t.Parallel()
 	empty := "sequence_no,statement_on,opening_balance,closing_balance\r\n" +
@@ -59,6 +78,7 @@ func TestParseCSVRefusesMalformedFiles(t *testing.T) {
 		"statement header": {"wrong,statement_on,opening_balance,closing_balance\n" + row + lineHeader, "/file"},
 		"line header":      {header + row + "wrong,value_on,amount,reference_text\n", "/file"},
 		"wrong width":      {header + "1,2026-02-28,100.00\n" + lineHeader, "/file"},
+		"line row width":   {header + row + "entry_reference,value_on,amount,reference_text,reference\nE-1,2026-02-10,0.00,text\n", "/file"},
 		"sequence":         {header + "x,2026-02-28,100.00,100.00\n" + lineHeader, "/sequence_no"},
 		"zero sequence":    {header + "0,2026-02-28,100.00,100.00\n" + lineHeader, "/sequence_no"},
 		"statement date":   {header + "1,2026-02-30,100.00,100.00\n" + lineHeader, "/statement_on"},

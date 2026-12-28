@@ -2977,13 +2977,17 @@ a CSV or ISO 20022 camt.052, camt.053 or camt.054 bank file with
 and a `file` part. The CSV starts with
 `sequence_no,statement_on,opening_balance,closing_balance` and one statement
 row, then `entry_reference,value_on,amount,reference_text` and one row per
-entry. Signed amounts are decimal strings at the pack scale. A booked
-end-of-day camt.053 XML statement carries `ElctrncSeqNb`, booked balances `OPBD`
-and `CLBD`, and booked entries. A camt.054 debit and credit notification or
-camt.052 intraday report carries `ElctrncSeqNb`, `CreDtTm` and entries and adds
-lines only: it stores no balances and changes no statement balance. An unknown
-XML namespace returns `422 file_format_unknown` at `/file`, and a missing or
-malformed element returns `422 file_malformed` at `/file` naming that element.
+entry. A final optional `reference` column carries the structured creditor
+reference apart from the free text. Signed amounts are decimal strings at the
+pack scale. A booked end-of-day camt.053 XML statement carries `ElctrncSeqNb`,
+booked balances `OPBD` and `CLBD`, and booked entries. A camt.054 debit and
+credit notification or camt.052 intraday report carries `ElctrncSeqNb`,
+`CreDtTm` and entries and adds lines only: it stores no balances and changes no
+statement balance. XML records a structured creditor reference separately from
+free text, and a returned entry carries its return reason code and original
+entry and end to end references. An unknown XML namespace returns
+`422 file_format_unknown` at `/file`, and a missing or malformed element
+returns `422 file_malformed` at `/file` naming that element.
 
 Each bank account loads statements in sequence from 1. An already loaded file
 returns `409 statement_already_loaded`; a statement skipped or repeated sequence

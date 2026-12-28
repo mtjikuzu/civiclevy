@@ -190,6 +190,66 @@ func TestBankStatementLoadsCamt053XML(t *testing.T) {
 	}
 }
 
+func TestBankStatementLoadsStructuredReferenceAndReturnDetails(t *testing.T) {
+	t.Parallel()
+	f := bankSetup(t)
+	created := f.upload(t, f.actor, "collections",
+		camtFixture(t, "republic_of_example_references_1.xml"), http.StatusOK, "", "")
+	var loaded BankStatement
+	if err := json.Unmarshal([]byte(created), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	want := []BankStatementLine{
+		{LineReference: "1", EntryReference: "EXAMPLE-REF-001", ValueOn: "2026-02-10", Amount: "200.00",
+			ReferenceText: "Receipt for example invoice", CreditorReference: "RF18539007547034",
+			State: bankStatementLineUnexplained, Revision: 1},
+		{LineReference: "2", EntryReference: "EXAMPLE-RET-001", ValueOn: "2026-02-12", Amount: "-50.00",
+			ReferenceText: "Returned example payment", ReturnReasonCode: "AC01",
+			OriginalEntryReference: "EXAMPLE-ORIG-ENTRY", OriginalEndToEndReference: "EXAMPLE-ORIG-E2E",
+			State: bankStatementLineUnexplained, Revision: 1},
+	}
+	if len(loaded.Lines) != len(want) {
+		t.Fatalf("loaded lines = %+v", loaded.Lines)
+	}
+	for i, line := range loaded.Lines {
+		if !reflect.DeepEqual(line, want[i]) {
+			t.Fatalf("line %d = %+v, want %+v", i, line, want[i])
+		}
+	}
+	read := f.get(t, f.actor, loaded.Reference, http.StatusOK, "")
+	var got BankStatement
+	if err := json.Unmarshal([]byte(read), &got); err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range got.Lines {
+		if !reflect.DeepEqual(line, want[i]) {
+			t.Fatalf("read line %d = %+v, want %+v", i, line, want[i])
+		}
+	}
+}
+
+func TestBankStatementLoadsCSVReferenceColumn(t *testing.T) {
+	t.Parallel()
+	f := bankSetup(t)
+	file := "sequence_no,statement_on,opening_balance,closing_balance\n" +
+		"1,2026-02-28,0.00,10.00\n" +
+		"entry_reference,value_on,amount,reference_text,reference\n" +
+		"E-REF,2026-02-10,10.00,Receipt,RF18539007547034\n"
+	body := f.upload(t, f.actor, "collections", []byte(file), http.StatusOK, "", "")
+	var loaded BankStatement
+	if err := json.Unmarshal([]byte(body), &loaded); err != nil {
+		t.Fatal(err)
+	}
+	want := BankStatementLine{
+		LineReference: "1", EntryReference: "E-REF", ValueOn: "2026-02-10", Amount: "10.00",
+		ReferenceText: "Receipt", CreditorReference: "RF18539007547034",
+		State: bankStatementLineUnexplained, Revision: 1,
+	}
+	if len(loaded.Lines) != 1 || !reflect.DeepEqual(loaded.Lines[0], want) {
+		t.Fatalf("loaded lines = %+v, want [%+v]", loaded.Lines, want)
+	}
+}
+
 func TestBankStatementRefusesMalformedCamt053XML(t *testing.T) {
 	t.Parallel()
 	f := bankSetup(t)
