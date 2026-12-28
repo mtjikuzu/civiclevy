@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,52 +20,137 @@ import (
 )
 
 const (
-	refundRef = "REF-2"
-	planRef   = "PLAN-1"
+	refundRef         = "REF-2"
+	planRef           = "PLAN-1"
+	paymentsCatalogue = "asyncapi-payments.yaml"
 )
 
 type paymentMessage struct {
-	channel, direction, source, action, schema string
+	catalogue, channel, direction, source, action, schema string
 }
 
-func TestAccountingPaymentsCatalogue(t *testing.T) {
+func TestAsyncAPISourcesHaveOnePaymentsOwner(t *testing.T) {
 	t.Parallel()
-	spec := readEventCatalogue(t, accountingCatalogue)
-	assertSchema(t, spec, accounting.SchemaPaymentCleared, reflect.TypeFor[accounting.PaymentCleared](), nil, true)
-	assertSchema(t, spec, "PaymentTarget", reflect.TypeFor[accounting.PaymentTarget](), nil, true)
-	assertSchema(t, spec, accounting.SchemaInstructionRefused, reflect.TypeFor[accounting.InstructionRefused](), nil, true)
-	assertSchema(t, spec, "PaymentAllocation", reflect.TypeFor[accounting.PaymentAllocation](), nil, true)
-	httpSpec, _ := validateDocument(t)
-	assertSchema(t, httpSpec, "SimulatedPaymentMessage", reflect.TypeFor[payments.Message](), nil, true)
-	assertSchema(t, httpSpec, "PaymentTarget", reflect.TypeFor[payments.Target](), nil, true)
-	messages := []paymentMessage{
-		{payments.SourceName, "receive", payments.Source, payments.ActionPaymentCleared, payments.SchemaPaymentCleared},
-		{"instructions", "send", accountingcontract.Source, accountingcontract.ActionInstructionRefused, accountingcontract.SchemaInstructionRefused},
+	files, err := filepath.Glob("asyncapi*.yaml")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {
-		schema := disputecontract.Schema(action)
-		messages = append(messages, paymentMessage{"audit", "receive", disputecontract.Source, action, schema})
-		assertPaymentSchema(t, spec, schema, disputecontract.Payload{})
-	}
-	for action, def := range paymentcontract.Instructions() {
-		messages = append(messages, paymentMessage{"payment_instructions", "receive", payments.Source, action, def.Schema})
-		assertPaymentSchema(t, spec, def.Schema, def.New())
-		assertPaymentVariant(t, schemaMap(t, httpSpec, "SimulatedPaymentsRequest"), "Simulated"+def.Schema)
-		if message := contractObject(t, httpSpec, "#/components/schemas/Simulated"+def.Schema+"/properties/message"); message["const"] != action {
-			t.Errorf("HTTP request for %s selects %v", def.Schema, message["const"])
+	var owners []string
+	for _, file := range files {
+		spec := readEventCatalogue(t, file)
+		if contractObject(t, spec, "#/components/schemas/Event/properties/source")["const"] == paymentcontract.Source {
+			owners = append(owners, file)
 		}
 	}
-	assertPaymentSchema(t, spec, "RefundInterestDueV2", paymentcontract.RefundInterestDueV2{})
-	assertSchema(t, spec, "RefundInterestInterval", reflect.TypeFor[paymentcontract.RefundInterestInterval](), nil, true)
+	if !slices.Equal(owners, []string{paymentsCatalogue}) {
+		t.Fatalf("Payments source owners = %v, want only %s", owners, paymentsCatalogue)
+	}
+}
+
+func TestPaymentsCatalogueMatchesContract(t *testing.T) {
+	t.Parallel()
+	paymentSpec := readEventCatalogue(t, paymentsCatalogue)
+	accountingSpec := readEventCatalogue(t, accountingCatalogue)
+	assertPaymentsDocument(t, paymentSpec)
+	httpSpec, _ := validateDocument(t)
+	assertSchema(t, httpSpec, "SimulatedPaymentMessage", reflect.TypeFor[paymentcontract.Message](), nil, true)
+	assertSchema(t, httpSpec, "PaymentTarget", reflect.TypeFor[paymentcontract.Target](), nil, true)
+	messages := paymentCatalogueMessages(t, paymentSpec, accountingSpec, httpSpec)
+	assertPaymentCatalogueEntries(t, map[string]map[string]any{
+		paymentsCatalogue: paymentSpec, accountingCatalogue: accountingSpec,
+	}, messages)
+	assertPaymentStaticSchemas(t, paymentSpec, accountingSpec)
+}
+
+func assertPaymentsDocument(t *testing.T, spec map[string]any) {
+	t.Helper()
+	if spec["asyncapi"] != "3.1.0" || asString(t, asMap(t, spec["info"])["title"]) == "" ||
+		asString(t, asMap(t, spec["info"])["version"]) == "" {
+		t.Fatal("Payments catalogue requires AsyncAPI version and info title and version")
+	}
+	for name, raw := range contractObject(t, spec, "#/components/schemas") {
+		validateSchema(spec, asMap(t, raw), name, 0, map[string]bool{}, t.Errorf)
+	}
+}
+
+func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[string]any) {
+	t.Helper()
+	assertSchema(t, paymentSpec, paymentcontract.SchemaPaymentCleared, reflect.TypeFor[paymentcontract.PaymentCleared](), nil, true)
+	assertSchema(t, paymentSpec, "PaymentTarget", reflect.TypeFor[paymentcontract.Target](), nil, true)
+	assertSchema(t, paymentSpec, accounting.SchemaInstructionRefused, reflect.TypeFor[accounting.InstructionRefused](), nil, true)
+	assertSchema(t, paymentSpec, "PaymentAllocation", reflect.TypeFor[accounting.PaymentAllocation](), nil, true)
+	assertSchema(t, paymentSpec, "LiabilityAmount", reflect.TypeFor[paymentcontract.LiabilityAmount](), nil, true)
+	assertSchema(t, paymentSpec, "PlanInstalment", reflect.TypeFor[paymentcontract.Instalment](), nil, true)
+	assertSchema(t, paymentSpec, "RefundInterestInterval", reflect.TypeFor[paymentcontract.RefundInterestInterval](), nil, true)
+	if !reflect.DeepEqual(schemaMap(t, paymentSpec, "BalanceAmount"), schemaMap(t, accountingSpec, "BalanceAmount")) {
+		t.Error("Payments and Accounting disagree on BalanceAmount")
+	}
+}
+
+func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpec map[string]any) []paymentMessage {
+	t.Helper()
+	messages := []paymentMessage{
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},
+		{paymentsCatalogue, "instructions", "receive", accountingcontract.Source, accountingcontract.ActionInstructionRefused, accountingcontract.SchemaInstructionRefused},
+	}
+	schemas := paymentcontract.Schemas()
+	actions := make([]string, 0, len(schemas))
+	for action := range schemas {
+		actions = append(actions, action)
+	}
+	slices.Sort(actions)
+	for _, action := range actions {
+		versions := schemas[action]
+		if action == paymentcontract.ActionPaymentCleared {
+			assertPaymentContractVersions(t, paymentSpec, versions)
+			assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentcontract.SchemaPaymentCleared)
+			continue
+		}
+		schema := versions[1].Schema
+		messages = append(messages, paymentMessage{paymentsCatalogue, "payment_instructions", "send", paymentcontract.Source, action, schema})
+		assertPaymentContractVersions(t, paymentSpec, versions)
+		assertPaymentHTTPRequest(t, httpSpec, action, schema)
+		assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), schema)
+	}
+	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), "RefundInterestDueV2")
+	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {
+		schema := disputecontract.Schema(action)
+		messages = append(messages, paymentMessage{accountingCatalogue, "audit", "receive", disputecontract.Source, action, schema})
+		assertPaymentSchema(t, accountingSpec, schema, disputecontract.Payload{})
+	}
 	for action, reply := range paymentReplies() {
 		schema := reply.Schema().SchemaID
-		messages = append(messages, paymentMessage{"instructions", "send", accountingcontract.Source, action, schema})
-		assertPaymentSchema(t, spec, schema, reply)
-		assertPaymentVariant(t, contractObject(t, spec, "#/components/schemas/Event/properties/data"), schema)
+		messages = append(messages, paymentMessage{paymentsCatalogue, "instructions", "receive", accountingcontract.Source, action, schema})
+		assertPaymentSchema(t, paymentSpec, schema, reply)
 	}
-	assertSchema(t, spec, "LiabilityAmount", reflect.TypeFor[paymentcontract.LiabilityAmount](), nil, true)
-	assertSchema(t, spec, "PlanInstalment", reflect.TypeFor[paymentcontract.Instalment](), nil, true)
+	return messages
+}
+
+func assertPaymentContractVersions(t *testing.T, spec map[string]any, versions map[int]paymentcontract.Definition) {
+	t.Helper()
+	for version, def := range versions {
+		schema := def.Schema
+		if version > 1 {
+			if name := reflect.TypeOf(def.New()).Elem().Name(); name != schema {
+				schema = name
+			}
+		}
+		assertPaymentSchema(t, spec, schema, def.New())
+	}
+}
+
+func assertPaymentHTTPRequest(t *testing.T, httpSpec map[string]any, action, schema string) {
+	t.Helper()
+	assertPaymentVariant(t, schemaMap(t, httpSpec, "SimulatedPaymentsRequest"), "Simulated"+schema)
+	if message := contractObject(t, httpSpec, "#/components/schemas/Simulated"+schema+"/properties/message"); message["const"] != action {
+		t.Errorf("HTTP request for %s selects %v", schema, message["const"])
+	}
+}
+
+func assertPaymentCatalogueEntries(t *testing.T, specs map[string]map[string]any, messages []paymentMessage) {
+	t.Helper()
 	for _, tc := range messages {
+		spec := specs[tc.catalogue]
 		link := "#/channels/" + tc.channel
 		op := contractObject(t, spec, "#/operations/"+tc.channel)
 		if op["action"] != tc.direction || asMap(t, op["channel"])["$ref"] != link || contractObject(t, spec, link)["x-source"] != tc.source {
@@ -83,6 +170,147 @@ func TestAccountingPaymentsCatalogue(t *testing.T) {
 	}
 }
 
+func TestPaymentsMessagesAreCataloguedOnce(t *testing.T) {
+	t.Parallel()
+	catalogues := map[string]map[string]bool{}
+	owners := map[string][]string{}
+	for _, file := range []string{paymentsCatalogue, accountingCatalogue} {
+		actions := catalogueActions(t, readEventCatalogue(t, file))
+		catalogues[file] = actions
+		for action := range actions {
+			owners[action] = append(owners[action], file)
+		}
+	}
+	for action, files := range owners {
+		slices.Sort(files)
+		if len(files) != 1 {
+			t.Errorf("message %s is catalogued in %v, want exactly one file", action, files)
+		}
+	}
+	for action := range paymentcontract.Schemas() {
+		if !catalogues[paymentsCatalogue][action] {
+			t.Errorf("Payments catalogue lacks message type %s", action)
+		}
+	}
+}
+
+func catalogueActions(t *testing.T, spec map[string]any) map[string]bool {
+	t.Helper()
+	actions := map[string]bool{}
+	for action := range asMap(t, spec["x-catalogue"]) {
+		actions[action] = true
+	}
+	for _, rawChannel := range asMap(t, spec["channels"]) {
+		for _, rawMessage := range asMap(t, asMap(t, rawChannel)["messages"]) {
+			for _, action := range stringList(t, asMap(t, rawMessage)["x-actions"]) {
+				actions[action] = true
+			}
+		}
+	}
+	return actions
+}
+
+func TestPaymentsCatalogueCoversContractTypes(t *testing.T) {
+	t.Parallel()
+	spec := readEventCatalogue(t, paymentsCatalogue)
+	for _, gap := range paymentCatalogueGaps(t, spec, paymentcontract.Schemas()) {
+		t.Error(gap)
+	}
+}
+
+func TestPaymentsCatalogueReportsMissingMessageType(t *testing.T) {
+	t.Parallel()
+	schemas := paymentcontract.Schemas()
+	schemas["future_message"] = map[int]paymentcontract.Definition{
+		1: {Schema: "FutureMessage", New: func() paymentcontract.Instruction { return &paymentcontract.Refund{} }},
+	}
+	gaps := paymentCatalogueGaps(t, readEventCatalogue(t, paymentsCatalogue), schemas)
+	want := "missing Payments catalogue message type future_message (FutureMessage)"
+	if !slices.Equal(gaps, []string{want}) {
+		t.Fatalf("gaps = %v, want [%s]", gaps, want)
+	}
+}
+
+func paymentCatalogueGaps(t *testing.T, spec map[string]any, schemas paymentcontract.SchemaSet) []string {
+	t.Helper()
+	links, payloads := catalogueMessages(t, spec)
+	var gaps []string
+	for action, versions := range schemas {
+		expected := expectedPaymentSchemas(versions)
+		if len(payloads[action]) == 0 {
+			gaps = append(gaps, fmt.Sprintf("missing Payments catalogue message type %s (%s)", action, expected[0]))
+			continue
+		}
+		if len(links[action]) != 1 {
+			gaps = append(gaps, fmt.Sprintf("Payments catalogue links message type %s in %v", action, links[action]))
+		}
+		for _, schema := range expected {
+			if !slices.Contains(payloads[action], schema) {
+				gaps = append(gaps, fmt.Sprintf("missing Payments catalogue payload type %s (%s)", schema, action))
+			}
+		}
+	}
+	slices.Sort(gaps)
+	return gaps
+}
+
+func expectedPaymentSchemas(versions map[int]paymentcontract.Definition) []string {
+	keys := make([]int, 0, len(versions))
+	for version := range versions {
+		keys = append(keys, version)
+	}
+	slices.Sort(keys)
+	var schemas []string
+	for _, version := range keys {
+		def := versions[version]
+		name := def.Schema
+		if version > 1 {
+			if typed := reflect.TypeOf(def.New()).Elem().Name(); typed != "" && typed != name {
+				name = typed
+			}
+		}
+		if !slices.Contains(schemas, name) {
+			schemas = append(schemas, name)
+		}
+	}
+	return schemas
+}
+
+func catalogueMessages(t *testing.T, spec map[string]any) (map[string][]string, map[string][]string) {
+	t.Helper()
+	links := map[string][]string{}
+	for action, rawLinks := range asMap(t, spec["x-catalogue"]) {
+		for _, raw := range asSlice(t, rawLinks) {
+			links[action] = append(links[action], asString(t, raw))
+		}
+	}
+	payloads := map[string][]string{}
+	for _, rawChannel := range asMap(t, spec["channels"]) {
+		messages, ok := asMap(t, rawChannel)["messages"].(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, rawMessage := range messages {
+			message := asMap(t, rawMessage)
+			names := payloadSchemaNames(t, message)
+			for _, action := range stringList(t, message["x-actions"]) {
+				payloads[action] = append(payloads[action], names...)
+			}
+		}
+	}
+	return links, payloads
+}
+
+func payloadSchemaNames(t *testing.T, message map[string]any) []string {
+	t.Helper()
+	refs := messagePayloadRefs(t, message)
+	names := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		names = append(names, ref[strings.LastIndex(ref, "/")+1:])
+	}
+	return names
+}
+
 func TestRefundInterestDatedMessageMatchesCatalogue(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("testdata", "payments", "refund_interest_due_v2.json"))
@@ -98,7 +326,7 @@ func TestRefundInterestDatedMessageMatchesCatalogue(t *testing.T) {
 		due.Intervals[0] != (paymentcontract.RefundInterestInterval{From: "2026-02-06", To: "2026-02-10"}) {
 		t.Fatalf("dated instruction = %T %+v", parsed, parsed)
 	}
-	spec := readEventCatalogue(t, accountingCatalogue)
+	spec := readEventCatalogue(t, paymentsCatalogue)
 	schema := schemaMap(t, spec, "RefundInterestDueV2")
 	for _, failure := range validateValueAgainstSchema(spec, schema, normalizeJSON(t, json.RawMessage(raw)), "refund_interest_due", 0) {
 		t.Error(failure)
@@ -164,6 +392,8 @@ func assertPaymentSchema(t *testing.T, spec map[string]any, name string, payload
 	// All these contracts require the two markers, including when the
 	// shared PayloadSchema omits them for legacy messages elsewhere.
 	required := append(requiredJSONFields(typ), "schema_id", "schema_version")
+	slices.Sort(required)
+	required = slices.Compact(required)
 	assertSchema(t, spec, name, typ, required, false)
 }
 

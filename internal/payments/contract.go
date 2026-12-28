@@ -1,0 +1,55 @@
+package payments
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
+)
+
+// Payments publishes these CloudEvents identifiers and payload schema.
+const (
+	SourceName           = "payments"
+	Source               = paymentcontract.Source
+	ActionPaymentCleared = paymentcontract.ActionPaymentCleared
+	PaymentClearedType   = paymentcontract.PaymentClearedType
+	SchemaPaymentCleared = paymentcontract.SchemaPaymentCleared
+)
+
+// Target identifies an account or gives more specific allocation instructions.
+type Target = paymentcontract.Target
+
+// Evidence is supplied by the caller. The sender owns the schema and envelope.
+type Evidence = paymentcontract.Evidence
+
+// Message is the service request to send a cleared-payment event.
+type Message = paymentcontract.Message
+
+// PaymentCleared is the versioned payload sent to Accounting.
+type PaymentCleared = paymentcontract.PaymentCleared
+
+// Outgoing carries a validated payload before enqueue.
+type Outgoing = paymentcontract.Outgoing
+
+// Event is the stored Payments envelope.
+type Event struct {
+	SpecVersion string          `json:"specversion"`
+	ID          string          `json:"id"`
+	Source      string          `json:"source"`
+	Type        string          `json:"type"`
+	Subject     string          `json:"subject"`
+	Time        time.Time       `json:"time"`
+	Sequence    int             `json:"sequence"`
+	Data        json.RawMessage `json:"data"`
+}
+
+// BuildPaymentCleared preserves the value date and renders money at pack scale.
+func BuildPaymentCleared(in Message, scale int) (PaymentCleared, []api.FieldError) {
+	return paymentcontract.BuildPaymentCleared(in, scale)
+}
+
+// BuildMessage decodes only the fields allowed for the requested action.
+func BuildMessage(raw []byte, scale int) (Outgoing, []api.FieldError, error) {
+	return paymentcontract.BuildMessage(raw, scale)
+}

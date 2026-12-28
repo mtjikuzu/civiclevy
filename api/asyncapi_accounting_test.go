@@ -204,7 +204,11 @@ func checkAccountingFixture(t *testing.T, directory, action string, stages map[s
 	}
 	want := asMap(t, normalizeJSON(t, json.RawMessage(raw)))
 	spec := readEventCatalogue(t, accountingCatalogue)
-	schema := schemaMap(t, spec, asString(t, want["schema_id"]))
+	schemaID := asString(t, want["schema_id"])
+	if _, ok := asMap(t, asMap(t, spec["components"])["schemas"])[schemaID]; !ok {
+		spec = readEventCatalogue(t, paymentsCatalogue)
+	}
+	schema := schemaMap(t, spec, schemaID)
 	properties := asMap(t, schema["properties"])
 	for _, key := range []string{"schema_id", "schema_version"} {
 		if !schemaMarkerMatches(t, asMap(t, properties[key]), want[key]) {

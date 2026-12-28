@@ -1,0 +1,5 @@
+{
+  "message": "refund_interest_due",
+  "refund_reference": "REF-2",
+  "days_of_delay": 30
+}

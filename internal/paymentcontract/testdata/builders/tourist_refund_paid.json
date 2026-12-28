@@ -1,0 +1,6 @@
+{
+  "message": "tourist_refund_paid",
+  "claim_reference": "CLM-3",
+  "amount": "24.00",
+  "bank_account": "BANK-2"
+}
