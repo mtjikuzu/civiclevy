@@ -31,8 +31,8 @@ func (s StreamSink) line(line Line) error {
 	return s.Line(line)
 }
 
-// Parse reads a CSV or ISO 20022 camt.052, camt.053 or camt.054 XML bank file
-// at the pack money scale. The file format is chosen from the content.
+// Parse reads a CSV, MT940 or ISO 20022 camt.052, camt.053 or camt.054 XML
+// bank file at the pack money scale. The file format is chosen from the content.
 func Parse(data []byte, scale int) (Statement, error) {
 	return collect(ParseStream, bytes.NewReader(data), scale)
 }
@@ -50,26 +50,53 @@ func ParseCSV(data []byte, scale int) (Statement, error) {
 // are delivered to sink as parsing reaches them, before the closing control
 // totals are checked.
 func ParseStream(r io.Reader, scale int, sink StreamSink) (Statement, error) {
-	reader := stripBOM(r)
-	buffered := bufio.NewReader(reader)
-	var prefix []byte
-	isXML := false
-	for {
-		b, err := buffered.ReadByte()
-		if err != nil {
-			break
-		}
-		prefix = append(prefix, b)
-		if !isSpaceByte(b) {
-			isXML = b == '<'
-			break
+	seeker, seekable := r.(io.Seeker)
+	var start int64
+	if seekable {
+		var err error
+		if start, err = seeker.Seek(0, io.SeekCurrent); err != nil {
+			seekable = false
 		}
 	}
+	buffered := bufio.NewReader(stripBOM(r))
+	prefix, first, ok := readPrefix(buffered)
+	if ok && (first == ':' || first == '{') {
+		return parseMT940Input(r, seekable, start, prefix, buffered, scale, sink)
+	}
 	combined := io.MultiReader(bytes.NewReader(prefix), buffered)
-	if isXML {
+	if ok && first == '<' {
 		return parseXMLStream(combined, scale, sink)
 	}
 	return parseCSVStream(combined, scale, sink)
+}
+
+func readPrefix(buffered *bufio.Reader) ([]byte, byte, bool) {
+	var prefix []byte
+	for {
+		b, err := buffered.ReadByte()
+		if err != nil {
+			return prefix, 0, false
+		}
+		prefix = append(prefix, b)
+		if !isSpaceByte(b) {
+			return prefix, b, true
+		}
+	}
+}
+
+func parseMT940Input(r io.Reader, seekable bool, start int64, prefix []byte,
+	buffered *bufio.Reader, scale int, sink StreamSink,
+) (Statement, error) {
+	if seekable {
+		seeker, ok := r.(io.ReadSeeker)
+		if ok {
+			if _, err := seeker.Seek(start, io.SeekStart); err == nil {
+				return parseMT940Seekable(seeker, scale, sink)
+			}
+		}
+	}
+	combined := io.MultiReader(bytes.NewReader(prefix), buffered)
+	return parseMT940Spool(combined, scale, sink)
 }
 
 func isSpaceByte(b byte) bool {

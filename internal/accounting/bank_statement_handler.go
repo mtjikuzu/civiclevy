@@ -187,7 +187,7 @@ func (u bankStatementUpload) validate() (string, requestIssues) {
 	}
 	if !u.hasFile {
 		return "", requestIssues{{
-			Pointer: "/file", Reason: bankfile.ReasonFileMalformed,
+			Pointer: statementFilePointer, Reason: bankfile.ReasonFileMalformed,
 			Detail: "Supply a CSV or camt.052, camt.053 or camt.054 bank file named file.",
 		}}
 	}

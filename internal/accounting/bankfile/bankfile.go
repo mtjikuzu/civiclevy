@@ -22,6 +22,7 @@ const (
 // report carries lines only and leaves the balances at zero.
 type Statement struct {
 	Kind           string
+	Format         string
 	SequenceNo     int
 	StatementOn    string
 	OpeningBalance int64
@@ -44,6 +45,26 @@ type Line struct {
 	OriginalEntryReference    string
 	OriginalEndToEndReference string
 	BatchEntryReference       string
+}
+
+// Bank file formats named by the pack statement format and reported on a
+// parsed statement. The camt format accepts any supported camt family.
+const (
+	FormatCSV     = "csv"
+	FormatCamt    = "camt"
+	FormatCamt052 = "camt052"
+	FormatCamt053 = "camt053"
+	FormatCamt054 = "camt054"
+	FormatMT940   = "mt940"
+)
+
+// FormatMatches reports whether a parsed file format satisfies the statement
+// format configured for a bank account.
+func FormatMatches(configured, detected string) bool {
+	if configured == FormatCamt {
+		return detected == FormatCamt052 || detected == FormatCamt053 || detected == FormatCamt054
+	}
+	return configured == detected
 }
 
 // Validation reasons carried by a parse error.
@@ -111,7 +132,7 @@ func parseStatementRow(row []string, scale int) (Statement, error) {
 		return Statement{}, issue(pointerClosingBalance, ReasonFileMalformed, "closing_balance must be a decimal at the pack scale")
 	}
 	return Statement{
-		Kind: KindStatement, SequenceNo: int(sequence), StatementOn: statementOn,
+		Kind: KindStatement, Format: FormatCSV, SequenceNo: int(sequence), StatementOn: statementOn,
 		OpeningBalance: opening, ClosingBalance: closing,
 	}, nil
 }

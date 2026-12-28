@@ -30,6 +30,7 @@ const (
 	reconcileBank                = "reconcile_bank"
 	reasonSequenceGap            = "sequence_gap"
 	reasonOpeningBalanceChange   = "opening_balance_mismatch"
+	statementFilePointer         = "/file"
 
 	// BankStatementLoadedAction is the Accounting outbox action for a loaded bank file.
 	BankStatementLoadedAction = "bank_statement_loaded"
@@ -101,17 +102,18 @@ func unknownBankIssue() requestIssues {
 	return requestIssues{{Pointer: "/bank_account", Reason: errUnknownBank.Error(), Detail: "Choose a bank account from the pack."}}
 }
 
-func (s bankStatements) knownBank(code string) bool {
+func (s bankStatements) bankAccount(code string) (countrypack.BankAccount, bool) {
 	for _, bank := range s.pack.Accounting.BankAccounts {
 		if bank.Code == code {
-			return true
+			return bank, true
 		}
 	}
-	return false
+	return countrypack.BankAccount{}, false
 }
 
 func (s bankStatements) load(ctx context.Context, actorID, bankAccount, path, digest string) (BankStatement, error) {
-	if !s.knownBank(bankAccount) {
+	bank, ok := s.bankAccount(bankAccount)
+	if !ok {
 		return BankStatement{}, unknownBankIssue()
 	}
 	content, err := os.Open(path) //nolint:gosec // path is the server-created temporary upload file
@@ -123,7 +125,7 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount, path, di
 	var result BankStatement
 	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		var txErr error
-		result, txErr = s.loadInTx(ctx, tx, actorID, bankAccount, digest, content, at)
+		result, txErr = s.loadInTx(ctx, tx, actorID, bankAccount, bank.StatementFormat, digest, content, at)
 		return txErr
 	})
 	if err != nil {
@@ -132,7 +134,7 @@ func (s bankStatements) load(ctx context.Context, actorID, bankAccount, path, di
 	return result, nil
 }
 
-func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, actorID, bankAccount, digest string,
+func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, actorID, bankAccount, statementFormat, digest string,
 	content io.Reader, at time.Time,
 ) (BankStatement, error) {
 	if err := lockBankAccount(ctx, tx, bankAccount); err != nil {
@@ -143,7 +145,8 @@ func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, actorID, bankAc
 		return BankStatement{}, err
 	}
 	batch := bankLineBatch{
-		tx: tx, pack: s.pack, bankAccount: bankAccount, ids: make(map[string]int64),
+		tx: tx, pack: s.pack, bankAccount: bankAccount, statementFormat: statementFormat,
+		ids: make(map[string]int64),
 	}
 	sink := bankfile.StreamSink{
 		Header: func(header bankfile.Statement) error {
@@ -232,7 +235,7 @@ func statementFileLoaded(ctx context.Context, tx pgx.Tx, bankAccount, digest str
 		SELECT FROM bank_statement WHERE bank_account=$1 AND file_sha256=$2)`,
 		bankAccount, digest).Scan(&loaded)
 	if err == nil && loaded {
-		err = domain.NewConflict(domain.ReasonStatementAlreadyLoaded, "/file",
+		err = domain.NewConflict(domain.ReasonStatementAlreadyLoaded, statementFilePointer,
 			"The bank file has already been loaded.")
 	}
 	return loaded, err
@@ -253,14 +256,15 @@ func lastStatement(ctx context.Context, tx pgx.Tx, bankAccount string) (int, int
 const bankLineBatchSize = 250
 
 type bankLineBatch struct {
-	tx          pgx.Tx
-	pack        *countrypack.Pack
-	bankAccount string
-	statementID int64
-	sequenceNo  int
-	ids         map[string]int64
-	pending     []bankLinePending
-	result      BankStatement
+	tx              pgx.Tx
+	pack            *countrypack.Pack
+	bankAccount     string
+	statementFormat string
+	statementID     int64
+	sequenceNo      int
+	ids             map[string]int64
+	pending         []bankLinePending
+	result          BankStatement
 }
 
 type bankLinePending struct {
@@ -270,6 +274,12 @@ type bankLinePending struct {
 }
 
 func (b *bankLineBatch) start(ctx context.Context, header bankfile.Statement, digest string) error {
+	if !bankfile.FormatMatches(b.statementFormat, header.Format) {
+		return requestIssues{{
+			Pointer: statementFilePointer, Reason: bankfile.ReasonFileFormatUnknown,
+			Detail: fmt.Sprintf("The bank account expects %s statement files, not %s.", b.statementFormat, header.Format),
+		}}
+	}
 	if header.Kind == bankfile.KindStatement {
 		if err := checkStatementSequence(ctx, b.tx, b.bankAccount, header); err != nil {
 			return err
@@ -427,7 +437,7 @@ func batchLineParent(ids map[string]int64, batchReference string) (*int64, error
 	id, ok := ids[batchReference]
 	if !ok {
 		return nil, requestIssues{{
-			Pointer: "/file", Reason: bankfile.ReasonFileMalformed,
+			Pointer: statementFilePointer, Reason: bankfile.ReasonFileMalformed,
 			Detail: "item line names an unknown batch entry " + batchReference + ".",
 		}}
 	}
@@ -441,7 +451,7 @@ func bankStatementConflict(err error) error {
 	}
 	switch pgErr.ConstraintName {
 	case "bank_statement_account_file":
-		return domain.NewConflict(domain.ReasonStatementAlreadyLoaded, "/file",
+		return domain.NewConflict(domain.ReasonStatementAlreadyLoaded, statementFilePointer,
 			"The bank file has already been loaded.")
 	case "bank_statement_account_sequence":
 		return requestIssues{{
