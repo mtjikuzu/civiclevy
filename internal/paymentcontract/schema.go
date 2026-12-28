@@ -21,6 +21,7 @@ func Schemas() SchemaSet {
 	}
 	schemas[ActionPaymentCleared] = map[int]Definition{
 		1: {Schema: SchemaPaymentCleared, New: func() Instruction { return &PaymentCleared{} }},
+		2: {Schema: SchemaPaymentCleared, New: func() Instruction { return &PaymentCleared{} }},
 	}
 	return schemas
 }

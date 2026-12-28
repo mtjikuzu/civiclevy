@@ -65,6 +65,9 @@ type PaymentCleared struct {
 	BankAccount      string  `json:"bank_account"`
 	PayerText        string  `json:"payer_text,omitempty"`
 	Target           *Target `json:"target,omitempty"`
+	// BankEntryReference is optional on version 2. Posting the receipt writes
+	// it as the bank reference of the receipt's cash line.
+	BankEntryReference string `json:"bank_entry_reference,omitempty"`
 }
 
 // Subject orders cleared payments by registration when known, then payment reference.
@@ -94,6 +97,13 @@ func (p PaymentCleared) validate(v *validator) {
 	v.money(amountPath, &p.Amount, false)
 	if p.SettledAmount != nil {
 		v.money("/settled_amount", p.SettledAmount, false)
+	}
+	if p.SchemaVersion >= 2 {
+		if p.BankEntryReference != "" && strings.TrimSpace(p.BankEntryReference) == "" {
+			v.issue("/bank_entry_reference", "required")
+		}
+	} else if p.BankEntryReference != "" {
+		v.issue("/bank_entry_reference", "field_not_allowed")
 	}
 }
 

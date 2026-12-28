@@ -832,10 +832,11 @@ components:
         effective_at: {type: string, format: date-time}
     PaymentCleared:
       type: object
+      description: Cleared payment evidence. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component.
       required: [schema_id, schema_version, payment_reference, amount, currency, value_date, channel, bank_account]
       properties:
         schema_id: {type: string, const: PaymentCleared}
-        schema_version: {type: integer, const: 1}
+        schema_version: {type: integer, enum: [1, 2]}
         payment_reference: {type: string, minLength: 1}
         amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive decimal string at the pack scale.}
         currency: {type: string, minLength: 1}
@@ -845,6 +846,7 @@ components:
         payer_text: {type: string, description: Original remittance text supplied by Payments.}
         settled_amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive bank settlement in the pack currency at pack scale for a foreign receipt.}
         target: {$ref: '#/components/schemas/PaymentTarget'}
+        bank_entry_reference: {type: string, minLength: 1, description: 'Optional on version 2. Bank entry reference of the receipt''s cash line, used by automatic matching.'}
     PaymentTarget:
       type: object
       description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. An advance purpose also requires that registration, tax type and period. Omit target for unidentified evidence.

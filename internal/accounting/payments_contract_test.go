@@ -37,7 +37,7 @@ func TestReadPaymentClearedChecksContractBeforeReceiptIntake(t *testing.T) {
 	}{
 		{"PaymentCleared", "", domain.ErrMalformedPayload},
 		{"PaymentCleared", "unknown", domain.ErrMalformedPayload},
-		{`"schema_version":1`, `"schema_version":2`, domain.ErrUnknownVersion},
+		{`"schema_version":1`, `"schema_version":3`, domain.ErrUnknownVersion},
 		{"PAY-2", " ", domain.ErrMalformedPayload},
 		{"12.00", "0", domain.ErrMalformedPayload},
 		{"}", `,"settled_amount":"0"}`, domain.ErrMalformedPayload},
