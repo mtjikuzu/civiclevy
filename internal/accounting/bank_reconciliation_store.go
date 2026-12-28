@@ -85,7 +85,9 @@ func (d BankReconciliationRequest) items(ctx context.Context, tx pgx.Tx, pack *c
 	result := reconciliationItems{Matched: []BankStatementLine{}, Explained: []BankStatementLine{}}
 	rows, err := tx.Query(ctx, `WITH booked AS (`+bookedStatements+`)
   SELECT l.id::text,l.entry_reference,to_char(l.value_on,'YYYY-MM-DD'),l.amount_minor,
-    l.reference_text,l.state,l.revision,coalesce(parent.entry_reference,''),coalesce(l.explained_reason,''),
+    l.reference_text,l.creditor_reference,l.return_reason_code,
+    l.original_entry_reference,l.original_end_to_end_reference,
+    l.state,l.revision,coalesce(parent.entry_reference,''),coalesce(l.explained_reason,''),
     ARRAY(SELECT m.ledger_line_id::text FROM bank_match m
      WHERE m.statement_line_id=l.id AND NOT EXISTS(SELECT FROM bank_match_removal r WHERE r.match_id=m.id)
      ORDER BY m.id)
@@ -100,6 +102,7 @@ func (d BankReconciliationRequest) items(ctx context.Context, tx pgx.Tx, pack *c
 	var l BankStatementLine
 	var amount int64
 	_, err = pgx.ForEachRow(rows, []any{&l.LineReference, &l.EntryReference, &l.ValueOn, &amount, &l.ReferenceText,
+		&l.CreditorReference, &l.ReturnReasonCode, &l.OriginalEntryReference, &l.OriginalEndToEndReference,
 		&l.State, &l.Revision, &l.BatchEntryReference, &l.ExplainedReason, &l.LedgerLines}, func() error {
 		if err := formatLedgerAmounts(pack, ledgerAmount{amount, &l.Amount}); err != nil {
 			return err

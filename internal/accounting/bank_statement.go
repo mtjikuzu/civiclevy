@@ -46,19 +46,25 @@ type BankStatement struct {
 }
 
 // BankStatementLine is one signed entry from a bank file. BatchEntryReference
-// names the batch entry that an itemised line belongs to. LedgerLines lists the
-// cash lines currently matched to it.
+// names the batch entry that an itemised line belongs to. CreditorReference is
+// a structured creditor reference separate from the free text.
+// ReturnReasonCode and the original entry and end to end references describe
+// a returned entry. LedgerLines lists the cash lines currently matched to it.
 type BankStatementLine struct {
-	LineReference       string   `json:"line_reference"`
-	EntryReference      string   `json:"entry_reference"`
-	BatchEntryReference string   `json:"batch_entry_reference,omitempty"`
-	ValueOn             string   `json:"value_on"`
-	Amount              string   `json:"amount"`
-	ReferenceText       string   `json:"reference_text"`
-	State               string   `json:"state"`
-	ExplainedReason     string   `json:"explained_reason,omitempty"`
-	LedgerLines         []string `json:"ledger_lines,omitempty"`
-	Revision            int      `json:"revision"`
+	LineReference             string   `json:"line_reference"`
+	EntryReference            string   `json:"entry_reference"`
+	BatchEntryReference       string   `json:"batch_entry_reference,omitempty"`
+	ValueOn                   string   `json:"value_on"`
+	Amount                    string   `json:"amount"`
+	ReferenceText             string   `json:"reference_text"`
+	CreditorReference         string   `json:"creditor_reference,omitempty"`
+	ReturnReasonCode          string   `json:"return_reason_code,omitempty"`
+	OriginalEntryReference    string   `json:"original_entry_reference,omitempty"`
+	OriginalEndToEndReference string   `json:"original_end_to_end_reference,omitempty"`
+	State                     string   `json:"state"`
+	ExplainedReason           string   `json:"explained_reason,omitempty"`
+	LedgerLines               []string `json:"ledger_lines,omitempty"`
+	Revision                  int      `json:"revision"`
 }
 
 type bankStatements struct {
@@ -248,7 +254,10 @@ func (s bankStatements) insertLines(ctx context.Context, tx pgx.Tx, statementID 
 			LineReference:  strconv.FormatInt(id, 10),
 			EntryReference: line.EntryReference, BatchEntryReference: line.BatchEntryReference,
 			ValueOn: line.ValueOn, Amount: amount, ReferenceText: line.ReferenceText,
-			State: bankStatementLineUnexplained, Revision: 1,
+			CreditorReference: line.CreditorReference, ReturnReasonCode: line.ReturnReasonCode,
+			OriginalEntryReference:    line.OriginalEntryReference,
+			OriginalEndToEndReference: line.OriginalEndToEndReference,
+			State:                     bankStatementLineUnexplained, Revision: 1,
 		})
 	}
 	return nil
@@ -272,12 +281,15 @@ func insertBankLine(ctx context.Context, tx pgx.Tx, in bankLineInsert) (int64, e
 	var id int64
 	err := tx.QueryRow(ctx, `INSERT INTO bank_statement_line
 		(statement_id, bank_account, sequence_no, entry_reference, value_on, amount_minor,
-		 reference_text, parent_line_id)
-		VALUES ($1, $2, $3, $4, $5::text::date, $6, $7, $8)
+		 reference_text, creditor_reference, return_reason_code,
+		 original_entry_reference, original_end_to_end_reference, parent_line_id)
+		VALUES ($1, $2, $3, $4, $5::text::date, $6, $7, $8, $9, $10, $11, $12)
 		ON CONFLICT (bank_account, sequence_no, entry_reference) DO NOTHING
 		RETURNING id`,
 		in.statementID, in.bankAccount, in.sequenceNo, in.line.EntryReference,
-		in.line.ValueOn, in.line.Amount, in.line.ReferenceText, in.parentID).Scan(&id)
+		in.line.ValueOn, in.line.Amount, in.line.ReferenceText, in.line.CreditorReference,
+		in.line.ReturnReasonCode, in.line.OriginalEntryReference,
+		in.line.OriginalEndToEndReference, in.parentID).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
@@ -375,8 +387,9 @@ func (s bankStatements) selectStatementLines(ctx context.Context, tx pgx.Tx, sta
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `SELECT l.id, l.entry_reference, to_char(l.value_on, 'YYYY-MM-DD'),
-		l.amount_minor, l.reference_text, l.state, l.revision, COALESCE(p.entry_reference, ''),
-		COALESCE(l.explained_reason, '')
+		l.amount_minor, l.reference_text, l.creditor_reference, l.return_reason_code,
+		l.original_entry_reference, l.original_end_to_end_reference,
+		l.state, l.revision, COALESCE(p.entry_reference, ''), COALESCE(l.explained_reason, '')
 		FROM bank_statement_line l
 		LEFT JOIN bank_statement_line p ON p.id = l.parent_line_id
 		WHERE l.statement_id=$1 ORDER BY l.id`, statementID)
@@ -387,7 +400,9 @@ func (s bankStatements) selectStatementLines(ctx context.Context, tx pgx.Tx, sta
 		var line BankStatementLine
 		var id, amount int64
 		if err := row.Scan(&id, &line.EntryReference, &line.ValueOn, &amount,
-			&line.ReferenceText, &line.State, &line.Revision, &line.BatchEntryReference,
+			&line.ReferenceText, &line.CreditorReference, &line.ReturnReasonCode,
+			&line.OriginalEntryReference, &line.OriginalEndToEndReference,
+			&line.State, &line.Revision, &line.BatchEntryReference,
 			&line.ExplainedReason); err != nil {
 			return line, err
 		}

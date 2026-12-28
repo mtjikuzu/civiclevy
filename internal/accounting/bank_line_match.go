@@ -454,12 +454,15 @@ func selectStatementLine(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
 	var line BankStatementLine
 	var id, amount int64
 	err := tx.QueryRow(ctx, `SELECT l.id, l.entry_reference, to_char(l.value_on, 'YYYY-MM-DD'),
-		l.amount_minor, l.reference_text, l.state, l.revision, COALESCE(p.entry_reference, ''),
-		COALESCE(l.explained_reason, '')
+		l.amount_minor, l.reference_text, l.creditor_reference, l.return_reason_code,
+		l.original_entry_reference, l.original_end_to_end_reference,
+		l.state, l.revision, COALESCE(p.entry_reference, ''), COALESCE(l.explained_reason, '')
 		FROM bank_statement_line l
 		LEFT JOIN bank_statement_line p ON p.id = l.parent_line_id
 		WHERE l.id = $1`, lineID).Scan(&id, &line.EntryReference, &line.ValueOn, &amount,
-		&line.ReferenceText, &line.State, &line.Revision, &line.BatchEntryReference,
+		&line.ReferenceText, &line.CreditorReference, &line.ReturnReasonCode,
+		&line.OriginalEntryReference, &line.OriginalEndToEndReference,
+		&line.State, &line.Revision, &line.BatchEntryReference,
 		&line.ExplainedReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BankStatementLine{}, domain.ErrNotFound

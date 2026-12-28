@@ -91,6 +91,55 @@ func TestParseDetectsXMLContent(t *testing.T) {
 	}
 }
 
+func TestParseXMLReadsStructuredReferenceAndReturnDetails(t *testing.T) {
+	t.Parallel()
+	got, err := ParseXML(readCamtFixture(t, "republic_of_example_references_1.xml"), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 2 {
+		t.Fatalf("lines = %+v", got.Lines)
+	}
+	want := []Line{
+		{
+			EntryReference: "EXAMPLE-REF-001", ValueOn: "2026-02-10", Amount: 20000,
+			ReferenceText: "Receipt for example invoice", CreditorReference: "RF18539007547034",
+		},
+		{
+			EntryReference: "EXAMPLE-RET-001", ValueOn: "2026-02-12", Amount: -5000,
+			ReferenceText: "Returned example payment", ReturnReasonCode: "AC01",
+			OriginalEntryReference: "EXAMPLE-ORIG-ENTRY", OriginalEndToEndReference: "EXAMPLE-ORIG-E2E",
+		},
+	}
+	for i, line := range got.Lines {
+		if line != want[i] {
+			t.Fatalf("line %d = %+v, want %+v", i, line, want[i])
+		}
+	}
+}
+
+func TestParseXMLReadsExplicitOriginalReferencesAndItemDetails(t *testing.T) {
+	t.Parallel()
+	entry := `<Ntry><NtryRef>RET-1</NtryRef><Amt Ccy="example">10.00</Amt><CdtDbtInd>DBIT</CdtDbtInd>` +
+		`<Sts><Cd>BOOK</Cd></Sts><ValDt><Dt>2026-02-10</Dt></ValDt>` +
+		`<OrgnlNtryRef>ORIG-ENTRY</OrgnlNtryRef><OrgnlEndToEndId>ORIG-E2E</OrgnlEndToEndId>` +
+		`<NtryDtls><TxDtls><RtrInf><Rsn><Cd>AM04</Cd></Rsn></RtrInf></TxDtls></NtryDtls></Ntry>`
+	statement := camtStatementXML("0.00", entry)
+	statement = strings.Replace(statement, ">0.00<", ">10.00<", 1)
+	got, err := ParseXML([]byte(camtDocXML(statement)), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Lines) != 1 {
+		t.Fatalf("lines = %+v", got.Lines)
+	}
+	line := got.Lines[0]
+	if line.ReturnReasonCode != "AM04" || line.OriginalEntryReference != "ORIG-ENTRY" ||
+		line.OriginalEndToEndReference != "ORIG-E2E" {
+		t.Fatalf("return line = %+v", line)
+	}
+}
+
 func TestParseXMLMissingClosingBalanceNamesElement(t *testing.T) {
 	t.Parallel()
 	_, err := Parse(readCamtFixture(t, "republic_of_example_missing_closing_balance.xml"), 2)

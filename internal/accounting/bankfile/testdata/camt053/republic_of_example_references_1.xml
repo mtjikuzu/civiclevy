@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08">
+  <BkToCstmrStmt>
+    <GrpHdr>
+      <MsgId>EXAMPLE-CAMT053-20260228-REFS</MsgId>
+      <CreDtTm>2026-02-28T18:30:00Z</CreDtTm>
+    </GrpHdr>
+    <Stmt>
+      <Id>EXAMPLE-STMT-REFS-1</Id>
+      <ElctrncSeqNb>1</ElctrncSeqNb>
+      <CreDtTm>2026-02-28T18:30:00Z</CreDtTm>
+      <Acct>
+        <Id>
+          <IBAN>EX00EXAMPLE0000000001</IBAN>
+        </Id>
+        <Ccy>example</Ccy>
+      </Acct>
+      <Bal>
+        <Tp>
+          <CdOrPrtry>
+            <Cd>OPBD</Cd>
+          </CdOrPrtry>
+        </Tp>
+        <Amt Ccy="example">1000.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt>
+          <Dt>2026-02-27</Dt>
+        </Dt>
+      </Bal>
+      <Bal>
+        <Tp>
+          <CdOrPrtry>
+            <Cd>CLBD</Cd>
+          </CdOrPrtry>
+        </Tp>
+        <Amt Ccy="example">1150.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Dt>
+          <Dt>2026-02-28</Dt>
+        </Dt>
+      </Bal>
+      <Ntry>
+        <NtryRef>EXAMPLE-REF-001</NtryRef>
+        <Amt Ccy="example">200.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <Sts>
+          <Cd>BOOK</Cd>
+        </Sts>
+        <ValDt>
+          <Dt>2026-02-10</Dt>
+        </ValDt>
+        <NtryDtls>
+          <TxDtls>
+            <RmtInf>
+              <Ustrd>Receipt for example invoice</Ustrd>
+              <Strd>
+                <CdtrRefInf>
+                  <Tp>
+                    <CdOrPrtry>
+                      <Cd>SCOR</Cd>
+                    </CdOrPrtry>
+                  </Tp>
+                  <Ref>RF18539007547034</Ref>
+                </CdtrRefInf>
+              </Strd>
+            </RmtInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+      <Ntry>
+        <NtryRef>EXAMPLE-RET-001</NtryRef>
+        <Amt Ccy="example">50.00</Amt>
+        <CdtDbtInd>DBIT</CdtDbtInd>
+        <Sts>
+          <Cd>BOOK</Cd>
+        </Sts>
+        <ValDt>
+          <Dt>2026-02-12</Dt>
+        </ValDt>
+        <AddtlNtryInf>Returned example payment</AddtlNtryInf>
+        <NtryDtls>
+          <TxDtls>
+            <Refs>
+              <AcctSvcrRef>EXAMPLE-ORIG-ENTRY</AcctSvcrRef>
+              <EndToEndId>EXAMPLE-ORIG-E2E</EndToEndId>
+            </Refs>
+            <RtrInf>
+              <Rsn>
+                <Cd>AC01</Cd>
+              </Rsn>
+            </RtrInf>
+          </TxDtls>
+        </NtryDtls>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>
