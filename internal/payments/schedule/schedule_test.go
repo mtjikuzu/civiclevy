@@ -218,18 +218,28 @@ func TestZeroRatePropertyGivesEqualCapital(t *testing.T) {
 			if err != nil {
 				t.Fatalf("trial %d: %v", trial, err)
 			}
-			if sum := sumCapitals(t, got); sum != minor {
-				t.Fatalf("trial %d: capital sum = %d, want %d", trial, sum, minor)
-			}
-			for i, inst := range got {
-				if inst.Interest.MinorUnits() != 0 {
-					t.Fatalf("trial %d instalment %d interest = %s", trial, i+1, inst.Interest)
-				}
-				if i < count-1 && inst.Capital != got[0].Capital {
-					t.Fatalf("trial %d instalment %d capital %s differs from %s",
-						trial, i+1, inst.Capital, got[0].Capital)
-				}
-			}
+			assertZeroRateSchedule(t, got, minor, count)
+		}
+	}
+}
+
+func assertZeroRateSchedule(t *testing.T, got []Instalment, minor int64, count int) {
+	t.Helper()
+	if sum := sumCapitals(t, got); sum != minor {
+		t.Fatalf("capital sum = %d, want %d", sum, minor)
+	}
+	for i, inst := range got {
+		if inst.Interest.MinorUnits() != 0 {
+			t.Fatalf("instalment %d interest = %s", i+1, inst.Interest)
+		}
+	}
+	if count < 2 {
+		return
+	}
+	want := got[0].Capital
+	for _, inst := range got[:count-1] {
+		if inst.Capital != want {
+			t.Fatalf("capital %s differs from %s", inst.Capital, want)
 		}
 	}
 }
