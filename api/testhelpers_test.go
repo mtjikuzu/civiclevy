@@ -140,6 +140,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		Filing: wiring.NewFilingFacts(st), Registry: registryFacts,
 	})
 	planSimulationHandler := paymentsmodule.NewPlanSimulationHandler(planSimulations)
+	tillHandler := paymentsmodule.NewTillHandler(paymentsmodule.NewTillService(
+		paymentsmodule.TillDeps{Store: paymentsStore, Pack: pack, Clock: c}))
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	statementIssues := accounting.NewStatementIssueHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService), signer)
@@ -230,6 +232,12 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PlanSimulationsPath, planSimulationHandler),
 		server.WithRoute(paymentsmodule.ReportsPath, paymentReportHandler),
 		server.WithRoute(paymentsmodule.InstructionsPath, paymentInstructionHandler),
+		server.WithRoute(paymentsmodule.TillsPath, tillHandler),
+		server.WithRoute(paymentsmodule.TillSessionsPath, tillHandler),
+		server.WithRoute(paymentsmodule.TillSessionOpeningPath, tillHandler),
+		server.WithRoute(paymentsmodule.TillSessionSuspensionPath, tillHandler),
+		server.WithRoute(paymentsmodule.TillSessionResumptionPath, tillHandler),
+		server.WithRoute(paymentsmodule.TillSessionPath, tillHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
 		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),
