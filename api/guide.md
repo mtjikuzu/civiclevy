@@ -822,6 +822,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
+| GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -1525,11 +1526,11 @@ Only a `finished` run has a finish time.
 ## Payments job progress
 
 Use `GET /api/v1/payment-jobs/7` to inspect a Payments background job run.
-The reply gives the run kind (`surge_watch`, `refund_hold_resolution` or
-`bank_line_matching`), its frozen cutoff, state, committed checkpoint,
-counts and timestamps. An unknown or invalid ID returns `404`. Payments
-staff roles may read progress; other authenticated callers receive `403`
-with `role_missing`. A claimed or running run of a kind prevents another
+The reply gives the run kind (`surge_watch`, `refund_hold_resolution`,
+`bank_line_matching` or `report_build`), its frozen cutoff, state, committed
+checkpoint, counts and timestamps. An unknown or invalid ID returns `404`.
+Payments staff roles may read progress; other authenticated callers receive
+`403` with `role_missing`. A claimed or running run of a kind prevents another
 run of that kind until it finishes or its lease expires.
 
 ## Payout accounts
@@ -1554,6 +1555,22 @@ full identifier is sealed at rest and kept in clear nowhere. Reading it in
 clear is a protected read and leaves an audit record. The owner, an agent
 whose mandate covers the taxpayer, or staff may read the masked account;
 another applicant receives `404`.
+
+## Payment report snapshots
+
+Use `GET /api/v1/payment-reports/{kind}` to read a complete Payments report
+snapshot for a kind named in `payments.reports.kinds`. Without `day` the reply
+is the latest complete snapshot; `day=YYYY-MM-DD` selects the snapshot built
+for that day. The daily `report_build` job builds every configured kind for the
+most recently ended local day, and a complete snapshot is never rebuilt, so
+running the job again for the same day leaves one snapshot per kind. The reply
+carries the day the snapshot was built for, the run that built it and its
+stored rows. `format=csv` or `Accept: text/csv` returns a CSV export whose
+columns start with `kind`, `day`, `built_at` and `run_id`. Reads never build or
+recompute a snapshot and never return a part-built one. An unknown kind, a
+malformed day or a day with no complete snapshot answers `404` with
+`not_found`; an unknown format answers `422` with `invalid_format` at
+`/format`. Only Payments staff roles may read a report.
 
 ## Accounting report snapshots
 

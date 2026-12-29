@@ -343,6 +343,9 @@
       ]
     },
     "channelReplacementOverlapDays": 7,
+    "reports": {
+      "kinds": ["receipts", "refund_claims", "refunds", "payouts"]
+    },
     "channels": [
       {"code": "bank_transfer", "kind": "bank_transfer", "provider": "example_bank", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01"},
       {"code": "mobile_money_legacy", "kind": "mobile_money", "provider": "example_mobile", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01", "sunsetDay": "2026-01-04"},

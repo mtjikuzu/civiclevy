@@ -24,6 +24,8 @@ type JobTrigger string
 const (
 	// TriggerHourly runs at each UTC hour boundary.
 	TriggerHourly JobTrigger = "hourly"
+	// TriggerDaily runs with the service daily scheduler.
+	TriggerDaily JobTrigger = "daily"
 	// TriggerEvent runs when its named event is delivered.
 	TriggerEvent JobTrigger = "event"
 )
@@ -42,14 +44,24 @@ func Registrations() []JobRegistration {
 		{Kind: JobSurgeWatch, Trigger: TriggerHourly},
 		{Kind: JobRefundHoldResolution, Trigger: TriggerHourly},
 		{Kind: JobBankLineMatching, Trigger: TriggerEvent, EventType: BankStatementLoadedEventType},
+		{Kind: JobReportBuild, Trigger: TriggerDaily},
 	}
 }
 
 // HourlyJobKinds returns the registered hourly Payments job kinds.
 func HourlyJobKinds() []string {
+	return registeredKinds(TriggerHourly)
+}
+
+// DailyJobKinds returns the registered daily Payments job kinds.
+func DailyJobKinds() []string {
+	return registeredKinds(TriggerDaily)
+}
+
+func registeredKinds(trigger JobTrigger) []string {
 	var kinds []string
 	for _, registration := range Registrations() {
-		if registration.Trigger == TriggerHourly {
+		if registration.Trigger == trigger {
 			kinds = append(kinds, registration.Kind)
 		}
 	}

@@ -45,6 +45,8 @@ type PaymentsPolicy struct {
 	Orders map[string]PaymentOrderPolicy `json:"orders"`
 	// PayoutAccounts configures the payout account identifier scheme.
 	PayoutAccounts PayoutAccountsPolicy `json:"payoutAccounts"`
+	// Reports names the report kinds the Payments module builds daily.
+	Reports PaymentsReportsPolicy `json:"reports"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -134,6 +136,9 @@ func (p *Pack) checkPayments() error {
 		return err
 	}
 	if err := p.checkPaymentsApprovals(); err != nil {
+		return err
+	}
+	if err := p.checkPaymentReports(); err != nil {
 		return err
 	}
 	if err := p.checkPaymentChannels(); err != nil {

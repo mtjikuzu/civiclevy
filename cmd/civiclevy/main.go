@@ -23,6 +23,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
@@ -184,6 +185,10 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		go accounting.RunAccountSnapshots(ctx, stores.Accounting, pack, c, logger)
 		go accounting.RunImpairment(ctx, stores.Accounting, pack, c, logger)
 		go accounting.RunRecalculations(ctx, stores.Accounting, pack, c, logger)
+	}
+	if stores.Payments != nil {
+		dailyJobs = append(dailyJobs,
+			payments.ReportBuild{Store: stores.Payments, Pack: pack, Clock: c})
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startHourlyScheduler(ctx, c, logger, paymentsHourlyJobs(services.PaymentsJobs)...)

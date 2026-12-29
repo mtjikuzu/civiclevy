@@ -26,6 +26,7 @@ const (
 	JobSurgeWatch           = "surge_watch"
 	JobRefundHoldResolution = "refund_hold_resolution"
 	JobBankLineMatching     = "bank_line_matching"
+	JobReportBuild          = "report_build"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in
