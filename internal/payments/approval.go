@@ -147,8 +147,7 @@ func pinApprovalReview(pack *countrypack.Pack, target OpenReview) (pinnedApprova
 	if err != nil {
 		return pinnedApproval{}, fmt.Errorf(approvalAmountInvalid, err)
 	}
-	review.Amount = &amount
-	chain, err := review.Chain()
+	chain, err := approvalChain(review, amount)
 	if err != nil {
 		return pinnedApproval{}, err
 	}
@@ -156,6 +155,14 @@ func pinApprovalReview(pack *countrypack.Pack, target OpenReview) (pinnedApprova
 		Chain: chain, Amount: amount.String(),
 		Edition: pack.Edition, Checksum: pack.Checksum(),
 	}, nil
+}
+
+func approvalChain(review approval.Review, amount domain.Money) ([]approval.Level, error) {
+	if review.Schedule.Bands == nil && len(review.Schedule.Chain) > 0 {
+		return review.Chain()
+	}
+	review.Amount = &amount
+	return review.Chain()
 }
 
 func validateOpenReview(target OpenReview) error {

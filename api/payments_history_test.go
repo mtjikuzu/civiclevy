@@ -67,12 +67,13 @@ func TestPaymentsRouteHistoryGuardNamesMissingRoute(t *testing.T) {
 func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[string]bool {
 	t.Helper()
 	scenarios := map[string]func(*testing.T) bool{
-		"POST /api/v1/cash-office/payments":            cashOfficePaymentHistoryScenario,
-		"POST /api/v1/tourist-claims":                  observeTouristClaimHistory,
-		"POST /api/v1/payout-accounts":                 observePayoutAccountRegistrationHistory,
-		"POST /api/v1/payout-accounts/{}/verification": observePayoutAccountVerificationHistory,
-		"POST /api/v1/agency-claims":                   observeAgencyClaimRecordHistory,
-		"POST /api/v1/agency-claims/{}/decision":       observeAgencyClaimDecisionHistory,
+		"POST /api/v1/cash-office/payments":                    cashOfficePaymentHistoryScenario,
+		"POST /api/v1/tourist-claims":                          observeTouristClaimHistory,
+		"POST /api/v1/payout-accounts":                         observePayoutAccountRegistrationHistory,
+		"POST /api/v1/payout-accounts/{}/verification":         observePayoutAccountVerificationHistory,
+		"POST /api/v1/payout-accounts/{}/third-party-approval": observePayoutAccountThirdPartyApprovalHistory,
+		"POST /api/v1/agency-claims":                           observeAgencyClaimRecordHistory,
+		"POST /api/v1/agency-claims/{}/decision":               observeAgencyClaimDecisionHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -157,6 +158,36 @@ func observePayoutAccountVerificationHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return recorded == 1 && confirmed == 1
+}
+
+func observePayoutAccountThirdPartyApprovalHistory(t *testing.T) bool {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		"owner":    {ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}},
+		"recorder": {ID: "principal-recorder", Roles: []auth.Role{"payments_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+		"first":    {ID: "principal-first", Roles: []auth.Role{"payments_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+		"second":   {ID: "principal-second", Roles: []auth.Role{"payments_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+	})
+	seedPaymentTaxpayer(t, env)
+	const body = `{"taxpayer_reference":"taxpayer-payout","account_identifier":"PAYOUT000001","holder_name":"Estate of Ada","basis":"estate","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
+	response := payoutHistoryRequest(t, env, "recorder", "/api/v1/payout-accounts", body, http.StatusCreated)
+	var created struct {
+		Reference string `json:"reference"`
+	}
+	if json.Unmarshal([]byte(response), &created) != nil || created.Reference == "" {
+		t.Fatalf("third-party registration = %s", response)
+	}
+	path := "/api/v1/payout-accounts/" + created.Reference + "/third-party-approval"
+	payoutHistoryRequest(t, env, "first", path, "{}", http.StatusOK)
+	payoutHistoryRequest(t, env, "second", path, "{}", http.StatusOK)
+	var rows int
+	err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payout_account' AND target = $1 AND action = 'payout_account_third_party_approval'`,
+		created.Reference).Scan(&rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows == 2
 }
 
 func payoutHistoryRequest(t *testing.T, env *testEnv, token, path, body string, status int) string {

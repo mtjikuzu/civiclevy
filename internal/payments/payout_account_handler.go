@@ -14,9 +14,10 @@ import (
 const accessNone = "none"
 
 var payoutAccountCreateAccess = httproute.Access{
-	Roles: []string{string(auth.RoleApplicant)}, Ownership: "owner", Office: accessNone,
+	Roles:     []string{string(auth.RoleApplicant), RolePaymentsOfficer},
+	Ownership: "owner_or_branch_staff", Office: accessNone,
 	RequiresPrincipal: true,
-	Description:       "Only the taxpayer applicant owner registers a payout account. An agent holding a mandate, another applicant or staff receives 403 owner_only or role_missing.",
+	Description:       "The taxpayer applicant owner registers online, or a payments officer with an active office records a third-party account at a branch. An agent holding a mandate or another applicant receives 403 owner_only.",
 }
 
 var payoutAccountReadAccess = httproute.Access{
@@ -29,6 +30,12 @@ var payoutAccountVerifyAccess = httproute.Access{
 	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
 	SeparationOfDuty: true, RequiresPrincipal: true,
 	Description: "A payments officer records a bank letter and a different payments officer confirms it. The maker receives 403 maker_is_approver. A caller without the role receives 403 role_missing.",
+}
+
+var payoutAccountThirdPartyApprovalAccess = httproute.Access{
+	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
+	SeparationOfDuty: true, RequiresPrincipal: true,
+	Description: "Two different payments officers approve a third-party payout account recorded at a branch with a pack basis and evidence. The maker receives 403 maker_is_approver; a caller without the role receives 403 role_missing.",
 }
 
 type payoutAccountHandler struct {
@@ -46,6 +53,11 @@ func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 		verifyAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
 	}
 	mux.Handle(PayoutAccountVerificationPath, h.handleVerification, httproute.POST(verifyAccess))
+	thirdPartyAccess := payoutAccountThirdPartyApprovalAccess
+	if svc != nil && svc.pack != nil {
+		thirdPartyAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
+	}
+	mux.Handle(PayoutAccountThirdPartyApprovalPath, h.handleThirdPartyApproval, httproute.POST(thirdPartyAccess))
 	mux.Handle(TaxpayerPayoutAccountsPath, h.handleList, httproute.GET(payoutAccountReadAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
@@ -111,6 +123,25 @@ func (h payoutAccountHandler) handleVerification(w http.ResponseWriter, r *http.
 	}
 	account, err := h.svc.Verify(r.Context(), actor, api.RequestID(r.Context()),
 		r.PathValue("account"), req)
+	if err != nil {
+		writePayoutError(w, r, err)
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, account)
+}
+
+func (h payoutAccountHandler) handleThirdPartyApproval(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := payoutAccountPrincipal(w, r)
+	if !ok {
+		return
+	}
+	account, err := h.svc.ApproveThirdParty(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("account"))
 	if err != nil {
 		writePayoutError(w, r, err)
 		return

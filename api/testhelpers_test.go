@@ -217,6 +217,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PayoutAccountPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PayoutAccountVerificationPath, payoutAccountHandler),
+		server.WithRoute(paymentsmodule.PayoutAccountThirdPartyApprovalPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.TaxpayerPayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PaymentOrderPath, paymentOrderHandler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, paymentOrderHandler),

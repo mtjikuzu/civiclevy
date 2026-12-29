@@ -17,10 +17,11 @@ import (
 
 // Payout account API paths.
 const (
-	PayoutAccountsPath            = "/api/v1/payout-accounts"
-	PayoutAccountPath             = "/api/v1/payout-accounts/{account}"
-	PayoutAccountVerificationPath = "/api/v1/payout-accounts/{account}/verification"
-	TaxpayerPayoutAccountsPath    = "/api/v1/taxpayers/{taxpayer_reference}/payout-accounts"
+	PayoutAccountsPath                  = "/api/v1/payout-accounts"
+	PayoutAccountPath                   = "/api/v1/payout-accounts/{account}"
+	PayoutAccountVerificationPath       = "/api/v1/payout-accounts/{account}/verification"
+	PayoutAccountThirdPartyApprovalPath = "/api/v1/payout-accounts/{account}/third-party-approval"
+	TaxpayerPayoutAccountsPath          = "/api/v1/taxpayers/{taxpayer_reference}/payout-accounts"
 )
 
 // Payout account lifecycle states.
@@ -32,6 +33,17 @@ const (
 	PayoutAccountStateFailed     = "failed"
 )
 
+// Third-party payout account approval states.
+const (
+	ThirdPartyApprovalNotRequired = "not_required"
+	ThirdPartyApprovalPending     = "pending"
+	ThirdPartyApprovalApproved    = "approved"
+)
+
+// ThirdPartyApprovalTargetKind is the pack approval schedule kind for a
+// payout account whose holder is not the taxpayer.
+const ThirdPartyApprovalTargetKind = "third_party_account"
+
 const (
 	payoutAccountTargetKind = "payout_account"
 	payoutAccountPurpose    = "payout_account"
@@ -42,9 +54,12 @@ const (
 	payoutAccountReadID     = "payout_account_identifier_read"
 	payoutCheckRecorded     = "payout_account_verification_recorded"
 	payoutCheckConfirmed    = "payout_account_verification_confirmed"
+	payoutThirdPartyVote    = "payout_account_third_party_approval"
 
 	payoutVerificationEvidencePointer = "/evidence_sha256"
+	payoutBasisPointer                = "/basis"
 	payoutAccountStateField           = "state"
+	reasonBasisRequired               = "basis_required"
 )
 
 var payoutAccountTransitions = map[string][]string{
@@ -79,11 +94,9 @@ func (req PayoutAccountVerificationRequest) transition(state string) (string, er
 			Detail: "Only the bank letter method is available for verification.",
 		})
 	}
-	if digest, err := hex.DecodeString(req.EvidenceSHA256); err != nil || len(digest) != sha256.Size {
-		issues = append(issues, api.FieldError{
-			Pointer: payoutVerificationEvidencePointer, Reason: "evidence_required",
-			Detail: "Supply the 64-digit hexadecimal SHA-256 hash of the bank letter.",
-		})
+	if _, ok := normalizeSHA256(req.EvidenceSHA256); !ok {
+		issues = append(issues, evidenceRequiredIssue(
+			"Supply the 64-digit hexadecimal SHA-256 hash of the bank letter."))
 	}
 	if len(issues) > 0 {
 		return "", newPayoutValidationError(issues...)
@@ -123,6 +136,8 @@ type PayoutAccount struct {
 	AccountIdentifierLastFour string    `json:"account_identifier_last_four"`
 	HolderName                string    `json:"holder_name"`
 	State                     string    `json:"state"`
+	ThirdPartyBasis           string    `json:"third_party_basis,omitempty"`
+	ThirdPartyApprovalState   string    `json:"third_party_approval_state,omitempty"`
 	Revision                  int       `json:"revision"`
 	CreatedAt                 time.Time `json:"created_at"`
 	UpdatedAt                 time.Time `json:"updated_at"`
@@ -134,6 +149,8 @@ type CreatePayoutAccountRequest struct {
 	AccountIdentifier string `json:"account_identifier"`
 	HolderName        string `json:"holder_name"`
 	StepUpProof       string `json:"step_up_proof,omitempty"`
+	Basis             string `json:"basis,omitempty"`
+	EvidenceSHA256    string `json:"evidence_sha256,omitempty"`
 }
 
 type payoutValidationError struct {
@@ -167,6 +184,36 @@ func normalizePayoutIdentifier(raw string, pack *countrypack.Pack) (string, bool
 		return "", false
 	}
 	return normalized, true
+}
+
+func normalizeSHA256(raw string) (string, bool) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	digest, err := hex.DecodeString(value)
+	if err != nil || len(digest) != sha256.Size {
+		return "", false
+	}
+	return value, true
+}
+
+func evidenceRequiredIssue(detail string) api.FieldError {
+	return api.FieldError{
+		Pointer: payoutVerificationEvidencePointer, Reason: "evidence_required", Detail: detail,
+	}
+}
+
+func normalizeThirdPartyBasis(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+func validateThirdPartyBasis(raw string, pack *countrypack.Pack) (string, api.FieldError, bool) {
+	basis := normalizeThirdPartyBasis(raw)
+	if basis == "" || pack == nil || !pack.Payments.PayoutAccounts.AllowsThirdPartyBasis(basis) {
+		return "", api.FieldError{
+			Pointer: payoutBasisPointer, Reason: reasonBasisRequired,
+			Detail: "Choose a third-party basis configured by the pack.",
+		}, false
+	}
+	return basis, api.FieldError{}, true
 }
 
 func normalizeHolderName(raw string) (string, bool) {
@@ -207,6 +254,13 @@ func maskPayoutIdentifier(lastFour string, length int) string {
 	return strings.Repeat("*", length-4) + lastFour
 }
 
+func optionalThirdPartyState(state string) string {
+	if state == ThirdPartyApprovalNotRequired {
+		return ""
+	}
+	return state
+}
+
 func newPayoutAccountReference() string {
 	return "payout-" + strings.ToLower(rand.Text())
 }
@@ -220,6 +274,8 @@ func payoutAccountView(row storedPayoutAccount) PayoutAccount {
 		AccountIdentifierLastFour: row.AccountIdentifierLastFour,
 		HolderName:                row.HolderName,
 		State:                     row.State,
+		ThirdPartyBasis:           row.ThirdPartyBasis,
+		ThirdPartyApprovalState:   optionalThirdPartyState(row.ThirdPartyApprovalState),
 		Revision:                  row.Revision,
 		CreatedAt:                 row.CreatedAt,
 		UpdatedAt:                 row.UpdatedAt,

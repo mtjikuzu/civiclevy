@@ -154,6 +154,8 @@ func TestPayoutAccountHandlerMethodPrincipalAndDecodeFailures(t *testing.T) {
 		{"verification method", http.MethodGet, payoutVerificationTestPath, "", false, http.StatusMethodNotAllowed},
 		{"verification missing principal", http.MethodPost, payoutVerificationTestPath, "{}", false, http.StatusUnauthorized},
 		{"verification bad json", http.MethodPost, payoutVerificationTestPath, "{", true, http.StatusBadRequest},
+		{"third-party method", http.MethodGet, PayoutAccountThirdPartyApprovalPath, "", false, http.StatusMethodNotAllowed},
+		{"third-party missing principal", http.MethodPost, PayoutAccountThirdPartyApprovalPath, "", false, http.StatusUnauthorized},
 		{"collection method", http.MethodGet, PayoutAccountsPath, "", false, http.StatusMethodNotAllowed},
 		{"item method", http.MethodPost, "/api/v1/payout-accounts/payout-1", "", false, http.StatusMethodNotAllowed},
 		{"list method", http.MethodPost, "/api/v1/taxpayers/taxpayer-1/payout-accounts", "", false, http.StatusMethodNotAllowed},
@@ -186,6 +188,7 @@ func TestPayoutAccountHandlerServiceErrors(t *testing.T) {
 		method, path, body string
 	}{
 		{http.MethodPost, payoutVerificationTestPath, "{}"},
+		{http.MethodPost, PayoutAccountThirdPartyApprovalPath, ""},
 		{http.MethodPost, PayoutAccountsPath, `{"taxpayer_reference":"t","account_identifier":"PAYOUT000001","holder_name":"Ada"}`},
 		{http.MethodGet, "/api/v1/payout-accounts/payout-1", ""},
 		{http.MethodGet, "/api/v1/taxpayers/taxpayer-1/payout-accounts", ""},
@@ -219,6 +222,9 @@ func TestPayoutAccountServiceUnavailable(t *testing.T) {
 	}
 	if _, err := service.RevealIdentifier(ctx, payoutOwner(), "req", "payout-1", ""); err == nil {
 		t.Fatal("nil service revealed")
+	}
+	if _, err := service.ApproveThirdParty(ctx, payoutOwner(), "req", "payout-1"); err == nil {
+		t.Fatal("nil service approved")
 	}
 	if service.isOfficer(auth.Principal{}) {
 		t.Fatal("anonymous actor treated as officer")

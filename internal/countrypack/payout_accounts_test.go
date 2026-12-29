@@ -1,6 +1,9 @@
 package countrypack
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestPaymentsPayoutAccountsScheme(t *testing.T) {
 	t.Parallel()
@@ -48,4 +51,47 @@ func TestNegativePayoutVerificationAttemptsRefuseLoad(t *testing.T) {
 		obj(obj(m, "payments"), "payoutAccounts")["verificationAttempts"] = -1
 	})
 	assertNamedFailure(t, err, "payments.payoutAccounts.verificationAttempts", "")
+}
+
+func TestPaymentsPayoutAccountThirdPartyBases(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, basis := range []string{"estate", "trust", "court_appointed_liquidator"} {
+		if !pack.Payments.PayoutAccounts.AllowsThirdPartyBasis(basis) {
+			t.Fatalf("reference pack rejected third-party basis %q", basis)
+		}
+	}
+	if pack.Payments.PayoutAccounts.AllowsThirdPartyBasis("other") {
+		t.Fatal("reference pack accepted an unconfigured third-party basis")
+	}
+	review, err := pack.PaymentsApproval("third_party_account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Schedule.Chain) != 1 || review.Schedule.Chain[0].Role != "payments_officer" ||
+		review.Schedule.Chain[0].Minimum != 2 {
+		t.Fatalf("third-party approval chain = %+v", review.Schedule.Chain)
+	}
+}
+
+func TestInvalidThirdPartyBasesRefuseLoad(t *testing.T) {
+	t.Parallel()
+	for name, bases := range map[string][]any{
+		"invalid code": {"Estate"},
+		"blank code":   {" "},
+		"duplicate":    {"estate", "estate"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadMutated(t, func(m map[string]any) {
+				obj(obj(m, "payments"), "payoutAccounts")["thirdPartyBases"] = bases
+			})
+			if err == nil || !strings.Contains(err.Error(), "payments.payoutAccounts.thirdPartyBases") {
+				t.Fatalf("load error = %v, want third-party bases failure", err)
+			}
+		})
+	}
 }

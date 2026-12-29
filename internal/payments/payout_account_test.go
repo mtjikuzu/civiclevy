@@ -353,8 +353,8 @@ func TestPayoutAccountCreateErrorBranches(t *testing.T) {
 		t.Fatal("cancelled create succeeded")
 	}
 	noNames := &PayoutAccountService{registry: payoutRegistryNoNames{}}
-	if err := noNames.requireSameHolder(ctx, payoutTestTaxpayer, payoutTestHolder); err != nil {
-		t.Fatalf("registry without holder names = %v", err)
+	if names, err := noNames.holderNames(ctx, payoutTestTaxpayer); err != nil || names != nil {
+		t.Fatalf("registry without holder names = %v, %v", names, err)
 	}
 }
 

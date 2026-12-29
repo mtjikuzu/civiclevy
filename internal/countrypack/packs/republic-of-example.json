@@ -320,6 +320,9 @@
           { "role": "supervisor", "minimum": 1 },
           { "role": "commissioner", "minimum": 1 }
         ]
+      },
+      "third_party_account": {
+        "chain": [ { "role": "payments_officer", "minimum": 2 } ]
       }
     },
     "revenueCodes": {
@@ -386,7 +389,8 @@
           { "kind": "alnum", "length": 12 }
         ]
       },
-      "verificationAttempts": 3
+      "verificationAttempts": 3,
+      "thirdPartyBases": ["estate", "trust", "court_appointed_liquidator"]
     },
     "risk": {
       "thresholds": {
