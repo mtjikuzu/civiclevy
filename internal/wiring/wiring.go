@@ -31,6 +31,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing/paper"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
 	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
@@ -76,6 +77,8 @@ type Services struct {
 	Signer *credential.Signer
 	// AccountingMode names who answers Filing's handoffs.
 	AccountingMode AccountingMode
+	// PaymentsJobs runs the registered Payments background jobs.
+	PaymentsJobs *paymentsmodule.JobService
 }
 
 // BuildOption configures Build.
@@ -104,6 +107,15 @@ func prepareModuleStores(ctx context.Context, config buildOptions, pack *country
 		return prepareAccounting(ctx, config, pack, c)
 	}
 	return nil
+}
+
+func prepareBuild(ctx context.Context, config buildOptions, pack *countrypack.Pack,
+	c clock.Clock,
+) (*paymentsmodule.JobService, error) {
+	if err := prepareModuleStores(ctx, config, pack, c); err != nil {
+		return nil, err
+	}
+	return buildPaymentsJobs(ctx, config.paymentsStore, c)
 }
 
 func prepareAccounting(ctx context.Context, config buildOptions, pack *countrypack.Pack, c clock.Clock) error {
@@ -169,7 +181,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if config.filingStore == nil {
 		return nil, fmt.Errorf("configure Filing: Filing store is required")
 	}
-	if err := prepareModuleStores(ctx, config, pack, c); err != nil {
+	paymentsJobs, err := prepareBuild(ctx, config, pack, c)
+	if err != nil {
 		return nil, err
 	}
 	signer, err := credential.NewSigner(pack)
@@ -315,7 +328,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		deliveryModuleStores{
 			filing: config.filingStore, accounting: config.accountingStore,
 			enforcement: config.enforcementStore, payments: config.paymentsStore, audit: config.auditStore,
-			registrations: regSvc, handoffDouble: config.handoffDouble,
+			registrations: regSvc, handoffDouble: config.handoffDouble, paymentsJobs: paymentsJobs,
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
@@ -323,6 +336,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	opts = append(opts, accountingJobRoutes(config.accountingStore, c)...)
+	opts = append(opts, paymentsJobRoutes(config.paymentsStore, c)...)
 	opts = append(opts, accountingImportRoutes(config.accountingStore, c)...)
 	opts = append(opts, accountingReconciliationRoutes(config.accountingStore, pack, c)...)
 	opts = append(opts, accountingCreditSweepRoutes(config.accountingStore, c, pack)...)
@@ -343,6 +357,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		Clock:               c,
 		Signer:              signer,
 		AccountingMode:      accountingMode,
+		PaymentsJobs:        paymentsJobs,
 	}, nil
 }
 

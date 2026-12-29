@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing/paper"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
@@ -137,9 +138,18 @@ func productionWiringInventory(t *testing.T) []httproute.Route {
 		t.Fatalf("open Filing store: %v", err)
 	}
 	t.Cleanup(filingStore.Close)
+	paymentsStore, err := wiring.OpenPaymentsStore(t.Context(), base)
+	if err != nil {
+		t.Fatalf("open Payments store: %v", err)
+	}
+	t.Cleanup(paymentsStore.Close)
+	if err := paymentsStore.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatalf("apply Payments grants: %v", err)
+	}
 	logger := slog.New(slog.DiscardHandler)
 	services, err := wiring.Build(st, pack, c, func(string) string { return "" }, logger,
-		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingStore))
+		wiring.WithFilingStore(filingStore), wiring.WithAccountingStore(accountingStore),
+		wiring.WithPaymentsStore(paymentsStore))
 	if err != nil {
 		t.Fatalf("build production services: %v", err)
 	}
@@ -533,6 +543,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"BalanceSnapshot":                   reflect.TypeOf(accounting.BalanceSnapshot{}),
 		"RefundableBalance":                 reflect.TypeOf(accounting.RefundableBalance{}),
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
+		"PaymentJob":                        reflect.TypeOf(paymentsmodule.JobRun{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),

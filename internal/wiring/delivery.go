@@ -101,6 +101,7 @@ type deliveryModuleStores struct {
 	audit         *store.Store
 
 	handoffDouble delivery.EventSender
+	paymentsJobs  *paymentsmodule.JobService
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -203,6 +204,11 @@ func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 	if moduleStores.accounting != nil {
 		if err := registry.Register(accountingRegistrationView(moduleStores.accounting, moduleStores.registrations, pack)); err != nil {
 			return fmt.Errorf("configure accounting registration view: %w", err)
+		}
+	}
+	if moduleStores.paymentsJobs != nil {
+		if err := registry.Register(paymentsJobDestination(moduleStores.paymentsJobs)); err != nil {
+			return fmt.Errorf("configure Payments jobs: %w", err)
 		}
 	}
 	return registerNoticeAndFilingDestinations(registry, st, c, pack, moduleStores.filing)

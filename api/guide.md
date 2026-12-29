@@ -815,6 +815,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-periods/{period}/trial-balance` | `get_api_v1_accounting_periods_period_trial_balance` |
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
+| GET | `/api/v1/payment-jobs/{run}` | `get_api_v1_payment_jobs_run` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -1514,6 +1515,16 @@ A `claimed` or `running` run prevents another start of that kind
 committed checkpoint with the same as-of day, cutoff and pack version.
 `processed` counts committed items and `failed` counts failed attempts.
 Only a `finished` run has a finish time.
+
+## Payments job progress
+
+Use `GET /api/v1/payment-jobs/7` to inspect a Payments background job run.
+The reply gives the run kind (`surge_watch`, `refund_hold_resolution` or
+`bank_line_matching`), its frozen cutoff, state, committed checkpoint,
+counts and timestamps. An unknown or invalid ID returns `404`. Payments
+staff roles may read progress; other authenticated callers receive `403`
+with `role_missing`. A claimed or running run of a kind prevents another
+run of that kind until it finishes or its lease expires.
 
 ## Accounting report snapshots
 

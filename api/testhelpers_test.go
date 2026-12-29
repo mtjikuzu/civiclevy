@@ -29,6 +29,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing/paper"
 	"github.com/mtjikuzu/civiclevy/internal/migration"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/quality"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
@@ -78,8 +79,17 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
-	_, st, accountingStore := apiStores(t)
+	base, st, accountingStore := apiStores(t)
+	paymentsStore, err := wiring.OpenPaymentsStore(t.Context(), base)
+	if err != nil {
+		t.Fatalf("open Payments store: %v", err)
+	}
+	t.Cleanup(paymentsStore.Close)
+	if err := paymentsStore.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatalf("apply Payments grants: %v", err)
+	}
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
+	paymentJobHandler := paymentsmodule.NewJobHandler(paymentsStore, c)
 	creditSweeps := accounting.NewCreditSweepHandler(accountingStore, pack, c)
 	reports := accounting.NewReportHandler(accountingStore, pack, c)
 	chargeRuns := accounting.NewChargeRunHandler(accountingStore, c)
@@ -181,6 +191,8 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.ImportPath, accounting.NewImportHandler(accountingStore, c)),
 		server.WithRoute(accounting.JobsPath, jobHandler),
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
+		server.WithRoute(paymentsmodule.JobsPath, paymentJobHandler),
+		server.WithRoute(paymentsmodule.JobsPath+"/", paymentJobHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
 		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),

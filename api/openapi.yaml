@@ -292,6 +292,8 @@ tags:
     description: Dispute holds from the simulated Audit and Appeals sender.
   - name: Simulated Payments
     description: Service-only test sender for cleared-payment evidence.
+  - name: Payments
+    description: Payments background job progress
   - name: Pack
     description: Public self-service choices from the active country pack
   - name: Filing
@@ -6463,6 +6465,41 @@ paths:
                 cutoff: '2026-12-15T12:00:00Z'
                 pack_version: EXAMPLE-1
                 state: stopped
+                processed: 4
+                failed: 0
+                checkpoint: key-4
+                started_at: '2026-12-15T12:00:00Z'
+                revision: 7
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-jobs/{run}:
+    get:
+      operationId: get_api_v1_payment_jobs_run
+      tags: [Payments]
+      summary: Read one Payments job run
+      description: Returns the frozen cutoff and committed checkpoint of one Payments background job run.
+      parameters:
+        - { name: run, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 }, example: 7 }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may inspect job progress across the module.
+      responses:
+        '200':
+          description: Job run status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentJob' }
+              example:
+                id: 7
+                kind: surge_watch
+                cutoff: '2026-12-15T12:00:00Z'
+                state: running
                 processed: 4
                 failed: 0
                 checkpoint: key-4
@@ -16307,6 +16344,20 @@ components:
         as_of: { type: string, format: date }
         cutoff: { type: string, format: date-time }
         pack_version: { type: string }
+        state: { type: string, enum: [claimed, running, stopped, finished] }
+        processed: { type: integer, format: int64, minimum: 0, description: Committed items }
+        failed: { type: integer, format: int64, minimum: 0, description: Failed item attempts }
+        checkpoint: { type: string, description: Last committed stable key or empty before the first item }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1 }
+    PaymentJob:
+      type: object
+      required: [id, kind, cutoff, state, processed, failed, checkpoint, started_at, revision]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        kind: { type: string }
+        cutoff: { type: string, format: date-time }
         state: { type: string, enum: [claimed, running, stopped, finished] }
         processed: { type: integer, format: int64, minimum: 0, description: Committed items }
         failed: { type: integer, format: int64, minimum: 0, description: Failed item attempts }

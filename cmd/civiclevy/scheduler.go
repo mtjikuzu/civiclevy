@@ -7,6 +7,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
 
@@ -87,4 +88,99 @@ func logDailyRun(ctx context.Context, logger *slog.Logger, trigger string,
 		slog.Int("dormant", result.DormantCount),
 		slog.Bool("catch_up", result.CatchUp),
 		slog.Bool("already_running", result.AlreadyRunning))
+}
+
+type hourlyJob interface {
+	Name() string
+	RunHourly(ctx context.Context, window time.Time) error
+}
+
+type hourlyJobFunc struct {
+	name string
+	run  func(context.Context, time.Time) error
+}
+
+func (j hourlyJobFunc) Name() string { return j.name }
+
+func (j hourlyJobFunc) RunHourly(ctx context.Context, window time.Time) error {
+	if j.run == nil {
+		return nil
+	}
+	return j.run(ctx, window)
+}
+
+// paymentsHourlyJobs binds the registered hourly Payments jobs to the scheduler.
+func paymentsHourlyJobs(service *payments.JobService) []hourlyJob {
+	if service == nil {
+		return nil
+	}
+	kinds := payments.HourlyJobKinds()
+	jobs := make([]hourlyJob, 0, len(kinds))
+	for _, kind := range kinds {
+		jobs = append(jobs, hourlyJobFunc{
+			name: kind,
+			run: func(ctx context.Context, window time.Time) error {
+				return service.RunHourly(ctx, kind, window)
+			},
+		})
+	}
+	return jobs
+}
+
+// NextHourlyRun returns the next UTC hour boundary strictly after now.
+func NextHourlyRun(now time.Time) time.Time {
+	return now.UTC().Truncate(time.Hour).Add(time.Hour)
+}
+
+type waitFunc func(ctx context.Context, delay time.Duration) bool
+
+func waitTimer(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func startHourlyScheduler(ctx context.Context, c clock.Clock, logger *slog.Logger, jobs ...hourlyJob) {
+	if c == nil || len(jobs) == 0 {
+		return
+	}
+	go runHourly(ctx, c, waitTimer, logger, jobs)
+}
+
+func runHourly(ctx context.Context, c clock.Clock, wait waitFunc, logger *slog.Logger,
+	jobs []hourlyJob) {
+	if c == nil || wait == nil {
+		return
+	}
+	for {
+		now := c.Now().UTC()
+		next := NextHourlyRun(now)
+		if !wait(ctx, next.Sub(now)) {
+			return
+		}
+		runHourlyJobs(ctx, logger, next, jobs)
+	}
+}
+
+func runHourlyJobs(ctx context.Context, logger *slog.Logger, window time.Time, jobs []hourlyJob) {
+	for _, job := range jobs {
+		if job == nil {
+			continue
+		}
+		if err := job.RunHourly(ctx, window); err != nil {
+			logger.ErrorContext(ctx, "hourly job failed",
+				slog.String("job", job.Name()),
+				slog.Time("window", window),
+				slog.Any("error", err))
+			continue
+		}
+		logger.InfoContext(ctx, "hourly job completed",
+			slog.String("job", job.Name()),
+			slog.Time("window", window))
+	}
 }
