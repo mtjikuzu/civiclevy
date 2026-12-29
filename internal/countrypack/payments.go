@@ -11,6 +11,8 @@ type PaymentsPolicy struct {
 	VerificationDeposit VerificationDepositPolicy `json:"verificationDeposit"`
 	// RevenueCodes maps non-tax revenue codes to active general-ledger revenue leaves.
 	RevenueCodes map[string]string `json:"revenueCodes,omitempty"`
+	// Risk configures the payments.risk rule weights, thresholds and windows.
+	Risk PaymentsRiskPolicy `json:"risk"`
 }
 
 // VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
@@ -22,7 +24,10 @@ func (p *Pack) checkPayments() error {
 	if _, err := p.VerificationDepositMaxMinor(); err != nil {
 		return invalid("payments.verificationDeposit.maxAmount", reasonInvalidThreshold)
 	}
-	return p.checkRevenueCodes()
+	if err := p.checkRevenueCodes(); err != nil {
+		return err
+	}
+	return p.checkPaymentsRisk()
 }
 
 func (p *Pack) checkRevenueCodes() error {

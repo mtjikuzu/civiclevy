@@ -31,6 +31,7 @@ var sharedPackages = map[string]bool{
 	"protected":          true,
 	"publiclimit":        true,
 	"store":              true,
+	"testpack":           true,
 }
 
 func TestPaymentsImportBoundaries(t *testing.T) {
