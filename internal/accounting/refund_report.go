@@ -33,22 +33,24 @@ type refundReportPolicy struct {
 // The voucher, grant and payment instruction identify the same refund
 // without parsing business references or relying on today's payable state.
 const refundReportQuery = `WITH movements AS (
-	SELECT coalesce(r.payload->>'refund_reference', c.origin_reference, i.reference) AS reference,
+	SELECT coalesce(r.payload->>'refund_reference', c.origin_reference, i.reference, o.refund_reference) AS reference,
 		(j.recorded_at AT TIME ZONE $2)::date AS day, l.amount_minor,
-		r.id IS NOT NULL AS approval, c.id IS NOT NULL AS interest, i.reference IS NOT NULL AS paid
+		r.id IS NOT NULL AS approval, c.id IS NOT NULL AS interest,
+		i.reference IS NOT NULL AS paid, o.refund_reference IS NOT NULL AS agency_offset
 	FROM ledger_entry e
 	JOIN ledger_journal j ON j.id=e.journal_id
 	JOIN ledger_line l ON l.entry_id=e.id AND l.side='debit'
 	LEFT JOIN request r ON r.voucher_number=j.voucher_number AND r.kind='refund'
 	LEFT JOIN credit c ON c.id=l.credit_id AND c.origin='refund_interest'
 	LEFT JOIN instruction i ON i.journal_id=j.id AND i.source=e.source AND i.message='refund_disbursed'
-	WHERE e.source=$3 AND e.kind='refund' AND j.recorded_at <= $1
+	LEFT JOIN refund_agency_offset o ON o.journal_id=j.id
+	WHERE e.source=$3 AND e.kind IN ('refund','refund_agency_offset') AND j.recorded_at <= $1
 ), totals AS (
 	SELECT reference, min(day) FILTER (WHERE approval) AS raised_on,
 		max(day) FILTER (WHERE paid) AS settled_on,
-		sum(CASE WHEN paid THEN -amount_minor ELSE amount_minor END) AS outstanding,
+		sum(CASE WHEN paid OR agency_offset THEN -amount_minor ELSE amount_minor END) AS outstanding,
 		coalesce(sum(amount_minor) FILTER (WHERE interest),0) AS credited,
-		coalesce(sum(amount_minor) FILTER (WHERE NOT paid AND to_char(day,'YYYY-MM')=$4),0) AS raised,
+		coalesce(sum(amount_minor) FILTER (WHERE NOT paid AND NOT agency_offset AND to_char(day,'YYYY-MM')=$4),0) AS raised,
 		coalesce(sum(amount_minor) FILTER (WHERE paid AND to_char(day,'YYYY-MM')=$4),0) AS settled
 	FROM movements GROUP BY reference
 )

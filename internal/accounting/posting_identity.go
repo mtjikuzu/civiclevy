@@ -29,6 +29,7 @@ type entryContent struct {
 type partContent struct {
 	Minor                           int64
 	TaxType, Component, BankAccount string
+	AgencyCode                      string `json:",omitempty"`
 	DebitComponent                  string `json:",omitempty"`
 	Debit, Credit                   postingTarget
 	FXLoss                          bool `json:",omitempty"`
@@ -55,7 +56,8 @@ func (p journalPoster) postingDigests(entries []postingEntry) ([]string, error) 
 				return nil, errors.New("negative posting amount")
 			}
 			content.Parts = append(content.Parts, partContent{
-				Minor: part.Amount.MinorUnits(), TaxType: part.TaxType, Component: part.Component, DebitComponent: part.DebitComponent,
+				Minor: part.Amount.MinorUnits(), TaxType: part.TaxType, Component: part.Component,
+				AgencyCode: part.AgencyCode, DebitComponent: part.DebitComponent,
 				BankAccount: part.BankAccount, Debit: part.Debit, Credit: part.Credit, FXLoss: part.FXLoss,
 			})
 		}

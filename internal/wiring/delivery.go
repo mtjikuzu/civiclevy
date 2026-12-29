@@ -268,6 +268,7 @@ func newAccountingReceiver(stores deliveryModuleStores, c clock.Clock, pack *cou
 	refunds := ledger.RefundReservations{Store: st, Pack: pack, Clock: c,
 		PublishReserved: publishReserved, PublishReady: publishReady, PublishSettled: publishSettled,
 		PublishReturned: publishReturned, PublishInterest: publishInterestCredited,
+		PublishOffset:  publishOffsetApplied,
 		PublishApplied: publishInstructionApplied, PublishRefusal: publishRefusal}
 	plans := ledger.PlanActivations{Store: st, Pack: pack, Clock: c, PublishBooked: publishBooked,
 		PublishUnwound: publishUnwound, PublishRefusal: publishRefusal}

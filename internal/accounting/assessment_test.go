@@ -42,7 +42,7 @@ func (f *assessmentFixture) setupAssessmentStore(t *testing.T, c clock.Clock, st
 		t.Fatal(err)
 	}
 	handlers := append(ReceiptHandlers(st, c, f.Pack, nil), AllocationHandler(), ReallocationHandler(), SetOffHandler(),
-		RefundHandler(), RefundReversalHandler(), RefundInterestHandler())
+		RefundHandler(), RefundReversalHandler(), RefundAgencyOffsetHandler(), RefundInterestHandler())
 	handlers = append(handlers, AssessmentHandlers(f.Pack, c)...)
 	handlers = append(handlers, ChargeHandlers(f.Pack, c)...)
 	handlers = append(handlers, PlanHandlers()...)

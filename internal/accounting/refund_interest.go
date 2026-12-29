@@ -203,7 +203,7 @@ func (p *refundInterestPosting) replyAndAudit(ctx context.Context, result Charge
 		return err
 	}
 	return audit.NewWriter(p.poster.clock).WriteLocalHistory(ctx, p.tx, audit.HistoryRecord{
-		Target: p.reference, TargetKind: "refund_payable", TargetRevision: p.revision + 1, PreviousRevision: p.revision,
+		Target: p.reference, TargetKind: refundPayableTarget, TargetRevision: p.revision + 1, PreviousRevision: p.revision,
 		ChangedFields: fields, Action: "refund_interest_credited",
 		Actor: paymentcontract.Source, Office: p.office, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: p.eventID, Metadata: map[string]any{packVersionKey: pack.Edition,

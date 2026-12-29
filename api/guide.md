@@ -3270,6 +3270,7 @@ all amounts and ISO calendar dates for instalments.
 | `refund_cancelled`, `refund_failed`, `refund_recalled` | `refund_reference` |
 | `refund_approved` | `refund_reference`, `amount` |
 | `refund_disbursed` | `refund_reference`, `amount`, `bank_account` |
+| `refund_agency_offset` | `refund_reference`, `agency_code`, `agency_claim_reference`, `amount` |
 | `refund_interest_due` | `refund_reference`, `days_of_delay` |
 | `payment_problem_reported` | `payment_reference`, `class`, `source_party` |
 | `tourist_refund_paid` | `claim_reference`, `amount`, `bank_account` |

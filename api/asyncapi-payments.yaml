@@ -27,6 +27,8 @@ x-catalogue:
     - '#/channels/payment_instructions/messages/refund_approved'
   refund_disbursed:
     - '#/channels/payment_instructions/messages/refund_disbursed'
+  refund_agency_offset:
+    - '#/channels/payment_instructions/messages/refund_agency_offset'
   refund_failed:
     - '#/channels/payment_instructions/messages/refund_failed'
   refund_recalled:
@@ -49,6 +51,8 @@ x-catalogue:
     - '#/channels/instructions/messages/refund_ready'
   refund_interest_credited:
     - '#/channels/instructions/messages/refund_interest_credited'
+  refund_offset_applied:
+    - '#/channels/instructions/messages/refund_offset_applied'
   refund_settled:
     - '#/channels/instructions/messages/refund_settled'
   refund_returned:
@@ -112,6 +116,10 @@ channels:
         summary: Payments confirms disbursement of the residual.
         x-actions: [refund_disbursed]
         payload: {$ref: '#/components/schemas/RefundDisbursed'}
+      refund_agency_offset:
+        summary: Payments offsets part of a refund payable to another agency.
+        x-actions: [refund_agency_offset]
+        payload: {$ref: '#/components/schemas/RefundAgencyOffset'}
       refund_failed:
         summary: Payments reports a failed payout.
         x-actions: [refund_failed]
@@ -164,6 +172,10 @@ channels:
         summary: Accounting credited delay interest and reports the payable after the instruction. The subject is the refund reference.
         x-actions: [refund_interest_credited]
         payload: {$ref: '#/components/schemas/RefundInterestCredited'}
+      refund_offset_applied:
+        summary: Accounting applied agency offsets and reports the offsets taken and the payable left.
+        x-actions: [refund_offset_applied]
+        payload: {$ref: '#/components/schemas/RefundOffsetApplied'}
       refund_settled:
         summary: Accounting settled the refund payable.
         x-actions: [refund_settled]
@@ -245,6 +257,7 @@ components:
             - {$ref: '#/components/schemas/RefundCancelled'}
             - {$ref: '#/components/schemas/RefundApproved'}
             - {$ref: '#/components/schemas/RefundDisbursed'}
+            - {$ref: '#/components/schemas/RefundAgencyOffset'}
             - {$ref: '#/components/schemas/RefundFailed'}
             - {$ref: '#/components/schemas/RefundRecalled'}
             - {$ref: '#/components/schemas/RefundInterestDue'}
@@ -324,6 +337,16 @@ components:
         refund_reference: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/InstructionAmount'}
         bank_account: {type: string, minLength: 1}
+    RefundAgencyOffset:
+      type: object
+      required: [schema_id, schema_version, refund_reference, agency_code, agency_claim_reference, amount]
+      properties:
+        schema_id: {type: string, const: RefundAgencyOffset}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        agency_code: {type: string, minLength: 1}
+        agency_claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
     RefundFailed:
       type: object
       required: [schema_id, schema_version, refund_reference]
@@ -440,6 +463,24 @@ components:
         refund_reference: {type: string, minLength: 1}
         days_of_delay: {type: integer, minimum: 1}
         interest_credited: {$ref: '#/components/schemas/InstructionAmount'}
+        payable: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundOffset:
+      type: object
+      required: [agency_code, agency_claim_reference, amount]
+      properties:
+        agency_code: {type: string, minLength: 1}
+        agency_claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+    RefundOffsetApplied:
+      type: object
+      required: [schema_id, schema_version, refund_reference, offsets, payable]
+      properties:
+        schema_id: {type: string, const: RefundOffsetApplied}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        offsets:
+          type: array
+          items: {$ref: '#/components/schemas/RefundOffset'}
         payable: {$ref: '#/components/schemas/InstructionAmount'}
     RefundSettled:
       type: object

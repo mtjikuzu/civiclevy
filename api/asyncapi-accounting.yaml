@@ -9,9 +9,9 @@ info:
     Payloads carry schema_id and schema_version. Breaking changes require
     a new version. Instants are in UTC and days follow the pack time zone.
     Accounting owns its published events and this catalogue. The payment
-    messages and the ledger answers to Payments are catalogued only in
-    api/asyncapi-payments.yaml, which says which module owns each message,
-    so no message is catalogued twice.
+    messages and the ledger answers to Payments, including refund_offset_applied,
+    are catalogued only in api/asyncapi-payments.yaml, which says which module
+    owns each message, so no message is catalogued twice.
 defaultContentType: application/json
 x-catalogue:
   relief_hold_lifted:

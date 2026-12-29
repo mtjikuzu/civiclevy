@@ -143,6 +143,7 @@
       {"code": "2100", "name": "Taxpayer credit", "parent": "2000", "level": 3, "class": "liability", "normalSide": "credit", "gfsCode": "6308", "active": true, "taxpayerLevel": true},
       {"code": "2200", "name": "Suspense", "parent": "2000", "level": 3, "class": "liability", "normalSide": "credit", "gfsCode": "6308", "active": true, "component": "SUSPS"},
       {"code": "2300", "name": "Refund payable", "parent": "2000", "level": 3, "class": "liability", "normalSide": "credit", "gfsCode": "6308", "active": true},
+      {"code": "2310", "name": "Agency payable", "parent": "2000", "level": 3, "class": "liability", "normalSide": "credit", "gfsCode": "6308", "active": true},
       {"code": "2400", "name": "Deferred plan interest", "parent": "2000", "level": 3, "class": "liability", "normalSide": "credit", "gfsCode": "6308", "active": true},
       {"code": "2500", "name": "Inter-tax set-off clearing", "parent": "2000", "level": 3, "class": "liability", "normalSide": "credit", "gfsCode": "6308", "active": true},
       {"code": "3000", "name": "Net assets", "parent": "0", "level": 2, "class": "net_assets", "normalSide": "credit", "gfsCode": "6", "active": true},
@@ -173,6 +174,10 @@
       "interestFloor": "0.00",
       "annualCap": "0.00",
       "interestRates": [{"id": "refund-delay-interest", "from": "2026-01-01", "value": "0.10"}]
+    },
+    "agencyPayables": {
+      "example_agency": "2310",
+      "sample_agency": "2310"
     },
     "interest": {
       "dayCount": "act_365", "compounding": "simple", "cadence": "daily",
