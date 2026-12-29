@@ -186,6 +186,7 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		go accounting.RunRecalculations(ctx, stores.Accounting, pack, c, logger)
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
+	startHourlyScheduler(ctx, c, logger, paymentsHourlyJobs(services.PaymentsJobs)...)
 	startEventDelivery(ctx, services.Dispatcher, services.AfterPollHooks()...)
 	go wiring.RunAccountingRegistrationFill(ctx, stores, pack, c, logger)
 	return wiring.Routes(pack, services), nil
