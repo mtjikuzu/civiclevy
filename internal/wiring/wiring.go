@@ -330,7 +330,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, refundClaimRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
-		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc))...)
+		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc), localPayeeVerifier())...)
 	opts = append(opts, paymentOrderRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
 	opts = append(opts, planSimulationRoutes(config.accountingStore, config.filingStore,
 		registryFacts, pack, c)...)

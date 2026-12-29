@@ -511,6 +511,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `payout_account_unverified`
 - `payout_account_cooling_off`
 - `third_party_not_allowed`
+- `verification_attempts_exhausted`
 - `one_time_code_invalid`
 - `tier_route_missing`
 - `tier_route_mismatch`
