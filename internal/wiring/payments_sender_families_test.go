@@ -185,97 +185,114 @@ func TestSenderFamilyTakeoverRefusesRealLedgerWorkInFlight(t *testing.T) {
 	}
 }
 
-func TestSenderFamilyMessageAndTakeoverSerialize(t *testing.T) {
-	t.Run("takeover first refuses the message", func(t *testing.T) {
-		t.Parallel()
-		_, st := openSenderFamilyPaymentsStore(t)
-		c := clock.NewFixedClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
-		ledger := &blockingSenderFamilyLedger{entered: make(chan struct{}), release: make(chan struct{})}
-		familyHandler := newSenderFamilyHTTPHandler(st, ledger, c)
-		simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated)
-		takeoverResult := make(chan *httptest.ResponseRecorder, 1)
-		go func() {
-			takeoverResult <- senderFamilyHTTP(t, familyHandler, senderFamilyRefundPath, "", paymentsmodule.RolePaymentsOfficer)
-		}()
-		select {
-		case <-ledger.entered:
-		case <-time.After(5 * time.Second):
-			t.Fatal("takeover never reached the ledger query")
-		}
-		messageResult := make(chan *httptest.ResponseRecorder, 1)
-		go func() {
-			messageResult <- senderFamilyHTTP(t, simulated, payments.Path,
-				`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.50"}`, auth.RoleService)
-		}()
-		close(ledger.release)
-		rec := <-takeoverResult
-		if rec.Code != http.StatusOK {
-			t.Fatalf("takeover = %d %s", rec.Code, rec.Body)
-		}
-		message := <-messageResult
-		if message.Code != http.StatusForbidden || !strings.Contains(message.Body.String(), "family_switched") {
-			t.Fatalf("message after switch = %d %s", message.Code, message.Body)
-		}
-		var count int
-		if err := st.QueryRow(t.Context(), `SELECT count(*) FROM payments.outbox`).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("refused message wrote %d outbox rows, %v", count, err)
-		}
-	})
+func TestSenderFamilyTakeoverFirstRefusesMessage(t *testing.T) {
+	t.Parallel()
+	_, st := openSenderFamilyPaymentsStore(t)
+	c := clock.NewFixedClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
+	ledger := &blockingSenderFamilyLedger{entered: make(chan struct{}), release: make(chan struct{})}
+	familyHandler := newSenderFamilyHTTPHandler(st, ledger, c)
+	simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated)
+	takeoverResult := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		takeoverResult <- senderFamilyHTTP(t, familyHandler, senderFamilyRefundPath, "", paymentsmodule.RolePaymentsOfficer)
+	}()
+	select {
+	case <-ledger.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("takeover never reached the ledger query")
+	}
+	messageResult := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		messageResult <- senderFamilyHTTP(t, simulated, payments.Path,
+			`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.50"}`, auth.RoleService)
+	}()
+	close(ledger.release)
+	rec := <-takeoverResult
+	if rec.Code != http.StatusOK {
+		t.Fatalf("takeover = %d %s", rec.Code, rec.Body)
+	}
+	message := <-messageResult
+	if message.Code != http.StatusForbidden || !strings.Contains(message.Body.String(), "family_switched") {
+		t.Fatalf("message after switch = %d %s", message.Code, message.Body)
+	}
+	assertSenderFamilyOutboxCount(t, st, "", 0)
+}
 
-	t.Run("message first commits before the takeover", func(t *testing.T) {
-		t.Parallel()
-		base, st := openSenderFamilyPaymentsStore(t)
-		c := clock.NewFixedClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
-		ledger := &blockingSenderFamilyLedger{items: []paymentsmodule.WorkInFlightItem{{
-			Source: paymentcontract.Source, Kind: "refund", Reference: "REF-2",
-		}}}
-		familyHandler := newSenderFamilyHTTPHandler(st, ledger, c)
-		simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated)
-		admin, err := pgx.Connect(t.Context(), base)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = admin.Close(context.Background()) })
-		locked, err := admin.Begin(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = locked.Rollback(context.Background()) })
-		if _, err := locked.Exec(t.Context(), `LOCK TABLE payments.outbox IN ACCESS EXCLUSIVE MODE`); err != nil {
-			t.Fatal(err)
-		}
-		messageResult := make(chan *httptest.ResponseRecorder, 1)
-		go func() {
-			messageResult <- senderFamilyHTTP(t, simulated, payments.Path,
-				`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.50"}`, auth.RoleService)
-		}()
-		waitSenderFamilyShareLock(t, base)
-		takeoverResult := make(chan *httptest.ResponseRecorder, 1)
-		go func() {
-			takeoverResult <- senderFamilyHTTP(t, familyHandler, senderFamilyRefundPath, "", paymentsmodule.RolePaymentsOfficer)
-		}()
-		if err := locked.Rollback(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		message := <-messageResult
-		if message.Code != http.StatusCreated {
-			t.Fatalf("message before takeover = %d %s", message.Code, message.Body)
-		}
-		takeover := <-takeoverResult
-		if takeover.Code != http.StatusConflict || !strings.Contains(takeover.Body.String(), "work_in_flight") ||
-			!strings.Contains(takeover.Body.String(), "REF-2") {
-			t.Fatalf("takeover after message = %d %s", takeover.Code, takeover.Body)
-		}
-		var count int
-		var state string
-		if err := st.QueryRow(t.Context(), `SELECT count(*) FROM payments.outbox WHERE subject='REF-2'`).Scan(&count); err != nil || count != 1 {
-			t.Fatalf("message rows = %d, %v", count, err)
-		}
-		if err := st.QueryRow(t.Context(), `SELECT state FROM payments.sender_family WHERE family='refund'`).Scan(&state); err != nil ||
-			state != paymentsmodule.SenderFamilyStateSimulated {
-			t.Fatalf("family state = %q, %v", state, err)
-		}
-	})
+func TestSenderFamilyMessageFirstCommitsBeforeTakeover(t *testing.T) {
+	t.Parallel()
+	base, st := openSenderFamilyPaymentsStore(t)
+	c := clock.NewFixedClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
+	ledger := &blockingSenderFamilyLedger{items: []paymentsmodule.WorkInFlightItem{{
+		Source: paymentcontract.Source, Kind: "refund", Reference: "REF-2",
+	}}}
+	familyHandler := newSenderFamilyHTTPHandler(st, ledger, c)
+	simulated := payments.NewHandler(st, c, 2, payments.ModeSimulated)
+	locked := lockSenderFamilyOutbox(t, base)
+	messageResult := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		messageResult <- senderFamilyHTTP(t, simulated, payments.Path,
+			`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.50"}`, auth.RoleService)
+	}()
+	waitSenderFamilyShareLock(t, base)
+	takeoverResult := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		takeoverResult <- senderFamilyHTTP(t, familyHandler, senderFamilyRefundPath, "", paymentsmodule.RolePaymentsOfficer)
+	}()
+	if err := locked.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	message := <-messageResult
+	if message.Code != http.StatusCreated {
+		t.Fatalf("message before takeover = %d %s", message.Code, message.Body)
+	}
+	takeover := <-takeoverResult
+	if takeover.Code != http.StatusConflict || !strings.Contains(takeover.Body.String(), "work_in_flight") ||
+		!strings.Contains(takeover.Body.String(), "REF-2") {
+		t.Fatalf("takeover after message = %d %s", takeover.Code, takeover.Body)
+	}
+	assertSenderFamilyOutboxCount(t, st, "REF-2", 1)
+	assertSenderFamilyState(t, st, paymentsmodule.SenderFamilyStateSimulated)
+}
+
+func lockSenderFamilyOutbox(t *testing.T, base string) pgx.Tx {
+	t.Helper()
+	admin, err := pgx.Connect(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Close(context.Background()) })
+	locked, err := admin.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = locked.Rollback(context.Background()) })
+	if _, err := locked.Exec(t.Context(), `LOCK TABLE payments.outbox IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	return locked
+}
+
+func assertSenderFamilyOutboxCount(t *testing.T, st *store.Store, subject string, want int) {
+	t.Helper()
+	query := `SELECT count(*) FROM payments.outbox`
+	args := []any{}
+	if subject != "" {
+		query += ` WHERE subject = $1`
+		args = append(args, subject)
+	}
+	var count int
+	if err := st.QueryRow(t.Context(), query, args...).Scan(&count); err != nil || count != want {
+		t.Fatalf("outbox rows for %q = %d, want %d, err=%v", subject, count, want, err)
+	}
+}
+
+func assertSenderFamilyState(t *testing.T, st *store.Store, want string) {
+	t.Helper()
+	var state string
+	if err := st.QueryRow(t.Context(), `SELECT state FROM payments.sender_family WHERE family='refund'`).
+		Scan(&state); err != nil || state != want {
+		t.Fatalf("family state = %q, want %q, err=%v", state, want, err)
+	}
 }
 
 func waitSenderFamilyShareLock(t *testing.T, base string) {

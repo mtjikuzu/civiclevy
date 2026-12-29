@@ -61,7 +61,7 @@ func TestSenderFamilyPureHelpers(t *testing.T) {
 	}
 }
 
-func TestSenderFamilyRecordsAndUnavailableService(t *testing.T) {
+func TestSenderFamilyRecordViews(t *testing.T) {
 	t.Parallel()
 	switched := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	record := senderFamilyRecord{Family: "refund", State: SenderFamilyStateReal, SwitchedAt: &switched, Revision: 2}
@@ -91,6 +91,10 @@ func TestSenderFamilyRecordsAndUnavailableService(t *testing.T) {
 	if senderFamilyState(nil) != "" || senderFamilyState("other") != "" {
 		t.Fatal("non-family history value produced a state")
 	}
+}
+
+func TestSenderFamilyValidationError(t *testing.T) {
+	t.Parallel()
 	if newSenderFamilyValidationError() != nil {
 		t.Fatal("empty validation error should be nil")
 	}
@@ -100,7 +104,10 @@ func TestSenderFamilyRecordsAndUnavailableService(t *testing.T) {
 	}), &validation) || validation.Error() != "sender family validation failed" || len(validation.issues) != 1 {
 		t.Fatalf("validation error = %v", validation)
 	}
+}
 
+func TestSenderFamilyUnavailableService(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	var nilService *SenderFamilyService
 	if _, err := nilService.List(ctx); !errors.Is(err, domain.ErrUnavailable) {

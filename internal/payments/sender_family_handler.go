@@ -12,7 +12,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
-const senderFamilyNoStore = "no-store"
+const (
+	senderFamilyCacheControl = "Cache-Control"
+	senderFamilyNoStore      = "no-store"
+)
 
 type senderFamilyHandler struct {
 	svc *SenderFamilyService
@@ -52,7 +55,7 @@ func (h senderFamilyHandler) list(w http.ResponseWriter, r *http.Request) {
 		writeSenderFamilyError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", senderFamilyNoStore)
+	w.Header().Set(senderFamilyCacheControl, senderFamilyNoStore)
 	writeSenderFamilyJSON(w, http.StatusOK, families)
 }
 
@@ -75,7 +78,7 @@ func (h senderFamilyHandler) adopt(w http.ResponseWriter, r *http.Request) {
 		writeSenderFamilyError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", senderFamilyNoStore)
+	w.Header().Set(senderFamilyCacheControl, senderFamilyNoStore)
 	writeSenderFamilyJSON(w, http.StatusCreated, adoption)
 }
 
@@ -93,7 +96,7 @@ func (h senderFamilyHandler) takeover(w http.ResponseWriter, r *http.Request) {
 		writeSenderFamilyError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", senderFamilyNoStore)
+	w.Header().Set(senderFamilyCacheControl, senderFamilyNoStore)
 	writeSenderFamilyJSON(w, http.StatusOK, family)
 }
 
