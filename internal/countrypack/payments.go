@@ -128,6 +128,16 @@ type RefundsPolicy struct {
 	TaxTypes               map[string]RefundTaxPolicy `json:"taxTypes"`
 	PauseReasons           []string                   `json:"pauseReasons"`
 	InformationRequestDays int                        `json:"informationRequestDays"`
+	AgencyOffsets          AgencyOffsetsPolicy        `json:"agencyOffsets"`
+}
+
+const settingAgencyOffsets = paymentsRefundsSetting + ".agencyOffsets"
+
+// AgencyOffsetsPolicy switches agency claims on and orders the agencies whose
+// claims the pack recognises.
+type AgencyOffsetsPolicy struct {
+	Enabled     bool     `json:"enabled"`
+	AgencyOrder []string `json:"agencyOrder,omitempty"`
 }
 
 // RefundTaxPolicy is one refundable tax type's intake, payout floor and clock limit.
@@ -264,7 +274,9 @@ func (p *Pack) checkRevenueCodes() error {
 
 func (p *Pack) checkPaymentRefunds() error {
 	refunds := p.Payments.Refunds
-	configured := len(refunds.TaxTypes) > 0 || len(refunds.PauseReasons) > 0 || refunds.InformationRequestDays > 0
+	configured := len(refunds.TaxTypes) > 0 || len(refunds.PauseReasons) > 0 ||
+		refunds.InformationRequestDays > 0 || refunds.AgencyOffsets.Enabled ||
+		len(refunds.AgencyOffsets.AgencyOrder) > 0
 	if !configured && len(p.Taxes.RefundTypes) == 0 {
 		return nil
 	}
@@ -277,7 +289,90 @@ func (p *Pack) checkPaymentRefunds() error {
 	if refunds.InformationRequestDays < 1 {
 		return invalid(paymentsRefundsSetting+".informationRequestDays", reasonImpossibleRange)
 	}
+	return p.checkRefundAgencyOffsets()
+}
+
+// UnmarshalJSON accepts the agency order under its canonical key and the two
+// earlier aliases, while still rejecting unknown settings.
+func (p *AgencyOffsetsPolicy) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		Enabled     bool     `json:"enabled"`
+		AgencyOrder []string `json:"agencyOrder"`
+		Order       []string `json:"order"`
+		Agencies    []string `json:"agencies"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	order, err := agencyOrderValue(raw.AgencyOrder, raw.Order, raw.Agencies)
+	if err != nil {
+		return err
+	}
+	p.Enabled = raw.Enabled
+	p.AgencyOrder = order
 	return nil
+}
+
+func agencyOrderValue(candidates ...[]string) ([]string, error) {
+	var order []string
+	for _, candidate := range candidates {
+		if candidate == nil {
+			continue
+		}
+		if order != nil {
+			return nil, fmt.Errorf("agency offsets configure one agency order")
+		}
+		order = candidate
+	}
+	return order, nil
+}
+
+func (p *Pack) checkRefundAgencyOffsets() error {
+	policy := p.Payments.Refunds.AgencyOffsets
+	if !policy.Enabled && len(policy.AgencyOrder) == 0 {
+		return nil
+	}
+	setting := settingAgencyOffsets + ".agencyOrder"
+	if len(policy.AgencyOrder) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	seen := make(map[string]bool, len(policy.AgencyOrder))
+	for _, code := range policy.AgencyOrder {
+		if !validDetailCode(code) || strings.ContainsAny(code, " \t\r\n") {
+			return invalid(setting, "invalid agency code")
+		}
+		if seen[code] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[code] = true
+		if len(p.Accounting.AgencyPayables) > 0 {
+			if _, ok := p.AgencyPayableAccount(code); !ok {
+				return invalid(setting, "unknown agency")
+			}
+		}
+	}
+	return nil
+}
+
+// AgencyOffsetsEnabled reports whether the pack enables agency claims. An
+// absent or disabled switch mounts no agency claim route.
+func (p *Pack) AgencyOffsetsEnabled() bool {
+	return p != nil && p.Payments.Refunds.AgencyOffsets.Enabled
+}
+
+// AgencyOffsetOrder returns the pack's ordered agency codes.
+func (p *Pack) AgencyOffsetOrder() []string {
+	if p == nil {
+		return nil
+	}
+	return slices.Clone(p.Payments.Refunds.AgencyOffsets.AgencyOrder)
+}
+
+// HasAgencyOffsetAgency reports whether the pack lists the agency for claims.
+func (p *Pack) HasAgencyOffsetAgency(code string) bool {
+	return p != nil && slices.Contains(p.Payments.Refunds.AgencyOffsets.AgencyOrder, code)
 }
 
 func (p *Pack) checkRefundTaxPolicies() error {

@@ -825,6 +825,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
+| POST | `/api/v1/agency-claims` | `post_api_v1_agency_claims` |
+| GET | `/api/v1/agency-claims/{agency_claim}` | `get_api_v1_agency_claims_agency_claim` |
+| POST | `/api/v1/agency-claims/{agency_claim}/decision` | `post_api_v1_agency_claims_agency_claim_decision` |
 | POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
 | POST | `/api/v1/payout-accounts/{account}/verification` | `post_api_v1_payout_accounts_account_verification` |
@@ -1581,6 +1584,32 @@ The service seals the passport number and keeps a keyed index for lookup.
 `GET /api/v1/tourist-claims/{claim}` records a protected read before returning
 the passport number. The `tourist_claim_issued` event contains the claim
 reference, planned departure, payout mode and invoice count.
+
+## Agency claims
+
+Agency claims are optional. They are mounted only when the active country pack
+sets `payments.refunds.agencyOffsets.enabled` to true. The pack lists the
+recognised agencies in `payments.refunds.agencyOffsets.agencyOrder`. When the
+switch is off, every agency claim route answers `404` and none appears in the
+served route contract.
+
+A refund officer records a claim with `POST /api/v1/agency-claims`, naming the
+`agency`, `taxpayer_reference`, `amount_outstanding`, `basis` and
+`evidence_sha256`. The claim starts `proposed`. An agency the pack does not
+list answers `422` with `agency_unknown` at `/agency`; a blank basis answers
+`422` with `basis_required` at `/basis`; a missing or malformed digest answers
+`422` with `evidence_required` at `/evidence_sha256`.
+
+`GET /api/v1/agency-claims/{agency_claim}` returns one claim. Only Payments
+officers may read claims; other authenticated callers receive `403` with
+`role_missing`.
+
+`POST /api/v1/agency-claims/{agency_claim}/decision` records a decision by a
+different officer. `approve` moves a proposed claim to `active` and `reject`
+moves it to `rejected`. Withdrawal takes two steps: one officer records a
+withdrawal request and a second officer confirms it to `withdrawn`. The maker,
+or the officer who requested withdrawal, receives `403` with
+`maker_is_approver` when trying to confirm the decision.
 
 ## Payout accounts
 

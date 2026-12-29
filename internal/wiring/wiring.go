@@ -404,6 +404,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
 	}
 	opts = append(opts, cashOfficeRoutes(pack, services)...)
+	opts = append(opts, agencyClaimRoutes(pack, services)...)
 	if services != nil {
 		opts = append(opts,
 			server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(services.FilingStore)))

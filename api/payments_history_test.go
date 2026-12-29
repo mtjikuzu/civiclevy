@@ -71,6 +71,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/tourist-claims":                  observeTouristClaimHistory,
 		"POST /api/v1/payout-accounts":                 observePayoutAccountRegistrationHistory,
 		"POST /api/v1/payout-accounts/{}/verification": observePayoutAccountVerificationHistory,
+		"POST /api/v1/agency-claims":                   observeAgencyClaimRecordHistory,
+		"POST /api/v1/agency-claims/{}/decision":       observeAgencyClaimDecisionHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -192,6 +194,68 @@ func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 		t.Fatalf("payout account registration = %s", response)
 	}
 	return env, created.Reference
+}
+
+const agencyClaimHistoryBody = `{"agency":"example_agency","taxpayer_reference":"taxpayer-1","amount_outstanding":"125.00","basis":"statute 1","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
+
+func newAgencyClaimHistoryEnv(t *testing.T) (*testEnv, string) {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	pack, err := testpack.Default(clock.NewFixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.Refunds.AgencyOffsets.Enabled = true
+	tokens := map[string]auth.Principal{
+		"agency-officer-1": {ID: "officer-1", Roles: []auth.Role{"refund_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+		"agency-officer-2": {ID: "officer-2", Roles: []auth.Role{"refund_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+	}
+	env := newTestEnvWithPack(t, tokens, pack)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/agency-claims", strings.NewReader(agencyClaimHistoryBody))
+	req.Header.Set("X-Synthetic-Principal", "agency-officer-1")
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("agency claim record = %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Reference == "" {
+		t.Fatalf("decode agency claim = %s, %v", rec.Body, err)
+	}
+	return env, created.Reference
+}
+
+func observeAgencyClaimRecordHistory(t *testing.T) bool {
+	t.Helper()
+	env, _ := newAgencyClaimHistoryEnv(t)
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'agency_claim' AND action = 'agency_claim_recorded'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
+}
+
+func observeAgencyClaimDecisionHistory(t *testing.T) bool {
+	t.Helper()
+	env, reference := newAgencyClaimHistoryEnv(t)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/agency-claims/"+reference+"/decision", strings.NewReader(`{"decision":"approve"}`))
+	req.Header.Set("X-Synthetic-Principal", "agency-officer-2")
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("agency claim decision = %d %s", rec.Code, rec.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'agency_claim' AND action = 'agency_claim_approved'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
 
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {
