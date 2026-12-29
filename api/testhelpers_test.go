@@ -79,6 +79,13 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	if err != nil {
 		t.Fatalf("load pack: %v", err)
 	}
+	return newTestEnvWithPack(t, tokens, pack)
+}
+
+func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *countrypack.Pack) *testEnv {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	c := clock.NewFixedClock(now)
 	base, st, accountingStore := apiStores(t)
 	paymentsStore, err := wiring.OpenPaymentsStore(t.Context(), base)
 	if err != nil {
@@ -143,11 +150,7 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 	deemed := filing.NewDeemedAssessmentHandler(st, pack, c)
 	handoffs := filing.NewHandoffHandler(st, pack, c)
 	clearances := filing.NewReviewClearanceHandler(st, pack, c)
-	srv := server.New(
-		c,
-		server.ReadinessFunc(func(context.Context) error { return nil }),
-		slog.New(slog.DiscardHandler),
-		resolver,
+	options := []server.Option{
 		server.WithRoute(accounting.RequestsPath, accountingRequests),
 		server.WithRoute(accounting.AdjustmentsPath, accountingRequests),
 		server.WithRoute(accounting.PaymentExtensionsPath, accountingRequests),
@@ -283,6 +286,17 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute("/api/v1/taxpayers/", regHandler),
 		server.WithRoute("/api/v1/profile", regHandler),
 		server.WithRoute("/api/v1/", regHandler),
+	}
+	if pack.CashOfficeEnabled() {
+		options = append(options, server.WithRoute(paymentsmodule.CashOfficePaymentsPath,
+			paymentsmodule.NewCashOfficeHandler(paymentsStore, pack, c)))
+	}
+	srv := server.New(
+		c,
+		server.ReadinessFunc(func(context.Context) error { return nil }),
+		slog.New(slog.DiscardHandler),
+		resolver,
+		options...,
 	)
 	return &testEnv{db: st, server: srv, pack: pack, clock: c}
 }

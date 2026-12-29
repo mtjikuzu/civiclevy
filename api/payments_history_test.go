@@ -6,9 +6,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const paymentsContractTag = "Payments"
@@ -63,7 +66,8 @@ func TestPaymentsRouteHistoryGuardNamesMissingRoute(t *testing.T) {
 func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[string]bool {
 	t.Helper()
 	scenarios := map[string]func(*testing.T) bool{
-		"POST /api/v1/payout-accounts": observePayoutAccountRegistrationHistory,
+		"POST /api/v1/cash-office/payments": cashOfficePaymentHistoryScenario,
+		"POST /api/v1/payout-accounts":      observePayoutAccountRegistrationHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -73,6 +77,38 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		}
 	}
 	return writes
+}
+
+func cashOfficePaymentHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	pack, err := testpack.Default(clock.NewFixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.CashOffice.Enabled = true
+	const token = "cashier-history"
+	tokens := map[string]auth.Principal{
+		token: {
+			ID: "cashier-history", Roles: []auth.Role{auth.Role("cashier")},
+			Office: "A", Offices: []auth.Office{"A"},
+		},
+	}
+	env := newTestEnvWithPack(t, tokens, pack)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/cash-office/payments", strings.NewReader(`{"mode":"cheque","amount":"125.50"}`))
+	req.Header.Set("X-Synthetic-Principal", token)
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("cash office payment = %d %s", rec.Code, rec.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'cash_office_payment'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
 
 func observePayoutAccountRegistrationHistory(t *testing.T) bool {

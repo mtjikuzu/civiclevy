@@ -80,6 +80,7 @@ info:
     - `budget_not_approved`
     - `budget_version_stale`
     - `credit_reserved`
+    - `mode_sunset`
     - `journal_lock_active`
     - `statement_already_loaded`
     - `statement_sequence_incomplete`
@@ -6474,6 +6475,41 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/cash-office/payments:
+    post:
+      operationId: post_api_v1_cash_office_payments
+      tags: [Payments]
+      summary: Record a cash office payment
+      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A mode whose sunset day is on or before the recording day answers 409 mode_sunset. A mode not configured by the pack answers 422 mode_unknown at /mode and a non-positive or malformed amount answers 422 invalid_amount at /amount.
+      x-pack-feature: payments.cashOffice
+      x-access-policy:
+        roles: [cashier]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A cashier records a new counter payment when the pack enables the cash office; a caller without the cashier role receives 403 role_missing, an unknown mode answers 422 mode_unknown, and a mode past its sunset day answers 409 mode_sunset.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CashOfficePaymentRequest' }
+            example: { mode: cheque, amount: '125.50' }
+      responses:
+        '201':
+          description: Recorded cash office payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CashOfficePayment' }
+              example: { reference: cashpayment-example1234, mode: cheque, amount: '125.50', recorded_on: '2026-06-29' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-jobs/{run}:
     get:
@@ -16548,6 +16584,22 @@ components:
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    CashOfficePaymentRequest:
+      type: object
+      required: [mode, amount]
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: [cash, cheque, card], description: Counter payment mode configured by the active country pack. }
+        amount: { type: string, description: Positive amount at the pack scale. }
+    CashOfficePayment:
+      type: object
+      required: [reference, mode, amount, recorded_on]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        mode: { type: string, enum: [cash, cheque, card] }
+        amount: { type: string }
+        recorded_on: { type: string, format: date }
     PaymentJob:
       type: object
       required: [id, kind, cutoff, state, processed, failed, checkpoint, started_at, revision]
@@ -16726,6 +16778,7 @@ components:
         - budget_not_approved
         - budget_version_stale
         - credit_reserved
+        - mode_sunset
         - journal_lock_active
         - statement_already_loaded
         - statement_sequence_incomplete
