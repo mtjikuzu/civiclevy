@@ -4,8 +4,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
+	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
@@ -39,7 +41,12 @@ func TestLiabilityFactFollowsHighestRevision(t *testing.T) {
 	if err := st.ApplyRuntimeGrants(ctx); err != nil {
 		t.Fatal(err)
 	}
-	receiver := NewLiabilityFactReceiver(st, liabilityTestScale)
+	c := clock.NewFixedClock(historyInstant)
+	pack, err := testpack.Default(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiver := NewLiabilityFactReceiver(st, pack, c)
 	if err := receiver.Receive(ctx, []byte(`{"`)); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("malformed event error = %v", err)
 	}

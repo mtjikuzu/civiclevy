@@ -143,7 +143,7 @@ func TestLiabilityFactReceiverRequiresStore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	payload := json.RawMessage(`{}`)
-	if err := NewLiabilityFactReceiver(nil, liabilityTestScale).Receive(ctx, payload); !errors.Is(err, domain.ErrUnavailable) {
+	if err := NewLiabilityFactReceiver(nil, nil, nil).Receive(ctx, payload); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("receiver without store = %v", err)
 	}
 	var receiver *LiabilityFactReceiver

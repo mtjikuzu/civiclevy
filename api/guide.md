@@ -834,6 +834,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
+| GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
+| GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -1680,6 +1682,20 @@ instructions, optionally filtered by `sent`, `answered` or `refused`. Results
 are ordered by descending ID. Payments staff roles may read instructions;
 other authenticated callers receive `403` with `role_missing`. An invalid
 state returns `422` with a `/state` issue.
+
+## Payment orders
+
+Payments issues one order of kind `liability` for each open liability from
+Accounting's settlement facts. `GET /api/v1/payment-orders/{order}` reads one
+order by its payment reference number, and
+`GET /api/v1/taxpayer-accounts/{account}/payment-orders` lists an account's
+orders. A later fact replaces the open amount by component and the due date
+and keeps the reference; a settled liability moves the order to `paid` and a
+void liability moves it to `cancelled`. An unknown reference answers `404`
+with `not_found`. The owner, an agent with `read_account` for the tax type
+today, or Payments staff may read; an agent with no mandate on the account
+receives `404`, and an existing mandate without the required scope receives
+`403` with `mandate_action_missing`.
 
 ## Accounting report snapshots
 
