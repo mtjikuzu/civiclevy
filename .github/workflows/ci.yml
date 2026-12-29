@@ -5,6 +5,8 @@ on:
   push:
     branches:
       - main
+  # Runs the full branch analysis, like a push to main, for CI measurements.
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}

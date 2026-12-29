@@ -23,7 +23,7 @@ func TestJourneyRecoversFromBridgeBindRaceBeforeRunningScript(t *testing.T) {
 		if port == "" || port != boundPort {
 			t.Fatalf("driver switched from %s to %s", boundPort, port)
 		}
-		if args[0] == "run" && input != "script" {
+		if args[0] == "run" && !strings.HasSuffix(input, "\nscript") {
 			t.Fatalf("unexpected script %q", input)
 		}
 		return []byte("journey passed"), nil
