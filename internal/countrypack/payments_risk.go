@@ -1,0 +1,86 @@
+package countrypack
+
+const (
+	settingPaymentsRisk = "payments.risk"
+)
+
+// PaymentsRiskPolicy configures the Payments risk score, its rule weights and
+// the fact windows the rules use.
+type PaymentsRiskPolicy struct {
+	Thresholds              PaymentsRiskThresholds      `json:"thresholds"`
+	NewRegistrationMonths   int                         `json:"newRegistrationMonths"`
+	StructuringDays         int                         `json:"structuringDays"`
+	StructuringBand         string                      `json:"structuringBand"`
+	PayoutAccountChangeDays int                         `json:"payoutAccountChangeDays"`
+	Rules                   map[string]PaymentsRiskRule `json:"rules"`
+}
+
+// PaymentsRiskThresholds are the minimum scores for the amber and red lanes.
+type PaymentsRiskThresholds struct {
+	Amber int `json:"amber"`
+	Red   int `json:"red"`
+}
+
+// PaymentsRiskRule is one rule's weight and optional minimum lane.
+type PaymentsRiskRule struct {
+	Weight      int    `json:"weight"`
+	MinimumLane string `json:"minimumLane,omitempty"`
+}
+
+var paymentsRiskRuleKinds = map[string]bool{
+	"first_claim":            true,
+	"new_registration":       true,
+	"ratio_outlier":          true,
+	"structuring":            true,
+	"payout_account_changed": true,
+	"shared_payout_account":  true,
+}
+
+var paymentsRiskLanes = map[string]bool{
+	"green": true,
+	"amber": true,
+	"red":   true,
+}
+
+func (p *Pack) checkPaymentsRisk() error {
+	r := p.Payments.Risk
+	if r.Thresholds.Amber < 1 || r.Thresholds.Red <= r.Thresholds.Amber || r.Thresholds.Red > 100 {
+		return invalid(settingPaymentsRisk+".thresholds", reasonImpossibleRange)
+	}
+	if r.NewRegistrationMonths < 1 {
+		return invalid(settingPaymentsRisk+".newRegistrationMonths", reasonImpossibleRange)
+	}
+	if r.StructuringDays < 1 {
+		return invalid(settingPaymentsRisk+".structuringDays", reasonImpossibleRange)
+	}
+	band, err := p.MoneyMinor(r.StructuringBand)
+	if err != nil || band <= 0 {
+		return invalid(settingPaymentsRisk+".structuringBand", reasonInvalidThreshold)
+	}
+	if r.PayoutAccountChangeDays < 1 {
+		return invalid(settingPaymentsRisk+".payoutAccountChangeDays", reasonImpossibleRange)
+	}
+	if len(r.Rules) == 0 {
+		return invalid(settingPaymentsRisk+".rules", reasonMissingCode)
+	}
+	for kind, rule := range r.Rules {
+		if err := checkPaymentsRiskRule(kind, rule); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkPaymentsRiskRule(kind string, rule PaymentsRiskRule) error {
+	if !paymentsRiskRuleKinds[kind] {
+		return invalid(settingPaymentsRisk+".rules", "unknown rule kind")
+	}
+	setting := settingPaymentsRisk + ".rules." + kind
+	if rule.Weight < 1 || rule.Weight > 100 {
+		return invalid(setting+".weight", reasonImpossibleRange)
+	}
+	if rule.MinimumLane != "" && !paymentsRiskLanes[rule.MinimumLane] {
+		return invalid(setting+".minimumLane", "unknown lane")
+	}
+	return nil
+}

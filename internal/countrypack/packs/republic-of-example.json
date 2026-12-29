@@ -304,6 +304,36 @@
       "fines": "4120",
       "interest": "4110",
       "other": "4100"
+    },
+    "risk": {
+      "thresholds": {
+        "amber": 40,
+        "red": 70
+      },
+      "newRegistrationMonths": 6,
+      "structuringDays": 30,
+      "structuringBand": "10000.00",
+      "payoutAccountChangeDays": 30,
+      "rules": {
+        "first_claim": {
+          "weight": 20,
+          "minimumLane": "amber"
+        },
+        "new_registration": {
+          "weight": 25
+        },
+        "structuring": {
+          "weight": 30,
+          "minimumLane": "amber"
+        },
+        "payout_account_changed": {
+          "weight": 20
+        },
+        "shared_payout_account": {
+          "weight": 60,
+          "minimumLane": "red"
+        }
+      }
     }
   },
   "filing": {

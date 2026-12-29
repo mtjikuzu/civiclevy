@@ -1,0 +1,284 @@
+// Package risk scores Payments risk facts against the pack's rule set.
+// It is pure: callers supply the facts, and the package reads no storage,
+// clock or I/O and never fetches facts itself.
+package risk
+
+import (
+	"errors"
+	"fmt"
+	"math/big"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+)
+
+// Rule identifiers configured under payments.risk.rules.
+const (
+	RuleFirstClaim           = "first_claim"
+	RuleNewRegistration      = "new_registration"
+	RuleRatioOutlier         = "ratio_outlier"
+	RuleStructuring          = "structuring"
+	RulePayoutAccountChanged = "payout_account_changed"
+	RuleSharedPayoutAccount  = "shared_payout_account"
+)
+
+// Risk lanes in increasing severity.
+const (
+	LaneGreen = "green"
+	LaneAmber = "amber"
+	LaneRed   = "red"
+)
+
+// MaxScore is the highest score a set of rules can produce.
+const MaxScore = 100
+
+// Rule is one configured rule's contribution.
+type Rule struct {
+	Weight      int
+	MinimumLane string
+}
+
+// Config is a parsed payments.risk pack policy in exact minor units.
+type Config struct {
+	AmberThreshold          int
+	RedThreshold            int
+	NewRegistrationMonths   int
+	StructuringDays         int
+	StructuringBandMinor    int64
+	PayoutAccountChangeDays int
+	Rules                   map[string]Rule
+}
+
+// Claim is one prior or current refund claim used by the structuring rule.
+// AmountMinor is in the pack currency's minor units.
+type Claim struct {
+	On          string
+	AmountMinor int64
+}
+
+// Facts are the explicit inputs each rule evaluates. Dates are YYYY-MM-DD
+// calendar days. Missing or malformed facts never trigger a rule.
+type Facts struct {
+	AssessedOn             string
+	FirstClaim             bool
+	RegisteredOn           string
+	RatioOutlier           bool
+	Claims                 []Claim
+	PayoutAccountChangedOn string
+	SharedPayoutAccount    bool
+}
+
+// RuleResult explains one configured rule's outcome.
+type RuleResult struct {
+	Kind        string `json:"kind"`
+	Fired       bool   `json:"fired"`
+	Weight      int    `json:"weight"`
+	MinimumLane string `json:"minimum_lane,omitempty"`
+	Fact        string `json:"fact"`
+}
+
+// Result is the deterministic score, lane and per-rule explanation.
+type Result struct {
+	Score int          `json:"score"`
+	Lane  string       `json:"lane"`
+	Rules []RuleResult `json:"rules"`
+}
+
+// FromPack converts a validated pack's payments.risk policy into a Config.
+func FromPack(p *countrypack.Pack) (Config, error) {
+	if p == nil {
+		return Config{}, errors.New("risk: missing pack")
+	}
+	return configFromPolicy(p, p.Payments.Risk)
+}
+
+func configFromPolicy(p *countrypack.Pack, policy countrypack.PaymentsRiskPolicy) (Config, error) {
+	band, err := p.MoneyMinor(policy.StructuringBand)
+	if err != nil {
+		return Config{}, fmt.Errorf("risk: parse payments.risk.structuringBand: %w", err)
+	}
+	cfg := Config{
+		AmberThreshold:          policy.Thresholds.Amber,
+		RedThreshold:            policy.Thresholds.Red,
+		NewRegistrationMonths:   policy.NewRegistrationMonths,
+		StructuringDays:         policy.StructuringDays,
+		StructuringBandMinor:    band,
+		PayoutAccountChangeDays: policy.PayoutAccountChangeDays,
+		Rules:                   make(map[string]Rule, len(policy.Rules)),
+	}
+	for kind, rule := range policy.Rules {
+		cfg.Rules[kind] = Rule{Weight: rule.Weight, MinimumLane: rule.MinimumLane}
+	}
+	return cfg, nil
+}
+
+// Score evaluates every configured rule, sums the weights that fired, caps
+// the total at MaxScore and applies the thresholds and any fired minimum lane.
+func Score(cfg Config, facts Facts) Result {
+	result := Result{Lane: LaneGreen, Rules: make([]RuleResult, 0, len(cfg.Rules))}
+	total := 0
+	for _, kind := range orderedRuleKinds() {
+		ruleCfg, configured := cfg.Rules[kind]
+		if !configured {
+			continue
+		}
+		fired, fact := evaluateRule(kind, facts, cfg)
+		result.Rules = append(result.Rules, RuleResult{
+			Kind:        kind,
+			Fired:       fired,
+			Weight:      ruleCfg.Weight,
+			MinimumLane: ruleCfg.MinimumLane,
+			Fact:        fact,
+		})
+		if fired && ruleCfg.Weight > 0 {
+			if ruleCfg.Weight >= MaxScore-total {
+				total = MaxScore
+			} else {
+				total += ruleCfg.Weight
+			}
+		}
+	}
+	result.Score = total
+	lane := scoreLane(total, cfg)
+	for _, rule := range result.Rules {
+		if rule.Fired {
+			lane = higherLane(lane, rule.MinimumLane)
+		}
+	}
+	result.Lane = lane
+	return result
+}
+
+func orderedRuleKinds() [6]string {
+	return [6]string{
+		RuleFirstClaim,
+		RuleNewRegistration,
+		RuleRatioOutlier,
+		RuleStructuring,
+		RulePayoutAccountChanged,
+		RuleSharedPayoutAccount,
+	}
+}
+
+func evaluateRule(kind string, facts Facts, cfg Config) (bool, string) {
+	switch kind {
+	case RuleFirstClaim:
+		return ruleFirstClaim(facts)
+	case RuleNewRegistration:
+		return ruleNewRegistration(facts, cfg)
+	case RuleRatioOutlier:
+		return ruleRatioOutlier(facts)
+	case RuleStructuring:
+		return ruleStructuring(facts, cfg)
+	case RulePayoutAccountChanged:
+		return rulePayoutAccountChanged(facts, cfg)
+	case RuleSharedPayoutAccount:
+		return ruleSharedPayoutAccount(facts)
+	default:
+		return false, ""
+	}
+}
+
+func ruleFirstClaim(facts Facts) (bool, string) {
+	return facts.FirstClaim, fmt.Sprintf("first_claim=%t", facts.FirstClaim)
+}
+
+func ruleNewRegistration(facts Facts, cfg Config) (bool, string) {
+	fact := fmt.Sprintf("registered_on=%s,assessed_on=%s", facts.RegisteredOn, facts.AssessedOn)
+	registered, registeredOK := parseFactDate(facts.RegisteredOn)
+	assessed, assessedOK := parseFactDate(facts.AssessedOn)
+	if !registeredOK || !assessedOK || cfg.NewRegistrationMonths < 1 || registered.After(assessed) {
+		return false, fact
+	}
+	cutoff := assessed.AddDate(0, -cfg.NewRegistrationMonths, 0)
+	return registered.After(cutoff), fact
+}
+
+func ruleRatioOutlier(facts Facts) (bool, string) {
+	return facts.RatioOutlier, fmt.Sprintf("ratio_outlier=%t", facts.RatioOutlier)
+}
+
+func ruleStructuring(facts Facts, cfg Config) (bool, string) {
+	count, total := claimedWithinWindow(facts, cfg)
+	fact := fmt.Sprintf("claims_in_window=%d,total_minor=%s", count, total.String())
+	return cfg.StructuringBandMinor > 0 && total.Cmp(big.NewInt(cfg.StructuringBandMinor)) > 0, fact
+}
+
+func claimedWithinWindow(facts Facts, cfg Config) (int, *big.Int) {
+	total := new(big.Int)
+	assessed, ok := parseFactDate(facts.AssessedOn)
+	if !ok || cfg.StructuringDays < 1 {
+		return 0, total
+	}
+	count := 0
+	for _, claim := range facts.Claims {
+		on, valid := parseFactDate(claim.On)
+		if !valid || claim.AmountMinor <= 0 {
+			continue
+		}
+		age := int(assessed.Sub(on) / (24 * time.Hour))
+		if age < 0 || age >= cfg.StructuringDays {
+			continue
+		}
+		count++
+		total.Add(total, big.NewInt(claim.AmountMinor))
+	}
+	return count, total
+}
+
+func rulePayoutAccountChanged(facts Facts, cfg Config) (bool, string) {
+	fact := fmt.Sprintf("payout_account_changed_on=%s", facts.PayoutAccountChangedOn)
+	changed, changedOK := parseFactDate(facts.PayoutAccountChangedOn)
+	assessed, assessedOK := parseFactDate(facts.AssessedOn)
+	if !changedOK || !assessedOK || cfg.PayoutAccountChangeDays < 1 {
+		return false, fact
+	}
+	age := int(assessed.Sub(changed) / (24 * time.Hour))
+	return age >= 0 && age < cfg.PayoutAccountChangeDays, fact
+}
+
+func ruleSharedPayoutAccount(facts Facts) (bool, string) {
+	return facts.SharedPayoutAccount, fmt.Sprintf("shared_payout_account=%t", facts.SharedPayoutAccount)
+}
+
+func scoreLane(score int, cfg Config) string {
+	switch {
+	case score >= cfg.RedThreshold:
+		return LaneRed
+	case score >= cfg.AmberThreshold:
+		return LaneAmber
+	default:
+		return LaneGreen
+	}
+}
+
+func higherLane(current, minimum string) string {
+	if laneRank(minimum) > laneRank(current) {
+		return minimum
+	}
+	return current
+}
+
+func laneRank(lane string) int {
+	switch lane {
+	case LaneGreen:
+		return 0
+	case LaneAmber:
+		return 1
+	case LaneRed:
+		return 2
+	default:
+		return -1
+	}
+}
+
+func parseFactDate(value string) (time.Time, bool) {
+	if value == "" {
+		return time.Time{}, false
+	}
+	day, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return day, true
+}
