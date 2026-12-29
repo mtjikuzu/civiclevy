@@ -351,6 +351,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, paymentsJobRoutes(config.paymentsStore, c)...)
 	opts = append(opts, paymentsReportRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, paymentsInstructionRoutes(config.paymentsStore, c)...)
+	opts = append(opts, senderFamilyRoutes(config.paymentsStore, config.accountingStore, pack, c)...)
 	opts = append(opts, accountingImportRoutes(config.accountingStore, c)...)
 	opts = append(opts, accountingReconciliationRoutes(config.accountingStore, pack, c)...)
 	opts = append(opts, accountingCreditSweepRoutes(config.accountingStore, c, pack)...)

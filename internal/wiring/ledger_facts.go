@@ -193,11 +193,21 @@ func (f *LedgerFacts) RefundLedger(ctx context.Context, refundReference string) 
 
 // WorkInFlight lists the open refund references and active plan markers
 // opened by one instruction source.
-func (f *LedgerFacts) WorkInFlight(ctx context.Context, source string) ([]accounting.WorkInFlightItem, error) {
+func (f *LedgerFacts) WorkInFlight(ctx context.Context, source string) ([]payments.WorkInFlightItem, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return f.workInFlight.WorkInFlight(ctx, source)
+	items, err := f.workInFlight.WorkInFlight(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]payments.WorkInFlightItem, 0, len(items))
+	for _, item := range items {
+		out = append(out, payments.WorkInFlightItem{
+			Source: item.Source, Kind: item.Kind, Reference: item.Reference,
+		})
+	}
+	return out, nil
 }
 
 // ReservableAccounts returns one page of accounts with reservable credit after

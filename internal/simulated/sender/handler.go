@@ -15,9 +15,12 @@ import (
 )
 
 // Config binds an intake route to a single source and its message builder.
+// FamilyOf names the switchable sender family of each message; when it is set,
+// enqueue locks that family row while it appends the message.
 type Config struct {
 	Path, Name, Source, Prefix string
 	Build                      func([]byte, int) (Outgoing, []api.FieldError, error)
+	FamilyOf                   func(Outgoing) (string, bool)
 }
 
 // Handler checks mode and role even on a replay of an earlier request.

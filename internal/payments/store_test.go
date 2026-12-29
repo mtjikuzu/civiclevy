@@ -42,6 +42,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00021_till.sql",
 		"00022_border_check.sql",
 		"00023_refund_operator.sql",
+		"00024_sender_family.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -77,8 +78,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 23 {
-			t.Fatalf("payments version = %d, want 23", version)
+		if version := schemaVersion(t, st); version != 24 {
+			t.Fatalf("payments version = %d, want 24", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -258,6 +259,14 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.refund_operator", "INSERT", true},
 		{"payments.refund_operator", "UPDATE", true},
 		{"payments.refund_operator", "DELETE", true},
+		{"payments.sender_family", "SELECT", true},
+		{"payments.sender_family", "INSERT", false},
+		{"payments.sender_family", "UPDATE", false},
+		{"payments.sender_family", "DELETE", false},
+		{"payments.sender_family_adoption", "SELECT", true},
+		{"payments.sender_family_adoption", "INSERT", true},
+		{"payments.sender_family_adoption", "UPDATE", false},
+		{"payments.sender_family_adoption", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -293,6 +302,13 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 			`SELECT has_column_privilege($1, $2, $3, 'UPDATE')`,
 			payments.RuntimeRole, tc.table, tc.column); got != tc.want {
 			t.Fatalf("%s.%s UPDATE = %t, want %t", tc.table, tc.column, got, tc.want)
+		}
+	}
+	for _, column := range []string{"state", "switched_at", "revision"} {
+		if !queryBool(t, admin,
+			`SELECT has_column_privilege($1, 'payments.sender_family', $2, 'UPDATE')`,
+			payments.RuntimeRole, column) {
+			t.Fatalf("Payments role cannot update payments.sender_family.%s", column)
 		}
 	}
 }
@@ -368,8 +384,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 23 {
-		t.Fatalf("module version = %d, want 23", version)
+	if version := schemaVersion(t, module); version != 24 {
+		t.Fatalf("module version = %d, want 24", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

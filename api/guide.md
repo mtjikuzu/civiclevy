@@ -477,6 +477,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `cashier_has_open_till`
 - `operator_licence_expired`
 - `operator_bond_expired`
+- `work_in_flight`
+- `family_already_real`
+- `family_not_switched`
 - `journal_lock_active`
 - `statement_already_loaded`
 - `statement_sequence_incomplete`
@@ -686,6 +689,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `role_not_in_band`
 - `approval_level_missing`
 - `simulated_sender_disabled`
+- `family_switched`
 - `separation_of_duties`
 - `supervisor_is_cashier`
 - `operator_cannot_validate`
@@ -870,6 +874,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/till-sessions/{session}/suspension` | `post_api_v1_till_sessions_session_suspension` |
 | POST | `/api/v1/till-sessions/{session}/resumption` | `post_api_v1_till_sessions_session_resumption` |
 | GET | `/api/v1/till-sessions/{session}` | `get_api_v1_till_sessions_session` |
+| GET | `/api/v1/payment-sender-families` | `get_api_v1_payment_sender_families` |
+| POST | `/api/v1/payment-sender-families/{family}/adoptions` | `post_api_v1_payment_sender_families_family_adoptions` |
+| POST | `/api/v1/payment-sender-families/{family}/takeover` | `post_api_v1_payment_sender_families_family_takeover` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -1915,6 +1922,25 @@ supervisor may force-suspend an open session with cause `forced`; an unknown
 cause answers `422` with `invalid_cause` at `/cause`.
 `GET /api/v1/till-sessions/{session}` reads one session: the session's cashier
 reads it without the float, and a till supervisor reads it with the float.
+
+## Payment sender families
+
+Use `GET /api/v1/payment-sender-families` to list the four message families
+(`clearing`, `refund`, `plan`, `tourist_refund`) with their state `simulated`
+or `real`. The simulated Payments intake locks the family row while it appends
+a message. A message of a `real` family answers `403` with `family_switched`
+and nothing is appended.
+
+`POST /api/v1/payment-sender-families/{family}/takeover` switches a family
+from `simulated` to `real`. It answers `409` with `work_in_flight` and lists
+the ledger references when Accounting still holds open work for that family,
+and `409` with `family_already_real` when the family is already real.
+
+`POST /api/v1/payment-sender-families/{family}/adoptions` creates the
+Payments record around an existing reference. It is a real route, so a family
+that is still `simulated` answers `409` with `family_not_switched`. Adoption
+does not create a new reference; repeating the same reference returns the
+existing record.
 
 ## Accounting report snapshots
 
@@ -3589,8 +3615,10 @@ liability or its period can reach the disputed part when the pack allows it.
 
 Only a `service` principal can `POST /api/v1/simulated-payments/messages`.
 Enable it with `CIVICLEVY_PAYMENTS_MODE=simulated`. An unset or different
-mode returns `403 simulated_sender_disabled`. The sender accepts clearance evidence,
-problem reports, refund instructions and plan instructions. It does not capture or post money.
+mode returns `403 simulated_sender_disabled`. A message whose sender family is
+already `real` answers `403 family_switched` and appends nothing. The sender
+accepts clearance evidence, problem reports, refund instructions and plan
+instructions. It does not capture or post money.
 
 ```json
 {

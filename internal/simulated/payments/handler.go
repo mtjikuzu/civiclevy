@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/sender"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -17,6 +18,11 @@ const (
 
 // NewHandler checks mode and role even on a replay of an earlier request.
 func NewHandler(st *store.Store, c clock.Clock, scale int, mode string) http.Handler {
-	cfg := sender.Config{Path: Path, Name: "Payments", Source: Source, Prefix: SourceName, Build: BuildMessage}
+	cfg := sender.Config{Path: Path, Name: "Payments", Source: Source, Prefix: SourceName,
+		Build: BuildMessage, FamilyOf: messageFamily}
 	return cfg.Handler(st, c, scale, mode)
+}
+
+func messageFamily(message sender.Outgoing) (string, bool) {
+	return paymentcontract.FamilyForMessage(message.EventType)
 }
