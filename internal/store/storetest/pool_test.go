@@ -73,7 +73,7 @@ func TestPooledSlotResetsRowsSeedsAndSequences(t *testing.T) {
 	if err := conn.Close(t.Context()); err != nil {
 		t.Fatalf("close slot connection: %v", err)
 	}
-	if err := p.prepare(t.Context(), s); err != nil {
+	if err := p.prepare(t.Context(), s, nil); err != nil {
 		t.Fatalf("prepare reused slot: %v", err)
 	}
 	conn, err = pgx.Connect(t.Context(), s.url)
@@ -143,7 +143,7 @@ func requireProbeRows(t *testing.T, databaseURL string, want int) {
 func TestPoolWaitsForClosingTestSessionBeforeReset(t *testing.T) {
 	t.Parallel()
 	p, s := testSlotPool(t)
-	if err := p.prepare(t.Context(), s); err != nil {
+	if err := p.prepare(t.Context(), s, nil); err != nil {
 		t.Fatalf("prepare fresh slot: %v", err)
 	}
 	conn, err := pgx.Connect(t.Context(), testConnectionURL(t, s.url, pooledTestApplicationName))
@@ -155,7 +155,7 @@ func TestPoolWaitsForClosingTestSessionBeforeReset(t *testing.T) {
 		t.Fatalf("insert probe: %v", err)
 	}
 	closed := closeAfter(30*time.Millisecond, func() { _ = conn.Close(context.Background()) })
-	err = p.prepare(t.Context(), s)
+	err = p.prepare(t.Context(), s, nil)
 	<-closed
 	if err != nil {
 		t.Fatalf("prepare slot with closing test session: %v", err)
@@ -171,7 +171,7 @@ func TestPoolCachedStoreWaitsForWorkerSessionBeforeReset(t *testing.T) {
 		t.Fatalf("open cached store: %v", err)
 	}
 	s.cached = st
-	if err := p.prepare(t.Context(), s); err != nil {
+	if err := p.prepare(t.Context(), s, nil); err != nil {
 		t.Fatalf("prepare fresh cached slot: %v", err)
 	}
 	workers, err := st.WorkerPool(context.Background(), 1)
@@ -191,6 +191,34 @@ func TestPoolCachedStoreWaitsForWorkerSessionBeforeReset(t *testing.T) {
 	requireProbeRows(t, s.url, 0)
 }
 
+func TestPoolWaitsForUnflushedSameAppSessionBeforeReset(t *testing.T) {
+	t.Parallel()
+	p, s := testSlotPool(t)
+	st, err := store.New(t.Context(), s.url, store.WithoutRuntimeRole())
+	if err != nil {
+		t.Fatalf("open cached store: %v", err)
+	}
+	s.cached = st
+	if err := reuseSlot(t.Context(), p, s, []store.Option{store.WithoutRuntimeRole()}); err != nil {
+		t.Fatalf("prepare fresh cached slot: %v", err)
+	}
+	conn, err := pgx.Connect(t.Context(), testConnectionURL(t, s.url, pooledTestApplicationName))
+	if err != nil {
+		t.Fatalf("connect orphaned slot session: %v", err)
+	}
+	if _, err := conn.Exec(t.Context(),
+		"INSERT INTO registry.technical_write_probe (note) VALUES ('orphan stats probe')"); err != nil {
+		t.Fatalf("insert orphan probe: %v", err)
+	}
+	closed := closeAfter(30*time.Millisecond, func() { _ = conn.Close(context.Background()) })
+	err = reuseSlot(t.Context(), p, s, []store.Option{store.WithoutRuntimeRole()})
+	<-closed
+	if err != nil {
+		t.Fatalf("reuse cached slot with orphaned same-app session: %v", err)
+	}
+	requireProbeRows(t, s.url, 0)
+}
+
 func TestPooledSlotRebuildsAfterSchemaChange(t *testing.T) {
 	t.Parallel()
 	p, s := testSlotPool(t)
@@ -198,7 +226,7 @@ func TestPooledSlotRebuildsAfterSchemaChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open cached store: %v", err)
 	}
-	if !cachedStoreUsable(t.Context(), st) {
+	if _, ok := cachedStoreUsable(t.Context(), st); !ok {
 		t.Fatal("fresh cached store should be usable")
 	}
 	s.cached = st
@@ -213,7 +241,7 @@ func TestPooledSlotRebuildsAfterSchemaChange(t *testing.T) {
 	if err := conn.Close(t.Context()); err != nil {
 		t.Fatalf("close slot connection: %v", err)
 	}
-	if err := p.prepare(t.Context(), s); err == nil {
+	if err := p.prepare(t.Context(), s, nil); err == nil {
 		t.Fatal("prepare after DDL = nil, want schema changed error")
 	}
 	if err := p.rebuild(t.Context(), s); err != nil {
@@ -248,7 +276,7 @@ func TestCachedStoreClosedIsNotReused(t *testing.T) {
 		t.Fatalf("open cached store: %v", err)
 	}
 	st.Close()
-	if cachedStoreUsable(t.Context(), st) {
+	if _, ok := cachedStoreUsable(t.Context(), st); ok {
 		t.Fatal("closed cached store reported usable")
 	}
 	s.cached = st
@@ -265,7 +293,7 @@ func TestPoolWaitForClosedSessions(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 		_ = conn.Close(context.Background())
 	}()
-	if err := waitForClosedSessions(t.Context(), s.reset, ""); err != nil {
+	if err := waitForClosedSessions(t.Context(), s.reset, nil); err != nil {
 		t.Fatalf("wait for closing session: %v", err)
 	}
 	blocked, err := pgx.Connect(t.Context(), s.url)
@@ -273,10 +301,10 @@ func TestPoolWaitForClosedSessions(t *testing.T) {
 		t.Fatalf("connect blocking slot session: %v", err)
 	}
 	defer func() { _ = blocked.Close(context.Background()) }()
-	if err := waitForClosedSessions(t.Context(), s.reset, ""); err == nil {
+	if err := waitForClosedSessions(t.Context(), s.reset, nil); err == nil {
 		t.Fatal("wait with open session = nil, want timeout error")
 	}
-	if err := p.prepare(t.Context(), s); err == nil {
+	if err := p.prepare(t.Context(), s, nil); err == nil {
 		t.Fatal("prepare with open session = nil, want timeout error")
 	}
 	if err := blocked.Close(t.Context()); err != nil {
@@ -287,8 +315,15 @@ func TestPoolWaitForClosedSessions(t *testing.T) {
 		t.Fatalf("connect ignored slot session: %v", err)
 	}
 	defer func() { _ = ignored.Close(context.Background()) }()
-	if err := waitForClosedSessions(t.Context(), s.reset, pooledTestApplicationName); err != nil {
-		t.Fatalf("wait ignoring cached sessions: %v", err)
+	if err := waitForClosedSessions(t.Context(), s.reset, nil); err == nil {
+		t.Fatal("wait with cached-app session = nil, want timeout error")
+	}
+	var pid int32
+	if err := ignored.QueryRow(t.Context(), "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+		t.Fatalf("read ignored session pid: %v", err)
+	}
+	if err := waitForClosedSessions(t.Context(), s.reset, []int32{pid}); err != nil {
+		t.Fatalf("wait ignoring flushed session pid: %v", err)
 	}
 }
 
@@ -304,6 +339,16 @@ func TestCleanupPoolDatabasesDropsOnlyUnlockedSlots(t *testing.T) {
 	k := &keeper{conn: kconn, eligible: true}
 	stale := poolPrefix + "stale_" + randomSuffix()
 	live := poolPrefix + "live_" + randomSuffix()
+	owner, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect lock owner: %v", err)
+	}
+	defer func() { _ = owner.Close(context.Background()) }()
+	// A live slot holds its advisory lock before its database exists, so no
+	// concurrent cleanup can claim it during the creation window.
+	if _, err := owner.Exec(ctx, "SELECT pg_advisory_lock($1)", slotLockKey(live)); err != nil {
+		t.Fatalf("lock live slot: %v", err)
+	}
 	for _, name := range []string{stale, live} {
 		if err := CreateDatabase(ctx, base, name, "", 0); err != nil {
 			t.Fatalf("create %s: %v", name, err)
@@ -311,14 +356,6 @@ func TestCleanupPoolDatabasesDropsOnlyUnlockedSlots(t *testing.T) {
 		t.Cleanup(func() {
 			_ = DropDatabase(context.Background(), base, name, true, 30*time.Second)
 		})
-	}
-	owner, err := pgx.Connect(ctx, base)
-	if err != nil {
-		t.Fatalf("connect lock owner: %v", err)
-	}
-	defer func() { _ = owner.Close(context.Background()) }()
-	if _, err := owner.Exec(ctx, "SELECT pg_advisory_lock($1)", slotLockKey(live)); err != nil {
-		t.Fatalf("lock live slot: %v", err)
 	}
 	if err := cleanupPoolDatabases(ctx, base, k); err != nil {
 		t.Fatalf("cleanup pool databases: %v", err)
@@ -335,10 +372,59 @@ func TestCleanupPoolDatabasesDropsOnlyUnlockedSlots(t *testing.T) {
 	}
 }
 
+func TestCleanupPoolDatabasesSerializesConcurrentCleaners(t *testing.T) {
+	t.Parallel()
+	base := baseURL(t)
+	ctx := t.Context()
+	kconn, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect cleanup connection: %v", err)
+	}
+	defer func() { _ = kconn.Close(context.Background()) }()
+	k := &keeper{conn: kconn, eligible: true}
+	other, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect concurrent cleaner: %v", err)
+	}
+	defer func() { _ = other.Close(context.Background()) }()
+	if _, err := other.Exec(ctx, "SELECT pg_advisory_lock($1)", cleanupLockKey()); err != nil {
+		t.Fatalf("hold cleanup lock: %v", err)
+	}
+	name := poolPrefix + "serial_" + randomSuffix()
+	if err := CreateDatabase(ctx, base, name, "", 0); err != nil {
+		t.Fatalf("create %s: %v", name, err)
+	}
+	t.Cleanup(func() {
+		_ = DropDatabase(context.Background(), base, name, true, 30*time.Second)
+	})
+	blocked, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if err := cleanupPoolDatabases(blocked, base, k); err == nil {
+		t.Fatal("cleanup while another cleaner holds the lock = nil, want error")
+	}
+	if exists, err := databaseExists(ctx, base, name); err != nil || !exists {
+		t.Fatalf("database while cleanup blocked: exists=%v err=%v", exists, err)
+	}
+	if _, err := other.Exec(ctx, "SELECT pg_advisory_unlock($1)", cleanupLockKey()); err != nil {
+		t.Fatalf("release cleanup lock: %v", err)
+	}
+	retryConn, err := pgx.Connect(ctx, base)
+	if err != nil {
+		t.Fatalf("connect cleanup retry: %v", err)
+	}
+	defer func() { _ = retryConn.Close(context.Background()) }()
+	if err := cleanupPoolDatabases(ctx, base, &keeper{conn: retryConn, eligible: true}); err != nil {
+		t.Fatalf("cleanup after lock release: %v", err)
+	}
+	if exists, err := databaseExists(ctx, base, name); err != nil || exists {
+		t.Fatalf("database after cleanup: exists=%v err=%v", exists, err)
+	}
+}
+
 func TestPooledSlotRejectsGooseChangeAndMissingReset(t *testing.T) {
 	t.Parallel()
 	p, s := testSlotPool(t)
-	if err := p.prepare(t.Context(), &slot{}); err == nil {
+	if err := p.prepare(t.Context(), &slot{}, nil); err == nil {
 		t.Fatal("prepare without reset connection = nil, want error")
 	}
 	conn, err := pgx.Connect(t.Context(), s.url)
@@ -352,7 +438,7 @@ func TestPooledSlotRejectsGooseChangeAndMissingReset(t *testing.T) {
 	if err := conn.Close(t.Context()); err != nil {
 		t.Fatalf("close slot connection: %v", err)
 	}
-	if err := p.prepare(t.Context(), s); err == nil {
+	if err := p.prepare(t.Context(), s, nil); err == nil {
 		t.Fatal("prepare after goose change = nil, want error")
 	}
 	closed, err := pgx.Connect(t.Context(), s.url)
@@ -363,7 +449,7 @@ func TestPooledSlotRejectsGooseChangeAndMissingReset(t *testing.T) {
 		t.Fatalf("close test session: %v", err)
 	}
 	bad := &slot{reset: closed, meta: s.meta, marker: s.marker, stats: s.stats}
-	if err := p.prepare(t.Context(), bad); err == nil {
+	if err := p.prepare(t.Context(), bad, nil); err == nil {
 		t.Fatal("prepare on closed reset connection = nil, want error")
 	}
 }
@@ -383,7 +469,7 @@ func TestPooledSlotReopensClosedCachedStore(t *testing.T) {
 	if s.cached == nil || s.cached == st {
 		t.Fatal("reuse did not replace the closed cached store")
 	}
-	if !cachedStoreUsable(t.Context(), s.cached) {
+	if _, ok := cachedStoreUsable(t.Context(), s.cached); !ok {
 		t.Fatal("replacement cached store is not usable")
 	}
 }
@@ -688,7 +774,7 @@ func TestPoolPrepareReadOnlyDeleteError(t *testing.T) {
 	}
 	stats["registry.technical_write_probe"]--
 	bad := &slot{reset: s.reset, meta: s.meta, marker: s.marker, stats: stats}
-	if err := p.prepare(t.Context(), bad); err == nil {
+	if err := p.prepare(t.Context(), bad, nil); err == nil {
 		t.Fatal("prepare with read-only reset connection = nil, want error")
 	}
 }
@@ -707,7 +793,7 @@ func TestPoolPrepareSequenceResetError(t *testing.T) {
 		seqUnowned: []string{"SELECT no_such_function()"},
 	}
 	bad := &slot{reset: s.reset, meta: meta, marker: s.marker, stats: current}
-	if err := p.prepare(t.Context(), bad); err == nil {
+	if err := p.prepare(t.Context(), bad, nil); err == nil {
 		t.Fatal("prepare with invalid sequence reset = nil, want error")
 	}
 }
@@ -737,7 +823,7 @@ func TestPoolClosedConnectionAndDirtyTableErrors(t *testing.T) {
 	if err := closed.Close(ctx); err != nil {
 		t.Fatalf("close base connection: %v", err)
 	}
-	if err := waitForClosedSessions(ctx, closed, ""); err == nil {
+	if err := waitForClosedSessions(ctx, closed, nil); err == nil {
 		t.Fatal("waitForClosedSessions on closed connection = nil, want error")
 	}
 	if err := cleanupPoolDatabases(ctx, baseURL(t), &keeper{conn: closed}); err == nil {
@@ -772,8 +858,8 @@ func TestCleanupPoolDatabasesDropError(t *testing.T) {
 	t.Cleanup(func() {
 		_ = DropDatabase(context.Background(), base, name, true, 30*time.Second)
 	})
-	if err := cleanupPoolDatabases(ctx, "://bad", k); err != nil {
-		t.Fatalf("cleanupPoolDatabases with malformed base = %v", err)
+	if err := cleanupPoolDatabases(ctx, "://bad", k); err == nil {
+		t.Fatal("cleanupPoolDatabases with malformed base = nil, want error")
 	}
 	var exists bool
 	if err := kconn.QueryRow(ctx,

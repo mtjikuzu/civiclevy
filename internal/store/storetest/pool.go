@@ -34,10 +34,13 @@ import (
 
 const poolPrefix = "civiclevy_test_pool_"
 const guardSchema = "civiclevy_test_guard"
+const cleanupLockName = "civiclevy_test_pool_cleanup"
 
-// Cached stores keep their own idle connections open across tests and flush
-// them separately. Test stores and worker pools close asynchronously or at
-// cleanup, so the reset waits for every other session to finish first.
+// pooledTestApplicationName matches the application name pooled connections
+// use in the store package. The reset flushes the cached store's idle
+// connections and ignores only their backend PIDs; every other session,
+// including a canceled connection whose backend is still exiting, is waited
+// for before statistics are read.
 const pooledTestApplicationName = "civiclevy_test_pool"
 
 // errNoPool reports that the server cannot support pooled databases, for
@@ -268,11 +271,17 @@ func poolFor(base string, scope templateScope, variant string) *slotPool {
 }
 
 func reuseSlot(ctx context.Context, pool *slotPool, s *slot, opts []store.Option) error {
-	if s.cached != nil && !cachedStoreUsable(ctx, s.cached) {
-		s.cached.Close()
-		s.cached = nil
+	var flushed []int32
+	if s.cached != nil {
+		pids, usable := cachedStoreUsable(ctx, s.cached)
+		if !usable {
+			s.cached.Close()
+			s.cached = nil
+		} else {
+			flushed = pids
+		}
 	}
-	if err := pool.prepare(ctx, s); err != nil {
+	if err := pool.prepare(ctx, s, flushed); err != nil {
 		// The previous test may have left an open session or an unexpected
 		// state. Replace the slot once with a fresh clone.
 		if rerr := pool.rebuild(ctx, s); rerr != nil {
@@ -290,12 +299,11 @@ func reuseSlot(ctx context.Context, pool *slotPool, s *slot, opts []store.Option
 	return nil
 }
 
-func cachedStoreUsable(ctx context.Context, st *store.Store) bool {
+func cachedStoreUsable(ctx context.Context, st *store.Store) ([]int32, bool) {
 	if _, err := st.Exec(ctx, "SELECT 1"); err != nil {
-		return false
+		return nil, false
 	}
-	st.FlushTableStatistics(ctx)
-	return true
+	return st.FlushTableStatistics(ctx), true
 }
 
 func (scope templateScope) setupStore(t *testing.T, admin bool, opts ...store.Option) (*store.Store, error) {
@@ -482,7 +490,7 @@ func readStats(ctx context.Context, conn *pgx.Conn) (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-func waitForClosedSessions(ctx context.Context, conn *pgx.Conn, ignoreApp string) error {
+func waitForClosedSessions(ctx context.Context, conn *pgx.Conn, ignorePIDs []int32) error {
 	waitCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	for {
@@ -490,7 +498,7 @@ func waitForClosedSessions(ctx context.Context, conn *pgx.Conn, ignoreApp string
 		if err := conn.QueryRow(ctx, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid()
-			  AND ($1 = '' OR coalesce(application_name, '') <> $1)`, ignoreApp).Scan(&others); err != nil {
+			  AND NOT (pid = ANY(coalesce($1::int4[], '{}'::int4[])))`, ignorePIDs).Scan(&others); err != nil {
 			return err
 		}
 		if others == 0 {
@@ -503,18 +511,14 @@ func waitForClosedSessions(ctx context.Context, conn *pgx.Conn, ignoreApp string
 	}
 }
 
-func (p *slotPool) prepare(ctx context.Context, s *slot) error {
+func (p *slotPool) prepare(ctx context.Context, s *slot, ignorePIDs []int32) error {
 	if s.reset == nil {
 		return errors.New("slot reset connection missing")
 	}
 	if err := checkMarker(ctx, s.reset, s.marker); err != nil {
 		return err
 	}
-	ignoreApp := ""
-	if s.cached != nil {
-		ignoreApp = pooledTestApplicationName
-	}
-	if err := waitForClosedSessions(ctx, s.reset, ignoreApp); err != nil {
+	if err := waitForClosedSessions(ctx, s.reset, ignorePIDs); err != nil {
 		return err
 	}
 	current, err := readStats(ctx, s.reset)
@@ -695,38 +699,60 @@ func keeperFor(ctx context.Context, base string) (*keeper, error) {
 	return k, nil
 }
 
+// cleanupPoolDatabases drops pool databases whose slot advisory lock is free.
+// The cleanup lock serializes every cleaner on the server: without it two
+// cleanups can overlap, one skips a slot whose lock the other just took, and
+// the skip looks like a live slot while the winner is still dropping it.
 func cleanupPoolDatabases(ctx context.Context, base string, k *keeper) error {
-	rows, err := k.conn.Query(ctx, `SELECT datname FROM pg_database WHERE datname LIKE $1`, poolPrefix+"%")
+	if err := k.lockKey(ctx, cleanupLockKey()); err != nil {
+		return err
+	}
+	defer k.unlock(ctx, cleanupLockKey())
+	names, err := listPoolDatabases(ctx, k)
 	if err != nil {
 		return err
 	}
+	var errs []error
+	for _, name := range names {
+		if err := cleanupPoolDatabase(ctx, base, k, name); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func listPoolDatabases(ctx context.Context, k *keeper) ([]string, error) {
+	rows, err := k.conn.Query(ctx, `SELECT datname FROM pg_database WHERE datname LIKE $1`, poolPrefix+"%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	var names []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			rows.Close()
-			return err
+			return nil, err
 		}
 		names = append(names, name)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+func cleanupPoolDatabase(ctx context.Context, base string, k *keeper, name string) error {
+	key := slotLockKey(name)
+	var got bool
+	if err := k.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&got); err != nil {
 		return err
 	}
-	for _, name := range names {
-		key := slotLockKey(name)
-		var got bool
-		if err := k.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, key).Scan(&got); err != nil {
-			return err
-		}
-		if !got {
-			continue
-		}
-		if err := DropDatabase(ctx, base, name, true, 30*time.Second); err != nil {
-			_, _ = k.conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, key)
-			continue
-		}
-		_, _ = k.conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, key)
+	if !got {
+		return nil
+	}
+	defer k.unlock(ctx, key)
+	if err := DropDatabase(ctx, base, name, true, 30*time.Second); err != nil {
+		return fmt.Errorf("drop pooled database %s: %w", name, err)
 	}
 	return nil
 }
@@ -734,13 +760,27 @@ func cleanupPoolDatabases(ctx context.Context, base string, k *keeper) error {
 func (k *keeper) lock(ctx context.Context, name string) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	_, err := k.conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, slotLockKey(name))
+	return k.lockKey(ctx, slotLockKey(name))
+}
+
+func (k *keeper) lockKey(ctx context.Context, key int64) error {
+	_, err := k.conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key)
 	return err
+}
+
+func (k *keeper) unlock(ctx context.Context, key int64) {
+	_, _ = k.conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key)
 }
 
 func slotLockKey(name string) int64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("civiclevy_test_pool_slot:"))
 	_, _ = h.Write([]byte(name))
+	return int64(h.Sum64() >> 1) //nolint:gosec // advisory lock keys use only the low 63 bits
+}
+
+func cleanupLockKey() int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(cleanupLockName))
 	return int64(h.Sum64() >> 1) //nolint:gosec // advisory lock keys use only the low 63 bits
 }
