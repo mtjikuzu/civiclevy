@@ -9,7 +9,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 func TestNonTaxReceiptRuleResolvesPackAccounts(t *testing.T) {
@@ -37,6 +40,30 @@ func TestNonTaxReceiptRuleResolvesPackAccounts(t *testing.T) {
 				t.Errorf("rule = %+v, want debit %q credit %q", rule, tc.debit, tc.credit)
 			}
 		})
+	}
+}
+
+func TestNonTaxReceiptHandlerRejectsMalformedMovement(t *testing.T) {
+	t.Parallel()
+	applied := func(context.Context, pgx.Tx, time.Time, InstructionApplied) error { return nil }
+	handlers := ReceiptHandlers(nil, clock.NewFixedClock(time.Unix(0, 0)), &countrypack.Pack{}, nil, applied)
+	var handle func(context.Context, MovementInstruction) error
+	for _, h := range handlers {
+		if h.Kind == NonTaxReceiptKind {
+			handle = h.Handle
+		}
+	}
+	if handle == nil {
+		t.Fatal("missing non-tax receipt handler")
+	}
+	for _, in := range []MovementInstruction{
+		{Kind: NonTaxReceiptKind},
+		{Kind: NonTaxReceiptKind, EventID: "missing-receipt"},
+		{Kind: paymentKind, EventID: "wrong-kind", receipt: &receiptPosting{}},
+	} {
+		if err := handle(t.Context(), in); !errors.Is(err, domain.ErrMalformedPayload) {
+			t.Errorf("instruction %+v: %v, want malformed payload", in, err)
+		}
 	}
 }
 
@@ -69,6 +96,12 @@ func TestNonTaxReceiptPostsGeneralLedgerAndRefusesUnknownCode(t *testing.T) {
 	if err := f.deliver(t, "foreign", foreign); err != nil {
 		t.Fatal(err)
 	}
+	badBank := nonTaxPayment(f, "NTR-4", "fees")
+	badBank["bank_account"] = "missing"
+	if err := f.deliver(t, "bad-bank", badBank); !errors.Is(err, countrypack.ErrMissingPolicy) {
+		t.Fatalf("unknown bank = %v", err)
+	}
+	assertMalformedNonTaxReceipt(t, f)
 	var journals, refusals, rows, unknownRows int
 	err := f.st.QueryRow(t.Context(), `SELECT
 		(SELECT count(*) FROM ledger_journal),
@@ -86,6 +119,33 @@ func TestNonTaxReceiptPostsGeneralLedgerAndRefusesUnknownCode(t *testing.T) {
 		t.Fatalf("refused = %+v", refused)
 	}
 	assertNoTaxpayerReceipt(t, f)
+}
+
+func assertMalformedNonTaxReceipt(t *testing.T, f receiptFixture) {
+	t.Helper()
+	ctx := t.Context()
+	for _, tc := range []struct {
+		name    string
+		receipt *receiptPosting
+	}{
+		{"missing target", &receiptPosting{
+			PaymentCleared: PaymentCleared{PaymentReference: "NTR-BAD-1"},
+			service:        f.service, digest: "bad-1",
+		}},
+		{"bad amount", &receiptPosting{
+			PaymentCleared: PaymentCleared{PaymentReference: "NTR-BAD-2", Amount: "bad", Currency: "example",
+				ValueDate: "2026-02-16", BankAccount: "collections",
+				Target: &PaymentTarget{Purpose: "non_tax", RevenueCode: "fees"}},
+			service: f.service, digest: "bad-2",
+		}},
+	} {
+		err := f.service.DispatchMovement(ctx, MovementInstruction{
+			Kind: NonTaxReceiptKind, Source: paymentcontract.Source, EventID: tc.name, receipt: tc.receipt,
+		})
+		if !errors.Is(err, domain.ErrMalformedPayload) {
+			t.Errorf("%s: %v, want malformed payload", tc.name, err)
+		}
+	}
 }
 
 func nonTaxPayment(f receiptFixture, reference, code string) acctest.Payload {

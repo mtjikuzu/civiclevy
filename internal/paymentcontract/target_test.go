@@ -37,9 +37,19 @@ func TestValidTargetFields(t *testing.T) {
 		{"bad date", reg, tax, "", "2026-02-31", feb, "", "", "", false},
 		{"period without account", "", "", "", jan, feb, "", "", "", false},
 	} {
-		got := ValidTarget(tc.registration, tc.taxType, tc.liability, tc.start, tc.end, tc.plan, tc.purpose, tc.code)
+		got := targetFields{
+			RegistrationReference: tc.registration, TaxType: tc.taxType, LiabilityReference: tc.liability,
+			PeriodStart: tc.start, PeriodEnd: tc.end, PlanReference: tc.plan, Purpose: tc.purpose,
+			RevenueCode: tc.code,
+		}.valid()
 		if got != tc.want {
 			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
+		if tc.code == "" {
+			got := ValidTarget(tc.registration, tc.taxType, tc.liability, tc.start, tc.end, tc.plan, tc.purpose)
+			if got != tc.want {
+				t.Errorf("%s with ValidTarget: got %t, want %t", tc.name, got, tc.want)
+			}
 		}
 	}
 }

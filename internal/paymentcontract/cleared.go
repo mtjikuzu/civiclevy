@@ -30,8 +30,7 @@ type Target struct {
 }
 
 func (t Target) valid() bool {
-	return ValidTarget(t.RegistrationReference, t.TaxType, t.LiabilityReference,
-		t.PeriodStart, t.PeriodEnd, t.PlanReference, t.Purpose, t.RevenueCode)
+	return targetFields(t).valid()
 }
 
 // Evidence is supplied by the caller. The sender owns the schema and envelope.

@@ -8,33 +8,35 @@ import (
 // ValidTarget reports whether optional payment target fields are consistent.
 // A period requires a registration and tax type and ends after it starts.
 // An advance purpose also requires that registration, tax type and period.
-// A non-tax purpose requires a revenue code.
-func ValidTarget(registration, taxType, liability, periodStart, periodEnd, plan, purpose string, revenueCode ...string) bool {
-	code, ok := optionalRevenueCode(revenueCode)
-	if !ok || !validTargetFields(registration, taxType, liability, periodStart, periodEnd, plan, purpose, code) {
-		return false
-	}
-	if purpose == PurposeNonTax {
-		return code != ""
-	}
-	if code != "" {
-		return false
-	}
-	return validTaxTarget(registration, periodStart, periodEnd, purpose)
+func ValidTarget(registration, taxType, liability, periodStart, periodEnd, plan, purpose string) bool {
+	return targetFields{
+		RegistrationReference: registration, TaxType: taxType, LiabilityReference: liability,
+		PeriodStart: periodStart, PeriodEnd: periodEnd, PlanReference: plan, Purpose: purpose,
+	}.valid()
 }
 
-func optionalRevenueCode(values []string) (string, bool) {
-	switch len(values) {
-	case 0:
-		return "", true
-	case 1:
-		return values[0], true
-	default:
-		return "", false
-	}
+type targetFields struct {
+	RegistrationReference, TaxType, LiabilityReference string
+	PeriodStart, PeriodEnd, PlanReference, Purpose     string
+	RevenueCode                                        string
 }
 
-func validTargetFields(fields ...string) bool {
+func (f targetFields) valid() bool {
+	if !validTargetFields(f) {
+		return false
+	}
+	if f.Purpose == PurposeNonTax {
+		return f.RevenueCode != ""
+	}
+	if f.RevenueCode != "" {
+		return false
+	}
+	return validTaxTarget(f.RegistrationReference, f.PeriodStart, f.PeriodEnd, f.Purpose)
+}
+
+func validTargetFields(f targetFields) bool {
+	fields := []string{f.RegistrationReference, f.TaxType, f.LiabilityReference,
+		f.PeriodStart, f.PeriodEnd, f.PlanReference, f.Purpose, f.RevenueCode}
 	empty := true
 	for _, field := range fields {
 		if field == "" {
@@ -48,8 +50,8 @@ func validTargetFields(fields ...string) bool {
 	if empty {
 		return false
 	}
-	return (fields[0] == "") == (fields[1] == "") &&
-		(fields[3] == "") == (fields[4] == "")
+	return (f.RegistrationReference == "") == (f.TaxType == "") &&
+		(f.PeriodStart == "") == (f.PeriodEnd == "")
 }
 
 func validTaxTarget(registration, periodStart, periodEnd, purpose string) bool {
