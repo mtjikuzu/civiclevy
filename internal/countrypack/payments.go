@@ -47,6 +47,8 @@ type PaymentsPolicy struct {
 	PayoutAccounts PayoutAccountsPolicy `json:"payoutAccounts"`
 	// Reports names the report kinds the Payments module builds daily.
 	Reports PaymentsReportsPolicy `json:"reports"`
+	// Plans configures the payments.plans policy for instalment plans.
+	Plans PaymentsPlansPolicy `json:"plans"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -133,6 +135,9 @@ func (p *Pack) checkPayments() error {
 		return err
 	}
 	if err := p.checkPaymentsRisk(); err != nil {
+		return err
+	}
+	if err := p.checkPaymentsPlans(); err != nil {
 		return err
 	}
 	if err := p.checkPaymentsApprovals(); err != nil {

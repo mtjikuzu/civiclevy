@@ -309,8 +309,16 @@
       "instalment_plan": {
         "chain": [ { "role": "refund_approver", "minimum": 1 } ]
       },
+      "plan": {
+        "chain": [
+          { "role": "supervisor", "minimum": 1 }
+        ]
+      },
       "plan_termination": {
-        "chain": [ { "role": "supervisor", "minimum": 1 } ]
+        "chain": [
+          { "role": "supervisor", "minimum": 1 },
+          { "role": "commissioner", "minimum": 1 }
+        ]
       }
     },
     "revenueCodes": {
@@ -391,6 +399,28 @@
           "minimumLane": "red"
         }
       }
+    },
+    "plans": {
+      "arrearsRange": { "min": "1000.00", "max": "50000.00" },
+      "tracks": {
+        "standard": { "maxTermMonths": 12 },
+        "hardship": { "maxTermMonths": 24 }
+      },
+      "methods": [ "annuity", "equal_principal" ],
+      "downPaymentShare": "0.00",
+      "interestRates": [
+        { "id": "plan-interest", "from": "2026-01-01", "value": "0.10" }
+      ],
+      "graceDays": 14,
+      "reminderDays": 7,
+      "selfService": {
+        "maxArrears": "10000.00",
+        "maxTermMonths": 12,
+        "maxPriorDefaults": 0
+      },
+      "defaultAction": "terminate",
+      "terminationPenalty": "fixed",
+      "downPaymentDays": 30
     },
     "touristRefunds": {
       "minimumSpend": "100.00",
