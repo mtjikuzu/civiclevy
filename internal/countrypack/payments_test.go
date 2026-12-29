@@ -123,3 +123,70 @@ func TestInvalidVerificationDepositLimitRefusesLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestReferencePackSetsPaymentMatchingPatterns(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	patterns := pack.Payments.Matching.Patterns
+	if len(patterns) != 2 {
+		t.Fatalf("payments.matching.patterns = %d, want 2", len(patterns))
+	}
+	wantKinds := []string{ReferenceKindISO11649, ReferenceKindDomesticMod97}
+	for i, pattern := range patterns {
+		if pattern.Kind != wantKinds[i] {
+			t.Errorf("patterns[%d].kind = %q, want %q", i, pattern.Kind, wantKinds[i])
+		}
+		if pattern.Pattern == "" {
+			t.Errorf("patterns[%d].pattern is empty", i)
+		}
+	}
+}
+
+func TestPaymentMatchingRefusesInvalidPatterns(t *testing.T) {
+	t.Parallel()
+	patternsOf := func(m map[string]any) []any {
+		return arr(obj(obj(m, "payments"), "matching"), "patterns")
+	}
+	firstPattern := func(m map[string]any) map[string]any {
+		return patternsOf(m)[0].(map[string]any)
+	}
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"missing matching", func(m map[string]any) { delete(obj(m, "payments"), "matching") }},
+		{"missing patterns", func(m map[string]any) {
+			delete(obj(obj(m, "payments"), "matching"), "patterns")
+		}},
+		{"empty patterns", func(m map[string]any) {
+			obj(obj(m, "payments"), "matching")["patterns"] = []any{}
+		}},
+		{"unknown kind", func(m map[string]any) {
+			firstPattern(m)["kind"] = "other"
+		}},
+		{"empty pattern", func(m map[string]any) {
+			firstPattern(m)["pattern"] = "  "
+		}},
+		{"invalid regex", func(m map[string]any) {
+			firstPattern(m)["pattern"] = "["
+		}},
+		{"matches empty", func(m map[string]any) {
+			firstPattern(m)["pattern"] = "[0-9]*"
+		}},
+		{"duplicate pattern", func(m map[string]any) {
+			patterns := patternsOf(m)
+			patterns = append(patterns, patterns[0])
+			obj(obj(m, "payments"), "matching")["patterns"] = patterns
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadMutated(t, tc.mutate)
+			assertNamedFailure(t, err, "payments.matching.patterns", "")
+		})
+	}
+}
