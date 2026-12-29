@@ -23,6 +23,10 @@ x-catalogue:
     - '#/channels/payments/messages/payment_receipted'
   payment_order_issued:
     - '#/channels/payments/messages/payment_order_issued'
+  plan_approved:
+    - '#/channels/payments/messages/plan_approved'
+  plan_rejected:
+    - '#/channels/payments/messages/plan_rejected'
   refund_reservation_requested:
     - '#/channels/payment_instructions/messages/refund_reservation_requested'
   refund_reservation_reduced:
@@ -115,6 +119,14 @@ channels:
         summary: Payments issued a standing order for an open liability. The subject is the payment reference.
         x-actions: [payment_order_issued]
         payload: {$ref: '#/components/schemas/PaymentOrderIssued'}
+      plan_approved:
+        summary: Payments approved a plan and publishes its full schedule as the contract. The subject is the plan reference.
+        x-actions: [plan_approved]
+        payload: {$ref: '#/components/schemas/PlanApproved'}
+      plan_rejected:
+        summary: Payments rejected a plan and states why. The subject is the plan reference.
+        x-actions: [plan_rejected]
+        payload: {$ref: '#/components/schemas/PlanRejected'}
   payment_instructions:
     address: payments.instructions
     x-source: urn:civiclevy:payments
@@ -283,6 +295,8 @@ components:
             - {$ref: '#/components/schemas/PaymentReceipted'}
             - {$ref: '#/components/schemas/PaymentOrderIssued'}
             - {$ref: '#/components/schemas/PayoutAccountChanged'}
+            - {$ref: '#/components/schemas/PlanApproved'}
+            - {$ref: '#/components/schemas/PlanRejected'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
@@ -688,6 +702,52 @@ components:
           type: object
           additionalProperties: {type: string}
         due_date: {type: string, format: date}
+    PlanApproved:
+      type: object
+      description: An approved instalment plan with its pinned covered liabilities, down payment shares and full schedule as the contract.
+      required: [schema_id, schema_version, reference, account_reference, registration_reference, taxpayer_reference, tax_type, currency, track, instalments, method, arrears, down_payment, terms_sha256, covered_liabilities, schedule]
+      properties:
+        schema_id: {type: string, const: PlanApproved}
+        schema_version: {type: integer, const: 1}
+        reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        currency: {type: string, minLength: 1}
+        track: {type: string, minLength: 1}
+        instalments: {type: integer, minimum: 1}
+        method: {type: string, minLength: 1}
+        arrears: {$ref: '#/components/schemas/BalanceAmount'}
+        down_payment: {$ref: '#/components/schemas/BalanceAmount'}
+        terms_sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
+        covered_liabilities:
+          type: array
+          items:
+            type: object
+            required: [liability_reference, due_date, amount, down_payment, open_by_component]
+            properties:
+              liability_reference: {type: string, minLength: 1}
+              due_date: {type: string, format: date}
+              amount: {$ref: '#/components/schemas/BalanceAmount'}
+              down_payment: {$ref: '#/components/schemas/BalanceAmount'}
+              open_by_component:
+                type: object
+                additionalProperties: {type: string}
+        schedule:
+          type: array
+          items: {$ref: '#/components/schemas/PlanInstalment'}
+    PlanRejected:
+      type: object
+      description: A rejected plan request with the officer's reason.
+      required: [schema_id, schema_version, reference, account_reference, taxpayer_reference, reason]
+      properties:
+        schema_id: {type: string, const: PlanRejected}
+        schema_version: {type: integer, const: 1}
+        reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        reason: {type: string, minLength: 1}
     PaymentCleared:
       type: object
       description: Cleared payment evidence. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component. A non_tax target with a revenue code posts a non-tax receipt against the general ledger only.

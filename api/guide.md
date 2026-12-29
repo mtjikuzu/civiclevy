@@ -866,6 +866,11 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayer-accounts/{account}/plan-simulations` | `post_api_v1_taxpayer_accounts_account_plan_simulations` |
 | POST | `/api/v1/refund-operators` | `post_api_v1_refund_operators` |
 | GET | `/api/v1/refund-operators/{operator}` | `get_api_v1_refund_operators_operator` |
+| POST | `/api/v1/taxpayer-accounts/{account}/plans` | `post_api_v1_taxpayer_accounts_account_plans` |
+| GET | `/api/v1/plans/{plan}` | `get_api_v1_plans_plan` |
+| POST | `/api/v1/plans/{plan}/submission` | `post_api_v1_plans_plan_submission` |
+| POST | `/api/v1/plans/{plan}/decision` | `post_api_v1_plans_plan_decision` |
+| POST | `/api/v1/plans/{plan}/withdrawal` | `post_api_v1_plans_plan_withdrawal` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
@@ -1879,6 +1884,36 @@ cooling period with `POST /api/v1/payout-accounts/{account}/suspension-lift`
 if the previous account remains verified. Both operations take no body
 and return the masked account. Only one replacement may cool at a time.
 A competing confirmation returns `409 payout_account_cooling_off`.
+
+## Plan requests
+
+Use `POST /api/v1/taxpayer-accounts/{account}/plans` to save an eligible
+simulation as a `draft` plan. The request repeats the simulation inputs and
+must set `accepted_terms` to true; otherwise the answer is `422`
+`terms_not_accepted` at `/accepted_terms`. The plan pins the schedule, the
+covered liabilities and their amounts with the oldest due day first, the down
+payment and each covered liability's share of it, and the SHA-256 digest of
+the terms shown. A plan is refused with `409` `plan_already_active` when the
+account already has an active plan, or with the simulation's validation and
+eligibility reasons.
+
+`GET /api/v1/plans/{plan}` returns one plan with its pinned cover, down
+payment shares and schedule to the owner, a mandated applicant or Payments
+staff; another applicant receives `404`.
+
+`POST /api/v1/plans/{plan}/submission` submits a draft. Inside the pack's
+self-service arrears and term band the system approves the plan itself,
+records it as approved by the system with no officer deciding, and publishes
+`plan_approved` with the full schedule as the contract. Outside the band the
+plan moves to `pending_approval` under a pinned banded review.
+
+`POST /api/v1/plans/{plan}/decision` approves or rejects a plan awaiting
+review. The officer must hold the next role pinned by the review band; the
+maker receives `403` `maker_is_approver` and another caller outside the role
+receives `403` `role_not_in_band`. Approval publishes `plan_approved`, while a
+rejection requires a reason at `/reason` and publishes `plan_rejected` with
+that reason. `POST /api/v1/plans/{plan}/withdrawal` cancels a draft or a plan
+awaiting review and closes any open review.
 
 ## Payment report snapshots
 

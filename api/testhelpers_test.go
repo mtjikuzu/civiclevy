@@ -97,6 +97,11 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 	if err := paymentsStore.ApplyRuntimeGrants(t.Context()); err != nil {
 		t.Fatalf("apply Payments grants: %v", err)
 	}
+	filingStore, err := wiring.OpenFilingStore(t.Context(), base)
+	if err != nil {
+		t.Fatalf("open Filing store: %v", err)
+	}
+	t.Cleanup(filingStore.Close)
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	paymentJobHandler := paymentsmodule.NewJobHandler(paymentsStore, c)
 	paymentReportHandler := paymentsmodule.NewReportHandler(paymentsStore, pack, c)
@@ -144,7 +149,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		wiring.NewRegistryFacts(regSvc))
 	planSimulations := paymentsmodule.NewPlanSimulationService(paymentsmodule.PlanSimulationDeps{
 		Pack: pack, Clock: c, Ledger: wiring.NewLedgerFacts(accountingStore, pack),
-		Filing: wiring.NewFilingFacts(st), Registry: registryFacts,
+		Filing: wiring.NewFilingFacts(filingStore), Registry: registryFacts,
 	})
 	planSimulationHandler := paymentsmodule.NewPlanSimulationHandler(planSimulations)
 	tillHandler := paymentsmodule.NewTillHandler(paymentsmodule.NewTillService(
@@ -153,6 +158,12 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		Store: paymentsStore, Pack: pack, Clock: c, Writer: writer,
 	})
 	refundOperatorHandler := paymentsmodule.NewRefundOperatorHandler(refundOperators)
+	planService := paymentsmodule.NewPlanService(paymentsmodule.PlanDeps{
+		Store: paymentsStore, Pack: pack, Clock: c,
+		Ledger: wiring.NewLedgerFacts(accountingStore, pack),
+		Filing: wiring.NewFilingFacts(filingStore), Registry: registryFacts,
+	})
+	planHandler := paymentsmodule.NewPlanHandler(planService)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	statementIssues := accounting.NewStatementIssueHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService), signer)
@@ -246,6 +257,11 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PlanSimulationsPath, planSimulationHandler),
 		server.WithRoute(paymentsmodule.RefundOperatorsPath, refundOperatorHandler),
 		server.WithRoute(paymentsmodule.RefundOperatorPath, refundOperatorHandler),
+		server.WithRoute(paymentsmodule.PlansPath, planHandler),
+		server.WithRoute(paymentsmodule.PlanPath, planHandler),
+		server.WithRoute(paymentsmodule.PlanSubmissionPath, planHandler),
+		server.WithRoute(paymentsmodule.PlanDecisionPath, planHandler),
+		server.WithRoute(paymentsmodule.PlanWithdrawalPath, planHandler),
 		server.WithRoute(paymentsmodule.ReportsPath, paymentReportHandler),
 		server.WithRoute(paymentsmodule.InstructionsPath, paymentInstructionHandler),
 		server.WithRoute(paymentsmodule.TillsPath, tillHandler),

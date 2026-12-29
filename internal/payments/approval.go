@@ -17,6 +17,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // Approval states. A review accepts votes only while open and closes when the
@@ -119,6 +120,15 @@ func (s *ApprovalService) Open(ctx context.Context, target OpenReview) (Approval
 	if err := s.ready(); err != nil {
 		return Approval{}, err
 	}
+	return s.openTx(ctx, s.db, target, s.clock.Now().UTC())
+}
+
+func (s *ApprovalService) openTx(ctx context.Context, db store.DBTX,
+	target OpenReview, at time.Time,
+) (Approval, error) {
+	if err := s.ready(); err != nil {
+		return Approval{}, err
+	}
 	pin, err := pinApprovalReview(s.pack, target)
 	if err != nil {
 		return Approval{}, err
@@ -127,7 +137,7 @@ func (s *ApprovalService) Open(ctx context.Context, target OpenReview) (Approval
 	if err != nil {
 		return Approval{}, fmt.Errorf("approval schedule: %w", err)
 	}
-	review, err := insertApproval(ctx, s.db, target, raw, s.clock.Now().UTC())
+	review, err := insertApproval(ctx, db, target, raw, at)
 	if err != nil {
 		return Approval{}, approvalInsertError(err)
 	}
