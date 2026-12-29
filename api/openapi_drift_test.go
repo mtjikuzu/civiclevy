@@ -441,6 +441,7 @@ func assertSuccessStatus(t *testing.T, item specOperation, statuses map[string]b
 
 const (
 	tillSessionSchema              = "TillSession"
+	refundClaimReadOperation       = "get_api_v1_refund_claims_claim"
 	statementVerificationOperation = "get_api_v1_statement_issues_issue_verification"
 	financialStatementsOperation   = "get_api_v1_fiscal_years_year_financial_statements"
 	trialBalanceOperation          = "get_api_v1_accounting_periods_period_trial_balance"
@@ -459,8 +460,9 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 		return
 	}
 	// Reports can require current totals, approval or closed books.
-	// Verification requires a credential. Other bodyless conflicts come from keyed writes.
-	readConflicts := []string{trialBalanceOperation, executionOperation, financialStatementsOperation, statementVerificationOperation}
+	// Verification requires a credential. A refund read reports journal locks.
+	readConflicts := []string{trialBalanceOperation, executionOperation, financialStatementsOperation,
+		statementVerificationOperation, refundClaimReadOperation}
 	if slices.Contains(readConflicts, item.OpID) {
 		if !statuses["409"] {
 			t.Errorf("%s must document its read conflict", item.OpID)
@@ -490,8 +492,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	want := false
 	switch item.OpID {
 	case "post_api_v1_tourist_claims", "get_api_v1_tourist_claims_claim",
-		"post_api_v1_taxpayer_accounts_account_refund_claims", "get_api_v1_refund_claims_claim",
 		"post_api_v1_tourist_claims_claim_exit_checks", "post_api_v1_tourist_claims_claim_inspection",
+		"post_api_v1_taxpayer_accounts_account_refund_claims", refundClaimReadOperation,
 		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",

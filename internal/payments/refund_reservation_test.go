@@ -106,3 +106,33 @@ func assertReservationResumed(t *testing.T, svc *PayoutAccountService, consumer 
 		t.Fatalf("claim history = %+v", entries)
 	}
 }
+
+func TestWaitingRefundDoesNotReserveOnRefusedRelease(t *testing.T) {
+	t.Parallel()
+	registry := payoutRegistry()
+	svc := payoutTestService(t, registry, payoutTestStepUp{valid: payoutTestCode})
+	account := createPayoutTestAccount(t, svc)
+	verifyRefundDestination(t, svc, account.Reference)
+	ledger := refundLedger(svc.pack.Currency)
+	ledger.credit.Free, ledger.credit.Held = "0.00", ledger.credit.Reservable
+	ledger.credit.Credits = []ReservableCreditLot{{Held: true, CreditReference: holdRef}}
+	h := NewRefundClaimHandler(svc.store, svc.pack, svc.clock, registry, ledger)
+	rec := payoutHTTP(t, h, payoutOwner(), http.MethodPost, refundTestPath, refundTestBody(account.Reference))
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), refundVerifying) {
+		t.Fatalf("held claim = %d %s", rec.Code, rec.Body)
+	}
+	ctx := t.Context()
+	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock))
+	appendInstructionInTx(ctx, t, svc.store, svc.clock.Now(), InstructionRequest{
+		Message: holdReleased, Reference: holdRef, Payload: buildContractInstruction(t, holdBody),
+	})
+	consumeAnswer(ctx, t, consumer, "release-refused", accountingcontract.ActionInstructionRefused,
+		`{"schema_id":"InstructionRefused","schema_version":1,"source":"urn:civiclevy:payments","message":"refund_hold_released","reference":"CR-2","reason":"credit_unknown"}`)
+	var waiting bool
+	err := svc.store.QueryRow(ctx, `SELECT EXISTS(SELECT FROM payments.refund_claim WHERE state='verifying')
+		AND NOT EXISTS(SELECT FROM payments.refund_reservation)
+		AND NOT EXISTS(SELECT FROM payments.instruction WHERE message=$1)`, reservationRequested).Scan(&waiting)
+	if err != nil || !waiting {
+		t.Fatalf("waiting after refusal = %t, %v", waiting, err)
+	}
+}
