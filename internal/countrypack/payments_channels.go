@@ -1,0 +1,182 @@
+package countrypack
+
+import (
+	"fmt"
+	"time"
+)
+
+// Payment channel kinds supported by the pack.
+const (
+	PaymentChannelBankTransfer = "bank_transfer"
+	PaymentChannelMobileMoney  = "mobile_money"
+	PaymentChannelOpenBanking  = "open_banking"
+	PaymentChannelCard         = "card"
+	PaymentChannelCash         = "cash"
+	PaymentChannelCheque       = "cheque"
+)
+
+const (
+	settingPaymentChannels    = "payments.channels"
+	settingChannelOverlapDays = "payments.channelReplacementOverlapDays"
+)
+
+var paymentChannelKinds = map[string]bool{
+	PaymentChannelBankTransfer: true,
+	PaymentChannelMobileMoney:  true,
+	PaymentChannelOpenBanking:  true,
+	PaymentChannelCard:         true,
+	PaymentChannelCash:         true,
+	PaymentChannelCheque:       true,
+}
+
+// PaymentChannel is one configured way to receive a payment. Phase intervals
+// include EffectiveDay and exclude SunsetDay, matching the other dated pack
+// intervals. An omitted SunsetDay runs through the end of the pack edition.
+type PaymentChannel struct {
+	Code           string `json:"code"`
+	Kind           string `json:"kind"`
+	Provider       string `json:"provider"`
+	BankAccount    string `json:"bankAccount"`
+	CallbackClears bool   `json:"callbackClears"`
+	EffectiveDay   string `json:"effectiveDay"`
+	SunsetDay      string `json:"sunsetDay,omitempty"`
+	Replaces       string `json:"replaces,omitempty"`
+}
+
+type channelInterval struct {
+	from  time.Time
+	until time.Time
+}
+
+func (p *Pack) checkPaymentChannels() error {
+	if p.Payments.ChannelReplacementOverlapDays < 0 {
+		return invalid(settingChannelOverlapDays, reasonImpossibleRange)
+	}
+	channels := p.Payments.Channels
+	if len(channels) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(channels))
+	for _, channel := range channels {
+		if err := p.validatePaymentChannel(channel, seen); err != nil {
+			return err
+		}
+	}
+	for _, channel := range channels {
+		if err := checkChannelReplacement(channel, seen); err != nil {
+			return err
+		}
+	}
+	return p.checkChannelConflicts(channels)
+}
+
+func (p *Pack) validatePaymentChannel(channel PaymentChannel, seen map[string]bool) error {
+	if !lowerCodePattern.MatchString(channel.Code) {
+		return invalid(settingPaymentChannels, "invalid channel code")
+	}
+	if seen[channel.Code] {
+		return invalid(settingPaymentChannels, reasonDuplicateCode)
+	}
+	seen[channel.Code] = true
+	if !paymentChannelKinds[channel.Kind] {
+		return invalid(settingPaymentChannels, "unknown channel kind")
+	}
+	if !validDetailCode(channel.Provider) {
+		return invalid(settingPaymentChannels, "missing provider")
+	}
+	if !p.hasBankAccount(channel.BankAccount) {
+		return invalid(settingPaymentChannels, "unknown settlement bank account")
+	}
+	if !validDay(channel.EffectiveDay) {
+		return invalid(settingPaymentChannels, "invalid effective day")
+	}
+	if channel.SunsetDay != "" && (!validDay(channel.SunsetDay) || channel.SunsetDay <= channel.EffectiveDay) {
+		return invalid(settingPaymentChannels, "invalid sunset day")
+	}
+	return nil
+}
+
+func (p *Pack) hasBankAccount(code string) bool {
+	for _, account := range p.Accounting.BankAccounts {
+		if account.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func checkChannelReplacement(channel PaymentChannel, codes map[string]bool) error {
+	if channel.Replaces == "" {
+		return nil
+	}
+	if channel.Replaces == channel.Code {
+		return invalid(settingPaymentChannels, "channel cannot replace itself")
+	}
+	if !codes[channel.Replaces] {
+		return invalid(settingPaymentChannels, "replacement channel does not exist")
+	}
+	return nil
+}
+
+func (p *Pack) checkChannelConflicts(channels []PaymentChannel) error {
+	intervals := make([]channelInterval, len(channels))
+	for i, channel := range channels {
+		intervals[i] = p.channelInterval(channel)
+	}
+	for i := range channels {
+		for j := i + 1; j < len(channels); j++ {
+			if err := p.checkChannelPair(channels[i], channels[j], intervals[i], intervals[j]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkChannelPair(a, b PaymentChannel, aInterval, bInterval channelInterval) error {
+	if a.Kind != b.Kind || a.Provider != b.Provider {
+		return nil
+	}
+	overlap := channelOverlapDays(aInterval, bInterval)
+	if overlap == 0 {
+		return nil
+	}
+	replacement := a.Replaces == b.Code || b.Replaces == a.Code
+	if replacement && overlap <= p.Payments.ChannelReplacementOverlapDays {
+		return nil
+	}
+	reason := "both in effect without replacement"
+	if replacement {
+		reason = "overlap beyond replacement allowance"
+	}
+	return invalid(settingPaymentChannels, fmt.Sprintf("%s and %s: %s", a.Code, b.Code, reason))
+}
+
+func (p *Pack) channelInterval(channel PaymentChannel) channelInterval {
+	from, _ := parsePackDate(channel.EffectiveDay)
+	until := p.packEndExclusive()
+	if channel.SunsetDay != "" {
+		until, _ = parsePackDate(channel.SunsetDay)
+	}
+	return channelInterval{from: from, until: until}
+}
+
+func (p *Pack) packEndExclusive() time.Time {
+	until, _ := parsePackDate(p.ValidUntil)
+	return until.AddDate(0, 0, 1)
+}
+
+func channelOverlapDays(a, b channelInterval) int {
+	start := a.from
+	if b.from.After(start) {
+		start = b.from
+	}
+	end := a.until
+	if b.until.Before(end) {
+		end = b.until
+	}
+	if !end.After(start) {
+		return 0
+	}
+	return int(end.Sub(start) / (24 * time.Hour))
+}

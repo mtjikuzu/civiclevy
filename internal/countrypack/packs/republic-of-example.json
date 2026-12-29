@@ -319,6 +319,16 @@
       "interest": "4110",
       "other": "4100"
     },
+    "channelReplacementOverlapDays": 7,
+    "channels": [
+      {"code": "bank_transfer", "kind": "bank_transfer", "provider": "example_bank", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01"},
+      {"code": "mobile_money_legacy", "kind": "mobile_money", "provider": "example_mobile", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01", "sunsetDay": "2026-01-04"},
+      {"code": "mobile_money", "kind": "mobile_money", "provider": "example_mobile", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01", "replaces": "mobile_money_legacy"},
+      {"code": "open_banking", "kind": "open_banking", "provider": "example_open_banking", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01"},
+      {"code": "card", "kind": "card", "provider": "example_card", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01"},
+      {"code": "cash", "kind": "cash", "provider": "example_counter", "bankAccount": "cash", "callbackClears": false, "effectiveDay": "2026-01-01"},
+      {"code": "cheque", "kind": "cheque", "provider": "example_bank", "bankAccount": "collections", "callbackClears": false, "effectiveDay": "2026-01-01"}
+    ],
     "risk": {
       "thresholds": {
         "amber": 40,

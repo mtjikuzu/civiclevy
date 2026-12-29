@@ -15,6 +15,11 @@ type PaymentsPolicy struct {
 	RevenueCodes map[string]string `json:"revenueCodes,omitempty"`
 	// Risk configures the payments.risk rule weights, thresholds and windows.
 	Risk PaymentsRiskPolicy `json:"risk"`
+	// Channels configures the payment channels available in the edition.
+	Channels []PaymentChannel `json:"channels,omitempty"`
+	// ChannelReplacementOverlapDays bounds the days a replacement channel may
+	// overlap the channel it replaces.
+	ChannelReplacementOverlapDays int `json:"channelReplacementOverlapDays,omitempty"`
 }
 
 // VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
@@ -32,7 +37,10 @@ func (p *Pack) checkPayments() error {
 	if err := p.checkPaymentsRisk(); err != nil {
 		return err
 	}
-	return p.checkPaymentsApprovals()
+	if err := p.checkPaymentsApprovals(); err != nil {
+		return err
+	}
+	return p.checkPaymentChannels()
 }
 
 func (p *Pack) checkRevenueCodes() error {
