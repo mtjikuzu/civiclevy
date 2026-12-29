@@ -373,6 +373,21 @@
       "cashCap": "500.00",
       "residencyRuleKinds": [ "non_resident", "foreign_national" ],
       "maximumOperatorCommission": "0.10"
+    },
+    "refunds": {
+      "taxTypes": {
+        "vat": {
+          "intakeMode": "claim",
+          "payoutFloor": "10.00",
+          "limitDays": 30,
+          "dayKind": "calendar"
+        }
+      },
+      "pauseReasons": [
+        "information_request",
+        "verification"
+      ],
+      "informationRequestDays": 15
     }
   },
   "filing": {

@@ -129,6 +129,12 @@ func (p *Pack) ShiftToBusinessDay(at time.Time, direction ShiftDirection) (time.
 	return p.Calendar.ShiftToBusinessDay(at, direction)
 }
 
+// BusinessDays counts the business days from start to end inclusive on the
+// pack's shared statutory calendar.
+func (p *Pack) BusinessDays(start, end time.Time) int {
+	return p.Calendar.BusinessDays(start, end)
+}
+
 func maxWeekdayNonBusinessRun(working [7]bool) int {
 	best, run := 0, 0
 	day := time.Date(2024, time.January, 7, 0, 0, 0, 0, time.UTC)
@@ -151,6 +157,28 @@ func (c StatutoryCalendar) BusinessDay(at time.Time) bool {
 	at = at.UTC()
 	return slices.Contains(c.Weekdays, at.Weekday()) &&
 		!slices.Contains(c.Holidays, at.Format(time.DateOnly))
+}
+
+// BusinessDays returns the number of business days from start to end
+// inclusive on the shared statutory calendar.
+func (c StatutoryCalendar) BusinessDays(start, end time.Time) int {
+	from := dateOnlyUTC(start)
+	to := dateOnlyUTC(end)
+	if to.Before(from) {
+		return 0
+	}
+	count := 0
+	for day := from; !day.After(to); day = day.AddDate(0, 0, 1) {
+		if c.BusinessDay(day) {
+			count++
+		}
+	}
+	return count
+}
+
+func dateOnlyUTC(at time.Time) time.Time {
+	at = at.UTC()
+	return time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 // ShiftToBusinessDay returns at moved to the nearest business day in direction.
