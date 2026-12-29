@@ -264,8 +264,11 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
+          # Non-main branches cannot query SonarCloud's quality gate API. A
+          # manual branch run still executes every sensor and uploads its
+          # report; pull requests and main keep waiting on the gate.
           args: >
-            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.wait=${{ github.event_name != 'workflow_dispatch' }}
 
       - name: Save Sonar scanner cache
         if: ${{ !cancelled() && steps.sonar-scan.outcome == 'success' && env.SAVE_GO_CACHE == 'true' && steps.sonar-cache.outputs.cache-hit != 'true' }}
