@@ -2,8 +2,8 @@
 -- Agency offsets reduce a refund payable and credit the agency's payable.
 CREATE TABLE accounting.refund_agency_offset (
     refund_reference text NOT NULL REFERENCES accounting.refund_payable(refund_reference),
-    agency_claim_reference text NOT NULL CHECK (btrim(agency_claim_reference) <> ''),
-    agency_code text NOT NULL CHECK (btrim(agency_code) <> ''),
+    agency_claim_reference text NOT NULL CHECK (length(btrim(agency_claim_reference)) > 0),
+    agency_code text NOT NULL CHECK (length(btrim(agency_code)) > 0),
     amount_minor bigint NOT NULL CHECK (amount_minor > 0),
     journal_id bigint NOT NULL UNIQUE REFERENCES accounting.ledger_journal(id),
     applied_at timestamptz NOT NULL,

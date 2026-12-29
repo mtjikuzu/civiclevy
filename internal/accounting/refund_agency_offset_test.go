@@ -262,6 +262,12 @@ func TestRefundAgencyOffsetRuleAndMalformedInputs(t *testing.T) {
 	if _, err := posting.reply(nil, 0); err == nil {
 		t.Fatal("invalid pack formatted the remaining payable")
 	}
+	badZone := *f.Pack
+	badZone.Timezone = "Invalid/Zone"
+	badPosting := refundAgencyOffsetPosting{poster: journalPoster{pack: &badZone}, at: time.Unix(0, 0)}
+	if err := badPosting.apply(t.Context()); err == nil {
+		t.Fatal("invalid pack timezone posted an offset")
+	}
 	var s RefundReservations
 	if err := s.OffsetAgency(t.Context(), nil, "", nil); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("empty offset = %v", err)
@@ -273,6 +279,27 @@ func TestRefundAgencyOffsetRuleAndMalformedInputs(t *testing.T) {
 	wrongSource := MovementInstruction{Kind: RefundAgencyOffsetKind, Source: accountingSource}
 	if err := service.DispatchMovement(t.Context(), wrongSource); !errors.Is(err, ErrSourceNotAuthorised) {
 		t.Fatalf("internal agency offset = %v", err)
+	}
+}
+
+func TestRefundAgencyOffsetWithoutPublisher(t *testing.T) {
+	t.Parallel()
+	p, s, _ := agencyOffsetPayable(t)
+	s.PublishOffset = nil
+	if err := s.OffsetAgency(t.Context(), p.service, "no-publisher",
+		agencyOffsetInstruction(agencyClaimOne, "2000.00")); err != nil {
+		t.Fatal(err)
+	}
+	assertAgencyOffsetJournal(t, p, agencyClaimOne, 2000_00, 10500_00)
+	broken := *s.Pack
+	broken.Currency = ""
+	err := p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		posting := refundAgencyOffsetPosting{tx: tx, reference: refundReference, poster: journalPoster{pack: &broken}}
+		_, err := posting.offsetsSoFar(ctx)
+		return err
+	})
+	if err == nil {
+		t.Fatal("offsets read with invalid pack money")
 	}
 }
 
@@ -314,6 +341,52 @@ func TestRefundAgencyOffsetRollsBackOnFailure(t *testing.T) {
 		})
 		if conflict, ok := errors.AsType[*domain.Error](err); !ok || conflict.Reason() != domain.ReasonRevisionConflict {
 			t.Fatalf("stale payable update = %v", err)
+		}
+		assertNoAgencyOffset(t, p)
+	})
+	t.Run("closed transaction", func(t *testing.T) {
+		t.Parallel()
+		p, s, _ := agencyOffsetPayable(t)
+		var closed pgx.Tx
+		_ = p.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
+			closed = tx
+			return errors.New("roll back")
+		})
+		err := s.applyAgencyOffset(t.Context(), closed, p.service, "closed",
+			agencyOffsetInstruction(agencyClaimOne, "2000.00"))
+		if err == nil {
+			t.Fatal("offset applied on a closed transaction")
+		}
+		posting := refundAgencyOffsetPosting{tx: closed, reference: refundReference, poster: journalPoster{pack: s.Pack}}
+		if _, err := posting.offsetsSoFar(t.Context()); err == nil {
+			t.Fatal("offsets read from a closed transaction")
+		}
+		assertNoAgencyOffset(t, p)
+	})
+	t.Run("stale payable during apply", func(t *testing.T) {
+		t.Parallel()
+		p, s, _ := agencyOffsetPayable(t)
+		amount, err := s.Pack.Money("2000.00")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = p.store.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+			posting := refundAgencyOffsetPosting{
+				poster: journalPoster{service: p.service, pack: s.Pack, clock: s.Clock},
+				tx:     tx,
+				publish: func(context.Context, pgx.Tx, string, time.Time, RefundOffsetApplied) error {
+					return nil
+				},
+				key:       instructionKey{paymentcontract.Source, RefundAgencyOffsetKind, agencyClaimOne},
+				reference: refundReference, agencyCode: agencyTestCode, claimReference: agencyClaimOne,
+				eventID: "stale-apply", at: s.Clock.Now().UTC().Truncate(time.Microsecond),
+				amount: amount, minor: amount.MinorUnits(), payableMinor: agencyPayableMinor,
+				payableRevision: 99, digest: "stale",
+			}
+			return posting.apply(ctx)
+		})
+		if conflict, ok := errors.AsType[*domain.Error](err); !ok || conflict.Reason() != domain.ReasonRevisionConflict {
+			t.Fatalf("stale payable apply = %v", err)
 		}
 		assertNoAgencyOffset(t, p)
 	})

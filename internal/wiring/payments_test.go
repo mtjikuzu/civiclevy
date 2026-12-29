@@ -156,6 +156,7 @@ func assertInstructionDelivery(t *testing.T, h http.Handler, dispatcher *deliver
 		reserveRefund, cancelRefund,
 		`{"message":"refund_approved","refund_reference":"REF-2","amount":"25.5"}`,
 		`{"message":"refund_disbursed","refund_reference":"REF-2","amount":"25.50","bank_account":"BANK-2"}`,
+		`{"message":"refund_agency_offset","refund_reference":"REF-5","agency_code":"example_agency","agency_claim_reference":"CLAIM-5","amount":"1.00"}`,
 		`{"message":"refund_failed","refund_reference":"REF-3"}`,
 		`{"message":"refund_recalled","refund_reference":"REF-2"}`,
 		`{"message":"refund_interest_due","refund_reference":"REF-4","days_of_delay":30}`,
@@ -462,5 +463,31 @@ func TestPublishBookedRepliesToPayments(t *testing.T) {
 	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='PLAN-9' AND event_type='io.civiclevy.accounting.plan_booked'
 		AND data->'instalment_liability_references'=to_jsonb(ARRAY['LIAB-3','LIAB-4'])`) != 1 {
 		t.Fatal("plan_booked was not published for the plan")
+	}
+}
+
+func TestPublishOffsetAppliedRepliesToPayments(t *testing.T) {
+	t.Parallel()
+	_, _, _, st := openAccountingModuleStores(t)
+	reply := accounting.RefundOffsetApplied{
+		PaymentReply:    accounting.PaymentReply{PayloadSchema: domain.VersionOne("RefundOffsetApplied")},
+		RefundReference: "REF-42",
+		Offsets: []accounting.RefundOffset{{
+			AgencyCode: "example_agency", AgencyClaimReference: "CLAIM-1", Amount: "2000.00",
+		}},
+		Payable: "10500.00",
+	}
+	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return publishOffsetApplied(ctx, tx, "evt-offset", time.Date(2027, 1, 5, 9, 0, 0, 0, time.UTC), reply)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countRows(t, st, `SELECT count(*) FROM outbox WHERE subject='REF-42'
+		AND event_type='io.civiclevy.accounting.refund_offset_applied'
+		AND data->>'payable'='10500.00' AND data->'offsets'->0->>'agency_code'='example_agency'
+		AND data->'offsets'->0->>'agency_claim_reference'='CLAIM-1'
+		AND data->'offsets'->0->>'amount'='2000.00'`) != 1 {
+		t.Fatal("refund_offset_applied was not published for the refund")
 	}
 }
