@@ -23,10 +23,11 @@ const (
 
 // Registered Payments background job kinds.
 const (
-	JobSurgeWatch           = "surge_watch"
-	JobRefundHoldResolution = "refund_hold_resolution"
-	JobBankLineMatching     = "bank_line_matching"
-	JobReportBuild          = "report_build"
+	JobSurgeWatch             = "surge_watch"
+	JobRefundHoldResolution   = "refund_hold_resolution"
+	JobBankLineMatching       = "bank_line_matching"
+	JobReportBuild            = "report_build"
+	JobInstructionAnswerAlert = "instruction_answer_alert"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in

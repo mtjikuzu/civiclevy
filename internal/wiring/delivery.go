@@ -215,6 +215,9 @@ func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 		if err := registry.Register(paymentsLiabilityFactDestination(moduleStores.payments, pack.FractionalDigits)); err != nil {
 			return fmt.Errorf("configure Payments liability facts: %w", err)
 		}
+		if err := registry.Register(paymentsInstructionDestination(moduleStores.payments, c)); err != nil {
+			return fmt.Errorf("configure Payments instructions: %w", err)
+		}
 	}
 	return registerNoticeAndFilingDestinations(registry, st, c, pack, moduleStores.filing)
 }

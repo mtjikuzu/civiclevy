@@ -299,6 +299,7 @@
     "verificationDeposit": {
       "maxAmount": "1.00"
     },
+    "instructionAnswerMinutes": 60,
     "approvals": {
       "refund_claim": {
         "bands": [

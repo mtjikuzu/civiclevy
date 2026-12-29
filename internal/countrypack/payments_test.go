@@ -3,6 +3,7 @@ package countrypack
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPaymentsSectionRejectsUnknownSetting(t *testing.T) {
@@ -30,6 +31,36 @@ func TestReferencePackSetsVerificationDepositLimit(t *testing.T) {
 	var missing *Pack
 	if _, err := missing.VerificationDepositMaxMinor(); err == nil {
 		t.Fatal("VerificationDepositMaxMinor on nil pack succeeded")
+	}
+}
+
+func TestInstructionAnswerTimeoutDefaultsAndValidates(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pack.Payments.InstructionAnswerMinutes != 60 || pack.InstructionAnswerTimeout() != time.Hour {
+		t.Fatalf("instruction timeout = %d, %v", pack.Payments.InstructionAnswerMinutes, pack.InstructionAnswerTimeout())
+	}
+	if _, err := loadMutated(t, func(m map[string]any) {
+		delete(obj(m, "payments"), "instructionAnswerMinutes")
+	}); err != nil {
+		t.Fatalf("absent instructionAnswerMinutes = %v", err)
+	}
+	var empty *Pack
+	if empty.InstructionAnswerTimeout() != time.Hour {
+		t.Fatalf("nil pack timeout = %v", empty.InstructionAnswerTimeout())
+	}
+	custom := &Pack{Payments: PaymentsPolicy{InstructionAnswerMinutes: 5}}
+	if custom.InstructionAnswerTimeout() != 5*time.Minute {
+		t.Fatalf("custom timeout = %v", custom.InstructionAnswerTimeout())
+	}
+	for _, value := range []any{-1, 1 << 60} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(m, "payments")["instructionAnswerMinutes"] = value
+		})
+		assertNamedFailure(t, err, "payments.instructionAnswerMinutes", "")
 	}
 }
 

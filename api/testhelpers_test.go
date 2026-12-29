@@ -98,6 +98,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 	jobHandler := accounting.NewJobHandler(accountingStore, c)
 	paymentJobHandler := paymentsmodule.NewJobHandler(paymentsStore, c)
 	paymentReportHandler := paymentsmodule.NewReportHandler(paymentsStore, pack, c)
+	paymentInstructionHandler := paymentsmodule.NewInstructionHandler(paymentsStore, c)
 	creditSweeps := accounting.NewCreditSweepHandler(accountingStore, pack, c)
 	reports := accounting.NewReportHandler(accountingStore, pack, c)
 	chargeRuns := accounting.NewChargeRunHandler(accountingStore, c)
@@ -206,6 +207,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PayoutAccountPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.TaxpayerPayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.ReportsPath, paymentReportHandler),
+		server.WithRoute(paymentsmodule.InstructionsPath, paymentInstructionHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
 		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),

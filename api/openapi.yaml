@@ -295,7 +295,7 @@ tags:
   - name: Simulated Payments
     description: Service-only test sender for cleared-payment evidence.
   - name: Payments
-    description: Payments background job progress
+    description: Payments background job progress and instruction answers
   - name: Pack
     description: Public self-service choices from the active country pack
   - name: Filing
@@ -6706,6 +6706,34 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-instructions:
+    get:
+      operationId: get_api_v1_payment_instructions
+      tags: [Payments]
+      summary: List Payments instructions by state
+      description: Returns logged Payments instructions in descending ID order, optionally filtered by state.
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [sent, answered, refused] }, example: sent }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may inspect instruction answers across the module.
+      responses:
+        '200':
+          description: Instructions matching the filter
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PaymentInstruction' }
+              example: []
+        '422': { $ref: '#/components/responses/Validation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accounting-reports/{kind}:
     get:
@@ -16626,6 +16654,22 @@ components:
           type: array
           description: Stored report snapshot content rows.
           items: { type: object }
+    PaymentInstruction:
+      type: object
+      required: [id, source, message, reference, content_sha256, state, sent_at, revision]
+      properties:
+        id: { type: integer, format: int64, minimum: 1 }
+        source: { type: string }
+        message: { type: string }
+        reference: { type: string }
+        content_sha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        state: { type: string, enum: [sent, answered, refused] }
+        sent_at: { type: string, format: date-time }
+        answered_at: { type: string, format: date-time }
+        refused_at: { type: string, format: date-time }
+        reason: { type: string }
+        alerted_at: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1 }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]

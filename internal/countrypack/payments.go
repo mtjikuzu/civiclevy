@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Payment reference kinds understood by the matching patterns. The pure
@@ -51,6 +53,8 @@ type PaymentsPolicy struct {
 	Reports PaymentsReportsPolicy `json:"reports"`
 	// Plans configures the payments.plans policy for instalment plans.
 	Plans PaymentsPlansPolicy `json:"plans"`
+	// InstructionAnswerMinutes is how long a sent instruction may wait for an answer.
+	InstructionAnswerMinutes int `json:"instructionAnswerMinutes,omitempty"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -123,6 +127,9 @@ type RefundTaxPolicy struct {
 func (p *Pack) checkPayments() error {
 	if _, err := p.VerificationDepositMaxMinor(); err != nil {
 		return invalid("payments.verificationDeposit.maxAmount", reasonInvalidThreshold)
+	}
+	if err := p.checkInstructionAnswerMinutes(); err != nil {
+		return err
 	}
 	if err := p.checkRevenueCodes(); err != nil {
 		return err
@@ -200,6 +207,26 @@ func checkReferencePattern(raw ReferencePattern) error {
 	}
 	if compiled.MatchString("") {
 		return invalid(settingPaymentsMatching, "reference pattern matches empty text")
+	}
+	return nil
+}
+
+// DefaultInstructionAnswerMinutes bounds how long an unanswered instruction waits.
+const DefaultInstructionAnswerMinutes = 60
+
+// InstructionAnswerTimeout returns how long a sent instruction may wait for an answer.
+func (p *Pack) InstructionAnswerTimeout() time.Duration {
+	minutes := DefaultInstructionAnswerMinutes
+	if p != nil && p.Payments.InstructionAnswerMinutes > 0 {
+		minutes = p.Payments.InstructionAnswerMinutes
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
+func (p *Pack) checkInstructionAnswerMinutes() error {
+	minutes := p.Payments.InstructionAnswerMinutes
+	if minutes < 0 || int64(minutes) > math.MaxInt64/int64(time.Minute) {
+		return invalid("payments.instructionAnswerMinutes", reasonImpossibleRange)
 	}
 	return nil
 }

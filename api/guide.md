@@ -825,6 +825,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
+| GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -1588,6 +1589,14 @@ recompute a snapshot and never return a part-built one. An unknown kind, a
 malformed day or a day with no complete snapshot answers `404` with
 `not_found`; an unknown format answers `422` with `invalid_format` at
 `/format`. Only Payments staff roles may read a report.
+
+## Payments instructions
+
+Use `GET /api/v1/payment-instructions?state=sent` to list logged Payments
+instructions, optionally filtered by `sent`, `answered` or `refused`. Results
+are ordered by descending ID. Payments staff roles may read instructions;
+other authenticated callers receive `403` with `role_missing`. An invalid
+state returns `422` with a `/state` issue.
 
 ## Accounting report snapshots
 
