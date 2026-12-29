@@ -104,11 +104,7 @@ func TestRefundClaimRequiresVerifiedDestinationAndCurrentMandate(t *testing.T) {
 	registry.scopeErr = nil
 	post(auth.Principal{}, body, 401, "")
 	post(payoutOwner(), "{", 400, "")
-	for _, step := range []struct{ id, decision string }{{payoutMakerID, ""}, {payoutCheckerID, "verified"}} {
-		if _, err := svc.Verify(t.Context(), payoutOfficer(step.id), "verify", account.Reference, payoutVerificationRequest(step.decision)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	verifyRefundDestination(t, svc, account.Reference)
 	agent := auth.Principal{ID: refundTestAgent, Roles: []auth.Role{auth.RoleApplicant}}
 	post(agent, body, 404, "")
 	registry.mandates = []AccountMandate{refundTestMandate()}
@@ -204,4 +200,13 @@ func TestRefundRouteUnavailableWithoutWiring(t *testing.T) {
 	t.Parallel()
 	h := NewRefundClaimHandler(nil, nil, nil, nil, nil)
 	assertPayoutHTTPProblem(t, h, payoutOwner(), payoutHTTPProblemCase{method: http.MethodPost, path: refundTestPath, status: 503})
+}
+
+func verifyRefundDestination(t *testing.T, svc *PayoutAccountService, ref string) {
+	t.Helper()
+	for _, step := range []struct{ id, decision string }{{payoutMakerID, ""}, {payoutCheckerID, "verified"}} {
+		if _, err := svc.Verify(t.Context(), payoutOfficer(step.id), "verify", ref, payoutVerificationRequest(step.decision)); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

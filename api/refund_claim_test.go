@@ -144,4 +144,9 @@ func TestRefundClaimWaitsForHeldLotWithoutReservation(t *testing.T) {
 	if err != nil || sent || credit == "" {
 		t.Fatalf("waiting credit %q, sent %t, err %v", credit, sent, err)
 	}
+	var claim struct{ Reference string }
+	if err := json.Unmarshal([]byte(body), &claim); err != nil {
+		t.Fatal(err)
+	}
+	assertRefundWaitAndRelease(t, env, claim.Reference)
 }

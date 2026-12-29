@@ -43,6 +43,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00022_border_check.sql",
 		"00023_refund_operator.sql",
 		"00024_sender_family.sql",
+		"00040_refund_reservation.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -78,8 +79,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 24 {
-			t.Fatalf("payments version = %d, want 24", version)
+		if version := schemaVersion(t, st); version != 40 {
+			t.Fatalf("payments version = %d, want 40", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -267,6 +268,13 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.sender_family_adoption", "INSERT", true},
 		{"payments.sender_family_adoption", "UPDATE", false},
 		{"payments.sender_family_adoption", "DELETE", false},
+		{"payments.refund_reservation", "SELECT", true},
+		{"payments.refund_reservation", "INSERT", true},
+		{"payments.refund_reservation", "UPDATE", false},
+		{"payments.refund_reservation", "DELETE", false},
+		{"payments.refund_verification", "SELECT", true},
+		{"payments.refund_verification", "INSERT", true},
+		{"payments.refund_verification", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -384,8 +392,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 24 {
-		t.Fatalf("module version = %d, want 24", version)
+	if version := schemaVersion(t, module); version != 40 {
+		t.Fatalf("module version = %d, want 40", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

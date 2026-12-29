@@ -100,5 +100,13 @@ func (s refundClaims) get(w http.ResponseWriter, r *http.Request, actor auth.Pri
 		api.WriteErrorProblem(w, r, s.refuse(r.Context(), actor, true, err))
 		return
 	}
+	if claim.RefusalReason == string(domain.ReasonJournalLockActive) {
+		detail := "An accounting request blocked this refund."
+		if claim.JournalLockRequest != "" {
+			detail = "Request " + claim.JournalLockRequest + " blocked this refund."
+		}
+		api.WriteErrorProblem(w, r, domain.NewConflict(domain.ReasonJournalLockActive, "/taxpayer_reference", detail))
+		return
+	}
 	writePayoutJSON(w, http.StatusOK, claim)
 }

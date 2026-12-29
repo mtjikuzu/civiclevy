@@ -66,6 +66,18 @@ func lockInstruction(ctx context.Context, tx pgx.Tx, source, message, reference 
 	return record, true, nil
 }
 
+func lockAnsweredInstruction(ctx context.Context, tx pgx.Tx, answer InstructionAnswer) (instructionRecord, bool, error) {
+	key := answer.Reference
+	if answer.Message == reservationRequested {
+		var err error
+		key, err = reservationInstructionKey(ctx, tx, answer)
+		if err != nil {
+			return instructionRecord{}, false, err
+		}
+	}
+	return lockInstruction(ctx, tx, answer.Source, answer.Message, key)
+}
+
 func insertInstruction(ctx context.Context, tx pgx.Tx, prepared preparedMessage,
 	parked json.RawMessage, at time.Time,
 ) (instructionRecord, error) {
@@ -167,6 +179,17 @@ func writeInstructionHistory(ctx context.Context, tx pgx.Tx, at time.Time, chang
 	})
 }
 
+func encodeParkedInstruction(parked *ParkedInstruction) (json.RawMessage, error) {
+	if parked == nil {
+		return nil, nil
+	}
+	prepared, err := prepareParkedMessage(*parked)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(prepared)
+}
+
 // AppendInstruction appends one instruction message to the Payments outbox and
 // writes its instruction row and history in tx. It neither starts nor commits
 // the transaction, so the message and row survive only when the caller commits.
@@ -178,16 +201,12 @@ func AppendInstruction(ctx context.Context, tx pgx.Tx, at time.Time, request Ins
 	if err != nil {
 		return Instruction{}, err
 	}
-	var parked json.RawMessage
-	if request.Parked != nil {
-		preparedParked, err := prepareParkedMessage(*request.Parked)
-		if err != nil {
-			return Instruction{}, err
-		}
-		parked, err = json.Marshal(preparedParked)
-		if err != nil {
-			return Instruction{}, fmt.Errorf("encode parked Payments instruction: %w", err)
-		}
+	if err := parkWaitingRefund(ctx, tx, &request); err != nil {
+		return Instruction{}, err
+	}
+	parked, err := encodeParkedInstruction(request.Parked)
+	if err != nil {
+		return Instruction{}, err
 	}
 	if err := lockInstructionKey(ctx, tx, Source, prepared.message, prepared.reference); err != nil {
 		return Instruction{}, err
@@ -228,13 +247,9 @@ func ParkInstruction(ctx context.Context, tx pgx.Tx, at time.Time, parent Instru
 	if strings.TrimSpace(parent.Message) == "" || strings.TrimSpace(parent.Reference) == "" {
 		return fmt.Errorf("%w: parent instruction message and reference are required", domain.ErrMalformedPayload)
 	}
-	prepared, err := prepareParkedMessage(parked)
+	encoded, err := encodeParkedInstruction(&parked)
 	if err != nil {
 		return err
-	}
-	encoded, err := json.Marshal(prepared)
-	if err != nil {
-		return fmt.Errorf("encode parked Payments instruction: %w", err)
 	}
 	if err := lockInstructionKey(ctx, tx, Source, parent.Message, parent.Reference); err != nil {
 		return err

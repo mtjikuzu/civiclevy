@@ -20,21 +20,23 @@ const accountingActor = accountingcontract.Source
 
 // InstructionAnswer is one Accounting answer delivered to Payments.
 type InstructionAnswer struct {
-	EventID         string
-	Outcome         string
-	Source          string
-	Message         string
-	Reference       string
-	LedgerReference string
-	Reason          string
+	EventID          string
+	Outcome          string
+	Source           string
+	Message          string
+	Reference        string
+	LedgerReference  string
+	AccountReference string
+	Amount           string
+	Reason           string
 }
 
 // InstructionAnswerHandler reacts to one answer inside the consumer's transaction.
 // Returning an error rolls back the answer and asks for redelivery.
 type InstructionAnswerHandler func(ctx context.Context, tx pgx.Tx, answer InstructionAnswer) error
 
-// AnswerConsumer consumes instruction_applied and instruction_refused from
-// Accounting, records the answer on the instruction row and calls its owner.
+// AnswerConsumer records Accounting replies on the instruction row and calls
+// its owner in the same transaction.
 type AnswerConsumer struct {
 	db       *Store
 	clock    clock.Clock
@@ -69,7 +71,7 @@ func (c *AnswerConsumer) Consume(ctx context.Context, event delivery.Event) erro
 }
 
 func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer InstructionAnswer, now time.Time) error {
-	record, found, err := lockInstruction(ctx, tx, answer.Source, answer.Message, answer.Reference)
+	record, found, err := lockAnsweredInstruction(ctx, tx, answer)
 	if err != nil || !found || record.State != InstructionStateSent {
 		return err
 	}
@@ -122,6 +124,8 @@ func decodeInstructionAnswer(event delivery.Event) (InstructionAnswer, bool, err
 		action, _ = strings.CutPrefix(event.Type, accountingcontract.EventType(""))
 	}
 	switch action {
+	case RefundReservedAction:
+		return decodeRefundReserved(event)
 	case accountingcontract.ActionInstructionApplied:
 		return decodeAppliedAnswer(event)
 	case accountingcontract.ActionInstructionRefused:
