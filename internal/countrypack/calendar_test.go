@@ -155,6 +155,74 @@ func TestF0hInvalidCalendarFailsLoadNamingCalendar(t *testing.T) {
 	}
 }
 
+func TestF0hBusinessDaysCountsInclusiveRange(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+	calendar := StatutoryCalendar{
+		System:         "gregorian",
+		Weekdays:       []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+		Holidays:       []string{"2027-02-22"},
+		ShiftDirection: ShiftNext,
+	}
+	tests := []struct {
+		name       string
+		start, end time.Time
+		want       int
+	}{
+		{"friday to tuesday with monday holiday", calendarDay(time.February, 19), calendarDay(time.February, 23), 2},
+		{"friday to holiday monday", calendarDay(time.February, 19), calendarDay(time.February, 22), 1},
+		{"same business day", calendarDay(time.February, 23), calendarDay(time.February, 23), 1},
+		{"same weekend day", calendarDay(time.February, 20), calendarDay(time.February, 20), 0},
+		{"weekend only", calendarDay(time.February, 20), calendarDay(time.February, 21), 0},
+		{"reversed range", calendarDay(time.February, 23), calendarDay(time.February, 19), 0},
+		{
+			name:  "times use UTC date",
+			start: time.Date(2027, time.February, 19, 23, 0, 0, 0, time.UTC),
+			end:   time.Date(2027, time.February, 23, 1, 0, 0, 0, time.UTC),
+			want:  2,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := calendar.BusinessDays(tc.start, tc.end); got != tc.want {
+				t.Fatalf("BusinessDays = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestF0hBusinessDaysHonoursWeekdays(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+	calendar := StatutoryCalendar{
+		System:         "gregorian",
+		Weekdays:       []time.Weekday{time.Sunday, time.Monday, time.Tuesday, time.Wednesday, time.Thursday},
+		Holidays:       []string{},
+		ShiftDirection: ShiftNext,
+	}
+	if got := calendar.BusinessDays(calendarDay(time.February, 19), calendarDay(time.February, 23)); got != 3 {
+		t.Fatalf("BusinessDays = %d, want 3", got)
+	}
+}
+
+func TestF0hPackBusinessDaysUsesSharedCalendar(t *testing.T) {
+	t.Parallel()
+	_ = t.Context()
+	pack, err := loadMutated(t, func(m map[string]any) {
+		set(obj(m, "calendar"), "holidays", []any{"2027-02-22"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pack.BusinessDays(calendarDay(time.February, 19), calendarDay(time.February, 23)); got != 2 {
+		t.Fatalf("pack BusinessDays = %d, want 2", got)
+	}
+	if !slices.Equal(pack.Processing.Deadlines.Holidays, pack.Calendar.Holidays) {
+		t.Fatal("pack deadlines and calendar holidays differ")
+	}
+}
+
 func TestF0hCalendarRunAtBoundIsAccepted(t *testing.T) {
 	t.Parallel()
 	_ = t.Context()

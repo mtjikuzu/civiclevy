@@ -8,9 +8,9 @@ import (
 func TestPaymentsSectionRejectsUnknownSetting(t *testing.T) {
 	t.Parallel()
 	_, err := loadMutated(t, func(m map[string]any) {
-		m["payments"] = map[string]any{"refunds": map[string]any{}}
+		m["payments"] = map[string]any{"payouts": map[string]any{}}
 	})
-	if err == nil || !strings.Contains(err.Error(), "refunds") {
+	if err == nil || !strings.Contains(err.Error(), "payouts") {
 		t.Fatalf("load = %v, want unknown payments setting error", err)
 	}
 }
@@ -187,6 +187,146 @@ func TestPaymentMatchingRefusesInvalidPatterns(t *testing.T) {
 			t.Parallel()
 			_, err := loadMutated(t, tc.mutate)
 			assertNamedFailure(t, err, "payments.matching.patterns", "")
+		})
+	}
+}
+
+func refundTaxPolicyMap(m map[string]any) map[string]any {
+	refunds := obj(obj(m, "payments"), "refunds")
+	return obj(refunds, "taxTypes")["vat"].(map[string]any)
+}
+
+func TestReferencePackSetsRefundPolicy(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := pack.RefundTaxPolicy("vat")
+	if !ok || policy.IntakeMode != RefundIntakeClaim || policy.PayoutFloor != "10.00" ||
+		policy.LimitDays != 30 || policy.DayKind != RefundDayKindCalendar {
+		t.Fatalf("vat refund policy = %+v, %t", policy, ok)
+	}
+	if minor, err := pack.RefundPayoutFloorMinor("vat"); err != nil || minor != 1000 {
+		t.Fatalf("RefundPayoutFloorMinor = %d, %v; want 1000", minor, err)
+	}
+	if !pack.HasRefundPauseReason("information_request") || pack.HasRefundPauseReason("missing") {
+		t.Fatalf("pause reasons = %v", pack.Payments.Refunds.PauseReasons)
+	}
+	if pack.Payments.Refunds.InformationRequestDays != 15 {
+		t.Fatalf("informationRequestDays = %d, want 15", pack.Payments.Refunds.InformationRequestDays)
+	}
+	if _, ok := pack.RefundTaxPolicy("income_tax"); ok {
+		t.Fatal("income_tax refund policy resolved")
+	}
+	var missing *Pack
+	if _, ok := missing.RefundTaxPolicy("vat"); ok || missing.HasRefundPauseReason("information_request") {
+		t.Fatal("nil pack resolved refund policy")
+	}
+	if _, err := missing.RefundPayoutFloorMinor("vat"); err == nil {
+		t.Fatal("nil pack payout floor succeeded")
+	}
+	if _, err := pack.RefundPayoutFloorMinor("income_tax"); err == nil {
+		t.Fatal("missing policy payout floor succeeded")
+	}
+	configured := pack.Payments.Refunds.TaxTypes["vat"]
+	configured.PayoutFloor = "not-money"
+	pack.Payments.Refunds.TaxTypes["vat"] = configured
+	if _, err := pack.RefundPayoutFloorMinor("vat"); err == nil {
+		t.Fatal("invalid payout floor parse succeeded")
+	}
+}
+
+func TestRefundPolicyAcceptsValidVariants(t *testing.T) {
+	t.Parallel()
+	pack, err := loadMutated(t, func(m map[string]any) {
+		policy := refundTaxPolicyMap(m)
+		policy["intakeMode"] = RefundIntakeAssessment
+		policy["payoutFloor"] = "0.00"
+		policy["dayKind"] = RefundDayKindWorking
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := pack.RefundTaxPolicy("vat")
+	if !ok || policy.IntakeMode != RefundIntakeAssessment || policy.PayoutFloor != "0.00" ||
+		policy.LimitDays != 30 || policy.DayKind != RefundDayKindWorking {
+		t.Fatalf("vat refund policy = %+v, %t", policy, ok)
+	}
+}
+
+func TestRefundPolicyAbsentWithNoRefundTypesLoads(t *testing.T) {
+	t.Parallel()
+	if _, err := loadMutated(t, func(m map[string]any) {
+		set(obj(m, "taxes"), "refundTypes", []any{})
+		delete(obj(m, "payments"), "refunds")
+	}); err != nil {
+		t.Fatalf("load without refunds = %v", err)
+	}
+}
+
+func TestRefundPolicyRefusesInvalidSettings(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		mutate  func(map[string]any)
+		setting string
+	}{
+		{"missing section", func(m map[string]any) {
+			delete(obj(m, "payments"), "refunds")
+		}, "payments.refunds.taxTypes.vat"},
+		{"missing tax type policy", func(m map[string]any) {
+			delete(obj(obj(obj(m, "payments"), "refunds"), "taxTypes"), "vat")
+		}, "payments.refunds.taxTypes.vat"},
+		{"tax type not refundable", func(m map[string]any) {
+			obj(obj(obj(m, "payments"), "refunds"), "taxTypes")["income_tax"] = map[string]any{
+				"intakeMode": RefundIntakeClaim, "payoutFloor": "10.00",
+				"limitDays": 30, "dayKind": RefundDayKindCalendar,
+			}
+		}, "payments.refunds.taxTypes.income_tax"},
+		{"policy without refund types", func(m map[string]any) {
+			set(obj(m, "taxes"), "refundTypes", []any{})
+		}, "payments.refunds.taxTypes.vat"},
+		{"unknown intake mode", func(m map[string]any) {
+			refundTaxPolicyMap(m)["intakeMode"] = "refund"
+		}, "payments.refunds.taxTypes.vat.intakeMode"},
+		{"invalid payout floor", func(m map[string]any) {
+			refundTaxPolicyMap(m)["payoutFloor"] = "ten"
+		}, "payments.refunds.taxTypes.vat.payoutFloor"},
+		{"negative payout floor", func(m map[string]any) {
+			refundTaxPolicyMap(m)["payoutFloor"] = "-1.00"
+		}, "payments.refunds.taxTypes.vat.payoutFloor"},
+		{"zero limit days", func(m map[string]any) {
+			refundTaxPolicyMap(m)["limitDays"] = 0
+		}, "payments.refunds.taxTypes.vat.limitDays"},
+		{"unknown day kind", func(m map[string]any) {
+			refundTaxPolicyMap(m)["dayKind"] = "business"
+		}, "payments.refunds.taxTypes.vat.dayKind"},
+		{"missing pause reasons", func(m map[string]any) {
+			delete(obj(obj(m, "payments"), "refunds"), "pauseReasons")
+		}, "payments.refunds.pauseReasons"},
+		{"empty pause reasons", func(m map[string]any) {
+			set(obj(obj(m, "payments"), "refunds"), "pauseReasons", []any{})
+		}, "payments.refunds.pauseReasons"},
+		{"invalid pause reason", func(m map[string]any) {
+			arr(obj(obj(m, "payments"), "refunds"), "pauseReasons")[0] = "Information Request"
+		}, "payments.refunds.pauseReasons"},
+		{"duplicate pause reason", func(m map[string]any) {
+			refunds := obj(obj(m, "payments"), "refunds")
+			reasons := arr(refunds, "pauseReasons")
+			set(refunds, "pauseReasons", append(reasons, reasons[0]))
+		}, "payments.refunds.pauseReasons"},
+		{"zero information request days", func(m map[string]any) {
+			obj(obj(m, "payments"), "refunds")["informationRequestDays"] = 0
+		}, "payments.refunds.informationRequestDays"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadMutated(t, tc.mutate)
+			if err == nil || !strings.Contains(err.Error(), tc.setting) {
+				t.Fatalf("load = %v, want error naming %s", err, tc.setting)
+			}
 		})
 	}
 }

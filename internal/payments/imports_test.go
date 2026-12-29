@@ -54,14 +54,14 @@ func TestPaymentsImportBoundaries(t *testing.T) {
 func assertPaymentsImportsOnlyShared(t *testing.T, imports map[string]string) {
 	t.Helper()
 	for target, file := range imports {
-		if !paymentsMayImport(target) {
+		if !paymentsMayImport(target, file) {
 			t.Errorf("%s imports %s across the Payments module boundary",
 				file, target)
 		}
 	}
 }
 
-func paymentsMayImport(target string) bool {
+func paymentsMayImport(target, file string) bool {
 	if !strings.HasPrefix(target, internalPath) {
 		return true
 	}
@@ -72,6 +72,9 @@ func paymentsMayImport(target string) bool {
 		return false
 	}
 	top, _, _ := strings.Cut(strings.TrimPrefix(target, internalPath), "/")
+	if top == "testpack" {
+		return strings.HasSuffix(file, "_test.go")
+	}
 	return sharedPackages[top]
 }
 

@@ -3,6 +3,7 @@ package countrypack
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -34,6 +35,8 @@ type PaymentsPolicy struct {
 	Matching MatchingPolicy `json:"matching"`
 	// TouristRefunds configures tourist refund eligibility, inspection and payout limits.
 	TouristRefunds TouristRefundsPolicy `json:"touristRefunds"`
+	// Refunds configures refund intake, payout floors and claim clock policy.
+	Refunds RefundsPolicy `json:"refunds"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -50,6 +53,34 @@ type ReferencePattern struct {
 // VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
 type VerificationDepositPolicy struct {
 	MaxAmount string `json:"maxAmount"`
+}
+
+// Refund intake modes and day kinds accepted by the pack.
+const (
+	RefundIntakeClaim      = "claim"
+	RefundIntakeAssessment = "assessment"
+	RefundDayKindCalendar  = "calendar"
+	RefundDayKindWorking   = "working"
+)
+
+const (
+	paymentsRefundsSetting     = "payments.refunds"
+	paymentsRefundTypesSetting = paymentsRefundsSetting + ".taxTypes."
+)
+
+// RefundsPolicy sets the pack's refund intake, payout floor and claim clock policy.
+type RefundsPolicy struct {
+	TaxTypes               map[string]RefundTaxPolicy `json:"taxTypes"`
+	PauseReasons           []string                   `json:"pauseReasons"`
+	InformationRequestDays int                        `json:"informationRequestDays"`
+}
+
+// RefundTaxPolicy is one refundable tax type's intake, payout floor and clock limit.
+type RefundTaxPolicy struct {
+	IntakeMode  string `json:"intakeMode"`
+	PayoutFloor string `json:"payoutFloor"`
+	LimitDays   int    `json:"limitDays"`
+	DayKind     string `json:"dayKind"`
 }
 
 func (p *Pack) checkPayments() error {
@@ -71,7 +102,10 @@ func (p *Pack) checkPayments() error {
 	if err := p.checkPaymentChannels(); err != nil {
 		return err
 	}
-	return p.checkPaymentsTouristRefunds()
+	if err := p.checkPaymentsTouristRefunds(); err != nil {
+		return err
+	}
+	return p.checkPaymentRefunds()
 }
 
 func (p *Pack) checkMatching() error {
@@ -122,6 +156,115 @@ func (p *Pack) checkRevenueCodes() error {
 		}
 	}
 	return nil
+}
+
+func (p *Pack) checkPaymentRefunds() error {
+	refunds := p.Payments.Refunds
+	configured := len(refunds.TaxTypes) > 0 || len(refunds.PauseReasons) > 0 || refunds.InformationRequestDays > 0
+	if !configured && len(p.Taxes.RefundTypes) == 0 {
+		return nil
+	}
+	if err := p.checkRefundTaxPolicies(); err != nil {
+		return err
+	}
+	if err := refunds.checkPauseReasons(); err != nil {
+		return err
+	}
+	if refunds.InformationRequestDays < 1 {
+		return invalid(paymentsRefundsSetting+".informationRequestDays", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkRefundTaxPolicies() error {
+	for _, taxType := range p.Taxes.RefundTypes {
+		policy, ok := p.Payments.Refunds.TaxTypes[taxType]
+		if !ok {
+			return invalid(paymentsRefundTypesSetting+taxType, "missing refund policy")
+		}
+		if err := p.checkRefundTaxPolicy(taxType, policy); err != nil {
+			return err
+		}
+	}
+	for taxType := range p.Payments.Refunds.TaxTypes {
+		if !slices.Contains(p.Taxes.RefundTypes, taxType) {
+			return invalid(paymentsRefundTypesSetting+taxType, "tax type is not refundable")
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkRefundTaxPolicy(taxType string, policy RefundTaxPolicy) error {
+	setting := paymentsRefundTypesSetting + taxType
+	if !validRefundIntakeMode(policy.IntakeMode) {
+		return invalid(setting+".intakeMode", "unknown refund intake mode")
+	}
+	if _, err := p.MoneyMinor(policy.PayoutFloor); err != nil {
+		return invalid(setting+".payoutFloor", reasonInvalidThreshold)
+	}
+	if policy.LimitDays < 1 {
+		return invalid(setting+".limitDays", reasonImpossibleRange)
+	}
+	if !validRefundDayKind(policy.DayKind) {
+		return invalid(setting+".dayKind", "unknown refund day kind")
+	}
+	return nil
+}
+
+func validRefundIntakeMode(mode string) bool {
+	return mode == RefundIntakeClaim || mode == RefundIntakeAssessment
+}
+
+func validRefundDayKind(kind string) bool {
+	return kind == RefundDayKindCalendar || kind == RefundDayKindWorking
+}
+
+func (r RefundsPolicy) checkPauseReasons() error {
+	setting := paymentsRefundsSetting + ".pauseReasons"
+	if len(r.PauseReasons) == 0 {
+		return invalid(setting, "missing pause reasons")
+	}
+	seen := make(map[string]bool, len(r.PauseReasons))
+	for _, code := range r.PauseReasons {
+		if !lowerCodePattern.MatchString(code) {
+			return invalid(setting, "invalid pause reason")
+		}
+		if seen[code] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[code] = true
+	}
+	return nil
+}
+
+// RefundTaxPolicy returns the configured refund policy for taxType.
+func (p *Pack) RefundTaxPolicy(taxType string) (RefundTaxPolicy, bool) {
+	if p == nil {
+		return RefundTaxPolicy{}, false
+	}
+	policy, ok := p.Payments.Refunds.TaxTypes[taxType]
+	return policy, ok
+}
+
+// RefundPayoutFloorMinor returns taxType's payout floor in minor units.
+func (p *Pack) RefundPayoutFloorMinor(taxType string) (int64, error) {
+	if p == nil {
+		return 0, fmt.Errorf("pack unavailable")
+	}
+	policy, ok := p.RefundTaxPolicy(taxType)
+	if !ok {
+		return 0, fmt.Errorf("payments.refunds.taxTypes.%s: missing refund policy", taxType)
+	}
+	minor, err := p.MoneyMinor(policy.PayoutFloor)
+	if err != nil {
+		return 0, fmt.Errorf("parse payments.refunds.taxTypes.%s.payoutFloor: %w", taxType, err)
+	}
+	return minor, nil
+}
+
+// HasRefundPauseReason reports whether code may pause a refund clock.
+func (p *Pack) HasRefundPauseReason(code string) bool {
+	return p != nil && slices.Contains(p.Payments.Refunds.PauseReasons, code)
 }
 
 func (p *Pack) chartAccount(code string) *ChartAccount {
