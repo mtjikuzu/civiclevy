@@ -111,7 +111,7 @@ func TestPayoutAccountVerificationNeedsTwoOfficersAndMatchingEvidence(t *testing
 	}
 	assertPayoutHTTPProblem(t, h, maker, payoutHTTPProblemCase{
 		method: http.MethodPost, path: path,
-		body:   `{"method":"provider_check","evidence_sha256":"` + payoutCheckTestDigest + `"}`,
+		body:   `{"method":"other","evidence_sha256":"` + payoutCheckTestDigest + `"}`,
 		status: http.StatusUnprocessableEntity, reason: "method_not_allowed",
 	})
 	assertPayoutHTTPProblem(t, h, maker, payoutHTTPProblemCase{

@@ -71,9 +71,13 @@ func DecidePayeeCheck(match PayeeMatch, verifierErr error) (PayeeCheckDecision, 
 	case PayeeMatchNone:
 		return PayeeCheckDecision{Action: PayeeActionReject, CountAttempt: true}, nil
 	default:
-		return PayeeCheckDecision{}, fmt.Errorf("%w: %w: %q",
-			domain.ErrUnavailable, ErrPayeeVerifierMalformed, match)
+		return PayeeCheckDecision{}, fmt.Errorf("%w: %w",
+			domain.ErrUnavailable, payeeVerifierMalformed(match))
 	}
+}
+
+func payeeVerifierMalformed(value any) error {
+	return fmt.Errorf("%w: %q", ErrPayeeVerifierMalformed, value)
 }
 
 // LocalPayeeVerifier is the in-process deterministic test double for the
