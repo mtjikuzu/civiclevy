@@ -667,6 +667,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `bank_reconciliation_missing`
 - `suspense_unreviewed`
 - `trial_balance_unbalanced`
+- `departure_outside_window`
+- `inspection_pending`
+- `residency_rule_failed`
 
 Forbidden refusals that name a rule carry `errors` with a JSON Pointer, a
 stable machine reason and a safe detail. Forbidden reason codes (the same list
@@ -683,6 +686,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `simulated_sender_disabled`
 - `separation_of_duties`
 - `supervisor_is_cashier`
+- `operator_cannot_validate`
 
 ## Operations
 
@@ -839,6 +843,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
+| POST | `/api/v1/tourist-claims/{claim}/exit-checks` | `post_api_v1_tourist_claims_claim_exit_checks` |
+| POST | `/api/v1/tourist-claims/{claim}/inspection` | `post_api_v1_tourist_claims_claim_inspection` |
 | POST | `/api/v1/agency-claims` | `post_api_v1_agency_claims` |
 | GET | `/api/v1/agency-claims/{agency_claim}` | `get_api_v1_agency_claims_agency_claim` |
 | POST | `/api/v1/agency-claims/{agency_claim}/decision` | `post_api_v1_agency_claims_agency_claim_decision` |
@@ -1564,7 +1570,8 @@ Only a `finished` run has a finish time.
 
 Use `GET /api/v1/payment-jobs/7` to inspect a Payments background job run.
 The reply gives the run kind (`surge_watch`, `refund_hold_resolution`,
-`bank_line_matching` or `report_build`), its frozen cutoff, state, committed
+`bank_line_matching`, `report_build`, `instruction_answer_alert` or
+`tourist_expiry`), its frozen cutoff, state, committed
 checkpoint, counts and timestamps. An unknown or invalid ID returns `404`.
 Payments staff roles may read progress; other authenticated callers receive
 `403` with `role_missing`. A claimed or running run of a kind prevents another
@@ -1610,6 +1617,34 @@ The service seals the passport number and keeps a keyed index for lookup.
 `GET /api/v1/tourist-claims/{claim}` records a protected read before returning
 the passport number. The `tourist_claim_issued` event contains the claim
 reference, planned departure, payout mode and invoice count.
+
+### Border exit checks
+
+A customs officer validates a claim's exit with
+`POST /api/v1/tourist-claims/{claim}/exit-checks`. Send the claim's
+`verification_code` and the traveller's `residency_rule`. The check day is the
+departure day, and every purchase must fall inside
+`payments.touristRefunds.exitWindowDays` before that day. An unknown or blank
+code answers `422 verification_code_invalid` at `/verification_code`. A
+purchase outside the window answers `409 departure_outside_window` and rejects
+the claim. A traveller whose rule is not listed in
+`payments.touristRefunds.residencyRuleKinds` answers `409 residency_rule_failed`
+and rejects the claim. A claim waiting for an inspection answers
+`409 inspection_pending`.
+
+When the window and residency checks pass and the claim's total spend is under
+`payments.touristRefunds.inspectionValue`, the claim is validated at once as
+`exit_validated`. Otherwise it waits as `inspection_required` until a customs
+officer records the inspection with `POST /api/v1/tourist-claims/{claim}/inspection`.
+Send `decision` as `passed` or `rejected`; a rejected inspection also needs a
+`reason` and rejects the claim as `rejected_border`. A claim that is not waiting
+for an inspection answers `409 invalid_state`. Both routes are for customs
+officers only: a refund operator receives `403 operator_cannot_validate` and
+another caller receives `403 role_missing`.
+
+The claim moves from `issued` through `at_border` to its checked state. The
+daily `tourist_expiry` job moves claims whose purchases are past the exit
+window to `expired` while they still await their exit check or inspection.
 
 ## Agency claims
 

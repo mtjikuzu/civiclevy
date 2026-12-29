@@ -488,6 +488,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	switch item.OpID {
 	case "post_api_v1_tourist_claims", "get_api_v1_tourist_claims_claim",
 		"post_api_v1_taxpayer_accounts_account_refund_claims", "get_api_v1_refund_claims_claim",
+		"post_api_v1_tourist_claims_claim_exit_checks", "post_api_v1_tourist_claims_claim_inspection",
 		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
@@ -641,6 +642,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
+		"TouristClaim":                      reflect.TypeOf(paymentsmodule.TouristClaim{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),
@@ -818,6 +820,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PrepareTillSessionRequest":             {reflect.TypeOf(paymentsmodule.PrepareTillSessionRequest{}), []string{"float"}},
 		"SuspendTillSessionRequest":             {reflect.TypeOf(paymentsmodule.SuspendTillSessionRequest{}), nil},
 		"TillSessionTransitionRequest":          {reflect.TypeOf(paymentsmodule.TillSessionTransitionRequest{}), nil},
+		"TouristExitCheckRequest":               {reflect.TypeOf(paymentsmodule.TouristExitCheckRequest{}), []string{"verification_code", "residency_rule"}},
+		"TouristInspectionRequest":              {reflect.TypeOf(paymentsmodule.TouristInspectionRequest{}), []string{"decision"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
@@ -1124,6 +1128,14 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		string(paymentsmodule.TillSessionStateSuspended),
 	})
 	assertEnum(t, spec, tillSessionSchema, "suspension_cause", []string{"manual", "logout", "forced"})
+	assertEnum(t, spec, "TouristClaim", "state", []string{
+		paymentsmodule.TouristClaimStateIssued, paymentsmodule.TouristClaimStateAtBorder,
+		paymentsmodule.TouristClaimStateExitValidated, paymentsmodule.TouristClaimStateInspectionRequired,
+		paymentsmodule.TouristClaimStateRejectedBorder, paymentsmodule.TouristClaimStateExpired,
+	})
+	assertEnum(t, spec, "TouristInspectionRequest", "decision", []string{
+		paymentsmodule.InspectionDecisionPassed, paymentsmodule.InspectionDecisionRejected,
+	})
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,
 	})

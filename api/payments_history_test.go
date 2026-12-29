@@ -37,6 +37,12 @@ const paymentsContractTag = "Payments"
 
 const paymentsTagsField = "tags"
 
+const (
+	historyOperatorToken = "claim-operator"
+	historyCustomsToken  = "customs"
+	historyClaimPath     = "/api/v1/tourist-claims"
+)
+
 func TestStateChangingPaymentsRoutesWriteHistory(t *testing.T) {
 	t.Parallel()
 	_, ops := validateDocument(t)
@@ -88,6 +94,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                    cashOfficePaymentHistoryScenario,
 		"POST /api/v1/tourist-claims":                          observeTouristClaimHistory,
+		"POST /api/v1/tourist-claims/{}/exit-checks":           observeTouristExitCheckHistory,
+		"POST /api/v1/tourist-claims/{}/inspection":            observeTouristInspectionHistory,
 		"POST /api/v1/payout-accounts":                         observePayoutAccountRegistrationHistory,
 		"POST /api/v1/payout-accounts/{}/verification":         observePayoutAccountVerificationHistory,
 		"POST /api/v1/payout-accounts/{}/third-party-approval": observePayoutAccountThirdPartyApprovalHistory,
@@ -410,9 +418,7 @@ func createPayoutForHistory(t *testing.T, env *testEnv, identifier string) strin
 	t.Helper()
 	body := `{"taxpayer_reference":"taxpayer-payout","account_identifier":"` + identifier + `","holder_name":"Ada Lovelace","step_up_proof":"123456"}`
 	response := payoutHistoryRequest(t, env, "owner", "/api/v1/payout-accounts", body, http.StatusCreated)
-	var created struct {
-		Reference string `json:"reference"`
-	}
+	var created historyClaimReference
 	if json.Unmarshal([]byte(response), &created) != nil || created.Reference == "" {
 		t.Fatalf("payout account registration = %s", response)
 	}
@@ -442,9 +448,7 @@ func newAgencyClaimHistoryEnv(t *testing.T) (*testEnv, string) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("agency claim record = %d %s", rec.Code, rec.Body)
 	}
-	var created struct {
-		Reference string `json:"reference"`
-	}
+	var created historyClaimReference
 	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.Reference == "" {
 		t.Fatalf("decode agency claim = %s, %v", rec.Body, err)
 	}
@@ -610,9 +614,94 @@ func seedPaymentTaxpayer(t *testing.T, env *testEnv) {
 	}
 }
 
+type historyClaimReference struct {
+	Reference string `json:"reference"`
+}
+
+type historyIssuedClaim struct {
+	Reference        string `json:"reference"`
+	VerificationCode string `json:"verification_code"`
+}
+
+func touristBorderHistoryEnv(t *testing.T) *testEnv {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		historyOperatorToken: {ID: historyOperatorToken, Roles: []auth.Role{"refund_operator"}},
+		historyCustomsToken:  {ID: historyCustomsToken, Roles: []auth.Role{"customs_officer"}},
+	})
+	seedPaymentTaxpayer(t, env)
+	_, err := env.db.Exec(t.Context(), `INSERT INTO type_registration
+		(reference,taxpayer,type,state,requested_start,effective_start,requester,requested_at,pack_version,revision,created_at,updated_at,fin)
+		VALUES ('seller-type','taxpayer-payout','vat','active','2026-01-01','2026-01-01','principal-owner',$1,$2,1,$1,$1,'VAT-TEST')`,
+		env.clock.Now(), env.pack.Edition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+func issueTouristClaimForHistory(t *testing.T, env *testEnv, spend string) (string, string) {
+	t.Helper()
+	body := `{"traveller_document":"SAMPLE","planned_departure":"2026-12-21","payout_mode":"card",
+		"invoices":[{"seller_registration":"VAT-TEST","invoice_number":"HIST-1","invoice_day":"2026-12-14","spend":"` +
+		spend + `","vat":"0.00"}]}`
+	response := payoutHistoryRequest(t, env, historyOperatorToken, historyClaimPath, body, http.StatusCreated)
+	var issued historyIssuedClaim
+	if json.Unmarshal([]byte(response), &issued) != nil || issued.Reference == "" || issued.VerificationCode == "" {
+		t.Fatalf("claim issue = %s", response)
+	}
+	return issued.Reference, issued.VerificationCode
+}
+
+func observeTouristExitCheckHistory(t *testing.T) bool {
+	t.Helper()
+	env := touristBorderHistoryEnv(t)
+	claim, code := issueTouristClaimForHistory(t, env, "240.00")
+	path := historyClaimPath + "/" + claim + "/exit-checks"
+	response := payoutHistoryRequest(t, env, historyCustomsToken, path,
+		`{"verification_code":"`+code+`","residency_rule":"non_resident"}`, http.StatusOK)
+	var view struct {
+		State string `json:"state"`
+	}
+	if json.Unmarshal([]byte(response), &view) != nil || view.State != "exit_validated" {
+		t.Fatalf("exit check = %s", response)
+	}
+	countTouristClaimHistory(t, env, `action IN ('tourist_claim_at_border','tourist_claim_exit_checked')`, claim)
+	return true
+}
+
+func observeTouristInspectionHistory(t *testing.T) bool {
+	t.Helper()
+	env := touristBorderHistoryEnv(t)
+	claim, code := issueTouristClaimForHistory(t, env, "8000.00")
+	checkPath := historyClaimPath + "/" + claim + "/exit-checks"
+	check := payoutHistoryRequest(t, env, historyCustomsToken, checkPath,
+		`{"verification_code":"`+code+`","residency_rule":"non_resident"}`, http.StatusOK)
+	if !strings.Contains(check, `"state":"inspection_required"`) {
+		t.Fatalf("exit check = %s", check)
+	}
+	inspectPath := historyClaimPath + "/" + claim + "/inspection"
+	inspected := payoutHistoryRequest(t, env, historyCustomsToken, inspectPath, `{"decision":"passed"}`, http.StatusOK)
+	if !strings.Contains(inspected, `"state":"exit_validated"`) {
+		t.Fatalf("inspection = %s", inspected)
+	}
+	countTouristClaimHistory(t, env, `action = 'tourist_claim_inspection_recorded'`, claim)
+	return true
+}
+
+func countTouristClaimHistory(t *testing.T, env *testEnv, filter, claim string) {
+	t.Helper()
+	var count int
+	err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'tourist_claim' AND target = $1 AND `+filter, claim).Scan(&count)
+	if err != nil || count == 0 {
+		t.Fatalf("tourist claim history (%s) = %d, %v", filter, count, err)
+	}
+}
+
 func observeTouristClaimHistory(t *testing.T) bool {
 	t.Helper()
-	const token = "claim-operator"
+	const token = historyOperatorToken
 	env := newTestEnv(t, map[string]auth.Principal{token: {ID: token, Roles: []auth.Role{"refund_operator"}}})
 	seedPaymentTaxpayer(t, env)
 	const body = `{"traveller_document":"SAMPLE","planned_departure":"2026-12-21","payout_mode":"card",

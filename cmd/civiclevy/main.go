@@ -189,7 +189,8 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 	}
 	if stores.Payments != nil {
 		dailyJobs = append(dailyJobs,
-			payments.ReportBuild{Store: stores.Payments, Pack: pack, Clock: c})
+			payments.ReportBuild{Store: stores.Payments, Pack: pack, Clock: c},
+			payments.TouristExpiry{Store: stores.Payments, Pack: pack, Clock: c})
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startHourlyScheduler(ctx, c, logger, paymentsHourlyJobs(services.PaymentsJobs)...)
