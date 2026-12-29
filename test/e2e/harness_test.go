@@ -481,6 +481,9 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 // uses a dedicated dual-role principal for this decision.
 func journeyPrincipals() map[string]auth.Principal {
 	principals := wiring.DemoPrincipals()
+	for token, principal := range paymentsCastPrincipals() {
+		principals[token] = principal
+	}
 	principals["maker-a2"] = auth.Principal{
 		ID:      "principal-maker-a2",
 		Roles:   []auth.Role{auth.RoleMaker},
