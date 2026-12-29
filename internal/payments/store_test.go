@@ -28,6 +28,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00002_payments_module_boundary.sql",
 		"00003_job_run.sql",
 		"00005_approval.sql",
+		"00006_liability_fact.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -63,8 +64,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 5 {
-			t.Fatalf("payments version = %d, want 5", version)
+		if version := schemaVersion(t, st); version != 6 {
+			t.Fatalf("payments version = %d, want 6", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -197,6 +198,9 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.approval_vote", "INSERT", true},
 		{"payments.approval_vote", "UPDATE", false},
 		{"payments.approval_vote", "DELETE", false},
+		{"payments.liability_fact", "SELECT", true},
+		{"payments.liability_fact", "INSERT", true},
+		{"payments.liability_fact", "UPDATE", true},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -285,8 +289,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 5 {
-		t.Fatalf("module version = %d, want 5", version)
+	if version := schemaVersion(t, module); version != 6 {
+		t.Fatalf("module version = %d, want 6", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

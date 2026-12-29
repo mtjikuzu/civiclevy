@@ -342,7 +342,10 @@ func deliverInstruction(t *testing.T, h http.Handler, dispatcher *delivery.Dispa
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &response) != nil {
 		t.Fatalf("intake of %s = %d %s", body, rec.Code, rec.Body)
 	}
-	assertAccountingDispatch(t, dispatcher, 1, 0)
+	result, err := dispatcher.DispatchDue(t.Context())
+	if err != nil || result.Failed != 0 || result.DeadLettered != 0 {
+		t.Fatalf("DispatchDue = %+v, %v; want no failures", result, err)
+	}
 	assertAccountingDelivery(t, dispatcher, response.ID, delivery.StateAcknowledged, 1, "")
 }
 
