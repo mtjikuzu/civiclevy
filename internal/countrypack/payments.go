@@ -342,9 +342,10 @@ const (
 )
 
 const (
-	referencesSetting = "payments.references"
-	ordersSetting     = "payments.orders"
-	maxISOBodyLength  = 21
+	referencesSetting      = "payments.references"
+	referencePrefixSetting = referencesSetting + ".prefix"
+	ordersSetting          = "payments.orders"
+	maxISOBodyLength       = 21
 )
 
 var (
@@ -494,13 +495,13 @@ func (p *Pack) checkPaymentReferences() error {
 		return invalid(referencesSetting+".kind", "unknown scheme kind, allowed names are "+strings.Join(referenceSchemeKinds, ", "))
 	}
 	if refs.Prefix == "" {
-		return invalid(referencesSetting+".prefix", reasonMissingCode)
+		return invalid(referencePrefixSetting, reasonMissingCode)
 	}
 	if !validReferencePart(kind, refs.Prefix) {
-		return invalid(referencesSetting+".prefix", "prefix uses characters outside the scheme")
+		return invalid(referencePrefixSetting, "prefix uses characters outside the scheme")
 	}
 	if kind == ReferenceKindISO11649 && len(refs.Prefix) >= maxISOBodyLength {
-		return invalid(referencesSetting+".prefix", "prefix leaves no room for a reference body")
+		return invalid(referencePrefixSetting, "prefix leaves no room for a reference body")
 	}
 	return p.checkTaxTypeHints(kind, refs.Prefix, refs.effectiveHints())
 }
