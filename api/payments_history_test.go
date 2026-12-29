@@ -109,6 +109,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/till-sessions/{}/opening":                tillOpenHistoryScenario,
 		"POST /api/v1/till-sessions/{}/suspension":             tillSuspendHistoryScenario,
 		"POST /api/v1/till-sessions/{}/resumption":             tillResumeHistoryScenario,
+		"POST /api/v1/refund-operators":                        observeRefundOperatorRegistrationHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -118,6 +119,34 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		}
 	}
 	return writes
+}
+
+func observeRefundOperatorRegistrationHistory(t *testing.T) bool {
+	t.Helper()
+	const token = "payments-officer-history"
+	env := newTestEnv(t, map[string]auth.Principal{
+		token: {
+			ID:    "principal-payments-officer-history",
+			Roles: []auth.Role{auth.Role("payments_officer")},
+		},
+	})
+	body := `{"principal":"principal-operator-1","licence_number":"OP-123456",` +
+		`"licence_valid_until":"2027-01-01","bond_amount":"1000.00",` +
+		`"bond_expires_on":"2027-01-01","commission":"0.10"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/refund-operators", strings.NewReader(body))
+	req.Header.Set("X-Synthetic-Principal", token)
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("refund operator registration = %d; body=%s", rec.Code, rec.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'refund_operator' AND action = 'refund_operator_registered'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
 
 func cashOfficePaymentHistoryScenario(t *testing.T) bool {

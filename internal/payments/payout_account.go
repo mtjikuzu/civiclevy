@@ -162,19 +162,10 @@ type CreatePayoutAccountRequest struct {
 	EvidenceSHA256    string `json:"evidence_sha256,omitempty"`
 }
 
-type payoutValidationError struct {
-	Issues []api.FieldError
-}
-
-func (e *payoutValidationError) Error() string {
-	return "validation failed"
-}
+type payoutValidationError = fieldValidationError
 
 func newPayoutValidationError(issues ...api.FieldError) error {
-	if len(issues) == 0 {
-		return nil
-	}
-	return &payoutValidationError{Issues: issues}
+	return newFieldValidationError(issues...)
 }
 
 func normalizePayoutIdentifier(raw string, pack *countrypack.Pack) (string, bool) {

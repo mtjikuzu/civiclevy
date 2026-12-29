@@ -143,6 +143,10 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 	planSimulationHandler := paymentsmodule.NewPlanSimulationHandler(planSimulations)
 	tillHandler := paymentsmodule.NewTillHandler(paymentsmodule.NewTillService(
 		paymentsmodule.TillDeps{Store: paymentsStore, Pack: pack, Clock: c}))
+	refundOperators := paymentsmodule.NewRefundOperatorService(paymentsmodule.RefundOperatorDeps{
+		Store: paymentsStore, Pack: pack, Clock: c, Writer: writer,
+	})
+	refundOperatorHandler := paymentsmodule.NewRefundOperatorHandler(refundOperators)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	statementIssues := accounting.NewStatementIssueHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService), signer)
@@ -233,6 +237,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PaymentOrderPath, paymentOrderHandler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, paymentOrderHandler),
 		server.WithRoute(paymentsmodule.PlanSimulationsPath, planSimulationHandler),
+		server.WithRoute(paymentsmodule.RefundOperatorsPath, refundOperatorHandler),
+		server.WithRoute(paymentsmodule.RefundOperatorPath, refundOperatorHandler),
 		server.WithRoute(paymentsmodule.ReportsPath, paymentReportHandler),
 		server.WithRoute(paymentsmodule.InstructionsPath, paymentInstructionHandler),
 		server.WithRoute(paymentsmodule.TillsPath, tillHandler),

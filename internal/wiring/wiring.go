@@ -334,6 +334,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, planSimulationRoutes(config.accountingStore, config.filingStore,
 		registryFacts, pack, c)...)
 	opts = append(opts, tillRoutes(config.paymentsStore, pack, c)...)
+	opts = append(opts, refundOperatorRoutes(config.paymentsStore, pack, c)...)
 	snapshotReader := newFilingSnapshotReader(regSvc, pack)
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{

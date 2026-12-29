@@ -1,8 +1,6 @@
 package payments
 
 import (
-	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
@@ -119,10 +117,10 @@ func (h payoutAccountHandler) handleCreate(w http.ResponseWriter, r *http.Reques
 	}
 	account, err := h.svc.Create(r.Context(), actor, api.RequestID(r.Context()), req)
 	if err != nil {
-		writePayoutError(w, r, err)
+		writePaymentError(w, r, err)
 		return
 	}
-	writePayoutJSON(w, http.StatusCreated, account)
+	writePaymentJSON(w, http.StatusCreated, account)
 }
 
 func (h payoutAccountHandler) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -131,17 +129,17 @@ func (h payoutAccountHandler) handleGet(w http.ResponseWriter, r *http.Request) 
 		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
 		return
 	}
-	actor, ok := payoutAccountPrincipal(w, r)
+	actor, ok := paymentPrincipal(w, r)
 	if !ok {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	account, err := h.svc.Get(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("account"))
 	if err != nil {
-		writePayoutError(w, r, err)
+		writePaymentError(w, r, err)
 		return
 	}
-	writePayoutJSON(w, http.StatusOK, account)
+	writePaymentJSON(w, http.StatusOK, account)
 }
 
 func (h payoutAccountHandler) handleVerification(w http.ResponseWriter, r *http.Request) {
@@ -153,10 +151,10 @@ func (h payoutAccountHandler) handleVerification(w http.ResponseWriter, r *http.
 	account, err := h.svc.Verify(r.Context(), actor, api.RequestID(r.Context()),
 		r.PathValue("account"), req)
 	if err != nil {
-		writePayoutError(w, r, err)
+		writePaymentError(w, r, err)
 		return
 	}
-	writePayoutJSON(w, http.StatusOK, account)
+	writePaymentJSON(w, http.StatusOK, account)
 }
 
 func (h payoutAccountHandler) handleThirdPartyApproval(w http.ResponseWriter, r *http.Request) {
@@ -184,7 +182,7 @@ func (h payoutAccountHandler) handleList(w http.ResponseWriter, r *http.Request)
 		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
 		return
 	}
-	actor, ok := payoutAccountPrincipal(w, r)
+	actor, ok := paymentPrincipal(w, r)
 	if !ok {
 		return
 	}
@@ -192,40 +190,8 @@ func (h payoutAccountHandler) handleList(w http.ResponseWriter, r *http.Request)
 	accounts, err := h.svc.ListByTaxpayer(r.Context(), actor, api.RequestID(r.Context()),
 		r.PathValue("taxpayer_reference"))
 	if err != nil {
-		writePayoutError(w, r, err)
+		writePaymentError(w, r, err)
 		return
 	}
-	writePayoutJSON(w, http.StatusOK, accounts)
-}
-
-func payoutAccountPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
-	actor, ok := auth.PrincipalFrom(r.Context())
-	if !ok {
-		api.WriteProblem(w, r, api.Problem{
-			Type: api.TypeBlank, Title: http.StatusText(http.StatusUnauthorized),
-			Status: http.StatusUnauthorized, Detail: api.SafeDetail(http.StatusUnauthorized),
-			Instance: api.RequestID(r.Context()),
-		})
-		return auth.Principal{}, false
-	}
-	return actor, true
-}
-
-func writePayoutError(w http.ResponseWriter, r *http.Request, err error) {
-	var validation *payoutValidationError
-	if errors.As(err, &validation) {
-		api.WriteProblem(w, r, api.Problem{
-			Type: api.TypeBlank, Title: http.StatusText(http.StatusUnprocessableEntity),
-			Status: http.StatusUnprocessableEntity, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
-			Instance: api.RequestID(r.Context()), Errors: validation.Issues,
-		})
-		return
-	}
-	api.WriteErrorProblem(w, r, err)
-}
-
-func writePayoutJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	writePaymentJSON(w, http.StatusOK, accounts)
 }
