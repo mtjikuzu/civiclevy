@@ -325,8 +325,10 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute("/api/v1/", regHandler),
 	)
 	opts = append(opts, withFilingReceiptVerification(config.filingStore, pack, c)...)
+	registryFacts := NewRegistryFacts(regSvc)
+	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
-		NewRegistryFacts(regSvc), registration.NewOneTimeStepUpVerifier(regSvc))...)
+		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc))...)
 	snapshotReader := newFilingSnapshotReader(regSvc, pack)
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{
@@ -366,6 +368,17 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		PaymentsJobs:        paymentsJobs,
 		PaymentsStore:       config.paymentsStore,
 	}, nil
+}
+
+func touristClaimRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock, facts paymentsmodule.RegistryFacts) []server.Option {
+	if st == nil {
+		return nil
+	}
+	claims := paymentsmodule.NewTouristClaimHandler(st, pack, c, facts)
+	return []server.Option{
+		server.WithRoute(paymentsmodule.TouristClaimsPath, claims),
+		server.WithRoute(paymentsmodule.TouristClaimPath, claims),
+	}
 }
 
 func withFilingReceiptVerification(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {

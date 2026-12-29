@@ -128,6 +128,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		Store: paymentsStore, Pack: pack, Clock: c, Registry: wiring.NewRegistryFacts(regSvc),
 		StepUp: registration.NewOneTimeStepUpVerifier(regSvc), Writer: writer,
 	})
+	touristClaims := paymentsmodule.NewTouristClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	payoutAccountHandler := paymentsmodule.NewPayoutAccountHandler(payoutAccounts)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
@@ -203,6 +204,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
 		server.WithRoute(paymentsmodule.JobsPath, paymentJobHandler),
 		server.WithRoute(paymentsmodule.JobsPath+"/", paymentJobHandler),
+		server.WithRoute(paymentsmodule.TouristClaimsPath, touristClaims),
+		server.WithRoute(paymentsmodule.TouristClaimPath, touristClaims),
 		server.WithRoute(paymentsmodule.PayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PayoutAccountPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.TaxpayerPayoutAccountsPath, payoutAccountHandler),

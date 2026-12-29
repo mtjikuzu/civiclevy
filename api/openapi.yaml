@@ -107,6 +107,7 @@ info:
     - `review_not_claimed`
     - `review_claim_mismatch`
     - `step_up_required`
+    - `invoice_already_claimed`
     - `third_party_not_allowed`
     - `one_time_code_invalid`
     - `tier_route_missing`
@@ -6546,6 +6547,94 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/tourist-claims:
+    post:
+      operationId: post_api_v1_tourist_claims
+      tags: [Payments]
+      summary: Issue a tourist claim
+      description: Each seller needs an active VAT registration and each invoice must meet the pack minimum. A duplicate seller, invoice number and day returns 409 invoice_already_claimed. The verification code is omitted on replay.
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments officers, refund officers and refund operators may issue and read tourist claims.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TouristClaimRequest' }
+            example:
+              traveller_document: TRAVEL-1234
+              planned_departure: '2026-12-20'
+              payout_mode: card
+              invoices:
+                - {seller_registration: VAT-SHOP, invoice_number: B12, invoice_day: '2026-12-10', spend: '120.00', vat: '10.00'}
+      responses:
+        '201':
+          description: Issued claim with the verification code on first issue only
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TouristClaim' }
+              example:
+                reference: touristclaim-example
+                state: issued
+                planned_departure: '2026-12-20'
+                payout_mode: card
+                currency: example
+                invoices:
+                  - {seller_registration: VAT-SHOP, invoice_number: B12, invoice_day: '2026-12-10', spend: '120.00', vat: '10.00'}
+                revision: 1
+                issued_at: '2026-12-15T12:00:00Z'
+                verification_code: SAMPLECODE
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/tourist-claims/{claim}:
+    get:
+      operationId: get_api_v1_tourist_claims_claim
+      tags: [Payments]
+      summary: Read a tourist claim
+      description: Records a protected read before returning the traveller document. The verification code cannot be recovered.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments officers, refund officers and refund operators may issue and read tourist claims.
+      responses:
+        '200':
+          description: Claim with the traveller document and invoices in their original order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TouristClaim' }
+              example:
+                reference: touristclaim-example
+                state: issued
+                planned_departure: '2026-12-20'
+                payout_mode: card
+                currency: example
+                invoices:
+                  - {seller_registration: VAT-SHOP, invoice_number: B12, invoice_day: '2026-12-10', spend: '120.00', vat: '10.00'}
+                revision: 1
+                issued_at: '2026-12-15T12:00:00Z'
+                traveller_document: TRAVEL-1234
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payout-accounts:
     post:
       operationId: post_api_v1_payout_accounts
@@ -16589,6 +16678,40 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    TouristInvoice:
+      type: object
+      additionalProperties: false
+      required: [seller_registration, invoice_number, invoice_day, spend, vat]
+      properties:
+        seller_registration: {type: string, minLength: 1, description: Seller VAT registration number.}
+        invoice_number: {type: string, minLength: 1}
+        invoice_day: {type: string, format: date}
+        spend: {type: string, description: Purchase amount in the pack currency.}
+        vat: {type: string, description: Nonnegative VAT amount in the pack currency.}
+    TouristClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [traveller_document, planned_departure, payout_mode, invoices]
+      properties:
+        traveller_document: {type: string, minLength: 1}
+        planned_departure: {type: string, format: date}
+        payout_mode: {type: string, minLength: 1}
+        invoices: {type: array, minItems: 1, items: {$ref: '#/components/schemas/TouristInvoice'}}
+    TouristClaim:
+      type: object
+      additionalProperties: false
+      required: [reference, state, planned_departure, payout_mode, currency, invoices, issued_at, revision]
+      properties:
+        reference: {type: string, minLength: 1}
+        state: {type: string, const: issued}
+        traveller_document: {type: string, description: Returned only by the protected read.}
+        planned_departure: {type: string, format: date}
+        payout_mode: {type: string}
+        currency: {type: string}
+        invoices: {type: array, minItems: 1, items: {$ref: '#/components/schemas/TouristInvoice'}}
+        verification_code: {type: string, description: Available once on issue.}
+        issued_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1}
     CreatePayoutAccountRequest:
       type: object
       required: [taxpayer_reference, account_identifier, holder_name]
@@ -16849,6 +16972,7 @@ components:
         - review_not_claimed
         - review_claim_mismatch
         - step_up_required
+        - invoice_already_claimed
         - third_party_not_allowed
         - one_time_code_invalid
         - tier_route_missing

@@ -475,3 +475,21 @@ func TestForbiddenReplayDoesNotReturnStoredReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestOneTimeFieldsExcludedFromStoredResponse(t *testing.T) {
+	t.Parallel()
+	m := New(nil).WithoutReplayFields("secret")
+	rec := httptest.NewRecorder()
+	rec.Header().Set("Content-Length", "34")
+	rec.Body.WriteString(`{"secret":"once","reference":"ok"}`)
+	stored, err := m.replayRecord(rec)
+	if err != nil || stored.Body.String() != `{"reference":"ok"}` || stored.Header().Get("Content-Length") != "" ||
+		!strings.Contains(rec.Body.String(), "once") || rec.Header().Get("Content-Length") == "" {
+		t.Fatalf("response=%v replay=%v error=%v", rec, stored, err)
+	}
+	rec.Body.Reset()
+	rec.Body.WriteString("malformed")
+	if _, err := m.replayRecord(rec); err == nil {
+		t.Fatal("invalid JSON accepted for storage")
+	}
+}
