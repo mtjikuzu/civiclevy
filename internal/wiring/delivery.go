@@ -413,25 +413,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 		actions = append(actions, action)
 	}
 	sort.Strings(actions)
-	subscriptions := make([]delivery.Subscription, 0, len(actions))
-	// All charge notice families share one Accounting subscription.
-	subscriptions = append(subscriptions, delivery.Subscription{Source: accountingcontract.SourceName, EventType: accountingcontract.EventType("charge_posted")})
-	for _, action := range actions {
-		if registration.IsChargeNoticeFamily(action) {
-			continue
-		}
-		if action == registration.StatementNoticeFamily {
-			subscriptions = append(subscriptions, delivery.Subscription{Source: accountingcontract.SourceName, EventType: accountingcontract.EventType("statement_issued")})
-			continue
-		}
-		if strings.HasPrefix(action, "filing_") {
-			subscriptions = append(subscriptions, delivery.Subscription{
-				Source: filing.SourceName, EventType: filing.EventType(action),
-			})
-			continue
-		}
-		subscriptions = append(subscriptions, delivery.Subscription{EventType: outbox.EventType(action), Action: action})
-	}
+	subscriptions := ownerNoticeSubscriptions(actions)
 	return delivery.Destination{
 		ID:            registration.NoticeDestination,
 		Subscriptions: subscriptions,
@@ -447,6 +429,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 			"/registration_reference", "/return", "/return_type", "/revision", "/schema_id",
 			"/schema_version", "/step", "/target", "/target_kind", "/tax_due_change", "/tax_type",
 			"/taxpayer_reference", "/version",
+			"/account_reference", "/payment_reference", "/value_date",
 		}},
 		Sender: delivery.NewReceiverSender(receiver),
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, destination string, event delivery.Event) error {
@@ -456,8 +439,38 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 				}
 				return receiver.ReceiveChargeNotice(ctx, destination, event)
 			}
+			if event.Source == paymentsmodule.Source {
+				return receiver.ReceivePaymentNotice(ctx, destination, event)
+			}
 			return receiver.SendEvent(ctx, destination, event)
 		}),
+	}
+}
+
+func ownerNoticeSubscriptions(actions []string) []delivery.Subscription {
+	subscriptions := make([]delivery.Subscription, 0, len(actions))
+	// All charge notice families share one Accounting subscription.
+	subscriptions = append(subscriptions, delivery.Subscription{Source: accountingcontract.SourceName, EventType: accountingcontract.EventType("charge_posted")})
+	for _, action := range actions {
+		if subscription, ok := ownerNoticeSubscription(action); ok {
+			subscriptions = append(subscriptions, subscription)
+		}
+	}
+	return subscriptions
+}
+
+func ownerNoticeSubscription(action string) (delivery.Subscription, bool) {
+	switch {
+	case registration.IsChargeNoticeFamily(action):
+		return delivery.Subscription{}, false
+	case action == registration.StatementNoticeFamily:
+		return delivery.Subscription{Source: accountingcontract.SourceName, EventType: accountingcontract.EventType("statement_issued")}, true
+	case registration.IsPaymentNoticeFamily(action):
+		return delivery.Subscription{Source: paymentsmodule.SourceName, EventType: registration.PaymentNoticeEventType(action)}, true
+	case strings.HasPrefix(action, "filing_"):
+		return delivery.Subscription{Source: filing.SourceName, EventType: filing.EventType(action)}, true
+	default:
+		return delivery.Subscription{EventType: outbox.EventType(action), Action: action}, true
 	}
 }
 

@@ -150,13 +150,21 @@ func TestOutboundContractCoversSubscriptionsProducersAndPacks(t *testing.T) {
 
 func noticeGaps(t *testing.T, registry outboundCatalogue, action string, bodies []string) []string {
 	t.Helper()
-	if !registration.IsChargeNoticeFamily(action) && action != registration.StatementNoticeFamily {
+	switch {
+	case registration.IsChargeNoticeFamily(action) || action == registration.StatementNoticeFamily:
+		return catalogueNoticeGaps(t, readEventCatalogue(t, accountingCatalogue), action, bodies, "Accounting")
+	case registration.IsPaymentNoticeFamily(action):
+		return catalogueNoticeGaps(t, readEventCatalogue(t, paymentsCatalogue), action, bodies, "Payments")
+	default:
 		return registry.gaps([]string{outbox.EventType(action)}, nil, bodies)
 	}
-	spec := readEventCatalogue(t, accountingCatalogue)
+}
+
+func catalogueNoticeGaps(t *testing.T, spec map[string]any, action string, bodies []string, owner string) []string {
+	t.Helper()
 	message := accountingNoticeMessage(t, spec, action)
 	if message == nil {
-		return []string{"missing Accounting notice family " + action}
+		return []string{"missing " + owner + " notice family " + action}
 	}
 	c := outboundCatalogue{fields: map[string]bool{}}
 	for _, key := range stringList(t, message["x-notice-fields"]) {
