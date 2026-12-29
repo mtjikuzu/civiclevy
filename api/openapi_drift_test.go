@@ -688,6 +688,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundClaimSetOff":                 reflect.TypeOf(paymentsmodule.RefundClaimSetOff{}),
 		"RefundClaimPayout":                 reflect.TypeOf(paymentsmodule.RefundClaimPayout{}),
 		"RefundClaimSummary":                reflect.TypeOf(paymentsmodule.RefundClaimSummary{}),
+		"RefundClaim":                       reflect.TypeOf(paymentsmodule.RefundClaim{}),
+		"RefundClockPause":                  reflect.TypeOf(paymentsmodule.RefundClockPause{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),

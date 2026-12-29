@@ -30,6 +30,7 @@ const (
 	JobInstructionAnswerAlert = "instruction_answer_alert"
 	JobPayoutAccountCooling   = "payout_account_cooling"
 	JobTouristExpiry          = "tourist_expiry"
+	JobRefundClock            = "refund_clock"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in

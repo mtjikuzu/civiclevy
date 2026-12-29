@@ -6752,6 +6752,9 @@ paths:
                 refundable_net_credit: '110.00'
                 state: submitted
                 created_at: '2026-12-15T12:00:00Z'
+                due_day: '2027-01-13'
+                net_age_days: 1
+                pauses: []
                 revision: 1
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -6796,6 +6799,9 @@ paths:
                 refundable_net_credit: '110.00'
                 state: submitted
                 created_at: '2026-12-15T12:00:00Z'
+                due_day: '2027-01-13'
+                net_age_days: 1
+                pauses: []
                 revision: 1
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -18301,9 +18307,18 @@ components:
       properties:
         amount: {type: string, description: Positive decimal amount at the pack scale.}
         payout_account_reference: {type: string, description: Verified payout account belonging to the taxpayer.}
+    RefundClockPause:
+      type: object
+      additionalProperties: false
+      required: [reason, opened_at]
+      properties:
+        reason: {type: string, minLength: 1, description: Pack-configured reason the refund clock paused.}
+        opened_at: {type: string, format: date-time}
+        closed_at: {type: string, format: date-time, description: Set once when the pause cause ends.}
     RefundClaim:
       type: object
-      required: [reference, taxpayer_reference, account_reference, tax_type, payout_account_reference, amount, currency, reservable_credit, held_credit, refundable_net_credit, state, created_at, revision]
+      additionalProperties: false
+      required: [reference, taxpayer_reference, account_reference, tax_type, payout_account_reference, amount, currency, reservable_credit, held_credit, refundable_net_credit, state, created_at, due_day, net_age_days, pauses, revision]
       properties:
         reference: {type: string}
         taxpayer_reference: {type: string}
@@ -18320,6 +18335,11 @@ components:
         refusal_reason: {type: string, description: Reason the ledger refused the reservation.}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}
         created_at: {type: string, format: date-time}
+        due_day: {type: string, format: date, description: Day on which the net age reaches the pack limit.}
+        net_age_days: {type: integer, minimum: 0, description: 'Elapsed days less paused days, bounded by zero and elapsed days.'}
+        pauses:
+          type: array
+          items: {$ref: '#/components/schemas/RefundClockPause'}
         revision: {type: integer, minimum: 1}
     RefundClaimSetOff:
       type: object

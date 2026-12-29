@@ -118,7 +118,10 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 		c.Revision = 1
 		return s.save(ctx, tx, actor, &c, minor)
 	})
-	return c, err
+	if err != nil {
+		return c, err
+	}
+	return refundClockView(s.pack, c, []RefundClockPause{}, c.CreatedAt)
 }
 
 func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim, minor int64) error {
@@ -158,6 +161,10 @@ func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string
 			return err
 		}
 		if _, err := c.limits(s.pack, credit); err != nil {
+			return err
+		}
+		c, err = loadRefundClockView(ctx, tx, s.pack, c, now)
+		if err != nil {
 			return err
 		}
 		event := refundEvent(ctx, actor)

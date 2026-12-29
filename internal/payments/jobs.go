@@ -48,6 +48,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobInstructionAnswerAlert, Trigger: TriggerDaily},
 		{Kind: JobPayoutAccountCooling, Trigger: TriggerDaily},
 		{Kind: JobTouristExpiry, Trigger: TriggerDaily},
+		{Kind: JobRefundClock, Trigger: TriggerDaily},
 	}
 }
 

@@ -30,22 +30,25 @@ type RefundClaimRequest struct {
 
 // RefundClaim shows the requested amount alongside the current ledger limits.
 type RefundClaim struct {
-	Reference              string    `json:"reference"`
-	TaxpayerReference      string    `json:"taxpayer_reference"`
-	AccountReference       string    `json:"account_reference"`
-	TaxType                string    `json:"tax_type"`
-	PayoutAccountReference string    `json:"payout_account_reference"`
-	Amount                 string    `json:"amount"`
-	Currency               string    `json:"currency"`
-	ReservableCredit       string    `json:"reservable_credit"`
-	HeldCredit             string    `json:"held_credit"`
-	RefundableNetCredit    string    `json:"refundable_net_credit"`
-	CreditReference        string    `json:"credit_reference,omitempty"`
-	State                  string    `json:"state"`
-	RefusalReason          string    `json:"refusal_reason,omitempty"`
-	JournalLockRequest     string    `json:"journal_lock_request,omitempty"`
-	CreatedAt              time.Time `json:"created_at"`
-	Revision               int       `json:"revision"`
+	Reference              string             `json:"reference"`
+	TaxpayerReference      string             `json:"taxpayer_reference"`
+	AccountReference       string             `json:"account_reference"`
+	TaxType                string             `json:"tax_type"`
+	PayoutAccountReference string             `json:"payout_account_reference"`
+	Amount                 string             `json:"amount"`
+	Currency               string             `json:"currency"`
+	ReservableCredit       string             `json:"reservable_credit"`
+	HeldCredit             string             `json:"held_credit"`
+	RefundableNetCredit    string             `json:"refundable_net_credit"`
+	CreditReference        string             `json:"credit_reference,omitempty"`
+	State                  string             `json:"state"`
+	RefusalReason          string             `json:"refusal_reason,omitempty"`
+	JournalLockRequest     string             `json:"journal_lock_request,omitempty"`
+	CreatedAt              time.Time          `json:"created_at"`
+	DueDay                 string             `json:"due_day"`
+	NetAgeDays             int                `json:"net_age_days"`
+	Pauses                 []RefundClockPause `json:"pauses"`
+	Revision               int                `json:"revision"`
 }
 
 func refundPayoutEligible(state string) error {
