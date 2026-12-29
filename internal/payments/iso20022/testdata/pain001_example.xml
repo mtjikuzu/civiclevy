@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09">
+  <CstmrCdtTrfInitn>
+    <GrpHdr>
+      <MsgId>MSG-2026-0001</MsgId>
+      <CreDtTm>2026-01-15T09:00:00Z</CreDtTm>
+      <NbOfTxs>2</NbOfTxs>
+      <CtrlSum>12800.50</CtrlSum>
+      <InitgPty></InitgPty>
+    </GrpHdr>
+    <PmtInf>
+      <PmtInfId>MSG-2026-0001</PmtInfId>
+      <PmtMtd>TRF</PmtMtd>
+      <NbOfTxs>2</NbOfTxs>
+      <CtrlSum>12800.50</CtrlSum>
+      <ReqdExctnDt>
+        <Dt>2026-01-15</Dt>
+      </ReqdExctnDt>
+      <Dbtr></Dbtr>
+      <DbtrAcct>
+        <Id>
+          <IBAN>XX00EXAMPLE0000000000</IBAN>
+        </Id>
+      </DbtrAcct>
+      <DbtrAgt>
+        <FinInstnId>
+          <Othr>
+            <Id>NOTPROVIDED</Id>
+          </Othr>
+        </FinInstnId>
+      </DbtrAgt>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>E2E-0001</EndToEndId>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="XXX">12500.00</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Example Supplier One</Nm>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <IBAN>XX00EXAMPLE0000000001</IBAN>
+          </Id>
+        </CdtrAcct>
+        <RmtInf>
+          <Ustrd>Invoice 2026-0001</Ustrd>
+        </RmtInf>
+      </CdtTrfTxInf>
+      <CdtTrfTxInf>
+        <PmtId>
+          <EndToEndId>E2E-0002</EndToEndId>
+        </PmtId>
+        <Amt>
+          <InstdAmt Ccy="XXX">300.50</InstdAmt>
+        </Amt>
+        <Cdtr>
+          <Nm>Example Supplier Two</Nm>
+        </Cdtr>
+        <CdtrAcct>
+          <Id>
+            <IBAN>XX00EXAMPLE0000000002</IBAN>
+          </Id>
+        </CdtrAcct>
+        <RmtInf>
+          <Ustrd>Invoice 2026-0002</Ustrd>
+        </RmtInf>
+      </CdtTrfTxInf>
+    </PmtInf>
+  </CstmrCdtTrfInitn>
+</Document>
