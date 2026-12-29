@@ -193,70 +193,101 @@ func TestReceiptDayQueriesRejectInvalidInput(t *testing.T) {
 func TestReceiptDayQueriesReportTotalsAndPagedReferences(t *testing.T) {
 	t.Parallel()
 	f, p := creditReallocationSetup(t)
+	seedReceiptQueryPayments(t, f, p)
+	totalsQuery := ReceiptTotalsQuery{Store: p.store, Pack: p.Pack}
+	referencesQuery := ReceiptReferencesQuery{Store: p.store, Pack: p.Pack}
+	query := ReceiptRange{Source: paymentcontract.Source, BankAccount: receiptQueryBank,
+		FromOn: receiptQueryDay, ToOn: receiptQueryDay}
+	assertReceiptTotals(t, totalsQuery, query, p.Pack.Currency)
+	assertNoReceiptTotals(t, totalsQuery)
+	assertReceiptReferencePages(t, referencesQuery)
+	assertCancelledReceiptQueries(t, totalsQuery, referencesQuery, query)
+}
+
+func seedReceiptQueryPayments(t *testing.T, f requestFixture, p assessmentFixture) {
+	t.Helper()
 	for _, reference := range []string{"PAY-1", "PAY-2", "PAY-3"} {
 		if err := p.pay(t, reference, 10000); err != nil {
 			t.Fatal(err)
 		}
 	}
 	verifyDishonour(t, f)
-	ctx := t.Context()
-	totalsQuery := ReceiptTotalsQuery{Store: p.store, Pack: p.Pack}
-	query := ReceiptRange{Source: paymentcontract.Source, BankAccount: receiptQueryBank,
-		FromOn: receiptQueryDay, ToOn: receiptQueryDay}
-	totals, err := totalsQuery.ReceiptTotals(ctx, query)
+}
+
+func assertReceiptTotals(t *testing.T, q ReceiptTotalsQuery, query ReceiptRange, currency string) {
+	t.Helper()
+	totals, err := q.ReceiptTotals(t.Context(), query)
 	if err != nil || totals.Source != query.Source || totals.BankAccount != query.BankAccount ||
-		totals.FromOn != query.FromOn || totals.ToOn != query.ToOn || totals.Currency != p.Pack.Currency ||
+		totals.FromOn != query.FromOn || totals.ToOn != query.ToOn || totals.Currency != currency ||
 		totals.Received != (ReceiptTotal{Count: 3, Sum: "300.00"}) ||
 		totals.Reversed != (ReceiptTotal{Count: 1, Sum: "100.00"}) {
 		t.Fatalf("totals = %+v, %v", totals, err)
 	}
-	empty, err := totalsQuery.ReceiptTotals(ctx, ReceiptRange{Source: paymentcontract.Source,
-		BankAccount: receiptQueryBank, FromOn: "2026-02-17", ToOn: "2026-02-17"})
-	if err != nil || empty.Received != (ReceiptTotal{Sum: "0.00"}) ||
-		empty.Reversed != (ReceiptTotal{Sum: "0.00"}) {
-		t.Fatalf("empty range totals = %+v, %v", empty, err)
-	}
-	otherBank, err := totalsQuery.ReceiptTotals(ctx, ReceiptRange{Source: paymentcontract.Source,
-		BankAccount: "refunds", FromOn: receiptQueryDay, ToOn: receiptQueryDay})
-	if err != nil || otherBank.Received.Count != 0 || otherBank.Reversed.Count != 0 {
-		t.Fatalf("other bank totals = %+v, %v", otherBank, err)
-	}
+}
 
-	referencesQuery := ReceiptReferencesQuery{Store: p.store, Pack: p.Pack}
-	pageQuery := ReceiptDay{Source: paymentcontract.Source, BankAccount: receiptQueryBank,
-		Day: receiptQueryDay, Limit: 10}
+func assertNoReceiptTotals(t *testing.T, q ReceiptTotalsQuery) {
+	t.Helper()
+	for _, query := range []ReceiptRange{
+		{Source: paymentcontract.Source, BankAccount: receiptQueryBank,
+			FromOn: "2026-02-17", ToOn: "2026-02-17"},
+		{Source: paymentcontract.Source, BankAccount: "refunds",
+			FromOn: receiptQueryDay, ToOn: receiptQueryDay},
+	} {
+		totals, err := q.ReceiptTotals(t.Context(), query)
+		if err != nil || totals.Received != (ReceiptTotal{Sum: "0.00"}) ||
+			totals.Reversed != (ReceiptTotal{Sum: "0.00"}) {
+			t.Fatalf("no totals for %+v = %+v, %v", query, totals, err)
+		}
+	}
+}
+
+func assertReceiptReferencePages(t *testing.T, q ReceiptReferencesQuery) {
+	t.Helper()
 	want := []ReceiptEvidence{
 		{Kind: ReceiptEvidenceKindReceipt, Reference: "PAY-1"},
 		{Kind: ReceiptEvidenceKindReversal, Reference: "PAY-1"},
 		{Kind: ReceiptEvidenceKindReceipt, Reference: "PAY-2"},
 		{Kind: ReceiptEvidenceKindReceipt, Reference: "PAY-3"},
 	}
-	all, err := referencesQuery.ReceiptReferences(ctx, pageQuery)
-	if err != nil || !slices.Equal(all.References, want) || all.NextCursor != "" {
-		t.Fatalf("all references = %+v, %v", all, err)
-	}
-	first, err := referencesQuery.ReceiptReferences(ctx, ReceiptDay{Source: pageQuery.Source,
-		BankAccount: pageQuery.BankAccount, Day: pageQuery.Day, Limit: 2})
-	if err != nil || !slices.Equal(first.References, want[:2]) || first.NextCursor == "" {
+	pageQuery := ReceiptDay{Source: paymentcontract.Source, BankAccount: receiptQueryBank,
+		Day: receiptQueryDay, Limit: 10}
+	assertReceiptReferencePage(t, q, pageQuery, want)
+	firstQuery := pageQuery
+	firstQuery.Limit = 2
+	first, err := q.ReceiptReferences(t.Context(), firstQuery)
+	if err != nil || first.NextCursor == "" || !slices.Equal(first.References, want[:2]) {
 		t.Fatalf("first page = %+v, %v", first, err)
 	}
-	second, err := referencesQuery.ReceiptReferences(ctx, ReceiptDay{Source: pageQuery.Source,
-		BankAccount: pageQuery.BankAccount, Day: pageQuery.Day, Cursor: first.NextCursor, Limit: 2})
-	if err != nil || !slices.Equal(second.References, want[2:]) || second.NextCursor != "" {
-		t.Fatalf("second page = %+v, %v", second, err)
-	}
-	none, err := referencesQuery.ReceiptReferences(ctx, ReceiptDay{Source: pageQuery.Source,
-		BankAccount: pageQuery.BankAccount, Day: "2026-02-17", Limit: 10})
-	if err != nil || len(none.References) != 0 || none.NextCursor != "" {
-		t.Fatalf("empty references = %+v, %v", none, err)
-	}
+	secondQuery := firstQuery
+	secondQuery.Cursor = first.NextCursor
+	assertReceiptReferencePage(t, q, secondQuery, want[2:])
+	noneQuery := pageQuery
+	noneQuery.Day = "2026-02-17"
+	assertReceiptReferencePage(t, q, noneQuery, []ReceiptEvidence{})
+}
 
-	cancelled, cancel := context.WithCancel(ctx)
+func assertReceiptReferencePage(t *testing.T, q ReceiptReferencesQuery, query ReceiptDay,
+	want []ReceiptEvidence,
+) {
+	t.Helper()
+	page, err := q.ReceiptReferences(t.Context(), query)
+	if err != nil || !slices.Equal(page.References, want) || page.NextCursor != "" {
+		t.Fatalf("reference page %+v = %+v, %v", query, page, err)
+	}
+}
+
+func assertCancelledReceiptQueries(t *testing.T, totals ReceiptTotalsQuery,
+	references ReceiptReferencesQuery, query ReceiptRange,
+) {
+	t.Helper()
+	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := totalsQuery.ReceiptTotals(cancelled, query); !errors.Is(err, ErrBalanceUnavailable) {
+	if _, err := totals.ReceiptTotals(cancelled, query); !errors.Is(err, ErrBalanceUnavailable) {
 		t.Fatalf("cancelled totals = %v", err)
 	}
-	if _, err := referencesQuery.ReceiptReferences(cancelled, pageQuery); !errors.Is(err, ErrBalanceUnavailable) {
+	pageQuery := ReceiptDay{Source: query.Source, BankAccount: query.BankAccount,
+		Day: query.FromOn, Limit: 10}
+	if _, err := references.ReceiptReferences(cancelled, pageQuery); !errors.Is(err, ErrBalanceUnavailable) {
 		t.Fatalf("cancelled references = %v", err)
 	}
 }
