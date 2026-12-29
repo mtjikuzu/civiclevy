@@ -83,6 +83,8 @@ info:
     - `mode_sunset`
     - `till_already_open`
     - `cashier_has_open_till`
+    - `operator_licence_expired`
+    - `operator_bond_expired`
     - `journal_lock_active`
     - `statement_already_loaded`
     - `statement_sequence_incomplete`
@@ -7338,6 +7340,100 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/refund-operators:
+    post:
+      operationId: post_api_v1_refund_operators
+      tags: [Payments]
+      summary: Register a refund operator
+      description: Registers a tourist refund operator with its licence, bond, disclosed commission and the principal that acts for it. An expired licence answers 409 operator_licence_expired and an expired bond answers 409 operator_bond_expired. A commission above the pack's maximum answers 422 commission_above_cap at /commission. Missing or malformed fields answer 422 with field pointers.
+      x-access-policy:
+        roles: [payments_officer, refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments and refund officers register a refund operator with its licence, bond, disclosed commission and acting principal.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateRefundOperatorRequest' }
+            example:
+              principal: principal-operator-1
+              licence_number: OP-123456
+              licence_valid_until: '2027-01-01'
+              bond_amount: '1000.00'
+              bond_expires_on: '2027-01-01'
+              commission: '0.10'
+      responses:
+        '201':
+          description: Registered refund operator
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundOperator' }
+              example:
+                reference: operator-example1234
+                principal: principal-operator-1
+                licence_number: OP-123456
+                licence_valid_until: '2027-01-01'
+                bond_amount: '1000.00'
+                bond_expires_on: '2027-01-01'
+                commission: '0.10'
+                commission_cap: '0.10'
+                exit_stamp_to_payout_days: null
+                pack_exit_window_days: 90
+                within_pack_window: null
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/refund-operators/{operator}:
+    get:
+      operationId: get_api_v1_refund_operators_operator
+      tags: [Payments]
+      summary: Read one refund operator
+      description: Returns one registered refund operator with its licence, bond, disclosed commission, commission cap, observed time from exit stamp to payout and whether that time is within the pack's exit window days. The observed timing fields are null until paid claims exist.
+      parameters:
+        - { name: operator, in: path, required: true, schema: { type: string }, example: operator-example1234 }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff roles read a refund operator and its observed time from exit stamp to payout against the pack's exit window days.
+      responses:
+        '200':
+          description: Registered refund operator
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundOperator' }
+              example:
+                reference: operator-example1234
+                principal: principal-operator-1
+                licence_number: OP-123456
+                licence_valid_until: '2027-01-01'
+                bond_amount: '1000.00'
+                bond_expires_on: '2027-01-01'
+                commission: '0.10'
+                commission_cap: '0.10'
+                exit_stamp_to_payout_days: 12
+                pack_exit_window_days: 90
+                within_pack_window: true
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-reports/{kind}:
     get:
@@ -17704,6 +17800,35 @@ components:
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    CreateRefundOperatorRequest:
+      type: object
+      required: [principal, licence_number, licence_valid_until, bond_amount, bond_expires_on, commission]
+      additionalProperties: false
+      properties:
+        principal: { type: string, description: The principal that acts for the operator. }
+        licence_number: { type: string, description: The operator's licence number. }
+        licence_valid_until: { type: string, format: date, description: Last day the licence is valid (inclusive). }
+        bond_amount: { type: string, description: Positive bond amount at the pack scale. }
+        bond_expires_on: { type: string, format: date, description: Last day the bond is valid (inclusive). }
+        commission: { type: string, description: Disclosed commission share (for example 0.10 means ten percent). }
+    RefundOperator:
+      type: object
+      required: [reference, principal, licence_number, licence_valid_until, bond_amount, bond_expires_on, commission, commission_cap, exit_stamp_to_payout_days, pack_exit_window_days, within_pack_window, revision, created_at, updated_at]
+      properties:
+        reference: { type: string }
+        principal: { type: string }
+        licence_number: { type: string }
+        licence_valid_until: { type: string, format: date }
+        bond_amount: { type: string }
+        bond_expires_on: { type: string, format: date }
+        commission: { type: string }
+        commission_cap: { type: string }
+        exit_stamp_to_payout_days: { type: [integer, 'null'], minimum: 0, description: Observed aggregate days from exit stamp to payout; null before paid claims exist. }
+        pack_exit_window_days: { type: integer, minimum: 1, description: Pack exit window days. }
+        within_pack_window: { type: [boolean, 'null'], description: Whether the observed time is within the pack's exit window days; null when unobserved. }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     CashOfficePaymentRequest:
       type: object
       required: [mode, amount]
@@ -18066,6 +18191,8 @@ components:
         - mode_sunset
         - till_already_open
         - cashier_has_open_till
+        - operator_licence_expired
+        - operator_bond_expired
         - journal_lock_active
         - statement_already_loaded
         - statement_sequence_incomplete

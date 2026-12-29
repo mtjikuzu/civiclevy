@@ -475,6 +475,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `mode_sunset`
 - `till_already_open`
 - `cashier_has_open_till`
+- `operator_licence_expired`
+- `operator_bond_expired`
 - `journal_lock_active`
 - `statement_already_loaded`
 - `statement_sequence_incomplete`
@@ -856,6 +858,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payout-accounts/{account}/third-party-approval` | `post_api_v1_payout_accounts_account_third_party_approval` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
 | POST | `/api/v1/taxpayer-accounts/{account}/plan-simulations` | `post_api_v1_taxpayer_accounts_account_plan_simulations` |
+| POST | `/api/v1/refund-operators` | `post_api_v1_refund_operators` |
+| GET | `/api/v1/refund-operators/{operator}` | `get_api_v1_refund_operators_operator` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
@@ -1803,6 +1807,25 @@ obligation due on or before the day is outstanding (`returns_outstanding`, whose
 detail names the obligation), or when earlier plan defaults exceed the pack
 limit (`prior_default`). The schedule finances the arrears less the down payment
 in monthly instalments starting one month after the simulation day.
+## Refund operators
+
+Use `POST /api/v1/refund-operators` to register a tourist refund operator.
+The body names the acting `principal`, the `licence_number` and its inclusive
+`licence_valid_until` day, the positive `bond_amount` and its inclusive
+`bond_expires_on` day, and the disclosed `commission` share. A licence or bond
+that ended before the current statutory day answers `409` with
+`operator_licence_expired` or `operator_bond_expired`. A commission above the
+pack's `payments.touristRefunds.maximumOperatorCommission` answers `422` with
+`commission_above_cap` at `/commission`. Missing or malformed fields answer
+`422` with field pointers.
+
+`GET /api/v1/refund-operators/{operator}` returns one registered operator.
+The reply includes the pack's commission cap and exit window days, the
+operator's observed `exit_stamp_to_payout_days`, and whether that time is
+`within_pack_window`. Both observed timing fields are `null` until paid claims
+exist. An operator whose licence or bond has expired cannot submit a claim;
+the claim path checks the same expiry rules and answers `409` with
+`operator_licence_expired` or `operator_bond_expired`.
 
 ### Replace a verified account
 

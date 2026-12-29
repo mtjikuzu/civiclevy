@@ -397,6 +397,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == paymentsmodule.TouristClaimsPath ||
 		item.Path == paymentsmodule.RefundClaimsPath ||
 		item.Path == "/api/v1/payout-accounts" ||
+		item.Path == "/api/v1/refund-operators" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/nil-return" ||
 		item.Path == "/api/v1/obligations/{obligation}/prepopulated-returns" ||
@@ -639,6 +640,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"AgencyClaim":                       reflect.TypeOf(paymentsmodule.AgencyClaim{}),
 		"Till":                              reflect.TypeOf(paymentsmodule.Till{}),
 		tillSessionSchema:                   reflect.TypeOf(paymentsmodule.TillSession{}),
+		"RefundOperator":                    reflect.TypeOf(paymentsmodule.RefundOperator{}),
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
@@ -822,6 +824,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TillSessionTransitionRequest":          {reflect.TypeOf(paymentsmodule.TillSessionTransitionRequest{}), nil},
 		"TouristExitCheckRequest":               {reflect.TypeOf(paymentsmodule.TouristExitCheckRequest{}), []string{"verification_code", "residency_rule"}},
 		"TouristInspectionRequest":              {reflect.TypeOf(paymentsmodule.TouristInspectionRequest{}), []string{"decision"}},
+		"CreateRefundOperatorRequest":           {reflect.TypeOf(paymentsmodule.CreateRefundOperatorRequest{}), []string{"principal", "licence_number", "licence_valid_until", "bond_amount", "bond_expires_on", "commission"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},

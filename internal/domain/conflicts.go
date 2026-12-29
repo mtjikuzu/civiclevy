@@ -228,6 +228,8 @@ const (
 	ReasonDepartureOutsideWindow    Code = "departure_outside_window"
 	ReasonInspectionPending         Code = "inspection_pending"
 	ReasonResidencyRuleFailed       Code = "residency_rule_failed"
+	ReasonOperatorLicenceExpired    Code = "operator_licence_expired"
+	ReasonOperatorBondExpired       Code = "operator_bond_expired"
 
 	ReasonStatementSequenceIncomplete Code = "statement_sequence_incomplete"
 	ReasonUnexplainedDifference       Code = "unexplained_difference"
@@ -326,6 +328,7 @@ func AllConflictReasons() []Code {
 		ReasonWriteOffExtinguished, ReasonWriteOffAlreadyReinstated, ReasonModeSunset,
 		ReasonTillAlreadyOpen, ReasonCashierHasOpenTill,
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
+		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired,
 	}
 }
 

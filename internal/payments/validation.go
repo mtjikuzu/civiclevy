@@ -1,0 +1,76 @@
+package payments
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+)
+
+type fieldValidationError struct {
+	Issues []api.FieldError
+}
+
+func (e *fieldValidationError) Error() string {
+	return "validation failed"
+}
+
+func newFieldValidationError(issues ...api.FieldError) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	return &fieldValidationError{Issues: issues}
+}
+
+func writeValidationError(w http.ResponseWriter, r *http.Request, err error) bool {
+	var validation *fieldValidationError
+	if !errors.As(err, &validation) {
+		return false
+	}
+	api.WriteProblem(w, r, api.Problem{
+		Type: api.TypeBlank, Title: http.StatusText(http.StatusUnprocessableEntity),
+		Status: http.StatusUnprocessableEntity, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
+		Instance: api.RequestID(r.Context()), Errors: validation.Issues,
+	})
+	return true
+}
+
+func writePaymentError(w http.ResponseWriter, r *http.Request, err error) {
+	if writeValidationError(w, r, err) {
+		return
+	}
+	api.WriteErrorProblem(w, r, err)
+}
+
+func writePaymentJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func paymentPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusUnauthorized),
+			Status: http.StatusUnauthorized, Detail: api.SafeDetail(http.StatusUnauthorized),
+			Instance: api.RequestID(r.Context()),
+		})
+		return auth.Principal{}, false
+	}
+	return actor, true
+}
+
+func writePayoutError(w http.ResponseWriter, r *http.Request, err error) {
+	writePaymentError(w, r, err)
+}
+
+func writePayoutJSON(w http.ResponseWriter, status int, body any) {
+	writePaymentJSON(w, status, body)
+}
+
+func payoutAccountPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	return paymentPrincipal(w, r)
+}

@@ -108,6 +108,11 @@ func (h touristClaimHandler) refuse(w http.ResponseWriter, r *http.Request, err 
 }
 
 func (h touristClaimHandler) create(w http.ResponseWriter, r *http.Request) {
+	actor, _ := auth.PrincipalFrom(r.Context())
+	if err := refuseExpiredOperatorForPrincipal(r.Context(), h.db, h.pack, h.clock.Now(), actor.ID); err != nil {
+		h.refuse(w, r, err, nil)
+		return
+	}
 	var req TouristClaimRequest
 	if err := api.DecodeJSON(r, &req); err != nil {
 		api.WriteErrorProblem(w, r, err)
@@ -127,7 +132,7 @@ func (h touristClaimHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Location", TouristClaimsPath+"/"+claim.Reference)
-	writePayoutJSON(w, http.StatusCreated, claim)
+	writePaymentJSON(w, http.StatusCreated, claim)
 }
 
 func (h touristClaimHandler) checkSellers(ctx context.Context, lines []TouristInvoice) ([]api.FieldError, error) {
@@ -155,5 +160,5 @@ func (h touristClaimHandler) get(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, err)
 		return
 	}
-	writePayoutJSON(w, http.StatusOK, claim)
+	writePaymentJSON(w, http.StatusOK, claim)
 }
