@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
+// Tourist claim routes and versioned event identifiers.
 const (
 	TouristClaimsPath        = "/api/v1/tourist-claims"
 	TouristClaimPath         = TouristClaimsPath + "/{claim}"
