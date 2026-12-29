@@ -77,6 +77,14 @@ type PayoutAccountsPolicy struct {
 	AccountIdentifier    FormatSpec `json:"accountIdentifier,omitempty"`
 	Scheme               FormatSpec `json:"scheme,omitempty"`
 	VerificationAttempts int        `json:"verificationAttempts,omitempty"`
+	// ThirdPartyBases lists the bases accepted for a payout account whose
+	// holder is not the taxpayer. Empty means third parties are not allowed.
+	ThirdPartyBases []string `json:"thirdPartyBases,omitempty"`
+}
+
+// AllowsThirdPartyBasis reports whether basis is configured for third-party payout accounts.
+func (p PayoutAccountsPolicy) AllowsThirdPartyBasis(basis string) bool {
+	return slices.Contains(p.ThirdPartyBases, basis)
 }
 
 // DefaultPayoutAccountVerificationAttempts is the attempt limit used when a
@@ -198,8 +206,26 @@ func (p *Pack) checkPayoutAccounts() error {
 	if p.Payments.PayoutAccounts.VerificationAttempts < 0 {
 		return invalid("payments.payoutAccounts.verificationAttempts", reasonImpossibleRange)
 	}
+	if err := p.checkThirdPartyBases(); err != nil {
+		return err
+	}
 	const setting = "payments.payoutAccounts.format"
 	return checkFormat(setting, p.Payments.PayoutAccounts.resolvedFormat(), "")
+}
+
+func (p *Pack) checkThirdPartyBases() error {
+	const setting = "payments.payoutAccounts.thirdPartyBases"
+	seen := make(map[string]bool, len(p.Payments.PayoutAccounts.ThirdPartyBases))
+	for _, basis := range p.Payments.PayoutAccounts.ThirdPartyBases {
+		if !lowerCodePattern.MatchString(basis) {
+			return invalid(setting, "invalid third-party basis")
+		}
+		if seen[basis] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[basis] = true
+	}
+	return nil
 }
 
 func (p *Pack) checkMatching() error {

@@ -831,6 +831,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
 | POST | `/api/v1/payout-accounts/{account}/verification` | `post_api_v1_payout_accounts_account_verification` |
+| POST | `/api/v1/payout-accounts/{account}/third-party-approval` | `post_api_v1_payout_accounts_account_third_party_approval` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
@@ -1620,13 +1621,34 @@ The body names the `taxpayer_reference`, `account_identifier`, `holder_name`
 and `step_up_proof`. A step-up proof is a one-time code the taxpayer owner
 received on a contact channel on file. A missing proof, or a non-blank proof
 that no issued code matches, answers `409` with `step_up_required`. Only the
-taxpayer owner may register: an agent holding a mandate receives `403` with
-`owner_only`. A holder name that is not the taxpayer receives `409` with
-`third_party_not_allowed`. The identifier must match the pack's
-`payments.payoutAccounts.format`; otherwise the answer is `422` with
-`account_identifier_invalid` at `/account_identifier`. A missing holder name
-answers `422` with `holder_name_required` at `/holder_name`. A new account
-starts `unverified`.
+taxpayer owner registers online: an agent holding a mandate or another
+applicant receives `403` with `owner_only`. A holder name that is not the
+taxpayer registered online receives `409` with `third_party_not_allowed`. The
+identifier must match the pack's `payments.payoutAccounts.format`; otherwise
+the answer is `422` with `account_identifier_invalid` at
+`/account_identifier`. A missing holder name answers `422` with
+`holder_name_required` at `/holder_name`. A new account starts `unverified`.
+
+### Third-party accounts
+
+A payments officer with an active office may record an account whose holder
+is not the taxpayer at a branch through the same endpoint. The body adds a
+`basis` from the pack's `payments.payoutAccounts.thirdPartyBases` list and the
+evidence digest in `evidence_sha256` (64 hexadecimal digits). A missing or
+unconfigured basis answers `422` with `basis_required` at `/basis`. A missing
+or malformed digest answers `422` with `evidence_required` at
+`/evidence_sha256`. Online registration of a third-party holder is always
+refused with `409` `third_party_not_allowed`.
+
+The account keeps `third_party_approval_state` set to `pending` until two
+distinct payments officers approve it at
+`POST /api/v1/payout-accounts/{account}/third-party-approval` with no body.
+The schedule is pinned from `payments.approvals.third_party_account`. The
+recording maker receives `403` `maker_is_approver`; a caller without the
+payments role receives `403` `role_missing`; the same officer approving twice
+receives `409` `already_voted`. Read results show `third_party_basis` and the
+approval state. Verification is refused with `409` `third_party_not_allowed`
+until both officers have approved.
 
 `GET /api/v1/payout-accounts/{account}` and
 `GET /api/v1/taxpayers/{taxpayer_reference}/payout-accounts` return the
@@ -1657,7 +1679,8 @@ receive `403 role_missing`. An unsupported method returns
 Only recording a letter consumes an attempt. The reference pack allows
 three attempts per account. A further attempt after the
 `payments.payoutAccounts.verificationAttempts` limit returns
-`409 verification_attempts_exhausted`.
+`409 verification_attempts_exhausted`. A third-party account needs both
+officer approvals before it may be verified.
 
 ## Payment report snapshots
 

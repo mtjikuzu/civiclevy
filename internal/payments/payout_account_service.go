@@ -35,6 +35,7 @@ type PayoutAccountService struct {
 	registry RegistryFacts
 	stepUp   StepUp
 	writer   *audit.Writer
+	approval *ApprovalService
 }
 
 // NewPayoutAccountService builds the payout account service.
@@ -46,11 +47,13 @@ func NewPayoutAccountService(deps PayoutAccountDeps) *PayoutAccountService {
 	return &PayoutAccountService{
 		store: deps.Store, pack: deps.Pack, clock: deps.Clock,
 		registry: deps.Registry, stepUp: deps.StepUp, writer: writer,
+		approval: NewApprovalService(deps.Store, deps.Pack, deps.Clock),
 	}
 }
 
 func (s *PayoutAccountService) available() error {
-	if s == nil || s.store == nil || s.pack == nil || s.clock == nil || s.registry == nil || s.writer == nil {
+	if s == nil || s.store == nil || s.pack == nil || s.clock == nil ||
+		s.registry == nil || s.writer == nil || s.approval == nil {
 		return domain.ErrUnavailable
 	}
 	return nil
@@ -84,7 +87,9 @@ func (s *PayoutAccountService) isOfficer(actor auth.Principal) bool {
 }
 
 // Create registers a payout account owned by the taxpayer. Only the taxpayer
-// owner may register, and a third-party holder is refused.
+// owner may register online, and a third-party holder is refused. A payments
+// officer at a branch may instead record a third-party account with a pack
+// basis and evidence, pending two officer approvals.
 func (s *PayoutAccountService) Create(ctx context.Context, actor auth.Principal,
 	requestID string, req CreatePayoutAccountRequest,
 ) (PayoutAccount, error) {
@@ -97,15 +102,37 @@ func (s *PayoutAccountService) Create(ctx context.Context, actor auth.Principal,
 			Pointer: "/taxpayer_reference", Reason: "missing", Detail: "taxpayer_reference is required",
 		})
 	}
-	if ownerErr := s.authorizeOwner(ctx, actor, taxpayer); ownerErr != nil {
-		return PayoutAccount{}, ownerErr
+	if actor.ID == "" {
+		return PayoutAccount{}, domain.ErrForbidden
+	}
+	scope, err := s.registry.AccountScope(ctx, taxpayer, actor.ID)
+	if err != nil {
+		return PayoutAccount{}, err
+	}
+	if scope.Owner == "" {
+		return PayoutAccount{}, domain.ErrNotFound
+	}
+	owner := scope.Owner == actor.ID
+	if !owner && !s.canManagePayments(actor) {
+		return PayoutAccount{}, ownerOnlyError()
 	}
 	identifier, holder, issue := s.validateCreateRequest(req)
 	if issue != nil {
 		return PayoutAccount{}, issue
 	}
-	if err := s.requireSameHolder(ctx, taxpayer, holder); err != nil {
+	names, err := s.holderNames(ctx, taxpayer)
+	if err != nil {
 		return PayoutAccount{}, err
+	}
+	holderIsTaxpayer := len(names) == 0 || holderNameMatches(holder, names)
+	if !owner {
+		return s.createAsStaff(ctx, actor, requestID, createAsStaffInput{
+			taxpayer: taxpayer, holder: holder, identifier: identifier,
+			holderIsTaxpayer: holderIsTaxpayer, req: req,
+		})
+	}
+	if !holderIsTaxpayer {
+		return PayoutAccount{}, thirdPartyNotAllowed()
 	}
 	stepUpRef, err := s.verifyStepUp(ctx, actor.ID, req.StepUpProof)
 	if err != nil {
@@ -114,22 +141,25 @@ func (s *PayoutAccountService) Create(ctx context.Context, actor auth.Principal,
 	return s.insertAccount(ctx, actor, requestID, taxpayer, holder, identifier, stepUpRef)
 }
 
-func (s *PayoutAccountService) authorizeOwner(ctx context.Context, actor auth.Principal, taxpayer string) error {
-	if actor.ID == "" {
-		return domain.ErrForbidden
+type createAsStaffInput struct {
+	taxpayer         string
+	holder           string
+	identifier       string
+	holderIsTaxpayer bool
+	req              CreatePayoutAccountRequest
+}
+
+func (s *PayoutAccountService) createAsStaff(ctx context.Context, actor auth.Principal,
+	requestID string, in createAsStaffInput,
+) (PayoutAccount, error) {
+	if in.holderIsTaxpayer {
+		return PayoutAccount{}, ownerOnlyError()
 	}
-	scope, err := s.registry.AccountScope(ctx, taxpayer, actor.ID)
-	if err != nil {
-		return err
+	if strings.TrimSpace(string(actor.Office)) == "" {
+		return PayoutAccount{}, domain.NewForbidden(domain.ReasonOfficeScope, "/office",
+			"Third-party registration requires an active office.")
 	}
-	if scope.Owner == "" {
-		return domain.ErrNotFound
-	}
-	if scope.Owner != actor.ID {
-		return domain.NewForbidden(domain.ReasonOwnerOnly, "/taxpayer_reference",
-			"only the taxpayer owner may register a payout account")
-	}
-	return nil
+	return s.insertThirdParty(ctx, actor, requestID, in)
 }
 
 func (s *PayoutAccountService) validateCreateRequest(req CreatePayoutAccountRequest) (string, string, error) {
@@ -151,20 +181,22 @@ func (s *PayoutAccountService) validateCreateRequest(req CreatePayoutAccountRequ
 	return identifier, holder, newPayoutValidationError(issues...)
 }
 
-func (s *PayoutAccountService) requireSameHolder(ctx context.Context, taxpayer, holder string) error {
+func ownerOnlyError() error {
+	return domain.NewForbidden(domain.ReasonOwnerOnly, "/taxpayer_reference",
+		"only the taxpayer owner may register a payout account")
+}
+
+func thirdPartyNotAllowed() error {
+	return domain.NewConflict(domain.ReasonThirdPartyNotAllowed, "/holder_name",
+		"payout account holder must be the taxpayer unless recorded at a branch with a pack basis and two approvals")
+}
+
+func (s *PayoutAccountService) holderNames(ctx context.Context, taxpayer string) ([]string, error) {
 	holderFacts, ok := s.registry.(AccountHolderNamesFacts)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	names, err := holderFacts.AccountHolderNames(ctx, taxpayer)
-	if err != nil {
-		return err
-	}
-	if len(names) > 0 && !holderNameMatches(holder, names) {
-		return domain.NewConflict(domain.ReasonThirdPartyNotAllowed, "/holder_name",
-			"payout account holder must be the taxpayer")
-	}
-	return nil
+	return holderFacts.AccountHolderNames(ctx, taxpayer)
 }
 
 func (s *PayoutAccountService) verifyStepUp(ctx context.Context, actor domain.PrincipalID, proof string) (string, error) {
@@ -189,7 +221,9 @@ func (s *PayoutAccountService) insertAccount(ctx context.Context, actor auth.Pri
 		AccountIdentifierLastFour: payoutIdentifierLastFour(identifier),
 		AccountIdentifierLength:   utf8.RuneCountInString(identifier),
 		State:                     PayoutAccountStateUnverified, StepUpReference: stepUpRef,
-		PackVersion: s.pack.Edition, Revision: 1, CreatedAt: now, UpdatedAt: now,
+		PackVersion:             s.pack.Edition,
+		ThirdPartyApprovalState: ThirdPartyApprovalNotRequired,
+		Revision:                1, CreatedAt: now, UpdatedAt: now,
 	}
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		key := store.ProfileKey(tx)
@@ -213,12 +247,16 @@ func (s *PayoutAccountService) insertAccount(ctx context.Context, actor auth.Pri
 func (s *PayoutAccountService) writeCreateHistory(ctx context.Context, tx pgx.Tx,
 	actor auth.Principal, requestID string, row storedPayoutAccount,
 ) error {
+	changed := []string{payoutAccountIdentifier, payoutAccountHolderName, payoutAccountStateField}
+	if row.ThirdParty {
+		changed = append(changed, thirdPartyBasisField, thirdPartyApprovalField)
+	}
 	return WriteHistory(ctx, tx, s.writer, HistoryChange{
 		Record: audit.HistoryRecord{
 			Target: row.Reference, TargetKind: payoutAccountTargetKind, TargetRevision: row.Revision,
 			Action: payoutAccountRegistered, Actor: actor.ID, Office: string(actor.Office),
 			Outcome: audit.OutcomeSuccess, PreviousState: "", NextState: row.State,
-			ChangedFields: []string{payoutAccountIdentifier, payoutAccountHolderName, payoutAccountStateField},
+			ChangedFields: changed,
 			Purpose:       payoutAccountPurpose, BasisReference: s.pack.Edition,
 			Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
 			TaxpayerReference: row.Taxpayer,

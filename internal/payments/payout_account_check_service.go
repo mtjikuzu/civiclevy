@@ -55,6 +55,10 @@ func (s *PayoutAccountService) applyVerification(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return PayoutAccount{}, err
 	}
+	if row.ThirdParty && row.ThirdPartyApprovalState != ThirdPartyApprovalApproved {
+		return PayoutAccount{}, domain.NewConflict(domain.ReasonThirdPartyNotAllowed,
+			thirdPartyApprovalPointer, "The third-party account needs two officer approvals before verification.")
+	}
 	action := payoutCheckConfirmed
 	changed := []string{payoutAccountStateField, "decision"}
 	if next == PayoutAccountStateVerifying {

@@ -14,11 +14,14 @@ Payments owns money coming in and money going out. It is the settlement owner th
 
 ## Payout accounts
 
-Only the taxpayer owner registers a payout account. The request carries the
-account identifier, the holder name and a step-up proof. A proof is a one-time
-code the owner received on a contact channel on file. Payments checks it
-through the `StepUp` port and never accepts the registration stub that accepts
-any non-blank text. A holder that is not the taxpayer is refused.
+The taxpayer owner registers an account online with the account identifier,
+holder name and a step-up proof. A proof is a one-time code the owner received
+on a contact channel on file. Payments checks it through the `StepUp` port and
+never accepts the registration stub that accepts any non-blank text. Online
+registration of a holder that is not the taxpayer is refused. A payments
+officer at a branch may record such an account with a pack basis and evidence
+digest; it needs two officer approvals from the pack's `third_party_account`
+schedule before verification.
 
 The pack's `payments.payoutAccounts` scheme validates the identifier. Payments
 seals the full identifier with `protected.Seal`, indexes it with

@@ -6780,14 +6780,14 @@ paths:
       operationId: post_api_v1_payout_accounts
       tags: [Payments]
       summary: Register a taxpayer payout account
-      description: Registers a payout account owned by the taxpayer and moves it to unverified. Only the taxpayer owner may register; an agent holding a mandate, another applicant or staff receives 403 owner_only or role_missing. A missing or unknown step-up proof answers 409 step_up_required. A holder name that is not the taxpayer is refused with 409 third_party_not_allowed. An identifier outside the pack's payments.payoutAccounts format answers 422 account_identifier_invalid at /account_identifier; a missing holder name answers 422 holder_name_required at /holder_name. The identifier is sealed at rest and reads show only its last four characters.
+      description: Registers a payout account owned by the taxpayer and moves it to unverified. The taxpayer applicant owner registers online with a step-up proof. A payments officer with an active office may instead record a third-party account at a branch by sending a basis from the pack's payments.payoutAccounts.thirdPartyBases list and the SHA-256 digest of evidence; it starts pending two officer approvals. A holder name that is not the taxpayer registered online is refused with 409 third_party_not_allowed. A missing or unconfigured basis answers 422 basis_required at /basis; missing or malformed evidence answers 422 evidence_required at /evidence_sha256. A missing or unknown step-up proof on an online registration answers 409 step_up_required. An identifier outside the pack's payments.payoutAccounts format answers 422 account_identifier_invalid at /account_identifier; a missing holder name answers 422 holder_name_required at /holder_name. The identifier is sealed at rest and reads show only its last four characters.
       x-access-policy:
-        roles: [applicant]
-        ownership: owner
+        roles: [applicant, payments_officer]
+        ownership: owner_or_branch_staff
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: Only the taxpayer applicant owner registers a payout account. An agent holding a mandate, another applicant or staff receives 403 owner_only or role_missing.
+        description: The taxpayer applicant owner registers online, or a payments officer with an active office records a third-party account at a branch. An agent holding a mandate or another applicant receives 403 owner_only.
       requestBody:
         required: true
         content:
@@ -6914,6 +6914,53 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payout-accounts/{account}/third-party-approval:
+    post:
+      operationId: post_api_v1_payout_accounts_account_third_party_approval
+      tags: [Payments]
+      summary: Approve a third-party payout account
+      description: |
+        Records one payments officer approval against the third-party_account
+        schedule pinned when the branch recorded the account. Two distinct
+        officers must approve before the account may be verified. A caller
+        without the role receives 403 role_missing; the recording maker
+        receives 403 maker_is_approver; a repeat approval by the same officer
+        answers 409 already_voted. Approving a taxpayer-owned or already
+        approved account answers 409 invalid_state.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: payout-example1234 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: Two different payments officers approve a third-party payout account recorded at a branch with a pack basis and evidence. The maker receives 403 maker_is_approver; a caller without the role receives 403 role_missing.
+      responses:
+        '200':
+          description: Payout account after the approval step
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutAccount' }
+              example:
+                reference: payout-example1234
+                account_reference: payout-example1234
+                taxpayer_reference: taxpayer-example1234
+                account_identifier: '********0001'
+                account_identifier_last_four: '0001'
+                holder_name: Example Holder
+                state: unverified
+                third_party_basis: estate
+                third_party_approval_state: approved
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:05:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{taxpayer_reference}/payout-accounts:
     get:
@@ -16999,8 +17046,10 @@ components:
       properties:
         taxpayer_reference: { type: string, description: Taxpayer reference owned by the calling principal. }
         account_identifier: { type: string, description: Payout account identifier in the payments.payoutAccounts pack format. }
-        holder_name: { type: string, description: Account holder name; must be the taxpayer. }
+        holder_name: { type: string, description: Account holder name; must be the taxpayer for online registration. }
         step_up_proof: { type: string, writeOnly: true, description: One-time code the owner received on a contact channel on file. }
+        basis: { type: string, description: 'Third-party basis for a branch-recorded account from payments.payoutAccounts.thirdPartyBases.' }
+        evidence_sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the third-party evidence. }
     PayoutAccountVerificationRequest:
       type: object
       required: [method, evidence_sha256]
@@ -17020,6 +17069,8 @@ components:
         account_identifier_last_four: { type: string, description: Last four characters of the account identifier. }
         holder_name: { type: string }
         state: { type: string, enum: [unverified, verifying, verified, rejected, failed] }
+        third_party_basis: { type: string, description: 'Pack basis recorded at a branch when the holder is not the taxpayer.' }
+        third_party_approval_state: { type: string, enum: [pending, approved], description: Third-party approval state for a branch-recorded account. }
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
