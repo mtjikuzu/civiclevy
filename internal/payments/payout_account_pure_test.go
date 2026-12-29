@@ -138,6 +138,8 @@ func TestPayoutAccountValidationErrorAndChannel(t *testing.T) {
 	}
 }
 
+const payoutVerificationTestPath = "/api/v1/payout-accounts/payout-1/verification"
+
 func TestPayoutAccountHandlerMethodPrincipalAndDecodeFailures(t *testing.T) {
 	t.Parallel()
 	h := NewPayoutAccountHandler(nil)
@@ -149,6 +151,9 @@ func TestPayoutAccountHandlerMethodPrincipalAndDecodeFailures(t *testing.T) {
 		actor  bool
 		want   int
 	}{
+		{"verification method", http.MethodGet, payoutVerificationTestPath, "", false, http.StatusMethodNotAllowed},
+		{"verification missing principal", http.MethodPost, payoutVerificationTestPath, "{}", false, http.StatusUnauthorized},
+		{"verification bad json", http.MethodPost, payoutVerificationTestPath, "{", true, http.StatusBadRequest},
 		{"collection method", http.MethodGet, PayoutAccountsPath, "", false, http.StatusMethodNotAllowed},
 		{"item method", http.MethodPost, "/api/v1/payout-accounts/payout-1", "", false, http.StatusMethodNotAllowed},
 		{"list method", http.MethodPost, "/api/v1/taxpayers/taxpayer-1/payout-accounts", "", false, http.StatusMethodNotAllowed},
@@ -180,6 +185,7 @@ func TestPayoutAccountHandlerServiceErrors(t *testing.T) {
 	cases := []struct {
 		method, path, body string
 	}{
+		{http.MethodPost, payoutVerificationTestPath, "{}"},
 		{http.MethodPost, PayoutAccountsPath, `{"taxpayer_reference":"t","account_identifier":"PAYOUT000001","holder_name":"Ada"}`},
 		{http.MethodGet, "/api/v1/payout-accounts/payout-1", ""},
 		{http.MethodGet, "/api/v1/taxpayers/taxpayer-1/payout-accounts", ""},

@@ -32,6 +32,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00006_liability_fact.sql",
 		"00007_payout_account.sql",
 		"00008_report_snapshot.sql",
+		"00012_payout_account_check.sql",
 		"00016_tourist_claim.sql",
 	}
 	assertMigrationNames(t, entries, want)
@@ -213,6 +214,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.report_snapshot", "INSERT", true},
 		{"payments.report_snapshot", "UPDATE", true},
 		{"payments.report_snapshot", "DELETE", false},
+		{"payments.payout_account_check", "SELECT", true},
+		{"payments.payout_account_check", "INSERT", true},
+		{"payments.payout_account_check", "UPDATE", false},
+		{"payments.payout_account_check", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -227,6 +232,11 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		`SELECT has_column_privilege($1, 'payments.approval', 'state', 'UPDATE')`,
 		payments.RuntimeRole) {
 		t.Fatal("Payments role cannot close payments.approval")
+	}
+	if queryBool(t, admin,
+		`SELECT has_column_privilege($1, 'payments.payout_account_check', 'evidence_sha256', 'UPDATE')`,
+		payments.RuntimeRole) {
+		t.Fatal("Payments role can change a recorded letter digest")
 	}
 }
 

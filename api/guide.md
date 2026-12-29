@@ -515,6 +515,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `maintenance_request_open`
 - `bank_confirmation_required`
 - `account_reference_sequence_exhausted`
+- `verification_attempts_exhausted`
 - `closure_already_pending`
 - `confirmation_required`
 - `closure_paused`
@@ -826,6 +827,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
+| POST | `/api/v1/payout-accounts/{account}/verification` | `post_api_v1_payout_accounts_account_verification` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
@@ -1602,6 +1604,29 @@ full identifier is sealed at rest and kept in clear nowhere. Reading it in
 clear is a protected read and leaves an audit record. The owner, an agent
 whose mandate covers the taxpayer, or staff may read the masked account;
 another applicant receives `404`.
+
+### Verify a bank letter
+
+Both officers use `POST /api/v1/payout-accounts/{account}/verification`.
+The first officer sends `method` set to `bank_letter` and the letter's SHA-256
+digest in `evidence_sha256` (64 hexadecimal digits). Omit `decision` to start
+an attempt. An `unverified` or `rejected` account becomes `verifying`.
+
+A different officer sends the same method and digest with `decision` set to
+`verified` or `rejected`. Each successful call returns the masked account
+with its new state. A different digest returns `409 evidence_conflict` and
+leaves the check pending.
+
+The officer who recorded the letter receives `403 maker_is_approver` for
+either decision. Callers without the pack's `manage_payments` permission
+receive `403 role_missing`. An unsupported method returns
+`422 method_not_allowed` at `/method`. A missing or malformed digest returns
+`422 evidence_required` at `/evidence_sha256`.
+
+Only recording a letter consumes an attempt. The reference pack allows
+three attempts per account. A further attempt after the
+`payments.payoutAccounts.verificationAttempts` limit returns
+`409 verification_attempts_exhausted`.
 
 ## Payment report snapshots
 

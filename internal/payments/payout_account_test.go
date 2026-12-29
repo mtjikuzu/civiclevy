@@ -16,7 +16,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
-	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
@@ -75,14 +74,7 @@ func (s payoutTestStepUp) VerifyStepUp(_ context.Context, _ domain.PrincipalID, 
 
 func payoutTestRuntime(t *testing.T) (*Store, *countrypack.Pack, clock.Clock) {
 	t.Helper()
-	st, err := OpenStore(t.Context(), storetest.MigratedURL(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(st.Close)
-	if err := st.Init(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	st := openHistoryStore(t)
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 	pack, err := testpack.Default(c)
 	if err != nil {

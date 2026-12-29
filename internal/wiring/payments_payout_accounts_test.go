@@ -64,8 +64,8 @@ func TestPayoutAccountRoutesWiring(t *testing.T) {
 	if routes := payoutAccountRoutes(nil, nil, c, registry, stepUp); routes != nil {
 		t.Fatalf("nil store routes = %v", routes)
 	}
-	if routes := payoutAccountRoutes(new(store.Store), nil, c, registry, stepUp); len(routes) != 3 {
-		t.Fatalf("payout routes = %d, want 3", len(routes))
+	if routes := payoutAccountRoutes(new(store.Store), nil, c, registry, stepUp); len(routes) != 4 {
+		t.Fatalf("payout routes = %d, want 4", len(routes))
 	}
 	if routes := payoutAccountRoutes(new(store.Store), nil, nil, registry, stepUp); routes != nil {
 		t.Fatalf("nil clock routes = %v", routes)

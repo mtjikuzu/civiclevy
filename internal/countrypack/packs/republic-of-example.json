@@ -385,7 +385,8 @@
         "segments": [
           { "kind": "alnum", "length": 12 }
         ]
-      }
+      },
+      "verificationAttempts": 3
     },
     "risk": {
       "thresholds": {

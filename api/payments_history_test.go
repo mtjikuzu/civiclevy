@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -66,9 +67,10 @@ func TestPaymentsRouteHistoryGuardNamesMissingRoute(t *testing.T) {
 func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[string]bool {
 	t.Helper()
 	scenarios := map[string]func(*testing.T) bool{
-		"POST /api/v1/cash-office/payments": cashOfficePaymentHistoryScenario,
-		"POST /api/v1/tourist-claims":       observeTouristClaimHistory,
-		"POST /api/v1/payout-accounts":      observePayoutAccountRegistrationHistory,
+		"POST /api/v1/cash-office/payments":            cashOfficePaymentHistoryScenario,
+		"POST /api/v1/tourist-claims":                  observeTouristClaimHistory,
+		"POST /api/v1/payout-accounts":                 observePayoutAccountRegistrationHistory,
+		"POST /api/v1/payout-accounts/{}/verification": observePayoutAccountVerificationHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -114,26 +116,82 @@ func cashOfficePaymentHistoryScenario(t *testing.T) bool {
 
 func observePayoutAccountRegistrationHistory(t *testing.T) bool {
 	t.Helper()
-	env := newTestEnv(t, map[string]auth.Principal{
-		"owner": {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
-	})
-	seedPaymentTaxpayer(t, env)
-
-	body := `{"taxpayer_reference":"taxpayer-payout","account_identifier":"PAYOUT000001","holder_name":"Ada Lovelace","step_up_proof":"123456"}`
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/payout-accounts", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(auth.SyntheticPrincipalHeader, "owner")
-	rec := httptest.NewRecorder()
-	env.server.ServeHTTP(rec, req)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("payout account registration status = %d; body=%s", rec.Code, rec.Body.String())
-	}
+	env, _ := registerPayoutForHistory(t)
 	var count int
 	if err := env.db.QueryRow(t.Context(),
 		`SELECT count(*) FROM history_record WHERE target_kind = 'payout_account' AND action = 'payout_account_registered'`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count == 1
+}
+
+func observePayoutAccountVerificationHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := registerPayoutForHistory(t)
+	path := "/api/v1/payout-accounts/" + account
+	const letter = `{"method":"bank_letter","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
+	verify := func(token, body string, status int) string {
+		return payoutHistoryRequest(t, env, token, path+"/verification", letter+body+"}", status)
+	}
+	verify("maker", "", http.StatusOK)
+	const decision = `,"decision":"verified"`
+	if body := verify("maker", decision, http.StatusForbidden); !strings.Contains(body, "maker_is_approver") {
+		t.Fatalf("self-confirmation problem = %s", body)
+	}
+	verify("checker", decision, http.StatusOK)
+	body := payoutHistoryRequest(t, env, "owner", path, "", http.StatusOK)
+	var read struct {
+		State string `json:"state"`
+	}
+	if json.Unmarshal([]byte(body), &read) != nil || read.State != "verified" {
+		t.Fatalf("owner read after confirmation = %s", body)
+	}
+	var recorded, confirmed int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE action = 'payout_account_verification_recorded'),
+		count(*) FILTER (WHERE action = 'payout_account_verification_confirmed')
+		FROM history_record WHERE target_kind = 'payout_account' AND target = $1`, account).Scan(&recorded, &confirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recorded == 1 && confirmed == 1
+}
+
+func payoutHistoryRequest(t *testing.T, env *testEnv, token, path, body string, status int) string {
+	t.Helper()
+	method := http.MethodPost
+	if body == "" {
+		method = http.MethodGet
+	}
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.SyntheticPrincipalHeader, token)
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != status {
+		t.Fatalf("%s %s as %s = %d %s, want %d", method, path, token, rec.Code, rec.Body, status)
+	}
+	return rec.Body.String()
+}
+
+func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		"owner":   {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
+		"maker":   {ID: "principal-maker", Roles: []auth.Role{"payments_officer"}},
+		"checker": {ID: "principal-checker", Roles: []auth.Role{"payments_officer"}},
+	})
+	seedPaymentTaxpayer(t, env)
+
+	body := `{"taxpayer_reference":"taxpayer-payout","account_identifier":"PAYOUT000001","holder_name":"Ada Lovelace","step_up_proof":"123456"}`
+	response := payoutHistoryRequest(t, env, "owner", "/api/v1/payout-accounts", body, http.StatusCreated)
+	var created struct {
+		Reference string `json:"reference"`
+	}
+	if json.Unmarshal([]byte(response), &created) != nil || created.Reference == "" {
+		t.Fatalf("payout account registration = %s", response)
+	}
+	return env, created.Reference
 }
 
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {

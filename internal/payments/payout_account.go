@@ -3,6 +3,9 @@ package payments
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -14,15 +17,18 @@ import (
 
 // Payout account API paths.
 const (
-	PayoutAccountsPath         = "/api/v1/payout-accounts"
-	PayoutAccountPath          = "/api/v1/payout-accounts/{account}"
-	TaxpayerPayoutAccountsPath = "/api/v1/taxpayers/{taxpayer_reference}/payout-accounts"
+	PayoutAccountsPath            = "/api/v1/payout-accounts"
+	PayoutAccountPath             = "/api/v1/payout-accounts/{account}"
+	PayoutAccountVerificationPath = "/api/v1/payout-accounts/{account}/verification"
+	TaxpayerPayoutAccountsPath    = "/api/v1/taxpayers/{taxpayer_reference}/payout-accounts"
 )
 
 // Payout account lifecycle states.
 const (
 	PayoutAccountStateUnverified = "unverified"
+	PayoutAccountStateVerifying  = "verifying"
 	PayoutAccountStateVerified   = "verified"
+	PayoutAccountStateRejected   = "rejected"
 	PayoutAccountStateFailed     = "failed"
 )
 
@@ -34,7 +40,74 @@ const (
 	payoutAccountHolderName = "holder_name"
 	payoutAccountRegistered = "payout_account_registered"
 	payoutAccountReadID     = "payout_account_identifier_read"
+	payoutCheckRecorded     = "payout_account_verification_recorded"
+	payoutCheckConfirmed    = "payout_account_verification_confirmed"
+
+	payoutVerificationEvidencePointer = "/evidence_sha256"
+	payoutAccountStateField           = "state"
 )
+
+var payoutAccountTransitions = map[string][]string{
+	PayoutAccountStateUnverified: {PayoutAccountStateVerifying},
+	PayoutAccountStateVerifying:  {PayoutAccountStateVerified, PayoutAccountStateRejected},
+	PayoutAccountStateRejected:   {PayoutAccountStateVerifying},
+}
+
+func payoutAccountMove(from, state string) bool {
+	return slices.Contains(payoutAccountTransitions[from], state)
+}
+
+// PayoutAccountVerificationRequest records a bank letter or confirms one.
+type PayoutAccountVerificationRequest struct {
+	Method         string `json:"method"`
+	EvidenceSHA256 string `json:"evidence_sha256"`
+	Decision       string `json:"decision,omitempty"`
+}
+
+func (req PayoutAccountVerificationRequest) normalized() PayoutAccountVerificationRequest {
+	req.Method = strings.TrimSpace(req.Method)
+	req.EvidenceSHA256 = strings.ToLower(strings.TrimSpace(req.EvidenceSHA256))
+	req.Decision = strings.TrimSpace(req.Decision)
+	return req
+}
+
+func (req PayoutAccountVerificationRequest) transition(state string) (string, error) {
+	var issues []api.FieldError
+	if req.Method != "bank_letter" {
+		issues = append(issues, api.FieldError{
+			Pointer: "/method", Reason: "method_not_allowed",
+			Detail: "Only the bank letter method is available for verification.",
+		})
+	}
+	if digest, err := hex.DecodeString(req.EvidenceSHA256); err != nil || len(digest) != sha256.Size {
+		issues = append(issues, api.FieldError{
+			Pointer: payoutVerificationEvidencePointer, Reason: "evidence_required",
+			Detail: "Supply the 64-digit hexadecimal SHA-256 hash of the bank letter.",
+		})
+	}
+	if len(issues) > 0 {
+		return "", newPayoutValidationError(issues...)
+	}
+	if len(payoutAccountTransitions[state]) == 0 {
+		return "", payoutAccountStateConflict()
+	}
+	next := req.Decision
+	if next == "" {
+		next = PayoutAccountStateVerifying
+	}
+	if !payoutAccountMove(state, next) || req.Decision == PayoutAccountStateVerifying {
+		return "", newPayoutValidationError(api.FieldError{
+			Pointer: "/decision", Reason: string(domain.CodeInvalid),
+			Detail: "Omit the decision when recording a letter. Choose verified or rejected to confirm it.",
+		})
+	}
+	return next, nil
+}
+
+func payoutAccountStateConflict() error {
+	return domain.NewConflict(domain.ReasonInvalidState, "/state",
+		"This verification step is unavailable in the account's current state.")
+}
 
 // StepUp is the Payments port for verifying a step-up proof.
 type StepUp interface {
