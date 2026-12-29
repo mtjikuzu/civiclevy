@@ -87,7 +87,7 @@ func TestNewPayoutAccountCheckReference(t *testing.T) {
 	if !strings.HasPrefix(first, "payoutcheck-") || len(first) == len("payoutcheck-") {
 		t.Fatalf("check reference = %q", first)
 	}
-	if second := newPayoutAccountCheckReference(); second == first {
+	if newPayoutAccountCheckReference() == first {
 		t.Fatalf("check references repeated = %q", first)
 	}
 }
