@@ -319,18 +319,22 @@ func TestPayoutAccountHandlerHTTP(t *testing.T) {
 	})
 }
 
-func TestPayoutAccountServiceErrorBranches(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
+func payoutServiceFactory(t *testing.T) func(RegistryFacts, StepUp) *PayoutAccountService {
+	t.Helper()
 	st, pack, c := payoutTestRuntime(t)
-	stepUp := payoutTestStepUp{valid: payoutTestCode}
-	service := func(registry RegistryFacts, su StepUp) *PayoutAccountService {
+	return func(registry RegistryFacts, stepUp StepUp) *PayoutAccountService {
 		return NewPayoutAccountService(PayoutAccountDeps{
-			Store: st, Pack: pack, Clock: c, Registry: registry, StepUp: su,
+			Store: st, Pack: pack, Clock: c, Registry: registry, StepUp: stepUp,
 		})
 	}
+}
+
+func TestPayoutAccountCreateErrorBranches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service := payoutServiceFactory(t)
+	stepUp := payoutTestStepUp{valid: payoutTestCode}
 	svc := service(payoutRegistry(), stepUp)
-	account := createPayoutTestAccount(t, svc)
 	boom := errors.New("registry failed")
 	scopeBad := service(&payoutTestRegistry{owner: payoutTestOwner, scopeErr: boom}, stepUp)
 	namesBad := service(&payoutTestRegistry{owner: payoutTestOwner, namesErr: boom}, stepUp)
@@ -360,6 +364,20 @@ func TestPayoutAccountServiceErrorBranches(t *testing.T) {
 	if err := noNames.requireSameHolder(ctx, payoutTestTaxpayer, payoutTestHolder); err != nil {
 		t.Fatalf("registry without holder names = %v", err)
 	}
+}
+
+func TestPayoutAccountReadErrorBranches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service := payoutServiceFactory(t)
+	stepUp := payoutTestStepUp{valid: payoutTestCode}
+	svc := service(payoutRegistry(), stepUp)
+	account := createPayoutTestAccount(t, svc)
+	boom := errors.New("registry failed")
+	scopeBad := service(&payoutTestRegistry{owner: payoutTestOwner, scopeErr: boom}, stepUp)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+
 	if _, err := svc.Get(ctx, payoutOwner(), "req", "missing"); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing read = %v", err)
 	}
@@ -387,6 +405,20 @@ func TestPayoutAccountServiceErrorBranches(t *testing.T) {
 	if _, err := svc.ListByTaxpayer(cancelled, officer, "req", payoutTestTaxpayer); err == nil {
 		t.Fatal("cancelled list succeeded")
 	}
+}
+
+func TestPayoutAccountRevealErrorBranches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	service := payoutServiceFactory(t)
+	stepUp := payoutTestStepUp{valid: payoutTestCode}
+	svc := service(payoutRegistry(), stepUp)
+	account := createPayoutTestAccount(t, svc)
+	boom := errors.New("registry failed")
+	scopeBad := service(&payoutTestRegistry{owner: payoutTestOwner, scopeErr: boom}, stepUp)
+	officer := auth.Principal{ID: "principal-payments", Roles: []auth.Role{auth.Role(RolePaymentsOfficer)}}
+	other := auth.Principal{ID: "principal-other", Roles: []auth.Role{auth.RoleApplicant}}
+
 	if _, err := svc.RevealIdentifier(ctx, payoutOwner(), "req", "missing", ""); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("missing reveal = %v", err)
 	}
@@ -396,7 +428,6 @@ func TestPayoutAccountServiceErrorBranches(t *testing.T) {
 	if _, err := scopeBad.RevealIdentifier(ctx, payoutOwner(), "req", account.Reference, ""); !errors.Is(err, boom) {
 		t.Fatalf("scope error reveal = %v", err)
 	}
-	other := auth.Principal{ID: "principal-other", Roles: []auth.Role{auth.RoleApplicant}}
 	if _, err := svc.RevealIdentifier(ctx, other, "req", account.Reference, ""); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("unrelated reveal = %v", err)
 	}
