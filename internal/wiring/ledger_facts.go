@@ -24,6 +24,8 @@ type LedgerFacts struct {
 	workInFlight       accounting.WorkInFlightQuery
 	reservableAccounts accounting.ReservableAccountsQuery
 	planFacts          accounting.PlanFactsQuery
+	receiptTotals      accounting.ReceiptTotalsQuery
+	receiptReferences  accounting.ReceiptReferencesQuery
 }
 
 // NewLedgerFacts builds the ledger facts adapter from the Accounting store.
@@ -39,6 +41,8 @@ func NewLedgerFacts(st *store.Store, pack *countrypack.Pack) *LedgerFacts {
 		workInFlight:       accounting.WorkInFlightQuery{Store: st, Pack: pack},
 		reservableAccounts: accounting.ReservableAccountsQuery{Store: st, Pack: pack},
 		planFacts:          accounting.PlanFactsQuery{Store: st, Pack: pack},
+		receiptTotals:      accounting.ReceiptTotalsQuery{Store: st, Pack: pack},
+		receiptReferences:  accounting.ReceiptReferencesQuery{Store: st, Pack: pack},
 	}
 }
 
@@ -231,4 +235,56 @@ func (f *LedgerFacts) ActivePlanInstalments(ctx context.Context, account string)
 		return nil, err
 	}
 	return f.planFacts.ActivePlanInstalments(ctx, account)
+}
+
+// ReceiptTotals returns the count and sum of receipts and reversals for one
+// source, bank account and range of value days.
+func (f *LedgerFacts) ReceiptTotals(ctx context.Context, query payments.ReceiptQuery) (payments.ReceiptTotals, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.ReceiptTotals{}, err
+	}
+	totals, err := f.receiptTotals.ReceiptTotals(ctx, accounting.ReceiptRange{
+		Source: query.Source, BankAccount: query.BankAccount, FromOn: query.FromOn, ToOn: query.ToOn,
+	})
+	if err != nil {
+		return payments.ReceiptTotals{}, err
+	}
+	return paymentsReceiptTotals(totals), nil
+}
+
+func paymentsReceiptTotals(t accounting.ReceiptTotals) payments.ReceiptTotals {
+	return payments.ReceiptTotals{
+		Source: t.Source, BankAccount: t.BankAccount, FromOn: t.FromOn, ToOn: t.ToOn,
+		Currency: t.Currency,
+		Received: payments.ReceiptTotal{Count: t.Received.Count, Sum: t.Received.Sum},
+		Reversed: payments.ReceiptTotal{Count: t.Reversed.Count, Sum: t.Reversed.Sum},
+	}
+}
+
+// ReceiptReferences returns one page of receipt and reversal evidence
+// references for one value day.
+func (f *LedgerFacts) ReceiptReferences(ctx context.Context,
+	query payments.ReceiptDayQuery,
+) (payments.ReceiptReferencePage, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.ReceiptReferencePage{}, err
+	}
+	page, err := f.receiptReferences.ReceiptReferences(ctx, accounting.ReceiptDay{
+		Source: query.Source, BankAccount: query.BankAccount, Day: query.Day,
+		Cursor: query.Cursor, Limit: query.Limit,
+	})
+	if err != nil {
+		return payments.ReceiptReferencePage{}, err
+	}
+	return paymentsReceiptReferences(page), nil
+}
+
+func paymentsReceiptReferences(page accounting.ReceiptReferencePage) payments.ReceiptReferencePage {
+	references := make([]payments.ReceiptEvidenceReference, 0, len(page.References))
+	for _, reference := range page.References {
+		references = append(references, payments.ReceiptEvidenceReference{
+			Kind: reference.Kind, Reference: reference.Reference,
+		})
+	}
+	return payments.ReceiptReferencePage{References: references, NextCursor: page.NextCursor}
 }

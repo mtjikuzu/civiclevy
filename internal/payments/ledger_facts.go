@@ -22,6 +22,12 @@ type LedgerFacts interface {
 	// ReturnCredit returns the credit posted for one return version and
 	// whether a verification hold stands on it.
 	ReturnCredit(ctx context.Context, returnReference string, version int) (ReturnCredit, error)
+	// ReceiptTotals returns the count and sum of receipts and reversals for
+	// one source, bank account and range of value days.
+	ReceiptTotals(ctx context.Context, query ReceiptQuery) (ReceiptTotals, error)
+	// ReceiptReferences returns one page of receipt and reversal evidence
+	// references for one value day.
+	ReceiptReferences(ctx context.Context, query ReceiptDayQuery) (ReceiptReferencePage, error)
 }
 
 // RefundableBalance is a taxpayer's refundable position at one recording
@@ -86,4 +92,62 @@ type ReturnCredit struct {
 	Version         int    `json:"version"`
 	CreditReference string `json:"credit_reference"`
 	Held            bool   `json:"held"`
+}
+
+// ReceiptQuery asks for receipt and reversal totals of one source and bank
+// account over the inclusive value day range FromOn to ToOn.
+type ReceiptQuery struct {
+	Source      string `json:"source"`
+	BankAccount string `json:"bank_account"`
+	FromOn      string `json:"from_on"`
+	ToOn        string `json:"to_on"`
+}
+
+// ReceiptDayQuery asks for one page of receipt evidence references for one
+// source, bank account and value day.
+type ReceiptDayQuery struct {
+	Source      string `json:"source"`
+	BankAccount string `json:"bank_account"`
+	Day         string `json:"day"`
+	Cursor      string `json:"cursor,omitempty"`
+	Limit       int    `json:"limit"`
+}
+
+// ReceiptTotal is the count and sum of one side of receipt evidence.
+type ReceiptTotal struct {
+	Count int    `json:"count"`
+	Sum   string `json:"sum"`
+}
+
+// ReceiptTotals reports the count and sum of received receipts and of their
+// reversals for one source, bank account and range of value days.
+type ReceiptTotals struct {
+	Source      string       `json:"source"`
+	BankAccount string       `json:"bank_account"`
+	FromOn      string       `json:"from_on"`
+	ToOn        string       `json:"to_on"`
+	Currency    string       `json:"currency"`
+	Received    ReceiptTotal `json:"received"`
+	Reversed    ReceiptTotal `json:"reversed"`
+}
+
+// Kinds of receipt evidence reference.
+const (
+	ReceiptEvidenceKindReceipt  = "receipt"
+	ReceiptEvidenceKindReversal = "reversal"
+)
+
+// ReceiptEvidenceReference is one receipt or reversal evidence reference on
+// the ledger. Reference is the source's business reference for the evidence,
+// such as the payment reference.
+type ReceiptEvidenceReference struct {
+	Kind      string `json:"kind"`
+	Reference string `json:"reference"`
+}
+
+// ReceiptReferencePage is one page of receipt evidence references and the
+// opaque cursor for the next page. NextCursor is empty on the last page.
+type ReceiptReferencePage struct {
+	References []ReceiptEvidenceReference `json:"references"`
+	NextCursor string                     `json:"next_cursor,omitempty"`
 }
