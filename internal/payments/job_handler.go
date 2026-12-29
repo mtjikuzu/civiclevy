@@ -23,10 +23,7 @@ const (
 	paymentJobTargetPrefix = "payment-job-"
 )
 
-var paymentJobRoles = []string{
-	RolePaymentsOfficer, RoleRefundOfficer, RoleRefundApprover, RoleCashier,
-	RoleTillSupervisor, RoleCustomsOfficer, RoleRefundOperator,
-}
+var paymentJobRoles = paymentStaffRoles
 
 // NewJobHandler exposes the status read for Payments background job runs.
 func NewJobHandler(db *Store, c clock.Clock) http.Handler {
@@ -108,16 +105,11 @@ func (s paymentJobReader) read(ctx context.Context, p auth.Principal, requestID 
 		return JobRun{}, err
 	}
 	if !allowed {
-		return JobRun{}, domain.NewForbidden(domain.ReasonRoleMissing, "/roles", "A Payments role is required.")
+		return JobRun{}, domain.NewForbidden(domain.ReasonRoleMissing, "/roles", paymentRoleRequiredDetail)
 	}
 	return run, nil
 }
 
 func mayReadPaymentJobs(p auth.Principal) bool {
-	for _, role := range paymentJobRoles {
-		if p.HasRole(auth.Role(role)) {
-			return true
-		}
-	}
-	return false
+	return hasPaymentStaffRole(p)
 }

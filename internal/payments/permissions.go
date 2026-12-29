@@ -1,5 +1,7 @@
 package payments
 
+import "github.com/mtjikuzu/civiclevy/internal/auth"
+
 // Pack roles owned by the Payments module.
 const (
 	RolePaymentsOfficer = "payments_officer"
@@ -21,3 +23,20 @@ const (
 	PermissionSuperviseTill      = "supervise_till"
 	PermissionValidateExit       = "validate_exit"
 )
+
+// paymentStaffRoles may read Payments job progress and published report snapshots.
+var paymentStaffRoles = []string{
+	RolePaymentsOfficer, RoleRefundOfficer, RoleRefundApprover, RoleCashier,
+	RoleTillSupervisor, RoleCustomsOfficer, RoleRefundOperator,
+}
+
+func hasPaymentStaffRole(p auth.Principal) bool {
+	for _, role := range paymentStaffRoles {
+		if p.HasRole(auth.Role(role)) {
+			return true
+		}
+	}
+	return false
+}
+
+const paymentRoleRequiredDetail = "A Payments role is required."

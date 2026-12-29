@@ -6632,6 +6632,45 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-reports/{kind}:
+    get:
+      operationId: get_api_v1_payment_reports_kind
+      tags: [Payments]
+      summary: Read a complete Payments report snapshot
+      description: Returns the latest complete Payments report snapshot for kind, or the complete snapshot built for day when given, with the day it was built for and the run that built it. The format query or Accept header selects JSON or CSV; CSV repeats kind, day, built_at and run_id on each row. Reads never build or recompute a snapshot and never return a part-built one. An unknown kind, a malformed day or a day with no complete snapshot answers 404 not_found, and an unknown format answers 422 invalid_format at /format.
+      parameters:
+        - { name: kind, in: path, required: true, schema: { type: string }, example: receipts }
+        - { name: day, in: query, required: false, schema: { type: string, format: date }, example: '2026-01-31' }
+        - { name: format, in: query, required: false, schema: { type: string, enum: [json, csv], default: json }, example: json }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may read published Payments report snapshots.
+      responses:
+        '200':
+          description: Complete Payments report snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentReport' }
+              example:
+                kind: receipts
+                day: '2026-01-31'
+                built_at: '2026-02-01T00:00:00Z'
+                run_id: 7
+                rows: []
+            text/csv:
+              schema: { type: string }
+              example: |
+                kind,day,built_at,run_id
+                receipts,2026-01-31,2026-02-01T00:00:00Z,7
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accounting-reports/{kind}:
     get:
       operationId: get_api_v1_accounting_reports_kind
@@ -16523,6 +16562,18 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    PaymentReport:
+      type: object
+      required: [kind, day, built_at, run_id, rows]
+      properties:
+        kind: { type: string }
+        day: { type: string, format: date }
+        built_at: { type: string, format: date-time }
+        run_id: { type: integer, format: int64, minimum: 1 }
+        rows:
+          type: array
+          description: Stored report snapshot content rows.
+          items: { type: object }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]

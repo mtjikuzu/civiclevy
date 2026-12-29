@@ -71,14 +71,18 @@ func TestJobRunTransitionsRejectInvalidStates(t *testing.T) {
 func TestRegisteredPaymentsJobsAndTriggers(t *testing.T) {
 	t.Parallel()
 	registrations := Registrations()
-	if len(registrations) != 3 {
-		t.Fatalf("registrations = %+v, want 3", registrations)
+	if len(registrations) != 4 {
+		t.Fatalf("registrations = %+v, want 4", registrations)
 	}
 	assertRegistration(t, registrations[0], JobSurgeWatch, TriggerHourly, "")
 	assertRegistration(t, registrations[1], JobRefundHoldResolution, TriggerHourly, "")
 	assertRegistration(t, registrations[2], JobBankLineMatching, TriggerEvent, BankStatementLoadedEventType)
+	assertRegistration(t, registrations[3], JobReportBuild, TriggerDaily, "")
 	if got := HourlyJobKinds(); len(got) != 2 || got[0] != JobSurgeWatch || got[1] != JobRefundHoldResolution {
 		t.Fatalf("hourly kinds = %v", got)
+	}
+	if got := DailyJobKinds(); len(got) != 1 || got[0] != JobReportBuild {
+		t.Fatalf("daily kinds = %v", got)
 	}
 	if !isHourlyKind(JobSurgeWatch) || isHourlyKind(JobBankLineMatching) {
 		t.Fatal("hourly kind classification is wrong")
