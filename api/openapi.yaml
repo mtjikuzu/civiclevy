@@ -7020,6 +7020,90 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-orders/{order}:
+    get:
+      operationId: get_api_v1_payment_orders_order
+      tags: [Payments]
+      summary: Read one payment order
+      description: Returns one payment order by its payment reference number with the open amount by component, due date, kind and state. The owner, an agent with read_account for the tax type today, or Payments staff may read it; an agent with no mandate on the account receives 404, and an existing mandate without the required scope receives 403 with mandate_action_missing.
+      parameters:
+        - { name: order, in: path, required: true, schema: { type: string }, example: RF61EXV00017 }
+      x-access-policy:
+        roles: [applicant, payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: owner_or_staff_scoped
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an agent with read_account for this tax type today, or Payments staff may read payment orders.
+      responses:
+        '200':
+          description: Payment order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentOrder' }
+              example:
+                reference: RF61EXV00017
+                kind: liability
+                state: issued
+                liability_reference: LIAB-1
+                account_reference: ACC-1
+                registration_reference: REG-1
+                tax_type: vat
+                currency: example
+                amount: '1200.00'
+                open_by_component:
+                  TAXLB: '1200.00'
+                due_date: '2026-04-24'
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayer-accounts/{account}/payment-orders:
+    get:
+      operationId: get_api_v1_taxpayer_accounts_account_payment_orders
+      tags: [Payments]
+      summary: List payment orders for an account
+      description: Returns every payment order for the taxpayer account, ordered by creation time and reference. The owner, an agent with read_account for the tax type today, or Payments staff may read the list; an agent with no mandate on the account receives 404 when the account has orders, and an existing mandate without the required scope receives 403 with mandate_action_missing.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: ACC-1 }
+      x-access-policy:
+        roles: [applicant, payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: owner_or_staff_scoped
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an agent with read_account for this tax type today, or Payments staff may read payment orders.
+      responses:
+        '200':
+          description: Payment orders for the account
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PaymentOrder' }
+              example:
+                - reference: RF61EXV00017
+                  kind: liability
+                  state: issued
+                  liability_reference: LIAB-1
+                  account_reference: ACC-1
+                  registration_reference: REG-1
+                  tax_type: vat
+                  currency: example
+                  amount: '1200.00'
+                  open_by_component:
+                    TAXLB: '1200.00'
+                  due_date: '2026-04-24'
+                  revision: 1
+                  created_at: '2026-12-15T12:00:00Z'
+                  updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accounting-reports/{kind}:
     get:
       operationId: get_api_v1_accounting_reports_kind
@@ -17032,6 +17116,27 @@ components:
         reason: { type: string }
         alerted_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    PaymentOrder:
+      type: object
+      required: [reference, kind, state, liability_reference, account_reference, registration_reference, tax_type, currency, amount, open_by_component, due_date, revision, created_at, updated_at]
+      properties:
+        reference: { type: string, description: Payment reference number with a check digit. }
+        kind: { type: string }
+        state: { type: string, enum: [issued, paid, cancelled] }
+        liability_reference: { type: string }
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        amount: { type: string, description: Total open amount at the pack scale. }
+        open_by_component:
+          type: object
+          description: Open amount at the pack scale keyed by component.
+          additionalProperties: { type: string }
+        due_date: { type: string, format: date }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]

@@ -6,6 +6,8 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
@@ -14,8 +16,10 @@ import (
 
 const paymentsLiabilityFactDestinationID = "payments-liability-facts"
 
-func paymentsLiabilityFactDestination(st *store.Store, scale int) delivery.Destination {
-	receiver := paymentsmodule.NewLiabilityFactReceiver(st, scale)
+func paymentsLiabilityFactDestination(st *store.Store, pack *countrypack.Pack,
+	c clock.Clock,
+) delivery.Destination {
+	receiver := paymentsmodule.NewLiabilityFactReceiver(st, pack, c)
 	return delivery.Destination{
 		ID: paymentsLiabilityFactDestinationID,
 		Subscriptions: []delivery.Subscription{{

@@ -7,6 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -139,26 +143,29 @@ func malformed(format string, args ...any) error {
 }
 
 // LiabilityFactReceiver stores Accounting's liability settlement events in
-// payments.liability_fact. An event replaces a fact only when its account
-// revision is higher, so redelivery and out-of-order delivery leave the latest
-// reported state in place.
+// payments.liability_fact and keeps one payment order for each open liability.
+// An event replaces a fact and its order only when its account revision is
+// higher, so redelivery and out-of-order delivery leave the latest reported
+// state in place.
 type LiabilityFactReceiver struct {
 	db    *Store
-	scale int
+	pack  *countrypack.Pack
+	clock clock.Clock
 }
 
 // NewLiabilityFactReceiver builds a receiver that validates open amounts at
-// the pack's fractional scale.
-func NewLiabilityFactReceiver(db *Store, scale int) *LiabilityFactReceiver {
-	return &LiabilityFactReceiver{db: db, scale: scale}
+// the pack's fractional scale and issues payment orders from the pack's
+// reference settings.
+func NewLiabilityFactReceiver(db *Store, pack *countrypack.Pack, c clock.Clock) *LiabilityFactReceiver {
+	return &LiabilityFactReceiver{db: db, pack: pack, clock: c}
 }
 
 // Receive validates and stores one liability_settlement_changed payload.
 func (r *LiabilityFactReceiver) Receive(ctx context.Context, data json.RawMessage) error {
-	if r == nil || r.db == nil {
+	if r == nil || r.db == nil || r.pack == nil || r.clock == nil {
 		return domain.ErrUnavailable
 	}
-	fact, err := ParseLiabilityFact(data, r.scale)
+	fact, err := ParseLiabilityFact(data, r.pack.FractionalDigits)
 	if err != nil {
 		return err
 	}
@@ -186,16 +193,27 @@ const upsertLiabilityFactSQL = `
 	WHERE EXCLUDED.revision > payments.liability_fact.revision`
 
 func (r *LiabilityFactReceiver) apply(ctx context.Context, fact LiabilityFact) error {
-	open, err := json.Marshal(fact.OpenByComponent)
+	open, err := encodeOpenComponents(fact.LiabilityReference, fact.OpenByComponent)
 	if err != nil {
-		return fmt.Errorf("encode open amounts for %s: %w", fact.LiabilityReference, err)
+		return err
 	}
-	_, err = r.db.Exec(ctx, upsertLiabilityFactSQL,
+	now := r.clock.Now().UTC()
+	return r.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		applied, err := upsertLiabilityFact(ctx, tx, fact, open)
+		if err != nil || !applied {
+			return err
+		}
+		return syncPaymentOrder(ctx, tx, r.pack, fact, now)
+	})
+}
+
+func upsertLiabilityFact(ctx context.Context, tx pgx.Tx, fact LiabilityFact, open []byte) (bool, error) {
+	tag, err := tx.Exec(ctx, upsertLiabilityFactSQL,
 		fact.LiabilityReference, fact.AccountReference, fact.RegistrationReference,
 		fact.TaxType, fact.Currency, fact.Origin, fact.PeriodStart, fact.PeriodEnd,
 		fact.DueDate, fact.Settlement, string(open), fact.Revision)
 	if err != nil {
-		return fmt.Errorf("store liability fact %s: %w", fact.LiabilityReference, err)
+		return false, fmt.Errorf("store liability fact %s: %w", fact.LiabilityReference, err)
 	}
-	return nil
+	return tag.RowsAffected() > 0, nil
 }

@@ -136,7 +136,7 @@ func TestLiabilityFactEventValidation(t *testing.T) {
 		{"valid route without receiver store", valid, domain.ErrUnavailable},
 	}
 	for _, tc := range cases {
-		err := receiveLiabilityFactEvent(t.Context(), paymentsmodule.NewLiabilityFactReceiver(nil, 2), tc.event)
+		err := receiveLiabilityFactEvent(t.Context(), paymentsmodule.NewLiabilityFactReceiver(nil, nil, nil), tc.event)
 		if !errors.Is(err, tc.want) {
 			t.Fatalf("%s error = %v, want %v", tc.name, err, tc.want)
 		}

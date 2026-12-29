@@ -329,6 +329,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc))...)
+	opts = append(opts, paymentOrderRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	snapshotReader := newFilingSnapshotReader(regSvc, pack)
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{
