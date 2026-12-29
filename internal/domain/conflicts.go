@@ -38,6 +38,9 @@ const (
 	ReasonBankVerificationRequired   Code = "bank_verification_required"
 	ReasonAutomatedMatchNotAllowed   Code = "automated_match_not_allowed"
 	ReasonInvoiceAlreadyClaimed      Code = "invoice_already_claimed"
+	ReasonClaimAlreadyOpen           Code = "claim_already_open"
+	ReasonPayoutAccountUnverified    Code = "payout_account_unverified"
+	ReasonPayoutAccountCoolingOff    Code = "payout_account_cooling_off"
 	ReasonThirdPartyNotAllowed       Code = "third_party_not_allowed"
 
 	// Duplicate and reservation conflicts.
@@ -264,6 +267,7 @@ func AllConflictReasons() []Code {
 		ReasonReviewNotClaimed, ReasonReviewClaimMismatch, ReasonStepUpRequired, ReasonOneTimeCodeInvalid,
 		ReasonTierRouteMissing, ReasonTierRouteMismatch, ReasonTierAlreadyCleared, ReasonIndependentReviewRequired,
 		ReasonSupportingEvidenceRequired, ReasonBankVerificationRequired, ReasonAutomatedMatchNotAllowed, ReasonThirdPartyNotAllowed, ReasonInvoiceAlreadyClaimed, ReasonDuplicateIdentity,
+		ReasonClaimAlreadyOpen, ReasonPayoutAccountUnverified, ReasonPayoutAccountCoolingOff,
 		ReasonResolutionNotAllowed, ReasonReservationConflict, ReasonOpenMaintenanceRequest, ReasonBankConfirmationRequired,
 		ReasonAccountSequenceExhausted, ReasonClosureAlreadyPending, ReasonConfirmationRequired, ReasonClosurePaused,
 		ReasonClosureReviewState, ReasonClosureAlreadyDecided, ReasonTaxpayerStatusRefused, ReasonDeregistrationProofMissing,

@@ -36,6 +36,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00011_agency_claim.sql",
 		"00012_payout_account_check.sql",
 		"00016_tourist_claim.sql",
+		"00017_refund_claim.sql",
 		"00019_third_party_payout_account.sql",
 	}
 	assertMigrationNames(t, entries, want)
@@ -229,6 +230,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.payment_order", "INSERT", true},
 		{"payments.payment_order", "UPDATE", true},
 		{"payments.payment_order", "DELETE", false},
+		{"payments.refund_claim", "SELECT", true},
+		{"payments.refund_claim", "INSERT", true},
+		{"payments.refund_claim", "UPDATE", false},
+		{"payments.refund_claim", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {

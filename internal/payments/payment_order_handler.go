@@ -221,7 +221,7 @@ func paymentOrderMandateCovers(mandate AccountMandate, pack *countrypack.Pack,
 	if pack == nil || !pack.HasTaxType(taxType) {
 		return false
 	}
-	if mandate.State != "accepted" || mandate.ValidFrom == "" || mandate.ValidUntil == "" {
+	if mandate.State != mandateStateAccepted || mandate.ValidFrom == "" || mandate.ValidUntil == "" {
 		return false
 	}
 	if day < mandate.ValidFrom || day >= mandate.ValidUntil {

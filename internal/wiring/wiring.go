@@ -326,6 +326,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	)
 	opts = append(opts, withFilingReceiptVerification(config.filingStore, pack, c)...)
 	registryFacts := NewRegistryFacts(regSvc)
+	opts = append(opts, refundClaimRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc))...)
@@ -371,6 +372,17 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		PaymentsJobs:        paymentsJobs,
 		PaymentsStore:       config.paymentsStore,
 	}, nil
+}
+
+func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.Clock, facts paymentsmodule.RegistryFacts) []server.Option {
+	if st == nil {
+		return nil
+	}
+	refunds := paymentsmodule.NewRefundClaimHandler(st, pack, c, facts, NewLedgerFacts(ledger, pack))
+	return []server.Option{
+		server.WithRoute(paymentsmodule.RefundClaimsPath, refunds),
+		server.WithRoute(paymentsmodule.RefundClaimPath, refunds),
+	}
 }
 
 func touristClaimRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock, facts paymentsmodule.RegistryFacts) []server.Option {

@@ -1,0 +1,146 @@
+package payments
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const (
+	refundClaimKind     = "refund_claim"
+	refundClaimOpened   = "refund_claim_opened"
+	refundAmountPointer = "/amount"
+	refundPayoutPointer = "/payout_account_reference"
+	refundSubmitted     = "submitted"
+	refundVerifying     = "verifying"
+)
+
+// RefundClaimRequest names the destination and the amount in pack currency.
+type RefundClaimRequest struct {
+	Amount                 string `json:"amount"`
+	PayoutAccountReference string `json:"payout_account_reference"`
+}
+
+// RefundClaim shows the requested amount alongside the current ledger limits.
+type RefundClaim struct {
+	Reference              string    `json:"reference"`
+	TaxpayerReference      string    `json:"taxpayer_reference"`
+	AccountReference       string    `json:"account_reference"`
+	TaxType                string    `json:"tax_type"`
+	PayoutAccountReference string    `json:"payout_account_reference"`
+	Amount                 string    `json:"amount"`
+	Currency               string    `json:"currency"`
+	ReservableCredit       string    `json:"reservable_credit"`
+	HeldCredit             string    `json:"held_credit"`
+	RefundableNetCredit    string    `json:"refundable_net_credit"`
+	CreditReference        string    `json:"credit_reference,omitempty"`
+	State                  string    `json:"state"`
+	CreatedAt              time.Time `json:"created_at"`
+	Revision               int       `json:"revision"`
+}
+
+func refundPayoutEligible(state string) error {
+	switch state {
+	case PayoutAccountStateVerified:
+		return nil
+	case "cooling_off":
+		return domain.NewConflict(domain.ReasonPayoutAccountCoolingOff, refundPayoutPointer, "The payout account is still cooling off.")
+	default:
+		return domain.NewConflict(domain.ReasonPayoutAccountUnverified, refundPayoutPointer, "Choose a verified payout account.")
+	}
+}
+
+func (c RefundClaim) checkScope(scope AccountScope, actor domain.PrincipalID, day string) error {
+	if actor != "" && scope.Owner == actor {
+		return nil
+	}
+	denied := domain.ErrNotFound
+	for _, m := range scope.Mandates {
+		if m.Client != c.TaxpayerReference || m.RepresentativePrincipal != actor {
+			continue
+		}
+		if coversRefund(m, c.TaxType, day) {
+			return nil
+		}
+		denied = domain.NewForbidden(domain.ReasonMandateActionMissing, "/mandate",
+			"No current mandate allows a refund request for this tax type.")
+	}
+	return denied
+}
+
+func coversRefund(m AccountMandate, taxType, day string) bool {
+	return m.State == mandateStateAccepted && m.EndedAt == nil && m.ValidFrom != "" && m.ValidFrom <= day && day < m.ValidUntil &&
+		slices.Contains(m.Actions, "request_refund") && (len(m.TaxTypes) == 0 || slices.Contains(m.TaxTypes, taxType))
+}
+
+func (c *RefundClaim) evaluate(pack *countrypack.Pack, credit ReservableCredit) (int64, error) {
+	policy, ok, err := RefundPolicyFor(pack, c.TaxType)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, newPayoutValidationError(api.FieldError{Pointer: "/account", Reason: "tax_type_not_refundable", Detail: "This tax type does not allow refunds."})
+	}
+	amount, err := pack.Money(c.Amount)
+	if err != nil {
+		return 0, refundAmountError(string(domain.CodeInvalid), "Supply a positive amount in the account currency.")
+	}
+	if amount.MinorUnits() == 0 || amount.MinorUnits() < policy.PayoutFloorMinor {
+		return 0, refundAmountError("below_refund_floor", "The amount is below the refund floor for this tax type.")
+	}
+	c.Amount = amount.String()
+	return amount.MinorUnits(), c.checkCredit(pack, credit, amount.MinorUnits())
+}
+
+func refundAmountError(reason, detail string) error {
+	return newPayoutValidationError(api.FieldError{Pointer: refundAmountPointer, Reason: reason, Detail: detail})
+}
+
+type refundLimits struct {
+	reservable, free, net int64
+}
+
+func (c *RefundClaim) limits(pack *countrypack.Pack, credit ReservableCredit) (refundLimits, error) {
+	reservable, err := pack.MoneyMinor(credit.Reservable)
+	free, freeErr := pack.MoneyMinor(credit.Free)
+	held, heldErr := pack.MoneyMinor(credit.Held)
+	net, netErr := pack.MoneyMinor(c.RefundableNetCredit)
+	if err != nil || freeErr != nil || heldErr != nil || netErr != nil || reservable-free != held {
+		return refundLimits{}, domain.ErrUnavailable
+	}
+	c.ReservableCredit, c.HeldCredit = credit.Reservable, credit.Held
+	return refundLimits{reservable: reservable, free: free, net: net}, nil
+}
+
+func (c *RefundClaim) checkCredit(pack *countrypack.Pack, credit ReservableCredit, amount int64) error {
+	limits, err := c.limits(pack, credit)
+	if err != nil {
+		return err
+	}
+	switch {
+	case amount > limits.reservable:
+		return c.aboveCeiling("amount_above_reservable_credit")
+	case amount > limits.net:
+		return c.aboveCeiling("amount_above_refundable_credit")
+	case amount <= limits.free:
+		c.State = refundSubmitted
+		return nil
+	}
+	// Follow the ledger's lot order when more than one hold is active.
+	for _, lot := range credit.Credits {
+		if lot.Held && lot.CreditReference != "" {
+			c.State, c.CreditReference = refundVerifying, lot.CreditReference
+			return nil
+		}
+	}
+	return domain.ErrUnavailable
+}
+
+func (c RefundClaim) aboveCeiling(reason string) error {
+	return refundAmountError(reason, fmt.Sprintf("reservable_credit=%s (held_credit=%s), refundable_net_credit=%s",
+		c.ReservableCredit, c.HeldCredit, c.RefundableNetCredit))
+}
