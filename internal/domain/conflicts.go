@@ -52,6 +52,7 @@ const (
 	ReasonBankConfirmationRequired      Code = "bank_confirmation_required"
 	ReasonBankAccountInUse              Code = "bank_account_in_use"
 	ReasonAccountSequenceExhausted      Code = "account_reference_sequence_exhausted"
+	ReasonAccountSuspended              Code = "account_suspended"
 	ReasonVerificationAttemptsExhausted Code = "verification_attempts_exhausted"
 
 	// Closure, deregistration and status.
@@ -293,7 +294,7 @@ func AllConflictReasons() []Code {
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
-		ReasonVerificationAttemptsExhausted,
+		ReasonVerificationAttemptsExhausted, ReasonAccountSuspended,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionAlreadyOpen, ReasonLiabilitySettled, ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonChannelNotAllowed,

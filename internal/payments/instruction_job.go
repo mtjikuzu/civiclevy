@@ -29,15 +29,7 @@ func (j InstructionAnswerAlert) RunDaily(ctx context.Context, _ string) error {
 	if j.Store == nil || j.Pack == nil || j.Clock == nil {
 		return domain.ErrUnavailable
 	}
-	worker, err := NewJobWorker(ctx, j.Store, j.Clock)
-	if err != nil {
-		return err
-	}
-	run, err := worker.Start(ctx, j.Name(), j.Clock.Now().UTC())
-	if err != nil {
-		return err
-	}
-	return worker.Run(ctx, j.Name(), run.ID, j.raiseAlert)
+	return runDailyItems(ctx, j.Store, j.Clock, j.Name(), j.raiseAlert)
 }
 
 func (j InstructionAnswerAlert) raiseAlert(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) {

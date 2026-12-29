@@ -151,6 +151,7 @@ func TestPayoutAccountHandlerMethodPrincipalAndDecodeFailures(t *testing.T) {
 		actor  bool
 		want   int
 	}{
+		{"dispute method", http.MethodGet, "/api/v1/payout-accounts/payout-1/dispute", "", false, http.StatusMethodNotAllowed},
 		{"verification method", http.MethodGet, payoutVerificationTestPath, "", false, http.StatusMethodNotAllowed},
 		{"verification missing principal", http.MethodPost, payoutVerificationTestPath, "{}", false, http.StatusUnauthorized},
 		{"verification bad json", http.MethodPost, payoutVerificationTestPath, "{", true, http.StatusBadRequest},
@@ -187,6 +188,7 @@ func TestPayoutAccountHandlerServiceErrors(t *testing.T) {
 	cases := []struct {
 		method, path, body string
 	}{
+		{http.MethodPost, "/api/v1/payout-accounts/payout-1/suspension-lift", ""},
 		{http.MethodPost, payoutVerificationTestPath, "{}"},
 		{http.MethodPost, PayoutAccountThirdPartyApprovalPath, ""},
 		{http.MethodPost, PayoutAccountsPath, `{"taxpayer_reference":"t","account_identifier":"PAYOUT000001","holder_name":"Ada"}`},

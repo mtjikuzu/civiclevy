@@ -13,11 +13,16 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-type payoutVerification struct {
+type payoutMutation struct {
 	actor     auth.Principal
 	requestID string
-	letter    PayoutAccountVerificationRequest
 	at        time.Time
+	jobRun    string
+}
+
+type payoutVerification struct {
+	payoutMutation
+	letter PayoutAccountVerificationRequest
 }
 
 // Verify records a bank letter or decides the pending check for the same letter.
@@ -27,7 +32,7 @@ func (s *PayoutAccountService) Verify(ctx context.Context, actor auth.Principal,
 	if err := s.available(); err != nil {
 		return PayoutAccount{}, err
 	}
-	cmd := payoutVerification{actor: actor, requestID: requestID, letter: req.normalized()}
+	cmd := payoutVerification{payoutMutation: payoutMutation{actor: actor, requestID: requestID}, letter: req.normalized()}
 	var result PayoutAccount
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if !s.canManagePayments(actor) {
@@ -43,7 +48,7 @@ func (s *PayoutAccountService) Verify(ctx context.Context, actor auth.Principal,
 		return err
 	})
 	if err != nil {
-		return PayoutAccount{}, s.refuseVerification(ctx, cmd, err)
+		return PayoutAccount{}, s.refusePayoutMutation(ctx, cmd.payoutMutation, err)
 	}
 	return result, nil
 }
@@ -71,23 +76,17 @@ func (s *PayoutAccountService) applyVerification(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return PayoutAccount{}, err
 	}
-	after, err := updatePayoutAccountState(ctx, tx, row, next, cmd.at)
-	if err != nil {
-		return PayoutAccount{}, err
+	move := payoutTransition{state: next}
+	if next == PayoutAccountStateVerified {
+		move, err = s.startReplacement(ctx, tx, row, cmd.at)
+		if err != nil {
+			return PayoutAccount{}, err
+		}
+		if move.state == PayoutAccountStateCoolingOff {
+			changed = append(changed, coolingField, "replaces")
+		}
 	}
-	err = WriteHistory(ctx, tx, s.writer, HistoryChange{
-		Record: audit.HistoryRecord{
-			Target: row.Reference, TargetKind: payoutAccountTargetKind,
-			TargetRevision: after.Revision, PreviousRevision: row.Revision,
-			Action: action, Actor: cmd.actor.ID, Office: string(cmd.actor.Office),
-			Outcome: audit.OutcomeSuccess, PreviousState: row.State, NextState: next,
-			ChangedFields: changed, Purpose: payoutAccountPurpose, BasisReference: s.pack.Edition,
-			Channel: audit.ChannelStaff, CorrelationReference: cmd.requestID,
-			TaxpayerReference: row.Taxpayer,
-		},
-		Before: row, After: after,
-	})
-	return payoutAccountView(after), err
+	return s.changePayoutState(ctx, tx, row, cmd.payoutMutation, move, action, changed)
 }
 
 func (s *PayoutAccountService) recordPayoutCheck(ctx context.Context, tx pgx.Tx,
@@ -120,7 +119,7 @@ func confirmPayoutAccountCheck(ctx context.Context, tx pgx.Tx, account string, c
 	return decidePayoutCheck(ctx, tx, check, cmd)
 }
 
-func (s *PayoutAccountService) refuseVerification(ctx context.Context, cmd payoutVerification, cause error) error {
+func (s *PayoutAccountService) refusePayoutMutation(ctx context.Context, cmd payoutMutation, cause error) error {
 	var reason string
 	if validation, ok := errors.AsType[*payoutValidationError](cause); ok {
 		reason = validation.Issues[0].Reason

@@ -55,7 +55,8 @@ func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
 	case !instruction && event.Action != paymentsmodule.ActionPaymentCleared &&
 		event.Action != paymentsmodule.PaymentReceiptedAction &&
 		event.Action != paymentsmodule.TouristClaimIssuedAction &&
-		event.Action != paymentsmodule.PaymentOrderIssuedAction:
+		event.Action != paymentsmodule.PaymentOrderIssuedAction &&
+		event.Action != paymentsmodule.PayoutAccountChangedAction:
 		event.PayloadError = domain.ErrMalformedPayload
 	}
 	return event, nil

@@ -10,15 +10,27 @@ import (
 
 // Payments publishes these CloudEvents identifiers and payload schema.
 const (
-	SourceName             = "payments"
-	Source                 = paymentcontract.Source
-	ActionPaymentCleared   = paymentcontract.ActionPaymentCleared
-	PaymentClearedType     = paymentcontract.PaymentClearedType
-	SchemaPaymentCleared   = paymentcontract.SchemaPaymentCleared
-	PaymentReceiptedAction = "payment_receipted"
-	PaymentReceiptedType   = paymentcontract.TypePrefix + PaymentReceiptedAction
-	SchemaPaymentReceipted = "PaymentReceipted"
+	SourceName                 = "payments"
+	Source                     = paymentcontract.Source
+	ActionPaymentCleared       = paymentcontract.ActionPaymentCleared
+	PaymentClearedType         = paymentcontract.PaymentClearedType
+	SchemaPaymentCleared       = paymentcontract.SchemaPaymentCleared
+	PaymentReceiptedAction     = "payment_receipted"
+	PaymentReceiptedType       = paymentcontract.TypePrefix + PaymentReceiptedAction
+	SchemaPaymentReceipted     = "PaymentReceipted"
+	PayoutAccountChangedAction = "payout_account_changed"
+	PayoutAccountChangedType   = paymentcontract.TypePrefix + PayoutAccountChangedAction
+	SchemaPayoutAccountChanged = "PayoutAccountChanged"
 )
+
+// PayoutAccountChanged pins the registry contact cutoff without exposing contact or bank details.
+type PayoutAccountChanged struct {
+	SchemaID          string    `json:"schema_id"`
+	SchemaVersion     int       `json:"schema_version"`
+	AccountReference  string    `json:"account_reference"`
+	TaxpayerReference string    `json:"taxpayer_reference"`
+	RegisteredAt      time.Time `json:"registered_at"`
+}
 
 // PaymentReceipted announces one receipt issued to a taxpayer.
 type PaymentReceipted struct {

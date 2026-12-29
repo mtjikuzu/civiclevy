@@ -95,3 +95,25 @@ func TestInvalidThirdPartyBasesRefuseLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestPayoutCoolingPolicy(t *testing.T) {
+	t.Parallel()
+	_, err := loadMutated(t, func(m map[string]any) {
+		obj(obj(m, "payments"), "payoutAccounts")["coolingDays"] = -1
+	})
+	assertNamedFailure(t, err, "payments.payoutAccounts.coolingDays", "")
+	pack, err := loadMutated(t, func(m map[string]any) {
+		delete(obj(obj(m, "payments"), "payoutAccounts"), "coolingDays")
+	})
+	if err != nil || pack.Payments.PayoutAccounts.CoolingDays != 0 {
+		t.Fatalf("omitted cooling period should preserve immediate verification: %v", err)
+	}
+}
+
+func TestPayoutCoolingNeedsBothAlerts(t *testing.T) {
+	t.Parallel()
+	_, err := loadMutated(t, func(m map[string]any) {
+		delete(obj(m, "notices"), NoticePayoutAccountChanged)
+	})
+	assertNamedFailure(t, err, "notices."+NoticePayoutAccountChanged, "")
+}

@@ -115,7 +115,10 @@ func paymentsDailyJobs(st *store.Store, pack *countrypack.Pack, c clock.Clock) [
 	if st == nil || pack == nil || c == nil {
 		return nil
 	}
-	return []dailyJob{payments.InstructionAnswerAlert{Store: st, Pack: pack, Clock: c}}
+	return []dailyJob{
+		payments.InstructionAnswerAlert{Store: st, Pack: pack, Clock: c},
+		payments.PayoutAccountCooling{Store: st, Pack: pack, Clock: c},
+	}
 }
 
 // paymentsHourlyJobs binds the registered hourly Payments jobs to the scheduler.

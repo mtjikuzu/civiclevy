@@ -22,6 +22,8 @@ const (
 	PayoutAccountVerificationPath       = "/api/v1/payout-accounts/{account}/verification"
 	PayoutAccountThirdPartyApprovalPath = "/api/v1/payout-accounts/{account}/third-party-approval"
 	TaxpayerPayoutAccountsPath          = "/api/v1/taxpayers/{taxpayer_reference}/payout-accounts"
+	PayoutAccountDisputePath            = PayoutAccountPath + "/dispute"
+	PayoutAccountSuspensionLiftPath     = PayoutAccountPath + "/suspension-lift"
 )
 
 // Payout account lifecycle states.
@@ -31,6 +33,9 @@ const (
 	PayoutAccountStateVerified   = "verified"
 	PayoutAccountStateRejected   = "rejected"
 	PayoutAccountStateFailed     = "failed"
+	PayoutAccountStateCoolingOff = "cooling_off"
+	PayoutAccountStateSuspended  = "suspended"
+	PayoutAccountStateSuperseded = "superseded"
 )
 
 // Third-party payout account approval states.
@@ -64,7 +69,10 @@ const (
 
 var payoutAccountTransitions = map[string][]string{
 	PayoutAccountStateUnverified: {PayoutAccountStateVerifying},
-	PayoutAccountStateVerifying:  {PayoutAccountStateVerified, PayoutAccountStateRejected},
+	PayoutAccountStateVerifying:  {PayoutAccountStateVerified, PayoutAccountStateRejected, PayoutAccountStateCoolingOff},
+	PayoutAccountStateCoolingOff: {PayoutAccountStateVerified, PayoutAccountStateSuspended},
+	PayoutAccountStateSuspended:  {PayoutAccountStateCoolingOff},
+	PayoutAccountStateVerified:   {PayoutAccountStateSuperseded},
 	PayoutAccountStateRejected:   {PayoutAccountStateVerifying},
 }
 
@@ -101,14 +109,14 @@ func (req PayoutAccountVerificationRequest) transition(state string) (string, er
 	if len(issues) > 0 {
 		return "", newPayoutValidationError(issues...)
 	}
-	if len(payoutAccountTransitions[state]) == 0 {
+	if state != PayoutAccountStateVerifying && !payoutAccountMove(state, PayoutAccountStateVerifying) {
 		return "", payoutAccountStateConflict()
 	}
 	next := req.Decision
 	if next == "" {
 		next = PayoutAccountStateVerifying
 	}
-	if !payoutAccountMove(state, next) || req.Decision == PayoutAccountStateVerifying {
+	if !payoutAccountMove(state, next) || req.Decision == PayoutAccountStateVerifying || next == PayoutAccountStateCoolingOff {
 		return "", newPayoutValidationError(api.FieldError{
 			Pointer: "/decision", Reason: string(domain.CodeInvalid),
 			Detail: "Omit the decision when recording a letter. Choose verified or rejected to confirm it.",
@@ -119,7 +127,7 @@ func (req PayoutAccountVerificationRequest) transition(state string) (string, er
 
 func payoutAccountStateConflict() error {
 	return domain.NewConflict(domain.ReasonInvalidState, "/state",
-		"This verification step is unavailable in the account's current state.")
+		"This action is unavailable in the account's current state.")
 }
 
 // StepUp is the Payments port for verifying a step-up proof.
@@ -138,6 +146,7 @@ type PayoutAccount struct {
 	State                     string    `json:"state"`
 	ThirdPartyBasis           string    `json:"third_party_basis,omitempty"`
 	ThirdPartyApprovalState   string    `json:"third_party_approval_state,omitempty"`
+	CoolingUntil              string    `json:"cooling_until,omitempty"`
 	Revision                  int       `json:"revision"`
 	CreatedAt                 time.Time `json:"created_at"`
 	UpdatedAt                 time.Time `json:"updated_at"`
@@ -276,6 +285,7 @@ func payoutAccountView(row storedPayoutAccount) PayoutAccount {
 		State:                     row.State,
 		ThirdPartyBasis:           row.ThirdPartyBasis,
 		ThirdPartyApprovalState:   optionalThirdPartyState(row.ThirdPartyApprovalState),
+		CoolingUntil:              row.CoolingUntil,
 		Revision:                  row.Revision,
 		CreatedAt:                 row.CreatedAt,
 		UpdatedAt:                 row.UpdatedAt,

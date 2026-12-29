@@ -55,6 +55,7 @@ type noticeInput struct {
 	time                           time.Time
 	noticeNumber                   string
 	taxpayerReference              string
+	contactCutoff                  *time.Time
 	registrationReference          string
 	registryTarget                 string
 	registryRevision               int
@@ -160,7 +161,7 @@ func (r *NoticeReceiver) apply(ctx context.Context, tx pgx.Tx, input noticeInput
 
 func loadNoticeOwnerForInput(ctx context.Context, tx pgx.Tx, input noticeInput) (noticeOwner, error) {
 	if input.taxpayerReference != "" {
-		return loadFilingNoticeOwner(ctx, tx, input.taxpayerReference)
+		return loadTaxpayerNoticeOwner(ctx, tx, input.taxpayerReference, input.contactCutoff)
 	}
 	event := outbox.Event{Time: input.time, Data: outbox.TransitionData{
 		Action:                input.family,
@@ -197,6 +198,13 @@ func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFa
 	language := cmp.Or(stringValue(contact.Language), defaultLanguage)
 	preference := cmp.Or(stringValue(contact.CorrespondencePreference), stringValue(o.profile.CorrespondencePreference), stringValue(contact.Correspondence))
 	templates := family.Active(language, localDay(pack, input.time))
+	if input.family == countrypack.NoticePayoutAccountChanged {
+		preference = ""
+		if templates[channelEmail].Version == 0 || templates[channelSMS].Version == 0 {
+			language = defaultLanguage
+			templates = family.Active(language, localDay(pack, input.time))
+		}
+	}
 	if len(templates) == 0 {
 		return language, []renderedNotice{{reason: "no_template"}}
 	}

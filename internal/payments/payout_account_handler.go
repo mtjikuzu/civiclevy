@@ -61,6 +61,13 @@ func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 		thirdPartyAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
 	}
 	mux.Handle(PayoutAccountThirdPartyApprovalPath, h.handleThirdPartyApproval, httproute.POST(thirdPartyAccess))
+	disputeAccess := httproute.Access{Roles: []string{string(auth.RoleApplicant)}, Ownership: "owner", Office: accessNone, RequiresPrincipal: true}
+	disputeAccess.Description = "Only the taxpayer owner may dispute a cooling payout account."
+	liftAccess := verifyAccess
+	liftAccess.SeparationOfDuty = false
+	liftAccess.Description = "Only a payments officer may lift a payout account suspension."
+	mux.Handle(PayoutAccountDisputePath, h.change(payoutDisputed), httproute.POST(disputeAccess))
+	mux.Handle(PayoutAccountSuspensionLiftPath, h.change(payoutLifted), httproute.POST(liftAccess))
 	mux.Handle(TaxpayerPayoutAccountsPath, h.handleList, httproute.GET(payoutAccountReadAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
@@ -68,13 +75,32 @@ func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 	return mux
 }
 
-func decodePayoutPost(w http.ResponseWriter, r *http.Request, req any) (auth.Principal, bool) {
+func (h payoutAccountHandler) change(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := payoutPostPrincipal(w, r)
+		if !ok {
+			return
+		}
+		account, err := h.svc.resolvePayoutChange(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("account"), action)
+		if err != nil {
+			writePayoutError(w, r, err)
+			return
+		}
+		writePayoutJSON(w, http.StatusOK, account)
+	}
+}
+
+func payoutPostPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
 		return auth.Principal{}, false
 	}
-	actor, ok := payoutAccountPrincipal(w, r)
+	return payoutAccountPrincipal(w, r)
+}
+
+func decodePayoutPost(w http.ResponseWriter, r *http.Request, req any) (auth.Principal, bool) {
+	actor, ok := payoutPostPrincipal(w, r)
 	if !ok {
 		return auth.Principal{}, false
 	}

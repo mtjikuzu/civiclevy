@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/party"
 )
 
 const testReceiptReference = "RCT-1"
@@ -170,5 +171,39 @@ func assertPaymentReceiptNotice(t *testing.T, s *testServer, eventID, language, 
 		eventID, countrypack.NoticePaymentReceipted).Scan(&count, &gotLanguage, &body)
 	if err != nil || count != 1 || gotLanguage != language || !strings.Contains(body, receipt) {
 		t.Fatalf("%s notice count=%d language=%q body=%q err=%v", eventID, count, gotLanguage, body, err)
+	}
+}
+
+func TestPayoutChangeValidatesContactCutoffAndIgnoresCorrespondencePreference(t *testing.T) {
+	t.Parallel()
+	event := delivery.Event{
+		ID: "change", Subject: "account", Source: PaymentNoticeSource,
+		Type: PaymentNoticeEventType(countrypack.NoticePayoutAccountChanged),
+		Time: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC),
+		Data: json.RawMessage(`{"schema_id":"PayoutAccountChanged","schema_version":1,
+			"taxpayer_reference":"taxpayer","account_reference":"account","registered_at":"2026-12-01T00:00:00Z"}`),
+	}
+	input, err := payoutChangeNotice(event)
+	if err != nil || input.contactCutoff == nil || !input.contactCutoff.Equal(event.Time.AddDate(0, 0, -2)) {
+		t.Fatalf("change input = %+v, %v", input, err)
+	}
+	owner := noticeOwner{profile: party.Profile{Contact: &party.Contact{
+		Email: stringPtr("owner@example.test"), Phone: stringPtr("+12345678"),
+		CorrespondencePreference: stringPtr("portal"), Language: stringPtr("fr"),
+	}}}
+	family := countrypack.NoticeFamily{}
+	for _, channel := range []string{channelEmail, channelSMS} {
+		family.Templates = append(family.Templates, countrypack.NoticeTemplate{Language: "en", Channel: channel, Version: 1, Body: "{reference}"})
+	}
+	lang, notices := owner.renderNotice(input, family, "en", nil)
+	if lang != "en" || len(notices) != 2 {
+		t.Fatalf("fallback language=%s, alerts=%v", lang, notices)
+	}
+	for field, value := range map[string]any{"registered_at": event.Time.Add(time.Minute), "schema_version": 2, "account_reference": "other", "taxpayer_reference": ""} {
+		bad := event
+		setPaymentNoticeField(t, &bad, field, value)
+		if _, err := payoutChangeNotice(bad); !errors.Is(err, domain.ErrMalformedPayload) {
+			t.Errorf("invalid %s accepted: %v", field, err)
+		}
 	}
 }

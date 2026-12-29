@@ -47,7 +47,9 @@ func refundPayoutEligible(state string) error {
 	switch state {
 	case PayoutAccountStateVerified:
 		return nil
-	case "cooling_off":
+	case PayoutAccountStateSuspended:
+		return domain.NewConflict(domain.ReasonAccountSuspended, refundPayoutPointer, "The payout account is suspended.")
+	case PayoutAccountStateCoolingOff:
 		return domain.NewConflict(domain.ReasonPayoutAccountCoolingOff, refundPayoutPointer, "The payout account is still cooling off.")
 	default:
 		return domain.NewConflict(domain.ReasonPayoutAccountUnverified, refundPayoutPointer, "Choose a verified payout account.")

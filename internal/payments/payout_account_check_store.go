@@ -34,14 +34,15 @@ func lockPayoutAccount(ctx context.Context, tx pgx.Tx, reference string) (stored
 }
 
 func updatePayoutAccountState(ctx context.Context, tx pgx.Tx, before storedPayoutAccount,
-	state string, at time.Time,
+	next payoutTransition, at time.Time,
 ) (storedPayoutAccount, error) {
 	row, err := scanPayoutAccount(tx.QueryRow(ctx,
 		`UPDATE payments.payout_account
-		 SET state = $3, revision = revision + 1, updated_at = $4
+		 SET state = $3, revision = revision + 1, updated_at = $4,
+		     replaces = NULLIF($5::text, ''), cooling_until = NULLIF($6::text, '')::date
 		 WHERE reference = $1 AND revision = $2
 		 RETURNING `+payoutAccountColumns,
-		before.Reference, before.Revision, state, at))
+		before.Reference, before.Revision, next.state, at, next.replaces, next.until))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedPayoutAccount{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision",
 			"The payout account changed before this verification committed.")

@@ -519,6 +519,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `bank_confirmation_required`
 - `account_reference_sequence_exhausted`
 - `verification_attempts_exhausted`
+- `account_suspended`
 - `closure_already_pending`
 - `confirmation_required`
 - `closure_paused`
@@ -840,6 +841,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/agency-claims/{agency_claim}/decision` | `post_api_v1_agency_claims_agency_claim_decision` |
 | POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
+| POST | `/api/v1/payout-accounts/{account}/dispute` | `post_api_v1_payout_accounts_account_dispute` |
+| POST | `/api/v1/payout-accounts/{account}/suspension-lift` | `post_api_v1_payout_accounts_account_suspension_lift` |
 | POST | `/api/v1/payout-accounts/{account}/verification` | `post_api_v1_payout_accounts_account_verification` |
 | POST | `/api/v1/payout-accounts/{account}/third-party-approval` | `post_api_v1_payout_accounts_account_third_party_approval` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
@@ -1651,7 +1654,7 @@ held part of reservable credit in the detail for `/amount`. Assessed credit
 can be reservable before its due day, when it first counts towards net credit.
 
 A missing or unverified destination returns `409 payout_account_unverified`.
-A destination cooling off returns `409 payout_account_cooling_off`.
+A destination cooling off returns `409 payout_account_cooling_off`. A suspended destination returns `409 account_suspended`.
 Only one claim can be open per taxpayer across all accounts. Another
 request returns `409 claim_already_open`.
 
@@ -1756,6 +1759,30 @@ obligation due on or before the day is outstanding (`returns_outstanding`, whose
 detail names the obligation), or when earlier plan defaults exceed the pack
 limit (`prior_default`). The schedule finances the arrears less the down payment
 in monthly instalments starting one month after the simulation day.
+
+### Replace a verified account
+
+The first successful check activates the account immediately. When the taxpayer
+already has a verified account, the reference pack gives the owner ten local
+calendar days to dispute the replacement. The pack sets this period in
+`payments.payoutAccounts.coolingDays`. Zero or an omitted setting retains
+immediate verification.
+
+During `cooling_off`, the previous account stays verified. Payments sends a
+`payout_account_changed` event so the registry can alert the email address
+and phone number on file when the replacement was registered. A cooling
+account is ineligible for claims and payout batches. The reason
+`payout_account_cooling_off` also pauses open refund clocks. On or after
+`cooling_until`, the daily `payout_account_cooling` job activates an
+undisputed replacement and marks the previous account `superseded`.
+
+The owner can call `POST /api/v1/payout-accounts/{account}/dispute` while the
+replacement cools. The replacement becomes `suspended` and further disputes
+return `409 account_suspended`. A payments officer can restart the full
+cooling period with `POST /api/v1/payout-accounts/{account}/suspension-lift`
+if the previous account remains verified. Both operations take no body
+and return the masked account. Only one replacement may cool at a time.
+A competing confirmation returns `409 payout_account_cooling_off`.
 
 ## Payment report snapshots
 

@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -62,8 +64,8 @@ func insertPaymentReceiptedEvent(t *testing.T, st *store.Store, at time.Time) st
 	return event.ID
 }
 
-func TestPaymentReceiptedEventDeliversOneOwnerNotice(t *testing.T) {
-	t.Parallel()
+func paymentNoticeServices(t *testing.T) (*Services, *store.Store, *countrypack.Pack) {
+	t.Helper()
 	ctx := t.Context()
 	base, registry, filing, accounting := openAccountingModuleStores(t)
 	paymentsStore, err := OpenPaymentsStore(ctx, base)
@@ -83,7 +85,14 @@ func TestPaymentReceiptedEventDeliversOneOwnerNotice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventID := insertPaymentReceiptedEvent(t, paymentsStore, c.Now())
+	return services, registry, pack
+}
+
+func TestPaymentReceiptedEventDeliversOneOwnerNotice(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	services, registry, _ := paymentNoticeServices(t)
+	eventID := insertPaymentReceiptedEvent(t, services.PaymentsStore, services.Clock.Now())
 	result, err := services.Dispatcher.DispatchDue(ctx)
 	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
 		t.Fatalf("DispatchDue = %+v, %v", result, err)
@@ -107,5 +116,65 @@ func assertPaymentReceiptedNotice(t *testing.T, registry *store.Store, eventID s
 		!strings.Contains(body, paymentNoticeReceipt) {
 		t.Fatalf("notice count=%d language=%q recipient=%q body=%q err=%v",
 			count, language, recipient, body, err)
+	}
+}
+
+func TestPayoutChangeAlertsBothEarlierContactsOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	services, registry, pack := paymentNoticeServices(t)
+	svc := paymentsmodule.NewPayoutAccountService(paymentsmodule.PayoutAccountDeps{
+		Store: services.PaymentsStore, Pack: pack, Clock: services.Clock,
+		Registry: NewRegistryFacts(services.Registration),
+		StepUp:   registration.NewOneTimeStepUpVerifier(services.Registration),
+	})
+	verifyNoticeAccount(t, svc, "PAYOUT000001")
+	verifyNoticeAccount(t, svc, "PAYOUT000002")
+	// Delivery lags a subsequent profile edit.
+	if _, err := registry.Exec(ctx, `INSERT INTO party_profile_version (party, revision, profile, recorded_at)
+		VALUES ('party-wiring-accounting', 2, '{"contact":{"email":"changed@example.test","phone":"+12345679"}}', $1)`,
+		services.Clock.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Exec(ctx, `UPDATE party SET revision=2 WHERE reference='party-wiring-accounting'`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := services.Dispatcher.DispatchDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := services.Registration.DispatchNotices(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, email, sms int
+	err := registry.QueryRow(ctx, `SELECT count(*),
+		count(*) FILTER (WHERE channel='email' AND recipient='owner@example.test' AND state='sent'),
+		count(*) FILTER (WHERE channel='sms' AND recipient='+12345678' AND state='sent')
+		FROM owner_notice WHERE family='payout_account_changed'`).Scan(&count, &email, &sms)
+	if err != nil || count != 2 || email != 1 || sms != 1 {
+		t.Fatalf("change notices total=%d email=%d sms=%d err=%v", count, email, sms, err)
+	}
+}
+
+func verifyNoticeAccount(t *testing.T, svc *paymentsmodule.PayoutAccountService, identifier string) {
+	t.Helper()
+	owner := auth.Principal{ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}}
+	account, err := svc.Create(t.Context(), owner, "create", paymentsmodule.CreatePayoutAccountRequest{
+		TaxpayerReference: wiringTaxpayer, AccountIdentifier: identifier, HolderName: "Wiring Taxpayer",
+		StepUpProof: registration.DefaultOneTimeCode,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	letter := paymentsmodule.PayoutAccountVerificationRequest{Method: "bank_letter", EvidenceSHA256: strings.Repeat("a", 64)}
+	officer := auth.Principal{ID: "maker", Roles: []auth.Role{paymentsmodule.RolePaymentsOfficer}}
+	if _, err := svc.Verify(t.Context(), officer, "record", account.Reference, letter); err != nil {
+		t.Fatal(err)
+	}
+	officer.ID = "checker"
+	letter.Decision = paymentsmodule.PayoutAccountStateVerified
+	if _, err := svc.Verify(t.Context(), officer, "confirm", account.Reference, letter); err != nil {
+		t.Fatal(err)
 	}
 }

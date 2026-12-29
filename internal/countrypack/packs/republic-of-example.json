@@ -390,6 +390,7 @@
         ]
       },
       "verificationAttempts": 3,
+      "coolingDays": 10,
       "thirdPartyBases": ["estate", "trust", "court_appointed_liquidator"]
     },
     "risk": {
@@ -464,7 +465,8 @@
       },
       "pauseReasons": [
         "information_request",
-        "verification"
+        "verification",
+        "payout_account_cooling_off"
       ],
       "informationRequestDays": 15,
       "agencyOffsets": {
@@ -706,6 +708,12 @@
     "penalty_correction_notice": {
       "templates": [
         {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Correction to {kind} penalty on liability {reference} ({component}) for {period_start} to {period_end}. Reversed amount is {amount} {currency}."}
+      ]
+    },
+    "payout_account_changed": {
+      "templates": [
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "A new payout account {reference} is awaiting activation. Dispute it in your account if you did not request this change."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "New payout account {reference} pending. If you did not request this change, sign in to dispute it."}
       ]
     },
     "payment_receipted": {
