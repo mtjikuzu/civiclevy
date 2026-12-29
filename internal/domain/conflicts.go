@@ -217,6 +217,7 @@ const (
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
+	ReasonRoleNotInBand           Code = "role_not_in_band"
 	ReasonApprovalLevelMissing    Code = "approval_level_missing"
 	ReasonMandateActionMissing    Code = "mandate_action_missing"
 	ReasonMandateScopeMissing     Code = "mandate_scope_missing"
@@ -305,5 +306,6 @@ func AllConflictReasons() []Code {
 // the OpenAPI contract.
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
-		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled, ReasonMakerIsApprover, ReasonApprovalLevelMissing}
+		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled,
+		ReasonMakerIsApprover, ReasonRoleNotInBand, ReasonApprovalLevelMissing}
 }

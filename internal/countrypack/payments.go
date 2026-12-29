@@ -9,6 +9,8 @@ import (
 // are added by the items that own them.
 type PaymentsPolicy struct {
 	VerificationDeposit VerificationDepositPolicy `json:"verificationDeposit"`
+	// Approvals maps reviewed Payments target kinds to their schedules.
+	Approvals map[string]ApprovalSchedule `json:"approvals,omitempty"`
 	// RevenueCodes maps non-tax revenue codes to active general-ledger revenue leaves.
 	RevenueCodes map[string]string `json:"revenueCodes,omitempty"`
 	// Risk configures the payments.risk rule weights, thresholds and windows.
@@ -27,7 +29,10 @@ func (p *Pack) checkPayments() error {
 	if err := p.checkRevenueCodes(); err != nil {
 		return err
 	}
-	return p.checkPaymentsRisk()
+	if err := p.checkPaymentsRisk(); err != nil {
+		return err
+	}
+	return p.checkPaymentsApprovals()
 }
 
 func (p *Pack) checkRevenueCodes() error {
