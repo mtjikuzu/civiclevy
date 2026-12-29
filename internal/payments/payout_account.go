@@ -97,7 +97,7 @@ func (req PayoutAccountVerificationRequest) transition(state string) (string, er
 	}
 	if !payoutAccountMove(state, next) || req.Decision == PayoutAccountStateVerifying {
 		return "", newPayoutValidationError(api.FieldError{
-			Pointer: "/decision", Reason: "invalid",
+			Pointer: "/decision", Reason: string(domain.CodeInvalid),
 			Detail: "Omit the decision when recording a letter. Choose verified or rejected to confirm it.",
 		})
 	}
