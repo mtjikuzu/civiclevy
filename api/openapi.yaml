@@ -197,6 +197,11 @@ info:
     - `legal_advice_required`
     - `secondary_identifier_conflict`
     - `refund_state_refused`
+    - `arrears_below_plan_floor`
+    - `arrears_above_plan_ceiling`
+    - `returns_outstanding`
+    - `plan_already_active`
+    - `prior_default`
     - `pass_state_refused`
     - `compulsory_registration_state_refused`
     - `succession_state_refused`
@@ -6952,6 +6957,65 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayer-accounts/{account}/plan-simulations:
+    post:
+      operationId: post_api_v1_taxpayer_accounts_account_plan_simulations
+      tags: [Payments]
+      summary: Simulate an instalment plan for one taxpayer account
+      description: Reports whether one taxpayer account is eligible for an instalment plan and the monthly schedule for the requested track, term, method and down payment. A simulation stores nothing. Only past-due collectable liabilities count as arrears; assessed tax posted but not yet due is reported separately in not_yet_due and is never covered. A track, term or method the pack does not allow answers 422 at /track, /instalments or /method; a down payment below the pack's minimum share answers 422 down_payment_too_small at /down_payment. Eligible arrears outside the pack's plan range answer 409 arrears_below_plan_floor or arrears_above_plan_ceiling, an active plan answers 409 plan_already_active, an outstanding filing obligation answers 409 returns_outstanding naming the obligation, and earlier plan defaults beyond the pack limit answer 409 prior_default.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may simulate a plan. Another applicant receives 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanSimulationRequest' }
+            example:
+              track: standard
+              instalments: 12
+              method: annuity
+              down_payment: '0.00'
+      responses:
+        '200':
+          description: Eligible plan simulation with its schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanSimulation' }
+              example:
+                account_reference: ACC-1
+                currency: example
+                eligible: true
+                track: standard
+                instalments: 12
+                method: annuity
+                arrears: '1200.00'
+                down_payment: '0.00'
+                not_yet_due: '0.00'
+                covered_liabilities:
+                  - liability_reference: LIAB-1
+                    due_date: '2026-03-01'
+                    amount: '1200.00'
+                    open_by_component: { TAXLB: '1200.00' }
+                schedule:
+                  - number: 1
+                    due_date: '2027-01-29'
+                    capital: '94.62'
+                    interest: '10.00'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-reports/{kind}:
     get:
@@ -17074,6 +17138,55 @@ components:
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PlanSimulationRequest:
+      type: object
+      required: [track, instalments, method, down_payment]
+      additionalProperties: false
+      properties:
+        track: { type: string, description: Repayment track configured by the active pack. }
+        instalments: { type: integer, minimum: 1, description: Number of monthly instalments in the term. }
+        method: { type: string, description: Repayment method configured by the active pack. }
+        down_payment: { type: string, description: Non-negative down payment at the pack scale. }
+    PlanSimulation:
+      type: object
+      required: [account_reference, currency, eligible, track, instalments, method, arrears, down_payment, not_yet_due, covered_liabilities, schedule]
+      additionalProperties: false
+      properties:
+        account_reference: { type: string }
+        currency: { type: string }
+        eligible: { type: boolean }
+        track: { type: string }
+        instalments: { type: integer, minimum: 1 }
+        method: { type: string }
+        arrears: { type: string }
+        down_payment: { type: string }
+        not_yet_due: { type: string, description: Assessed tax posted but not yet effective and not covered by the plan. }
+        covered_liabilities:
+          type: array
+          items: { $ref: '#/components/schemas/PlanCoveredLiability' }
+        schedule:
+          type: array
+          items: { $ref: '#/components/schemas/PlanSimulationInstalment' }
+    PlanCoveredLiability:
+      type: object
+      required: [liability_reference, due_date, amount, open_by_component]
+      additionalProperties: false
+      properties:
+        liability_reference: { type: string }
+        due_date: { type: string, format: date }
+        amount: { type: string }
+        open_by_component:
+          type: object
+          additionalProperties: { type: string }
+    PlanSimulationInstalment:
+      type: object
+      required: [number, due_date, capital, interest]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1 }
+        due_date: { type: string, format: date }
+        capital: { type: string }
+        interest: { type: string }
     PaymentJob:
       type: object
       required: [id, kind, cutoff, state, processed, failed, checkpoint, started_at, revision]
@@ -17406,6 +17519,11 @@ components:
         - legal_advice_required
         - secondary_identifier_conflict
         - refund_state_refused
+        - arrears_below_plan_floor
+        - arrears_above_plan_ceiling
+        - returns_outstanding
+        - plan_already_active
+        - prior_default
         - pass_state_refused
         - compulsory_registration_state_refused
         - succession_state_refused

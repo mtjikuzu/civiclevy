@@ -589,6 +589,11 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `legal_advice_required`
 - `secondary_identifier_conflict`
 - `refund_state_refused`
+- `arrears_below_plan_floor`
+- `arrears_above_plan_ceiling`
+- `returns_outstanding`
+- `plan_already_active`
+- `prior_default`
 - `pass_state_refused`
 - `compulsory_registration_state_refused`
 - `succession_state_refused`
@@ -832,6 +837,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
 | POST | `/api/v1/payout-accounts/{account}/verification` | `post_api_v1_payout_accounts_account_verification` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
+| POST | `/api/v1/taxpayer-accounts/{account}/plan-simulations` | `post_api_v1_taxpayer_accounts_account_plan_simulations` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
@@ -1658,6 +1664,34 @@ Only recording a letter consumes an attempt. The reference pack allows
 three attempts per account. A further attempt after the
 `payments.payoutAccounts.verificationAttempts` limit returns
 `409 verification_attempts_exhausted`.
+
+## Plan simulations
+
+Use `POST /api/v1/taxpayer-accounts/{account}/plan-simulations` to ask for an
+instalment plan simulation. The body supplies `track`, `instalments`, `method`
+and `down_payment`. The answer says whether the account is eligible and gives
+the monthly schedule for the term; it stores nothing. The taxpayer owner, an
+agent with a current mandate for the taxpayer, or Payments staff may simulate
+a plan for the account; another applicant receives `404`.
+
+The pack's `payments.plans` policy decides the allowed tracks, methods, terms,
+arrears range, down payment share and plan interest rate. Arrears are the
+account's open collectable liabilities past their due day, less anything on a
+hold that stops collection; only components a plan may re-book are covered.
+Assessed tax posted but not yet due appears apart in `not_yet_due` and is never
+covered. A track, term or method outside the pack's settings answers `422`
+with `track_not_allowed`, `invalid_instalments`, `term_too_long` or
+`method_not_allowed` at `/track`, `/instalments` or `/method`. A down payment
+below the pack's minimum share answers `422` with `down_payment_too_small` at
+`/down_payment`.
+
+An account is refused with `409` when its collectable arrears fall below or
+above the plan range (`arrears_below_plan_floor`, `arrears_above_plan_ceiling`),
+when it already has an active plan (`plan_already_active`), when a return
+obligation due on or before the day is outstanding (`returns_outstanding`, whose
+detail names the obligation), or when earlier plan defaults exceed the pack
+limit (`prior_default`). The schedule finances the arrears less the down payment
+in monthly instalments starting one month after the simulation day.
 
 ## Payment report snapshots
 

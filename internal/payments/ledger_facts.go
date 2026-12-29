@@ -28,6 +28,50 @@ type LedgerFacts interface {
 	// ReceiptReferences returns one page of receipt and reversal evidence
 	// references for one value day.
 	ReceiptReferences(ctx context.Context, query ReceiptDayQuery) (ReceiptReferencePage, error)
+	// PlanFacts returns one account's open liabilities, holds and active plan
+	// at a recording cutoff.
+	PlanFacts(ctx context.Context, account string, cutoff time.Time) (PlanFacts, error)
+}
+
+// PlanFacts is one account's position for a plan decision at a recording
+// cutoff. NotYetDue is assessed tax posted but not yet effective, and
+// PriorDefaults counts earlier plans that were unwound.
+type PlanFacts struct {
+	AccountReference      string          `json:"account_reference"`
+	RegistrationReference string          `json:"registration_reference"`
+	TaxpayerReference     string          `json:"taxpayer_reference"`
+	TaxType               string          `json:"tax_type"`
+	Currency              string          `json:"currency"`
+	Cutoff                time.Time       `json:"cutoff"`
+	Revision              int             `json:"revision"`
+	ActivePlan            string          `json:"active_plan,omitempty"`
+	Unpaid                bool            `json:"unpaid"`
+	NotYetDue             string          `json:"not_yet_due"`
+	PriorDefaults         int             `json:"prior_defaults"`
+	Liabilities           []PlanLiability `json:"liabilities"`
+	Holds                 []PlanHold      `json:"holds"`
+}
+
+// PlanLiability is one liability with an amount still open at the cutoff.
+type PlanLiability struct {
+	LiabilityReference string            `json:"liability_reference"`
+	Origin             string            `json:"origin"`
+	PlanReference      string            `json:"plan_reference,omitempty"`
+	DueDate            string            `json:"due_date,omitempty"`
+	OpenByComponent    map[string]string `json:"open_by_component"`
+}
+
+// PlanHold is a hold in force at the cutoff.
+type PlanHold struct {
+	HoldReference      string     `json:"hold_reference"`
+	Source             string     `json:"source"`
+	Kind               string     `json:"kind"`
+	LiabilityReference string     `json:"liability_reference,omitempty"`
+	StopsInterest      bool       `json:"stops_interest"`
+	StopsPenalty       bool       `json:"stops_penalty"`
+	StopsCollection    bool       `json:"stops_collection"`
+	EffectiveFrom      time.Time  `json:"effective_from"`
+	EffectiveTo        *time.Time `json:"effective_to,omitempty"`
 }
 
 // RefundableBalance is a taxpayer's refundable position at one recording

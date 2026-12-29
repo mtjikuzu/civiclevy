@@ -258,10 +258,16 @@ func observeAgencyClaimDecisionHistory(t *testing.T) bool {
 	return rows == 1
 }
 
+// readOnlyPaymentsOperations answer a calculation and store nothing, so they
+// write no history record.
+var readOnlyPaymentsOperations = map[string]bool{
+	"post_api_v1_taxpayer_accounts_account_plan_simulations": true,
+}
+
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {
 	keys := make([]string, 0, len(ops))
 	for key, op := range ops {
-		if isPaymentsOperation(op) && stateChangingPaymentMethod(op.Method) {
+		if isPaymentsOperation(op) && stateChangingPaymentMethod(op.Method) && !readOnlyPaymentsOperations[op.OpID] {
 			keys = append(keys, key)
 		}
 	}
@@ -311,6 +317,47 @@ func paymentsRoutesWithoutHistory(routes []specOperation, writes map[string]bool
 		}
 	}
 	return missing
+}
+
+func TestPlanSimulationRouteIsReadOnly(t *testing.T) {
+	t.Parallel()
+	_, ops := validateDocument(t)
+	for _, route := range stateChangingPaymentsRoutes(ops) {
+		if route.OpID == "post_api_v1_taxpayer_accounts_account_plan_simulations" {
+			t.Fatalf("plan simulation route classified as state-changing: %+v", route)
+		}
+	}
+}
+
+func TestPlanSimulationRouteStoresNothing(t *testing.T) {
+	t.Parallel()
+	const token = "plan-owner"
+	env := newTestEnv(t, map[string]auth.Principal{
+		token: {ID: token, Roles: []auth.Role{auth.RoleApplicant}},
+	})
+	before := paymentHistoryRows(t, env)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/taxpayer-accounts/ACC-MISSING/plan-simulations",
+		strings.NewReader(`{"track":"standard","instalments":12,"method":"annuity","down_payment":"0.00"}`))
+	req.Header.Set(auth.SyntheticPrincipalHeader, token)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("missing account simulation = %d %s", rec.Code, rec.Body)
+	}
+	if after := paymentHistoryRows(t, env); after != before {
+		t.Fatalf("plan simulation wrote %d history rows, want none", after-before)
+	}
+}
+
+func paymentHistoryRows(t *testing.T, env *testEnv) int {
+	t.Helper()
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 func seedPaymentTaxpayer(t *testing.T, env *testEnv) {
