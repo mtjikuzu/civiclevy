@@ -6802,6 +6802,54 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayers/{taxpayer_reference}/refund-claims:
+    get:
+      operationId: get_api_v1_taxpayers_taxpayer_reference_refund_claims
+      tags: [Payments]
+      summary: List a taxpayer's refund claims
+      description: Returns each refund claim for the taxpayer with its state, ledger set-offs, net residual, delay interest, raised payout and age in days. The claimed amount equals the sum of set-offs and residual. The owner, an agent with request_refund for the claim's tax type today, or a refund officer in the account's office may read the list; another applicant or an officer of another office receives 404. An insufficient mandate returns 403 mandate_action_missing.
+      parameters:
+        - { name: taxpayer_reference, in: path, required: true, schema: { type: string }, example: TP-EXAMPLE }
+      x-access-policy:
+        roles: [applicant, refund_officer]
+        ownership: owner_or_staff_scoped
+        office: staff_scope
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an agent with request_refund for the claim's tax type today, or a refund officer in the account's office may read refund claims. Another applicant or an officer of another office receives 404.
+      responses:
+        '200':
+          description: Refund claims with set-offs, residual, interest, payout and age
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RefundClaimSummary' }
+              example:
+                - reference: refund-example
+                  taxpayer_reference: TP-EXAMPLE
+                  account_reference: ACC-EXAMPLE
+                  tax_type: vat
+                  payout_account_reference: payout-example
+                  amount: '110.00'
+                  currency: example
+                  state: submitted
+                  set_offs:
+                    - {liability_reference: LIAB-EXAMPLE, tax_type: paye, amount: '10.00'}
+                  residual: '100.00'
+                  interest: '0.00'
+                  payout:
+                    account_reference: payout-example
+                    amount: '100.00'
+                    state: raised
+                  age_days: 0
+                  created_at: '2026-12-15T12:00:00Z'
+                  revision: 1
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/tourist-claims:
     post:
       operationId: post_api_v1_tourist_claims
@@ -18228,6 +18276,39 @@ components:
         state: {type: string, enum: [submitted, verifying, reserved, refused]}
         refusal_reason: {type: string, description: Reason the ledger refused the reservation.}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}
+        created_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1}
+    RefundClaimSetOff:
+      type: object
+      required: [liability_reference, tax_type, amount]
+      properties:
+        liability_reference: {type: string}
+        tax_type: {type: string}
+        amount: {type: string}
+    RefundClaimPayout:
+      type: object
+      required: [account_reference, amount, state]
+      properties:
+        account_reference: {type: string}
+        amount: {type: string, description: Payable raised for the residual including credited interest.}
+        state: {type: string, enum: [raised, settled, returned]}
+    RefundClaimSummary:
+      type: object
+      required: [reference, taxpayer_reference, account_reference, tax_type, payout_account_reference, amount, currency, state, set_offs, residual, interest, age_days, created_at, revision]
+      properties:
+        reference: {type: string}
+        taxpayer_reference: {type: string}
+        account_reference: {type: string}
+        tax_type: {type: string}
+        payout_account_reference: {type: string}
+        amount: {type: string, description: Claimed amount.}
+        currency: {type: string}
+        state: {type: string, enum: [submitted, verifying, reserved, refused]}
+        set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
+        residual: {type: string, description: Claimed amount less the sum of set-offs.}
+        interest: {type: string, description: Delay interest credited on the raised payable.}
+        payout: {$ref: '#/components/schemas/RefundClaimPayout'}
+        age_days: {type: integer, minimum: 0, description: Whole statutory days since the claim was opened.}
         created_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
     TouristInvoice:

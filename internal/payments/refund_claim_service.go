@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -169,6 +170,141 @@ func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string
 func refundEvent(ctx context.Context, actor auth.Principal) audit.Event {
 	return audit.Event{Actor: actor.ID, Office: string(actor.Office), Channel: channelForPaymentActor(actor),
 		Correlation: api.RequestID(ctx), TargetKind: refundClaimKind, Target: refundClaimKind, Purpose: audit.PurposeReadDetail}
+}
+
+func (s refundClaims) listByTaxpayer(ctx context.Context, actor auth.Principal, taxpayer string) ([]RefundClaimSummary, error) {
+	taxpayer = strings.TrimSpace(taxpayer)
+	if taxpayer == "" {
+		return nil, domain.ErrNotFound
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	rows, err := listRefundClaimsByTaxpayer(ctx, s.db, taxpayer)
+	if err != nil {
+		return nil, err
+	}
+	visible, err := s.visibleRefundClaims(ctx, actor, taxpayer, rows, now)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]RefundClaimSummary, 0, len(visible))
+	for _, row := range visible {
+		ledger, err := s.claimLedger(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		view, err := buildRefundClaimSummary(refundClaimSummaryInput{Claim: row, Ledger: ledger, Pack: s.pack, Now: now})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, view)
+	}
+	if err := s.recordClaimListRead(ctx, actor, taxpayer); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s refundClaims) visibleRefundClaims(ctx context.Context, actor auth.Principal,
+	taxpayer string, rows []storedRefundClaim, now time.Time,
+) ([]storedRefundClaim, error) {
+	if s.officer(actor) {
+		return s.officerRefundClaims(ctx, actor, taxpayer, rows, now)
+	}
+	scope, err := s.registry.AccountScope(ctx, taxpayer, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	if scope.Owner == actor.ID {
+		return rows, nil
+	}
+	if scope.Owner == "" {
+		return nil, domain.ErrNotFound
+	}
+	return refundAgentClaims(rows, scope.Mandates, actor, taxpayer, s.pack, now)
+}
+
+func (s refundClaims) officerRefundClaims(ctx context.Context, actor auth.Principal,
+	taxpayer string, rows []storedRefundClaim, now time.Time,
+) ([]storedRefundClaim, error) {
+	if actor.Office == "" || !actor.OfficeScoped(actor.Office) {
+		return nil, domain.NewForbidden(domain.ReasonOfficeScope, "/office", "an assigned office is required")
+	}
+	balance, err := s.ledger.RefundableBalance(ctx, taxpayer, now)
+	if err != nil {
+		return nil, refundLedgerError(err)
+	}
+	if balance.Taxpayer != taxpayer || !balance.Cutoff.Equal(now) {
+		return nil, domain.ErrUnavailable
+	}
+	offices := make(map[string]string, len(balance.Accounts))
+	for _, account := range balance.Accounts {
+		offices[account.AccountReference] = account.Office
+	}
+	out := make([]storedRefundClaim, 0, len(rows))
+	for _, row := range rows {
+		office := offices[row.AccountReference]
+		if office != "" && actor.InOffice(auth.Office(office)) && actor.OfficeScoped(auth.Office(office)) {
+			out = append(out, row)
+		}
+	}
+	if len(out) == 0 {
+		return nil, domain.ErrNotFound
+	}
+	return out, nil
+}
+
+func refundAgentClaims(rows []storedRefundClaim, mandates []AccountMandate,
+	actor auth.Principal, taxpayer string, pack *countrypack.Pack, now time.Time,
+) ([]storedRefundClaim, error) {
+	day := countrypack.StatutoryDay(pack, now)
+	matched := false
+	var usable []AccountMandate
+	for _, mandate := range mandates {
+		if mandate.Client != taxpayer || mandate.RepresentativePrincipal != actor.ID {
+			continue
+		}
+		matched = true
+		if coversRefundAction(mandate, day) {
+			usable = append(usable, mandate)
+		}
+	}
+	if !matched {
+		return nil, domain.ErrNotFound
+	}
+	if len(usable) == 0 {
+		return nil, domain.NewForbidden(domain.ReasonMandateActionMissing, "/mandate", refundMandateDetail)
+	}
+	out := make([]storedRefundClaim, 0, len(rows))
+	for _, row := range rows {
+		if slices.ContainsFunc(usable, func(m AccountMandate) bool { return coversRefund(m, row.TaxType, day) }) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (s refundClaims) claimLedger(ctx context.Context, row storedRefundClaim) (RefundLedger, error) {
+	ledger, err := s.ledger.RefundLedger(ctx, row.Reference)
+	if errors.Is(err, domain.ErrNotFound) && row.RefundReference != "" && row.RefundReference != row.Reference {
+		ledger, err = s.ledger.RefundLedger(ctx, row.RefundReference)
+	}
+	if errors.Is(err, domain.ErrNotFound) {
+		return RefundLedger{RefundReference: row.Reference}, nil
+	}
+	if err != nil {
+		return RefundLedger{}, refundLedgerError(err)
+	}
+	return ledger, nil
+}
+
+func (s refundClaims) recordClaimListRead(ctx context.Context, actor auth.Principal, taxpayer string) error {
+	event := refundEvent(ctx, actor)
+	event.Target = taxpayer
+	event.Reason = refundClaimListReadReason
+	event.Purpose = audit.PurposeReadSearch
+	return s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return s.writer.RecordRead(ctx, tx, event)
+	})
 }
 
 func (s refundClaims) refuse(ctx context.Context, actor auth.Principal, read bool, cause error) error {

@@ -78,6 +78,7 @@ func paymentsRefundableBalance(b accounting.ConsolidatedBalance) payments.Refund
 			AccountReference:      account.Reference,
 			RegistrationReference: account.Registration,
 			TaxType:               account.TaxType,
+			Office:                account.Office,
 			Credit:                account.Credit,
 			ReservedCredit:        account.ReservedCredit,
 			AvailableCredit:       account.AvailableCredit,
@@ -183,12 +184,39 @@ func (f *LedgerFacts) ArrearsReport(ctx context.Context) (accounting.ArrearsRepo
 }
 
 // RefundLedger returns what the ledger holds for one refund reference: its
-// reservation, its raised payable and the taxpayer journal lock.
-func (f *LedgerFacts) RefundLedger(ctx context.Context, refundReference string) (accounting.RefundLedger, error) {
+// reservation, set-offs and raised payable.
+func (f *LedgerFacts) RefundLedger(ctx context.Context, refundReference string) (payments.RefundLedger, error) {
 	if err := ctx.Err(); err != nil {
-		return accounting.RefundLedger{}, err
+		return payments.RefundLedger{}, err
 	}
-	return f.refundLedger.RefundLedger(ctx, refundReference)
+	ledger, err := f.refundLedger.RefundLedger(ctx, refundReference)
+	if err != nil {
+		return payments.RefundLedger{}, err
+	}
+	return paymentsRefundLedger(ledger), nil
+}
+
+func paymentsRefundLedger(ledger accounting.RefundLedger) payments.RefundLedger {
+	out := payments.RefundLedger{
+		RefundReference: ledger.RefundReference,
+		SetOffs:         make([]payments.RefundLedgerSetOff, 0, len(ledger.SetOffs)),
+	}
+	if ledger.Reservation != nil {
+		out.Reservation = &payments.RefundLedgerReservation{
+			Amount: ledger.Reservation.Amount, State: ledger.Reservation.State,
+		}
+	}
+	for _, setOff := range ledger.SetOffs {
+		out.SetOffs = append(out.SetOffs, payments.RefundLedgerSetOff{
+			LiabilityReference: setOff.LiabilityReference, TaxType: setOff.TaxType, Amount: setOff.Amount,
+		})
+	}
+	if ledger.Payable != nil {
+		out.Payable = &payments.RefundLedgerPayable{
+			Amount: ledger.Payable.Amount, Interest: ledger.Payable.Interest, State: ledger.Payable.State,
+		}
+	}
+	return out
 }
 
 // WorkInFlight lists the open refund references and active plan markers

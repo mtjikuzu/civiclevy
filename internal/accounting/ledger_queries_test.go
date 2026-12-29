@@ -70,8 +70,8 @@ func assertRefundLedgerActive(t *testing.T, got RefundLedger, err error, referen
 	t.Helper()
 	if err != nil || got.RefundReference != reference || got.Reservation == nil ||
 		got.Reservation.Amount != amount || got.Reservation.State != reservationActive ||
-		got.Payable != nil || !got.JournalLock.Held || got.JournalLock.Taxpayer != taxpayer ||
-		got.JournalLock.Request == "" {
+		len(got.SetOffs) != 0 || got.Payable != nil || !got.JournalLock.Held ||
+		got.JournalLock.Taxpayer != taxpayer || got.JournalLock.Request == "" {
 		t.Fatalf("refund ledger %s = %+v, %v", reference, got, err)
 	}
 }
@@ -80,9 +80,37 @@ func assertRefundLedgerApproved(t *testing.T, got RefundLedger, err error, refer
 	t.Helper()
 	if err != nil || got.RefundReference != reference || got.Reservation == nil ||
 		got.Reservation.Amount != amount || got.Reservation.State != reservationConsumed ||
-		got.Payable == nil || got.Payable.Amount != amount || got.Payable.State != payableRaised ||
+		len(got.SetOffs) != 0 || got.Payable == nil || got.Payable.Amount != amount ||
+		got.Payable.Interest != "0.00" || got.Payable.State != payableRaised ||
 		!got.JournalLock.Held || got.JournalLock.Taxpayer != taxpayer || got.JournalLock.Request == "" {
 		t.Fatalf("approved refund ledger %s = %+v, %v", reference, got, err)
+	}
+}
+
+func TestRefundLedgerQueryReadsSetOffsAndInterest(t *testing.T) {
+	t.Parallel()
+	f, p := creditReallocationSetup(t)
+	p.post(t, p.Handoff(refundGrant, -20000_00))
+	refundDebt(t, p, "DEBT", 7500_00)
+	var replies refundReplies
+	receiver := replies.receiver(f.service)
+	in := reserveForSetOff(t, p, receiver)
+	if _, err := receiver.Approve(t.Context(), p.service, approvalEvent, in); err != nil {
+		t.Fatal(err)
+	}
+	ledger := RefundLedgerQuery{Store: p.store, Pack: p.Pack}
+	got, err := ledger.RefundLedger(t.Context(), refundReference)
+	if err != nil || len(got.SetOffs) != 1 || got.SetOffs[0].LiabilityReference == "" ||
+		got.SetOffs[0].TaxType != "paye" || got.SetOffs[0].Amount != "7500.00" ||
+		got.Payable == nil || got.Payable.Amount != "12500.00" || got.Payable.Interest != "0.00" {
+		t.Fatalf("refund set-off ledger = %+v, %v", got, err)
+	}
+	mustNoError(t, p.store.QueryRow(t.Context(), `UPDATE refund_payable
+		SET amount_minor=125500, interest_minor=500, delay_days=10, interest_from='2026-01-01'
+		WHERE refund_reference=$1 RETURNING revision`, refundReference).Scan(new(int)))
+	got, err = ledger.RefundLedger(t.Context(), refundReference)
+	if err != nil || got.Payable == nil || got.Payable.Amount != "1255.00" || got.Payable.Interest != "5.00" {
+		t.Fatalf("refund interest ledger = %+v, %v", got, err)
 	}
 }
 

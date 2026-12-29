@@ -99,14 +99,18 @@ func (b *ConsolidatedBalance) audit(ctx context.Context, tx pgx.Tx, s accountRea
 }
 
 func balanceAccounts(ctx context.Context, tx pgx.Tx, taxpayer, currency string) ([]BalanceSnapshot, error) {
-	rows, err := tx.Query(ctx, `SELECT account_reference,registration_reference,tax_type,currency FROM taxpayer_account
-		WHERE taxpayer_reference=$1 AND currency=$2 ORDER BY tax_type,account_reference`, taxpayer, currency)
+	rows, err := tx.Query(ctx, `SELECT a.account_reference,a.registration_reference,a.tax_type,a.currency,
+		coalesce(v.office,'')
+		FROM taxpayer_account a
+		LEFT JOIN registration_view v ON v.registration_reference=a.registration_reference
+			AND v.taxpayer_reference=a.taxpayer_reference AND v.tax_type=a.tax_type
+		WHERE a.taxpayer_reference=$1 AND a.currency=$2 ORDER BY a.tax_type,a.account_reference`, taxpayer, currency)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (BalanceSnapshot, error) {
 		var b BalanceSnapshot
-		err := row.Scan(&b.Reference, &b.Registration, &b.TaxType, &b.Currency)
+		err := row.Scan(&b.Reference, &b.Registration, &b.TaxType, &b.Currency, &b.Office)
 		return b, err
 	})
 }

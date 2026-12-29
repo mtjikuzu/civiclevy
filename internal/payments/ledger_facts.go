@@ -16,6 +16,9 @@ type LedgerFacts interface {
 	// ReservableCredit returns one account's unearmarked credit that a refund
 	// reservation can take, split into lots free of a hold and lots under one.
 	ReservableCredit(ctx context.Context, account string) (ReservableCredit, error)
+	// RefundLedger returns what the ledger holds for one refund reference: its
+	// reservation, set-offs and payable.
+	RefundLedger(ctx context.Context, refundReference string) (RefundLedger, error)
 	// JournalLock returns whether an open root journal request holds the
 	// taxpayer's lock and names the request holding it.
 	JournalLock(ctx context.Context, taxpayer string) (JournalLock, error)
@@ -104,10 +107,41 @@ type RefundableAccount struct {
 	AccountReference      string `json:"account_reference"`
 	RegistrationReference string `json:"registration_reference"`
 	TaxType               string `json:"tax_type"`
+	Office                string `json:"office,omitempty"`
 	Credit                string `json:"credit"`
 	ReservedCredit        string `json:"reserved_credit"`
 	AvailableCredit       string `json:"available_credit"`
 	NotYetDue             string `json:"not_yet_due"`
+}
+
+// RefundLedger is what the ledger holds for one refund reference.
+type RefundLedger struct {
+	RefundReference string                   `json:"refund_reference"`
+	Reservation     *RefundLedgerReservation `json:"reservation,omitempty"`
+	SetOffs         []RefundLedgerSetOff     `json:"set_offs"`
+	Payable         *RefundLedgerPayable     `json:"payable,omitempty"`
+}
+
+// RefundLedgerReservation is the credit reserved for a refund reference.
+type RefundLedgerReservation struct {
+	Amount string `json:"amount"`
+	State  string `json:"state"`
+}
+
+// RefundLedgerSetOff is one liability the refund's set-off cleared and the
+// amount applied across its components.
+type RefundLedgerSetOff struct {
+	LiabilityReference string `json:"liability_reference"`
+	TaxType            string `json:"tax_type"`
+	Amount             string `json:"amount"`
+}
+
+// RefundLedgerPayable is the payable raised for the residual, its delay
+// interest and its settlement state.
+type RefundLedgerPayable struct {
+	Amount   string `json:"amount"`
+	Interest string `json:"interest"`
+	State    string `json:"state"`
 }
 
 // ReservableCredit is one account's credit a refund reservation can take,

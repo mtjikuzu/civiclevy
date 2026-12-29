@@ -388,6 +388,7 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 	return []server.Option{
 		server.WithRoute(paymentsmodule.RefundClaimsPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimPath, refunds),
+		server.WithRoute(paymentsmodule.TaxpayerRefundClaimsPath, refunds),
 	}
 }
 

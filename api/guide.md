@@ -849,6 +849,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
 | POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
+| GET | `/api/v1/taxpayers/{taxpayer_reference}/refund-claims` | `get_api_v1_taxpayers_taxpayer_reference_refund_claims` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/tourist-claims/{claim}/exit-checks` | `post_api_v1_tourist_claims_claim_exit_checks` |
@@ -1736,6 +1737,16 @@ Other ledger refusals close the claim as `refused` with a `refusal_reason`.
 A read of a claim blocked by a journal returns `409 journal_lock_active`.
 The problem detail names the blocking request if it was still open when
 Payments received the refusal.
+
+Use `GET /api/v1/taxpayers/{taxpayer_reference}/refund-claims` to list a
+taxpayer's claims. Each item shows its `state`, the ledger `set_offs` with
+each cleared `liability_reference`, `tax_type` and `amount`, the net
+`residual`, credited delay `interest`, the raised `payout` and the claim's
+`age_days`. The claimed `amount` equals the sum of set-offs and residual.
+The taxpayer owner, an agent with `request_refund` for the claim's tax type
+today, or a refund officer in the account's office may read the list.
+Another applicant or an officer of another office receives `404`. An
+insufficient mandate returns `403 mandate_action_missing` at `/mandate`.
 
 ## Payout accounts
 

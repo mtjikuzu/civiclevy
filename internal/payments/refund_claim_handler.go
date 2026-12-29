@@ -18,8 +18,9 @@ import (
 
 // Refund claim API paths.
 const (
-	RefundClaimsPath = "/api/v1/taxpayer-accounts/{account}/refund-claims"
-	RefundClaimPath  = "/api/v1/refund-claims/{claim}"
+	RefundClaimsPath         = "/api/v1/taxpayer-accounts/{account}/refund-claims"
+	RefundClaimPath          = "/api/v1/refund-claims/{claim}"
+	TaxpayerRefundClaimsPath = "/api/v1/taxpayers/{taxpayer_reference}/refund-claims"
 )
 
 var refundClaimAccess = httproute.Access{
@@ -27,16 +28,25 @@ var refundClaimAccess = httproute.Access{
 	Description: "The taxpayer owner, an agent with request_refund for this tax type today, or a refund officer may open and read claims.",
 }
 
+var refundClaimListAccess = httproute.Access{
+	Roles: []string{string(auth.RoleApplicant), RoleRefundOfficer}, Ownership: "owner_or_staff_scoped", Office: "staff_scope", RequiresPrincipal: true,
+	Description: "The taxpayer owner, an agent with request_refund for the claim's tax type today, or a refund officer in the account's office may read refund claims. Another applicant or an officer of another office receives 404.",
+}
+
 // NewRefundClaimHandler exposes refund intake and reads against current ledger facts.
 func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, registry RegistryFacts, ledger LedgerFacts) http.Handler {
 	s := refundClaims{db: db, pack: pack, clock: c, registry: registry, ledger: ledger, writer: audit.NewWriter(c)}
 	access := refundClaimAccess
+	listAccess := refundClaimListAccess
 	if pack != nil {
-		access.Roles = append([]string{string(auth.RoleApplicant)}, pack.Permissions[PermissionMakeRefundDecision]...)
+		roles := pack.Permissions[PermissionMakeRefundDecision]
+		access.Roles = append([]string{string(auth.RoleApplicant)}, roles...)
+		listAccess.Roles = append([]string{string(auth.RoleApplicant)}, roles...)
 	}
 	mux := httproute.NewMux()
 	mux.Handle(RefundClaimsPath, s.guard(http.MethodPost, s.create), httproute.POST(access))
 	mux.Handle(RefundClaimPath, s.guard(http.MethodGet, s.get), httproute.GET(access))
+	mux.Handle(TaxpayerRefundClaimsPath, s.guard(http.MethodGet, s.list), httproute.GET(listAccess))
 	return mux
 }
 
@@ -109,4 +119,13 @@ func (s refundClaims) get(w http.ResponseWriter, r *http.Request, actor auth.Pri
 		return
 	}
 	writePayoutJSON(w, http.StatusOK, claim)
+}
+
+func (s refundClaims) list(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	claims, err := s.listByTaxpayer(r.Context(), actor, r.PathValue("taxpayer_reference"))
+	if err != nil {
+		api.WriteErrorProblem(w, r, s.refuse(r.Context(), actor, true, err))
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, claims)
 }

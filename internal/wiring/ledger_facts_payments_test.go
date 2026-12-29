@@ -26,7 +26,7 @@ func TestPaymentsLedgerFactMapping(t *testing.T) {
 			paymentsRefundableBalance(accounting.ConsolidatedBalance{
 				Taxpayer: "TP-1", Currency: "example", Cutoff: cutoff,
 				Accounts: []accounting.BalanceSnapshot{{
-					Reference: "ACC-1", Registration: "REG-1", TaxType: "vat",
+					Reference: "ACC-1", Registration: "REG-1", TaxType: "vat", Office: "A",
 					Credit: "500.00", ReservedCredit: "0.00", AvailableCredit: "500.00",
 					NotYetDue: "75.00",
 				}},
@@ -36,7 +36,7 @@ func TestPaymentsLedgerFactMapping(t *testing.T) {
 				Taxpayer: "TP-1", Currency: "example", Cutoff: cutoff,
 				CollectableDebt: "200.00", RefundableNetCredit: "300.00",
 				Accounts: []payments.RefundableAccount{{
-					AccountReference: "ACC-1", RegistrationReference: "REG-1", TaxType: "vat",
+					AccountReference: "ACC-1", RegistrationReference: "REG-1", TaxType: "vat", Office: "A",
 					Credit: "500.00", ReservedCredit: "0.00", AvailableCredit: "500.00",
 					NotYetDue: "75.00",
 				}},
@@ -84,6 +84,26 @@ func TestPaymentsLedgerFactMapping(t *testing.T) {
 			payments.ReturnCredit{
 				ReturnReference: "RET-1", Version: 1, CreditReference: "CR-1", Held: true,
 			},
+		},
+		{
+			"refund ledger",
+			paymentsRefundLedger(accounting.RefundLedger{
+				RefundReference: "REF-1",
+				Reservation:     &accounting.RefundLedgerReservation{Amount: "200.00", State: "active"},
+				SetOffs:         []accounting.RefundLedgerSetOff{{LiabilityReference: "LIA-1", TaxType: "paye", Amount: "75.00"}},
+				Payable:         &accounting.RefundLedgerPayable{Amount: "125.00", Interest: "1.50", State: "raised"},
+			}),
+			payments.RefundLedger{
+				RefundReference: "REF-1",
+				Reservation:     &payments.RefundLedgerReservation{Amount: "200.00", State: "active"},
+				SetOffs:         []payments.RefundLedgerSetOff{{LiabilityReference: "LIA-1", TaxType: "paye", Amount: "75.00"}},
+				Payable:         &payments.RefundLedgerPayable{Amount: "125.00", Interest: "1.50", State: "raised"},
+			},
+		},
+		{
+			"empty refund ledger",
+			paymentsRefundLedger(accounting.RefundLedger{RefundReference: "REF-2"}),
+			payments.RefundLedger{RefundReference: "REF-2", SetOffs: []payments.RefundLedgerSetOff{}},
 		},
 	}
 	for _, tc := range cases {
