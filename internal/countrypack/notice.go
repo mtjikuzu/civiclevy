@@ -33,8 +33,11 @@ const (
 	NoticePenaltyCorrection = "penalty_correction_notice"
 )
 
+// NoticePaymentReceipted names the Payments receipt notice family.
+const NoticePaymentReceipted = "payment_receipted"
+
 var noticeAction = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on|amount|component)\}`)
+var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|receipt_number|payment_reference|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on|amount|component)\}`)
 
 func noticeIdentifier(name string) bool {
 	return name == "tin" || name == "phone" || name == ContactEmail

@@ -16,9 +16,10 @@ const (
 )
 
 const (
-	noticeFieldDueDate  = "due_date"
-	noticeFieldVersion  = "version"
-	noticeFieldCurrency = "currency"
+	noticeFieldDueDate          = "due_date"
+	noticeFieldVersion          = "version"
+	noticeFieldCurrency         = "currency"
+	noticeFieldReceiptReference = "receipt_reference"
 )
 
 // SendEvent applies one Filing outbox event. The event carries the family's
@@ -48,7 +49,7 @@ func (r *NoticeReceiver) filingNoticeInput(event delivery.Event) (noticeInput, e
 		return noticeInput{}, err
 	}
 	if fields[noticeReferenceField] == "" {
-		fields[noticeReferenceField] = fields["receipt_reference"]
+		fields[noticeReferenceField] = fields[noticeFieldReceiptReference]
 	}
 	if fields["period"] == "" {
 		fields["period"] = fields["period_start"] + " to " + fields["period_end"]
@@ -146,10 +147,10 @@ func validateFilingNoticeFields(action string, fields map[string]string) error {
 }
 
 var filingNoticeRequiredFields = map[string][]string{
-	"filing_receipt":                  {"receipt_reference"},
+	"filing_receipt":                  {noticeFieldReceiptReference},
 	"filing_assessment_notice":        {"declared_tax_due", "assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
 	"filing_deemed_assessment_notice": {"assessed_tax_due", noticeFieldDueDate, noticeFieldVersion},
-	"filing_missing_return_notice":    {"receipt_reference"},
+	"filing_missing_return_notice":    {noticeFieldReceiptReference},
 	"filing_rejection_notice":         {noticeFieldVersion, balanceReasonField},
 	"filing_revision_notice":          {noticeFieldVersion, "prior_version", noticeFieldCurrency, "change_summary"},
 	"filing_cancellation_notice":      {noticeFieldVersion},

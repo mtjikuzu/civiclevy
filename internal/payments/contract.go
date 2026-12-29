@@ -10,12 +10,31 @@ import (
 
 // Payments publishes these CloudEvents identifiers and payload schema.
 const (
-	SourceName           = "payments"
-	Source               = paymentcontract.Source
-	ActionPaymentCleared = paymentcontract.ActionPaymentCleared
-	PaymentClearedType   = paymentcontract.PaymentClearedType
-	SchemaPaymentCleared = paymentcontract.SchemaPaymentCleared
+	SourceName             = "payments"
+	Source                 = paymentcontract.Source
+	ActionPaymentCleared   = paymentcontract.ActionPaymentCleared
+	PaymentClearedType     = paymentcontract.PaymentClearedType
+	SchemaPaymentCleared   = paymentcontract.SchemaPaymentCleared
+	PaymentReceiptedAction = "payment_receipted"
+	PaymentReceiptedType   = paymentcontract.TypePrefix + PaymentReceiptedAction
+	SchemaPaymentReceipted = "PaymentReceipted"
 )
+
+// PaymentReceipted announces one receipt issued to a taxpayer.
+type PaymentReceipted struct {
+	SchemaID          string `json:"schema_id"`
+	SchemaVersion     int    `json:"schema_version"`
+	ReceiptReference  string `json:"receipt_reference"`
+	PaymentReference  string `json:"payment_reference,omitempty"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+	AccountReference  string `json:"account_reference,omitempty"`
+	Amount            string `json:"amount,omitempty"`
+	Currency          string `json:"currency,omitempty"`
+	ValueDate         string `json:"value_date,omitempty"`
+}
+
+// Subject orders receipt notices by receipt reference.
+func (p PaymentReceipted) Subject() string { return p.ReceiptReference }
 
 // Target identifies an account or gives more specific allocation instructions.
 type Target = paymentcontract.Target

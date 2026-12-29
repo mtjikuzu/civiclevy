@@ -15,6 +15,8 @@ defaultContentType: application/json
 x-catalogue:
   payment_cleared:
     - '#/channels/payments/messages/payment_cleared'
+  payment_receipted:
+    - '#/channels/payments/messages/payment_receipted'
   refund_reservation_requested:
     - '#/channels/payment_instructions/messages/refund_reservation_requested'
   refund_reservation_reduced:
@@ -87,6 +89,12 @@ channels:
         summary: Payments supplies evidence of a cleared payment.
         x-actions: [payment_cleared]
         payload: {$ref: '#/components/schemas/PaymentCleared'}
+      payment_receipted:
+        summary: Payments issued a receipt to a taxpayer. The subject is the receipt reference.
+        x-actions: [payment_receipted]
+        x-notice-family: payment_receipted
+        x-notice-fields: [receipt_reference]
+        payload: {$ref: '#/components/schemas/PaymentReceipted'}
   payment_instructions:
     address: payments.instructions
     x-source: urn:civiclevy:payments
@@ -251,6 +259,7 @@ components:
         data:
           oneOf:
             - {$ref: '#/components/schemas/PaymentCleared'}
+            - {$ref: '#/components/schemas/PaymentReceipted'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
@@ -603,6 +612,21 @@ components:
         suspense_reference: {type: string, minLength: 1}
         account_reference: {type: string, minLength: 1}
         journal_reference: {type: string, minLength: 1}
+    PaymentReceipted:
+      type: object
+      description: A payment receipt issued to a taxpayer and delivered through an owner notice.
+      required: [schema_id, schema_version, receipt_reference, taxpayer_reference]
+      properties:
+        schema_id: {type: string, const: PaymentReceipted}
+        schema_version: {type: integer, const: 1}
+        receipt_reference: {type: string, minLength: 1}
+        payment_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive decimal string at the pack scale.}
+        currency: {type: string, minLength: 1}
+        value_date: {type: string, format: date}
     PaymentCleared:
       type: object
       description: Cleared payment evidence. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component. A non_tax target with a revenue code posts a non-tax receipt against the general ledger only.

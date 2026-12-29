@@ -52,7 +52,8 @@ func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
 	switch {
 	case instruction && event.Source != paymentsmodule.Source:
 		event.PayloadError = accounting.ErrSourceNotAuthorised
-	case !instruction && event.Action != paymentsmodule.ActionPaymentCleared:
+	case !instruction && event.Action != paymentsmodule.ActionPaymentCleared &&
+		event.Action != paymentsmodule.PaymentReceiptedAction:
 		event.PayloadError = domain.ErrMalformedPayload
 	}
 	return event, nil
