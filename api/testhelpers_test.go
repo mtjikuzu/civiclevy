@@ -115,6 +115,11 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		registration.WithFilingSimulation(simulatedfiling.NewLocalFilingSimulation()),
 		registration.WithSuspensionFilingPort(simulatedfiling.NewLocalSuspensionFilingAdapter()))
 	accountingService.SetExtensionAuthority(regSvc)
+	payoutAccounts := paymentsmodule.NewPayoutAccountService(paymentsmodule.PayoutAccountDeps{
+		Store: paymentsStore, Pack: pack, Clock: c, Registry: wiring.NewRegistryFacts(regSvc),
+		StepUp: registration.NewOneTimeStepUpVerifier(regSvc), Writer: writer,
+	})
+	payoutAccountHandler := paymentsmodule.NewPayoutAccountHandler(payoutAccounts)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	statementIssues := accounting.NewStatementIssueHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService), signer)
@@ -193,6 +198,9 @@ func newTestEnv(t *testing.T, tokens map[string]auth.Principal) *testEnv {
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
 		server.WithRoute(paymentsmodule.JobsPath, paymentJobHandler),
 		server.WithRoute(paymentsmodule.JobsPath+"/", paymentJobHandler),
+		server.WithRoute(paymentsmodule.PayoutAccountsPath, payoutAccountHandler),
+		server.WithRoute(paymentsmodule.PayoutAccountPath, payoutAccountHandler),
+		server.WithRoute(paymentsmodule.TaxpayerPayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
 		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),

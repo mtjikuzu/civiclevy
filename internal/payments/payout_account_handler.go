@@ -1,0 +1,137 @@
+package payments
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+)
+
+const accessNone = "none"
+
+var payoutAccountCreateAccess = httproute.Access{
+	Roles: []string{string(auth.RoleApplicant)}, Ownership: "owner", Office: accessNone,
+	RequiresPrincipal: true,
+	Description:       "Only the taxpayer applicant owner registers a payout account. An agent holding a mandate, another applicant or staff receives 403 owner_only or role_missing.",
+}
+
+var payoutAccountReadAccess = httproute.Access{
+	Roles: []string{}, Ownership: "owner_or_staff", Office: accessNone,
+	RequiresPrincipal: true,
+	Description:       "The taxpayer owner, an applicant with a current mandate for the taxpayer, or staff reads payout accounts with only the last four identifier characters. Another applicant receives 404.",
+}
+
+type payoutAccountHandler struct {
+	svc *PayoutAccountService
+}
+
+// NewPayoutAccountHandler exposes payout account registration and reads.
+func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
+	h := payoutAccountHandler{svc: svc}
+	mux := httproute.NewMux()
+	mux.Handle(PayoutAccountsPath, h.handleCreate, httproute.POST(payoutAccountCreateAccess))
+	mux.Handle(PayoutAccountPath, h.handleGet, httproute.GET(payoutAccountReadAccess))
+	mux.Handle(TaxpayerPayoutAccountsPath, h.handleList, httproute.GET(payoutAccountReadAccess))
+	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
+		api.WriteErrorProblem(w, r, domain.ErrNotFound)
+	})
+	return mux
+}
+
+func (h payoutAccountHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := payoutAccountPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var req CreatePayoutAccountRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	account, err := h.svc.Create(r.Context(), actor, api.RequestID(r.Context()), req)
+	if err != nil {
+		writePayoutError(w, r, err)
+		return
+	}
+	writePayoutJSON(w, http.StatusCreated, account)
+}
+
+func (h payoutAccountHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := payoutAccountPrincipal(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	account, err := h.svc.Get(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("account"))
+	if err != nil {
+		writePayoutError(w, r, err)
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, account)
+}
+
+func (h payoutAccountHandler) handleList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := payoutAccountPrincipal(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	accounts, err := h.svc.ListByTaxpayer(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("taxpayer_reference"))
+	if err != nil {
+		writePayoutError(w, r, err)
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, accounts)
+}
+
+func payoutAccountPrincipal(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
+	actor, ok := auth.PrincipalFrom(r.Context())
+	if !ok {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusUnauthorized),
+			Status: http.StatusUnauthorized, Detail: api.SafeDetail(http.StatusUnauthorized),
+			Instance: api.RequestID(r.Context()),
+		})
+		return auth.Principal{}, false
+	}
+	return actor, true
+}
+
+func writePayoutError(w http.ResponseWriter, r *http.Request, err error) {
+	var validation *payoutValidationError
+	if errors.As(err, &validation) {
+		api.WriteProblem(w, r, api.Problem{
+			Type: api.TypeBlank, Title: http.StatusText(http.StatusUnprocessableEntity),
+			Status: http.StatusUnprocessableEntity, Detail: api.SafeDetail(http.StatusUnprocessableEntity),
+			Instance: api.RequestID(r.Context()), Errors: validation.Issues,
+		})
+		return
+	}
+	api.WriteErrorProblem(w, r, err)
+}
+
+func writePayoutJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}

@@ -26,6 +26,12 @@ type RegistryFacts interface {
 	OpenClosureRefundRequests(ctx context.Context) ([]ClosureRefundRequest, error)
 }
 
+// AccountHolderNamesFacts is the optional registry port Payments uses to
+// compare a payout account holder with the taxpayer's official names.
+type AccountHolderNamesFacts interface {
+	AccountHolderNames(ctx context.Context, taxpayer string) ([]string, error)
+}
+
 // RegistrationFacts is one registration's service snapshot as Payments needs
 // it: its taxpayer and tax type, the office and segment that scope its records,
 // and its dated state.

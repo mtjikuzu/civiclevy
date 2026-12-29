@@ -37,6 +37,7 @@ const (
 	ReasonSupportingEvidenceRequired Code = "supporting_evidence_required"
 	ReasonBankVerificationRequired   Code = "bank_verification_required"
 	ReasonAutomatedMatchNotAllowed   Code = "automated_match_not_allowed"
+	ReasonThirdPartyNotAllowed       Code = "third_party_not_allowed"
 
 	// Duplicate and reservation conflicts.
 	ReasonDuplicateIdentity        Code = "duplicate_identity"
@@ -223,6 +224,7 @@ const (
 	ReasonMandateScopeMissing     Code = "mandate_scope_missing"
 	ReasonOfficeScope             Code = "office_scope"
 	ReasonRoleMissing             Code = "role_missing"
+	ReasonOwnerOnly               Code = "owner_only"
 	ReasonSimulatedSenderDisabled Code = "simulated_sender_disabled"
 	ReasonSeparationOfDuties      Code = "separation_of_duties"
 )
@@ -253,7 +255,7 @@ func AllConflictReasons() []Code {
 		ReasonIdempotencyKeyConflict, ReasonIdempotencyInProgress, ReasonTINReuseForbidden, ReasonReviewAlreadyClaimed,
 		ReasonReviewNotClaimed, ReasonReviewClaimMismatch, ReasonStepUpRequired, ReasonOneTimeCodeInvalid,
 		ReasonTierRouteMissing, ReasonTierRouteMismatch, ReasonTierAlreadyCleared, ReasonIndependentReviewRequired,
-		ReasonSupportingEvidenceRequired, ReasonBankVerificationRequired, ReasonAutomatedMatchNotAllowed, ReasonDuplicateIdentity,
+		ReasonSupportingEvidenceRequired, ReasonBankVerificationRequired, ReasonAutomatedMatchNotAllowed, ReasonThirdPartyNotAllowed, ReasonDuplicateIdentity,
 		ReasonResolutionNotAllowed, ReasonReservationConflict, ReasonOpenMaintenanceRequest, ReasonBankConfirmationRequired,
 		ReasonAccountSequenceExhausted, ReasonClosureAlreadyPending, ReasonConfirmationRequired, ReasonClosurePaused,
 		ReasonClosureReviewState, ReasonClosureAlreadyDecided, ReasonTaxpayerStatusRefused, ReasonDeregistrationProofMissing,
@@ -307,5 +309,5 @@ func AllConflictReasons() []Code {
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
 		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled,
-		ReasonMakerIsApprover, ReasonRoleNotInBand, ReasonApprovalLevelMissing}
+		ReasonMakerIsApprover, ReasonRoleNotInBand, ReasonApprovalLevelMissing, ReasonOwnerOnly}
 }

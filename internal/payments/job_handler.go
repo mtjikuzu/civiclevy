@@ -32,7 +32,7 @@ var paymentJobRoles = []string{
 func NewJobHandler(db *Store, c clock.Clock) http.Handler {
 	mux := httproute.NewMux()
 	access := httproute.Access{
-		Roles: paymentJobRoles, Ownership: "none", Office: "none", RequiresPrincipal: true,
+		Roles: paymentJobRoles, Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
 		Description: "Payments staff may inspect job progress across the module.",
 	}
 	reader := paymentJobReader{db: db, clock: c}

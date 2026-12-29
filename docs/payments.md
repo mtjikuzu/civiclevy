@@ -12,6 +12,20 @@ Payments owns money coming in and money going out. It is the settlement owner th
 - **Tourist refunds** with capture, pack checks, inspection and payout.
 - **Payout accounts and batches**, their verification and disbursement attempts.
 
+## Payout accounts
+
+Only the taxpayer owner registers a payout account. The request carries the
+account identifier, the holder name and a step-up proof. A proof is a one-time
+code the owner received on a contact channel on file. Payments checks it
+through the `StepUp` port and never accepts the registration stub that accepts
+any non-blank text. A holder that is not the taxpayer is refused.
+
+The pack's `payments.payoutAccounts` scheme validates the identifier. Payments
+seals the full identifier with `protected.Seal`, indexes it with
+`protected.BlindIndex` and keeps no copy in clear. Reads show only the last four
+characters. Reading the identifier in clear is a protected read with an audit
+record. Verification is a separate step, so a new account starts `unverified`.
+
 ## What stays with Accounting
 
 Accounting owns every posting, journal, balance, allocation, reservation and plan marker. Payments changes no balance and has no privilege on the Accounting schema. It asks for ledger facts through a published query port and instructs Accounting with versioned events from `urn:civiclevy:payments`. Accounting answers each instruction with one published reply or `instruction_refused`. A retry reuses the instruction reference; a changed payload under the same reference conflicts. See [ADR 0007](adr/0007-accounting-model.md) for the ledger side.

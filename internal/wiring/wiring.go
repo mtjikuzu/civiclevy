@@ -323,6 +323,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		server.WithRoute("/api/v1/", regHandler),
 	)
 	opts = append(opts, withFilingReceiptVerification(config.filingStore, pack, c)...)
+	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
+		NewRegistryFacts(regSvc), registration.NewOneTimeStepUpVerifier(regSvc))...)
 	snapshotReader := newFilingSnapshotReader(regSvc, pack)
 	dispatcher, err := buildEventDeliveryWithModules(st,
 		deliveryModuleStores{

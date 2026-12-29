@@ -311,7 +311,7 @@ func openConfiguredStores(ctx context.Context, dbURL string,
 		{&stores.Filing, wiring.OpenFilingStore, nil},
 		{&stores.Accounting, wiring.OpenAccountingStore, nil},
 		{&stores.Enforcement, wiring.OpenEnforcementStore, nil},
-		{&stores.Payments, wiring.OpenPaymentsStore, nil},
+		{&stores.Payments, wiring.OpenPaymentsStore, []store.Option{profile}},
 		{&stores.Audit, simaudit.OpenStore, nil},
 	} {
 		st, err := module.open(ctx, dbURL, module.options...)

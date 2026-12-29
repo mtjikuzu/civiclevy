@@ -43,6 +43,8 @@ type PaymentsPolicy struct {
 	References PaymentReferencesPolicy `json:"references"`
 	// Orders configures each payment order kind by its kind code.
 	Orders map[string]PaymentOrderPolicy `json:"orders"`
+	// PayoutAccounts configures the payout account identifier scheme.
+	PayoutAccounts PayoutAccountsPolicy `json:"payoutAccounts"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -54,6 +56,29 @@ type MatchingPolicy struct {
 type ReferencePattern struct {
 	Kind    string `json:"kind"`
 	Pattern string `json:"pattern"`
+}
+
+// PayoutAccountsPolicy configures the identifier accepted for payout accounts.
+type PayoutAccountsPolicy struct {
+	Format            FormatSpec `json:"format,omitempty"`
+	Identifier        FormatSpec `json:"identifier,omitempty"`
+	IdentifierFormat  FormatSpec `json:"identifierFormat,omitempty"`
+	AccountIdentifier FormatSpec `json:"accountIdentifier,omitempty"`
+	Scheme            FormatSpec `json:"scheme,omitempty"`
+}
+
+func (p PayoutAccountsPolicy) resolvedFormat() FormatSpec {
+	for _, candidate := range []FormatSpec{p.Format, p.Identifier, p.IdentifierFormat, p.AccountIdentifier, p.Scheme} {
+		if len(candidate.Segments) > 0 {
+			return candidate
+		}
+	}
+	return FormatSpec{}
+}
+
+// MatchesIdentifier reports whether value matches the pack's payout account scheme.
+func (p PayoutAccountsPolicy) MatchesIdentifier(value string) bool {
+	return p.resolvedFormat().Matches(value)
 }
 
 // VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
@@ -117,7 +142,15 @@ func (p *Pack) checkPayments() error {
 	if err := p.checkPaymentsTouristRefunds(); err != nil {
 		return err
 	}
-	return p.checkPaymentRefunds()
+	if err := p.checkPaymentRefunds(); err != nil {
+		return err
+	}
+	return p.checkPayoutAccounts()
+}
+
+func (p *Pack) checkPayoutAccounts() error {
+	const setting = "payments.payoutAccounts.format"
+	return checkFormat(setting, p.Payments.PayoutAccounts.resolvedFormat(), "")
 }
 
 func (p *Pack) checkMatching() error {

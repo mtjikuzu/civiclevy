@@ -2,9 +2,13 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const paymentsContractTag = "Payments"
@@ -58,7 +62,9 @@ func TestPaymentsRouteHistoryGuardNamesMissingRoute(t *testing.T) {
 // history and stays false. Add the scenario beside each new Payments route.
 func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[string]bool {
 	t.Helper()
-	scenarios := map[string]func(*testing.T) bool{}
+	scenarios := map[string]func(*testing.T) bool{
+		"POST /api/v1/payout-accounts": observePayoutAccountRegistrationHistory,
+	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
 		key := paymentsOperationKey(route)
@@ -67,6 +73,51 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		}
 	}
 	return writes
+}
+
+func observePayoutAccountRegistrationHistory(t *testing.T) bool {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		"owner": {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
+	})
+	at := env.clock.Now().UTC()
+	for _, stmt := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO party_application
+		  (reference, kind, purpose, state, owner, source, maker, office, pack_version, revision, created_at, updated_at, lineage)
+		  VALUES ('app-payout', 'individual', 'full', 'draft', 'principal-owner', 'self_service',
+		          'principal-owner', 'A', $1, 1, $2, $2, 'app-payout')`, []any{env.pack.Edition, at}},
+		{`INSERT INTO party
+		  (reference, application, kind, owner, office, pack_version, revision,
+		   display_name, created_at, updated_at)
+		  VALUES ('party-payout', 'app-payout', 'individual', 'principal-owner', 'A', $1, 1,
+		          'Ada Lovelace', $2, $2)`, []any{env.pack.Edition, at}},
+		{`INSERT INTO party_profile_version (party, revision, profile, recorded_at)
+		  VALUES ('party-payout', 1, '{"contact":{"email":"owner@example.test"}}'::jsonb, $1)`, []any{at}},
+		{`INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
+		  VALUES ('taxpayer-payout', 'party-payout', '000000991', '2026-12-15', 'active', $1)`, []any{at}},
+	} {
+		if _, err := env.db.Exec(t.Context(), stmt.query, stmt.args...); err != nil {
+			t.Fatalf("seed payout history: %v", err)
+		}
+	}
+	body := `{"taxpayer_reference":"taxpayer-payout","account_identifier":"PAYOUT000001","holder_name":"Ada Lovelace","step_up_proof":"123456"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/payout-accounts", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.SyntheticPrincipalHeader, "owner")
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("payout account registration status = %d; body=%s", rec.Code, rec.Body.String())
+	}
+	var count int
+	if err := env.db.QueryRow(t.Context(),
+		`SELECT count(*) FROM history_record WHERE target_kind = 'payout_account' AND action = 'payout_account_registered'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
 }
 
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {
