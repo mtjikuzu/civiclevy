@@ -32,6 +32,9 @@ func TestNormalizePayoutIdentifier(t *testing.T) {
 	if _, ok := normalizePayoutIdentifier("bad!", pack); ok {
 		t.Fatal("invalid identifier accepted")
 	}
+	if _, ok := normalizePayoutIdentifier("SHORT1", pack); ok {
+		t.Fatal("identifier outside the pack scheme accepted")
+	}
 	if _, ok := normalizePayoutIdentifier("", pack); ok {
 		t.Fatal("blank identifier accepted")
 	}
@@ -150,10 +153,14 @@ func TestPayoutAccountHandlerMethodPrincipalAndDecodeFailures(t *testing.T) {
 		{"item method", http.MethodPost, "/api/v1/payout-accounts/payout-1", "", false, http.StatusMethodNotAllowed},
 		{"list method", http.MethodPost, "/api/v1/taxpayers/taxpayer-1/payout-accounts", "", false, http.StatusMethodNotAllowed},
 		{"missing principal", http.MethodPost, PayoutAccountsPath, "{}", false, http.StatusUnauthorized},
+		{"item missing principal", http.MethodGet, "/api/v1/payout-accounts/payout-1", "", false, http.StatusUnauthorized},
+		{"list missing principal", http.MethodGet, "/api/v1/taxpayers/taxpayer-1/payout-accounts", "", false, http.StatusUnauthorized},
+		{"missing route", http.MethodGet, "/missing", "", false, http.StatusNotFound},
 		{"bad json", http.MethodPost, PayoutAccountsPath, "{", true, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
 			if tc.actor {
 				req = req.WithContext(auth.WithPrincipal(req.Context(), payoutOwner()))
@@ -164,5 +171,53 @@ func TestPayoutAccountHandlerMethodPrincipalAndDecodeFailures(t *testing.T) {
 				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.want, rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestPayoutAccountHandlerServiceErrors(t *testing.T) {
+	t.Parallel()
+	h := NewPayoutAccountHandler(&PayoutAccountService{})
+	cases := []struct {
+		method, path, body string
+	}{
+		{http.MethodPost, PayoutAccountsPath, `{"taxpayer_reference":"t","account_identifier":"PAYOUT000001","holder_name":"Ada"}`},
+		{http.MethodGet, "/api/v1/payout-accounts/payout-1", ""},
+		{http.MethodGet, "/api/v1/taxpayers/taxpayer-1/payout-accounts", ""},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader(tc.body))
+		req = req.WithContext(auth.WithPrincipal(req.Context(), payoutOwner()))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s %s = %d; body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestPayoutAccountServiceUnavailable(t *testing.T) {
+	t.Parallel()
+	var service *PayoutAccountService
+	ctx := t.Context()
+	if err := service.available(); err == nil {
+		t.Fatal("nil service available")
+	}
+	if _, err := service.Create(ctx, payoutOwner(), "req", CreatePayoutAccountRequest{}); err == nil {
+		t.Fatal("nil service created")
+	}
+	if _, err := service.Get(ctx, payoutOwner(), "req", "payout-1"); err == nil {
+		t.Fatal("nil service read")
+	}
+	if _, err := service.ListByTaxpayer(ctx, payoutOwner(), "req", "taxpayer-1"); err == nil {
+		t.Fatal("nil service listed")
+	}
+	if _, err := service.RevealIdentifier(ctx, payoutOwner(), "req", "payout-1", ""); err == nil {
+		t.Fatal("nil service revealed")
+	}
+	if service.isOfficer(auth.Principal{}) {
+		t.Fatal("anonymous actor treated as officer")
+	}
+	if !service.isOfficer(auth.Principal{ID: "principal-staff", Roles: []auth.Role{auth.RoleMaker}}) {
+		t.Fatal("staff actor not treated as officer")
 	}
 }

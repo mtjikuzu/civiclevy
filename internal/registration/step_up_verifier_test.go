@@ -1,6 +1,7 @@
 package registration
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -41,5 +42,25 @@ func TestOneTimeStepUpVerifierRequiresIssuedOwnerCode(t *testing.T) {
 	var nilService *Service
 	if _, err := NewOneTimeStepUpVerifier(nilService).VerifyStepUp(t.Context(), actor, DefaultOneTimeCode); err == nil {
 		t.Fatal("nil service verifier accepted a code")
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := verifier.VerifyStepUp(cancelled, actor, DefaultOneTimeCode); err == nil {
+		t.Fatal("cancelled verifier accepted a code")
+	}
+}
+
+func TestOneTimeStepUpVerifierRejectsUndecodableProfile(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	if _, err := s.store.Exec(t.Context(),
+		`UPDATE party_profile_version SET profile='{"channels":{"cipher":"%%%"}}'::jsonb WHERE party=$1`,
+		approved.Party); err != nil {
+		t.Fatal(err)
+	}
+	verifier := NewOneTimeStepUpVerifier(s.svc)
+	if _, err := verifier.VerifyStepUp(t.Context(), "principal-owner", DefaultOneTimeCode); err == nil {
+		t.Fatal("undecodable profile verifier accepted a code")
 	}
 }

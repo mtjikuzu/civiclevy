@@ -11,14 +11,16 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
+const accessNone = "none"
+
 var payoutAccountCreateAccess = httproute.Access{
-	Roles: []string{string(auth.RoleApplicant)}, Ownership: "owner", Office: "none",
+	Roles: []string{string(auth.RoleApplicant)}, Ownership: "owner", Office: accessNone,
 	RequiresPrincipal: true,
 	Description:       "Only the taxpayer applicant owner registers a payout account. An agent holding a mandate, another applicant or staff receives 403 owner_only or role_missing.",
 }
 
 var payoutAccountReadAccess = httproute.Access{
-	Roles: []string{}, Ownership: "owner_or_staff", Office: "none",
+	Roles: []string{}, Ownership: "owner_or_staff", Office: accessNone,
 	RequiresPrincipal: true,
 	Description:       "The taxpayer owner, an applicant with a current mandate for the taxpayer, or staff reads payout accounts with only the last four identifier characters. Another applicant receives 404.",
 }

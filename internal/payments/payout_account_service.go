@@ -269,7 +269,7 @@ func activePayoutMandate(mandates []AccountMandate, pack *countrypack.Pack, now 
 }
 
 // Get returns one payout account with its identifier masked.
-func (s *PayoutAccountService) Get(ctx context.Context, actor auth.Principal, requestID,
+func (s *PayoutAccountService) Get(ctx context.Context, actor auth.Principal, _ string,
 	reference string,
 ) (PayoutAccount, error) {
 	if err := s.available(); err != nil {
@@ -290,7 +290,7 @@ func (s *PayoutAccountService) Get(ctx context.Context, actor auth.Principal, re
 
 // ListByTaxpayer returns every payout account for one taxpayer, masked.
 func (s *PayoutAccountService) ListByTaxpayer(ctx context.Context, actor auth.Principal,
-	requestID, taxpayer string,
+	_ string, taxpayer string,
 ) ([]PayoutAccount, error) {
 	if err := s.available(); err != nil {
 		return nil, err

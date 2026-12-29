@@ -31,12 +31,21 @@ type payoutTestRegistry struct {
 	owner    domain.PrincipalID
 	mandates []AccountMandate
 	names    []string
+	scopeErr error
+	namesErr error
+}
+
+type payoutRegistryNoNames struct {
+	RegistryFacts
 }
 
 func (r *payoutTestRegistry) Registration(context.Context, string) (RegistrationFacts, error) {
 	return RegistrationFacts{}, nil
 }
 func (r *payoutTestRegistry) AccountScope(context.Context, string, domain.PrincipalID) (AccountScope, error) {
+	if r.scopeErr != nil {
+		return AccountScope{}, r.scopeErr
+	}
 	return AccountScope{Owner: r.owner, Mandates: r.mandates}, nil
 }
 func (r *payoutTestRegistry) SellerVATStatus(context.Context, string) (VATStatus, error) {
@@ -49,6 +58,9 @@ func (r *payoutTestRegistry) OpenClosureRefundRequests(context.Context) ([]Closu
 	return nil, nil
 }
 func (r *payoutTestRegistry) AccountHolderNames(context.Context, string) ([]string, error) {
+	if r.namesErr != nil {
+		return nil, r.namesErr
+	}
 	return r.names, nil
 }
 
@@ -184,9 +196,9 @@ func TestPayoutAccountMaskedReadsAndProtectedReveal(t *testing.T) {
 		t.Fatalf("owner list = %+v, %v", listed, err)
 	}
 
-	clear, err := svc.RevealIdentifier(ctx, payoutOwner(), "req-reveal", account.Reference, "test purpose")
-	if err != nil || clear != payoutTestIdentifier {
-		t.Fatalf("revealed identifier = %q, %v", clear, err)
+	revealed, err := svc.RevealIdentifier(ctx, payoutOwner(), "req-reveal", account.Reference, "test purpose")
+	if err != nil || revealed != payoutTestIdentifier {
+		t.Fatalf("revealed identifier = %q, %v", revealed, err)
 	}
 	assertPayoutAudit(t, svc)
 
@@ -253,6 +265,7 @@ func TestPayoutAccountCreateRefusals(t *testing.T) {
 	st, pack, c := payoutTestRuntime(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			svc := NewPayoutAccountService(PayoutAccountDeps{
 				Store: st, Pack: pack, Clock: c, Registry: tc.registry, StepUp: tc.stepUp,
 			})
@@ -289,15 +302,115 @@ func TestPayoutAccountHandlerHTTP(t *testing.T) {
 	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), created.Reference) {
 		t.Fatalf("list = %d %s", listRec.Code, listRec.Body.String())
 	}
-	assertPayoutHTTPProblem(t, h, payoutOwner(), http.MethodPost, PayoutAccountsPath,
-		`{"taxpayer_reference":"taxpayer-1","account_identifier":"PAYOUT000001","holder_name":"Ada Lovelace"}`,
-		http.StatusConflict, "step_up_required")
+	assertPayoutHTTPProblem(t, h, payoutOwner(), payoutHTTPProblemCase{
+		method: http.MethodPost, path: PayoutAccountsPath,
+		body:   `{"taxpayer_reference":"taxpayer-1","account_identifier":"PAYOUT000001","holder_name":"Ada Lovelace"}`,
+		status: http.StatusConflict, reason: "step_up_required",
+	})
 	agent := auth.Principal{ID: "principal-agent", Roles: []auth.Role{auth.RoleApplicant}}
-	assertPayoutHTTPProblem(t, h, agent, http.MethodPost, PayoutAccountsPath, body,
-		http.StatusForbidden, "owner_only")
-	assertPayoutHTTPProblem(t, h, payoutOwner(), http.MethodPost, PayoutAccountsPath,
-		`{"taxpayer_reference":"taxpayer-1","account_identifier":"bad!","holder_name":"Ada Lovelace","step_up_proof":"123456"}`,
-		http.StatusUnprocessableEntity, "account_identifier_invalid")
+	assertPayoutHTTPProblem(t, h, agent, payoutHTTPProblemCase{
+		method: http.MethodPost, path: PayoutAccountsPath, body: body,
+		status: http.StatusForbidden, reason: "owner_only",
+	})
+	assertPayoutHTTPProblem(t, h, payoutOwner(), payoutHTTPProblemCase{
+		method: http.MethodPost, path: PayoutAccountsPath,
+		body:   `{"taxpayer_reference":"taxpayer-1","account_identifier":"bad!","holder_name":"Ada Lovelace","step_up_proof":"123456"}`,
+		status: http.StatusUnprocessableEntity, reason: "account_identifier_invalid",
+	})
+}
+
+func TestPayoutAccountServiceErrorBranches(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, pack, c := payoutTestRuntime(t)
+	stepUp := payoutTestStepUp{valid: payoutTestCode}
+	service := func(registry RegistryFacts, su StepUp) *PayoutAccountService {
+		return NewPayoutAccountService(PayoutAccountDeps{
+			Store: st, Pack: pack, Clock: c, Registry: registry, StepUp: su,
+		})
+	}
+	svc := service(payoutRegistry(), stepUp)
+	account := createPayoutTestAccount(t, svc)
+	boom := errors.New("registry failed")
+	scopeBad := service(&payoutTestRegistry{owner: payoutTestOwner, scopeErr: boom}, stepUp)
+	namesBad := service(&payoutTestRegistry{owner: payoutTestOwner, namesErr: boom}, stepUp)
+	noStep := service(payoutRegistry(), nil)
+
+	if _, err := svc.Create(ctx, payoutOwner(), "req", CreatePayoutAccountRequest{}); err == nil {
+		t.Fatal("blank taxpayer accepted")
+	}
+	if _, err := svc.Create(ctx, auth.Principal{}, "req", payoutRequest()); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("anonymous create = %v", err)
+	}
+	if _, err := scopeBad.Create(ctx, payoutOwner(), "req", payoutRequest()); !errors.Is(err, boom) {
+		t.Fatalf("scope error create = %v", err)
+	}
+	if _, err := namesBad.Create(ctx, payoutOwner(), "req", payoutRequest()); !errors.Is(err, boom) {
+		t.Fatalf("holder names error create = %v", err)
+	}
+	if _, err := noStep.Create(ctx, payoutOwner(), "req", payoutRequest()); conflictReason(err) != domain.ReasonStepUpRequired {
+		t.Fatalf("nil step-up create = %v", err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := svc.Create(cancelled, payoutOwner(), "req", payoutRequest()); err == nil {
+		t.Fatal("cancelled create succeeded")
+	}
+	noNames := &PayoutAccountService{registry: payoutRegistryNoNames{}}
+	if err := noNames.requireSameHolder(ctx, payoutTestTaxpayer, payoutTestHolder); err != nil {
+		t.Fatalf("registry without holder names = %v", err)
+	}
+	if _, err := svc.Get(ctx, payoutOwner(), "req", "missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing read = %v", err)
+	}
+	if _, err := svc.Get(cancelled, payoutOwner(), "req", account.Reference); err == nil {
+		t.Fatal("cancelled read succeeded")
+	}
+	if _, err := svc.ListByTaxpayer(ctx, payoutOwner(), "req", " "); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("blank list = %v", err)
+	}
+	if _, err := scopeBad.ListByTaxpayer(ctx, payoutOwner(), "req", payoutTestTaxpayer); !errors.Is(err, boom) {
+		t.Fatalf("scope error list = %v", err)
+	}
+	empty := service(&payoutTestRegistry{}, stepUp)
+	if _, err := empty.ListByTaxpayer(ctx, payoutOwner(), "req", payoutTestTaxpayer); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("empty owner list = %v", err)
+	}
+	mandated := &payoutTestRegistry{owner: payoutTestOwner, mandates: []AccountMandate{{
+		State: "accepted", ValidFrom: "2026-01-01", ValidUntil: "2027-01-01",
+	}}}
+	agent := auth.Principal{ID: "principal-agent", Roles: []auth.Role{auth.RoleApplicant}}
+	if rows, err := service(mandated, stepUp).ListByTaxpayer(ctx, agent, "req", payoutTestTaxpayer); err != nil || len(rows) != 1 {
+		t.Fatalf("mandated list = %v, %v", rows, err)
+	}
+	officer := auth.Principal{ID: "principal-payments", Roles: []auth.Role{auth.Role(RolePaymentsOfficer)}}
+	if _, err := svc.ListByTaxpayer(cancelled, officer, "req", payoutTestTaxpayer); err == nil {
+		t.Fatal("cancelled list succeeded")
+	}
+	if _, err := svc.RevealIdentifier(ctx, payoutOwner(), "req", "missing", ""); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing reveal = %v", err)
+	}
+	if _, err := svc.RevealIdentifier(ctx, auth.Principal{}, "req", account.Reference, ""); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("anonymous reveal = %v", err)
+	}
+	if _, err := scopeBad.RevealIdentifier(ctx, payoutOwner(), "req", account.Reference, ""); !errors.Is(err, boom) {
+		t.Fatalf("scope error reveal = %v", err)
+	}
+	other := auth.Principal{ID: "principal-other", Roles: []auth.Role{auth.RoleApplicant}}
+	if _, err := svc.RevealIdentifier(ctx, other, "req", account.Reference, ""); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unrelated reveal = %v", err)
+	}
+	if revealed, err := svc.RevealIdentifier(ctx, officer, "req", account.Reference, ""); err != nil || revealed != payoutTestIdentifier {
+		t.Fatalf("officer reveal = %q, %v", revealed, err)
+	}
+}
+
+type payoutHTTPProblemCase struct {
+	method string
+	path   string
+	body   string
+	status int
+	reason string
 }
 
 func payoutHTTP(t *testing.T, h http.Handler, actor auth.Principal, method, path, body string) *httptest.ResponseRecorder {
@@ -311,11 +424,12 @@ func payoutHTTP(t *testing.T, h http.Handler, actor auth.Principal, method, path
 }
 
 func assertPayoutHTTPProblem(t *testing.T, h http.Handler, actor auth.Principal,
-	method, path, body string, wantStatus int, wantReason string) {
+	tc payoutHTTPProblemCase,
+) {
 	t.Helper()
-	rec := payoutHTTP(t, h, actor, method, path, body)
-	if rec.Code != wantStatus || !strings.Contains(rec.Body.String(), wantReason) {
-		t.Fatalf("problem = %d %s; want %d %s", rec.Code, rec.Body.String(), wantStatus, wantReason)
+	rec := payoutHTTP(t, h, actor, tc.method, tc.path, tc.body)
+	if rec.Code != tc.status || !strings.Contains(rec.Body.String(), tc.reason) {
+		t.Fatalf("problem = %d %s; want %d %s", rec.Code, rec.Body.String(), tc.status, tc.reason)
 	}
 }
 
