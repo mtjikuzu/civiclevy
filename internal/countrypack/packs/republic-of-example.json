@@ -462,7 +462,14 @@
         "information_request",
         "verification"
       ],
-      "informationRequestDays": 15
+      "informationRequestDays": 15,
+      "agencyOffsets": {
+        "enabled": false,
+        "agencyOrder": [
+          "example_agency",
+          "sample_agency"
+        ]
+      }
     }
   },
   "filing": {

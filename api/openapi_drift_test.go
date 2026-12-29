@@ -126,6 +126,8 @@ func packOperationEnabled(t *testing.T, item specOperation, pack *countrypack.Pa
 	switch feature {
 	case "payments.cashOffice":
 		return pack != nil && pack.CashOfficeEnabled()
+	case "payments.refunds.agencyOffsets":
+		return pack != nil && pack.AgencyOffsetsEnabled()
 	default:
 		t.Fatalf("%s declares unknown pack feature %q", item.OpID, feature)
 		return false
@@ -140,6 +142,7 @@ func assertPackGatedOperationsMatchInventory(t *testing.T, ops map[string]specOp
 		t.Fatalf("load pack: %v", err)
 	}
 	pack.Payments.CashOffice.Enabled = true
+	pack.Payments.Refunds.AgencyOffsets.Enabled = true
 	gated := make(map[string]specOperation)
 	for key, item := range ops {
 		if _, ok := item.Op["x-pack-feature"]; ok {
@@ -149,11 +152,16 @@ func assertPackGatedOperationsMatchInventory(t *testing.T, ops map[string]specOp
 	if len(enabledOperations(t, gated, pack)) == 0 {
 		t.Fatal("no pack-gated operation is documented")
 	}
-	handler := paymentsmodule.NewCashOfficeHandler(nil, pack, c)
+	cashOffice := paymentsmodule.NewCashOfficeHandler(nil, pack, c)
+	agencyClaims := paymentsmodule.NewAgencyClaimHandler(
+		paymentsmodule.NewAgencyClaimService(paymentsmodule.AgencyClaimDeps{Pack: pack, Clock: c}))
 	logger := slog.New(slog.DiscardHandler)
 	resolver := auth.NewSyntheticResolver(wiring.DemoPrincipals())
 	inventory := server.New(c, nil, logger, resolver,
-		server.WithRoute(paymentsmodule.CashOfficePaymentsPath, handler)).Inventory()
+		server.WithRoute(paymentsmodule.CashOfficePaymentsPath, cashOffice),
+		server.WithRoute(paymentsmodule.AgencyClaimsPath, agencyClaims),
+		server.WithRoute(paymentsmodule.AgencyClaimPath, agencyClaims),
+		server.WithRoute(paymentsmodule.AgencyClaimDecisionPath, agencyClaims)).Inventory()
 	assertRoutesMatchInventory(t, gated, inventory, true, pack)
 }
 
@@ -381,6 +389,7 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/simulated-audit/messages" ||
 		item.Path == "/api/v1/simulated-payments/messages" ||
 		item.Path == "/api/v1/cash-office/payments" ||
+		item.Path == "/api/v1/agency-claims" ||
 		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == paymentsmodule.TouristClaimsPath ||
@@ -621,6 +630,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentJob":                        reflect.TypeOf(paymentsmodule.JobRun{}),
 		"PaymentReport":                     reflect.TypeOf(paymentsmodule.ReportView{}),
 		"CashOfficePayment":                 reflect.TypeOf(paymentsmodule.CashOfficePayment{}),
+		"AgencyClaim":                       reflect.TypeOf(paymentsmodule.AgencyClaim{}),
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
@@ -794,6 +804,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CreditSweepRequest":                    {reflect.TypeOf(accounting.CreditSweepRequest{}), nil},
 		"CashOfficePaymentRequest":              {reflect.TypeOf(paymentsmodule.CashOfficePaymentRequest{}), []string{"mode", "amount"}},
 		"PayoutAccountVerificationRequest":      {reflect.TypeOf(paymentsmodule.PayoutAccountVerificationRequest{}), []string{"method", "evidence_sha256"}},
+		"CreateAgencyClaimRequest":              {reflect.TypeOf(paymentsmodule.CreateAgencyClaimRequest{}), []string{"agency", "taxpayer_reference", "amount_outstanding", "basis", "evidence_sha256"}},
+		"AgencyClaimDecisionRequest":            {reflect.TypeOf(paymentsmodule.AgencyClaimDecisionRequest{}), []string{"decision"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
@@ -1081,6 +1093,15 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "TradingPass", "state", []string{"live", "expired", "revoked", "converted", "not_started"})
 	assertEnum(t, spec, "PaymentInstruction", "state", []string{
 		paymentsmodule.InstructionStateSent, paymentsmodule.InstructionStateAnswered, paymentsmodule.InstructionStateRefused,
+	})
+	assertEnum(t, spec, "AgencyClaim", "state", []string{
+		paymentsmodule.AgencyClaimStateProposed, paymentsmodule.AgencyClaimStateActive,
+		paymentsmodule.AgencyClaimStateRejected, paymentsmodule.AgencyClaimStateWithdrawn,
+		paymentsmodule.AgencyClaimStateSatisfied,
+	})
+	assertEnum(t, spec, "AgencyClaimDecisionRequest", "decision", []string{
+		paymentsmodule.AgencyClaimDecisionApprove, paymentsmodule.AgencyClaimDecisionReject,
+		paymentsmodule.AgencyClaimDecisionWithdraw,
 	})
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,

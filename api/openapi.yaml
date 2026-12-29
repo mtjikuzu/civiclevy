@@ -6513,6 +6513,145 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/agency-claims:
+    post:
+      operationId: post_api_v1_agency_claims
+      tags: [Payments]
+      summary: Record an agency claim against a taxpayer
+      description: Mounted only when the country pack enables payments.refunds.agencyOffsets; when disabled every agency claim route answers 404 and none appears in the served route contract. A refund officer records a proposed claim; an agency the pack does not list answers 422 agency_unknown at /agency, a blank legal basis answers 422 basis_required at /basis, and a missing or malformed request digest answers 422 evidence_required at /evidence_sha256.
+      x-pack-feature: payments.refunds.agencyOffsets
+      x-access-policy:
+        roles: [refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A refund officer records an agency claim when the pack enables payments.refunds.agencyOffsets. An unknown agency answers 422 agency_unknown at /agency, a blank basis answers 422 basis_required at /basis and a missing or malformed digest answers 422 evidence_required at /evidence_sha256.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateAgencyClaimRequest' }
+            example:
+              agency: example_agency
+              taxpayer_reference: taxpayer-example1234
+              amount_outstanding: '125.00'
+              basis: example legal basis
+              evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      responses:
+        '201':
+          description: Recorded agency claim
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencyClaim' }
+              example:
+                reference: agencyclaim-example1234
+                agency: example_agency
+                taxpayer_reference: taxpayer-example1234
+                amount_outstanding: '125.00'
+                basis: example legal basis
+                evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: proposed
+                maker: principal-refund-officer-a
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/agency-claims/{agency_claim}:
+    get:
+      operationId: get_api_v1_agency_claims_agency_claim
+      tags: [Payments]
+      summary: Read one agency claim
+      description: Mounted only when the country pack enables payments.refunds.agencyOffsets; when disabled every agency claim route answers 404. Payments officers read one recorded agency claim; other authenticated callers receive 403 role_missing.
+      x-pack-feature: payments.refunds.agencyOffsets
+      parameters:
+        - { name: agency_claim, in: path, required: true, schema: { type: string }, example: agencyclaim-example1234 }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments officers read one agency claim. Other authenticated callers receive 403 role_missing.
+      responses:
+        '200':
+          description: Agency claim
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencyClaim' }
+              example:
+                reference: agencyclaim-example1234
+                agency: example_agency
+                taxpayer_reference: taxpayer-example1234
+                amount_outstanding: '125.00'
+                basis: example legal basis
+                evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: active
+                maker: principal-refund-officer-a
+                decided_by: principal-refund-approver-a
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:05:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/agency-claims/{agency_claim}/decision:
+    post:
+      operationId: post_api_v1_agency_claims_agency_claim_decision
+      tags: [Payments]
+      summary: Decide an agency claim
+      description: Mounted only when the country pack enables payments.refunds.agencyOffsets; when disabled every agency claim route answers 404. Approve moves a proposed claim to active and reject moves it to rejected. Withdraw records a withdrawal request by one officer and a second officer confirms it to withdrawn. The maker or the requesting officer cannot confirm their own decision and receives 403 maker_is_approver.
+      x-pack-feature: payments.refunds.agencyOffsets
+      parameters:
+        - { name: agency_claim, in: path, required: true, schema: { type: string }, example: agencyclaim-example1234 }
+      x-access-policy:
+        roles: [refund_officer, refund_approver]
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: A second refund officer approves, rejects or withdraws an agency claim. The maker receives 403 maker_is_approver.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgencyClaimDecisionRequest' }
+            example: { revision: 1, decision: approve }
+      responses:
+        '200':
+          description: Agency claim after the decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencyClaim' }
+              example:
+                reference: agencyclaim-example1234
+                agency: example_agency
+                taxpayer_reference: taxpayer-example1234
+                amount_outstanding: '125.00'
+                basis: example legal basis
+                evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: active
+                maker: principal-refund-officer-a
+                decided_by: principal-refund-approver-a
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:05:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-jobs/{run}:
     get:
       operationId: get_api_v1_payment_jobs_run
@@ -16816,6 +16955,41 @@ components:
         mode: { type: string, enum: [cash, cheque, card] }
         amount: { type: string }
         recorded_on: { type: string, format: date }
+    CreateAgencyClaimRequest:
+      type: object
+      required: [agency, taxpayer_reference, amount_outstanding, basis, evidence_sha256]
+      additionalProperties: false
+      properties:
+        agency: { type: string, description: Agency code listed in payments.refunds.agencyOffsets.agencyOrder. }
+        taxpayer_reference: { type: string, description: Taxpayer the agency claim is against. }
+        amount_outstanding: { type: string, description: Positive amount outstanding at the pack scale. }
+        basis: { type: string, description: Legal basis for the agency claim. }
+        evidence_sha256: { type: string, description: 64-digit hexadecimal SHA-256 digest of the agency request. }
+    AgencyClaimDecisionRequest:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Optional expected claim revision. }
+        decision: { type: string, enum: [approve, reject, withdraw] }
+        reason: { type: string, description: Optional reason recorded with the decision. }
+    AgencyClaim:
+      type: object
+      required: [reference, agency, taxpayer_reference, amount_outstanding, basis, evidence_sha256, state, maker, revision, created_at, updated_at]
+      properties:
+        reference: { type: string }
+        agency: { type: string }
+        taxpayer_reference: { type: string }
+        amount_outstanding: { type: string }
+        basis: { type: string }
+        evidence_sha256: { type: string }
+        state: { type: string, enum: [proposed, active, rejected, withdrawn, satisfied] }
+        maker: { type: string }
+        decided_by: { type: string }
+        withdrawal_requested_by: { type: string }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     PaymentJob:
       type: object
       required: [id, kind, cutoff, state, processed, failed, checkpoint, started_at, revision]

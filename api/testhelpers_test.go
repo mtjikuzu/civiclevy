@@ -297,6 +297,16 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		options = append(options, server.WithRoute(paymentsmodule.CashOfficePaymentsPath,
 			paymentsmodule.NewCashOfficeHandler(paymentsStore, pack, c)))
 	}
+	if pack.AgencyOffsetsEnabled() {
+		agencyClaims := paymentsmodule.NewAgencyClaimHandler(
+			paymentsmodule.NewAgencyClaimService(paymentsmodule.AgencyClaimDeps{
+				Store: paymentsStore, Pack: pack, Clock: c,
+			}))
+		options = append(options,
+			server.WithRoute(paymentsmodule.AgencyClaimsPath, agencyClaims),
+			server.WithRoute(paymentsmodule.AgencyClaimPath, agencyClaims),
+			server.WithRoute(paymentsmodule.AgencyClaimDecisionPath, agencyClaims))
+	}
 	srv := server.New(
 		c,
 		server.ReadinessFunc(func(context.Context) error { return nil }),
