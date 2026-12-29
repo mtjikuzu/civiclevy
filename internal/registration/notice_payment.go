@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
@@ -21,7 +22,7 @@ const (
 // IsPaymentNoticeFamily identifies pack templates served by Payments events.
 func IsPaymentNoticeFamily(action string) bool {
 	switch action {
-	case countrypack.NoticePaymentReceipted:
+	case countrypack.NoticePaymentReceipted, countrypack.NoticePayoutAccountChanged:
 		return true
 	default:
 		return false
@@ -70,6 +71,9 @@ func (r *NoticeReceiver) paymentNoticeInput(event delivery.Event) (noticeInput, 
 	if _, ok := r.pack.Notices[action]; !ok {
 		return noticeInput{}, domain.ErrMalformedPayload
 	}
+	if action == countrypack.NoticePayoutAccountChanged {
+		return payoutChangeNotice(event)
+	}
 	return r.paymentReceiptedInput(event, action)
 }
 
@@ -97,5 +101,26 @@ func (r *NoticeReceiver) paymentReceiptedInput(event delivery.Event, family stri
 			noticeFieldCurrency:         data.Currency,
 			"value_date":                data.ValueDate,
 		},
+	}, nil
+}
+
+func payoutChangeNotice(event delivery.Event) (noticeInput, error) {
+	var data struct {
+		domain.PayloadSchema
+		Account      string    `json:"account_reference"`
+		Taxpayer     string    `json:"taxpayer_reference"`
+		RegisteredAt time.Time `json:"registered_at"`
+	}
+	if json.Unmarshal(event.Data, &data) != nil ||
+		data.PayloadSchema != domain.VersionOne("PayoutAccountChanged") ||
+		data.Account != event.Subject || strings.TrimSpace(data.Taxpayer) == "" ||
+		data.RegisteredAt.IsZero() || data.RegisteredAt.After(event.Time) {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	return noticeInput{
+		id: event.ID, subject: event.Subject, eventType: event.Type, time: event.Time.UTC(),
+		family: countrypack.NoticePayoutAccountChanged, taxpayerReference: data.Taxpayer,
+		contactCutoff: &data.RegisteredAt,
+		fields:        map[string]string{noticeReferenceField: data.Account},
 	}, nil
 }

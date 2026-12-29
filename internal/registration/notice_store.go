@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,16 +15,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-// loadFilingNoticeOwner resolves a Filing notice's taxpayer directly from the
-// registry's own taxpayer, party and profile rows. Filing events carry only the
-// taxpayer reference, never contact details.
-func loadFilingNoticeOwner(ctx context.Context, db store.DBTX, taxpayer string) (noticeOwner, error) {
+// A change alert must not follow a profile edit made after the replacement
+// was registered. Other notices continue to use the current profile.
+func loadTaxpayerNoticeOwner(ctx context.Context, db store.DBTX, taxpayer string, cutoff *time.Time) (noticeOwner, error) {
 	var o noticeOwner
 	var raw []byte
 	err := db.QueryRow(ctx, `SELECT p.owner,p.office,t.tin,v.profile
  FROM taxpayer t JOIN party p ON p.reference=t.party
- JOIN party_profile_version v ON v.party=p.reference AND v.revision=p.revision
- WHERE t.reference=$1`, taxpayer).Scan(&o.owner, &o.office, &o.tin, &raw)
+ JOIN party_profile_version v ON v.party=p.reference
+ WHERE t.reference=$1 AND (($2::timestamptz IS NULL AND v.revision=p.revision)
+    OR v.recorded_at <= $2)
+ ORDER BY v.recorded_at DESC, v.revision DESC LIMIT 1`, taxpayer, cutoff).Scan(&o.owner, &o.office, &o.tin, &raw)
 	if err == nil {
 		err = party.DecodeProfile(db, raw, &o.profile)
 	}

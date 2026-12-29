@@ -10,7 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
-func TestPaymentsDailyJobsBindInstructionAlert(t *testing.T) {
+func TestPaymentsDailyJobsBindInstructionAlertAndPayoutCooling(t *testing.T) {
 	t.Parallel()
 	c := clock.NewFixedClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
 	pack, err := testpack.Default(c)
@@ -28,7 +28,7 @@ func TestPaymentsDailyJobsBindInstructionAlert(t *testing.T) {
 		t.Fatalf("nil clock daily jobs = %v", got)
 	}
 	jobs := paymentsDailyJobs(st, pack, c)
-	if len(jobs) != 1 || jobs[0].Name() != payments.JobInstructionAnswerAlert {
+	if len(jobs) != 2 || jobs[0].Name() != payments.JobInstructionAnswerAlert || jobs[1].Name() != payments.JobPayoutAccountCooling {
 		t.Fatalf("daily jobs = %+v", jobs)
 	}
 }

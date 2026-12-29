@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,6 +67,7 @@ func TestPaymentsRouteHistoryGuardNamesMissingRoute(t *testing.T) {
 // history and stays false. Add the scenario beside each new Payments route.
 func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[string]bool {
 	t.Helper()
+	changes := sync.OnceValue(func() bool { return observePayoutDisputeHistory(t) })
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                    cashOfficePaymentHistoryScenario,
 		"POST /api/v1/tourist-claims":                          observeTouristClaimHistory,
@@ -75,6 +77,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/agency-claims":                           observeAgencyClaimRecordHistory,
 		"POST /api/v1/agency-claims/{}/decision":               observeAgencyClaimDecisionHistory,
 		"POST /api/v1/taxpayer-accounts/{}/refund-claims":      observeRefundClaimHistory,
+		"POST /api/v1/payout-accounts/{}/dispute":              func(*testing.T) bool { return changes() },
+		"POST /api/v1/payout-accounts/{}/suspension-lift":      func(*testing.T) bool { return changes() },
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -146,6 +150,14 @@ func observePayoutAccountVerificationHistory(t *testing.T) bool {
 func verifiedPayoutForHistory(t *testing.T) (*testEnv, string) {
 	t.Helper()
 	env, account := registerPayoutForHistory(t)
+	if checkPayoutLetterHistory(t, env, account) != "verified" {
+		t.Fatal("first account did not verify")
+	}
+	return env, account
+}
+
+func checkPayoutLetterHistory(t *testing.T, env *testEnv, account string) string {
+	t.Helper()
 	path := "/api/v1/payout-accounts/" + account
 	const letter = `{"method":"bank_letter","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
 	verify := func(token, body string, status int) string {
@@ -161,10 +173,31 @@ func verifiedPayoutForHistory(t *testing.T) (*testEnv, string) {
 	var read struct {
 		State string `json:"state"`
 	}
-	if json.Unmarshal([]byte(body), &read) != nil || read.State != "verified" {
+	if json.Unmarshal([]byte(body), &read) != nil {
 		t.Fatalf("owner read after confirmation = %s", body)
 	}
-	return env, account
+	return read.State
+}
+
+func observePayoutDisputeHistory(t *testing.T) bool {
+	t.Helper()
+	env, _ := verifiedPayoutForHistory(t)
+	next := createPayoutForHistory(t, env, "PAYOUT000002")
+	if checkPayoutLetterHistory(t, env, next) != "cooling_off" {
+		t.Fatal("replacement did not enter cooling")
+	}
+	path := "/api/v1/payout-accounts/" + next
+	payoutHistoryRequest(t, env, "owner", path+"/dispute", "{}", http.StatusOK)
+	payoutHistoryRequest(t, env, "checker", path+"/suspension-lift", "{}", http.StatusOK)
+	var disputes, lifts int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE previous_state='cooling_off' AND next_state='suspended'),
+		count(*) FILTER (WHERE previous_state='suspended' AND next_state='cooling_off')
+		FROM history_record WHERE target_kind='payout_account' AND target=$1`, next).Scan(&disputes, &lifts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return disputes == 1 && lifts == 1
 }
 
 func observePayoutAccountThirdPartyApprovalHistory(t *testing.T) bool {
@@ -223,7 +256,12 @@ func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 	})
 	seedPaymentTaxpayer(t, env)
 
-	body := `{"taxpayer_reference":"taxpayer-payout","account_identifier":"PAYOUT000001","holder_name":"Ada Lovelace","step_up_proof":"123456"}`
+	return env, createPayoutForHistory(t, env, "PAYOUT000001")
+}
+
+func createPayoutForHistory(t *testing.T, env *testEnv, identifier string) string {
+	t.Helper()
+	body := `{"taxpayer_reference":"taxpayer-payout","account_identifier":"` + identifier + `","holder_name":"Ada Lovelace","step_up_proof":"123456"}`
 	response := payoutHistoryRequest(t, env, "owner", "/api/v1/payout-accounts", body, http.StatusCreated)
 	var created struct {
 		Reference string `json:"reference"`
@@ -231,7 +269,7 @@ func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 	if json.Unmarshal([]byte(response), &created) != nil || created.Reference == "" {
 		t.Fatalf("payout account registration = %s", response)
 	}
-	return env, created.Reference
+	return created.Reference
 }
 
 const agencyClaimHistoryBody = `{"agency":"example_agency","taxpayer_reference":"taxpayer-1","amount_outstanding":"125.00","basis":"statute 1","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`

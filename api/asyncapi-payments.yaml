@@ -17,6 +17,8 @@ x-catalogue:
     - '#/channels/payments/messages/payment_cleared'
   tourist_claim_issued:
     - '#/channels/payments/messages/tourist_claim_issued'
+  payout_account_changed:
+    - '#/channels/payments/messages/payout_account_changed'
   payment_receipted:
     - '#/channels/payments/messages/payment_receipted'
   payment_order_issued:
@@ -97,6 +99,12 @@ channels:
         summary: Payments issued a tourist claim. The subject is the claim reference.
         x-actions: [tourist_claim_issued]
         payload: {$ref: '#/components/schemas/TouristClaimIssued'}
+      payout_account_changed:
+        summary: A replacement entered cooling. The registry resolves the earlier contacts at registered_at.
+        x-actions: [payout_account_changed]
+        x-notice-family: payout_account_changed
+        x-notice-fields: [reference]
+        payload: {$ref: '#/components/schemas/PayoutAccountChanged'}
       payment_receipted:
         summary: Payments issued a receipt to a taxpayer. The subject is the receipt reference.
         x-actions: [payment_receipted]
@@ -274,6 +282,7 @@ components:
             - {$ref: '#/components/schemas/TouristClaimIssued'}
             - {$ref: '#/components/schemas/PaymentReceipted'}
             - {$ref: '#/components/schemas/PaymentOrderIssued'}
+            - {$ref: '#/components/schemas/PayoutAccountChanged'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
@@ -636,6 +645,15 @@ components:
         planned_departure: {type: string, format: date}
         payout_mode: {type: string, minLength: 1}
         invoice_count: {type: integer, minimum: 1}
+    PayoutAccountChanged:
+      type: object
+      required: [schema_id, schema_version, account_reference, taxpayer_reference, registered_at]
+      properties:
+        schema_id: {type: string, const: PayoutAccountChanged}
+        schema_version: {type: integer, const: 1}
+        account_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        registered_at: {type: string, format: date-time}
     PaymentReceipted:
       type: object
       description: A payment receipt issued to a taxpayer and delivered through an owner notice.

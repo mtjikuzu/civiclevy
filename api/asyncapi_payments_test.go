@@ -76,6 +76,7 @@ func assertPaymentsDocument(t *testing.T, spec map[string]any) {
 
 func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[string]any) {
 	t.Helper()
+	assertSchema(t, paymentSpec, paymentsmodule.SchemaPayoutAccountChanged, reflect.TypeFor[paymentsmodule.PayoutAccountChanged](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaTouristClaimIssued, reflect.TypeFor[paymentsmodule.TouristClaimIssued](), nil, true)
 	assertSchema(t, paymentSpec, paymentcontract.SchemaPaymentCleared, reflect.TypeFor[paymentcontract.PaymentCleared](), nil, true)
 	assertSchema(t, paymentSpec, "PaymentTarget", reflect.TypeFor[paymentcontract.Target](), nil, true)
@@ -93,6 +94,7 @@ func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[st
 func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpec map[string]any) []paymentMessage {
 	t.Helper()
 	messages := []paymentMessage{
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountChangedAction, paymentsmodule.SchemaPayoutAccountChanged},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimIssuedAction, paymentsmodule.SchemaTouristClaimIssued},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentOrderIssuedAction, paymentsmodule.SchemaPaymentOrderIssued},

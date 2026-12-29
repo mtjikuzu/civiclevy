@@ -170,7 +170,7 @@ func (s *PayoutAccountService) validateCreateRequest(req CreatePayoutAccountRequ
 
 func ownerOnlyError() error {
 	return domain.NewForbidden(domain.ReasonOwnerOnly, "/taxpayer_reference",
-		"only the taxpayer owner may register a payout account")
+		"only the taxpayer owner may change a payout account")
 }
 
 func thirdPartyNotAllowed() error {

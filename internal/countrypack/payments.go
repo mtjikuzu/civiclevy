@@ -77,6 +77,7 @@ type PayoutAccountsPolicy struct {
 	AccountIdentifier    FormatSpec `json:"accountIdentifier,omitempty"`
 	Scheme               FormatSpec `json:"scheme,omitempty"`
 	VerificationAttempts int        `json:"verificationAttempts,omitempty"`
+	CoolingDays          int        `json:"coolingDays,omitempty"`
 	// ThirdPartyBases lists the bases accepted for a payout account whose
 	// holder is not the taxpayer. Empty means third parties are not allowed.
 	ThirdPartyBases []string `json:"thirdPartyBases,omitempty"`
@@ -203,6 +204,9 @@ func (p *Pack) checkPayments() error {
 }
 
 func (p *Pack) checkPayoutAccounts() error {
+	if p.Payments.PayoutAccounts.CoolingDays < 0 {
+		return invalid("payments.payoutAccounts.coolingDays", reasonImpossibleRange)
+	}
 	if p.Payments.PayoutAccounts.VerificationAttempts < 0 {
 		return invalid("payments.payoutAccounts.verificationAttempts", reasonImpossibleRange)
 	}

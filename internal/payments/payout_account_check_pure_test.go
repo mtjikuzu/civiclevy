@@ -47,6 +47,7 @@ func TestPayoutLetterTransition(t *testing.T) {
 		{"unverified", "verifying", ""},
 		{"verifying", "", ""},
 		{"verifying", "unknown", ""},
+		{"verifying", "cooling_off", ""},
 	} {
 		req := PayoutAccountVerificationRequest{
 			Method: " bank_letter ", EvidenceSHA256: " " + strings.ToUpper(payoutCheckTestDigest) + " ", Decision: tc.decision,

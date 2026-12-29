@@ -19,6 +19,8 @@ type storedPayoutAccount struct {
 	AccountIdentifierLastFour string
 	AccountIdentifierLength   int
 	State                     string
+	Replaces                  string
+	CoolingUntil              string
 	StepUpReference           string
 	PackVersion               string
 	ThirdParty                bool
@@ -40,7 +42,8 @@ const payoutAccountColumns = `reference, taxpayer, holder_name,
 	third_party, third_party_basis, third_party_evidence_sha256,
 	third_party_approval_state, third_party_recorded_by,
 	third_party_recorded_office, third_party_recorded_at,
-	revision, created_at, updated_at`
+	revision, created_at, updated_at,
+	COALESCE(replaces, ''), COALESCE(to_char(cooling_until, 'YYYY-MM-DD'), '')`
 
 func scanPayoutAccount(row pgx.Row) (storedPayoutAccount, error) {
 	var out storedPayoutAccount
@@ -53,6 +56,7 @@ func scanPayoutAccount(row pgx.Row) (storedPayoutAccount, error) {
 		&out.ThirdPartyApprovalState, &out.ThirdPartyRecordedBy,
 		&out.ThirdPartyRecordedOffice, &out.ThirdPartyRecordedAt,
 		&out.Revision, &out.CreatedAt, &out.UpdatedAt,
+		&out.Replaces, &out.CoolingUntil,
 	)
 	return out, err
 }

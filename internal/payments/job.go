@@ -28,6 +28,7 @@ const (
 	JobBankLineMatching       = "bank_line_matching"
 	JobReportBuild            = "report_build"
 	JobInstructionAnswerAlert = "instruction_answer_alert"
+	JobPayoutAccountCooling   = "payout_account_cooling"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in

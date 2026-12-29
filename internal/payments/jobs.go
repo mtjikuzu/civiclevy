@@ -46,6 +46,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobBankLineMatching, Trigger: TriggerEvent, EventType: BankStatementLoadedEventType},
 		{Kind: JobReportBuild, Trigger: TriggerDaily},
 		{Kind: JobInstructionAnswerAlert, Trigger: TriggerDaily},
+		{Kind: JobPayoutAccountCooling, Trigger: TriggerDaily},
 	}
 }
 
@@ -130,4 +131,16 @@ func (s *JobService) runTrigger(ctx context.Context, kind string, cutoff time.Ti
 	return s.worker.Run(ctx, kind, run.ID, func(context.Context, pgx.Tx, JobRun) (string, error) {
 		return "", nil
 	})
+}
+
+func runDailyItems(ctx context.Context, db *Store, c clock.Clock, name string, item JobItem) error {
+	worker, err := NewJobWorker(ctx, db, c)
+	if err != nil {
+		return err
+	}
+	run, err := worker.Start(ctx, name, c.Now().UTC())
+	if err != nil {
+		return err
+	}
+	return worker.Run(ctx, name, run.ID, item)
 }

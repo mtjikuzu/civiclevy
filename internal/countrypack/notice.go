@@ -33,6 +33,9 @@ const (
 	NoticePenaltyCorrection = "penalty_correction_notice"
 )
 
+// NoticePayoutAccountChanged identifies alerts to the previous contact channels.
+const NoticePayoutAccountChanged = "payout_account_changed"
+
 // NoticePaymentReceipted names the Payments receipt notice family.
 const NoticePaymentReceipted = "payment_receipted"
 
@@ -63,6 +66,12 @@ func (p *Pack) checkNotices(now time.Time) error {
 		return invalid(noticeSetting+".filing_reminder", "missing notice family")
 	}
 	day := StatutoryDay(p, now)
+	if p.Payments.PayoutAccounts.CoolingDays > 0 {
+		alerts := p.Notices[NoticePayoutAccountChanged].Active(p.DefaultLanguage, day)
+		if alerts["email"].Version == 0 || alerts["sms"].Version == 0 {
+			return invalid(noticeSetting+"."+NoticePayoutAccountChanged, "missing email or SMS alert")
+		}
+	}
 	for action, family := range p.Notices {
 		if err := p.checkNoticeFamily(action, family, day); err != nil {
 			return err
