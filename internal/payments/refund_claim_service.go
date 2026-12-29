@@ -2,10 +2,8 @@ package payments
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -116,14 +114,17 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 		if err != nil {
 			return err
 		}
-		c.Reference, c.Revision = "refund-"+strings.ToLower(rand.Text()), 1
-		return s.save(ctx, tx, actor, c, minor)
+		c.Revision = 1
+		return s.save(ctx, tx, actor, &c, minor)
 	})
 	return c, err
 }
 
-func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c RefundClaim, minor int64) error {
+func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim, minor int64) error {
 	if err := insertRefundClaim(ctx, tx, c, minor, s.pack.FractionalDigits, s.pack.Edition, actor.ID); err != nil {
+		return err
+	}
+	if err := startRefundReservation(ctx, tx, *c); err != nil {
 		return err
 	}
 	return WriteHistory(ctx, tx, s.writer, HistoryChange{

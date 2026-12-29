@@ -1715,9 +1715,19 @@ request returns `409 claim_already_open`.
 
 Use `GET /api/v1/refund-claims/{claim}` for the original `amount` alongside
 current `reservable_credit`, `held_credit` and `refundable_net_credit`.
-A claim covered by free credit starts as `submitted`. A claim that also
-needs held credit starts as `verifying` and identifies the held lot in
-`credit_reference`. Opening a claim does not reserve credit.
+A `submitted` claim asks the ledger to reserve credit under its claim
+reference, for example `RFC-1`. The claim becomes `reserved` once the
+ledger confirms the amount. It remains open while the credit is reserved.
+
+A claim that needs held credit waits in `verifying` and identifies the lot
+in `credit_reference`. This also applies if free credit falls before the
+ledger processes the request. Once the ledger confirms the hold release,
+the claim returns to `submitted` and requests a reservation.
+
+Other ledger refusals close the claim as `refused` with a `refusal_reason`.
+A read of a claim blocked by a journal returns `409 journal_lock_active`.
+The problem detail names the blocking request if it was still open when
+Payments received the refusal.
 
 ## Payout accounts
 

@@ -6737,7 +6737,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RefundClaim' }
               example:
-                reference: refund-example
+                reference: RFC-1
                 account_reference: ACC-EXAMPLE
                 taxpayer_reference: TP-EXAMPLE
                 tax_type: vat
@@ -6764,9 +6764,9 @@ paths:
       operationId: get_api_v1_refund_claims_claim
       tags: [Payments]
       summary: Read a refund claim and its current credit limits
-      description: Records a protected read and refreshes the credit figures without changing the claim.
+      description: Records a protected read and refreshes the credit figures. A reservation blocked by an open journal returns 409 journal_lock_active with the blocking request reference when available.
       parameters:
-        - {name: claim, in: path, required: true, schema: {type: string}, example: refund-example}
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
       x-access-policy:
         roles: [applicant, refund_officer]
         ownership: owner_or_staff
@@ -6781,7 +6781,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RefundClaim' }
               example:
-                reference: refund-example
+                reference: RFC-1
                 account_reference: ACC-EXAMPLE
                 taxpayer_reference: TP-EXAMPLE
                 tax_type: vat
@@ -6797,6 +6797,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/tourist-claims:
@@ -17817,7 +17818,9 @@ components:
         held_credit: {type: string, description: Part of reservable credit under a verification hold.}
         refundable_net_credit: {type: string, description: Net refundable amount across the taxpayer's accounts.}
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
-        state: {type: string, enum: [submitted, verifying]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused]}
+        refusal_reason: {type: string, description: Reason the ledger refused the reservation.}
+        journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}
         created_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
     TouristInvoice:

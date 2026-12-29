@@ -15,11 +15,15 @@ import (
 const paymentsInstructionDestinationID = "payments"
 
 // paymentsInstructionDestination consumes Accounting's answers to Payments instructions.
-func paymentsInstructionDestination(st *store.Store, c clock.Clock) delivery.Destination {
-	consumer := paymentsmodule.NewAnswerConsumer(st, c, nil)
+func paymentsInstructionDestination(st *store.Store, c clock.Clock, ledger paymentsmodule.LedgerFacts) delivery.Destination {
+	consumer := paymentsmodule.NewAnswerConsumer(st, c, paymentsmodule.RefundAnswerHandlers(ledger, c))
 	return delivery.Destination{
 		ID: paymentsInstructionDestinationID,
 		Subscriptions: []delivery.Subscription{
+			{
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.RefundReservedAction),
+			},
 			{
 				Source:    accountingcontract.SourceName,
 				EventType: accountingcontract.EventType(accountingcontract.ActionInstructionApplied),

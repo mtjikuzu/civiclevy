@@ -62,6 +62,7 @@ func (a testAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registratio
 }
 
 type testEnv struct {
+	databaseURL      string
 	ledger, payments *store.Store
 	db               *store.Store
 	server           *server.Server
@@ -357,7 +358,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		resolver,
 		options...,
 	)
-	return &testEnv{db: st, ledger: accountingStore, payments: paymentsStore, server: srv, pack: pack, clock: c}
+	return &testEnv{databaseURL: base, db: st, ledger: accountingStore, payments: paymentsStore, server: srv, pack: pack, clock: c}
 }
 
 func asMap(t *testing.T, value any) map[string]any {

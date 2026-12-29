@@ -17,6 +17,8 @@ const (
 	refundPayoutPointer = "/payout_account_reference"
 	refundSubmitted     = "submitted"
 	refundVerifying     = "verifying"
+	refundReserved      = "reserved"
+	refundRefused       = "refused"
 )
 
 // RefundClaimRequest names the destination and the amount in pack currency.
@@ -39,6 +41,8 @@ type RefundClaim struct {
 	RefundableNetCredit    string    `json:"refundable_net_credit"`
 	CreditReference        string    `json:"credit_reference,omitempty"`
 	State                  string    `json:"state"`
+	RefusalReason          string    `json:"refusal_reason,omitempty"`
+	JournalLockRequest     string    `json:"journal_lock_request,omitempty"`
 	CreatedAt              time.Time `json:"created_at"`
 	Revision               int       `json:"revision"`
 }
@@ -132,6 +136,10 @@ func (c *RefundClaim) checkCredit(pack *countrypack.Pack, credit ReservableCredi
 		c.State = refundSubmitted
 		return nil
 	}
+	return c.waitForCredit(credit)
+}
+
+func (c *RefundClaim) waitForCredit(credit ReservableCredit) error {
 	// Follow the ledger's lot order when more than one hold is active.
 	for _, lot := range credit.Credits {
 		if lot.Held && lot.CreditReference != "" {
