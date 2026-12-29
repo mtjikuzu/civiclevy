@@ -32,6 +32,8 @@ type PaymentsPolicy struct {
 	ChannelReplacementOverlapDays int `json:"channelReplacementOverlapDays,omitempty"`
 	// Matching holds the reference patterns used to find payment references in free text.
 	Matching MatchingPolicy `json:"matching"`
+	// TouristRefunds configures tourist refund eligibility, inspection and payout limits.
+	TouristRefunds TouristRefundsPolicy `json:"touristRefunds"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -66,7 +68,10 @@ func (p *Pack) checkPayments() error {
 	if err := p.checkPaymentsApprovals(); err != nil {
 		return err
 	}
-	return p.checkPaymentChannels()
+	if err := p.checkPaymentChannels(); err != nil {
+		return err
+	}
+	return p.checkPaymentsTouristRefunds()
 }
 
 func (p *Pack) checkMatching() error {
