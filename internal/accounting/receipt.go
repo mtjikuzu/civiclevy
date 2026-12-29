@@ -34,15 +34,28 @@ func (s *Service) ReceivePayment(ctx context.Context, source, eventID string, ra
 	if err != nil {
 		return err
 	}
+	kind := paymentKind
+	if payment.Target != nil && payment.Target.Purpose == paymentcontract.PurposeNonTax {
+		kind = NonTaxReceiptKind
+	}
 	return s.DispatchMovement(ctx, MovementInstruction{
-		Kind: paymentKind, Source: source, EventID: eventID,
+		Kind: kind, Source: source, EventID: eventID,
 		receipt: &receiptPosting{PaymentCleared: payment, service: s, digest: digest},
 	})
 }
 
 // ReceiptHandlers activates both legs of a receipt. Only cleared evidence
-// can initiate a journal, never a standalone exchange difference.
-func ReceiptHandlers(st *Store, c clock.Clock, pack *countrypack.Pack, publish publishRefusal) []MovementHandler {
+// can initiate a journal, never a standalone exchange difference. Non-tax
+// receipts post only to the general ledger and accept an optional applied reply.
+func ReceiptHandlers(st *Store, c clock.Clock, pack *countrypack.Pack, publish publishRefusal,
+	applied ...publishInstructionApplied,
+) []MovementHandler {
+	publishApplied := publishInstructionApplied(func(context.Context, pgx.Tx, time.Time, InstructionApplied) error {
+		return nil
+	})
+	if len(applied) > 0 && applied[0] != nil {
+		publishApplied = applied[0]
+	}
 	handle := func(ctx context.Context, in MovementInstruction) error {
 		r := in.receipt
 		if in.Kind != paymentKind || r == nil || in.EventID == "" {
@@ -53,7 +66,21 @@ func ReceiptHandlers(st *Store, c clock.Clock, pack *countrypack.Pack, publish p
 			return poster.applyReceipt(ctx, tx, in, publish)
 		})
 	}
-	return []MovementHandler{{Kind: paymentKind, Handle: handle}, {Kind: fxDifferenceKind, Handle: handle}}
+	nonTax := func(ctx context.Context, in MovementInstruction) error {
+		r := in.receipt
+		if in.Kind != NonTaxReceiptKind || r == nil || in.EventID == "" {
+			return domain.ErrMalformedPayload
+		}
+		poster := journalPoster{service: r.service, pack: pack, clock: c}
+		return st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			return poster.applyNonTaxReceipt(ctx, tx, in, publish, publishApplied)
+		})
+	}
+	return []MovementHandler{
+		{Kind: paymentKind, Handle: handle},
+		{Kind: NonTaxReceiptKind, Handle: nonTax},
+		{Kind: fxDifferenceKind, Handle: handle},
+	}
 }
 
 // Check the reference before pricing so later pack changes cannot revalue a replay.

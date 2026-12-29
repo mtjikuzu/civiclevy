@@ -564,7 +564,7 @@ components:
         journal_reference: {type: string, minLength: 1}
     PaymentCleared:
       type: object
-      description: Cleared payment evidence. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component.
+      description: Cleared payment evidence. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component. A non_tax target with a revenue code posts a non-tax receipt against the general ledger only.
       required: [schema_id, schema_version, payment_reference, amount, currency, value_date, channel, bank_account]
       properties:
         schema_id: {type: string, const: PaymentCleared}
@@ -581,7 +581,7 @@ components:
         bank_entry_reference: {type: string, minLength: 1, description: 'Optional on version 2. Bank entry reference of the receipt''s cash line, used by automatic matching.'}
     PaymentTarget:
       type: object
-      description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. An advance purpose also requires that registration, tax type and period. Omit target for unidentified evidence.
+      description: Supply a registration and tax type together, a liability, a period beside the registration and tax type, a plan or a purpose. An advance purpose also requires that registration, tax type and period. A non_tax purpose requires revenue_code. Omit target for unidentified evidence.
       properties:
         registration_reference: {type: string, minLength: 1}
         tax_type: {type: string, minLength: 1}
@@ -590,3 +590,4 @@ components:
         period_end: {type: string, format: date}
         plan_reference: {type: string, minLength: 1}
         purpose: {type: string, minLength: 1}
+        revenue_code: {type: string, minLength: 1, description: Revenue code from payments.revenueCodes for a non_tax purpose.}

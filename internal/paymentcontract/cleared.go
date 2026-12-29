@@ -26,11 +26,11 @@ type Target struct {
 	PeriodEnd             string `json:"period_end,omitempty"`
 	PlanReference         string `json:"plan_reference,omitempty"`
 	Purpose               string `json:"purpose,omitempty"`
+	RevenueCode           string `json:"revenue_code,omitempty"`
 }
 
 func (t Target) valid() bool {
-	return ValidTarget(t.RegistrationReference, t.TaxType, t.LiabilityReference,
-		t.PeriodStart, t.PeriodEnd, t.PlanReference, t.Purpose)
+	return targetFields(t).valid()
 }
 
 // Evidence is supplied by the caller. The sender owns the schema and envelope.

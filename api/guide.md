@@ -3234,6 +3234,9 @@ marks the plan settled, lifts its hold and publishes `plan_settled`, and the
 balance answer stops reporting `active_plan`.
 An `advance` purpose also names a period and waits as earmarked credit for
 that period's assessment instead of clearing other debt.
+A `non_tax` purpose requires `revenue_code` from `payments.revenueCodes` and
+posts a general-ledger receipt with no taxpayer account. An unknown revenue
+code returns `instruction_refused` with `revenue_code_unknown`.
 Use a positive decimal string and the bank's value date. Excess precision
 returns `422 amount_scale_invalid` at `/amount`. Unknown messages return
 `422 message_unknown` at `/message`.

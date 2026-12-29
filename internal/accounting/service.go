@@ -22,7 +22,7 @@ func NewService(hasPostingRule func(kind string) bool, handlers ...MovementHandl
 			return nil, fmt.Errorf("movement %q: duplicate handler", kind)
 		case handler.Handle == nil:
 			return nil, fmt.Errorf("movement %q: nil handler", kind)
-		case hasPostingRule == nil || !hasPostingRule(kind):
+		case kind != NonTaxReceiptKind && (hasPostingRule == nil || !hasPostingRule(kind)):
 			return nil, fmt.Errorf("movement %q: missing posting rule", kind)
 		}
 		movement.handle = handler.Handle

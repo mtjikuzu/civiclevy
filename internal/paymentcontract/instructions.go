@@ -16,6 +16,8 @@ const (
 	TypePrefix = "io.civiclevy.payments."
 	// PurposeAdvance names a cleared payment earmarked for a tax period.
 	PurposeAdvance = "advance"
+	// PurposeNonTax names a cleared non-tax revenue receipt identified by a revenue code.
+	PurposeNonTax = "non_tax"
 	// RefundInterestAction names the refund interest instruction.
 	RefundInterestAction = "refund_interest_due"
 	// RefundInterestSchema identifies the refund interest payload.

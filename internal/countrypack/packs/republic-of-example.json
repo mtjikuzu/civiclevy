@@ -293,6 +293,12 @@
   "payments": {
     "verificationDeposit": {
       "maxAmount": "1.00"
+    },
+    "revenueCodes": {
+      "fees": "4130",
+      "fines": "4120",
+      "interest": "4110",
+      "other": "4100"
     }
   },
   "filing": {

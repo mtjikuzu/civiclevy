@@ -77,6 +77,7 @@ func movementKinds() map[string]movementKind {
 	}
 	pair(assessmentKind, assessmentReversalKind, filing)
 	pair(paymentKind, paymentReversalKind, payments)
+	pair(NonTaxReceiptKind, nonTaxReceiptReversalKind, payments)
 	pair(allocationKind, "allocation_reversal", accounting)
 	pair("reallocation", "reallocation_reversal", accounting)
 	pair("interest", "interest_reversal", accounting)

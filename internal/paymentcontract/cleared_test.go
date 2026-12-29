@@ -62,10 +62,17 @@ func TestBuildPaymentClearedRejectsInvalidFields(t *testing.T) {
 	badDate := base()
 	badDate.ValueDate = "2026-02-31"
 	assertClearedIssue("bad date", badDate, 2, "/value_date", "date_invalid")
-	for _, target := range []Target{{RegistrationReference: "REG-1"}, {Purpose: "advance"}, {PeriodStart: "2026-01-01"}} {
+	for _, target := range []Target{{RegistrationReference: "REG-1"}, {Purpose: "advance"},
+		{Purpose: "non_tax"}, {Purpose: "instalment", RevenueCode: "fees"}, {PeriodStart: "2026-01-01"}} {
 		badTarget := base()
 		badTarget.Target = &target
 		assertClearedIssue("bad target", badTarget, 2, "/target", "target_invalid")
+	}
+	nonTax := base()
+	nonTax.Target = &Target{Purpose: PurposeNonTax, RevenueCode: "fees"}
+	if payment, issues := BuildPaymentCleared(nonTax, 2); len(issues) != 0 ||
+		payment.Target == nil || payment.Target.RevenueCode != "fees" || !Valid(payment) {
+		t.Errorf("non-tax target = %+v, issues = %+v", payment, issues)
 	}
 	zero := base()
 	zero.Amount = "0"
