@@ -1,0 +1,90 @@
+package payments
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+type pendingPayoutCheck struct {
+	reference string
+	maker     domain.PrincipalID
+	digest    string
+	revision  int
+}
+
+func newPayoutAccountCheckReference() string {
+	return "payoutcheck-" + strings.ToLower(rand.Text())
+}
+
+func lockPayoutAccount(ctx context.Context, tx pgx.Tx, reference string) (storedPayoutAccount, error) {
+	row, err := scanPayoutAccount(tx.QueryRow(ctx,
+		`SELECT `+payoutAccountColumns+` FROM payments.payout_account
+		 WHERE reference = $1 FOR UPDATE`, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedPayoutAccount{}, domain.ErrNotFound
+	}
+	return row, err
+}
+
+func updatePayoutAccountState(ctx context.Context, tx pgx.Tx, before storedPayoutAccount,
+	state string, at time.Time,
+) (storedPayoutAccount, error) {
+	row, err := scanPayoutAccount(tx.QueryRow(ctx,
+		`UPDATE payments.payout_account
+		 SET state = $3, revision = revision + 1, updated_at = $4
+		 WHERE reference = $1 AND revision = $2
+		 RETURNING `+payoutAccountColumns,
+		before.Reference, before.Revision, state, at))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedPayoutAccount{}, domain.NewConflict(domain.ReasonStaleRevision, "/revision",
+			"The payout account changed before this verification committed.")
+	}
+	return row, err
+}
+
+func countPayoutAccountChecks(ctx context.Context, tx pgx.Tx, account string) (int, error) {
+	var count int
+	err := tx.QueryRow(ctx,
+		`SELECT count(*) FROM payments.payout_account_check WHERE account = $1`, account).Scan(&count)
+	return count, err
+}
+
+func insertPayoutAccountCheck(ctx context.Context, tx pgx.Tx, account string, attempt int, cmd payoutVerification) error {
+	_, err := tx.Exec(ctx, `INSERT INTO payments.payout_account_check
+		(reference, account, attempt, method, evidence_sha256, state, maker, recorded_at)
+		VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7)`,
+		newPayoutAccountCheckReference(), account, attempt, cmd.letter.Method,
+		cmd.letter.EvidenceSHA256, cmd.actor.ID, cmd.at)
+	return err
+}
+
+func lockPendingPayoutCheck(ctx context.Context, tx pgx.Tx, account string) (pendingPayoutCheck, error) {
+	var check pendingPayoutCheck
+	err := tx.QueryRow(ctx,
+		`SELECT reference, maker, evidence_sha256, revision FROM payments.payout_account_check
+		 WHERE account = $1 AND state = 'pending' FOR UPDATE`, account).
+		Scan(&check.reference, &check.maker, &check.digest, &check.revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return check, payoutAccountStateConflict()
+	}
+	return check, err
+}
+
+func decidePayoutCheck(ctx context.Context, tx pgx.Tx, check pendingPayoutCheck, cmd payoutVerification) error {
+	tag, err := tx.Exec(ctx, `UPDATE payments.payout_account_check
+		SET state = $3, checker = $4, revision = revision + 1, confirmed_at = $5
+		WHERE reference = $1 AND revision = $2 AND state = 'pending'`,
+		check.reference, check.revision, cmd.letter.Decision, cmd.actor.ID, cmd.at)
+	if err == nil && tag.RowsAffected() == 0 {
+		return domain.NewConflict(domain.ReasonStaleRevision, "/revision",
+			"The payout account check changed before this confirmation committed.")
+	}
+	return err
+}

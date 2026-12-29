@@ -27,7 +27,7 @@ type PayoutAccountDeps struct {
 	Writer   *audit.Writer
 }
 
-// PayoutAccountService registers and reads taxpayer payout accounts.
+// PayoutAccountService registers, verifies and reads taxpayer payout accounts.
 type PayoutAccountService struct {
 	store    *Store
 	pack     *countrypack.Pack
@@ -56,16 +56,24 @@ func (s *PayoutAccountService) available() error {
 	return nil
 }
 
+func (s *PayoutAccountService) canManagePayments(actor auth.Principal) bool {
+	if s == nil || s.pack == nil || actor.ID == "" {
+		return false
+	}
+	for _, role := range s.pack.Permissions[PermissionManagePayments] {
+		if actor.HasRole(auth.Role(role)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *PayoutAccountService) isOfficer(actor auth.Principal) bool {
 	if actor.ID == "" {
 		return false
 	}
-	if s != nil && s.pack != nil {
-		for _, role := range s.pack.Permissions[PermissionManagePayments] {
-			if actor.HasRole(auth.Role(role)) {
-				return true
-			}
-		}
+	if s.canManagePayments(actor) {
+		return true
 	}
 	for _, role := range actor.Roles {
 		if role != auth.RoleApplicant {
@@ -210,7 +218,7 @@ func (s *PayoutAccountService) writeCreateHistory(ctx context.Context, tx pgx.Tx
 			Target: row.Reference, TargetKind: payoutAccountTargetKind, TargetRevision: row.Revision,
 			Action: payoutAccountRegistered, Actor: actor.ID, Office: string(actor.Office),
 			Outcome: audit.OutcomeSuccess, PreviousState: "", NextState: row.State,
-			ChangedFields: []string{payoutAccountIdentifier, payoutAccountHolderName, "state"},
+			ChangedFields: []string{payoutAccountIdentifier, payoutAccountHolderName, payoutAccountStateField},
 			Purpose:       payoutAccountPurpose, BasisReference: s.pack.Edition,
 			Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
 			TaxpayerReference: row.Taxpayer,

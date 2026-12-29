@@ -25,16 +25,27 @@ var payoutAccountReadAccess = httproute.Access{
 	Description:       "The taxpayer owner, an applicant with a current mandate for the taxpayer, or staff reads payout accounts with only the last four identifier characters. Another applicant receives 404.",
 }
 
+var payoutAccountVerifyAccess = httproute.Access{
+	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
+	SeparationOfDuty: true, RequiresPrincipal: true,
+	Description: "A payments officer records a bank letter and a different payments officer confirms it. The maker receives 403 maker_is_approver. A caller without the role receives 403 role_missing.",
+}
+
 type payoutAccountHandler struct {
 	svc *PayoutAccountService
 }
 
-// NewPayoutAccountHandler exposes payout account registration and reads.
+// NewPayoutAccountHandler exposes payout account registration, verification and reads.
 func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 	h := payoutAccountHandler{svc: svc}
 	mux := httproute.NewMux()
 	mux.Handle(PayoutAccountsPath, h.handleCreate, httproute.POST(payoutAccountCreateAccess))
 	mux.Handle(PayoutAccountPath, h.handleGet, httproute.GET(payoutAccountReadAccess))
+	verifyAccess := payoutAccountVerifyAccess
+	if svc != nil && svc.pack != nil {
+		verifyAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
+	}
+	mux.Handle(PayoutAccountVerificationPath, h.handleVerification, httproute.POST(verifyAccess))
 	mux.Handle(TaxpayerPayoutAccountsPath, h.handleList, httproute.GET(payoutAccountReadAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
@@ -42,19 +53,27 @@ func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 	return mux
 }
 
-func (h payoutAccountHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+func decodePayoutPost(w http.ResponseWriter, r *http.Request, req any) (auth.Principal, bool) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
-		return
+		return auth.Principal{}, false
 	}
 	actor, ok := payoutAccountPrincipal(w, r)
 	if !ok {
-		return
+		return auth.Principal{}, false
 	}
-	var req CreatePayoutAccountRequest
-	if err := api.DecodeJSON(r, &req); err != nil {
+	if err := api.DecodeJSON(r, req); err != nil {
 		api.WriteErrorProblem(w, r, err)
+		return auth.Principal{}, false
+	}
+	return actor, true
+}
+
+func (h payoutAccountHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+	var req CreatePayoutAccountRequest
+	actor, ok := decodePayoutPost(w, r, &req)
+	if !ok {
 		return
 	}
 	account, err := h.svc.Create(r.Context(), actor, api.RequestID(r.Context()), req)
@@ -77,6 +96,21 @@ func (h payoutAccountHandler) handleGet(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	account, err := h.svc.Get(r.Context(), actor, api.RequestID(r.Context()), r.PathValue("account"))
+	if err != nil {
+		writePayoutError(w, r, err)
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, account)
+}
+
+func (h payoutAccountHandler) handleVerification(w http.ResponseWriter, r *http.Request) {
+	var req PayoutAccountVerificationRequest
+	actor, ok := decodePayoutPost(w, r, &req)
+	if !ok {
+		return
+	}
+	account, err := h.svc.Verify(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("account"), req)
 	if err != nil {
 		writePayoutError(w, r, err)
 		return

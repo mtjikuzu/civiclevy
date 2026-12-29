@@ -68,13 +68,27 @@ type ReferencePattern struct {
 	Pattern string `json:"pattern"`
 }
 
-// PayoutAccountsPolicy configures the identifier accepted for payout accounts.
+// PayoutAccountsPolicy configures the identifier accepted for payout accounts
+// and how many verification attempts an account may use.
 type PayoutAccountsPolicy struct {
-	Format            FormatSpec `json:"format,omitempty"`
-	Identifier        FormatSpec `json:"identifier,omitempty"`
-	IdentifierFormat  FormatSpec `json:"identifierFormat,omitempty"`
-	AccountIdentifier FormatSpec `json:"accountIdentifier,omitempty"`
-	Scheme            FormatSpec `json:"scheme,omitempty"`
+	Format               FormatSpec `json:"format,omitempty"`
+	Identifier           FormatSpec `json:"identifier,omitempty"`
+	IdentifierFormat     FormatSpec `json:"identifierFormat,omitempty"`
+	AccountIdentifier    FormatSpec `json:"accountIdentifier,omitempty"`
+	Scheme               FormatSpec `json:"scheme,omitempty"`
+	VerificationAttempts int        `json:"verificationAttempts,omitempty"`
+}
+
+// DefaultPayoutAccountVerificationAttempts is the attempt limit used when a
+// pack does not configure one.
+const DefaultPayoutAccountVerificationAttempts = 3
+
+// VerificationAttemptLimit returns how many checks one payout account may use.
+func (p PayoutAccountsPolicy) VerificationAttemptLimit() int {
+	if p.VerificationAttempts > 0 {
+		return p.VerificationAttempts
+	}
+	return DefaultPayoutAccountVerificationAttempts
 }
 
 func (p PayoutAccountsPolicy) resolvedFormat() FormatSpec {
@@ -171,6 +185,9 @@ func (p *Pack) checkPayments() error {
 }
 
 func (p *Pack) checkPayoutAccounts() error {
+	if p.Payments.PayoutAccounts.VerificationAttempts < 0 {
+		return invalid("payments.payoutAccounts.verificationAttempts", reasonImpossibleRange)
+	}
 	const setting = "payments.payoutAccounts.format"
 	return checkFormat(setting, p.Payments.PayoutAccounts.resolvedFormat(), "")
 }

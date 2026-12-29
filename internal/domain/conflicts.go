@@ -41,14 +41,15 @@ const (
 	ReasonThirdPartyNotAllowed       Code = "third_party_not_allowed"
 
 	// Duplicate and reservation conflicts.
-	ReasonDuplicateIdentity        Code = "duplicate_identity"
-	ReasonDuplicateHold            Code = "duplicate_hold"
-	ReasonResolutionNotAllowed     Code = "resolution_not_allowed"
-	ReasonReservationConflict      Code = "reservation_conflict"
-	ReasonOpenMaintenanceRequest   Code = "maintenance_request_open"
-	ReasonBankConfirmationRequired Code = "bank_confirmation_required"
-	ReasonBankAccountInUse         Code = "bank_account_in_use"
-	ReasonAccountSequenceExhausted Code = "account_reference_sequence_exhausted"
+	ReasonDuplicateIdentity             Code = "duplicate_identity"
+	ReasonDuplicateHold                 Code = "duplicate_hold"
+	ReasonResolutionNotAllowed          Code = "resolution_not_allowed"
+	ReasonReservationConflict           Code = "reservation_conflict"
+	ReasonOpenMaintenanceRequest        Code = "maintenance_request_open"
+	ReasonBankConfirmationRequired      Code = "bank_confirmation_required"
+	ReasonBankAccountInUse              Code = "bank_account_in_use"
+	ReasonAccountSequenceExhausted      Code = "account_reference_sequence_exhausted"
+	ReasonVerificationAttemptsExhausted Code = "verification_attempts_exhausted"
 
 	// Closure, deregistration and status.
 	ReasonClosureAlreadyPending         Code = "closure_already_pending"
@@ -281,6 +282,7 @@ func AllConflictReasons() []Code {
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
+		ReasonVerificationAttemptsExhausted,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionAlreadyOpen, ReasonLiabilitySettled, ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonChannelNotAllowed,

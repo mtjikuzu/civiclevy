@@ -123,6 +123,7 @@ info:
     - `maintenance_request_open`
     - `bank_confirmation_required`
     - `account_reference_sequence_exhausted`
+    - `verification_attempts_exhausted`
     - `closure_already_pending`
     - `confirmation_required`
     - `closure_paused`
@@ -6718,6 +6719,62 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payout-accounts/{account}/verification:
+    post:
+      operationId: post_api_v1_payout_accounts_account_verification
+      tags: [Payments]
+      summary: Record or confirm a payout account bank letter
+      description: |
+        To record a letter, send bank_letter and its SHA-256 digest without a decision.
+        An unverified or rejected account becomes verifying. A second payments officer
+        sends the same digest and a decision of verified or rejected.
+        A different digest returns 409 evidence_conflict. Recording another letter
+        after the pack limit returns 409 verification_attempts_exhausted.
+        An unsupported method returns 422 method_not_allowed at /method.
+        A missing or malformed digest returns 422 evidence_required at /evidence_sha256.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: payout-example1234 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: A payments officer records a bank letter and a different payments officer confirms it. The maker receives 403 maker_is_approver. A caller without the role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayoutAccountVerificationRequest' }
+            example:
+              method: bank_letter
+              evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      responses:
+        '200':
+          description: Payout account after the verification step
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutAccount' }
+              example:
+                reference: payout-example1234
+                account_reference: payout-example1234
+                taxpayer_reference: taxpayer-example1234
+                account_identifier: '********0001'
+                account_identifier_last_four: '0001'
+                holder_name: Example Holder
+                state: verifying
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:05:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{taxpayer_reference}/payout-accounts:
     get:
@@ -16721,6 +16778,14 @@ components:
         account_identifier: { type: string, description: Payout account identifier in the payments.payoutAccounts pack format. }
         holder_name: { type: string, description: Account holder name; must be the taxpayer. }
         step_up_proof: { type: string, writeOnly: true, description: One-time code the owner received on a contact channel on file. }
+    PayoutAccountVerificationRequest:
+      type: object
+      required: [method, evidence_sha256]
+      additionalProperties: false
+      properties:
+        method: { type: string, enum: [bank_letter] }
+        evidence_sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the same bank letter for both steps. }
+        decision: { type: string, enum: [verified, rejected], description: Confirming officer's decision for a recorded letter. }
     PayoutAccount:
       type: object
       required: [reference, account_reference, taxpayer_reference, account_identifier, account_identifier_last_four, holder_name, state, revision, created_at, updated_at]
@@ -16731,7 +16796,7 @@ components:
         account_identifier: { type: string, description: Identifier masked to the last four characters. }
         account_identifier_last_four: { type: string, description: Last four characters of the account identifier. }
         holder_name: { type: string }
-        state: { type: string, enum: [unverified, verified, failed] }
+        state: { type: string, enum: [unverified, verifying, verified, rejected, failed] }
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -16988,6 +17053,7 @@ components:
         - maintenance_request_open
         - bank_confirmation_required
         - account_reference_sequence_exhausted
+        - verification_attempts_exhausted
         - closure_already_pending
         - confirmation_required
         - closure_paused

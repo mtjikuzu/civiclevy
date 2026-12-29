@@ -21,6 +21,7 @@ func payoutAccountRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PayoutAccountsPath, handler),
 		server.WithRoute(paymentsmodule.PayoutAccountPath, handler),
+		server.WithRoute(paymentsmodule.PayoutAccountVerificationPath, handler),
 		server.WithRoute(paymentsmodule.TaxpayerPayoutAccountsPath, handler),
 	}
 }
