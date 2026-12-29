@@ -9,10 +9,42 @@ import (
 	"testing"
 )
 
+// The pinned chrome-devtools-axi and chrome-devtools-mcp packages wait 100 ms
+// for a potential navigation and then another 100 ms for the DOM to settle
+// after every evaluate_script call. The journeys await an explicit selector
+// whenever an evaluation mutates the page, so the second wait only delays
+// read-only checks and already-satisfied waits. Reuse the driver's exported
+// callTool so page routing and error mapping are unchanged.
+
+const fastPagePreamble = `{
+  const { dirname, join } = await import("node:path")
+  const { pathToFileURL } = await import("node:url")
+  const { realpathSync } = await import("node:fs")
+  const src = join(dirname(realpathSync(process.argv[1])), "..", "src")
+  const { callTool } = await import(pathToFileURL(join(src, "client.js")).href)
+  const { parseEvalOutput, wrapJsExpression } = await import(pathToFileURL(join(src, "run.js")).href)
+  const evaluate = async (source) => {
+    const fn = typeof source === "function" ? String(source) : wrapJsExpression(source)
+    return parseEvalOutput(await callTool("evaluate_script", { function: fn, waitForStableDom: false }))
+  }
+  page.eval = async (source) => evaluate(source)
+  page.wait = async (msOrSelector, timeout) => {
+    if (typeof msOrSelector === "number") {
+      await evaluate("new Promise(r => setTimeout(r, " + msOrSelector + "))")
+      return
+    }
+    const ms = timeout ?? 30000
+    const sel = JSON.stringify(msOrSelector)
+    await evaluate("new Promise((resolve, reject) => { const sel = " + sel + "; if (document.querySelector(sel)) { resolve(); return; } const observer = new MutationObserver(() => { if (document.querySelector(sel)) { observer.disconnect(); clearTimeout(timer); resolve(); } }); const timer = setTimeout(() => { observer.disconnect(); reject(new Error('Timeout waiting for: ' + sel)); }, " + ms + "); observer.observe(document.body, { childList: true, subtree: true, attributes: true }); })")
+  }
+}
+`
+
 // Run starts a named browser session, runs the script once at mobile width
 // and requires its success marker before shutting down the session.
 func Run(t *testing.T, session, script string, execute func(env []string, input string, args ...string) ([]byte, error)) {
 	t.Helper()
+	script = fastPagePreamble + script
 	env := driverEnv(session, freePort(t))
 	run := func(input string, args ...string) {
 		t.Helper()
