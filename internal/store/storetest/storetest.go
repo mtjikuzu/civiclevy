@@ -268,11 +268,35 @@ const adminSlots = 4
 // represent administrative slots; the second key is the slot number.
 const adminSlotLockClass int32 = 0x636c7663 // "clvc"
 
+// AdminOption configures an administrative database statement.
+type AdminOption func(*adminOptions)
+
+type adminOptions struct {
+	slotWait time.Duration
+}
+
+// WithAdminSlotWait bounds the wait for a free administrative slot with
+// PostgreSQL's lock_timeout on the slot-acquiring statement. It does not bound
+// connection setup or the database statement itself; a non-positive duration
+// leaves the wait bounded only by ctx.
+func WithAdminSlotWait(wait time.Duration) AdminOption {
+	return func(o *adminOptions) { o.slotWait = wait }
+}
+
+func resolveAdminOptions(opts []AdminOption) adminOptions {
+	var cfg adminOptions
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	return cfg
+}
+
 // withAdminSlot takes a server-wide administrative slot on a pooled connection
 // to base, then runs statement with a context bounded by limit when limit is
-// positive. The wait for a slot is bound by ctx, not by limit, so callers queue
-// for their turn before the statement's own deadline applies.
-func withAdminSlot(ctx context.Context, base string, limit time.Duration, statement func(context.Context, *pgx.Conn) error) error {
+// positive. The wait for a slot is bound by ctx, or by cfg.slotWait when it is
+// positive, not by limit, so callers queue for their turn before the statement's
+// own deadline applies.
+func withAdminSlot(ctx context.Context, base string, cfg adminOptions, limit time.Duration, statement func(context.Context, *pgx.Conn) error) error {
 	pool, err := adminPool(ctx, base)
 	if err != nil {
 		return err
@@ -283,7 +307,7 @@ func withAdminSlot(ctx context.Context, base string, limit time.Duration, statem
 	}
 	defer admin.Release()
 
-	if err := acquireAdminSlot(ctx, admin.Conn()); err != nil {
+	if err := acquireAdminSlot(ctx, admin.Conn(), cfg.slotWait); err != nil {
 		return fmt.Errorf("wait for database admin slot: %w", err)
 	}
 	// The pooled session stays open, so release the slot explicitly.
@@ -303,8 +327,9 @@ func withAdminSlot(ctx context.Context, base string, limit time.Duration, statem
 // copy of template when template is not empty and as an empty database
 // otherwise. It first waits, under ctx, for a server-wide administrative slot.
 // When limit is positive it bounds the CREATE DATABASE statement itself, once a
-// slot is held, rather than the wait for a slot.
-func CreateDatabase(ctx context.Context, base, name, template string, limit time.Duration) error {
+// slot is held, rather than the wait for a slot. Options configure the slot
+// wait.
+func CreateDatabase(ctx context.Context, base, name, template string, limit time.Duration, opts ...AdminOption) error {
 	stmt := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
 	if template != "" {
 		stmt += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
@@ -314,7 +339,7 @@ func CreateDatabase(ctx context.Context, base, name, template string, limit time
 	// database. A crash mid-copy cannot affect the source template, and the
 	// throwaway server needs no point-in-time recovery.
 	stmt += " STRATEGY = FILE_COPY"
-	return withAdminSlot(ctx, base, limit, func(stmtCtx context.Context, conn *pgx.Conn) error {
+	return withAdminSlot(ctx, base, resolveAdminOptions(opts), limit, func(stmtCtx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(stmtCtx, stmt)
 		return err
 	})
@@ -339,13 +364,14 @@ func CreateMigratedDatabase(ctx context.Context, base, name string, limit time.D
 // CreateDatabase it first waits, under ctx, for a server-wide administrative
 // slot, and when limit is positive it bounds the DROP DATABASE statement itself,
 // once a slot is held, rather than the wait for a slot. When force is true it
-// terminates other sessions still connected to name.
-func DropDatabase(ctx context.Context, base, name string, force bool, limit time.Duration) error {
+// terminates other sessions still connected to name. Options configure the slot
+// wait.
+func DropDatabase(ctx context.Context, base, name string, force bool, limit time.Duration, opts ...AdminOption) error {
 	stmt := "DROP DATABASE IF EXISTS " + pgx.Identifier{name}.Sanitize()
 	if force {
 		stmt += " WITH (FORCE)"
 	}
-	return withAdminSlot(ctx, base, limit, func(stmtCtx context.Context, conn *pgx.Conn) error {
+	return withAdminSlot(ctx, base, resolveAdminOptions(opts), limit, func(stmtCtx context.Context, conn *pgx.Conn) error {
 		_, err := conn.Exec(stmtCtx, stmt)
 		return err
 	})
@@ -353,8 +379,10 @@ func DropDatabase(ctx context.Context, base, name string, force bool, limit time
 
 // acquireAdminSlot takes a free administrative slot for the session, or when
 // all are busy waits for one picked at random. The slot is a session advisory
-// lock, so it is released when the session ends, even if the process dies.
-func acquireAdminSlot(ctx context.Context, conn *pgx.Conn) error {
+// lock, so it is released when the session ends, even if the process dies. A
+// positive wait bounds only the advisory lock wait with PostgreSQL's
+// lock_timeout.
+func acquireAdminSlot(ctx context.Context, conn *pgx.Conn, wait time.Duration) error {
 	start := randomSlot()
 	for i := range int32(adminSlots) {
 		slot := (start + i) % adminSlots
@@ -368,8 +396,38 @@ func acquireAdminSlot(ctx context.Context, conn *pgx.Conn) error {
 			return nil
 		}
 	}
-	_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", adminSlotLockClass, start)
-	return err
+	if wait <= 0 {
+		_, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", adminSlotLockClass, start)
+		return err
+	}
+	return lockAdminSlotWithWait(ctx, conn, start, wait)
+}
+
+// lockAdminSlotWithWait acquires the session advisory lock inside a
+// transaction that sets lock_timeout locally, so the bound applies only to the
+// advisory lock wait and cannot leak into connection setup or later statements.
+func lockAdminSlotWithWait(ctx context.Context, conn *pgx.Conn, slot int32, wait time.Duration) (err error) {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		_ = tx.Rollback(context.WithoutCancel(ctx))
+		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock_all()")
+	}()
+	timeout := (wait + time.Millisecond - 1) / time.Millisecond
+	if _, err = tx.Exec(ctx,
+		"SELECT set_config('lock_timeout', $1, true)", fmt.Sprintf("%dms", timeout),
+	); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_lock($1, $2)", adminSlotLockClass, slot); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // randomSlot spreads callers across slots so waiters do not all queue on one.

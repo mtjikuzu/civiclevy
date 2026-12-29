@@ -777,8 +777,12 @@ func TestExecAllStopsAtFirstFailure(t *testing.T) {
 	}
 }
 
-// Bound only the advisory lock wait. A client deadline can expire in the
-// shared connection pool before PostgreSQL even sees the lock request.
+// adminSlotWait bounds only the advisory lock wait in the queued-slot tests.
+const adminSlotWait = 300 * time.Millisecond
+
+// withOccupiedAdminSlots holds every creation slot from another session and
+// runs operation with an isolated administrative pool. The operation must fail
+// with an admin slot lock timeout, not a connection or statement timeout.
 func withOccupiedAdminSlots(t *testing.T, base string, operation func(string) error) {
 	t.Helper()
 	u, err := url.Parse(base)
@@ -786,10 +790,11 @@ func withOccupiedAdminSlots(t *testing.T, base string, operation func(string) er
 		t.Fatal(err)
 	}
 	params := u.Query()
-	params.Set("lock_timeout", "300ms")
+	params.Set("application_name", "admin_slots_"+randomSuffix())
 	u.RawQuery = params.Encode()
+	isolatedBase := u.String()
 
-	holder, err := pgx.Connect(t.Context(), base)
+	holder, err := pgx.Connect(t.Context(), isolatedBase)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -800,7 +805,7 @@ func withOccupiedAdminSlots(t *testing.T, base string, operation func(string) er
 		}
 	}
 
-	err = operation(u.String())
+	err = operation(isolatedBase)
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	if !ok || pgErr.Code != "55P03" || !strings.Contains(err.Error(), "admin slot") {
 		t.Fatalf("with every slot held got %v, want an admin slot lock timeout", err)
@@ -815,8 +820,8 @@ func TestCreateDatabaseQueuesForSlotThenBoundsStatement(t *testing.T) {
 	base := baseURL(t)
 	name := DatabaseName(t.Name())
 	dropOnCleanup(t, base, name)
-	withOccupiedAdminSlots(t, base, func(lockedBase string) error {
-		return CreateDatabase(t.Context(), lockedBase, name, "", 10*time.Second)
+	withOccupiedAdminSlots(t, base, func(isolatedBase string) error {
+		return CreateDatabase(t.Context(), isolatedBase, name, "", 10*time.Second, WithAdminSlotWait(adminSlotWait))
 	})
 	if err := CreateDatabase(t.Context(), base, name, "", 10*time.Second); err != nil {
 		t.Fatalf("CreateDatabase after slots free = %v, want nil", err)
@@ -836,8 +841,8 @@ func TestDropDatabaseQueuesForAdminSlot(t *testing.T) {
 	}
 	dropOnCleanup(t, base, name)
 
-	withOccupiedAdminSlots(t, base, func(lockedBase string) error {
-		return DropDatabase(t.Context(), lockedBase, name, true, 10*time.Second)
+	withOccupiedAdminSlots(t, base, func(isolatedBase string) error {
+		return DropDatabase(t.Context(), isolatedBase, name, true, 10*time.Second, WithAdminSlotWait(adminSlotWait))
 	})
 	if exists, err := databaseExists(t.Context(), base, name); err != nil || !exists {
 		t.Fatalf("database after queued drop: exists=%v err=%v", exists, err)
@@ -848,6 +853,34 @@ func TestDropDatabaseQueuesForAdminSlot(t *testing.T) {
 	}
 	if exists, err := databaseExists(t.Context(), base, name); err != nil || exists {
 		t.Fatalf("database after drop: exists=%v err=%v", exists, err)
+	}
+}
+
+// TestLockAdminSlotWithWaitCommitsSessionLock covers the bounded transaction's
+// success path without depending on another slot holder's timing: the session
+// already owns the slot, so the advisory lock re-enters immediately, and the
+// commit keeps the session lock. The closed-connection case covers setup
+// failure before the transaction starts.
+func TestLockAdminSlotWithWaitCommitsSessionLock(t *testing.T) {
+	t.Parallel()
+	conn, err := pgx.Connect(t.Context(), baseURL(t))
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	slot := randomSlot()
+	if _, err := conn.Exec(t.Context(),
+		"SELECT pg_advisory_lock($1, $2)", adminSlotLockClass, slot); err != nil {
+		t.Fatalf("hold slot %d: %v", slot, err)
+	}
+	if err := lockAdminSlotWithWait(t.Context(), conn, slot, adminSlotWait); err != nil {
+		t.Fatalf("lockAdminSlotWithWait = %v, want nil", err)
+	}
+	if err := conn.Close(t.Context()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if err := lockAdminSlotWithWait(t.Context(), conn, slot, adminSlotWait); err == nil {
+		t.Fatal("lockAdminSlotWithWait on closed connection = nil, want error")
 	}
 }
 
