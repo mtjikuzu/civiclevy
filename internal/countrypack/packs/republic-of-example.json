@@ -350,6 +350,22 @@
         { "kind": "domestic_mod97", "pattern": "[0-9]{3,24}" }
       ]
     },
+    "cashOffice": {
+      "enabled": false,
+      "modes": {
+        "cash": { "sunsetDay": "2030-12-31" },
+        "cheque": { "sunsetDay": "2030-12-31" },
+        "card": { "sunsetDay": "2030-12-31" }
+      },
+      "dishonourReasons": [
+        "insufficient_funds",
+        "payment_stopped",
+        "post_dated",
+        "signature_difference"
+      ],
+      "strikeLimit": 3,
+      "strikeWindowDays": 30
+    },
     "channelReplacementOverlapDays": 7,
     "reports": {
       "kinds": ["receipts", "refund_claims", "refunds", "payouts"]

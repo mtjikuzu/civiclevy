@@ -472,6 +472,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `budget_not_approved`
 - `budget_version_stale`
 - `credit_reserved`
+- `mode_sunset`
 - `journal_lock_active`
 - `statement_already_loaded`
 - `statement_sequence_incomplete`
@@ -819,6 +820,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/payment-jobs/{run}` | `get_api_v1_payment_jobs_run` |
+| POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
 | POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
@@ -1532,6 +1534,21 @@ checkpoint, counts and timestamps. An unknown or invalid ID returns `404`.
 Payments staff roles may read progress; other authenticated callers receive
 `403` with `role_missing`. A claimed or running run of a kind prevents another
 run of that kind until it finishes or its lease expires.
+
+## Cash office
+
+The cash office is optional. It is mounted only when the active country pack
+sets `payments.cashOffice.enabled` to true. When the pack leaves it disabled,
+every cash office route answers `404` and none appears in the served route
+contract.
+
+A cashier records a counter payment with
+`POST /api/v1/cash-office/payments` and a mode of `cash`, `cheque` or `card`
+together with a positive amount at the pack scale. Each configured mode has a
+sunset day; the sunset day is the first excluded day. A payment whose mode is
+at or past its sunset day answers `409` with `mode_sunset` at `/mode`. An
+unknown mode answers `422` with `mode_unknown` at `/mode`, and a non-positive
+or malformed amount answers `422` with `invalid_amount` at `/amount`.
 
 ## Payout accounts
 

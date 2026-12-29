@@ -28,6 +28,8 @@ type PaymentsPolicy struct {
 	RevenueCodes map[string]string `json:"revenueCodes,omitempty"`
 	// Risk configures the payments.risk rule weights, thresholds and windows.
 	Risk PaymentsRiskPolicy `json:"risk"`
+	// CashOffice configures the optional counter cash office and its modes.
+	CashOffice CashOfficePolicy `json:"cashOffice"`
 	// Channels configures the payment channels available in the edition.
 	Channels []PaymentChannel `json:"channels,omitempty"`
 	// ChannelReplacementOverlapDays bounds the days a replacement channel may
@@ -144,6 +146,9 @@ func (p *Pack) checkPayments() error {
 		return err
 	}
 	if err := p.checkPaymentReports(); err != nil {
+		return err
+	}
+	if err := p.checkPaymentsCashOffice(); err != nil {
 		return err
 	}
 	if err := p.checkPaymentChannels(); err != nil {

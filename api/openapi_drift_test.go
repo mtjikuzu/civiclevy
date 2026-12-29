@@ -38,12 +38,18 @@ func TestDocumentMatchesRunningService(t *testing.T) {
 
 	t.Run("routes and access policy match the running router", func(t *testing.T) {
 		t.Parallel()
-		assertRoutesMatchInventory(t, ops, env.server.Inventory(), false)
+		assertRoutesMatchInventory(t, ops, env.server.Inventory(), false, env.pack)
 	})
 
 	t.Run("production wiring mounts every documented operation", func(t *testing.T) {
 		t.Parallel()
-		assertRoutesMatchInventory(t, ops, productionWiringInventory(t), true)
+		inventory, pack := productionWiringInventory(t)
+		assertRoutesMatchInventory(t, ops, inventory, true, pack)
+	})
+
+	t.Run("pack-gated operations appear when the pack enables the feature", func(t *testing.T) {
+		t.Parallel()
+		assertPackGatedOperationsMatchInventory(t, ops)
 	})
 
 	t.Run("schemas match Go DTOs", func(t *testing.T) {
@@ -77,15 +83,18 @@ func TestDocumentMatchesRunningService(t *testing.T) {
 	})
 }
 
-func assertRoutesMatchInventory(t *testing.T, ops map[string]specOperation, inventory []httproute.Route, allowUndocumented bool) {
+func assertRoutesMatchInventory(t *testing.T, ops map[string]specOperation,
+	inventory []httproute.Route, allowUndocumented bool, pack *countrypack.Pack,
+) {
 	t.Helper()
 	if len(inventory) == 0 {
 		t.Fatal("running router exposed no business routes")
 	}
-	index := indexInventory(t, ops, inventory, allowUndocumented)
-	assertInventoryComplete(t, ops, index)
+	enabled := enabledOperations(t, ops, pack)
+	index := indexInventory(t, ops, enabled, inventory, allowUndocumented, pack)
+	assertInventoryComplete(t, enabled, index)
 	opIDs := make(map[string]bool)
-	for key, item := range ops {
+	for key, item := range enabled {
 		assertOperationIdentity(t, key, item, index[key], opIDs)
 		assertOperationMetadata(t, key, item)
 		assertAccessPolicy(t, key, item, index[key].route)
@@ -94,12 +103,68 @@ func assertRoutesMatchInventory(t *testing.T, ops map[string]specOperation, inve
 	}
 }
 
+func enabledOperations(t *testing.T, ops map[string]specOperation,
+	pack *countrypack.Pack,
+) map[string]specOperation {
+	t.Helper()
+	enabled := make(map[string]specOperation, len(ops))
+	for key, item := range ops {
+		if packOperationEnabled(t, item, pack) {
+			enabled[key] = item
+		}
+	}
+	return enabled
+}
+
+func packOperationEnabled(t *testing.T, item specOperation, pack *countrypack.Pack) bool {
+	t.Helper()
+	raw, ok := item.Op["x-pack-feature"]
+	if !ok {
+		return true
+	}
+	feature := asString(t, raw)
+	switch feature {
+	case "payments.cashOffice":
+		return pack != nil && pack.CashOfficeEnabled()
+	default:
+		t.Fatalf("%s declares unknown pack feature %q", item.OpID, feature)
+		return false
+	}
+}
+
+func assertPackGatedOperationsMatchInventory(t *testing.T, ops map[string]specOperation) {
+	t.Helper()
+	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+	pack, err := testpack.Default(c)
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	pack.Payments.CashOffice.Enabled = true
+	gated := make(map[string]specOperation)
+	for key, item := range ops {
+		if _, ok := item.Op["x-pack-feature"]; ok {
+			gated[key] = item
+		}
+	}
+	if len(enabledOperations(t, gated, pack)) == 0 {
+		t.Fatal("no pack-gated operation is documented")
+	}
+	handler := paymentsmodule.NewCashOfficeHandler(nil, pack, c)
+	logger := slog.New(slog.DiscardHandler)
+	resolver := auth.NewSyntheticResolver(wiring.DemoPrincipals())
+	inventory := server.New(c, nil, logger, resolver,
+		server.WithRoute(paymentsmodule.CashOfficePaymentsPath, handler)).Inventory()
+	assertRoutesMatchInventory(t, gated, inventory, true, pack)
+}
+
 type inventoryEntry struct {
 	route httproute.Route
 	path  string
 }
 
-func indexInventory(t *testing.T, ops map[string]specOperation, inventory []httproute.Route, allowUndocumented bool) map[string]inventoryEntry {
+func indexInventory(t *testing.T, ops, enabled map[string]specOperation,
+	inventory []httproute.Route, allowUndocumented bool, pack *countrypack.Pack,
+) map[string]inventoryEntry {
 	t.Helper()
 	byKey := make(map[string]inventoryEntry)
 	seen := make(map[string]bool)
@@ -109,13 +174,19 @@ func indexInventory(t *testing.T, ops map[string]specOperation, inventory []http
 			t.Fatalf("running router exposed duplicate operation %s", key)
 		}
 		seen[key] = true
-		if ops[key].OpID == "" {
+		item := ops[key]
+		if item.OpID == "" {
 			if allowUndocumented {
 				continue
 			}
 			t.Fatalf("exposed operation %s (%s) is not documented", key, route.Path)
 		}
-		byKey[key] = inventoryEntry{route: route, path: route.Path}
+		if !packOperationEnabled(t, item, pack) {
+			t.Fatalf("operation %s is mounted while pack feature is disabled", key)
+		}
+		if _, ok := enabled[key]; ok {
+			byKey[key] = inventoryEntry{route: route, path: route.Path}
+		}
 	}
 	return byKey
 }
@@ -125,7 +196,7 @@ func indexInventory(t *testing.T, ops map[string]specOperation, inventory []http
 // inventory. Extra mounted routes that are not part of the documented API (the
 // internal task-notice delivery surface) are allowed; every documented operation
 // must be present with matching access policy.
-func productionWiringInventory(t *testing.T) []httproute.Route {
+func productionWiringInventory(t *testing.T) ([]httproute.Route, *countrypack.Pack) {
 	t.Helper()
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 	pack, err := testpack.Default(c)
@@ -154,7 +225,7 @@ func productionWiringInventory(t *testing.T) []httproute.Route {
 		t.Fatalf("build production services: %v", err)
 	}
 	resolver := auth.NewSyntheticResolver(wiring.DemoPrincipals())
-	return server.New(c, st, logger, resolver, wiring.Routes(pack, services)...).Inventory()
+	return server.New(c, st, logger, resolver, wiring.Routes(pack, services)...).Inventory(), pack
 }
 
 func assertInventoryComplete(t *testing.T, ops map[string]specOperation, byKey map[string]inventoryEntry) {
@@ -309,6 +380,7 @@ func expectedSuccessStatus(item specOperation) string {
 	}
 	if item.Method == "POST" && (item.Path == "/api/v1/simulated-audit/messages" ||
 		item.Path == "/api/v1/simulated-payments/messages" ||
+		item.Path == "/api/v1/cash-office/payments" ||
 		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == "/api/v1/payout-accounts" ||
@@ -546,6 +618,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"AccountingJob":                     reflect.TypeOf(accounting.JobRun{}),
 		"PaymentJob":                        reflect.TypeOf(paymentsmodule.JobRun{}),
 		"PaymentReport":                     reflect.TypeOf(paymentsmodule.ReportView{}),
+		"CashOfficePayment":                 reflect.TypeOf(paymentsmodule.CashOfficePayment{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),
@@ -715,6 +788,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"BankStatementLineMatchRequest":         {reflect.TypeOf(accounting.BankStatementLineMatchRequest{}), []string{"ledger_lines"}},
 		"BankStatementLineExplanationRequest":   {reflect.TypeOf(accounting.BankStatementLineExplanationRequest{}), []string{"reason"}},
 		"CreditSweepRequest":                    {reflect.TypeOf(accounting.CreditSweepRequest{}), nil},
+		"CashOfficePaymentRequest":              {reflect.TypeOf(paymentsmodule.CashOfficePaymentRequest{}), []string{"mode", "amount"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},

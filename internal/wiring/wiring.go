@@ -79,6 +79,8 @@ type Services struct {
 	AccountingMode AccountingMode
 	// PaymentsJobs runs the registered Payments background jobs.
 	PaymentsJobs *paymentsmodule.JobService
+	// PaymentsStore is the Payments module's schema store when supplied.
+	PaymentsStore *store.Store
 }
 
 // BuildOption configures Build.
@@ -361,6 +363,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		Signer:              signer,
 		AccountingMode:      accountingMode,
 		PaymentsJobs:        paymentsJobs,
+		PaymentsStore:       config.paymentsStore,
 	}, nil
 }
 
@@ -386,6 +389,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 		server.WithRoute(filing.ReturnDefinitionsPath, definitions),
 		server.WithRoute(filing.ReturnDefinitionsPath+"/", definitions),
 	}
+	opts = append(opts, cashOfficeRoutes(pack, services)...)
 	if services != nil {
 		opts = append(opts,
 			server.WithRoute(filing.DerivationComparisonsPath, filing.NewComparisonHandler(services.FilingStore)))

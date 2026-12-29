@@ -211,6 +211,7 @@ const (
 
 	ReasonWriteOffExtinguished      Code = "write_off_extinguished"
 	ReasonWriteOffAlreadyReinstated Code = "write_off_already_reinstated"
+	ReasonModeSunset                Code = "mode_sunset"
 
 	ReasonStatementSequenceIncomplete Code = "statement_sequence_incomplete"
 	ReasonUnexplainedDifference       Code = "unexplained_difference"
@@ -300,7 +301,7 @@ func AllConflictReasons() []Code {
 		ReasonUploadInProgress, ReasonHandoffNotRefused, ReasonJobRunning, ReasonTotalsNotCurrent, ReasonAlreadyVoted, ReasonBudgetVersionStale, ReasonCreditReserved,
 		ReasonStatementSequenceIncomplete, ReasonUnexplainedDifference, ReasonReconciliationLocked,
 		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated, ReasonLiabilityUnderHold, ReasonEntryAlreadyReversed,
-		ReasonWriteOffExtinguished, ReasonWriteOffAlreadyReinstated,
+		ReasonWriteOffExtinguished, ReasonWriteOffAlreadyReinstated, ReasonModeSunset,
 	}
 }
 
