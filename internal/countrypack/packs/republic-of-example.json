@@ -300,6 +300,7 @@
       "maxAmount": "1.00"
     },
     "instructionAnswerMinutes": 60,
+    "callbackWindowMinutes": 5,
     "approvals": {
       "refund_claim": {
         "bands": [

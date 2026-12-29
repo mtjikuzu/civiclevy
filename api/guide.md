@@ -480,6 +480,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `work_in_flight`
 - `family_already_real`
 - `family_not_switched`
+- `payment_reference_conflict`
 - `journal_lock_active`
 - `statement_already_loaded`
 - `statement_sequence_incomplete`
@@ -695,6 +696,8 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `separation_of_duties`
 - `supervisor_is_cashier`
 - `operator_cannot_validate`
+- `signature_invalid`
+- `callback_replayed`
 
 ## Operations
 
@@ -886,6 +889,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-sender-families` | `get_api_v1_payment_sender_families` |
 | POST | `/api/v1/payment-sender-families/{family}/adoptions` | `post_api_v1_payment_sender_families_family_adoptions` |
 | POST | `/api/v1/payment-sender-families/{family}/takeover` | `post_api_v1_payment_sender_families_family_takeover` |
+| POST | `/api/v1/payment-providers/{provider}/callbacks` | `post_api_v1_payment_providers_provider_callbacks` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -2027,6 +2031,30 @@ Payments record around an existing reference. It is a real route, so a family
 that is still `simulated` answers `409` with `family_not_switched`. Adoption
 does not create a new reference; repeating the same reference returns the
 existing record.
+
+## Provider callbacks
+
+A configured payment provider posts signed callbacks to
+`POST /api/v1/payment-providers/{provider}/callbacks` without a principal.
+The provider must name a provider in the active pack's `payments.channels`;
+an unknown provider answers `404`. Deployment settings map provider codes to
+signing secrets in the JSON object `CIVICLEVY_PAYMENT_PROVIDER_CALLBACK_KEYS`.
+
+`X-Callback-Timestamp` carries Unix seconds and `X-Callback-Signature`
+carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw
+request body using the provider's secret. A missing, malformed or mismatching
+signature answers `403` with `signature_invalid` and stores nothing. A
+timestamp outside `payments.callbackWindowMinutes` of the service clock
+answers `403` with `callback_replayed`.
+
+The JSON body carries `provider_reference` and a positive `amount` at the pack
+scale; any further provider fields are accepted. A valid callback is stored
+whole as one `provider_event` for its provider and `provider_reference`. The
+first delivery records it and answers `200` with the receipt. Repeating the
+same provider reference with identical content returns the first receipt; the
+same reference with different content, including another amount, answers `409`
+with `payment_reference_conflict`. The route only commits the event and does no
+other work.
 
 ## Accounting report snapshots
 

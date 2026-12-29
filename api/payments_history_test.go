@@ -2,11 +2,15 @@ package api
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -122,6 +126,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/plans/{}/submission":                     observePlanSubmissionHistory,
 		"POST /api/v1/plans/{}/decision":                       observePlanDecisionHistory,
 		"POST /api/v1/plans/{}/withdrawal":                     observePlanWithdrawalHistory,
+		"POST /api/v1/payment-providers/{}/callbacks":          providerCallbackHistoryScenario,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -591,6 +596,33 @@ func observeSenderFamilyAdoptionHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return count == 1
+}
+
+func providerCallbackHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{})
+	body := `{"provider_reference":"TXN-HISTORY-1","amount":"125.25"}`
+	timestamp := strconv.FormatInt(env.clock.Now().UTC().Unix(), 10)
+	mac := hmac.New(sha256.New, []byte("example-callback-key"))
+	mac.Write([]byte(timestamp))
+	mac.Write([]byte("."))
+	mac.Write([]byte(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/payment-providers/example_bank/callbacks", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Callback-Timestamp", timestamp)
+	req.Header.Set("X-Callback-Signature", hex.EncodeToString(mac.Sum(nil)))
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("provider callback = %d %s", rec.Code, rec.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'provider_event' AND action = 'provider_event_recorded'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
 
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {

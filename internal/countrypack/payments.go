@@ -55,6 +55,9 @@ type PaymentsPolicy struct {
 	Plans PaymentsPlansPolicy `json:"plans"`
 	// InstructionAnswerMinutes is how long a sent instruction may wait for an answer.
 	InstructionAnswerMinutes int `json:"instructionAnswerMinutes,omitempty"`
+	// CallbackWindowMinutes is how far a provider callback timestamp may differ
+	// from the service clock before it is refused.
+	CallbackWindowMinutes int `json:"callbackWindowMinutes,omitempty"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -161,46 +164,19 @@ func (p *Pack) checkPayments() error {
 	if _, err := p.VerificationDepositMaxMinor(); err != nil {
 		return invalid("payments.verificationDeposit.maxAmount", reasonInvalidThreshold)
 	}
-	if err := p.checkInstructionAnswerMinutes(); err != nil {
-		return err
+	checks := []func() error{
+		p.checkInstructionAnswerMinutes, p.checkCallbackWindowMinutes, p.checkRevenueCodes,
+		p.checkPaymentReferences, p.checkPaymentOrders, p.checkMatching, p.checkPaymentsRisk,
+		p.checkPaymentsPlans, p.checkPaymentsApprovals, p.checkPaymentReports,
+		p.checkPaymentsCashOffice, p.checkPaymentChannels, p.checkPaymentsTouristRefunds,
+		p.checkPaymentRefunds, p.checkPayoutAccounts,
 	}
-	if err := p.checkRevenueCodes(); err != nil {
-		return err
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
 	}
-	if err := p.checkPaymentReferences(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentOrders(); err != nil {
-		return err
-	}
-	if err := p.checkMatching(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentsRisk(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentsPlans(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentsApprovals(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentReports(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentsCashOffice(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentChannels(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentsTouristRefunds(); err != nil {
-		return err
-	}
-	if err := p.checkPaymentRefunds(); err != nil {
-		return err
-	}
-	return p.checkPayoutAccounts()
+	return nil
 }
 
 func (p *Pack) checkPayoutAccounts() error {
@@ -284,6 +260,28 @@ func (p *Pack) checkInstructionAnswerMinutes() error {
 	minutes := p.Payments.InstructionAnswerMinutes
 	if minutes < 0 || int64(minutes) > math.MaxInt64/int64(time.Minute) {
 		return invalid("payments.instructionAnswerMinutes", reasonImpossibleRange)
+	}
+	return nil
+}
+
+// DefaultCallbackWindowMinutes bounds how far a provider callback timestamp
+// may differ from the service clock when the pack leaves the setting unset.
+const DefaultCallbackWindowMinutes = 5
+
+// CallbackWindow returns how far a provider callback timestamp may differ from
+// the service clock.
+func (p *Pack) CallbackWindow() time.Duration {
+	minutes := DefaultCallbackWindowMinutes
+	if p != nil && p.Payments.CallbackWindowMinutes > 0 {
+		minutes = p.Payments.CallbackWindowMinutes
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
+func (p *Pack) checkCallbackWindowMinutes() error {
+	minutes := p.Payments.CallbackWindowMinutes
+	if minutes < 0 || int64(minutes) > math.MaxInt64/int64(time.Minute) {
+		return invalid("payments.callbackWindowMinutes", reasonImpossibleRange)
 	}
 	return nil
 }

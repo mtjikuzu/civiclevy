@@ -48,6 +48,20 @@ type channelInterval struct {
 	until time.Time
 }
 
+// HasPaymentProvider reports whether provider names a payment provider in any
+// configured channel of the pack, including retired channels.
+func (p *Pack) HasPaymentProvider(provider string) bool {
+	if p == nil || provider == "" {
+		return false
+	}
+	for _, channel := range p.Payments.Channels {
+		if channel.Provider == provider {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Pack) checkPaymentChannels() error {
 	if p.Payments.ChannelReplacementOverlapDays < 0 {
 		return invalid(settingChannelOverlapDays, reasonImpossibleRange)
