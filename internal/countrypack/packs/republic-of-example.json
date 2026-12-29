@@ -364,6 +364,15 @@
           "minimumLane": "red"
         }
       }
+    },
+    "touristRefunds": {
+      "minimumSpend": "100.00",
+      "exitWindowDays": 90,
+      "inspectionValue": "5000.00",
+      "payoutModes": [ "card", "bank_transfer", "cash_desk", "operator" ],
+      "cashCap": "500.00",
+      "residencyRuleKinds": [ "non_resident", "foreign_national" ],
+      "maximumOperatorCommission": "0.10"
     }
   },
   "filing": {
