@@ -472,12 +472,19 @@ func (s *Store) WithTx(ctx context.Context, fn func(ctx context.Context, tx pgx.
 
 // FlushTableStatistics forces pending per-table statistics on every idle
 // connection to be written, so a caller that reuses a test database can see
-// every table the last test changed.
-func (s *Store) FlushTableStatistics(ctx context.Context) {
+// every table the last test changed. It returns the flushed connections'
+// backend PIDs, so the caller can ignore those idle sessions and wait for any
+// other session in the database to finish first.
+func (s *Store) FlushTableStatistics(ctx context.Context) []int32 {
+	var pids []int32
 	for _, conn := range s.pool.AcquireAllIdle(ctx) {
-		_, _ = conn.Exec(ctx, "SELECT pg_stat_force_next_flush()")
+		if _, err := conn.Exec(ctx, "SELECT pg_stat_force_next_flush()"); err == nil {
+			//nolint:gosec // PostgreSQL backend PIDs are positive int4 values
+			pids = append(pids, int32(conn.Conn().PgConn().PID()))
+		}
 		conn.Release()
 	}
+	return pids
 }
 
 // Close releases the pool and the goose provider.
