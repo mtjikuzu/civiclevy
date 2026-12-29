@@ -73,7 +73,7 @@ func (c RefundClaim) checkScope(scope AccountScope, actor domain.PrincipalID, da
 }
 
 func coversRefund(m AccountMandate, taxType, day string) bool {
-	return m.State == "accepted" && m.EndedAt == nil && m.ValidFrom != "" && m.ValidFrom <= day && day < m.ValidUntil &&
+	return m.State == mandateStateAccepted && m.EndedAt == nil && m.ValidFrom != "" && m.ValidFrom <= day && day < m.ValidUntil &&
 		slices.Contains(m.Actions, "request_refund") && (len(m.TaxTypes) == 0 || slices.Contains(m.TaxTypes, taxType))
 }
 

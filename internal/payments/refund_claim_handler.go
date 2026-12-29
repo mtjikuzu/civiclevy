@@ -23,7 +23,7 @@ const (
 )
 
 var refundClaimAccess = httproute.Access{
-	Roles: []string{string(auth.RoleApplicant), RoleRefundOfficer}, Ownership: "owner_or_staff", Office: accessNone, RequiresPrincipal: true,
+	Roles: []string{string(auth.RoleApplicant), RoleRefundOfficer}, Ownership: accessOwnerOrStaff, Office: accessNone, RequiresPrincipal: true,
 	Description: "The taxpayer owner, an agent with request_refund for this tax type today, or a refund officer may open and read claims.",
 }
 

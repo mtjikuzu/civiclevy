@@ -14,7 +14,7 @@ import (
 const planSimulationAccessDescription = "The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may simulate a plan. Another applicant receives 404."
 
 var planSimulationAccess = httproute.Access{
-	Roles: []string{}, Ownership: "owner_or_staff", Office: accessNone,
+	Roles: []string{}, Ownership: accessOwnerOrStaff, Office: accessNone,
 	RequiresPrincipal: true,
 	Description:       planSimulationAccessDescription,
 }
