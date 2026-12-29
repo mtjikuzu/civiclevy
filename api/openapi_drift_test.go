@@ -383,6 +383,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/cash-office/payments" ||
 		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
+		item.Path == paymentsmodule.TouristClaimsPath ||
 		item.Path == "/api/v1/payout-accounts" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/nil-return" ||
@@ -472,7 +473,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	t.Helper()
 	want := false
 	switch item.OpID {
-	case "post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
+	case "post_api_v1_tourist_claims", "get_api_v1_tourist_claims_claim",
+		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
 		"get_api_v1_ledger_accounts", "get_api_v1_ledger_accounts_code", "get_api_v1_accounting_periods_period", trialBalanceOperation,

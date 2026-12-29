@@ -86,26 +86,29 @@ func insertInstruction(ctx context.Context, tx pgx.Tx, prepared preparedMessage,
 }
 
 func appendInstructionEvent(ctx context.Context, tx pgx.Tx, at time.Time, prepared preparedMessage) error {
-	var sequence int
-	if err := tx.QueryRow(ctx, `SELECT nextval('payments.outbox_sequence_seq')`).Scan(&sequence); err != nil {
+	return appendPaymentEvent(ctx, tx, Event{
+		ID: prepared.eventID, Type: paymentcontractType(prepared.message),
+		Subject: prepared.subject, Time: at.UTC(), Data: prepared.data,
+	}, 0)
+}
+
+func appendPaymentEvent(ctx context.Context, tx pgx.Tx, event Event, revision int) error {
+	event.SpecVersion = "1.0"
+	event.Source = Source
+	if err := tx.QueryRow(ctx, `SELECT nextval('payments.outbox_sequence_seq')`).Scan(&event.Sequence); err != nil {
 		return fmt.Errorf("next Payments outbox sequence: %w", err)
-	}
-	event := Event{
-		SpecVersion: "1.0", ID: prepared.eventID, Source: Source,
-		Type: paymentcontractType(prepared.message), Subject: prepared.subject,
-		Time: at.UTC(), Sequence: sequence, Data: prepared.data,
 	}
 	envelope, err := json.Marshal(event)
 	if err != nil {
-		return fmt.Errorf("encode Payments instruction envelope: %w", err)
+		return fmt.Errorf("encode Payments envelope: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO payments.outbox
 		(event_id, specversion, event_type, source, subject, revision, sequence,
 		 event_time, data, envelope)
-		VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 		event.ID, event.SpecVersion, event.Type, event.Source, event.Subject,
-		event.Sequence, event.Time, []byte(event.Data), envelope); err != nil {
-		return fmt.Errorf("append Payments instruction event: %w", err)
+		revision, event.Sequence, event.Time, []byte(event.Data), envelope); err != nil {
+		return fmt.Errorf("append Payments event: %w", err)
 	}
 	return nil
 }

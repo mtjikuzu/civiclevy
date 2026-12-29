@@ -499,6 +499,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `review_not_claimed`
 - `review_claim_mismatch`
 - `step_up_required`
+- `invoice_already_claimed`
 - `third_party_not_allowed`
 - `one_time_code_invalid`
 - `tier_route_missing`
@@ -821,6 +822,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/payment-jobs/{run}` | `get_api_v1_payment_jobs_run` |
 | POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
+| POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
+| GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
 | GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
@@ -1550,6 +1553,32 @@ sunset day; the sunset day is the first excluded day. A payment whose mode is
 at or past its sunset day answers `409` with `mode_sunset` at `/mode`. An
 unknown mode answers `422` with `mode_unknown` at `/mode`, and a non-positive
 or malformed amount answers `422` with `invalid_amount` at `/amount`.
+
+## Tourist claims
+
+Payments officers, refund officers and refund operators can issue a claim
+with `POST /api/v1/tourist-claims`. Send the passport number in
+`traveller_document`, a `planned_departure` date, a configured `payout_mode`
+and at least one entry in `invoices`. Each entry identifies the seller by
+VAT registration number and gives the invoice number, date, spend and VAT.
+Use YYYY-MM-DD dates and decimal strings in the pack currency.
+
+A missing passport returns `422 passport_required` at `/traveller_document`.
+An unsupported mode returns `422 payout_mode_unknown` at `/payout_mode`.
+For the first invoice, an inactive or unknown VAT registration returns
+`422 seller_not_registered` at `/invoices/0/seller_registration`. Spend below
+`payments.touristRefunds.minimumSpend` returns `422 spend_below_minimum` at
+`/invoices/0/spend`. The index identifies the affected invoice. Reusing a
+seller, invoice number and invoice day returns `409 invoice_already_claimed`
+even across operators. A refusal leaves the entire claim unissued.
+
+Save the `verification_code` from the first `201` response. Only its keyed
+hash is retained. Repeating the request with the same `Idempotency-Key`
+returns the issued claim without the code. Invoices are fixed at issue.
+The service seals the passport number and keeps a keyed index for lookup.
+`GET /api/v1/tourist-claims/{claim}` records a protected read before returning
+the passport number. The `tourist_claim_issued` event contains the claim
+reference, planned departure, payout mode and invoice count.
 
 ## Payout accounts
 

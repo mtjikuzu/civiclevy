@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 
@@ -43,8 +44,9 @@ const (
 
 // Middleware stores and replays idempotent responses.
 type Middleware struct {
-	store   *store.Store
-	refresh func(context.Context, []byte) ([]byte, error)
+	omitFields []string
+	store      *store.Store
+	refresh    func(context.Context, []byte) ([]byte, error)
 	// completeStep, when non-nil, replaces the completion database step. Tests
 	// inject it to simulate a failure after the handler succeeded.
 	completeStep func(ctx context.Context, principal, key string, rec *httptest.ResponseRecorder) error
@@ -60,6 +62,37 @@ func New(s *store.Store) *Middleware {
 func (m *Middleware) WithReplayRefresh(refresh func(context.Context, []byte) ([]byte, error)) *Middleware {
 	m.refresh = refresh
 	return m
+}
+
+// WithoutReplayFields removes top-level, single-use JSON fields before storage.
+// Only the first caller receives the complete response. Invalid JSON leaves
+// the reservation in progress so no sensitive fallback body can be saved.
+func (m *Middleware) WithoutReplayFields(names ...string) *Middleware {
+	m.omitFields = names
+	return m
+}
+
+func (m *Middleware) replayRecord(rec *httptest.ResponseRecorder) (*httptest.ResponseRecorder, error) {
+	if len(m.omitFields) == 0 || rec.Code >= http.StatusBadRequest {
+		return rec, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &fields); err != nil {
+		return nil, err
+	}
+	for _, name := range m.omitFields {
+		delete(fields, name)
+	}
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	safe := httptest.NewRecorder()
+	safe.Code = rec.Code
+	maps.Copy(safe.Header(), rec.Header())
+	safe.Header().Del("Content-Length")
+	safe.Body = bytes.NewBuffer(body)
+	return safe, nil
 }
 
 // Handler wraps next. Mutating requests without an Idempotency-Key and all
@@ -184,6 +217,10 @@ func (m *Middleware) deleteReservationBestEffort(ctx context.Context, principalK
 }
 
 func (m *Middleware) complete(ctx context.Context, principal, key string, rec *httptest.ResponseRecorder) error {
+	rec, err := m.replayRecord(rec)
+	if err != nil {
+		return err
+	}
 	if m.completeStep != nil {
 		return m.completeStep(ctx, principal, key, rec)
 	}

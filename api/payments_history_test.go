@@ -67,6 +67,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	t.Helper()
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments": cashOfficePaymentHistoryScenario,
+		"POST /api/v1/tourist-claims":       observeTouristClaimHistory,
 		"POST /api/v1/payout-accounts":      observePayoutAccountRegistrationHistory,
 	}
 	writes := make(map[string]bool, len(routes))
@@ -116,29 +117,8 @@ func observePayoutAccountRegistrationHistory(t *testing.T) bool {
 	env := newTestEnv(t, map[string]auth.Principal{
 		"owner": {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
 	})
-	at := env.clock.Now().UTC()
-	for _, stmt := range []struct {
-		query string
-		args  []any
-	}{
-		{`INSERT INTO party_application
-		  (reference, kind, purpose, state, owner, source, maker, office, pack_version, revision, created_at, updated_at, lineage)
-		  VALUES ('app-payout', 'individual', 'full', 'draft', 'principal-owner', 'self_service',
-		          'principal-owner', 'A', $1, 1, $2, $2, 'app-payout')`, []any{env.pack.Edition, at}},
-		{`INSERT INTO party
-		  (reference, application, kind, owner, office, pack_version, revision,
-		   display_name, created_at, updated_at)
-		  VALUES ('party-payout', 'app-payout', 'individual', 'principal-owner', 'A', $1, 1,
-		          'Ada Lovelace', $2, $2)`, []any{env.pack.Edition, at}},
-		{`INSERT INTO party_profile_version (party, revision, profile, recorded_at)
-		  VALUES ('party-payout', 1, '{"contact":{"email":"owner@example.test"}}'::jsonb, $1)`, []any{at}},
-		{`INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
-		  VALUES ('taxpayer-payout', 'party-payout', '000000991', '2026-12-15', 'active', $1)`, []any{at}},
-	} {
-		if _, err := env.db.Exec(t.Context(), stmt.query, stmt.args...); err != nil {
-			t.Fatalf("seed payout history: %v", err)
-		}
-	}
+	seedPaymentTaxpayer(t, env)
+
 	body := `{"taxpayer_reference":"taxpayer-payout","account_identifier":"PAYOUT000001","holder_name":"Ada Lovelace","step_up_proof":"123456"}`
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/payout-accounts", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -209,4 +189,67 @@ func paymentsRoutesWithoutHistory(routes []specOperation, writes map[string]bool
 		}
 	}
 	return missing
+}
+
+func seedPaymentTaxpayer(t *testing.T, env *testEnv) {
+	t.Helper()
+	at := env.clock.Now().UTC()
+	for _, stmt := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO party_application
+		  (reference, kind, purpose, state, owner, source, maker, office, pack_version, revision, created_at, updated_at, lineage)
+		  VALUES ('app-payout', 'individual', 'full', 'draft', 'principal-owner', 'self_service',
+		          'principal-owner', 'A', $1, 1, $2, $2, 'app-payout')`, []any{env.pack.Edition, at}},
+		{`INSERT INTO party
+		  (reference, application, kind, owner, office, pack_version, revision,
+		   display_name, created_at, updated_at)
+		  VALUES ('party-payout', 'app-payout', 'individual', 'principal-owner', 'A', $1, 1,
+		          'Ada Lovelace', $2, $2)`, []any{env.pack.Edition, at}},
+		{`INSERT INTO party_profile_version (party, revision, profile, recorded_at)
+		  VALUES ('party-payout', 1, '{"contact":{"email":"owner@example.test"}}'::jsonb, $1)`, []any{at}},
+		{`INSERT INTO taxpayer (reference, party, tin, registered_on, status, created_at)
+		  VALUES ('taxpayer-payout', 'party-payout', '000000991', '2026-12-15', 'active', $1)`, []any{at}},
+	} {
+		if _, err := env.db.Exec(t.Context(), stmt.query, stmt.args...); err != nil {
+			t.Fatalf("seed payment taxpayer: %v", err)
+		}
+	}
+}
+
+func observeTouristClaimHistory(t *testing.T) bool {
+	t.Helper()
+	const token = "claim-operator"
+	env := newTestEnv(t, map[string]auth.Principal{token: {ID: token, Roles: []auth.Role{"refund_operator"}}})
+	seedPaymentTaxpayer(t, env)
+	const body = `{"traveller_document":"SAMPLE","planned_departure":"2026-12-21","payout_mode":"card",
+		"invoices":[{"seller_registration":"VAT-TEST","invoice_number":"AB12","invoice_day":"2026-12-14","spend":"120.00","vat":"15.00"}]}`
+	post := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/tourist-claims", strings.NewReader(body))
+		req.Header.Set(auth.SyntheticPrincipalHeader, token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := post(); rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "seller_not_registered") {
+		t.Fatalf("unknown VAT seller = %d %s", rec.Code, rec.Body)
+	}
+	_, err := env.db.Exec(t.Context(), `INSERT INTO type_registration
+		(reference,taxpayer,type,state,requested_start,effective_start,requester,requested_at,pack_version,revision,created_at,updated_at,fin)
+		VALUES ('seller-type','taxpayer-payout','vat','active','2026-01-01','2026-01-01','principal-owner',$1,$2,1,$1,$1,'VAT-TEST')`,
+		env.clock.Now(), env.pack.Edition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := post(); rec.Code != http.StatusCreated {
+		t.Fatalf("claim issue = %d %s", rec.Code, rec.Body)
+	}
+	var count int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='tourist_claim' AND action='tourist_claim_issued' AND actor=$1 AND next_state='issued'`, token).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
 }
