@@ -11,6 +11,12 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
+type testPayoutAccount bool
+
+func (verified testPayoutAccount) HasVerifiedPayoutAccount(context.Context, string) (bool, error) {
+	return bool(verified), nil
+}
+
 var balanceSeeds atomic.Int64
 
 // seededBalance is one dated balance the registry tests place in the stand-in

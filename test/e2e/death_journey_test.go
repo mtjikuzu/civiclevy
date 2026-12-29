@@ -89,6 +89,7 @@ func j50Start(t *testing.T) *j50Journey {
 	a := startApp(t, newTestDatabase(t, "j50death").url)
 	fx := registerTaxpayerWithVAT(t, a, registrationSetup{})
 	taxpayerRef := readJSONString(t, a.store, `SELECT reference FROM taxpayer WHERE tin = $1`, fx.TIN)
+	verifyClosurePayout(t, a, taxpayerRef)
 	return &j50Journey{
 		t: t, a: a, fx: fx, taxpayerRef: taxpayerRef,
 		today:       a.clock.Now().UTC().Format(time.DateOnly),

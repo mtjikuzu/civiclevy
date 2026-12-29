@@ -63,6 +63,8 @@ func TestReplacementCoolsBeforePayout(t *testing.T) {
 	if next.CoolingUntil != "2026-12-11" {
 		t.Fatalf("cooling deadline = %s", next.CoolingUntil)
 	}
+	query := PayoutAccountQuery{Store: svc.store}
+	assertClearancePayout(t, query, payoutTestTaxpayer, false)
 	assertPayoutConfirmation(t, svc, next.Reference)
 	assertChangeEventCount(t, svc, next.Reference, 1)
 	runCoolingJob(t, svc, 5)
@@ -73,11 +75,28 @@ func TestReplacementCoolsBeforePayout(t *testing.T) {
 	runCoolingJob(t, svc, 12)
 	runCoolingJob(t, svc, 12)
 	assertChangeEventCount(t, svc, next.Reference, 1)
+	assertClearancePayout(t, query, payoutTestTaxpayer, true)
+	assertClearancePayout(t, query, "another-taxpayer", false)
 	assertDestination(t, svc, next.Reference, "", "")
 	assertRefundIntake(t, svc, next.Reference, http.StatusCreated, "")
 	assertDestination(t, svc, old.Reference, domain.ReasonPayoutAccountUnverified, "")
 	assertPayoutState(t, svc, old.Reference, PayoutAccountStateSuperseded, 4)
 	assertPayoutState(t, svc, next.Reference, PayoutAccountStateVerified, 4)
+}
+
+func assertClearancePayout(t *testing.T, query PayoutAccountQuery, taxpayer string, want bool) {
+	t.Helper()
+	got, err := query.HasVerifiedPayoutAccount(t.Context(), taxpayer)
+	if err != nil || got != want {
+		t.Fatalf("verified account for clearance = %t, %v, want %t", got, err, want)
+	}
+}
+
+func TestPayoutAccountQueryRequiresStore(t *testing.T) {
+	t.Parallel()
+	if ok, err := (PayoutAccountQuery{}).HasVerifiedPayoutAccount(t.Context(), payoutTestTaxpayer); err == nil || ok {
+		t.Fatalf("unavailable payout store returned %t, %v", ok, err)
+	}
 }
 
 func assertChangeEventCount(t *testing.T, svc *PayoutAccountService, ref string, want int) {

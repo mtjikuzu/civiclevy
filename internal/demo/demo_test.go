@@ -19,6 +19,8 @@ const (
 	fakeReturn   = "return-1"
 	fakeTaxpayer = "taxpayer-1"
 	fakeTIN      = "000000012"
+
+	fakePayoutCheck = "POST /api/v1/payout-accounts/payout-1/verification"
 )
 
 // fakeService answers the calls the walkthrough makes with the shapes the real
@@ -145,6 +147,10 @@ func (f *fakeService) answerLedger(r *http.Request) (int, string) {
 	case "POST /api/v1/simulated-payments/messages":
 		f.paid = true
 		return http.StatusCreated, `{"event_id":"payments-1"}`
+	case "POST /api/v1/payout-accounts":
+		return http.StatusCreated, `{"reference":"payout-1","state":"unverified"}`
+	case fakePayoutCheck:
+		return http.StatusOK, `{"state":"verified"}`
 	case "POST /api/v1/taxpayers/" + fakeTIN + "/status-requests":
 		return http.StatusOK, `{"reference":"request-1"}`
 	case "POST /api/v1/taxpayers/" + fakeTIN + "/status-requests/request-1/approve":
@@ -204,6 +210,7 @@ func TestRunNarratesEveryStepAndMovesTheClockTwice(t *testing.T) {
 		"receipt CLRECEIPT-1",
 		"15000.00 example",
 		"deregistered from 2027-01-05",
+		"two payments officers verified the account",
 		"Walkthrough complete",
 	} {
 		if !strings.Contains(out, want) {
@@ -255,6 +262,8 @@ func TestRunFailsAtTheStepWhoseCallFails(t *testing.T) {
 		{"submission", "POST /api/v1/returns/" + fakeReturn + "/submission", "step 5"},
 		{"balance", "GET /api/v1/taxpayers/" + fakeTaxpayer + "/account-balance", "step 6"},
 		{"payment", "POST /api/v1/simulated-payments/messages", "step 7"},
+		{"register payout", "POST /api/v1/payout-accounts", "step 8"},
+		{"verify payout", fakePayoutCheck, "step 8"},
 		{"closure", "POST /api/v1/taxpayers/" + fakeTIN + "/status-requests", "step 8"},
 		{"public lookup", "GET /api/v1/public/validity", "step 9"},
 	}
@@ -290,6 +299,7 @@ func TestRunRefusesAnswersThatContradictTheJourney(t *testing.T) {
 		{"blocking issue", "POST /api/v1/returns/" + fakeReturn + "/validation", `{"issues":[{"reason":"x"}]}`, "step 5", "blocking issues"},
 		{"no receipt", "POST /api/v1/returns/" + fakeReturn + "/submission", `{"version":1}`, "step 5", "receipt"},
 		{"no account", "GET /api/v1/taxpayers/" + fakeTaxpayer + "/account-balance", `{"accounts":[]}`, "step 6", "no account"},
+		{"payout not ready", fakePayoutCheck, `{"state":"cooling_off"}`, "step 8", "verified"},
 		{"still active", "POST /api/v1/taxpayers/" + fakeTIN + "/status-requests/request-1/approve", `{"status":"active"}`, "step 8", "deregistered"},
 		{"public record valid", "GET /api/v1/public/validity", `{"valid":true,"status":"active"}`, "step 9", "deregistered"},
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/accounting/acctest"
+	"github.com/mtjikuzu/civiclevy/internal/registration"
 )
 
 const (
@@ -462,6 +463,8 @@ func TestA1sSuspensionClearanceReadsLedger(t *testing.T) {
 
 	a1sApplyHandoff(t, a, debit.nilReplacement(a1sKindDebit, 120000))
 	a1sAssertZeroGatePasses(t, a, debitCase, a1sRecordGate(t, a, debitCase, a1sBalancesGate))
+	a1sAssertGateFailure(t, a, creditCase, a1sRecordGate(t, a, creditCase, a1sBalancesGate), registration.DeregistrationReasonPayoutAccount)
+	verifyClosurePayout(t, a, party.taxpayerRef)
 	a1sAssertReservedCreditGate(t, a, creditCase, a1sRecordGate(t, a, creditCase, a1sBalancesGate))
 	a1sAssertGateFailure(t, a, unavailableCase, a1sRecordGate(t, a, unavailableCase, a1sBalancesGate), a1sBalanceUnavailable)
 

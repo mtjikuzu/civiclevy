@@ -284,6 +284,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	instructions := newFilingInstructionBridge(registryFilingInstructions{}, comparison)
 	regOpts = append(regOpts,
 		registration.WithDailyWorkHook(filingDaily.RunScheduledDaily),
+		registration.WithPayoutAccountPort(paymentsmodule.PayoutAccountQuery{Store: config.paymentsStore}),
 		registration.WithOpenedPeriodsPort(newFilingOpenedPeriods(config.filingStore, pack, c)),
 		registration.WithFilingInstructionPort(instructions),
 	)
@@ -568,6 +569,18 @@ func DemoPrincipals() map[string]auth.Principal {
 		"applicant-2": {
 			ID:    domain.PrincipalID("principal-applicant-2"),
 			Roles: []auth.Role{auth.RoleApplicant},
+		},
+		"payments-maker": {
+			ID:      "principal-payments-maker",
+			Roles:   []auth.Role{paymentsmodule.RolePaymentsOfficer},
+			Office:  "A",
+			Offices: []auth.Office{"A"},
+		},
+		"payments-checker": {
+			ID:      "principal-payments-checker",
+			Roles:   []auth.Role{paymentsmodule.RolePaymentsOfficer},
+			Office:  "A",
+			Offices: []auth.Office{"A"},
 		},
 		"accounting-a": {
 			ID:      "principal-accounting-a",

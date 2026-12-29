@@ -129,6 +129,7 @@ func TestEarlyPaymentJourneyFileAndPayThenTransferAndDeregister(t *testing.T) {
 	moving := a1sRegisterOrganisation(t, a)
 	a.dispatchPass(t)
 	closingRef := readJSONString(t, a.store, `SELECT reference FROM taxpayer WHERE tin = $1`, closing.TIN)
+	verifyClosurePayout(t, a, closingRef)
 
 	epFileAndPayEarly(t, a, testTokenApplicant1, closingVAT.Reference, "PAY-EP-CLOSE")
 	epFileAndPayEarly(t, a, testTokenApplicant2, moving.vat.reference, "PAY-EP-MOVE")

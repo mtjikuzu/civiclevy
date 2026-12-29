@@ -39,6 +39,24 @@ type BalancePort interface {
 	Balance(ctx context.Context, query BalanceQuery) (TaxTypeBalance, error)
 }
 
+// PayoutAccountPort reports whether a taxpayer has a verified destination
+// for a refund arising from closure or suspension.
+type PayoutAccountPort interface {
+	HasVerifiedPayoutAccount(ctx context.Context, taxpayer string) (bool, error)
+}
+
+// WithPayoutAccountPort supplies the Payments eligibility check.
+func WithPayoutAccountPort(port PayoutAccountPort) Option {
+	return func(s *Service) { s.payoutAccounts = port }
+}
+
+func (s *Service) hasVerifiedPayoutAccount(ctx context.Context, taxpayer string) (bool, error) {
+	if s.payoutAccounts == nil {
+		return false, domain.ErrUnavailable
+	}
+	return s.payoutAccounts.HasVerifiedPayoutAccount(ctx, taxpayer)
+}
+
 // UnpostedReturnsQuery asks the filing port for returns that are not yet
 // posted/processed for one tax type.
 type UnpostedReturnsQuery struct {

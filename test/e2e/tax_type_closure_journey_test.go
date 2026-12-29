@@ -428,6 +428,7 @@ func j30PrepareTaxpayer(t *testing.T, a *app) j30Fixture {
 	j30Require(t, "approved taxpayer", completed.State == "completed" && completed.Taxpayer != nil &&
 		completed.TaxpayerRef != "" && completed.Taxpayer.TIN != "", "application=%+v", completed)
 	tin, taxpayer := completed.Taxpayer.TIN, completed.TaxpayerRef
+	verifyClosurePayout(t, a, taxpayer)
 
 	evidencePath := "/api/v1/parties/drafts/" + draft.Reference + "/evidence"
 	uploaded := j30Post(t, a, testTokenApplicant1, evidencePath, map[string]any{

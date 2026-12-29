@@ -184,6 +184,7 @@ func j20AssertDeregistrationClearancePasses(t *testing.T, a *app, fx approvedTax
 	t.Helper()
 	ledgerPostThenNilReplace(t, a, vat.Reference, "J20-ZERO")
 	requireLedgerZero(t, a, vat.Reference)
+	verifyClosurePayout(t, a, fx.Application.TaxpayerRef)
 	proposed := journeyCall(t, a, "propose J20 deregistration", http.MethodPost,
 		"/api/v1/taxpayers/"+fx.TIN+"/status-requests", testTokenMakerA,
 		journeyBody(t, "propose J20 deregistration", map[string]any{

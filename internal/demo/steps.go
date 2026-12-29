@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 const (
@@ -481,11 +482,48 @@ type statusAnswer struct {
 	} `json:"request"`
 }
 
+// verifyPayoutAccount records a bank letter and has a second officer confirm
+// it before the taxpayer requests closure of a refund-bearing registration.
+func (w *walk) verifyPayoutAccount(ctx context.Context) error {
+	const path = "/api/v1/payout-accounts"
+	profile := individualProfile()
+	var account struct{ Reference, State string }
+	if err := w.do(ctx, request{
+		method: http.MethodPost, path: path, as: asApplicant, want: http.StatusCreated,
+		body: map[string]any{
+			"taxpayer_reference": w.taxpayer,
+			"account_identifier": "PAYOUT000001",
+			"holder_name":        fmt.Sprintf("%s %s", profile["given_names"], profile["family_name"]),
+			"step_up_proof":      "123456",
+		},
+	}, &account); err != nil {
+		return err
+	}
+	letter := map[string]string{"method": "bank_letter", "evidence_sha256": strings.Repeat("a", 64)}
+	check := request{
+		method: http.MethodPost, path: path + "/" + account.Reference + "/verification",
+		as: "payments-maker", body: letter, want: http.StatusOK,
+	}
+	if err := w.do(ctx, check, nil); err != nil {
+		return err
+	}
+	check.as = "payments-checker"
+	letter["decision"] = "verified"
+	if err := w.do(ctx, check, &account); err != nil {
+		return err
+	}
+	return expect("payout account state", account.State, "verified")
+}
+
 // closeRegistration proposes deregistration as an officer and approves it as an
 // independent checker. The registry's clearance gate reads the ledger balance,
 // and only a settled account lets the closure through.
 func (w *walk) closeRegistration(ctx context.Context) error {
 	day := filingInstant.Format(dayLayout)
+	if err := w.verifyPayoutAccount(ctx); err != nil {
+		return err
+	}
+	w.fact("Payout account", "two payments officers verified the account for any VAT refund")
 	var proposal closureAnswer
 	err := w.do(ctx, request{
 		method: http.MethodPost, path: pathTaxpayers + w.tin + "/status-requests", as: asMaker, want: http.StatusOK,
