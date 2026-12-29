@@ -32,7 +32,6 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00006_liability_fact.sql",
 		"00007_payout_account.sql",
 		"00008_report_snapshot.sql",
-		"00024_sender_family.sql",
 		"00010_payment_order.sql",
 		"00011_agency_claim.sql",
 		"00012_payout_account_check.sql",
@@ -43,6 +42,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00021_till.sql",
 		"00022_border_check.sql",
 		"00023_refund_operator.sql",
+		"00024_sender_family.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
