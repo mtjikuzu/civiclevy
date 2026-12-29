@@ -275,6 +275,9 @@ info:
     - `bank_reconciliation_missing`
     - `suspense_unreviewed`
     - `trial_balance_unbalanced`
+    - `departure_outside_window`
+    - `inspection_pending`
+    - `residency_rule_failed`
 
     ## Public issuer resource
     Outside the authenticated business API, GET `/credentials/status` returns
@@ -6877,6 +6880,101 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/tourist-claims/{claim}/exit-checks:
+    post:
+      operationId: post_api_v1_tourist_claims_claim_exit_checks
+      tags: [Payments]
+      summary: Validate a tourist claim at the border
+      description: A customs officer opens a border check with the claim's verification code and residency rule. The check day is the departure day and every purchase must fall inside the pack's exit window. When the window and residency checks pass and the claim's total spend is under the inspection value, the claim is validated at once; otherwise it waits for an inspection. An invalid code answers 422 verification_code_invalid at /verification_code, a purchase outside the exit window answers 409 departure_outside_window, a traveller who does not meet a residency rule the pack lists answers 409 residency_rule_failed, and a claim already waiting for inspection answers 409 inspection_pending.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
+      x-access-policy:
+        roles: [customs_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only a customs officer validates a claim's exit and records its inspection; a refund operator receives 403 operator_cannot_validate and another caller receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TouristExitCheckRequest' }
+            example:
+              verification_code: SAMPLECODE
+              residency_rule: non_resident
+      responses:
+        '200':
+          description: Claim with its state after the border check
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TouristClaim' }
+              example:
+                reference: touristclaim-example
+                state: exit_validated
+                planned_departure: '2026-12-20'
+                payout_mode: card
+                currency: example
+                invoices:
+                  - {seller_registration: VAT-SHOP, invoice_number: B12, invoice_day: '2026-12-10', spend: '120.00', vat: '10.00'}
+                revision: 3
+                issued_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/tourist-claims/{claim}/inspection:
+    post:
+      operationId: post_api_v1_tourist_claims_claim_inspection
+      tags: [Payments]
+      summary: Record a tourist claim inspection
+      description: A customs officer records the inspection outcome for a claim waiting at the border. A passing inspection validates the exit; a rejected inspection rejects the claim with the supplied reason. A claim that is not waiting for an inspection answers 409 invalid_state. A refund operator receives 403 operator_cannot_validate.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
+      x-access-policy:
+        roles: [customs_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only a customs officer validates a claim's exit and records its inspection; a refund operator receives 403 operator_cannot_validate and another caller receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TouristInspectionRequest' }
+            example:
+              decision: passed
+      responses:
+        '200':
+          description: Claim with its state after the inspection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TouristClaim' }
+              example:
+                reference: touristclaim-example
+                state: exit_validated
+                planned_departure: '2026-12-20'
+                payout_mode: card
+                currency: example
+                invoices:
+                  - {seller_registration: VAT-SHOP, invoice_number: B12, invoice_day: '2026-12-10', spend: '120.00', vat: '10.00'}
+                revision: 4
+                issued_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payout-accounts:
@@ -17540,13 +17638,27 @@ components:
         planned_departure: {type: string, format: date}
         payout_mode: {type: string, minLength: 1}
         invoices: {type: array, minItems: 1, items: {$ref: '#/components/schemas/TouristInvoice'}}
+    TouristExitCheckRequest:
+      type: object
+      additionalProperties: false
+      required: [verification_code, residency_rule]
+      properties:
+        verification_code: {type: string, minLength: 1}
+        residency_rule: {type: string, minLength: 1, description: Residency rule kind the traveller meets; must be one the pack lists.}
+    TouristInspectionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [passed, rejected]}
+        reason: {type: string, description: Required when the inspection rejects the claim.}
     TouristClaim:
       type: object
       additionalProperties: false
       required: [reference, state, planned_departure, payout_mode, currency, invoices, issued_at, revision]
       properties:
         reference: {type: string, minLength: 1}
-        state: {type: string, const: issued}
+        state: {type: string, enum: [issued, at_border, exit_validated, inspection_required, rejected_border, expired]}
         traveller_document: {type: string, description: Returned only by the protected read.}
         planned_departure: {type: string, format: date}
         payout_mode: {type: string}
@@ -17555,6 +17667,7 @@ components:
         verification_code: {type: string, description: Available once on issue.}
         issued_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
+        reason: {type: string, description: Why the border check or inspection rejected the claim.}
     CreatePayoutAccountRequest:
       type: object
       required: [taxpayer_reference, account_identifier, holder_name]
@@ -18145,6 +18258,9 @@ components:
         - bank_reconciliation_missing
         - suspense_unreviewed
         - trial_balance_unbalanced
+        - departure_outside_window
+        - inspection_pending
+        - residency_rule_failed
 
     ForbiddenReason:
       type: string
@@ -18161,6 +18277,7 @@ components:
         - simulated_sender_disabled
         - separation_of_duties
         - supervisor_is_cashier
+        - operator_cannot_validate
     Choice:
       type: object
       required: [code, label]

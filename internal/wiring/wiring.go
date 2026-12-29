@@ -391,9 +391,12 @@ func touristClaimRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock, 
 		return nil
 	}
 	claims := paymentsmodule.NewTouristClaimHandler(st, pack, c, facts)
+	border := paymentsmodule.NewBorderCheckHandler(st, pack, c)
 	return []server.Option{
 		server.WithRoute(paymentsmodule.TouristClaimsPath, claims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, claims),
+		server.WithRoute(paymentsmodule.TouristClaimExitChecksPath, border),
+		server.WithRoute(paymentsmodule.TouristClaimInspectionPath, border),
 	}
 }
 

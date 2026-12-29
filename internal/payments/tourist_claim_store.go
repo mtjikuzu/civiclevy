@@ -19,7 +19,7 @@ import (
 
 func (h touristClaimHandler) issue(ctx context.Context, input claimInput) (TouristClaim, error) {
 	claim := TouristClaim{
-		Reference: "touristclaim-" + strings.ToLower(rand.Text()), State: "issued", Revision: 1,
+		Reference: "touristclaim-" + strings.ToLower(rand.Text()), State: TouristClaimStateIssued, Revision: 1,
 		PlannedDeparture: input.PlannedDeparture, PayoutMode: input.PayoutMode, Invoices: input.Invoices,
 		Currency: h.pack.Currency, VerificationCode: rand.Text(), IssuedAt: h.clock.Now().UTC().Truncate(time.Microsecond),
 	}
@@ -109,9 +109,9 @@ func (h touristClaimHandler) read(ctx context.Context, event audit.Event) (Touri
 		var cipher []byte
 		var scale int
 		err := tx.QueryRow(ctx, `SELECT reference,state,traveller_document_cipher,
-			to_char(planned_departure,'YYYY-MM-DD'),payout_mode,currency,fractional_digits,issued_at,revision
+			to_char(planned_departure,'YYYY-MM-DD'),payout_mode,currency,fractional_digits,issued_at,revision,reason
 			FROM payments.tourist_claim WHERE reference=$1`, event.Target).Scan(&claim.Reference, &claim.State, &cipher,
-			&claim.PlannedDeparture, &claim.PayoutMode, &claim.Currency, &scale, &claim.IssuedAt, &claim.Revision)
+			&claim.PlannedDeparture, &claim.PayoutMode, &claim.Currency, &scale, &claim.IssuedAt, &claim.Revision, &claim.Reason)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrNotFound
 		}

@@ -13,16 +13,28 @@ import (
 
 // Tourist claim routes and versioned event identifiers.
 const (
-	TouristClaimsPath        = "/api/v1/tourist-claims"
-	TouristClaimPath         = TouristClaimsPath + "/{claim}"
-	TouristClaimIssuedAction = "tourist_claim_issued"
-	TouristClaimIssuedType   = paymentcontract.TypePrefix + TouristClaimIssuedAction
-	SchemaTouristClaimIssued = "TouristClaimIssued"
+	TouristClaimsPath          = "/api/v1/tourist-claims"
+	TouristClaimPath           = TouristClaimsPath + "/{claim}"
+	TouristClaimExitChecksPath = TouristClaimPath + "/exit-checks"
+	TouristClaimInspectionPath = TouristClaimPath + "/inspection"
+	TouristClaimIssuedAction   = "tourist_claim_issued"
+	TouristClaimIssuedType     = paymentcontract.TypePrefix + TouristClaimIssuedAction
+	SchemaTouristClaimIssued   = "TouristClaimIssued"
 
 	touristClaimKind       = "tourist_claim"
 	touristDocumentIndex   = "tourist-claim-document"
 	touristCodeIndex       = "tourist-claim-verification"
 	touristInvoicesPointer = "/invoices"
+)
+
+// Tourist claim states across issue, the border check, inspection and expiry.
+const (
+	TouristClaimStateIssued             = "issued"
+	TouristClaimStateAtBorder           = "at_border"
+	TouristClaimStateExitValidated      = "exit_validated"
+	TouristClaimStateInspectionRequired = "inspection_required"
+	TouristClaimStateRejectedBorder     = "rejected_border"
+	TouristClaimStateExpired            = "expired"
 )
 
 // TouristClaimRequest is a traveller's document and purchases at issue.
@@ -54,6 +66,7 @@ type TouristClaim struct {
 	VerificationCode  string           `json:"verification_code,omitempty"`
 	IssuedAt          time.Time        `json:"issued_at"`
 	Revision          int              `json:"revision"`
+	Reason            string           `json:"reason,omitempty"`
 }
 
 // TouristClaimIssued identifies the claim without publishing traveller or seller details.
