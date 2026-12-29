@@ -1,0 +1,13 @@
+{
+  "schema_id": "RefundOffsetApplied",
+  "schema_version": 1,
+  "refund_reference": "REF-2",
+  "offsets": [
+    {
+      "agency_code": "example_agency",
+      "agency_claim_reference": "CLAIM-2",
+      "amount": "10.00"
+    }
+  ],
+  "payable": "15.50"
+}

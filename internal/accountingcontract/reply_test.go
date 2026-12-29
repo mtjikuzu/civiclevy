@@ -23,6 +23,7 @@ func TestAccountingActionsRequireTheirOwnVersionedSchema(t *testing.T) {
 		"refund_ready":                 "RefundReady",
 		"refund_settled":               "RefundSettled",
 		"refund_returned":              "RefundReturned",
+		"refund_offset_applied":        "RefundOffsetApplied",
 		"plan_booked":                  "PlanBooked",
 		"plan_settled":                 "PlanSettled",
 		"plan_unwound":                 "PlanUnwound",

@@ -41,6 +41,7 @@ type MovementInstruction struct {
 	reverse            *reversalPosting
 	paymentReversal    *paymentReversalPosting
 	dishonour          *dishonourPosting
+	agencyOffset       *refundAgencyOffsetPosting
 }
 
 // MovementHandler binds a posting handler to one kind at startup. The register
@@ -93,6 +94,7 @@ func movementKinds() map[string]movementKind {
 	pair(dishonourKind, "dishonour_penalty_reversal", accounting)
 	pair(setOffKind, "set_off_reversal", accounting)
 	pair(refundKind, refundReversalKind, payments)
+	pair(RefundAgencyOffsetKind, refundAgencyOffsetReversalKind, payments)
 	pair(refundInterestKind, "refund_interest_reversal", payments)
 	pair("tourist_refund", "tourist_refund_reversal", payments)
 	pair(VerificationDepositKind, verificationDepositReversalKind, payments)

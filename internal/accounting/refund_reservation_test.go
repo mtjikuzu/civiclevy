@@ -20,6 +20,7 @@ type refundReplies struct {
 	ready    []RefundReady
 	returned []RefundJournal
 	credited []RefundInterestCredited
+	offsets  []RefundOffsetApplied
 	applied  []InstructionApplied
 	refused  []InstructionRefused
 }
@@ -40,6 +41,10 @@ func (r *refundReplies) receiver(f *Requests) RefundReservations {
 		},
 		PublishInterest: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundInterestCredited) error {
 			r.credited = append(r.credited, reply)
+			return nil
+		},
+		PublishOffset: func(_ context.Context, _ pgx.Tx, _ string, _ time.Time, reply RefundOffsetApplied) error {
+			r.offsets = append(r.offsets, reply)
 			return nil
 		},
 		PublishApplied: func(_ context.Context, _ pgx.Tx, _ time.Time, reply InstructionApplied) error {

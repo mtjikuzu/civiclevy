@@ -1,0 +1,7 @@
+{
+  "message": "refund_agency_offset",
+  "refund_reference": "REF-2",
+  "agency_code": "example_agency",
+  "agency_claim_reference": "CLAIM-2",
+  "amount": "15.50"
+}

@@ -14772,6 +14772,7 @@ components:
         - {$ref: '#/components/schemas/SimulatedRefundCancelled'}
         - {$ref: '#/components/schemas/SimulatedRefundApproved'}
         - {$ref: '#/components/schemas/SimulatedRefundDisbursed'}
+        - {$ref: '#/components/schemas/SimulatedRefundAgencyOffset'}
         - {$ref: '#/components/schemas/SimulatedRefundFailed'}
         - {$ref: '#/components/schemas/SimulatedRefundRecalled'}
         - {$ref: '#/components/schemas/SimulatedRefundInterestDue'}
@@ -14848,6 +14849,16 @@ components:
         refund_reference: {type: string, minLength: 1}
         amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
         bank_account: {type: string, minLength: 1}
+    SimulatedRefundAgencyOffset:
+      type: object
+      additionalProperties: false
+      required: [message, refund_reference, agency_code, agency_claim_reference, amount]
+      properties:
+        message: {type: string, const: refund_agency_offset}
+        refund_reference: {type: string, minLength: 1}
+        agency_code: {type: string, minLength: 1}
+        agency_claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/SimulatedInstructionAmount'}
     SimulatedRefundFailed:
       type: object
       additionalProperties: false

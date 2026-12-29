@@ -105,7 +105,7 @@ func TestMovementReversalPairsAndSources(t *testing.T) {
 	}
 	forward := map[string][]string{
 		testFiling:   {testAssessment},
-		testPayments: {"payment", "non_tax_receipt", "refund", "refund_interest", "tourist_refund", "verification_deposit", "plan_capital", "plan_interest"},
+		testPayments: {"payment", "non_tax_receipt", "refund", "refund_agency_offset", "refund_interest", "tourist_refund", "verification_deposit", "plan_capital", "plan_interest"},
 		testAccounting: {"allocation", "reallocation", "interest", "late_payment_penalty", "late_filing_penalty",
 			"penalty", "waiver", "adjustment", "write_off", "suspense_clearance", "dishonour_penalty",
 			"set_off", "ledger_voucher", "fx_difference", "impairment", "plan_interest_recognition"},
@@ -121,8 +121,8 @@ func TestMovementReversalPairsAndSources(t *testing.T) {
 		}
 	}
 	checkMovement(t, service, "closing", testAccounting, "")
-	if len(service.movements) != 51 {
-		t.Errorf("got %d movement kinds, want 25 pairs and closing", len(service.movements))
+	if len(service.movements) != 53 {
+		t.Errorf("got %d movement kinds, want 26 pairs and closing", len(service.movements))
 	}
 }
 

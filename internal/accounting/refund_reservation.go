@@ -24,6 +24,7 @@ type RefundReservations struct {
 	PublishSettled  func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error
 	PublishReturned func(context.Context, pgx.Tx, string, time.Time, RefundJournal) error
 	PublishInterest func(context.Context, pgx.Tx, string, time.Time, RefundInterestCredited) error
+	PublishOffset   func(context.Context, pgx.Tx, string, time.Time, RefundOffsetApplied) error
 	PublishApplied  publishInstructionApplied
 	PublishRefusal  publishRefusal
 }

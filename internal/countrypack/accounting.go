@@ -13,6 +13,7 @@ import (
 const (
 	normalDebit             = "debit"
 	normalCredit            = "credit"
+	liabilityClass          = "liability"
 	chartSetting            = "accounting.chart"
 	banksSetting            = "accounting.bankAccounts"
 	rulesSetting            = "accounting.postingRules"
@@ -32,6 +33,7 @@ type AccountingPolicy struct {
 	WriteOffs          WriteOffPolicy           `json:"writeOffs"`
 	SetOff             SetOffPolicy             `json:"setOff"`
 	Refunds            RefundPolicy             `json:"refunds"`
+	AgencyPayables     map[string]string        `json:"agencyPayables,omitempty"`
 	Interest           InterestPolicy           `json:"interest"`
 	Penalties          []PenaltyPolicy          `json:"penalties"`
 	Chart              []ChartAccount           `json:"chart"`
@@ -115,7 +117,7 @@ func (l LockPolicy) Covers(kind string) bool {
 
 func (p *Pack) checkAccountingLocksAndSetOff(accounts map[string]*ChartAccount) error {
 	clearing := accounts[p.Accounting.SetOff.ClearingAccount]
-	if !clearing.postable() || clearing.TaxpayerLevel || clearing.Class != "liability" {
+	if !clearing.postable() || clearing.TaxpayerLevel || clearing.Class != liabilityClass {
 		return invalid("accounting.setOff.clearingAccount", "use an active general ledger liability leaf")
 	}
 	if err := p.Accounting.Locks.validate(); err != nil {
@@ -312,6 +314,9 @@ func (p *Pack) checkAccounting() error {
 	if err := p.checkAccountingSettings(); err != nil {
 		return err
 	}
+	if err := p.checkAgencyPayables(accounts); err != nil {
+		return err
+	}
 	if err := p.checkWriteOffs(); err != nil {
 		return err
 	}
@@ -415,10 +420,41 @@ func checkChart(chart []ChartAccount) (map[string]*ChartAccount, error) {
 	return accounts, nil
 }
 
+func (p *Pack) checkAgencyPayables(accounts map[string]*ChartAccount) error {
+	const setting = "accounting.agencyPayables"
+	for code, accountCode := range p.Accounting.AgencyPayables {
+		if !validDetailCode(code) || strings.ContainsAny(code, " \t\r\n") {
+			return invalid(setting, "invalid agency code")
+		}
+		account := accounts[accountCode]
+		if !account.postable() || account.Class != liabilityClass || account.TaxpayerLevel {
+			return invalid(setting, "agency code must name an active general-ledger liability leaf")
+		}
+	}
+	return nil
+}
+
+// AgencyPayableAccount returns the chart account configured for an agency code.
+func (p *Pack) AgencyPayableAccount(code string) (string, bool) {
+	if p == nil {
+		return "", false
+	}
+	return p.Accounting.AgencyPayableAccount(code)
+}
+
+// AgencyPayableAccount returns the chart account mapped to one agency code.
+func (a AccountingPolicy) AgencyPayableAccount(code string) (string, bool) {
+	account, ok := a.AgencyPayables[code]
+	if !ok || account == "" {
+		return "", false
+	}
+	return account, true
+}
+
 func (a ChartAccount) valid() bool {
 	return validDetailCode(a.Code) && strings.TrimSpace(a.Name) != "" &&
 		a.Level >= 1 && a.Level <= 9 && (a.Level == 1) == (a.Parent == "") &&
-		slices.Contains([]string{"asset", "liability", "net_assets", "revenue", "expense"}, a.Class) &&
+		slices.Contains([]string{"asset", liabilityClass, "net_assets", "revenue", "expense"}, a.Class) &&
 		(a.NormalSide == normalDebit || a.NormalSide == normalCredit) &&
 		strings.TrimSpace(a.GFSCode) != "" && validComponent(a.Component)
 }

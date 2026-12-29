@@ -77,6 +77,7 @@ type postingPart struct {
 	DebitComponent   string // Overrides Component on the debit line when set.
 	BankAccount      string
 	RevenueCode      string
+	AgencyCode       string
 	Debit, Credit    postingTarget
 	Earmark          *allocation.Earmark
 	TargetPeriod     *allocation.Earmark
@@ -355,6 +356,9 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 func (p journalPoster) resolveRule(kind string, part postingPart, day string) (countrypack.PostingRule, error) {
 	if kind == NonTaxReceiptKind {
 		return p.nonTaxReceiptRule(part)
+	}
+	if kind == RefundAgencyOffsetKind {
+		return p.refundAgencyOffsetRule(part, day)
 	}
 	rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
 		Kind: kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,

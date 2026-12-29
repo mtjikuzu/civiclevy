@@ -34,6 +34,10 @@ const (
 	ActionRefundInterestCredited = "refund_interest_credited"
 	// SchemaRefundInterestCredited identifies the credited interest payload.
 	SchemaRefundInterestCredited = "RefundInterestCredited"
+	// ActionRefundOffsetApplied names an agency offset applied to a refund payable.
+	ActionRefundOffsetApplied = "refund_offset_applied"
+	// SchemaRefundOffsetApplied identifies the applied offset payload.
+	SchemaRefundOffsetApplied = "RefundOffsetApplied"
 	// ActionLiabilityHandoffAcknowledged is accounting's acknowledgement action.
 	ActionLiabilityHandoffAcknowledged = "liability_handoff_acknowledged"
 	// ActionLiabilityHandoffRefused is accounting's refusal action.
@@ -171,6 +175,7 @@ var schemasByAction = map[string]string{
 	"refund_settled":                   "RefundSettled",
 	"refund_returned":                  "RefundReturned",
 	ActionRefundInterestCredited:       SchemaRefundInterestCredited,
+	ActionRefundOffsetApplied:          SchemaRefundOffsetApplied,
 	"plan_booked":                      "PlanBooked",
 	"plan_settled":                     "PlanSettled",
 	"plan_unwound":                     "PlanUnwound",

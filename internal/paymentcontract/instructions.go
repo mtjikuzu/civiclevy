@@ -26,6 +26,8 @@ const (
 	VerificationDepositAction = "verification_deposit_paid"
 	// VerificationDepositSchema identifies the verification deposit payload.
 	VerificationDepositSchema = "VerificationDepositPaid"
+	// RefundAgencyOffsetAction names the agency offset instruction.
+	RefundAgencyOffsetAction = "refund_agency_offset"
 )
 
 // Definition identifies the schema and allocates an empty destination for decoding.
@@ -44,6 +46,7 @@ func Instructions() map[string]Definition {
 		"refund_cancelled":             {"RefundCancelled", func() Instruction { return &Refund{} }},
 		"refund_approved":              {"RefundApproved", func() Instruction { return &RefundAmount{} }},
 		"refund_disbursed":             {"RefundDisbursed", func() Instruction { return &RefundDisbursed{} }},
+		RefundAgencyOffsetAction:       {"RefundAgencyOffset", func() Instruction { return &RefundAgencyOffset{} }},
 		"refund_failed":                {"RefundFailed", func() Instruction { return &Refund{} }},
 		"refund_recalled":              {"RefundRecalled", func() Instruction { return &Refund{} }},
 		RefundInterestAction:           {RefundInterestSchema, func() Instruction { return &RefundInterestDue{} }},
@@ -132,6 +135,21 @@ type RefundDisbursed struct {
 func (p *RefundDisbursed) validate(v *validator) {
 	p.RefundAmount.validate(v)
 	v.required(bankAccountPath, p.BankAccount)
+}
+
+// RefundAgencyOffset moves part of a refund payable to another agency's claim.
+type RefundAgencyOffset struct {
+	Refund
+	AgencyCode           string `json:"agency_code"`
+	AgencyClaimReference string `json:"agency_claim_reference"`
+	Amount               string `json:"amount"`
+}
+
+func (p *RefundAgencyOffset) validate(v *validator) {
+	p.Refund.validate(v)
+	v.required("/agency_code", p.AgencyCode)
+	v.required("/agency_claim_reference", p.AgencyClaimReference)
+	v.money(amountPath, &p.Amount, false)
 }
 
 // RefundInterestDue reports the cumulative days of delay for a refund.

@@ -11,9 +11,10 @@ import (
 )
 
 const (
-	payableRaised   = "raised"
-	refundApproved  = "refund_approved"
-	refundDisbursed = "refund_disbursed"
+	payableRaised       = "raised"
+	refundApproved      = "refund_approved"
+	refundDisbursed     = "refund_disbursed"
+	refundPayableTarget = "refund_payable"
 )
 
 // RefundHandler owns both legs of a refund. Only approval spends taxpayer credit.
@@ -85,7 +86,7 @@ func (p *refundApproval) raisePayable(ctx context.Context) error {
 
 func payableHistory(reference, eventID, basis, previous, next string, revision int) audit.HistoryRecord {
 	return audit.HistoryRecord{
-		Target: reference, TargetKind: "refund_payable", TargetRevision: revision, PreviousRevision: revision - 1,
+		Target: reference, TargetKind: refundPayableTarget, TargetRevision: revision, PreviousRevision: revision - 1,
 		PreviousState: previous, NextState: next, Action: "refund_payable_" + next,
 		Actor: paymentcontract.Source, Channel: audit.ChannelService, Outcome: audit.OutcomeSuccess,
 		CorrelationReference: eventID, BasisReference: basis,
