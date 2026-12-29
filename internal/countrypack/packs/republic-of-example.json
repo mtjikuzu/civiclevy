@@ -299,6 +299,20 @@
     "verificationDeposit": {
       "maxAmount": "1.00"
     },
+    "approvals": {
+      "refund_claim": {
+        "bands": [
+          { "from": "0", "until": "50000.00", "chain": [ { "role": "refund_approver", "minimum": 1 } ] },
+          { "from": "50000.00", "chain": [ { "role": "refund_approver", "minimum": 1 }, { "role": "supervisor", "minimum": 1 } ] }
+        ]
+      },
+      "instalment_plan": {
+        "chain": [ { "role": "refund_approver", "minimum": 1 } ]
+      },
+      "plan_termination": {
+        "chain": [ { "role": "supervisor", "minimum": 1 } ]
+      }
+    },
     "revenueCodes": {
       "fees": "4130",
       "fines": "4120",

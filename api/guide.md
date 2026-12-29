@@ -662,6 +662,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `office_scope`
 - `role_missing`
 - `maker_is_approver`
+- `role_not_in_band`
 - `approval_level_missing`
 - `simulated_sender_disabled`
 - `separation_of_duties`

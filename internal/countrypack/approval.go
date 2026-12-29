@@ -75,7 +75,7 @@ func (p *Pack) reviewFromSchedule(raw ApprovalSchedule, setting string) (approva
 		r.Schedule.Bands = make([]approval.Band, len(raw.Bands))
 	}
 	for i, b := range raw.Bands {
-		band, err := p.approvalBand(b)
+		band, err := p.approvalBand(b, setting)
 		if err != nil {
 			return approval.Review{}, err
 		}
@@ -87,16 +87,16 @@ func (p *Pack) reviewFromSchedule(raw ApprovalSchedule, setting string) (approva
 	return r, nil
 }
 
-func (p *Pack) approvalBand(b ApprovalBand) (approval.Band, error) {
+func (p *Pack) approvalBand(b ApprovalBand, setting string) (approval.Band, error) {
 	from, err := p.Money(b.From)
 	if err != nil {
-		return approval.Band{}, invalid(approvalSetting, reasonInvalidThreshold)
+		return approval.Band{}, invalid(setting, reasonInvalidThreshold)
 	}
 	band := approval.Band{From: from, Chain: slices.Clone(b.Chain)}
 	if b.Until != nil {
 		until, err := p.Money(*b.Until)
 		if err != nil {
-			return approval.Band{}, invalid(approvalSetting, reasonInvalidThreshold)
+			return approval.Band{}, invalid(setting, reasonInvalidThreshold)
 		}
 		band.Until = &until
 	}
@@ -109,6 +109,27 @@ func (p *Pack) approvalRoles() []string {
 		roles[i] = role.Code
 	}
 	return roles
+}
+
+const paymentsApprovals = "payments.approvals"
+
+func (p *Pack) checkPaymentsApprovals() error {
+	for kind := range p.Payments.Approvals {
+		if _, err := p.PaymentsApproval(kind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PaymentsApproval validates a payments target kind's entire schedule against
+// the pack's declared roles, including levels in other bands.
+func (p *Pack) PaymentsApproval(kind string) (approval.Review, error) {
+	raw, ok := p.Payments.Approvals[kind]
+	if !ok || strings.TrimSpace(kind) == "" {
+		return approval.Review{}, invalid(paymentsApprovals, reasonMissingCode)
+	}
+	return p.reviewFromSchedule(raw, paymentsApprovals+"."+kind)
 }
 
 const accountingApprovals = "accounting.approvals"
