@@ -35,6 +35,11 @@ import (
 const poolPrefix = "civiclevy_test_pool_"
 const guardSchema = "civiclevy_test_guard"
 
+// Cached stores keep their own idle connections open across tests and flush
+// them separately. Test stores and worker pools close asynchronously or at
+// cleanup, so the reset waits for every other session to finish first.
+const pooledTestApplicationName = "civiclevy_test_pool"
+
 // errNoPool reports that the server cannot support pooled databases, for
 // example because the test user is not a superuser.
 var errNoPool = errors.New("database pooling unavailable")
@@ -477,7 +482,7 @@ func readStats(ctx context.Context, conn *pgx.Conn) (map[string]int64, error) {
 	return out, rows.Err()
 }
 
-func waitForClosedSessions(ctx context.Context, conn *pgx.Conn) error {
+func waitForClosedSessions(ctx context.Context, conn *pgx.Conn, ignoreApp string) error {
 	waitCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
 	for {
@@ -485,7 +490,7 @@ func waitForClosedSessions(ctx context.Context, conn *pgx.Conn) error {
 		if err := conn.QueryRow(ctx, `
 			SELECT count(*) FROM pg_stat_activity
 			WHERE datname = current_database() AND pid <> pg_backend_pid()
-			  AND coalesce(application_name, '') <> 'civiclevy_test_pool'`).Scan(&others); err != nil {
+			  AND ($1 = '' OR coalesce(application_name, '') <> $1)`, ignoreApp).Scan(&others); err != nil {
 			return err
 		}
 		if others == 0 {
@@ -505,10 +510,12 @@ func (p *slotPool) prepare(ctx context.Context, s *slot) error {
 	if err := checkMarker(ctx, s.reset, s.marker); err != nil {
 		return err
 	}
-	if s.cached == nil {
-		if err := waitForClosedSessions(ctx, s.reset); err != nil {
-			return err
-		}
+	ignoreApp := ""
+	if s.cached != nil {
+		ignoreApp = pooledTestApplicationName
+	}
+	if err := waitForClosedSessions(ctx, s.reset, ignoreApp); err != nil {
+		return err
 	}
 	current, err := readStats(ctx, s.reset)
 	if err != nil {
