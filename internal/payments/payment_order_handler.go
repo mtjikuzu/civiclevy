@@ -10,11 +10,13 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 )
 
 // Payment order inquiry routes.
@@ -37,40 +39,122 @@ var paymentOrderReadAccess = httproute.Access{
 	Description:       paymentOrderReadDescription,
 }
 
-type paymentOrderReader struct {
+var paymentOrderWriteAccess = httproute.Access{
+	Roles:             append([]string{string(auth.RoleApplicant)}, paymentStaffRoles...),
+	Ownership:         paymentOrderAccessScope,
+	Office:            accessNone,
+	RequiresPrincipal: true,
+	Description:       "The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan or advance payment order. Unknown kinds, liabilities and line amounts return 422; a liability not open or a plan not payable returns 409.",
+}
+
+// PaymentOrderOption configures optional payment order dependencies.
+type PaymentOrderOption func(*paymentOrderHandler)
+
+// WithPaymentOrderPlanFacts supplies the Accounting plan facts used for plan orders.
+func WithPaymentOrderPlanFacts(facts PaymentOrderPlanFacts) PaymentOrderOption {
+	return func(h *paymentOrderHandler) { h.plans = facts }
+}
+
+type paymentOrderHandler struct {
 	db       *Store
 	pack     *countrypack.Pack
 	clock    clock.Clock
 	registry RegistryFacts
+	plans    PaymentOrderPlanFacts
+	writer   *audit.Writer
 }
 
-// NewPaymentOrderHandler exposes payment order reads by reference and by account.
+// NewPaymentOrderHandler exposes payment order composition and reads.
 func NewPaymentOrderHandler(db *Store, pack *countrypack.Pack, c clock.Clock,
-	registry RegistryFacts,
+	registry RegistryFacts, opts ...PaymentOrderOption,
 ) http.Handler {
-	reader := paymentOrderReader{db: db, pack: pack, clock: c, registry: registry}
+	h := paymentOrderHandler{db: db, pack: pack, clock: c, registry: registry}
+	if c != nil {
+		h.writer = audit.NewWriter(c)
+	}
+	for _, opt := range opts {
+		opt(&h)
+	}
+	create := idempotency.New(db).Handler(http.HandlerFunc(h.handleCreate))
 	mux := httproute.NewMux()
-	mux.Handle(PaymentOrderPath, reader.handleGet, httproute.GET(paymentOrderReadAccess))
-	mux.Handle(AccountPaymentOrdersPath, reader.handleList, httproute.GET(paymentOrderReadAccess))
+	mux.Handle(PaymentOrdersPath, h.guardCreate(create.ServeHTTP), httproute.POST(paymentOrderWriteAccess))
+	mux.Handle(PaymentOrderPath, h.handleGet, httproute.GET(paymentOrderReadAccess))
+	mux.Handle(AccountPaymentOrdersPath, h.handleList, httproute.GET(paymentOrderReadAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 	})
 	return mux
 }
 
-func (s paymentOrderReader) handleGet(w http.ResponseWriter, r *http.Request) {
-	s.serve(w, r, func(ctx context.Context, actor auth.Principal) (any, error) {
-		return s.get(ctx, actor, r.PathValue("order"))
+func (h paymentOrderHandler) guardCreate(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			api.WriteProblem(w, r, api.Problem{
+				Status: http.StatusMethodNotAllowed, Title: http.StatusText(http.StatusMethodNotAllowed),
+			})
+			return
+		}
+		principal, ok := auth.PrincipalFrom(r.Context())
+		if !ok {
+			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
+			return
+		}
+		if err := h.available(); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+		if err := checkPaymentOrderRole(principal, hasPaymentStaffRole(principal)); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (h paymentOrderHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
+	principal, _ := auth.PrincipalFrom(r.Context())
+	var req CreatePaymentOrderRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	order, err := h.createOrder(r.Context(), principal, api.RequestID(r.Context()), req)
+	if err != nil {
+		writePaymentOrderError(w, r, err)
+		return
+	}
+	w.Header().Set("Location", PaymentOrdersPath+"/"+order.Reference)
+	writePayoutJSON(w, http.StatusCreated, order)
+}
+
+func writePaymentOrderError(w http.ResponseWriter, r *http.Request, err error) {
+	var validation *paymentOrderValidationError
+	if errors.As(err, &validation) {
+		api.WriteProblem(w, r, api.Problem{
+			Status: http.StatusUnprocessableEntity, Title: http.StatusText(http.StatusUnprocessableEntity),
+			Detail:   api.SafeDetail(http.StatusUnprocessableEntity),
+			Instance: api.RequestID(r.Context()), Errors: validation.Issues,
+		})
+		return
+	}
+	api.WriteErrorProblem(w, r, err)
+}
+
+func (h paymentOrderHandler) handleGet(w http.ResponseWriter, r *http.Request) {
+	h.serve(w, r, func(ctx context.Context, actor auth.Principal) (any, error) {
+		return h.get(ctx, actor, r.PathValue("order"))
 	})
 }
 
-func (s paymentOrderReader) handleList(w http.ResponseWriter, r *http.Request) {
-	s.serve(w, r, func(ctx context.Context, actor auth.Principal) (any, error) {
-		return s.list(ctx, actor, r.PathValue("account"))
+func (h paymentOrderHandler) handleList(w http.ResponseWriter, r *http.Request) {
+	h.serve(w, r, func(ctx context.Context, actor auth.Principal) (any, error) {
+		return h.list(ctx, actor, r.PathValue("account"))
 	})
 }
 
-func (s paymentOrderReader) serve(w http.ResponseWriter, r *http.Request,
+func (h paymentOrderHandler) serve(w http.ResponseWriter, r *http.Request,
 	read func(context.Context, auth.Principal) (any, error),
 ) {
 	if r.Method != http.MethodGet {
@@ -96,16 +180,16 @@ func (s paymentOrderReader) serve(w http.ResponseWriter, r *http.Request,
 	_ = json.NewEncoder(w).Encode(result)
 }
 
-func (s paymentOrderReader) available() error {
-	if s.db == nil || s.pack == nil || s.clock == nil || s.registry == nil {
+func (h paymentOrderHandler) available() error {
+	if h.db == nil || h.pack == nil || h.clock == nil || h.registry == nil {
 		return domain.ErrUnavailable
 	}
 	return nil
 }
 
-func (s paymentOrderReader) get(ctx context.Context, actor auth.Principal, reference string,
+func (h paymentOrderHandler) get(ctx context.Context, actor auth.Principal, reference string,
 ) (PaymentOrder, error) {
-	if err := s.available(); err != nil {
+	if err := h.available(); err != nil {
 		return PaymentOrder{}, err
 	}
 	staff := hasPaymentStaffRole(actor)
@@ -116,7 +200,7 @@ func (s paymentOrderReader) get(ctx context.Context, actor auth.Principal, refer
 	if reference == "" {
 		return PaymentOrder{}, domain.ErrNotFound
 	}
-	row, found, err := loadPaymentOrderByReference(ctx, s.db, reference)
+	row, found, err := h.loadOrderWithLines(ctx, reference)
 	if err != nil {
 		return PaymentOrder{}, err
 	}
@@ -124,16 +208,16 @@ func (s paymentOrderReader) get(ctx context.Context, actor auth.Principal, refer
 		return PaymentOrder{}, domain.ErrNotFound
 	}
 	if !staff {
-		if err := s.authorizeScope(ctx, actor, row); err != nil {
+		if err := h.authorizeScope(ctx, actor, row); err != nil {
 			return PaymentOrder{}, err
 		}
 	}
-	return row.view(s.pack.FractionalDigits)
+	return row.view(h.pack.FractionalDigits)
 }
 
-func (s paymentOrderReader) list(ctx context.Context, actor auth.Principal, account string,
+func (h paymentOrderHandler) list(ctx context.Context, actor auth.Principal, account string,
 ) ([]PaymentOrder, error) {
-	if err := s.available(); err != nil {
+	if err := h.available(); err != nil {
 		return nil, err
 	}
 	staff := hasPaymentStaffRole(actor)
@@ -144,24 +228,57 @@ func (s paymentOrderReader) list(ctx context.Context, actor auth.Principal, acco
 	if account == "" {
 		return nil, domain.ErrNotFound
 	}
-	rows, err := listPaymentOrdersByAccount(ctx, s.db, account)
+	rows, err := listPaymentOrdersByAccount(ctx, h.db, account)
 	if err != nil {
 		return nil, err
 	}
-	if !staff && len(rows) > 0 {
-		if err := s.authorizeScope(ctx, actor, rows[0]); err != nil {
+	if len(rows) > 0 {
+		if err := h.attachOrderLines(ctx, rows); err != nil {
 			return nil, err
 		}
+		if !staff {
+			if err := h.authorizeScopeRows(ctx, actor, rows); err != nil {
+				return nil, err
+			}
+		}
 	}
+	return h.orderViews(rows)
+}
+
+func (h paymentOrderHandler) authorizeScopeRows(ctx context.Context, actor auth.Principal,
+	rows []storedPaymentOrder,
+) error {
+	for _, row := range rows {
+		if err := h.authorizeScope(ctx, actor, row); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h paymentOrderHandler) orderViews(rows []storedPaymentOrder) ([]PaymentOrder, error) {
 	out := make([]PaymentOrder, len(rows))
 	for i, row := range rows {
-		view, err := row.view(s.pack.FractionalDigits)
+		view, err := row.view(h.pack.FractionalDigits)
 		if err != nil {
 			return nil, err
 		}
 		out[i] = view
 	}
 	return out, nil
+}
+
+func (h paymentOrderHandler) attachOrderLines(ctx context.Context,
+	rows []storedPaymentOrder,
+) error {
+	for i := range rows {
+		lines, err := loadPaymentOrderLines(ctx, h.db, rows[i].Reference)
+		if err != nil {
+			return err
+		}
+		rows[i].Lines = lines
+	}
+	return nil
 }
 
 func checkPaymentOrderRole(actor auth.Principal, staff bool) error {
@@ -171,10 +288,24 @@ func checkPaymentOrderRole(actor auth.Principal, staff bool) error {
 	return nil
 }
 
-func (s paymentOrderReader) authorizeScope(ctx context.Context, actor auth.Principal,
+func (h paymentOrderHandler) authorizeScope(ctx context.Context, actor auth.Principal,
 	row storedPaymentOrder,
 ) error {
-	registration, err := s.registry.Registration(ctx, row.RegistrationReference)
+	if row.Kind == PaymentOrderKindComposed && len(row.Lines) > 0 {
+		for _, line := range row.Lines {
+			if err := h.authorizeRegistration(ctx, actor, line.RegistrationReference, line.TaxType); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return h.authorizeRegistration(ctx, actor, row.RegistrationReference, row.TaxType)
+}
+
+func (h paymentOrderHandler) authorizeRegistration(ctx context.Context, actor auth.Principal,
+	registrationReference, taxType string,
+) error {
+	registration, err := h.registry.Registration(ctx, registrationReference)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return domain.ErrNotFound
@@ -185,11 +316,11 @@ func (s paymentOrderReader) authorizeScope(ctx context.Context, actor auth.Princ
 	if taxpayer == "" {
 		return domain.ErrNotFound
 	}
-	scope, err := s.registry.AccountScope(ctx, taxpayer, actor.ID)
+	scope, err := h.registry.AccountScope(ctx, taxpayer, actor.ID)
 	if err != nil {
 		return err
 	}
-	return checkPaymentOrderScope(scope, actor, taxpayer, row.TaxType, s.pack, s.clock.Now())
+	return checkPaymentOrderScope(scope, actor, taxpayer, taxType, h.pack, h.clock.Now())
 }
 
 func checkPaymentOrderScope(scope AccountScope, actor auth.Principal, taxpayer, taxType string,
