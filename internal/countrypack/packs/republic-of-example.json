@@ -319,6 +319,12 @@
       "interest": "4110",
       "other": "4100"
     },
+    "matching": {
+      "patterns": [
+        { "kind": "iso11649", "pattern": "RF[0-9]{2}[A-Z0-9]{1,21}" },
+        { "kind": "domestic_mod97", "pattern": "[0-9]{3,24}" }
+      ]
+    },
     "channelReplacementOverlapDays": 7,
     "channels": [
       {"code": "bank_transfer", "kind": "bank_transfer", "provider": "example_bank", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01"},

@@ -2,8 +2,18 @@ package countrypack
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
+
+// Payment reference kinds understood by the matching patterns. The pure
+// payref package uses the same values.
+const (
+	ReferenceKindISO11649      = "iso11649"
+	ReferenceKindDomesticMod97 = "domestic_mod97"
+)
+
+const settingPaymentsMatching = "payments.matching.patterns"
 
 // PaymentsPolicy is the Payments section of a country pack. Feature settings
 // are added by the items that own them.
@@ -20,6 +30,19 @@ type PaymentsPolicy struct {
 	// ChannelReplacementOverlapDays bounds the days a replacement channel may
 	// overlap the channel it replaces.
 	ChannelReplacementOverlapDays int `json:"channelReplacementOverlapDays,omitempty"`
+	// Matching holds the reference patterns used to find payment references in free text.
+	Matching MatchingPolicy `json:"matching"`
+}
+
+// MatchingPolicy configures how payment references are found in bank line text.
+type MatchingPolicy struct {
+	Patterns []ReferencePattern `json:"patterns"`
+}
+
+// ReferencePattern is one regular expression that finds candidates of a payref kind.
+type ReferencePattern struct {
+	Kind    string `json:"kind"`
+	Pattern string `json:"pattern"`
 }
 
 // VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
@@ -34,6 +57,9 @@ func (p *Pack) checkPayments() error {
 	if err := p.checkRevenueCodes(); err != nil {
 		return err
 	}
+	if err := p.checkMatching(); err != nil {
+		return err
+	}
 	if err := p.checkPaymentsRisk(); err != nil {
 		return err
 	}
@@ -41,6 +67,42 @@ func (p *Pack) checkPayments() error {
 		return err
 	}
 	return p.checkPaymentChannels()
+}
+
+func (p *Pack) checkMatching() error {
+	patterns := p.Payments.Matching.Patterns
+	if len(patterns) == 0 {
+		return invalid(settingPaymentsMatching, "missing reference pattern")
+	}
+	seen := make(map[string]bool, len(patterns))
+	for _, raw := range patterns {
+		if err := checkReferencePattern(raw); err != nil {
+			return err
+		}
+		key := raw.Kind + "\x00" + raw.Pattern
+		if seen[key] {
+			return invalid(settingPaymentsMatching, "duplicate reference pattern")
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+func checkReferencePattern(raw ReferencePattern) error {
+	if raw.Kind != ReferenceKindISO11649 && raw.Kind != ReferenceKindDomesticMod97 {
+		return invalid(settingPaymentsMatching, "unknown reference kind")
+	}
+	if strings.TrimSpace(raw.Pattern) == "" {
+		return invalid(settingPaymentsMatching, "empty reference pattern")
+	}
+	compiled, err := regexp.Compile(raw.Pattern)
+	if err != nil {
+		return invalid(settingPaymentsMatching, "invalid reference pattern")
+	}
+	if compiled.MatchString("") {
+		return invalid(settingPaymentsMatching, "reference pattern matches empty text")
+	}
+	return nil
 }
 
 func (p *Pack) checkRevenueCodes() error {
