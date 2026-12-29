@@ -10,44 +10,59 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func TestJobRunTransitions(t *testing.T) {
+func TestJobRunTransitionsAcceptValidStates(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	cases := []struct {
-		name    string
-		from    string
-		to      string
-		wantErr bool
-	}{
-		{"claimed to running", jobStateClaimed, jobStateRunning, false},
-		{"running to stopped", jobStateRunning, jobStateStopped, false},
-		{"running to finished", jobStateRunning, jobStateFinished, false},
-		{"stopped to running", jobStateStopped, jobStateRunning, false},
-		{"claimed to finished", jobStateClaimed, jobStateFinished, true},
-		{"stopped to finished", jobStateStopped, jobStateFinished, true},
-		{"finished to running", jobStateFinished, jobStateRunning, true},
-		{"running to claimed", jobStateRunning, jobStateClaimed, true},
+	cases := []struct{ name, from, to string }{
+		{"claimed to running", jobStateClaimed, jobStateRunning},
+		{"running to stopped", jobStateRunning, jobStateStopped},
+		{"running to finished", jobStateRunning, jobStateFinished},
+		{"stopped to running", jobStateStopped, jobStateRunning},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			run, err := (JobRun{State: tc.from, Revision: 3}).transition(tc.to, at)
-			if tc.wantErr {
-				fields, ok := api.ConflictFields(err)
-				if !ok || fields[0].Reason != string(domain.ReasonInvalidState) {
-					t.Fatalf("transition error = %v, want invalid_state conflict", err)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("transition: %v", err)
 			}
-			if run.State != tc.to || run.Revision != 4 {
-				t.Fatalf("transition result = %+v", run)
-			}
-			if (tc.to == jobStateFinished) != (run.FinishedAt != nil) ||
-				run.FinishedAt != nil && !run.FinishedAt.Equal(at) {
-				t.Fatalf("finished_at = %v for state %s", run.FinishedAt, run.State)
+			assertTransitionedRun(t, run, tc.to, at)
+		})
+	}
+}
+
+func assertTransitionedRun(t *testing.T, run JobRun, to string, at time.Time) {
+	t.Helper()
+	if run.State != to || run.Revision != 4 {
+		t.Fatalf("transition result = %+v", run)
+	}
+	if to == jobStateFinished {
+		if run.FinishedAt == nil || !run.FinishedAt.Equal(at) {
+			t.Fatalf("finished_at = %v, want %v", run.FinishedAt, at)
+		}
+		return
+	}
+	if run.FinishedAt != nil {
+		t.Fatalf("finished_at = %v for state %s", run.FinishedAt, run.State)
+	}
+}
+
+func TestJobRunTransitionsRejectInvalidStates(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	cases := []struct{ name, from, to string }{
+		{"claimed to finished", jobStateClaimed, jobStateFinished},
+		{"stopped to finished", jobStateStopped, jobStateFinished},
+		{"finished to running", jobStateFinished, jobStateRunning},
+		{"running to claimed", jobStateRunning, jobStateClaimed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := (JobRun{State: tc.from, Revision: 3}).transition(tc.to, at)
+			fields, ok := api.ConflictFields(err)
+			if !ok || fields[0].Reason != string(domain.ReasonInvalidState) {
+				t.Fatalf("transition error = %v, want invalid_state conflict", err)
 			}
 		})
 	}

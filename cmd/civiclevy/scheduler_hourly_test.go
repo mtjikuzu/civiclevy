@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 )
 
@@ -164,8 +165,19 @@ func TestHourlyJobLoggingAndRegistration(t *testing.T) {
 			t.Fatalf("registered hourly job %d = %q, want %q", i, job.Name(), kinds[i])
 		}
 	}
+	if err := registered[0].RunHourly(ctx, window); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("unwired hourly job = %v, want unavailable", err)
+	}
 	if got := paymentsHourlyJobs(nil); got != nil {
 		t.Fatalf("nil service hourly jobs = %v", got)
+	}
+	if !waitTimer(ctx, 0) {
+		t.Fatal("zero waitTimer did not fire")
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if waitTimer(canceled, time.Hour) {
+		t.Fatal("canceled waitTimer fired")
 	}
 	startHourlyScheduler(ctx, nil, logger)
 	startHourlyScheduler(ctx, clock.NewFixedClock(window), logger)

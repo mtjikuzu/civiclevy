@@ -42,7 +42,7 @@ func TestPaymentJobReadIsScopedAndAudited(t *testing.T) {
 	ctx := t.Context()
 	st, _ := jobTestStore(t)
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
-	run := startJobRun(t, newJobWorker(t, st, now), now)
+	run := startJobRun(ctx, t, newJobWorker(t, st, now), now)
 	handler := NewJobHandler(st, clock.NewFixedClock(now))
 	path := JobsPath + "/" + strconv.FormatInt(run.ID, 10)
 	paymentJobResponse(ctx, t, handler, http.MethodGet, path, "", http.StatusUnauthorized)

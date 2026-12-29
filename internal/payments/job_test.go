@@ -44,9 +44,9 @@ func newJobWorker(t *testing.T, st *Store, at time.Time) *JobWorker {
 	return worker
 }
 
-func startJobRun(t *testing.T, worker *JobWorker, cutoff time.Time) JobRun {
+func startJobRun(ctx context.Context, t *testing.T, worker *JobWorker, cutoff time.Time) JobRun {
 	t.Helper()
-	run, err := worker.Start(t.Context(), testJobKind, cutoff)
+	run, err := worker.Start(ctx, testJobKind, cutoff)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,10 +96,10 @@ func jobExampleItem(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) 
 	return fmt.Sprintf("key-%d", n+1), nil
 }
 
-func jobEffectCount(t *testing.T, st *Store) int {
+func jobEffectCount(ctx context.Context, t *testing.T, st *Store) int {
 	t.Helper()
 	var count int
-	if err := st.QueryRow(t.Context(), "SELECT count(*) FROM payments.job_effect").Scan(&count); err != nil {
+	if err := st.QueryRow(ctx, "SELECT count(*) FROM payments.job_effect").Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	return count
@@ -112,10 +112,17 @@ func TestPaymentsJobResumesAfterCheckpointWithoutRepeating(t *testing.T) {
 	createJobEffectTable(t, url)
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	worker := newJobWorker(t, st, now)
-	run := startJobRun(t, worker, now)
+	run := startJobRun(ctx, t, worker, now)
 	if run.State != jobStateClaimed || !run.Cutoff.Equal(now) {
 		t.Fatalf("started run = %+v", run)
 	}
+	stopJobAtCheckpointFour(ctx, t, st, worker, run)
+	finished := finishResumedJob(ctx, t, st, worker, run)
+	assertResumedRunLeaseAndRestart(ctx, t, st, worker, run, finished, now)
+}
+
+func stopJobAtCheckpointFour(ctx context.Context, t *testing.T, st *Store, worker *JobWorker, run JobRun) {
+	t.Helper()
 	stopping := func(ctx context.Context, tx pgx.Tx, current JobRun) (string, error) {
 		if current.Processed == 4 {
 			return "", ErrStopJob
@@ -130,9 +137,13 @@ func TestPaymentsJobResumesAfterCheckpointWithoutRepeating(t *testing.T) {
 		stopped.Failed != 0 || stopped.Checkpoint != "key-4" || stopped.FinishedAt != nil {
 		t.Fatalf("stopped run = %+v, %v", stopped, err)
 	}
-	if got := jobEffectCount(t, st); got != 4 {
+	if got := jobEffectCount(ctx, t, st); got != 4 {
 		t.Fatalf("effects after stop = %d, want 4", got)
 	}
+}
+
+func finishResumedJob(ctx context.Context, t *testing.T, st *Store, worker *JobWorker, run JobRun) JobRun {
+	t.Helper()
 	if err := worker.Run(ctx, testJobKind, run.ID, jobExampleItem); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
@@ -144,12 +155,19 @@ func TestPaymentsJobResumesAfterCheckpointWithoutRepeating(t *testing.T) {
 	if !finished.Cutoff.Equal(run.Cutoff) {
 		t.Fatalf("cutoff changed from %v to %v", run.Cutoff, finished.Cutoff)
 	}
-	if got := jobEffectCount(t, st); got != 10 {
+	if got := jobEffectCount(ctx, t, st); got != 10 {
 		t.Fatalf("effects after resume = %d, want 10", got)
 	}
+	return finished
+}
+
+func assertResumedRunLeaseAndRestart(ctx context.Context, t *testing.T, st *Store,
+	worker *JobWorker, run, finished JobRun, now time.Time,
+) {
+	t.Helper()
 	var progress int
 	var completed bool
-	err = st.QueryRow(ctx, `SELECT progress, completed_at IS NOT NULL FROM core.job_run
+	err := st.QueryRow(ctx, `SELECT progress, completed_at IS NOT NULL FROM core.job_run
 		WHERE job = $1 AND scope = $2 AND due_window = $3`,
 		jobLeaseJob, strconv.FormatInt(run.ID, 10), run.Cutoff).Scan(&progress, &completed)
 	if err != nil || progress != 10 || !completed {
@@ -161,7 +179,10 @@ func TestPaymentsJobResumesAfterCheckpointWithoutRepeating(t *testing.T) {
 	if err := worker.Run(ctx, "other", run.ID, jobExampleItem); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("wrong kind run = %v", err)
 	}
-	startJobRun(t, worker, now.Add(time.Hour))
+	if !finished.Cutoff.Equal(run.Cutoff) {
+		t.Fatalf("finished cutoff changed from %v to %v", run.Cutoff, finished.Cutoff)
+	}
+	startJobRun(ctx, t, worker, now.Add(time.Hour))
 }
 
 func TestPaymentsJobOneActiveRunPerKindAndLease(t *testing.T) {
@@ -237,7 +258,7 @@ func TestPaymentsJobExpiredLeaseTakeoverFencesDisplacedWorker(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	first := newJobWorker(t, st, now)
 	later := newJobWorker(t, st, now.Add(2*time.Minute))
-	run := startJobRun(t, first, now)
+	run := startJobRun(ctx, t, first, now)
 	var replacement JobRun
 	err := first.Run(ctx, testJobKind, run.ID, func(ctx context.Context, _ pgx.Tx, _ JobRun) (string, error) {
 		if _, err := first.Start(ctx, testJobKind, now); err == nil {
@@ -272,7 +293,7 @@ func TestPaymentsJobFailureAndNonAdvancingCheckpoint(t *testing.T) {
 	st, _ := jobTestStore(t)
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	worker := newJobWorker(t, st, now)
-	run := startJobRun(t, worker, now)
+	run := startJobRun(ctx, t, worker, now)
 	failure := errors.New("failed item")
 	err := worker.Run(ctx, testJobKind, run.ID, func(context.Context, pgx.Tx, JobRun) (string, error) {
 		return "", failure
@@ -285,7 +306,7 @@ func TestPaymentsJobFailureAndNonAdvancingCheckpoint(t *testing.T) {
 		failed.Processed != 0 || failed.Checkpoint != "" {
 		t.Fatalf("failed run = %+v, %v", failed, err)
 	}
-	stalled := startJobRun(t, worker, now)
+	stalled := startJobRun(ctx, t, worker, now)
 	err = worker.Run(ctx, testJobKind, stalled.ID, func(context.Context, pgx.Tx, JobRun) (string, error) {
 		return "same", nil
 	})
@@ -296,6 +317,36 @@ func TestPaymentsJobFailureAndNonAdvancingCheckpoint(t *testing.T) {
 	if err != nil || stalledRun.State != jobStateStopped || stalledRun.Failed != 1 ||
 		stalledRun.Processed != 1 || stalledRun.Checkpoint != "same" {
 		t.Fatalf("stalled run = %+v, %v", stalledRun, err)
+	}
+}
+
+func TestPaymentsJobStoreRejectsStaleStateChanges(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	st, _ := jobTestStore(t)
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	worker := newJobWorker(t, st, now)
+	run := startJobRun(ctx, t, worker, now)
+	err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		invalid := run
+		if err := changeJobState(ctx, tx, &invalid, jobStateFinished, now); !errors.Is(err, domain.ErrConflict) {
+			return fmt.Errorf("invalid transition = %w", err)
+		}
+		unstarted := run
+		if err := advanceCheckpoint(ctx, tx, &unstarted, "key-1"); !errors.Is(err, domain.ErrConflict) {
+			return fmt.Errorf("unstarted checkpoint = %w", err)
+		}
+		stale := JobRun{ID: run.ID, State: jobStateClaimed, Revision: run.Revision + 10}
+		if err := changeJobState(ctx, tx, &stale, jobStateRunning, now); !errors.Is(err, domain.ErrConflict) {
+			return fmt.Errorf("stale revision = %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Run(ctx, testJobKind, run.ID+1000, jobExampleItem); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing run = %v", err)
 	}
 }
 
@@ -332,4 +383,9 @@ func TestPaymentsJobServiceRunsRegisteredTriggers(t *testing.T) {
 			t.Fatalf("%s finished runs = %d, %v; want %d", kind, count, err, want)
 		}
 	}
+	active := newJobWorker(t, st, now)
+	if _, err := active.Start(ctx, JobSurgeWatch, now.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	requireJobRunning(t, service.RunHourly(ctx, JobSurgeWatch, now.Add(2*time.Hour)))
 }
