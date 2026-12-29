@@ -74,6 +74,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payout-accounts/{}/third-party-approval": observePayoutAccountThirdPartyApprovalHistory,
 		"POST /api/v1/agency-claims":                           observeAgencyClaimRecordHistory,
 		"POST /api/v1/agency-claims/{}/decision":               observeAgencyClaimDecisionHistory,
+		"POST /api/v1/taxpayer-accounts/{}/refund-claims":      observeRefundClaimHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -130,6 +131,20 @@ func observePayoutAccountRegistrationHistory(t *testing.T) bool {
 
 func observePayoutAccountVerificationHistory(t *testing.T) bool {
 	t.Helper()
+	env, account := verifiedPayoutForHistory(t)
+	var recorded, confirmed int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE action = 'payout_account_verification_recorded'),
+		count(*) FILTER (WHERE action = 'payout_account_verification_confirmed')
+		FROM history_record WHERE target_kind = 'payout_account' AND target = $1`, account).Scan(&recorded, &confirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recorded == 1 && confirmed == 1
+}
+
+func verifiedPayoutForHistory(t *testing.T) (*testEnv, string) {
+	t.Helper()
 	env, account := registerPayoutForHistory(t)
 	path := "/api/v1/payout-accounts/" + account
 	const letter = `{"method":"bank_letter","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"`
@@ -149,15 +164,7 @@ func observePayoutAccountVerificationHistory(t *testing.T) bool {
 	if json.Unmarshal([]byte(body), &read) != nil || read.State != "verified" {
 		t.Fatalf("owner read after confirmation = %s", body)
 	}
-	var recorded, confirmed int
-	err := env.db.QueryRow(t.Context(), `SELECT
-		count(*) FILTER (WHERE action = 'payout_account_verification_recorded'),
-		count(*) FILTER (WHERE action = 'payout_account_verification_confirmed')
-		FROM history_record WHERE target_kind = 'payout_account' AND target = $1`, account).Scan(&recorded, &confirmed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return recorded == 1 && confirmed == 1
+	return env, account
 }
 
 func observePayoutAccountThirdPartyApprovalHistory(t *testing.T) bool {

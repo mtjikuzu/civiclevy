@@ -62,10 +62,11 @@ func (a testAllocator) ReserveTx(ctx context.Context, tx pgx.Tx, cmd registratio
 }
 
 type testEnv struct {
-	db     *store.Store
-	server *server.Server
-	pack   *countrypack.Pack
-	clock  clock.Clock
+	ledger, payments *store.Store
+	db               *store.Store
+	server           *server.Server
+	pack             *countrypack.Pack
+	clock            clock.Clock
 }
 
 // newTestEnv builds the real service wiring used by cmd/civiclevy over the
@@ -129,6 +130,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		Store: paymentsStore, Pack: pack, Clock: c, Registry: registryFacts,
 		StepUp: registration.NewOneTimeStepUpVerifier(regSvc), Writer: writer,
 	})
+	refundClaims := paymentsmodule.NewRefundClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc), wiring.NewLedgerFacts(accountingStore, pack))
 	touristClaims := paymentsmodule.NewTouristClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	payoutAccountHandler := paymentsmodule.NewPayoutAccountHandler(payoutAccounts)
 	paymentOrderHandler := paymentsmodule.NewPaymentOrderHandler(paymentsStore, pack, c,
@@ -212,6 +214,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(accounting.JobsPath+"/", jobHandler),
 		server.WithRoute(paymentsmodule.JobsPath, paymentJobHandler),
 		server.WithRoute(paymentsmodule.JobsPath+"/", paymentJobHandler),
+		server.WithRoute(paymentsmodule.RefundClaimsPath, refundClaims),
+		server.WithRoute(paymentsmodule.RefundClaimPath, refundClaims),
 		server.WithRoute(paymentsmodule.TouristClaimsPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, touristClaims),
 		server.WithRoute(paymentsmodule.PayoutAccountsPath, payoutAccountHandler),
@@ -326,7 +330,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		resolver,
 		options...,
 	)
-	return &testEnv{db: st, server: srv, pack: pack, clock: c}
+	return &testEnv{db: st, ledger: accountingStore, payments: paymentsStore, server: srv, pack: pack, clock: c}
 }
 
 func asMap(t *testing.T, value any) map[string]any {

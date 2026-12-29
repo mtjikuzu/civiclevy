@@ -1,0 +1,214 @@
+package payments
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+type refundClaims struct {
+	db       *Store
+	pack     *countrypack.Pack
+	clock    clock.Clock
+	registry RegistryFacts
+	ledger   LedgerFacts
+	writer   *audit.Writer
+}
+
+func (s refundClaims) officer(actor auth.Principal) bool {
+	return slices.ContainsFunc(s.pack.Permissions[PermissionMakeRefundDecision], func(role string) bool {
+		return actor.HasRole(auth.Role(role))
+	})
+}
+
+func (s refundClaims) authorize(ctx context.Context, actor auth.Principal, c RefundClaim, at time.Time) error {
+	if s.officer(actor) {
+		return nil
+	}
+	scope, err := s.registry.AccountScope(ctx, c.TaxpayerReference, actor.ID)
+	if err != nil {
+		return err
+	}
+	return c.checkScope(scope, actor.ID, countrypack.StatutoryDay(s.pack, at))
+}
+
+// Only the ledger can associate the requested account with the payout owner.
+// Never take a taxpayer or tax type from the caller.
+func (s refundClaims) balance(ctx context.Context, c *RefundClaim, at time.Time) error {
+	b, err := s.ledger.RefundableBalance(ctx, c.TaxpayerReference, at)
+	if err != nil {
+		return refundLedgerError(err)
+	}
+	if b.Taxpayer != c.TaxpayerReference || b.Currency != c.Currency || !b.Cutoff.Equal(at) {
+		return domain.ErrUnavailable
+	}
+	i := slices.IndexFunc(b.Accounts, func(a RefundableAccount) bool { return a.AccountReference == c.AccountReference })
+	if i < 0 {
+		return domain.ErrNotFound
+	}
+	a := b.Accounts[i]
+	if a.TaxType == "" || (c.TaxType != "" && c.TaxType != a.TaxType) {
+		return domain.ErrUnavailable
+	}
+	c.TaxType, c.RefundableNetCredit = a.TaxType, b.RefundableNetCredit
+	return nil
+}
+
+func refundLedgerError(err error) error {
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ErrNotFound
+	}
+	return domain.ErrUnavailable
+}
+
+func (s refundClaims) credit(ctx context.Context, c *RefundClaim) (ReservableCredit, error) {
+	credit, err := s.ledger.ReservableCredit(ctx, c.AccountReference)
+	if err != nil {
+		return ReservableCredit{}, refundLedgerError(err)
+	}
+	if credit.AccountReference != c.AccountReference || credit.Currency != c.Currency {
+		return ReservableCredit{}, domain.ErrUnavailable
+	}
+	return credit, nil
+}
+
+func (s refundClaims) destination(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim) error {
+	payout, err := lockPayoutAccount(ctx, tx, c.PayoutAccountReference)
+	if errors.Is(err, domain.ErrNotFound) {
+		return refundPayoutEligible("")
+	}
+	if err != nil {
+		return err
+	}
+	c.TaxpayerReference = payout.Taxpayer
+	c.CreatedAt = s.clock.Now().UTC().Truncate(time.Microsecond)
+	if err := s.balance(ctx, c, c.CreatedAt); err != nil {
+		return err
+	}
+	if err := s.authorize(ctx, actor, *c, c.CreatedAt); err != nil {
+		return err
+	}
+	return refundPayoutEligible(payout.State)
+}
+
+func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundClaim) (RefundClaim, error) {
+	err := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := s.destination(ctx, tx, actor, &c); err != nil {
+			return err
+		}
+		credit, err := s.credit(ctx, &c)
+		if err != nil {
+			return err
+		}
+		minor, err := c.evaluate(s.pack, credit)
+		if err != nil {
+			return err
+		}
+		c.Reference, c.Revision = "refund-"+strings.ToLower(rand.Text()), 1
+		return s.save(ctx, tx, actor, c, minor)
+	})
+	return c, err
+}
+
+func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c RefundClaim, minor int64) error {
+	if err := insertRefundClaim(ctx, tx, c, minor, s.pack.FractionalDigits, s.pack.Edition, actor.ID); err != nil {
+		return err
+	}
+	return WriteHistory(ctx, tx, s.writer, HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: c.Reference, TargetKind: refundClaimKind, TargetRevision: c.Revision,
+			TaxpayerReference: c.TaxpayerReference, Action: refundClaimOpened, NextState: c.State,
+			BasisReference: s.pack.Edition, Channel: channelForPaymentActor(actor),
+			ChangedFields: []string{"state", "account_reference", "amount", "payout_account_reference"},
+		}, After: c,
+	})
+}
+
+func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string) (RefundClaim, error) {
+	var c RefundClaim
+	err := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		c, err = loadRefundClaim(ctx, tx, ref)
+		if err != nil {
+			return err
+		}
+		now := s.clock.Now().UTC().Truncate(time.Microsecond)
+		if err := s.authorize(ctx, actor, c, now); err != nil {
+			return err
+		}
+		if err := s.balance(ctx, &c, now); err != nil {
+			return err
+		}
+		credit, err := s.credit(ctx, &c)
+		if err != nil {
+			return err
+		}
+		if _, err := c.limits(s.pack, credit); err != nil {
+			return err
+		}
+		event := refundEvent(ctx, actor)
+		event.Target, event.Reason = ref, "refund_claim_read"
+		return s.writer.RecordRead(ctx, tx, event)
+	})
+	return c, err
+}
+
+func refundEvent(ctx context.Context, actor auth.Principal) audit.Event {
+	return audit.Event{Actor: actor.ID, Office: string(actor.Office), Channel: channelForPaymentActor(actor),
+		Correlation: api.RequestID(ctx), TargetKind: refundClaimKind, Target: refundClaimKind, Purpose: audit.PurposeReadDetail}
+}
+
+func (s refundClaims) refuse(ctx context.Context, actor auth.Principal, read bool, cause error) error {
+	event := refundEvent(ctx, actor)
+	if validation, ok := errors.AsType[*payoutValidationError](cause); ok {
+		event.Reason = validation.Issues[0].Reason
+	} else if refused, ok := errors.AsType[*domain.Error](cause); ok {
+		event.Reason = string(refused.Reason())
+	} else {
+		return cause
+	}
+	err := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if read {
+			return s.writer.RecordReadDenied(ctx, tx, event)
+		}
+		event.Purpose = refundClaimOpened
+		return s.writer.RecordActionFailed(ctx, tx, event)
+	})
+	if err != nil {
+		return err
+	}
+	return cause
+}
+
+// A replay can disclose balances even when a mandate has since expired.
+// Check access before entering the cache as well as inside a new write.
+func (s refundClaims) checkReplayScope(ctx context.Context, actor auth.Principal, c RefundClaim) error {
+	if s.officer(actor) {
+		return nil
+	}
+	payout, ok, err := loadPayoutAccount(ctx, s.db, c.PayoutAccountReference)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return refundPayoutEligible("")
+	}
+	c.TaxpayerReference = payout.Taxpayer
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	if err := s.balance(ctx, &c, now); err != nil {
+		return err
+	}
+	return s.authorize(ctx, actor, c, now)
+}

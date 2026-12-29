@@ -326,6 +326,11 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	)
 	opts = append(opts, withFilingReceiptVerification(config.filingStore, pack, c)...)
 	registryFacts := NewRegistryFacts(regSvc)
+	if config.paymentsStore != nil {
+		refunds := paymentsmodule.NewRefundClaimHandler(config.paymentsStore, pack, c, registryFacts, NewLedgerFacts(config.accountingStore, pack))
+		opts = append(opts, server.WithRoute(paymentsmodule.RefundClaimsPath, refunds),
+			server.WithRoute(paymentsmodule.RefundClaimPath, refunds))
+	}
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc))...)

@@ -500,6 +500,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `review_claim_mismatch`
 - `step_up_required`
 - `invoice_already_claimed`
+- `claim_already_open`
+- `payout_account_unverified`
+- `payout_account_cooling_off`
 - `third_party_not_allowed`
 - `one_time_code_invalid`
 - `tier_route_missing`
@@ -828,6 +831,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/payment-jobs/{run}` | `get_api_v1_payment_jobs_run` |
 | POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
+| POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
+| GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/agency-claims` | `post_api_v1_agency_claims` |
@@ -1619,6 +1624,42 @@ moves it to `rejected`. Withdrawal takes two steps: one officer records a
 withdrawal request and a second officer confirms it to `withdrawn`. The maker,
 or the officer who requested withdrawal, receives `403` with
 `maker_is_approver` when trying to confirm the decision.
+
+## Refund claims
+
+The taxpayer owner, a refund officer or an agent with a current
+`request_refund` mandate for the tax type can open and read a claim.
+An insufficient mandate returns `403 mandate_action_missing`.
+
+Send `POST /api/v1/taxpayer-accounts/{account}/refund-claims` with an
+`Idempotency-Key` and a verified payout account belonging to the same taxpayer.
+
+```json
+{"amount":"110.00","payout_account_reference":"payout-example"}
+```
+
+A successful request returns `201` and a `Location` for the claim. The pack
+sets the refund floor by tax type. With a floor of 10.00, a reservable credit
+of 150.00 and a refundable net credit of 110.00 after debt, both 10.00 and
+110.00 qualify. A claim for 9.99 returns `422 below_refund_floor`. A type
+without a refund policy returns `422 tax_type_not_refundable` at `/account`.
+
+A request over the account limit returns `422 amount_above_reservable_credit`.
+One within that limit but above the taxpayer’s net credit returns
+`422 amount_above_refundable_credit`. Both report the two limits and the
+held part of reservable credit in the detail for `/amount`. Assessed credit
+can be reservable before its due day, when it first counts towards net credit.
+
+A missing or unverified destination returns `409 payout_account_unverified`.
+A destination cooling off returns `409 payout_account_cooling_off`.
+Only one claim can be open per taxpayer across all accounts. Another
+request returns `409 claim_already_open`.
+
+Use `GET /api/v1/refund-claims/{claim}` for the original `amount` alongside
+current `reservable_credit`, `held_credit` and `refundable_net_credit`.
+A claim covered by free credit starts as `submitted`. A claim that also
+needs held credit starts as `verifying` and identifies the held lot in
+`credit_reference`. Opening a claim does not reserve credit.
 
 ## Payout accounts
 
