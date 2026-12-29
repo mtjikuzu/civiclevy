@@ -61,6 +61,7 @@ type postingEntry struct {
 	EffectiveOn       string
 	ReversesEntryID   *int64
 	Reason            string
+	RevenueCode       string
 	Parts             []postingPart
 	Assessment        *assessmentFacts
 }
@@ -75,6 +76,7 @@ type postingPart struct {
 	Component        string
 	DebitComponent   string // Overrides Component on the debit line when set.
 	BankAccount      string
+	RevenueCode      string
 	Debit, Credit    postingTarget
 	Earmark          *allocation.Earmark
 	TargetPeriod     *allocation.Earmark
@@ -351,6 +353,9 @@ func (p journalPoster) resolveEntries(entries []postingEntry, day string) ([]res
 }
 
 func (p journalPoster) resolveRule(kind string, part postingPart, day string) (countrypack.PostingRule, error) {
+	if kind == NonTaxReceiptKind {
+		return p.nonTaxReceiptRule(part)
+	}
 	rule, err := p.pack.ResolvePostingRule(countrypack.PostingKey{
 		Kind: kind, TaxType: part.TaxType, Component: part.Component, BankAccount: part.BankAccount,
 		CreditAssessment: part.CreditAssessment, FXLoss: part.FXLoss,

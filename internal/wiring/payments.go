@@ -133,7 +133,7 @@ func accountingMovements(st *store.Store, c clock.Clock, pack *countrypack.Pack)
 	}
 	handlers = append(handlers, accounting.PlanHandlers()...)
 	handlers = append(handlers, accounting.ImpairmentHandlers()...)
-	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publishRefusal)...)
+	handlers = append(handlers, accounting.ReceiptHandlers(st, c, pack, publishRefusal, publishInstructionApplied)...)
 	handlers = append(handlers, accounting.ChargeHandlers(pack, c)...)
 	handlers = append(handlers, accounting.AssessmentHandlers(pack, c)...)
 	return accounting.NewService(hasRule, handlers...)
