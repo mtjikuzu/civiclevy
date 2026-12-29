@@ -1,6 +1,8 @@
 package countrypack
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -37,6 +39,10 @@ type PaymentsPolicy struct {
 	TouristRefunds TouristRefundsPolicy `json:"touristRefunds"`
 	// Refunds configures refund intake, payout floors and claim clock policy.
 	Refunds RefundsPolicy `json:"refunds"`
+	// References configures payment reference number composition.
+	References PaymentReferencesPolicy `json:"references"`
+	// Orders configures each payment order kind by its kind code.
+	Orders map[string]PaymentOrderPolicy `json:"orders"`
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -88,6 +94,12 @@ func (p *Pack) checkPayments() error {
 		return invalid("payments.verificationDeposit.maxAmount", reasonInvalidThreshold)
 	}
 	if err := p.checkRevenueCodes(); err != nil {
+		return err
+	}
+	if err := p.checkPaymentReferences(); err != nil {
+		return err
+	}
+	if err := p.checkPaymentOrders(); err != nil {
 		return err
 	}
 	if err := p.checkMatching(); err != nil {
@@ -311,4 +323,266 @@ func (p *Pack) VerificationDepositMaxMinor() (int64, error) {
 		return 0, fmt.Errorf("parse payments.verificationDeposit.maxAmount: not positive")
 	}
 	return minor, nil
+}
+
+// Payment order kinds configured by the pack.
+const (
+	OrderKindLiability = "liability"
+	OrderKindComposed  = "composed"
+	OrderKindPlan      = "plan"
+	OrderKindAdvance   = "advance"
+	OrderKindAccount   = "account"
+)
+
+// Payment order amount rules configured by the pack.
+const (
+	AmountRuleExact          = "exact"
+	AmountRulePartialAllowed = "partial_allowed"
+	AmountRuleOpen           = "open"
+)
+
+const (
+	referencesSetting = "payments.references"
+	ordersSetting     = "payments.orders"
+	maxISOBodyLength  = 21
+)
+
+var (
+	referenceSchemeKinds = []string{ReferenceKindISO11649, ReferenceKindDomesticMod97}
+	paymentOrderKinds    = []string{OrderKindLiability, OrderKindComposed, OrderKindPlan, OrderKindAdvance, OrderKindAccount}
+	paymentAmountRules   = []string{AmountRuleExact, AmountRulePartialAllowed, AmountRuleOpen}
+)
+
+// PaymentReferencesPolicy sets the scheme kind, authority prefix and tax type
+// hints used to compose payment reference numbers.
+type PaymentReferencesPolicy struct {
+	Kind         string            `json:"kind"`
+	Prefix       string            `json:"prefix"`
+	TaxTypeHints map[string]string `json:"taxTypeHints"`
+	// Scheme and SchemeKind mirror Kind for callers that name the scheme.
+	Scheme     string `json:"-"`
+	SchemeKind string `json:"-"`
+	// Hints mirrors TaxTypeHints.
+	Hints map[string]string `json:"-"`
+}
+
+// UnmarshalJSON accepts the canonical fields and their scheme/hints aliases.
+func (r *PaymentReferencesPolicy) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return invalid(referencesSetting, "expected a settings object")
+	}
+	for key := range fields {
+		switch key {
+		case "kind", "scheme", "schemeKind", "prefix", "taxTypeHints", "hints":
+		default:
+			return invalid(referencesSetting, "unknown setting")
+		}
+	}
+	var raw struct {
+		Kind         string            `json:"kind"`
+		Scheme       string            `json:"scheme"`
+		SchemeKind   string            `json:"schemeKind"`
+		Prefix       string            `json:"prefix"`
+		TaxTypeHints map[string]string `json:"taxTypeHints"`
+		Hints        map[string]string `json:"hints"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return invalid(referencesSetting, "invalid settings")
+	}
+	kind := raw.Kind
+	if raw.Scheme != "" {
+		kind = raw.Scheme
+	}
+	if raw.SchemeKind != "" {
+		kind = raw.SchemeKind
+	}
+	hints := raw.TaxTypeHints
+	if raw.Hints != nil {
+		hints = raw.Hints
+	}
+	*r = PaymentReferencesPolicy{
+		Kind: kind, Prefix: raw.Prefix, TaxTypeHints: hints,
+		Scheme: kind, SchemeKind: kind, Hints: hints,
+	}
+	return nil
+}
+
+func (r PaymentReferencesPolicy) effectiveKind() string {
+	if r.Kind != "" {
+		return r.Kind
+	}
+	if r.SchemeKind != "" {
+		return r.SchemeKind
+	}
+	return r.Scheme
+}
+
+func (r PaymentReferencesPolicy) effectiveHints() map[string]string {
+	if r.TaxTypeHints != nil {
+		return r.TaxTypeHints
+	}
+	return r.Hints
+}
+
+// PaymentOrderPolicy sets how much a payment may pay toward an order kind and
+// how many days the order stays valid. Zero validity days means until closed.
+type PaymentOrderPolicy struct {
+	AmountRule   string `json:"amountRule"`
+	ValidityDays int    `json:"validityDays"`
+	// Rule and Days mirror AmountRule and ValidityDays.
+	Rule string `json:"-"`
+	Days int    `json:"-"`
+}
+
+// UnmarshalJSON accepts the canonical fields and their shorter aliases.
+func (o *PaymentOrderPolicy) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return invalid(ordersSetting, "expected an order policy")
+	}
+	for key := range fields {
+		switch key {
+		case "amountRule", "rule", "validityDays", "days":
+		default:
+			return invalid(ordersSetting, "unknown setting")
+		}
+	}
+	var raw struct {
+		AmountRule   string `json:"amountRule"`
+		Rule         string `json:"rule"`
+		ValidityDays int    `json:"validityDays"`
+		Days         int    `json:"days"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return invalid(ordersSetting, "invalid order policy")
+	}
+	rule := raw.AmountRule
+	if raw.Rule != "" {
+		rule = raw.Rule
+	}
+	days := raw.ValidityDays
+	if raw.Days != 0 {
+		days = raw.Days
+	}
+	*o = PaymentOrderPolicy{AmountRule: rule, ValidityDays: days, Rule: rule, Days: days}
+	return nil
+}
+
+func (o PaymentOrderPolicy) effectiveAmountRule() string {
+	if o.AmountRule != "" {
+		return o.AmountRule
+	}
+	return o.Rule
+}
+
+func (o PaymentOrderPolicy) effectiveValidityDays() int {
+	if o.ValidityDays != 0 || o.Days == 0 {
+		return o.ValidityDays
+	}
+	return o.Days
+}
+
+func (p *Pack) checkPaymentReferences() error {
+	refs := p.Payments.References
+	kind := refs.effectiveKind()
+	if !slices.Contains(referenceSchemeKinds, kind) {
+		return invalid(referencesSetting+".kind", "unknown scheme kind, allowed names are "+strings.Join(referenceSchemeKinds, ", "))
+	}
+	if refs.Prefix == "" {
+		return invalid(referencesSetting+".prefix", reasonMissingCode)
+	}
+	if !validReferencePart(kind, refs.Prefix) {
+		return invalid(referencesSetting+".prefix", "prefix uses characters outside the scheme")
+	}
+	if kind == ReferenceKindISO11649 && len(refs.Prefix) >= maxISOBodyLength {
+		return invalid(referencesSetting+".prefix", "prefix leaves no room for a reference body")
+	}
+	return p.checkTaxTypeHints(kind, refs.Prefix, refs.effectiveHints())
+}
+
+func (p *Pack) checkTaxTypeHints(kind, prefix string, hints map[string]string) error {
+	setting := referencesSetting + ".taxTypeHints"
+	if len(hints) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	seen := make(map[string]bool, len(hints))
+	for code, hint := range hints {
+		if !p.HasTaxType(code) {
+			return invalid(setting, "unknown tax type")
+		}
+		if hint == "" || !validReferencePart(kind, hint) {
+			return invalid(setting, "hint uses characters outside the scheme")
+		}
+		if kind == ReferenceKindISO11649 && len(prefix)+len(hint) >= maxISOBodyLength {
+			return invalid(setting, "prefix and hint leave no room for an order number")
+		}
+		if seen[hint] {
+			return invalid(setting, "duplicate tax type hint")
+		}
+		seen[hint] = true
+	}
+	return nil
+}
+
+func validReferencePart(kind, value string) bool {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if kind == ReferenceKindDomesticMod97 {
+			if c < '0' || c > '9' {
+				return false
+			}
+			continue
+		}
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Pack) checkPaymentOrders() error {
+	if len(p.Payments.Orders) == 0 {
+		return invalid(ordersSetting, reasonMissingCode)
+	}
+	for kind := range p.Payments.Orders {
+		if !slices.Contains(paymentOrderKinds, kind) {
+			return invalid(ordersSetting, "unknown order kind, allowed names are "+strings.Join(paymentOrderKinds, ", "))
+		}
+	}
+	for _, kind := range paymentOrderKinds {
+		order, ok := p.Payments.Orders[kind]
+		if !ok {
+			return invalid(ordersSetting+"."+kind, reasonMissingCode)
+		}
+		if err := order.validate(p, kind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o PaymentOrderPolicy) validate(p *Pack, kind string) error {
+	setting := ordersSetting + "." + kind
+	if !slices.Contains(paymentAmountRules, o.effectiveAmountRule()) {
+		return invalid(setting+".amountRule", "unknown amount rule, allowed names are "+strings.Join(paymentAmountRules, ", "))
+	}
+	days := o.effectiveValidityDays()
+	if days < 0 || (days > 0 && !p.validCalendarSpan(days)) {
+		return invalid(setting+".validityDays", "validity days must be zero or positive within the calendar")
+	}
+	return nil
+}
+
+// PaymentOrder returns the configured policy for an order kind.
+func (p *Pack) PaymentOrder(kind string) (PaymentOrderPolicy, bool) {
+	if p == nil {
+		return PaymentOrderPolicy{}, false
+	}
+	order, ok := p.Payments.Orders[kind]
+	return order, ok
 }
