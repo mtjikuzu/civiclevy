@@ -1,0 +1,269 @@
+package payments
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const senderFamilyInstant = "2026-12-29T12:00:00Z"
+
+type senderFamilyLedgerStub struct {
+	items  []WorkInFlightItem
+	err    error
+	source string
+}
+
+func (s *senderFamilyLedgerStub) WorkInFlight(_ context.Context, source string) ([]WorkInFlightItem, error) {
+	s.source = source
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.items, nil
+}
+
+func newSenderFamilyHandlerForTest(t *testing.T, ledger SenderFamilyLedger) (http.Handler, *Store, *senderFamilyLedgerStub) {
+	t.Helper()
+	st := openHistoryStore(t)
+	stub, ok := ledger.(*senderFamilyLedgerStub)
+	if !ok {
+		stub = &senderFamilyLedgerStub{}
+	}
+	c := clock.NewFixedClock(time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC))
+	service := NewSenderFamilyService(SenderFamilyDeps{
+		Store: st, Clock: c, Ledger: stub, Writer: audit.NewWriter(c),
+	})
+	return NewSenderFamilyHandler(service), st, stub
+}
+
+func senderFamilyRequest(t *testing.T, h http.Handler, method, path, body string,
+	role auth.Role,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	ctx := t.Context()
+	if role != "" {
+		ctx = auth.WithPrincipal(ctx, auth.Principal{
+			ID: "principal-payments", Roles: []auth.Role{role}, Office: "A",
+		})
+	}
+	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func decodeSenderFamilyProblem(t *testing.T, rec *httptest.ResponseRecorder) api.Problem {
+	t.Helper()
+	var problem api.Problem
+	if rec.Code < 400 || rec.Header().Get("Content-Type") != api.ProblemMediaType ||
+		json.Unmarshal(rec.Body.Bytes(), &problem) != nil || problem.Status != rec.Code {
+		t.Fatalf("problem response = %d %s", rec.Code, rec.Body)
+	}
+	return problem
+}
+
+func TestSenderFamilyListAndGuards(t *testing.T) {
+	t.Parallel()
+	handler, _, _ := newSenderFamilyHandlerForTest(t, &senderFamilyLedgerStub{})
+	if rec := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath, "", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated list = %d %s", rec.Code, rec.Body)
+	}
+	denied := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath, "", auth.RoleApplicant)
+	if problem := decodeSenderFamilyProblem(t, denied); denied.Code != http.StatusForbidden ||
+		len(problem.Errors) != 1 || problem.Errors[0].Reason != string(domain.ReasonRoleMissing) ||
+		problem.Errors[0].Pointer != "/roles" {
+		t.Fatalf("non-staff list = %d %s", denied.Code, denied.Body)
+	}
+	wrongMethod := senderFamilyRequest(t, handler, http.MethodPost, SenderFamiliesPath, "", RolePaymentsOfficer)
+	if wrongMethod.Code != http.StatusMethodNotAllowed || wrongMethod.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("wrong method list = %d allow=%q", wrongMethod.Code, wrongMethod.Header().Get("Allow"))
+	}
+	rec := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath, "", RolePaymentsOfficer)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body)
+	}
+	var families []SenderFamily
+	if err := json.Unmarshal(rec.Body.Bytes(), &families); err != nil || len(families) != 4 {
+		t.Fatalf("families = %s, %v", rec.Body, err)
+	}
+	wantOrder := []string{"clearing", "refund", "plan", "tourist_refund"}
+	for index, family := range families {
+		if family.Family != wantOrder[index] || family.State != SenderFamilyStateSimulated ||
+			family.Revision != 1 || family.SwitchedAt != nil {
+			t.Fatalf("family %d = %+v", index, family)
+		}
+	}
+	notFound := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath+"/other", "", RolePaymentsOfficer)
+	if notFound.Code != http.StatusNotFound {
+		t.Fatalf("unknown family path = %d", notFound.Code)
+	}
+}
+
+func TestSenderFamilyTakeoverRefusesWorkInFlightAndListsReference(t *testing.T) {
+	t.Parallel()
+	ledger := &senderFamilyLedgerStub{items: []WorkInFlightItem{
+		{Source: Source, Kind: "plan", Reference: "PLAN-9"},
+		{Source: Source, Kind: "refund", Reference: "REF-9"},
+	}}
+	handler, st, _ := newSenderFamilyHandlerForTest(t, ledger)
+	path := "/api/v1/payment-sender-families/refund/takeover"
+	rec := senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
+	problem := decodeSenderFamilyProblem(t, rec)
+	if rec.Code != http.StatusConflict || len(problem.Errors) != 1 ||
+		problem.Errors[0].Reason != string(domain.ReasonWorkInFlight) ||
+		!strings.Contains(problem.Errors[0].Detail, "REF-9") ||
+		strings.Contains(problem.Errors[0].Detail, "PLAN-9") {
+		t.Fatalf("work in flight = %d %s", rec.Code, rec.Body)
+	}
+	if ledger.source != Source {
+		t.Fatalf("ledger source = %q", ledger.source)
+	}
+	var state string
+	if err := st.QueryRow(t.Context(), `SELECT state FROM payments.sender_family WHERE family='refund'`).Scan(&state); err != nil || state != SenderFamilyStateSimulated {
+		t.Fatalf("family state after refusal = %q, %v", state, err)
+	}
+
+	ledger.items = nil
+	rec = senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("takeover = %d %s", rec.Code, rec.Body)
+	}
+	var family SenderFamily
+	if err := json.Unmarshal(rec.Body.Bytes(), &family); err != nil ||
+		family.Family != "refund" || family.State != SenderFamilyStateReal ||
+		family.Revision != 2 || family.SwitchedAt == nil || family.SwitchedAt.Format(time.RFC3339) != senderFamilyInstant {
+		t.Fatalf("takeover family = %+v, %v", family, err)
+	}
+	again := senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
+	againProblem := decodeSenderFamilyProblem(t, again)
+	if again.Code != http.StatusConflict || againProblem.Errors[0].Reason != string(domain.ReasonFamilyAlreadyReal) {
+		t.Fatalf("second takeover = %d %s", again.Code, again.Body)
+	}
+	entries, err := audit.ReadHistory(t.Context(), st, "refund")
+	if err != nil || len(entries) != 1 || entries[0].Action != senderFamilyTakenOverAction ||
+		entries[0].PreviousState != SenderFamilyStateSimulated ||
+		entries[0].NextState != SenderFamilyStateReal ||
+		entries[0].TargetKind != senderFamilyTargetKind {
+		t.Fatalf("takeover history = %+v, %v", entries, err)
+	}
+}
+
+func TestSenderFamilyAdoptionRequiresRealFamilyAndWrapsReference(t *testing.T) {
+	t.Parallel()
+	handler, st, _ := newSenderFamilyHandlerForTest(t, &senderFamilyLedgerStub{})
+	adoptPath := "/api/v1/payment-sender-families/refund/adoptions"
+	rec := senderFamilyRequest(t, handler, http.MethodPost, adoptPath,
+		`{"reference":"REF-1"}`, RolePaymentsOfficer)
+	problem := decodeSenderFamilyProblem(t, rec)
+	if rec.Code != http.StatusConflict || problem.Errors[0].Reason != string(domain.ReasonFamilyNotSwitched) {
+		t.Fatalf("adopt before switch = %d %s", rec.Code, rec.Body)
+	}
+
+	takeoverPath := "/api/v1/payment-sender-families/refund/takeover"
+	if rec := senderFamilyRequest(t, handler, http.MethodPost, takeoverPath, "", RolePaymentsOfficer); rec.Code != http.StatusOK {
+		t.Fatalf("takeover = %d %s", rec.Code, rec.Body)
+	}
+	rec = senderFamilyRequest(t, handler, http.MethodPost, adoptPath,
+		`{"reference":"  REF-1  "}`, RolePaymentsOfficer)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("adopt = %d %s", rec.Code, rec.Body)
+	}
+	var adoption SenderFamilyAdoption
+	wantInstant, _ := time.Parse(time.RFC3339, senderFamilyInstant)
+	if err := json.Unmarshal(rec.Body.Bytes(), &adoption); err != nil ||
+		adoption.Family != "refund" || adoption.Reference != "REF-1" ||
+		adoption.Revision != 1 || !adoption.AdoptedAt.Equal(wantInstant) {
+		t.Fatalf("adoption = %+v, %v", adoption, err)
+	}
+	repeat := senderFamilyRequest(t, handler, http.MethodPost, adoptPath,
+		`{"reference":"REF-1"}`, RolePaymentsOfficer)
+	if repeat.Code != http.StatusCreated || repeat.Body.String() != rec.Body.String() {
+		t.Fatalf("repeat adoption = %d %s", repeat.Code, repeat.Body)
+	}
+	var count int
+	if err := st.QueryRow(t.Context(), `SELECT count(*) FROM payments.sender_family_adoption
+		WHERE family='refund' AND reference='REF-1'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("adoption rows = %d, %v", count, err)
+	}
+	entries, err := audit.ReadHistory(t.Context(), st, "refund:REF-1")
+	if err != nil || len(entries) != 1 || entries[0].Action != senderFamilyAdoptedAction ||
+		entries[0].TargetKind != senderFamilyAdoptionTargetKind {
+		t.Fatalf("adoption history = %+v, %v", entries, err)
+	}
+}
+
+func TestSenderFamilyAdoptionValidationAndErrors(t *testing.T) {
+	t.Parallel()
+	handler, _, ledger := newSenderFamilyHandlerForTest(t, &senderFamilyLedgerStub{})
+	adoptPath := "/api/v1/payment-sender-families/refund/adoptions"
+	takeoverPath := "/api/v1/payment-sender-families/refund/takeover"
+	if rec := senderFamilyRequest(t, handler, http.MethodPost, takeoverPath, "", RolePaymentsOfficer); rec.Code != http.StatusOK {
+		t.Fatalf("takeover = %d %s", rec.Code, rec.Body)
+	}
+	blank := senderFamilyRequest(t, handler, http.MethodPost, adoptPath,
+		`{"reference":" "}`, RolePaymentsOfficer)
+	blankProblem := decodeSenderFamilyProblem(t, blank)
+	if blank.Code != http.StatusUnprocessableEntity || len(blankProblem.Errors) != 1 ||
+		blankProblem.Errors[0].Pointer != "/reference" || blankProblem.Errors[0].Reason != "required" {
+		t.Fatalf("blank adoption = %d %s", blank.Code, blank.Body)
+	}
+	if rec := senderFamilyRequest(t, handler, http.MethodPost, adoptPath, "{", RolePaymentsOfficer); rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed adoption = %d %s", rec.Code, rec.Body)
+	}
+	if rec := senderFamilyRequest(t, handler, http.MethodPost,
+		"/api/v1/payment-sender-families/other/adoptions", `{"reference":"REF-1"}`, RolePaymentsOfficer); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown family adoption = %d %s", rec.Code, rec.Body)
+	}
+	wrongMethod := senderFamilyRequest(t, handler, http.MethodGet, adoptPath, "", RolePaymentsOfficer)
+	if wrongMethod.Code != http.StatusMethodNotAllowed || wrongMethod.Header().Get("Allow") != http.MethodPost {
+		t.Fatalf("wrong method adoption = %d allow=%q", wrongMethod.Code, wrongMethod.Header().Get("Allow"))
+	}
+	if rec := senderFamilyRequest(t, handler, http.MethodGet, takeoverPath, "", RolePaymentsOfficer); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("wrong method takeover = %d", rec.Code)
+	}
+	if rec := senderFamilyRequest(t, handler, http.MethodPost,
+		"/api/v1/payment-sender-families/other/takeover", "", RolePaymentsOfficer); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown family takeover = %d", rec.Code)
+	}
+	ledger.err = errors.New("ledger unavailable")
+	if rec := senderFamilyRequest(t, handler, http.MethodPost,
+		"/api/v1/payment-sender-families/plan/takeover", "", RolePaymentsOfficer); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("ledger failure takeover = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSenderFamilyPlanTakeoverIgnoresRefundWork(t *testing.T) {
+	t.Parallel()
+	ledger := &senderFamilyLedgerStub{items: []WorkInFlightItem{
+		{Source: Source, Kind: "refund", Reference: "REF-1"},
+	}}
+	handler, _, _ := newSenderFamilyHandlerForTest(t, ledger)
+	rec := senderFamilyRequest(t, handler, http.MethodPost,
+		"/api/v1/payment-sender-families/plan/takeover", "", RolePaymentsOfficer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plan takeover with refund work = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSenderFamilyNilHandlerServiceIsUnavailable(t *testing.T) {
+	t.Parallel()
+	handler := NewSenderFamilyHandler(nil)
+	rec := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath, "", RolePaymentsOfficer)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("nil service list = %d %s", rec.Code, rec.Body)
+	}
+}

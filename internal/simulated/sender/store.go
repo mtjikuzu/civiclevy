@@ -4,13 +4,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+const familyLockSQL = `SELECT state FROM payments.sender_family WHERE family = $1 FOR SHARE`
 
 // Outgoing carries the fields selected by the simulator before the outbox
 // assigns a delivery identity, sequence and recording instant.
@@ -46,6 +51,9 @@ func (s sender) enqueue(ctx context.Context, message Outgoing) (string, error) {
 	event := Event{SpecVersion: "1.0", ID: s.Prefix + "-" + rand.Text(), Source: s.Source,
 		Type: message.EventType, Subject: message.Subject, Time: s.clock.Now().UTC(), Data: data}
 	err = s.st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := s.lockFamily(ctx, tx, message); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&event.Sequence); err != nil {
 			return err
 		}
@@ -57,4 +65,27 @@ func (s sender) enqueue(ctx context.Context, message Outgoing) (string, error) {
 		return err
 	})
 	return event.ID, err
+}
+
+func (s sender) lockFamily(ctx context.Context, tx pgx.Tx, message Outgoing) error {
+	if s.FamilyOf == nil {
+		return nil
+	}
+	family, ok := s.FamilyOf(message)
+	if !ok {
+		return fmt.Errorf("%w: unknown sender family", domain.ErrMalformedPayload)
+	}
+	var state string
+	err := tx.QueryRow(ctx, familyLockSQL, family).Scan(&state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("%w: unknown sender family %q", domain.ErrMalformedPayload, family)
+	}
+	if err != nil {
+		return err
+	}
+	if state != "simulated" {
+		return domain.NewForbidden(domain.ReasonFamilySwitched, "/family",
+			"The simulated sender no longer owns this message family.")
+	}
+	return nil
 }

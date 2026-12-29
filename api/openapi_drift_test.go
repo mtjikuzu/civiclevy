@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/filing/paper"
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 	"github.com/mtjikuzu/civiclevy/internal/party"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
@@ -398,6 +399,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == paymentsmodule.RefundClaimsPath ||
 		item.Path == "/api/v1/payout-accounts" ||
 		item.Path == "/api/v1/refund-operators" ||
+		item.Path == "/api/v1/payment-sender-families/{family}/adoptions" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/nil-return" ||
 		item.Path == "/api/v1/obligations/{obligation}/prepopulated-returns" ||
@@ -641,6 +643,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"Till":                              reflect.TypeOf(paymentsmodule.Till{}),
 		tillSessionSchema:                   reflect.TypeOf(paymentsmodule.TillSession{}),
 		"RefundOperator":                    reflect.TypeOf(paymentsmodule.RefundOperator{}),
+		"PaymentSenderFamily":               reflect.TypeOf(paymentsmodule.SenderFamily{}),
+		"PaymentSenderFamilyAdoption":       reflect.TypeOf(paymentsmodule.SenderFamilyAdoption{}),
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
@@ -825,6 +829,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TouristExitCheckRequest":               {reflect.TypeOf(paymentsmodule.TouristExitCheckRequest{}), []string{"verification_code", "residency_rule"}},
 		"TouristInspectionRequest":              {reflect.TypeOf(paymentsmodule.TouristInspectionRequest{}), []string{"decision"}},
 		"CreateRefundOperatorRequest":           {reflect.TypeOf(paymentsmodule.CreateRefundOperatorRequest{}), []string{"principal", "licence_number", "licence_valid_until", "bond_amount", "bond_expires_on", "commission"}},
+		"PaymentSenderFamilyAdoptionRequest":    {reflect.TypeOf(paymentsmodule.SenderFamilyAdoptionRequest{}), []string{"reference"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
@@ -1138,6 +1143,10 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, "TouristInspectionRequest", "decision", []string{
 		paymentsmodule.InspectionDecisionPassed, paymentsmodule.InspectionDecisionRejected,
+	})
+	assertEnum(t, spec, "PaymentSenderFamily", "family", paymentcontract.SenderFamilies())
+	assertEnum(t, spec, "PaymentSenderFamily", "state", []string{
+		paymentsmodule.SenderFamilyStateSimulated, paymentsmodule.SenderFamilyStateReal,
 	})
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,

@@ -85,6 +85,9 @@ info:
     - `cashier_has_open_till`
     - `operator_licence_expired`
     - `operator_bond_expired`
+    - `work_in_flight`
+    - `family_already_real`
+    - `family_not_switched`
     - `journal_lock_active`
     - `statement_already_loaded`
     - `statement_sequence_incomplete`
@@ -7835,6 +7838,108 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-sender-families:
+    get:
+      operationId: get_api_v1_payment_sender_families
+      tags: [Payments]
+      summary: List sender families and their state
+      description: Returns the four switchable sender families (clearing, refund, plan, tourist_refund) in stable order with state simulated or real.
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may inspect sender families and take their message families over.
+      responses:
+        '200':
+          description: Sender families in stable order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PaymentSenderFamily' }
+              example:
+                - family: clearing
+                  state: simulated
+                  revision: 1
+                - family: refund
+                  state: real
+                  switched_at: '2026-12-15T12:00:00Z'
+                  revision: 2
+                - family: plan
+                  state: simulated
+                  revision: 1
+                - family: tourist_refund
+                  state: simulated
+                  revision: 1
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-sender-families/{family}/adoptions:
+    post:
+      operationId: post_api_v1_payment_sender_families_family_adoptions
+      tags: [Payments]
+      summary: Adopt an existing reference into a real sender family
+      description: Creates the Payments record around an existing reference in a family that is already real. A simulated family answers 409 family_not_switched, a malformed or blank reference answers 422 at /reference, and repeating the same reference returns the existing record.
+      parameters:
+        - { name: family, in: path, required: true, schema: { type: string, enum: [clearing, refund, plan, tourist_refund] }, example: refund }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may inspect sender families and take their message families over.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentSenderFamilyAdoptionRequest' }
+            example: { reference: REF-EXAMPLE-1 }
+      responses:
+        '201':
+          description: Payments record around the existing reference
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentSenderFamilyAdoption' }
+              example: { family: refund, reference: REF-EXAMPLE-1, adopted_at: '2026-12-15T12:00:00Z', revision: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-sender-families/{family}/takeover:
+    post:
+      operationId: post_api_v1_payment_sender_families_family_takeover
+      tags: [Payments]
+      summary: Switch a sender family to real
+      description: Switches a simulated family to real while the ledger holds no work in flight for that family. Open ledger work answers 409 work_in_flight listing the references, and an already real family answers 409 family_already_real.
+      parameters:
+        - { name: family, in: path, required: true, schema: { type: string, enum: [clearing, refund, plan, tourist_refund] }, example: refund }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may inspect sender families and take their message families over.
+      responses:
+        '200':
+          description: Sender family switched to real
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentSenderFamily' }
+              example: { family: refund, state: real, switched_at: '2026-12-15T12:00:00Z', revision: 2 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accounting-reports/{kind}:
     get:
@@ -17999,6 +18104,28 @@ components:
           type: array
           description: Stored report snapshot content rows.
           items: { type: object }
+    PaymentSenderFamily:
+      type: object
+      required: [family, state, revision]
+      properties:
+        family: { type: string, enum: [clearing, refund, plan, tourist_refund] }
+        state: { type: string, enum: [simulated, real] }
+        switched_at: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1 }
+    PaymentSenderFamilyAdoptionRequest:
+      type: object
+      additionalProperties: false
+      required: [reference]
+      properties:
+        reference: { type: string, minLength: 1, description: Existing reference to wrap in a Payments record. }
+    PaymentSenderFamilyAdoption:
+      type: object
+      required: [family, reference, adopted_at, revision]
+      properties:
+        family: { type: string, enum: [clearing, refund, plan, tourist_refund] }
+        reference: { type: string }
+        adopted_at: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1 }
     PaymentInstruction:
       type: object
       required: [id, source, message, reference, content_sha256, state, sent_at, revision]
@@ -18193,6 +18320,9 @@ components:
         - cashier_has_open_till
         - operator_licence_expired
         - operator_bond_expired
+        - work_in_flight
+        - family_already_real
+        - family_not_switched
         - journal_lock_active
         - statement_already_loaded
         - statement_sequence_incomplete
@@ -18402,6 +18532,7 @@ components:
         - role_not_in_band
         - approval_level_missing
         - simulated_sender_disabled
+        - family_switched
         - separation_of_duties
         - supervisor_is_cashier
         - operator_cannot_validate

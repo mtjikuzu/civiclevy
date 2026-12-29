@@ -39,11 +39,39 @@ Bank statement files enter the service once, through Accounting's statement inta
 
 ## Current state: the simulated sender
 
-Until the real module is built, a simulated Payments sender publishes from `urn:civiclevy:payments` through its outbox. Only a `service` principal can `POST /api/v1/simulated-payments/messages`, and only while `CIVICLEVY_PAYMENTS_MODE=simulated`; any other mode returns `403 simulated_sender_disabled`. The sender accepts clearance evidence, problem reports, refund instructions and plan instructions. It never captures or posts money. See the [API guide's Simulated Payments section](../api/guide.md#simulated-payments) for the request shape and examples.
+Until the real module is built, a simulated Payments sender publishes from `urn:civiclevy:payments` through its outbox. Only a `service` principal can `POST /api/v1/simulated-payments/messages`, and only while `CIVICLEVY_PAYMENTS_MODE=simulated`; any other mode returns `403 simulated_sender_disabled`. A message whose sender family is already `real` returns `403 family_switched` and appends nothing. The sender accepts clearance evidence, problem reports, refund instructions and plan instructions. It never captures or posts money. See the [API guide's Simulated Payments section](../api/guide.md#simulated-payments) for the request shape and examples.
 
 ## Taking over the simulated sender
 
 The real Payments module takes the source over one message family at a time as each family is built. For each family, the real and simulated builders share one contract and must build equal messages on the shared fixtures before it is switched. The simulated sender stays as a test double afterwards. [ADR 0008](adr/0008-payments-model.md#message-families-and-the-simulated-sender) records the decision.
+
+There are four families: `clearing` (cleared payment evidence and problem
+reports), `refund` (refund instructions), `plan` (plan instructions) and
+`tourist_refund` (tourist refund payouts). Each family starts `simulated` and
+moves to `real` once. `GET /api/v1/payment-sender-families` lists the families
+and their state.
+
+The steps for one family are:
+
+1. The simulated intake reads the family's row under a shared row lock in the
+   same transaction that appends its message. If the family is `real`, the
+   intake answers `403 family_switched` and appends nothing.
+2. Check `GET /api/v1/payment-sender-families`. While Accounting holds open
+   work in flight for the family, the takeover route answers `409
+   work_in_flight` and lists the references. Settle or release that work before
+   taking over. A family that is already `real` answers `409
+   family_already_real`.
+3. When no work is in flight, `POST
+   /api/v1/payment-sender-families/{family}/takeover` locks the family's row
+   exclusively and switches it to `real` in the same transaction. No message of
+   that family can be appended beside the takeover: a simulated message either
+   appends before the switch or is refused with `family_switched`.
+4. After the switch, `POST /api/v1/payment-sender-families/{family}/adoptions`
+   creates the Payments record around an existing reference. This real route
+   refuses a family that is still `simulated` with `409 family_not_switched`.
+   Adoption wraps the supplied reference; it does not mint a new one.
+
+The per-family switch workflow is outside this note.
 
 ## Where to read next
 

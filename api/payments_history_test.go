@@ -110,6 +110,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/till-sessions/{}/suspension":             tillSuspendHistoryScenario,
 		"POST /api/v1/till-sessions/{}/resumption":             tillResumeHistoryScenario,
 		"POST /api/v1/refund-operators":                        observeRefundOperatorRegistrationHistory,
+		"POST /api/v1/payment-sender-families/{}/takeover":     observeSenderFamilyTakeoverHistory,
+		"POST /api/v1/payment-sender-families/{}/adoptions":    observeSenderFamilyAdoptionHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -518,6 +520,67 @@ func observeAgencyClaimDecisionHistory(t *testing.T) bool {
 // write no history record.
 var readOnlyPaymentsOperations = map[string]bool{
 	"post_api_v1_taxpayer_accounts_account_plan_simulations": true,
+}
+
+func senderFamilyHistoryEnv(t *testing.T) *testEnv {
+	t.Helper()
+	return newTestEnv(t, map[string]auth.Principal{
+		"payments-officer": {
+			ID: "principal-payments-history", Roles: []auth.Role{auth.Role("payments_officer")},
+			Office: "A", Offices: []auth.Office{"A"},
+		},
+	})
+}
+
+func senderFamilyHistoryRequest(t *testing.T, env *testEnv, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("X-Synthetic-Principal", "payments-officer")
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	return rec
+}
+
+func observeSenderFamilyTakeoverHistory(t *testing.T) bool {
+	t.Helper()
+	env := senderFamilyHistoryEnv(t)
+	rec := senderFamilyHistoryRequest(t, env,
+		"/api/v1/payment-sender-families/refund/takeover", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sender family takeover = %d %s", rec.Code, rec.Body)
+	}
+	var count int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment_sender_family' AND action = 'sender_family_taken_over'`).
+		Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
+}
+
+func observeSenderFamilyAdoptionHistory(t *testing.T) bool {
+	t.Helper()
+	env := senderFamilyHistoryEnv(t)
+	rec := senderFamilyHistoryRequest(t, env,
+		"/api/v1/payment-sender-families/refund/takeover", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sender family takeover = %d %s", rec.Code, rec.Body)
+	}
+	rec = senderFamilyHistoryRequest(t, env,
+		"/api/v1/payment-sender-families/refund/adoptions", `{"reference":"REF-HISTORY"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("sender family adoption = %d %s", rec.Code, rec.Body)
+	}
+	var count int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment_sender_family_adoption' AND action = 'sender_family_adopted'`).
+		Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
 }
 
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {

@@ -230,6 +230,9 @@ const (
 	ReasonResidencyRuleFailed       Code = "residency_rule_failed"
 	ReasonOperatorLicenceExpired    Code = "operator_licence_expired"
 	ReasonOperatorBondExpired       Code = "operator_bond_expired"
+	ReasonWorkInFlight              Code = "work_in_flight"
+	ReasonFamilyAlreadyReal         Code = "family_already_real"
+	ReasonFamilyNotSwitched         Code = "family_not_switched"
 
 	ReasonStatementSequenceIncomplete Code = "statement_sequence_incomplete"
 	ReasonUnexplainedDifference       Code = "unexplained_difference"
@@ -245,6 +248,7 @@ const (
 	ReasonRoleMissing             Code = "role_missing"
 	ReasonOwnerOnly               Code = "owner_only"
 	ReasonSimulatedSenderDisabled Code = "simulated_sender_disabled"
+	ReasonFamilySwitched          Code = "family_switched"
 	ReasonSeparationOfDuties      Code = "separation_of_duties"
 	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 	ReasonOperatorCannotValidate  Code = "operator_cannot_validate"
@@ -329,6 +333,7 @@ func AllConflictReasons() []Code {
 		ReasonTillAlreadyOpen, ReasonCashierHasOpenTill,
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired,
+		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
 	}
 }
 
@@ -337,6 +342,7 @@ func AllConflictReasons() []Code {
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
 		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled,
-		ReasonMakerIsApprover, ReasonRoleNotInBand, ReasonApprovalLevelMissing, ReasonOwnerOnly,
+		ReasonFamilySwitched, ReasonMakerIsApprover, ReasonRoleNotInBand,
+		ReasonApprovalLevelMissing, ReasonOwnerOnly,
 		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate}
 }

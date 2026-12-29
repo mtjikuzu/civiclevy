@@ -31,6 +31,9 @@ type LedgerFacts interface {
 	// PlanFacts returns one account's open liabilities, holds and active plan
 	// at a recording cutoff.
 	PlanFacts(ctx context.Context, account string, cutoff time.Time) (PlanFacts, error)
+	// WorkInFlight lists the open refund references and active plan markers
+	// held by the ledger for one instruction source.
+	WorkInFlight(ctx context.Context, source string) ([]WorkInFlightItem, error)
 }
 
 // PlanFacts is one account's position for a plan decision at a recording
@@ -72,6 +75,14 @@ type PlanHold struct {
 	StopsCollection    bool       `json:"stops_collection"`
 	EffectiveFrom      time.Time  `json:"effective_from"`
 	EffectiveTo        *time.Time `json:"effective_to,omitempty"`
+}
+
+// WorkInFlightItem is one open refund reference or active plan marker the
+// ledger holds for an instruction source.
+type WorkInFlightItem struct {
+	Source    string `json:"source"`
+	Kind      string `json:"kind"`
+	Reference string `json:"reference"`
 }
 
 // RefundableBalance is a taxpayer's refundable position at one recording

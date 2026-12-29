@@ -100,6 +100,11 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 	paymentJobHandler := paymentsmodule.NewJobHandler(paymentsStore, c)
 	paymentReportHandler := paymentsmodule.NewReportHandler(paymentsStore, pack, c)
 	paymentInstructionHandler := paymentsmodule.NewInstructionHandler(paymentsStore, c)
+	senderFamilyHandler := paymentsmodule.NewSenderFamilyHandler(paymentsmodule.NewSenderFamilyService(
+		paymentsmodule.SenderFamilyDeps{
+			Store: paymentsStore, Clock: c,
+			Ledger: wiring.NewLedgerFacts(accountingStore, pack),
+		}))
 	creditSweeps := accounting.NewCreditSweepHandler(accountingStore, pack, c)
 	reports := accounting.NewReportHandler(accountingStore, pack, c)
 	chargeRuns := accounting.NewChargeRunHandler(accountingStore, c)
@@ -247,6 +252,9 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.TillSessionSuspensionPath, tillHandler),
 		server.WithRoute(paymentsmodule.TillSessionResumptionPath, tillHandler),
 		server.WithRoute(paymentsmodule.TillSessionPath, tillHandler),
+		server.WithRoute(paymentsmodule.SenderFamiliesPath, senderFamilyHandler),
+		server.WithRoute(paymentsmodule.SenderFamilyAdoptionsPath, senderFamilyHandler),
+		server.WithRoute(paymentsmodule.SenderFamilyTakeoverPath, senderFamilyHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
 		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),
