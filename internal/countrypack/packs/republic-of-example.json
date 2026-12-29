@@ -319,6 +319,23 @@
       "interest": "4110",
       "other": "4100"
     },
+    "references": {
+      "kind": "iso11649",
+      "prefix": "EX",
+      "taxTypeHints": {
+        "income_tax": "I",
+        "vat": "V",
+        "paye": "P",
+        "customs_excise": "C"
+      }
+    },
+    "orders": {
+      "liability": { "amountRule": "partial_allowed", "validityDays": 0 },
+      "composed": { "amountRule": "exact", "validityDays": 14 },
+      "plan": { "amountRule": "partial_allowed", "validityDays": 0 },
+      "advance": { "amountRule": "open", "validityDays": 0 },
+      "account": { "amountRule": "open", "validityDays": 0 }
+    },
     "matching": {
       "patterns": [
         { "kind": "iso11649", "pattern": "RF[0-9]{2}[A-Z0-9]{1,21}" },
