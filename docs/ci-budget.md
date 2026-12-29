@@ -1,7 +1,10 @@
 # CI time budget
 
-CI runs every check in one job with a 10-minute limit. Use the job's start
-and finish times in GitHub Actions to measure the total, excluding queue time.
+CI runs every check in one job with a 10-minute limit. Pull requests run the
+full job including the SonarQube Cloud scan and quality gate. Main pushes run
+build and tests without Sonar; a nightly schedule and manual runs do the full
+main analysis. Use the job's start and finish times in GitHub Actions to
+measure the total, excluding queue time.
 
 ## Baseline
 
@@ -290,8 +293,9 @@ the parsed template and deep-copies it for each caller, so tests that mutate
 their pack stay isolated and the clock gates still run. Production loading is
 unchanged.
 
-The Sonar scanner CLI and `~/.sonar` are now restored from the newest main run
-and saved only by main. The scanner cache restore takes 7 to 9 seconds and
+The Sonar scanner CLI and `~/.sonar` are restored from the newest main run;
+the nightly main analysis and manual runs save them, while main pushes skip the
+scan and this cache. The scanner cache restore takes 7 to 9 seconds and
 saves about 11 seconds of scan work on a paired EPYC 7763 comparison (158 to
 147 seconds).
 
@@ -340,8 +344,8 @@ Record the job duration and the change in test time in each pull request that
 adds tests. The job summary and the `ci-times.json` file in the `ci-times`
 artifact list the steps through database cleanup and the ten slowest Go
 packages. Packages can run concurrently, so their times do not add up to
-the test step's wall time. The vet and lint checks now run beside the scan,
-so their time shows in the scan step and the `Wait for go vet and
+the test step's wall time. The vet and lint checks run beside the scan on runs
+that have one, so their time shows in the scan step and the `Wait for go vet and
 golangci-lint` step rather than in steps of their own. The full job time also
 includes reporting and post-job cleanup.
 
