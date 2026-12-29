@@ -175,6 +175,11 @@ func WithoutRuntimeRole() Option {
 // so the next reset can see every table the test touched.
 const pooledTestDatabasePrefix = "civiclevy_test_pool_"
 
+const (
+	pooledTestApplicationName       = "civiclevy_test_pool"
+	pooledTestWorkerApplicationName = pooledTestApplicationName + "_worker"
+)
+
 func configurePool(poolCfg *pgxpool.Config, schema, runtimeRole string) {
 	// Before a module schema exists, fresh migrations resolve unqualified names
 	// in public. Once it exists, it is the first schema for every migrated
@@ -182,7 +187,7 @@ func configurePool(poolCfg *pgxpool.Config, schema, runtimeRole string) {
 	// public rights.
 	poolCfg.ConnConfig.RuntimeParams["search_path"] = schema + ", " + CoreSchema + ", public"
 	if strings.HasPrefix(poolCfg.ConnConfig.Database, pooledTestDatabasePrefix) {
-		poolCfg.ConnConfig.RuntimeParams["application_name"] = "civiclevy_test_pool"
+		poolCfg.ConnConfig.RuntimeParams["application_name"] = pooledTestApplicationName
 		poolCfg.BeforeClose = func(conn *pgx.Conn) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
@@ -504,6 +509,9 @@ func (s *Store) WorkerPool(ctx context.Context, limit int32) (*Store, error) {
 	cfg := s.pool.Config()
 	cfg.MinConns, cfg.MinIdleConns, cfg.MaxConns = 0, 0, limit
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "10000"
+	if cfg.ConnConfig.RuntimeParams["application_name"] == pooledTestApplicationName {
+		cfg.ConnConfig.RuntimeParams["application_name"] = pooledTestWorkerApplicationName
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err
