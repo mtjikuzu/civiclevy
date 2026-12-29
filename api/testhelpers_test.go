@@ -124,14 +124,20 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		registration.WithFilingSimulation(simulatedfiling.NewLocalFilingSimulation()),
 		registration.WithSuspensionFilingPort(simulatedfiling.NewLocalSuspensionFilingAdapter()))
 	accountingService.SetExtensionAuthority(regSvc)
+	registryFacts := wiring.NewRegistryFacts(regSvc)
 	payoutAccounts := paymentsmodule.NewPayoutAccountService(paymentsmodule.PayoutAccountDeps{
-		Store: paymentsStore, Pack: pack, Clock: c, Registry: wiring.NewRegistryFacts(regSvc),
+		Store: paymentsStore, Pack: pack, Clock: c, Registry: registryFacts,
 		StepUp: registration.NewOneTimeStepUpVerifier(regSvc), Writer: writer,
 	})
 	touristClaims := paymentsmodule.NewTouristClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	payoutAccountHandler := paymentsmodule.NewPayoutAccountHandler(payoutAccounts)
 	paymentOrderHandler := paymentsmodule.NewPaymentOrderHandler(paymentsStore, pack, c,
 		wiring.NewRegistryFacts(regSvc))
+	planSimulations := paymentsmodule.NewPlanSimulationService(paymentsmodule.PlanSimulationDeps{
+		Pack: pack, Clock: c, Ledger: wiring.NewLedgerFacts(accountingStore, pack),
+		Filing: wiring.NewFilingFacts(st), Registry: registryFacts,
+	})
+	planSimulationHandler := paymentsmodule.NewPlanSimulationHandler(planSimulations)
 	regHandler := registration.NewHandler(regSvc)
 	accounts := accounting.NewAccountHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService))
 	statementIssues := accounting.NewStatementIssueHandler(accountingStore, pack, c, wiring.AccountScope(regSvc.AccountScopeForService), signer)
@@ -214,6 +220,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.TaxpayerPayoutAccountsPath, payoutAccountHandler),
 		server.WithRoute(paymentsmodule.PaymentOrderPath, paymentOrderHandler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, paymentOrderHandler),
+		server.WithRoute(paymentsmodule.PlanSimulationsPath, planSimulationHandler),
 		server.WithRoute(paymentsmodule.ReportsPath, paymentReportHandler),
 		server.WithRoute(paymentsmodule.InstructionsPath, paymentInstructionHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),

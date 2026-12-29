@@ -213,11 +213,44 @@ func (f *LedgerFacts) ReservableAccounts(ctx context.Context,
 
 // PlanFacts returns one account's open liabilities, holds and active plan at
 // a recording cutoff.
-func (f *LedgerFacts) PlanFacts(ctx context.Context, account string, cutoff time.Time) (accounting.PlanFacts, error) {
+func (f *LedgerFacts) PlanFacts(ctx context.Context, account string, cutoff time.Time) (payments.PlanFacts, error) {
 	if err := ctx.Err(); err != nil {
-		return accounting.PlanFacts{}, err
+		return payments.PlanFacts{}, err
 	}
-	return f.planFacts.PlanFacts(ctx, account, cutoff)
+	facts, err := f.planFacts.PlanFacts(ctx, account, cutoff)
+	if err != nil {
+		return payments.PlanFacts{}, err
+	}
+	return paymentsPlanFacts(facts), nil
+}
+
+func paymentsPlanFacts(f accounting.PlanFacts) payments.PlanFacts {
+	liabilities := make([]payments.PlanLiability, 0, len(f.Liabilities))
+	for _, item := range f.Liabilities {
+		liabilities = append(liabilities, payments.PlanLiability{
+			LiabilityReference: item.LiabilityReference,
+			Origin:             item.Origin,
+			PlanReference:      item.PlanReference,
+			DueDate:            item.DueDate,
+			OpenByComponent:    item.OpenByComponent,
+		})
+	}
+	holds := make([]payments.PlanHold, 0, len(f.Holds))
+	for _, hold := range f.Holds {
+		holds = append(holds, payments.PlanHold{
+			HoldReference: hold.HoldReference, Source: hold.Source, Kind: hold.Kind,
+			LiabilityReference: hold.LiabilityReference, StopsInterest: hold.StopsInterest,
+			StopsPenalty: hold.StopsPenalty, StopsCollection: hold.StopsCollection,
+			EffectiveFrom: hold.EffectiveFrom, EffectiveTo: hold.EffectiveTo,
+		})
+	}
+	return payments.PlanFacts{
+		AccountReference: f.AccountReference, RegistrationReference: f.RegistrationReference,
+		TaxpayerReference: f.TaxpayerReference, TaxType: f.TaxType, Currency: f.Currency,
+		Cutoff: f.Cutoff, Revision: f.Revision, ActivePlan: f.ActivePlan, Unpaid: f.Unpaid,
+		NotYetDue: f.NotYetDue, PriorDefaults: f.PriorDefaults,
+		Liabilities: liabilities, Holds: holds,
+	}
 }
 
 // PlanInstalments returns the whole instalment list of one plan reference.

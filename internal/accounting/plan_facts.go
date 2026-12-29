@@ -22,16 +22,23 @@ type PlanFactsQuery struct {
 
 // PlanFacts is one account at a recording cutoff. ActivePlan is the same
 // reference the registry reads from the balance answer, and Unpaid the same
-// flag, so a plan decision and the registry never disagree.
+// flag, so a plan decision and the registry never disagree. NotYetDue is the
+// balance answer's assessed tax posted but not yet effective. PriorDefaults
+// counts the account's earlier plans that were unwound.
 type PlanFacts struct {
-	AccountReference string              `json:"account_reference"`
-	Currency         string              `json:"currency"`
-	Cutoff           time.Time           `json:"cutoff"`
-	Revision         int                 `json:"revision"`
-	ActivePlan       string              `json:"active_plan,omitempty"`
-	Unpaid           bool                `json:"unpaid"`
-	Liabilities      []PlanFactLiability `json:"liabilities"`
-	Holds            []PlanFactHold      `json:"holds"`
+	AccountReference      string              `json:"account_reference"`
+	RegistrationReference string              `json:"registration_reference"`
+	TaxpayerReference     string              `json:"taxpayer_reference"`
+	TaxType               string              `json:"tax_type"`
+	Currency              string              `json:"currency"`
+	Cutoff                time.Time           `json:"cutoff"`
+	Revision              int                 `json:"revision"`
+	ActivePlan            string              `json:"active_plan,omitempty"`
+	Unpaid                bool                `json:"unpaid"`
+	NotYetDue             string              `json:"not_yet_due"`
+	PriorDefaults         int                 `json:"prior_defaults"`
+	Liabilities           []PlanFactLiability `json:"liabilities"`
+	Holds                 []PlanFactHold      `json:"holds"`
 }
 
 // PlanFactLiability is a liability with an amount still open. Instalment
@@ -219,17 +226,26 @@ func (q PlanFactsQuery) read(ctx context.Context, tx pgx.Tx, account string, cut
 		return PlanFacts{}, err
 	}
 	var b BalanceSnapshot
-	err = tx.QueryRow(ctx, `SELECT account_reference,registration_reference,tax_type,currency
+	var accountID int64
+	var taxpayer string
+	err = tx.QueryRow(ctx, `SELECT id,account_reference,registration_reference,tax_type,taxpayer_reference,currency
 		FROM taxpayer_account WHERE account_reference=$1 AND currency=$2`,
-		account, q.Pack.Currency).Scan(&b.Reference, &b.Registration, &b.TaxType, &b.Currency)
+		account, q.Pack.Currency).Scan(&accountID, &b.Reference, &b.Registration, &b.TaxType, &taxpayer, &b.Currency)
 	if err != nil {
 		return PlanFacts{}, err
 	}
 	if _, err := b.read(ctx, tx, q.Pack, cutoff, sources); err != nil {
 		return PlanFacts{}, err
 	}
-	facts := PlanFacts{AccountReference: b.Reference, Currency: b.Currency, Cutoff: b.Cutoff,
-		Revision: b.Revision, ActivePlan: b.ActivePlan, Unpaid: b.Unpaid}
+	facts := PlanFacts{AccountReference: b.Reference, RegistrationReference: b.Registration,
+		TaxpayerReference: taxpayer, TaxType: b.TaxType, Currency: b.Currency, Cutoff: b.Cutoff,
+		Revision: b.Revision, ActivePlan: b.ActivePlan, Unpaid: b.Unpaid, NotYetDue: b.NotYetDue}
+	if sources.plans {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM plan_marker WHERE account_id=$1 AND state=$2`,
+			accountID, planStateUnwound).Scan(&facts.PriorDefaults); err != nil {
+			return PlanFacts{}, err
+		}
+	}
 	if facts.Liabilities, err = q.openLiabilities(ctx, tx, b); err != nil {
 		return PlanFacts{}, err
 	}

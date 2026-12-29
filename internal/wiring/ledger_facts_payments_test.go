@@ -121,6 +121,60 @@ func TestLedgerFactsPaymentsPortRejectsUnavailableInput(t *testing.T) {
 	}
 }
 
+func TestPaymentsPlanFactsMapping(t *testing.T) {
+	t.Parallel()
+	cutoff := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	until := cutoff.AddDate(0, 1, 0)
+	cases := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{
+			"plan facts",
+			paymentsPlanFacts(accounting.PlanFacts{
+				AccountReference: "ACC-1", RegistrationReference: "REG-1",
+				TaxpayerReference: "TP-1", TaxType: "vat", Currency: "example",
+				Cutoff: cutoff, Revision: 4, ActivePlan: "PLAN-1", Unpaid: true,
+				NotYetDue: "75.00", PriorDefaults: 1,
+				Liabilities: []accounting.PlanFactLiability{{
+					LiabilityReference: "LIA-1", Origin: "plan", PlanReference: "PLAN-1",
+					DueDate: "2026-12-01", OpenByComponent: map[string]string{"RPPISTL": "100.00"},
+				}},
+				Holds: []accounting.PlanFactHold{{
+					HoldReference: "PLAN-1", Source: "urn:civiclevy:payments", Kind: "plan",
+					StopsPenalty: true, StopsCollection: true, EffectiveFrom: cutoff, EffectiveTo: &until,
+				}},
+			}),
+			payments.PlanFacts{
+				AccountReference: "ACC-1", RegistrationReference: "REG-1",
+				TaxpayerReference: "TP-1", TaxType: "vat", Currency: "example",
+				Cutoff: cutoff, Revision: 4, ActivePlan: "PLAN-1", Unpaid: true,
+				NotYetDue: "75.00", PriorDefaults: 1,
+				Liabilities: []payments.PlanLiability{{
+					LiabilityReference: "LIA-1", Origin: "plan", PlanReference: "PLAN-1",
+					DueDate: "2026-12-01", OpenByComponent: map[string]string{"RPPISTL": "100.00"},
+				}},
+				Holds: []payments.PlanHold{{
+					HoldReference: "PLAN-1", Source: "urn:civiclevy:payments", Kind: "plan",
+					StopsPenalty: true, StopsCollection: true, EffectiveFrom: cutoff, EffectiveTo: &until,
+				}},
+			},
+		},
+		{
+			"empty plan facts",
+			paymentsPlanFacts(accounting.PlanFacts{AccountReference: "ACC-1"}),
+			payments.PlanFacts{AccountReference: "ACC-1",
+				Liabilities: []payments.PlanLiability{}, Holds: []payments.PlanHold{}},
+		},
+	}
+	for _, tc := range cases {
+		if !reflect.DeepEqual(tc.got, tc.want) {
+			t.Errorf("%s = %#v, want %#v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
 func TestPaymentsLedgerFactsRefundableBalance(t *testing.T) {
 	t.Parallel()
 	fixture, ledger, service, facts := openPaymentsLedgerFacts(t)

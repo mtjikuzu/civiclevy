@@ -57,30 +57,17 @@ func (s *PayoutAccountService) available() error {
 }
 
 func (s *PayoutAccountService) canManagePayments(actor auth.Principal) bool {
-	if s == nil || s.pack == nil || actor.ID == "" {
+	if s == nil {
 		return false
 	}
-	for _, role := range s.pack.Permissions[PermissionManagePayments] {
-		if actor.HasRole(auth.Role(role)) {
-			return true
-		}
-	}
-	return false
+	return hasManagePaymentsRole(actor, s.pack)
 }
 
 func (s *PayoutAccountService) isOfficer(actor auth.Principal) bool {
-	if actor.ID == "" {
-		return false
+	if s == nil {
+		return isPaymentsOfficer(actor, nil)
 	}
-	if s.canManagePayments(actor) {
-		return true
-	}
-	for _, role := range actor.Roles {
-		if role != auth.RoleApplicant {
-			return true
-		}
-	}
-	return false
+	return isPaymentsOfficer(actor, s.pack)
 }
 
 // Create registers a payout account owned by the taxpayer. Only the taxpayer
@@ -264,16 +251,7 @@ func (s *PayoutAccountService) authorizeRead(ctx context.Context, actor auth.Pri
 }
 
 func activePayoutMandate(mandates []AccountMandate, pack *countrypack.Pack, now time.Time) bool {
-	day := countrypack.StatutoryDay(pack, now)
-	for _, mandate := range mandates {
-		if mandate.State != "accepted" || mandate.ValidFrom == "" || day < mandate.ValidFrom {
-			continue
-		}
-		if mandate.ValidUntil == "" || day < mandate.ValidUntil {
-			return true
-		}
-	}
-	return false
+	return activeMandate(mandates, "", pack, now)
 }
 
 // Get returns one payout account with its identifier masked.

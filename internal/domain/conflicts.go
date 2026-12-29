@@ -135,6 +135,11 @@ const (
 	ReasonLegalAdviceRequired            Code = "legal_advice_required"
 	ReasonSecondaryIdentifierConflict    Code = "secondary_identifier_conflict"
 	ReasonRefundStateRefused             Code = "refund_state_refused"
+	ReasonArrearsBelowPlanFloor          Code = "arrears_below_plan_floor"
+	ReasonArrearsAbovePlanCeiling        Code = "arrears_above_plan_ceiling"
+	ReasonReturnsOutstanding             Code = "returns_outstanding"
+	ReasonPlanAlreadyActive              Code = "plan_already_active"
+	ReasonPriorDefault                   Code = "prior_default"
 	ReasonTradingPermitStateRefused      Code = "pass_state_refused"
 	ReasonCompulsoryStateRefused         Code = "compulsory_registration_state_refused"
 	ReasonSuccessionStateRefused         Code = "succession_state_refused"
@@ -279,6 +284,8 @@ func AllConflictReasons() []Code {
 		ReasonEvidenceCatalogueConflict, ReasonCustomsCodeConflict, ReasonCustomsCodeTaken, ReasonTaxpayerCodeLinked,
 		ReasonCustomsPartyStateRefused, ReasonAccreditationConflict, ReasonAccreditationProgrammeConflict, ReasonLegalReferralConflict,
 		ReasonLegalAdviceRequired, ReasonSecondaryIdentifierConflict, ReasonRefundStateRefused, ReasonTradingPermitStateRefused,
+		ReasonArrearsBelowPlanFloor, ReasonArrearsAbovePlanCeiling, ReasonReturnsOutstanding,
+		ReasonPlanAlreadyActive, ReasonPriorDefault,
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,

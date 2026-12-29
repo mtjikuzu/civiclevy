@@ -1,6 +1,9 @@
 package payments
 
-import "github.com/mtjikuzu/civiclevy/internal/auth"
+import (
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+)
 
 // Pack roles owned by the Payments module.
 const (
@@ -40,3 +43,34 @@ func hasPaymentStaffRole(p auth.Principal) bool {
 }
 
 const paymentRoleRequiredDetail = "A Payments role is required."
+
+// hasManagePaymentsRole reports whether actor holds a role the pack grants
+// manage_payments.
+func hasManagePaymentsRole(actor auth.Principal, pack *countrypack.Pack) bool {
+	if pack == nil || actor.ID == "" {
+		return false
+	}
+	for _, role := range pack.Permissions[PermissionManagePayments] {
+		if actor.HasRole(auth.Role(role)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isPaymentsOfficer reports whether actor holds a role the pack grants
+// manage_payments or any staff role other than the applicant.
+func isPaymentsOfficer(actor auth.Principal, pack *countrypack.Pack) bool {
+	if actor.ID == "" {
+		return false
+	}
+	if hasManagePaymentsRole(actor, pack) {
+		return true
+	}
+	for _, role := range actor.Roles {
+		if role != auth.RoleApplicant {
+			return true
+		}
+	}
+	return false
+}
