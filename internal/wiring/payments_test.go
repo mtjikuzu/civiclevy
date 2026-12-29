@@ -66,6 +66,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	}
 	assertReceiptIntake(t, enabled, svc.Dispatcher, accounting)
 	assertRefundReservation(t, enabled, svc.Dispatcher, accounting)
+	drainPaymentAnswers(t, svc.Dispatcher)
 	first := postPayment(t, enabled)
 	if first.Code != http.StatusCreated {
 		t.Fatalf("intake = %d %s", first.Code, first.Body)
@@ -335,6 +336,7 @@ func assertRefundRecalled(t *testing.T, h http.Handler, dispatcher *delivery.Dis
 
 func deliverInstruction(t *testing.T, h http.Handler, dispatcher *delivery.Dispatcher, body string) {
 	t.Helper()
+	drainPaymentAnswers(t, dispatcher)
 	rec := postPaymentsMessage(t, h, body, "")
 	var response struct {
 		ID string `json:"event_id"`
@@ -347,6 +349,14 @@ func deliverInstruction(t *testing.T, h http.Handler, dispatcher *delivery.Dispa
 		t.Fatalf("DispatchDue = %+v, %v; want no failures", result, err)
 	}
 	assertAccountingDelivery(t, dispatcher, response.ID, delivery.StateAcknowledged, 1, "")
+}
+
+func drainPaymentAnswers(t *testing.T, dispatcher *delivery.Dispatcher) {
+	t.Helper()
+	result, err := dispatcher.DispatchDue(t.Context())
+	if err != nil || result.Failed != 0 || result.DeadLettered != 0 {
+		t.Fatalf("drain pending deliveries = %+v, %v", result, err)
+	}
 }
 
 // JL43 exercises distinct Payments deliveries for one paid claim.

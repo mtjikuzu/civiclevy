@@ -619,6 +619,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentJob":                        reflect.TypeOf(paymentsmodule.JobRun{}),
 		"PaymentReport":                     reflect.TypeOf(paymentsmodule.ReportView{}),
 		"CashOfficePayment":                 reflect.TypeOf(paymentsmodule.CashOfficePayment{}),
+		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),
@@ -1074,6 +1075,9 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, "TradingPass", "reason", []string{"non_resident", "occasional_trade"})
 	assertEnum(t, spec, "TradingPass", "state", []string{"live", "expired", "revoked", "converted", "not_started"})
+	assertEnum(t, spec, "PaymentInstruction", "state", []string{
+		paymentsmodule.InstructionStateSent, paymentsmodule.InstructionStateAnswered, paymentsmodule.InstructionStateRefused,
+	})
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,
 	})

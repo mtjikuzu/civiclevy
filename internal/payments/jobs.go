@@ -45,6 +45,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobRefundHoldResolution, Trigger: TriggerHourly},
 		{Kind: JobBankLineMatching, Trigger: TriggerEvent, EventType: BankStatementLoadedEventType},
 		{Kind: JobReportBuild, Trigger: TriggerDaily},
+		{Kind: JobInstructionAnswerAlert, Trigger: TriggerDaily},
 	}
 }
 

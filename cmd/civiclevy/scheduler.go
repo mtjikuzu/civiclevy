@@ -9,6 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 type dailyRunner interface {
@@ -107,6 +108,14 @@ func (j hourlyJobFunc) RunHourly(ctx context.Context, window time.Time) error {
 		return nil
 	}
 	return j.run(ctx, window)
+}
+
+// paymentsDailyJobs binds the registered daily Payments jobs to the scheduler.
+func paymentsDailyJobs(st *store.Store, pack *countrypack.Pack, c clock.Clock) []dailyJob {
+	if st == nil || pack == nil || c == nil {
+		return nil
+	}
+	return []dailyJob{payments.InstructionAnswerAlert{Store: st, Pack: pack, Clock: c}}
 }
 
 // paymentsHourlyJobs binds the registered hourly Payments jobs to the scheduler.
