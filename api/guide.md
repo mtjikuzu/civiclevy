@@ -498,6 +498,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `review_not_claimed`
 - `review_claim_mismatch`
 - `step_up_required`
+- `third_party_not_allowed`
 - `one_time_code_invalid`
 - `tier_route_missing`
 - `tier_route_mismatch`
@@ -661,6 +662,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `mandate_scope_missing`
 - `office_scope`
 - `role_missing`
+- `owner_only`
 - `maker_is_approver`
 - `role_not_in_band`
 - `approval_level_missing`
@@ -817,6 +819,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-jobs` | `get_api_v1_accounting_jobs` |
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/payment-jobs/{run}` | `get_api_v1_payment_jobs_run` |
+| POST | `/api/v1/payout-accounts` | `post_api_v1_payout_accounts` |
+| GET | `/api/v1/payout-accounts/{account}` | `get_api_v1_payout_accounts_account` |
+| GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -1526,6 +1531,29 @@ counts and timestamps. An unknown or invalid ID returns `404`. Payments
 staff roles may read progress; other authenticated callers receive `403`
 with `role_missing`. A claimed or running run of a kind prevents another
 run of that kind until it finishes or its lease expires.
+
+## Payout accounts
+
+Use `POST /api/v1/payout-accounts` to register a taxpayer's payout account.
+The body names the `taxpayer_reference`, `account_identifier`, `holder_name`
+and `step_up_proof`. A step-up proof is a one-time code the taxpayer owner
+received on a contact channel on file. A missing proof, or a non-blank proof
+that no issued code matches, answers `409` with `step_up_required`. Only the
+taxpayer owner may register: an agent holding a mandate receives `403` with
+`owner_only`. A holder name that is not the taxpayer receives `409` with
+`third_party_not_allowed`. The identifier must match the pack's
+`payments.payoutAccounts.format`; otherwise the answer is `422` with
+`account_identifier_invalid` at `/account_identifier`. A missing holder name
+answers `422` with `holder_name_required` at `/holder_name`. A new account
+starts `unverified`.
+
+`GET /api/v1/payout-accounts/{account}` and
+`GET /api/v1/taxpayers/{taxpayer_reference}/payout-accounts` return the
+account records with only the last four identifier characters visible. The
+full identifier is sealed at rest and kept in clear nowhere. Reading it in
+clear is a protected read and leaves an audit record. The owner, an agent
+whose mandate covers the taxpayer, or staff may read the masked account;
+another applicant receives `404`.
 
 ## Accounting report snapshots
 

@@ -106,6 +106,7 @@ info:
     - `review_not_claimed`
     - `review_claim_mismatch`
     - `step_up_required`
+    - `third_party_not_allowed`
     - `one_time_code_invalid`
     - `tier_route_missing`
     - `tier_route_mismatch`
@@ -6505,6 +6506,128 @@ paths:
                 checkpoint: key-4
                 started_at: '2026-12-15T12:00:00Z'
                 revision: 7
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payout-accounts:
+    post:
+      operationId: post_api_v1_payout_accounts
+      tags: [Payments]
+      summary: Register a taxpayer payout account
+      description: Registers a payout account owned by the taxpayer and moves it to unverified. Only the taxpayer owner may register; an agent holding a mandate, another applicant or staff receives 403 owner_only or role_missing. A missing or unknown step-up proof answers 409 step_up_required. A holder name that is not the taxpayer is refused with 409 third_party_not_allowed. An identifier outside the pack's payments.payoutAccounts format answers 422 account_identifier_invalid at /account_identifier; a missing holder name answers 422 holder_name_required at /holder_name. The identifier is sealed at rest and reads show only its last four characters.
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only the taxpayer applicant owner registers a payout account. An agent holding a mandate, another applicant or staff receives 403 owner_only or role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePayoutAccountRequest' }
+            example:
+              taxpayer_reference: taxpayer-example1234
+              account_identifier: PAYOUT000001
+              holder_name: Ada Lovelace
+              step_up_proof: '123456'
+      responses:
+        '201':
+          description: Registered payout account with masked identifier
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutAccount' }
+              example:
+                reference: payout-example1234
+                account_reference: payout-example1234
+                taxpayer_reference: taxpayer-example1234
+                account_identifier: '********0001'
+                account_identifier_last_four: '0001'
+                holder_name: Ada Lovelace
+                state: unverified
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payout-accounts/{account}:
+    get:
+      operationId: get_api_v1_payout_accounts_account
+      tags: [Payments]
+      summary: Read one payout account
+      description: Returns one payout account with only the last four identifier characters in clear. The owner, an applicant with a current mandate for the taxpayer, or staff may read it; another applicant or an unknown reference receives 404.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: payout-example1234 }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or staff reads payout accounts with only the last four identifier characters. Another applicant receives 404.
+      responses:
+        '200':
+          description: Payout account with masked identifier
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutAccount' }
+              example:
+                reference: payout-example1234
+                account_reference: payout-example1234
+                taxpayer_reference: taxpayer-example1234
+                account_identifier: '********0001'
+                account_identifier_last_four: '0001'
+                holder_name: Ada Lovelace
+                state: unverified
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayers/{taxpayer_reference}/payout-accounts:
+    get:
+      operationId: get_api_v1_taxpayers_taxpayer_reference_payout_accounts
+      tags: [Payments]
+      summary: List a taxpayer's payout accounts
+      description: Returns every payout account for the taxpayer with only the last four identifier characters in clear. The owner, an applicant with a current mandate for the taxpayer, or staff may read the list; another applicant or an unknown taxpayer receives 404.
+      parameters:
+        - { name: taxpayer_reference, in: path, required: true, schema: { type: string }, example: taxpayer-example1234 }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or staff reads payout accounts with only the last four identifier characters. Another applicant receives 404.
+      responses:
+        '200':
+          description: Payout accounts with masked identifiers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PayoutAccount' }
+              example:
+                - reference: payout-example1234
+                  account_reference: payout-example1234
+                  taxpayer_reference: taxpayer-example1234
+                  account_identifier: '********0001'
+                  account_identifier_last_four: '0001'
+                  holder_name: Ada Lovelace
+                  state: unverified
+                  revision: 1
+                  created_at: '2026-12-15T12:00:00Z'
+                  updated_at: '2026-12-15T12:00:00Z'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -16363,6 +16486,29 @@ components:
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    CreatePayoutAccountRequest:
+      type: object
+      required: [taxpayer_reference, account_identifier, holder_name]
+      additionalProperties: false
+      properties:
+        taxpayer_reference: { type: string, description: Taxpayer reference owned by the calling principal. }
+        account_identifier: { type: string, description: Payout account identifier in the payments.payoutAccounts pack format. }
+        holder_name: { type: string, description: Account holder name; must be the taxpayer. }
+        step_up_proof: { type: string, writeOnly: true, description: One-time code the owner received on a contact channel on file. }
+    PayoutAccount:
+      type: object
+      required: [reference, account_reference, taxpayer_reference, account_identifier, account_identifier_last_four, holder_name, state, revision, created_at, updated_at]
+      properties:
+        reference: { type: string }
+        account_reference: { type: string, description: Explicit alias of reference. }
+        taxpayer_reference: { type: string }
+        account_identifier: { type: string, description: Identifier masked to the last four characters. }
+        account_identifier_last_four: { type: string, description: Last four characters of the account identifier. }
+        holder_name: { type: string }
+        state: { type: string, enum: [unverified, verified, failed] }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     PaymentJob:
       type: object
       required: [id, kind, cutoff, state, processed, failed, checkpoint, started_at, revision]
@@ -16555,6 +16701,7 @@ components:
         - review_not_claimed
         - review_claim_mismatch
         - step_up_required
+        - third_party_not_allowed
         - one_time_code_invalid
         - tier_route_missing
         - tier_route_mismatch
@@ -16718,6 +16865,7 @@ components:
         - mandate_scope_missing
         - office_scope
         - role_missing
+        - owner_only
         - maker_is_approver
         - role_not_in_band
         - approval_level_missing

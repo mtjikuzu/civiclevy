@@ -12,6 +12,7 @@ import (
 )
 
 var _ payments.RegistryFacts = (*RegistryFacts)(nil)
+var _ payments.AccountHolderNamesFacts = (*RegistryFacts)(nil)
 
 type registryFactsService interface {
 	RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (registration.Snapshot, error)
@@ -136,6 +137,29 @@ func paymentsAccountScope(owner domain.PrincipalID,
 		})
 	}
 	return out
+}
+
+type accountHolderNamesSource interface {
+	AccountHolderNamesForService(ctx context.Context, taxpayer string) ([]string, error)
+}
+
+// AccountHolderNames returns the taxpayer's official and trading names for a
+// payout account holder comparison.
+func (f *RegistryFacts) AccountHolderNames(ctx context.Context, taxpayer string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := registryFactsAvailable(f, "account holder names"); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return nil, errors.New("registry account holder names: taxpayer reference is required")
+	}
+	source, ok := f.registry.(accountHolderNamesSource)
+	if !ok {
+		return nil, nil
+	}
+	return source.AccountHolderNamesForService(ctx, taxpayer)
 }
 
 // SellerVATStatus returns a seller's VAT status by VAT registration number.

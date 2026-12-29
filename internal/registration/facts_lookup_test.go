@@ -150,6 +150,31 @@ func TestAccountScopeForServiceOmitsUngrantedMandateAction(t *testing.T) {
 	}
 }
 
+func TestAccountHolderNamesForService(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	names, err := s.svc.AccountHolderNamesForService(t.Context(), approved.Taxpayer.Reference)
+	if err != nil || len(names) == 0 || names[0] != "Ada Lovelace" {
+		t.Fatalf("account holder names = %v, %v", names, err)
+	}
+	if _, err := s.svc.AccountHolderNamesForService(t.Context(), "missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing taxpayer = %v, want not found", err)
+	}
+	var nilSvc *Service
+	if _, err := nilSvc.AccountHolderNamesForService(t.Context(), "taxpayer-1"); err == nil {
+		t.Fatal("nil service returned holder names")
+	}
+	if _, err := s.svc.AccountHolderNamesForService(t.Context(), " "); err == nil {
+		t.Fatal("blank taxpayer returned holder names")
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.svc.AccountHolderNamesForService(cancelled, "taxpayer-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled lookup = %v", err)
+	}
+}
+
 func TestRegistryFactLookupsRejectUnavailableInput(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

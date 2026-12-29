@@ -352,6 +352,13 @@
       {"code": "cash", "kind": "cash", "provider": "example_counter", "bankAccount": "cash", "callbackClears": false, "effectiveDay": "2026-01-01"},
       {"code": "cheque", "kind": "cheque", "provider": "example_bank", "bankAccount": "collections", "callbackClears": false, "effectiveDay": "2026-01-01"}
     ],
+    "payoutAccounts": {
+      "format": {
+        "segments": [
+          { "kind": "alnum", "length": 12 }
+        ]
+      }
+    },
     "risk": {
       "thresholds": {
         "amber": 40,

@@ -311,6 +311,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/simulated-payments/messages" ||
 		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
+		item.Path == "/api/v1/payout-accounts" ||
 		item.Path == "/api/v1/obligations/{obligation}/returns" ||
 		item.Path == "/api/v1/obligations/{obligation}/nil-return" ||
 		item.Path == "/api/v1/obligations/{obligation}/prepopulated-returns" ||

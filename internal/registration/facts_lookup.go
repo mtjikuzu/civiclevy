@@ -72,6 +72,51 @@ func sellerVATStatus(parent, state, start, end, day string) string {
 	}
 }
 
+// AccountHolderNamesForService returns the taxpayer's official and trading
+// names for comparing a payout account holder. The names stay inside the
+// service boundary and are never returned on an HTTP surface.
+func (s *Service) AccountHolderNamesForService(ctx context.Context, taxpayer string) ([]string, error) {
+	if s == nil || s.store == nil {
+		return nil, errors.New("account holder names: registry store unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return nil, errors.New("account holder names: taxpayer reference is required")
+	}
+	var display, registered, trading, given, family string
+	err := s.store.QueryRow(ctx, `SELECT p.display_name,
+		        COALESCE(v.profile->>'registered_name', ''),
+		        COALESCE(v.profile->>'trading_name', ''),
+		        COALESCE(v.profile->>'given_names', ''),
+		        COALESCE(v.profile->>'family_name', '')
+		 FROM taxpayer t JOIN party p ON p.reference = t.party
+		 JOIN party_profile_version v ON v.party = p.reference AND v.revision = p.revision
+		 WHERE t.reference = $1`, taxpayer).Scan(&display, &registered, &trading, &given, &family)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read account holder names for %s: %w", taxpayer, err)
+	}
+	return holderNames(display, registered, trading, strings.TrimSpace(given+" "+family)), nil
+}
+
+func holderNames(values ...string) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+	}
+	return out
+}
+
 // PayerDisplayNameForService returns one taxpayer's display name masked with
 // protected.Name.
 func (s *Service) PayerDisplayNameForService(ctx context.Context, taxpayer string) (string, error) {
