@@ -473,6 +473,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `budget_version_stale`
 - `credit_reserved`
 - `mode_sunset`
+- `till_already_open`
+- `cashier_has_open_till`
 - `journal_lock_active`
 - `statement_already_loaded`
 - `statement_sequence_incomplete`
@@ -680,6 +682,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `approval_level_missing`
 - `simulated_sender_disabled`
 - `separation_of_duties`
+- `supervisor_is_cashier`
 
 ## Operations
 
@@ -851,6 +854,12 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
+| POST | `/api/v1/tills` | `post_api_v1_tills` |
+| POST | `/api/v1/tills/{till}/sessions` | `post_api_v1_tills_till_sessions` |
+| POST | `/api/v1/till-sessions/{session}/opening` | `post_api_v1_till_sessions_session_opening` |
+| POST | `/api/v1/till-sessions/{session}/suspension` | `post_api_v1_till_sessions_session_suspension` |
+| POST | `/api/v1/till-sessions/{session}/resumption` | `post_api_v1_till_sessions_session_resumption` |
+| GET | `/api/v1/till-sessions/{session}` | `get_api_v1_till_sessions_session` |
 | GET | `/api/v1/accounting-reports/{kind}` | `get_api_v1_accounting_reports_kind` |
 | GET | `/api/v1/accounting-import` | `get_api_v1_accounting_import` |
 | GET | `/api/v1/reconciliation-runs/{run}` | `get_api_v1_reconciliation_runs_run` |
@@ -1821,6 +1830,33 @@ with `not_found`. The owner, an agent with `read_account` for the tax type
 today, or Payments staff may read; an agent with no mandate on the account
 receives `404`, and an existing mandate without the required scope receives
 `403` with `mandate_action_missing`.
+## Cashier sessions
+
+A till supervisor creates a till with `POST /api/v1/tills` and prepares a
+cashier session with an opening float with
+`POST /api/v1/tills/{till}/sessions`. The session starts `prepared` and the
+prepared answer carries the float. A till that already has an open session
+answers `409` with `till_already_open` at `/till`, and a malformed or negative
+float answers `422` with `invalid_amount` at `/float`.
+
+The cashier opens the prepared session with
+`POST /api/v1/till-sessions/{session}/opening`, moving it to `open`. A till has
+one open session and a cashier has one. Opening against a till that already has
+an open session answers `409` with `till_already_open` at `/till`, and a
+cashier who already has an open session answers `409` with
+`cashier_has_open_till` at `/cashier`. A till supervisor cannot operate the
+session they supervised; doing so answers `403` with `supervisor_is_cashier` at
+`/supervisor`. Any other state change outside the listed moves answers `409`
+with `invalid_state` at `/state`. Cashier answers never include the float.
+
+The cashier suspends an open session with
+`POST /api/v1/till-sessions/{session}/suspension` and resumes it with
+`POST /api/v1/till-sessions/{session}/resumption`. A suspension cause is
+`manual` (the default) or `logout` for a suspension on logout. A till
+supervisor may force-suspend an open session with cause `forced`; an unknown
+cause answers `422` with `invalid_cause` at `/cause`.
+`GET /api/v1/till-sessions/{session}` reads one session: the session's cashier
+reads it without the float, and a till supervisor reads it with the float.
 
 ## Accounting report snapshots
 

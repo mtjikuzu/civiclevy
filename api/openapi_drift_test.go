@@ -390,6 +390,8 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/simulated-payments/messages" ||
 		item.Path == "/api/v1/cash-office/payments" ||
 		item.Path == "/api/v1/agency-claims" ||
+		item.Path == "/api/v1/tills" ||
+		item.Path == "/api/v1/tills/{till}/sessions" ||
 		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == paymentsmodule.TouristClaimsPath ||
@@ -435,6 +437,7 @@ func assertSuccessStatus(t *testing.T, item specOperation, statuses map[string]b
 }
 
 const (
+	tillSessionSchema              = "TillSession"
 	statementVerificationOperation = "get_api_v1_statement_issues_issue_verification"
 	financialStatementsOperation   = "get_api_v1_fiscal_years_year_financial_statements"
 	trialBalanceOperation          = "get_api_v1_accounting_periods_period_trial_balance"
@@ -633,6 +636,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentReport":                     reflect.TypeOf(paymentsmodule.ReportView{}),
 		"CashOfficePayment":                 reflect.TypeOf(paymentsmodule.CashOfficePayment{}),
 		"AgencyClaim":                       reflect.TypeOf(paymentsmodule.AgencyClaim{}),
+		"Till":                              reflect.TypeOf(paymentsmodule.Till{}),
+		tillSessionSchema:                   reflect.TypeOf(paymentsmodule.TillSession{}),
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
@@ -809,6 +814,10 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PayoutAccountVerificationRequest":      {reflect.TypeOf(paymentsmodule.PayoutAccountVerificationRequest{}), []string{"method", "evidence_sha256"}},
 		"CreateAgencyClaimRequest":              {reflect.TypeOf(paymentsmodule.CreateAgencyClaimRequest{}), []string{"agency", "taxpayer_reference", "amount_outstanding", "basis", "evidence_sha256"}},
 		"AgencyClaimDecisionRequest":            {reflect.TypeOf(paymentsmodule.AgencyClaimDecisionRequest{}), []string{"decision"}},
+		"CreateTillRequest":                     {reflect.TypeOf(paymentsmodule.CreateTillRequest{}), nil},
+		"PrepareTillSessionRequest":             {reflect.TypeOf(paymentsmodule.PrepareTillSessionRequest{}), []string{"float"}},
+		"SuspendTillSessionRequest":             {reflect.TypeOf(paymentsmodule.SuspendTillSessionRequest{}), nil},
+		"TillSessionTransitionRequest":          {reflect.TypeOf(paymentsmodule.TillSessionTransitionRequest{}), nil},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
@@ -1110,6 +1119,11 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,
 		paymentsmodule.PaymentOrderStateCancelled,
 	})
+	assertEnum(t, spec, tillSessionSchema, "state", []string{
+		string(paymentsmodule.TillSessionStatePrepared), string(paymentsmodule.TillSessionStateOpen),
+		string(paymentsmodule.TillSessionStateSuspended),
+	})
+	assertEnum(t, spec, tillSessionSchema, "suspension_cause", []string{"manual", "logout", "forced"})
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,
 	})

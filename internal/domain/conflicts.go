@@ -223,6 +223,8 @@ const (
 	ReasonWriteOffExtinguished      Code = "write_off_extinguished"
 	ReasonWriteOffAlreadyReinstated Code = "write_off_already_reinstated"
 	ReasonModeSunset                Code = "mode_sunset"
+	ReasonTillAlreadyOpen           Code = "till_already_open"
+	ReasonCashierHasOpenTill        Code = "cashier_has_open_till"
 
 	ReasonStatementSequenceIncomplete Code = "statement_sequence_incomplete"
 	ReasonUnexplainedDifference       Code = "unexplained_difference"
@@ -239,6 +241,7 @@ const (
 	ReasonOwnerOnly               Code = "owner_only"
 	ReasonSimulatedSenderDisabled Code = "simulated_sender_disabled"
 	ReasonSeparationOfDuties      Code = "separation_of_duties"
+	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -317,6 +320,7 @@ func AllConflictReasons() []Code {
 		ReasonStatementSequenceIncomplete, ReasonUnexplainedDifference, ReasonReconciliationLocked,
 		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated, ReasonLiabilityUnderHold, ReasonEntryAlreadyReversed,
 		ReasonWriteOffExtinguished, ReasonWriteOffAlreadyReinstated, ReasonModeSunset,
+		ReasonTillAlreadyOpen, ReasonCashierHasOpenTill,
 	}
 }
 
@@ -325,5 +329,6 @@ func AllConflictReasons() []Code {
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
 		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled,
-		ReasonMakerIsApprover, ReasonRoleNotInBand, ReasonApprovalLevelMissing, ReasonOwnerOnly}
+		ReasonMakerIsApprover, ReasonRoleNotInBand, ReasonApprovalLevelMissing, ReasonOwnerOnly,
+		ReasonSupervisorIsCashier}
 }

@@ -13,7 +13,24 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
+)
+
+const (
+	tillHistorySupervisorToken = "till-history-supervisor"
+	tillHistoryCashierToken    = "till-history-cashier"
+	tillHistoryOffice          = "A"
+	tillHistoryFloat           = "250.00"
+	tillHistoryEmptyBody       = "{}"
+	tillHistoryTillKind        = "till"
+	tillHistorySessionKind     = "till_session"
+	tillHistoryCreated         = "till_created"
+	tillHistoryPrepared        = "till_session_prepared"
+	tillHistoryOpened          = "till_session_opened"
+	tillHistorySuspended       = "till_session_suspended"
+	tillHistoryResumed         = "till_session_resumed"
+	tillHistoryJSONContentType = "application/json"
 )
 
 const paymentsContractTag = "Payments"
@@ -79,6 +96,11 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/taxpayer-accounts/{}/refund-claims":      observeRefundClaimHistory,
 		"POST /api/v1/payout-accounts/{}/dispute":              func(*testing.T) bool { return changes() },
 		"POST /api/v1/payout-accounts/{}/suspension-lift":      func(*testing.T) bool { return changes() },
+		"POST /api/v1/tills":                                   tillCreateHistoryScenario,
+		"POST /api/v1/tills/{}/sessions":                       tillPrepareHistoryScenario,
+		"POST /api/v1/till-sessions/{}/opening":                tillOpenHistoryScenario,
+		"POST /api/v1/till-sessions/{}/suspension":             tillSuspendHistoryScenario,
+		"POST /api/v1/till-sessions/{}/resumption":             tillResumeHistoryScenario,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -120,6 +142,131 @@ func cashOfficePaymentHistoryScenario(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return rows == 1
+}
+
+func tillHistoryEnv(t *testing.T) *testEnv {
+	t.Helper()
+	return newTestEnv(t, map[string]auth.Principal{
+		tillHistorySupervisorToken: {
+			ID:     "principal-till-history-supervisor",
+			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleTillSupervisor)},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+		tillHistoryCashierToken: {
+			ID:     "principal-till-history-cashier",
+			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleCashier)},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+	})
+}
+
+func tillHistoryCall(t *testing.T, env *testEnv, token, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set(auth.SyntheticPrincipalHeader, token)
+	if body != "" {
+		req.Header.Set("Content-Type", tillHistoryJSONContentType)
+	}
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	return rec
+}
+
+func tillHistoryRoute(template, name, value string) string {
+	return strings.Replace(template, "{"+name+"}", value, 1)
+}
+
+func tillHistoryCreateTill(t *testing.T, env *testEnv) string {
+	t.Helper()
+	rec := tillHistoryCall(t, env, tillHistorySupervisorToken, http.MethodPost,
+		paymentsmodule.TillsPath, tillHistoryEmptyBody)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create till = %d %s", rec.Code, rec.Body)
+	}
+	var till paymentsmodule.Till
+	if err := json.Unmarshal(rec.Body.Bytes(), &till); err != nil {
+		t.Fatal(err)
+	}
+	return till.Reference
+}
+
+func tillHistoryPrepareSession(t *testing.T, env *testEnv, till string) string {
+	t.Helper()
+	rec := tillHistoryCall(t, env, tillHistorySupervisorToken, http.MethodPost,
+		tillHistoryRoute(paymentsmodule.TillSessionsPath, "till", till),
+		`{"float":"`+tillHistoryFloat+`"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("prepare session = %d %s", rec.Code, rec.Body)
+	}
+	var session paymentsmodule.TillSession
+	if err := json.Unmarshal(rec.Body.Bytes(), &session); err != nil {
+		t.Fatal(err)
+	}
+	return session.Reference
+}
+
+func tillHistorySessionAction(t *testing.T, env *testEnv, template, session string) {
+	t.Helper()
+	rec := tillHistoryCall(t, env, tillHistoryCashierToken, http.MethodPost,
+		tillHistoryRoute(template, "session", session), tillHistoryEmptyBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("session action = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func tillHistoryCount(t *testing.T, env *testEnv, kind, action string) int {
+	t.Helper()
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = $1 AND action = $2`, kind, action).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func tillCreateHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := tillHistoryEnv(t)
+	tillHistoryCreateTill(t, env)
+	return tillHistoryCount(t, env, tillHistoryTillKind, tillHistoryCreated) == 1
+}
+
+func tillPrepareHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := tillHistoryEnv(t)
+	till := tillHistoryCreateTill(t, env)
+	tillHistoryPrepareSession(t, env, till)
+	return tillHistoryCount(t, env, tillHistorySessionKind, tillHistoryPrepared) == 1
+}
+
+func tillOpenHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := tillHistoryEnv(t)
+	till := tillHistoryCreateTill(t, env)
+	session := tillHistoryPrepareSession(t, env, till)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionOpeningPath, session)
+	return tillHistoryCount(t, env, tillHistorySessionKind, tillHistoryOpened) == 1
+}
+
+func tillSuspendHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := tillHistoryEnv(t)
+	till := tillHistoryCreateTill(t, env)
+	session := tillHistoryPrepareSession(t, env, till)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionOpeningPath, session)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionSuspensionPath, session)
+	return tillHistoryCount(t, env, tillHistorySessionKind, tillHistorySuspended) == 1
+}
+
+func tillResumeHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := tillHistoryEnv(t)
+	till := tillHistoryCreateTill(t, env)
+	session := tillHistoryPrepareSession(t, env, till)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionOpeningPath, session)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionSuspensionPath, session)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionResumptionPath, session)
+	return tillHistoryCount(t, env, tillHistorySessionKind, tillHistoryResumed) == 1
 }
 
 func observePayoutAccountRegistrationHistory(t *testing.T) bool {

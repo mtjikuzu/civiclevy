@@ -81,6 +81,8 @@ info:
     - `budget_version_stale`
     - `credit_reserved`
     - `mode_sunset`
+    - `till_already_open`
+    - `cashier_has_open_till`
     - `journal_lock_active`
     - `statement_already_loaded`
     - `statement_sequence_incomplete`
@@ -7277,6 +7279,256 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/tills:
+    post:
+      operationId: post_api_v1_tills
+      tags: [Payments]
+      summary: Create a cash till
+      description: Creates a cash till in the caller's office. Only a till supervisor may create a till and a caller without the till_supervisor role receives 403 role_missing.
+      x-access-policy:
+        roles: [till_supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A till supervisor creates tills and prepares cashier sessions; a caller without the till_supervisor role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTillRequest' }
+            example: {}
+      responses:
+        '201':
+          description: Created till
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Till' }
+              example: { reference: till-example1234, office: A, created_at: '2026-12-15T12:00:00Z' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/tills/{till}/sessions:
+    post:
+      operationId: post_api_v1_tills_till_sessions
+      tags: [Payments]
+      summary: Prepare a cashier session on a till
+      description: Prepares a session in state prepared with an opening float that the cashier is not shown. Only a till supervisor may prepare a session. A till that already has an open session answers 409 till_already_open at /till, a missing till answers 404, and a malformed or negative float answers 422 invalid_amount at /float.
+      parameters:
+        - { name: till, in: path, required: true, schema: { type: string }, example: till-example1234 }
+      x-access-policy:
+        roles: [till_supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A till supervisor creates tills and prepares cashier sessions; a caller without the till_supervisor role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PrepareTillSessionRequest' }
+            example: { float: '250.00' }
+      responses:
+        '201':
+          description: Prepared cashier session with its float
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TillSession' }
+              example:
+                reference: tillsession-example1234
+                till: till-example1234
+                supervisor: principal-till-supervisor
+                float: '250.00'
+                state: prepared
+                revision: 1
+                prepared_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/till-sessions/{session}/opening:
+    post:
+      operationId: post_api_v1_till_sessions_session_opening
+      tags: [Payments]
+      summary: Open a prepared cashier session
+      description: Opens a prepared session for the calling cashier and moves it to open. The cashier answer never includes the float. A till that already has an open session answers 409 till_already_open at /till, a cashier who already has an open session answers 409 cashier_has_open_till at /cashier, and the supervisor of the session answers 403 supervisor_is_cashier. Any other state answers 409 invalid_state at /state.
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-access-policy:
+        roles: [cashier]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The cashier opens and resumes their till session; a caller without the cashier role receives 403 role_missing and a supervisor cannot operate the session they supervised, receiving 403 supervisor_is_cashier.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TillSessionTransitionRequest' }
+            example: {}
+      responses:
+        '200':
+          description: Opened cashier session without the float
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TillSession' }
+              example:
+                reference: tillsession-example1234
+                till: till-example1234
+                supervisor: principal-till-supervisor
+                cashier: principal-cashier
+                state: open
+                revision: 2
+                prepared_at: '2026-12-15T12:00:00Z'
+                opened_at: '2026-12-15T12:05:00Z'
+                updated_at: '2026-12-15T12:05:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/till-sessions/{session}/suspension:
+    post:
+      operationId: post_api_v1_till_sessions_session_suspension
+      tags: [Payments]
+      summary: Suspend an open cashier session
+      description: Suspends an open session and moves it to suspended. The session's cashier suspends it with cause manual or logout, while a till supervisor may force-suspend it. An unknown cause answers 422 invalid_cause at /cause and any state other than open answers 409 invalid_state at /state. The cashier answer never includes the float.
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-access-policy:
+        roles: [cashier, till_supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The session's cashier suspends the session, and a till supervisor may force-suspend an open session; a caller without an allowed role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SuspendTillSessionRequest' }
+            example: { cause: manual }
+      responses:
+        '200':
+          description: Suspended cashier session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TillSession' }
+              example:
+                reference: tillsession-example1234
+                till: till-example1234
+                supervisor: principal-till-supervisor
+                cashier: principal-cashier
+                state: suspended
+                suspension_cause: manual
+                revision: 3
+                prepared_at: '2026-12-15T12:00:00Z'
+                opened_at: '2026-12-15T12:05:00Z'
+                suspended_at: '2026-12-15T12:10:00Z'
+                updated_at: '2026-12-15T12:10:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/till-sessions/{session}/resumption:
+    post:
+      operationId: post_api_v1_till_sessions_session_resumption
+      tags: [Payments]
+      summary: Resume a suspended cashier session
+      description: Resumes a suspended session for its cashier and moves it back to open. A till that already has an open session answers 409 till_already_open at /till, a cashier who already has an open session answers 409 cashier_has_open_till at /cashier, and any state other than suspended answers 409 invalid_state at /state. The cashier answer never includes the float.
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-access-policy:
+        roles: [cashier]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The cashier opens and resumes their till session; a caller without the cashier role receives 403 role_missing and a supervisor cannot operate the session they supervised, receiving 403 supervisor_is_cashier.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TillSessionTransitionRequest' }
+            example: {}
+      responses:
+        '200':
+          description: Resumed cashier session without the float
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TillSession' }
+              example:
+                reference: tillsession-example1234
+                till: till-example1234
+                supervisor: principal-till-supervisor
+                cashier: principal-cashier
+                state: open
+                revision: 4
+                prepared_at: '2026-12-15T12:00:00Z'
+                opened_at: '2026-12-15T12:05:00Z'
+                updated_at: '2026-12-15T12:15:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/till-sessions/{session}:
+    get:
+      operationId: get_api_v1_till_sessions_session
+      tags: [Payments]
+      summary: Read one cashier session
+      description: Returns one till session. The session's cashier reads it without the float; a till supervisor reads it with the float. Another cashier or any other caller receives 403 role_missing and a missing session answers 404.
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-access-policy:
+        roles: [cashier, till_supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The session's cashier reads their session without the float; a till supervisor reads it with the float; other callers receive 403 role_missing.
+      responses:
+        '200':
+          description: Cashier session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TillSession' }
+              example:
+                reference: tillsession-example1234
+                till: till-example1234
+                supervisor: principal-till-supervisor
+                cashier: principal-cashier
+                float: '250.00'
+                state: open
+                revision: 2
+                prepared_at: '2026-12-15T12:00:00Z'
+                opened_at: '2026-12-15T12:05:00Z'
+                updated_at: '2026-12-15T12:05:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-instructions:
     get:
@@ -17439,6 +17691,50 @@ components:
         due_date: { type: string, format: date }
         capital: { type: string }
         interest: { type: string }
+    Till:
+      type: object
+      required: [reference, office, created_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        office: { type: string }
+        created_at: { type: string, format: date-time }
+    CreateTillRequest:
+      type: object
+      additionalProperties: false
+      properties: {}
+    TillSession:
+      type: object
+      required: [reference, till, supervisor, state, revision, prepared_at, updated_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        till: { type: string }
+        supervisor: { type: string }
+        cashier: { type: string, description: Cashier who opened the session. }
+        float: { type: string, description: Opening float prepared by the supervisor; omitted from cashier answers. }
+        state: { type: string, enum: [prepared, open, suspended] }
+        suspension_cause: { type: string, enum: [manual, logout, forced] }
+        revision: { type: integer, minimum: 1 }
+        prepared_at: { type: string, format: date-time }
+        opened_at: { type: string, format: date-time }
+        suspended_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PrepareTillSessionRequest:
+      type: object
+      required: [float]
+      additionalProperties: false
+      properties:
+        float: { type: string, description: Non-negative opening float at the pack currency scale. }
+    SuspendTillSessionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        cause: { type: string, enum: [manual, logout, forced], description: 'Manual suspension, suspension on logout, or a supervisor force close.' }
+    TillSessionTransitionRequest:
+      type: object
+      additionalProperties: false
+      properties: {}
     PaymentJob:
       type: object
       required: [id, kind, cutoff, state, processed, failed, checkpoint, started_at, revision]
@@ -17655,6 +17951,8 @@ components:
         - budget_version_stale
         - credit_reserved
         - mode_sunset
+        - till_already_open
+        - cashier_has_open_till
         - journal_lock_active
         - statement_already_loaded
         - statement_sequence_incomplete
@@ -17862,6 +18160,7 @@ components:
         - approval_level_missing
         - simulated_sender_disabled
         - separation_of_duties
+        - supervisor_is_cashier
     Choice:
       type: object
       required: [code, label]
