@@ -47,7 +47,6 @@ func tillCloseService(t *testing.T) (*Store, *countrypack.Pack, clock.Clock, *Ti
 }
 
 func tillCloseOpenSession(t *testing.T, svc *TillService, supervisor, cashier auth.Principal,
-	float string,
 ) string {
 	t.Helper()
 	ctx := t.Context()
@@ -56,7 +55,7 @@ func tillCloseOpenSession(t *testing.T, svc *TillService, supervisor, cashier au
 		t.Fatalf("create till: %v", err)
 	}
 	prepared, err := svc.PrepareSession(ctx, supervisor, tillCloseRequestID, till.Reference,
-		PrepareTillSessionRequest{Float: float})
+		PrepareTillSessionRequest{Float: tillCloseFloat})
 	if err != nil {
 		t.Fatalf("prepare session: %v", err)
 	}
@@ -162,7 +161,7 @@ func assertTillCashierBlind(t *testing.T, rec *httptest.ResponseRecorder) TillSe
 func TestTillCloseBlindVarianceRecordsShortage(t *testing.T) {
 	t.Parallel()
 	st, pack, c, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	tillCloseCashPayment(t, st, pack, c, session, tillCloseCash300, 1)
 	rec := tillCloseCall(t, h, tillCashier(tillCashierID), TillSessionClosePath, session,
 		tillCloseRequestBody(tillCloseShortCount, "5.00"))
@@ -177,7 +176,7 @@ func TestTillCloseBlindVarianceRecordsShortage(t *testing.T) {
 		supervisor.Float != tillCloseFloat || supervisor.State != string(TillSessionStateClosedBlind) {
 		t.Fatalf("supervisor session = %+v, %v", supervisor, err)
 	}
-	assertTillShortageRow(t, st, session, tillCloseTen)
+	assertTillShortageRow(t, st, session)
 	if got := tillHistoryCount(t, st, tillSessionTargetKind, tillSessionClosedBlindAction); got != 1 {
 		t.Fatalf("close history rows = %d, want 1", got)
 	}
@@ -189,7 +188,7 @@ func TestTillCloseBlindVarianceRecordsShortage(t *testing.T) {
 	}
 }
 
-func assertTillShortageRow(t *testing.T, st *Store, session, wantAmount string) {
+func assertTillShortageRow(t *testing.T, st *Store, session string) {
 	t.Helper()
 	var cashier, amount, state, voucher, recovery string
 	var settled *string
@@ -199,7 +198,7 @@ func assertTillShortageRow(t *testing.T, st *Store, session, wantAmount string) 
 	if err != nil {
 		t.Fatalf("load shortage: %v", err)
 	}
-	if cashier != tillCashierID || amount != wantAmount ||
+	if cashier != tillCashierID || amount != tillCloseTen ||
 		state != tillShortageStateOpen || voucher != "" || recovery != "" || settled != nil {
 		t.Fatalf("shortage = cashier=%s amount=%s state=%s voucher=%s recovery=%s settled=%v",
 			cashier, amount, state, voucher, recovery, settled)
@@ -209,7 +208,7 @@ func assertTillShortageRow(t *testing.T, st *Store, session, wantAmount string) 
 func TestTillCloseValidationAndAuthorization(t *testing.T) {
 	t.Parallel()
 	st, _, _, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	for _, tc := range []struct {
 		name, body, reason, pointer string
 	}{
@@ -228,7 +227,7 @@ func TestTillCloseValidationAndAuthorization(t *testing.T) {
 		tillCloseRequestBody(tillCloseFloat, ""))
 	assertTillProblem(t, rec, http.StatusForbidden, string(domain.ReasonRoleMissing), tillRolesPointer)
 	assertTillOpenAfterRefusal(t, st, session)
-	prepared := tillClosePreparedSession(t, svc, tillSupervisor())
+	prepared := tillClosePreparedSession(t, svc)
 	rec = tillCloseCall(t, h, tillCashier(tillCashierID), TillSessionClosePath, prepared,
 		tillCloseRequestBody(tillCloseFloat, ""))
 	assertTillProblem(t, rec, http.StatusConflict, string(domain.ReasonInvalidState), tillStatePointer)
@@ -245,9 +244,10 @@ func TestTillCloseValidationAndAuthorization(t *testing.T) {
 	}
 }
 
-func tillClosePreparedSession(t *testing.T, svc *TillService, supervisor auth.Principal) string {
+func tillClosePreparedSession(t *testing.T, svc *TillService) string {
 	t.Helper()
 	ctx := t.Context()
+	supervisor := tillSupervisor()
 	till, err := svc.CreateTill(ctx, supervisor, tillCloseRequestID)
 	if err != nil {
 		t.Fatalf("create till: %v", err)
@@ -276,7 +276,7 @@ func TestTillCloseSupervisorCannotOperateAsCashier(t *testing.T) {
 	t.Parallel()
 	_, _, _, svc, h := tillCloseService(t)
 	supervisor := tillBothRoles(tillTestBothID)
-	session := tillCloseOpenSession(t, svc, supervisor, tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, supervisor, tillCashier(tillCashierID))
 	rec := tillCloseCall(t, h, supervisor, TillSessionClosePath, session,
 		tillCloseRequestBody(tillCloseFloat, ""))
 	assertTillProblem(t, rec, http.StatusForbidden,
@@ -287,7 +287,7 @@ func TestTillReconcileSupervisorMustDifferFromCashier(t *testing.T) {
 	t.Parallel()
 	_, _, _, svc, h := tillCloseService(t)
 	cashier := tillBothRoles(tillCashierID)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), cashier, tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), cashier)
 	rec := tillCloseCall(t, h, cashier, TillSessionClosePath, session,
 		tillCloseRequestBody(tillCloseFloat, ""))
 	assertTillCashierBlind(t, rec)
@@ -301,7 +301,7 @@ func TestTillReconcileSupervisorMustDifferFromCashier(t *testing.T) {
 func TestTillReconcileRequiresClosedSession(t *testing.T) {
 	t.Parallel()
 	_, _, _, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	rec := tillCloseCall(t, h, tillSupervisor(), TillSessionReconciliationPath, session, tillCloseEmpty)
 	assertTillProblem(t, rec, http.StatusConflict, string(domain.ReasonInvalidState), tillStatePointer)
 	rec = tillCloseCall(t, h, tillSupervisor(), TillSessionReconciliationPath, tillTestMissing, tillCloseEmpty)
@@ -311,7 +311,7 @@ func TestTillReconcileRequiresClosedSession(t *testing.T) {
 func TestTillReconcileClearsCashAndCardPayments(t *testing.T) {
 	t.Parallel()
 	st, pack, c, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	cashOne := tillCloseCashPayment(t, st, pack, c, session, "100.00", 1)
 	cashTwo := tillCloseCashPayment(t, st, pack, c, session, "200.00", 2)
 	card := tillClosePayment(t, st, pack, c, tillClosePaymentSpec{
@@ -373,7 +373,7 @@ func TestTillReconcileClearsCashAndCardPayments(t *testing.T) {
 func TestTillReconcileShortageSettlesWithRecoveryCode(t *testing.T) {
 	t.Parallel()
 	st, pack, c, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	tillCloseCashPayment(t, st, pack, c, session, tillCloseCash300, 1)
 	rec := tillCloseCall(t, h, tillCashier(tillCashierID), TillSessionClosePath, session,
 		tillCloseRequestBody(tillCloseShortCount, ""))
@@ -414,7 +414,7 @@ func assertTillShortageSettled(t *testing.T, st *Store, session string) {
 func TestTillReconcileSurplusRecordsSurplusCode(t *testing.T) {
 	t.Parallel()
 	st, pack, c, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	tillCloseCashPayment(t, st, pack, c, session, tillCloseCash300, 1)
 	rec := tillCloseCall(t, h, tillCashier(tillCashierID), TillSessionClosePath, session,
 		tillCloseRequestBody(tillCloseSurplusCnt, ""))
@@ -466,7 +466,7 @@ func TestTillReconcileRequiresPackCodes(t *testing.T) {
 			t.Parallel()
 			st, pack, c, svc, h := tillCloseService(t)
 			session := tillCloseOpenSession(t, svc, tillSupervisor(),
-				tillCashier(tillCashierID), tillCloseFloat)
+				tillCashier(tillCashierID))
 			tillCloseCashPayment(t, st, pack, c, session, tillCloseCash300, 1)
 			rec := tillCloseCall(t, h, tillCashier(tillCashierID), TillSessionClosePath,
 				session, tillCloseRequestBody(tc.counted, ""))
@@ -484,7 +484,7 @@ func TestTillReconcileRequiresPackCodes(t *testing.T) {
 func TestTillReconcileRequiresShortageRow(t *testing.T) {
 	t.Parallel()
 	st, _, _, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	if _, err := st.Exec(t.Context(), `UPDATE payments.till_session
 		SET state = 'closed_blind', counted_cash = '40.00', counted_cheques = '0.00',
 		    variance = '-10.00', closed_at = now(), updated_at = now(),
@@ -500,7 +500,7 @@ func TestTillReconcileRequiresShortageRow(t *testing.T) {
 func TestTillReconcileRefusesSettledShortage(t *testing.T) {
 	t.Parallel()
 	st, pack, c, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	tillCloseCashPayment(t, st, pack, c, session, tillCloseCash300, 1)
 	rec := tillCloseCall(t, h, tillCashier(tillCashierID), TillSessionClosePath, session,
 		tillCloseRequestBody(tillCloseShortCount, ""))
@@ -516,7 +516,7 @@ func TestTillReconcileRefusesSettledShortage(t *testing.T) {
 func TestTillCloseSuspendedSession(t *testing.T) {
 	t.Parallel()
 	st, _, _, svc, h := tillCloseService(t)
-	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID), tillCloseFloat)
+	session := tillCloseOpenSession(t, svc, tillSupervisor(), tillCashier(tillCashierID))
 	if _, err := svc.SuspendSession(t.Context(), tillCashier(tillCashierID), tillCloseRequestID,
 		session, SuspendTillSessionRequest{Cause: tillCauseManual}); err != nil {
 		t.Fatalf("suspend session: %v", err)
