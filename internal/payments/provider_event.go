@@ -45,6 +45,8 @@ const (
 // Providers may include further fields; the whole body is stored.
 type ProviderCallbackRequest struct {
 	ProviderReference string `json:"provider_reference"`
+	EndToEndID        string `json:"end_to_end_id,omitempty"`
+	EntryReference    string `json:"entry_reference,omitempty"`
 	Amount            string `json:"amount"`
 	Channel           string `json:"channel,omitempty"`
 	PaymentReference  string `json:"payment_reference,omitempty"`
@@ -69,6 +71,8 @@ type providerEvent struct {
 }
 
 type parsedProviderCallback struct {
+	EndToEndID        string
+	EntryReference    string
 	ProviderReference string
 	AmountMinor       int64
 	CanonicalBody     []byte
@@ -171,10 +175,13 @@ func parseProviderCallback(body []byte, pack *countrypack.Pack) (parsedProviderC
 	}
 	paymentRef, _ := object["payment_reference"].(string)
 	payer, _ := object["payer_reference"].(string)
+	id, _ := object[endToEndField].(string)
+	entry, _ := object["entry_reference"].(string)
 	return parsedProviderCallback{
 		ProviderReference: reference, AmountMinor: amountMinor, CanonicalBody: canonical,
 		Channel: strings.TrimSpace(channel), PaymentReference: strings.TrimSpace(paymentRef),
 		PayerReference: strings.TrimSpace(payer),
+		EndToEndID:     strings.TrimSpace(id), EntryReference: strings.TrimSpace(entry),
 	}, nil
 }
 

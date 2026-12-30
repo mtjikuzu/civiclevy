@@ -92,6 +92,7 @@ info:
     - `batch_already_loaded`
     - `payment_reference_expired`
     - `order_closed`
+    - `channel_not_in_effect`
     - `work_in_flight`
     - `family_already_real`
     - `family_not_switched`
@@ -9810,6 +9811,37 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-orders/{order}/initiations:
+    post:
+      operationId: post_api_v1_payment_orders_order_initiations
+      tags: [Payments]
+      summary: Prepare a bank transfer for a payment order
+      description: Uses the order amount and reference and the active open banking channel's collection account. Supply no body. An expired reference returns 409 payment_reference_expired, a closed or unpayable order returns 409 order_closed and an inactive channel returns 409 channel_not_in_effect. Supports Idempotency-Key.
+      parameters:
+        - { name: order, in: path, required: true, schema: { type: string }, example: RF61EXV00017 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: owner_or_staff_scoped
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Callers who may read the order may prepare a bank transfer for its full amount.
+      responses:
+        '200':
+          description: Bank transfer link and text to encode as a QR code
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentInitiation' }
+              example:
+                link: 'paybybank:transfer?amount=1200.00&bank_account=collections&currency=example&end_to_end_id=PBI-TX501&reference=RF61EXV00017'
+                qr_payload: 'paybybank:transfer?amount=1200.00&bank_account=collections&currency=example&end_to_end_id=PBI-TX501&reference=RF61EXV00017'
+                end_to_end_id: PBI-TX501
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-orders/{order}/payment:
     post:
@@ -20929,11 +20961,20 @@ components:
         reason: { type: string }
         alerted_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+    PaymentInitiation:
+      type: object
+      required: [link, qr_payload, end_to_end_id]
+      additionalProperties: false
+      properties:
+        link: { type: string, description: Bank transfer URI. }
+        qr_payload: { type: string, description: Bank transfer text for a QR encoder. }
+        end_to_end_id: { type: string, description: Transfer identifier assigned by Payments. }
     PaymentOrder:
       type: object
       required: [reference, kind, state, liability_reference, account_reference, registration_reference, tax_type, currency, amount, open_by_component, due_date, revision, created_at, updated_at]
       properties:
         reference: { type: string, description: Payment reference number with a check digit. }
+        end_to_end_id: { type: string, description: Identifier of the most recent bank transfer initiation. }
         kind: { type: string }
         state: { type: string, enum: [issued, part_paid, paid, cancelled, expired] }
         liability_reference: { type: string }
@@ -20998,6 +21039,8 @@ components:
       required: [provider_reference, amount]
       additionalProperties: true
       properties:
+        end_to_end_id: { type: string, description: Transfer identifier returned by an open banking initiation. }
+        entry_reference: { type: string, description: Bank entry for this transfer if different from the provider reference. }
         provider_reference: { type: string, minLength: 1, description: 'Provider transaction reference, unique within the provider.' }
         amount: { type: string, description: Positive amount at the pack scale. }
         channel: { type: string, minLength: 1, description: 'A configured channel code for this provider. Defaults to its first channel in effect on the value day, or its first configured channel when none is in effect. A channel outside its dates is still recorded and its cleared evidence carries no target.' }
@@ -21295,6 +21338,7 @@ components:
         - batch_already_loaded
         - payment_reference_expired
         - order_closed
+        - channel_not_in_effect
         - work_in_flight
         - family_already_real
         - family_not_switched

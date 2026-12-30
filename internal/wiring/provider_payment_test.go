@@ -55,11 +55,16 @@ func TestProviderCallbackBadCheckDigitsPostToSuspense(t *testing.T) {
 func postBankCallback(t *testing.T, handler http.Handler, svc *Services, entry, reference string) {
 	t.Helper()
 	body := fmt.Sprintf(`{"provider_reference":%q,"amount":"50.00","payment_reference":%q}`, entry, reference)
+	postSignedCallback(t, handler, svc, "example_bank", body)
+}
+
+func postSignedCallback(t *testing.T, handler http.Handler, svc *Services, provider, body string) {
+	t.Helper()
 	timestamp := strconv.FormatInt(svc.Clock.Now().Unix(), 10)
 	mac := hmac.New(sha256.New, []byte("wiring-callback-key"))
 	mac.Write([]byte(timestamp + "." + body))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
-		"/api/v1/payment-providers/example_bank/callbacks", strings.NewReader(body))
+		"/api/v1/payment-providers/"+provider+"/callbacks", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(payments.CallbackTimestampHeader, timestamp)
 	req.Header.Set(payments.CallbackSignatureHeader, hex.EncodeToString(mac.Sum(nil)))

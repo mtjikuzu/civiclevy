@@ -72,7 +72,7 @@ func paymentOrderRoutes(st, accountingStore *store.Store,
 	if st == nil || pack == nil || c == nil || registry == nil {
 		return nil
 	}
-	var options []paymentsmodule.PaymentOrderOption
+	options := []paymentsmodule.PaymentOrderOption{paymentsmodule.WithPaymentInitiator(paymentsmodule.LocalPaymentInitiator{})}
 	if accountingStore != nil {
 		options = append(options, paymentsmodule.WithPaymentOrderPlanFacts(
 			paymentOrderPlanFacts{query: accounting.PlanFactsQuery{Store: accountingStore, Pack: pack}}))
@@ -83,6 +83,7 @@ func paymentOrderRoutes(st, accountingStore *store.Store,
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PaymentOrdersPath, handler),
 		server.WithRoute(paymentsmodule.PaymentOrderPaymentPath, handler),
+		server.WithRoute(paymentsmodule.PaymentOrderInitiationsPath, handler),
 		server.WithRoute(paymentsmodule.PaymentOrderCancellationPath, handler),
 		server.WithRoute(paymentsmodule.PaymentOrderPath, handler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, handler),

@@ -146,6 +146,9 @@ func (j *BankLineMatching) matchCredit(ctx context.Context, tx pgx.Tx, cmd payme
 		return bankLineResult{}, err
 	}
 	if found {
+		if row.Part.PartNumber > 1 && row.AmountMinor != line.AmountMinor {
+			return unmatchedLine(string(domain.ReasonPaymentReferenceConflict)), nil
+		}
 		result, shouldClear := line.confirm(row, cmd.cleared)
 		if shouldClear {
 			_, err = j.service.clearPaymentTx(ctx, tx, row, clearCommand{
@@ -155,12 +158,33 @@ func (j *BankLineMatching) matchCredit(ctx context.Context, tx pgx.Tx, cmd payme
 		return result, err
 	}
 
+	return j.newBankCredit(ctx, tx, cmd, identity, line)
+}
+
+func (j *BankLineMatching) newBankCredit(ctx context.Context, tx pgx.Tx, cmd paymentCommand,
+	identity paymentIdentity, line StatementLine,
+) (bankLineResult, error) {
+	account := identity.BankAccount
 	ref, result := line.reference(j.matcher, false)
+	transfer, err := lookupInitiation(ctx, tx, line.EntryReference)
+	if err != nil {
+		return bankLineResult{}, err
+	}
+	if transfer.order != "" {
+		if !transfer.matches(account, ref, line.AmountMinor) {
+			return unmatchedLine(string(domain.ReasonPaymentReferenceConflict)), nil
+		}
+		ref = transfer.order
+	}
 	if ref == "" {
 		return result, nil
 	}
 	pack := j.service.pack
-	if pack.PaymentChannelInEffect(countrypack.PaymentChannelBankTransfer, line.ValueOn) {
+	channel := transfer.channel
+	if channel == "" {
+		channel = countrypack.PaymentChannelBankTransfer
+	}
+	if pack.PaymentChannelInEffect(channel, line.ValueOn) {
 		if reason, err := j.checkBankOrder(ctx, tx, line, ref); err != nil || reason != "" {
 			return unmatchedLine(reason), err
 		}
@@ -169,7 +193,7 @@ func (j *BankLineMatching) matchCredit(ctx context.Context, tx pgx.Tx, cmd payme
 		return unmatchedLine(issues[0].Reason), nil
 	}
 	cmd.value = paymentValue{
-		Channel: countrypack.PaymentChannelBankTransfer, BankAccount: account, ValueOn: line.ValueOn,
+		Channel: channel, BankAccount: account, ValueOn: line.ValueOn,
 		PaymentReference: ref, PayerReference: ref, Currency: pack.Currency, PackVersion: pack.Edition,
 		AmountMinor: line.AmountMinor, FractionalDigits: pack.FractionalDigits,
 		Identity: identity,
@@ -201,7 +225,12 @@ func (j *BankLineMatching) matchSettlement(ctx context.Context, tx pgx.Tx, cmd p
 		return unmatchedLine(issues[0].Reason), nil
 	}
 	var paid Payment
-	err := j.service.recordPaymentTx(ctx, tx, cmd, &paid)
+	var err error
+	if channel.Kind == countrypack.PaymentChannelOpenBanking {
+		err = j.service.recordOpenBanking(ctx, tx, cmd, line.EntryReference, "", &paid)
+	} else {
+		err = j.service.recordPaymentTx(ctx, tx, cmd, &paid)
+	}
 	if conflict, ok := errors.AsType[domain.ConflictError](err); ok {
 		switch reason := conflict.Conflict().Reason; reason {
 		case domain.ReasonPaymentReferenceConflict, domain.ReasonInvalidState, domain.ReasonChannelNotAllowed:

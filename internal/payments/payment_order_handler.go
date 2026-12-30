@@ -61,13 +61,14 @@ func WithPaymentOrderAccountFacts(facts PaymentOrderAccountFacts) PaymentOrderOp
 }
 
 type paymentOrderHandler struct {
-	db       *Store
-	pack     *countrypack.Pack
-	clock    clock.Clock
-	registry RegistryFacts
-	plans    PaymentOrderPlanFacts
-	accounts PaymentOrderAccountFacts
-	writer   *audit.Writer
+	db        *Store
+	pack      *countrypack.Pack
+	clock     clock.Clock
+	registry  RegistryFacts
+	plans     PaymentOrderPlanFacts
+	accounts  PaymentOrderAccountFacts
+	initiator PaymentInitiator
+	writer    *audit.Writer
 }
 
 // NewPaymentOrderHandler exposes payment order composition and reads.
@@ -83,10 +84,12 @@ func NewPaymentOrderHandler(db *Store, pack *countrypack.Pack, c clock.Clock,
 	}
 	create := idempotency.New(db).Handler(http.HandlerFunc(h.handleCreate))
 	pay := idempotency.New(db).Handler(http.HandlerFunc(h.handlePay))
+	initiate := idempotency.New(db).Handler(http.HandlerFunc(h.handleInitiation))
 	cancel := idempotency.New(db).Handler(http.HandlerFunc(h.handleCancel))
 	mux := httproute.NewMux()
 	mux.Handle(PaymentOrdersPath, h.guardPost(createOrderRole, create.ServeHTTP), httproute.POST(paymentOrderWriteAccess))
 	mux.Handle(PaymentOrderPaymentPath, h.guardPost(payOrderRole, pay.ServeHTTP), httproute.POST(paymentOrderPayAccess))
+	mux.Handle(PaymentOrderInitiationsPath, h.guardPost(createOrderRole, initiate.ServeHTTP), httproute.POST(paymentOrderInitiationAccess))
 	mux.Handle(PaymentOrderCancellationPath, h.guardPost(cancelOrderRole, cancel.ServeHTTP), httproute.POST(paymentOrderCancelAccess))
 	mux.Handle(PaymentOrderPath, h.handleGet, httproute.GET(paymentOrderReadAccess))
 	mux.Handle(AccountPaymentOrdersPath, h.handleList, httproute.GET(paymentOrderReadAccess))

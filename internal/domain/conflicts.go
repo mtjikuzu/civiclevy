@@ -279,7 +279,8 @@ const (
 	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 	ReasonOperatorCannotValidate  Code = "operator_cannot_validate"
 
-	// Public payment reference lookup.
+	// Payment reference lookup and bank initiation.
+	ReasonChannelNotInEffect      Code = "channel_not_in_effect"
 	ReasonPaymentReferenceExpired Code = "payment_reference_expired"
 	ReasonOrderClosed             Code = "order_closed"
 )
@@ -368,7 +369,7 @@ func AllConflictReasons() []Code {
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
 		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonBackfillIncomplete,
-		ReasonPaymentReferenceExpired, ReasonOrderClosed,
+		ReasonPaymentReferenceExpired, ReasonOrderClosed, ReasonChannelNotInEffect,
 	}
 }
 

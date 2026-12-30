@@ -126,13 +126,14 @@ func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
 }
 
 type paymentCommand struct {
-	actor      auth.Principal
-	requestID  string
-	jobRun     string
-	now        time.Time
-	value      paymentValue
-	cleared    bool
-	settlement bool
+	actor       auth.Principal
+	requestID   string
+	jobRun      string
+	now         time.Time
+	value       paymentValue
+	cleared     bool
+	settlement  bool
+	openBanking bool
 }
 
 func (s *PaymentService) insertPayment(ctx context.Context, tx pgx.Tx,

@@ -43,7 +43,7 @@ func fullEnvironment(t *testing.T) map[string]string {
 		"CIVICLEVY_GLEIF_DIR":          t.TempDir(),
 		"CIVICLEVY_CIVIL_DEATH_DIR":    t.TempDir(),
 		"CIVICLEVY_PRACTICE_DIR":       t.TempDir(),
-		PaymentProviderCallbackKeysEnv: `{"example_bank":"wiring-callback-key"}`,
+		PaymentProviderCallbackKeysEnv: `{"example_bank":"wiring-callback-key","example_open_banking":"wiring-callback-key"}`,
 	}
 }
 
