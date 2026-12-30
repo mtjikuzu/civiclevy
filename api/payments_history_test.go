@@ -153,6 +153,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/plans/{}/submission":                               observePlanSubmissionHistory,
 		"POST /api/v1/plans/{}/decision":                                 observePlanDecisionHistory,
 		"POST /api/v1/plans/{}/withdrawal":                               observePlanWithdrawalHistory,
+		"POST /api/v1/plans/{}/terminations":                             observePlanTerminationProposalHistory,
+		"POST /api/v1/plan-terminations/{}/decision":                     observePlanTerminationDecisionHistory,
 		"POST /api/v1/payment-providers/{}/callbacks":                    providerCallbackHistoryScenario,
 		"POST /api/v1/enrichment-answers/{}":                             observeEnrichmentAnswerHistory,
 	}
@@ -1257,6 +1259,7 @@ func countTouristClaimHistory(t *testing.T, env *testEnv, filter, claim string) 
 
 const planHistoryToken = "plan-owner"
 const planHistorySupervisor = "plan-supervisor"
+const planHistoryOfficer = "plan-officer"
 const planHistoryAccount = "taxpayer-payout"
 
 func newPlanHistoryEnv(t *testing.T, arrears string) (*testEnv, string) {
@@ -1264,6 +1267,8 @@ func newPlanHistoryEnv(t *testing.T, arrears string) (*testEnv, string) {
 	env := newTestEnv(t, map[string]auth.Principal{
 		planHistoryToken: {ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}},
 		planHistorySupervisor: {ID: "supervisor-1", Roles: []auth.Role{auth.RoleSupervisor},
+			Office: "A", Offices: []auth.Office{"A"}},
+		planHistoryOfficer: {ID: "payments-officer-history", Roles: []auth.Role{"payments_officer"},
 			Office: "A", Offices: []auth.Office{"A"}},
 	})
 	seedPaymentTaxpayer(t, env)
@@ -1448,6 +1453,59 @@ func observePlanWithdrawalHistory(t *testing.T) bool {
 		"/api/v1/plans/"+reference+"/withdrawal",
 		`{"revision":1,"reason":"No longer needed."}`, http.StatusOK)
 	return planHistoryActionRows(t, env, "plan_withdrawn") == 1
+}
+
+func observePlanTerminationProposalHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPlanHistoryEnv(t, "5000.00")
+	proposePlanTerminationForHistory(t, env, account)
+	return planTerminationHistoryRows(t, env, "plan_termination_proposed") == 1
+}
+
+func observePlanTerminationDecisionHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPlanHistoryEnv(t, "5000.00")
+	reference := proposePlanTerminationForHistory(t, env, account)
+	planHistoryRequest(t, env, planHistorySupervisor,
+		"/api/v1/plan-terminations/"+reference+"/decision",
+		`{"decision":"reject","reason":"Plan is affordable.","revision":1}`, http.StatusOK)
+	return planTerminationHistoryRows(t, env, "plan_termination_rejected") == 1
+}
+
+func proposePlanTerminationForHistory(t *testing.T, env *testEnv, account string) string {
+	t.Helper()
+	planReference := createPlanForHistory(t, env, account, 10)
+	planHistoryRequest(t, env, planHistoryToken,
+		"/api/v1/plans/"+planReference+"/submission", `{"revision":1}`, http.StatusOK)
+	// Activation needs the ledger's booked instalment references; this
+	// scenario drives only the termination history routes.
+	if _, err := env.payments.Exec(t.Context(), `UPDATE payments.plan
+		SET state = 'active',
+		    instalment_liability_references = ARRAY(SELECT 'LIAB-HIST-' || g
+		        FROM generate_series(1, term_months) g),
+		    revision = revision + 1, updated_at = $2
+		WHERE reference = $1`, planReference, env.clock.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	response := planHistoryRequest(t, env, planHistoryOfficer,
+		"/api/v1/plans/"+planReference+"/terminations", `{}`, http.StatusCreated)
+	var proposed struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.Unmarshal([]byte(response), &proposed); err != nil || proposed.Reference == "" {
+		t.Fatalf("propose plan termination = %s, %v", response, err)
+	}
+	return proposed.Reference
+}
+
+func planTerminationHistoryRows(t *testing.T, env *testEnv, action string) int {
+	t.Helper()
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'plan_termination' AND action = $1`, action).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
 }
 
 func observeTouristClaimHistory(t *testing.T) bool {

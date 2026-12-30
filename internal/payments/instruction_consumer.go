@@ -35,6 +35,7 @@ type InstructionAnswer struct {
 	SetOffs                       []paymentcontract.LiabilityAmount
 	NetResidual                   string
 	VoucherNumber                 string
+	AcceleratedAmount             string
 	Standalone                    bool
 	Offsets                       []AgencyOffset
 }
@@ -153,6 +154,8 @@ func decodeInstructionAnswer(event delivery.Event) (InstructionAnswer, bool, err
 		return decodePlanBooked(event)
 	case PlanSettledAction:
 		return decodePlanSettled(event)
+	case PlanUnwoundAction:
+		return decodePlanUnwound(event)
 	case accountingcontract.ActionInstructionApplied:
 		return decodeAppliedAnswer(event)
 	case accountingcontract.ActionInstructionRefused:

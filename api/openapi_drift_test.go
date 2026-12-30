@@ -432,6 +432,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == paymentsmodule.PlansPath ||
+		item.Path == paymentsmodule.PlanTerminationsPath ||
 		item.Path == paymentsmodule.TouristClaimsPath ||
 		item.Path == paymentsmodule.RefundClaimsPath ||
 		item.Path == paymentsmodule.RefundFundingsPath ||
@@ -727,6 +728,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PlanSummary":                       reflect.TypeOf(paymentsmodule.PlanSummary{}),
 		"PlanCover":                         reflect.TypeOf(paymentsmodule.PlanCover{}),
 		"PlanInstalment":                    reflect.TypeOf(paymentsmodule.PlanInstalment{}),
+		"PlanTermination":                   reflect.TypeOf(paymentsmodule.PlanTermination{}),
 		"RefundClaimSetOff":                 reflect.TypeOf(paymentsmodule.RefundClaimSetOff{}),
 		"RefundClaimPayout":                 reflect.TypeOf(paymentsmodule.RefundClaimPayout{}),
 		"RefundClaimSummary":                reflect.TypeOf(paymentsmodule.RefundClaimSummary{}),
@@ -944,6 +946,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PlanSubmissionRequest":                 {reflect.TypeOf(paymentsmodule.PlanSubmissionRequest{}), nil},
 		"PlanDecisionRequest":                   {reflect.TypeOf(paymentsmodule.PlanDecisionRequest{}), []string{"decision"}},
 		"PlanWithdrawalRequest":                 {reflect.TypeOf(paymentsmodule.PlanWithdrawalRequest{}), nil},
+		"PlanTerminationRequest":                {reflect.TypeOf(paymentsmodule.PlanTerminationRequest{}), nil},
+		"PlanTerminationDecisionRequest":        {reflect.TypeOf(paymentsmodule.PlanTerminationDecisionRequest{}), []string{"decision"}},
 		"ProviderCallbackRequest":               {reflect.TypeOf(paymentsmodule.ProviderCallbackRequest{}), []string{"provider_reference", "amount"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
@@ -1341,12 +1345,20 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.PlanStateDraft, paymentsmodule.PlanStatePendingApproval,
 		paymentsmodule.PlanStateApproved, paymentsmodule.PlanStateActivating,
 		paymentsmodule.PlanStateActive, paymentsmodule.PlanStateInGrace,
+		paymentsmodule.PlanStateTerminating,
 		paymentsmodule.PlanStateCompleted, paymentsmodule.PlanStateTerminated,
 		paymentsmodule.PlanStateRejected, paymentsmodule.PlanStateWithdrawn,
 	}
 	assertEnum(t, spec, "Plan", "state", planStates)
 	assertEnum(t, spec, "PlanSummary", "state", planStates)
 	assertEnum(t, spec, "PlanDecisionRequest", "decision", []string{
+		paymentsmodule.PlanDecisionApprove, paymentsmodule.PlanDecisionReject,
+	})
+	assertEnum(t, spec, "PlanTermination", "state", []string{
+		paymentsmodule.PlanTerminationProposed, paymentsmodule.PlanTerminationApproved,
+		paymentsmodule.PlanTerminationRejected, paymentsmodule.PlanTerminationCancel,
+	})
+	assertEnum(t, spec, "PlanTerminationDecisionRequest", "decision", []string{
 		paymentsmodule.PlanDecisionApprove, paymentsmodule.PlanDecisionReject,
 	})
 	assertEnum(t, spec, "ProviderCallbackReceipt", "state", []string{paymentsmodule.ProviderEventRecorded})

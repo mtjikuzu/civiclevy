@@ -47,6 +47,10 @@ func NewPlanHandler(svc *PlanService) http.Handler {
 	mux.Handle(PlanSubmissionPath, h.handleSubmit, httproute.POST(planOwnerAccess))
 	mux.Handle(PlanDecisionPath, h.handleDecision, httproute.POST(planDecisionAccess))
 	mux.Handle(PlanWithdrawalPath, h.handleWithdraw, httproute.POST(planOwnerAccess))
+	mux.Handle(PlanTerminationsPath, h.handleProposeTermination,
+		httproute.POST(planTerminationProposeAccess))
+	mux.Handle(PlanTerminationDecisionPath, h.handleTerminationDecision,
+		httproute.POST(planTerminationDecisionAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 	})

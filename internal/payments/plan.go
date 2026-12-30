@@ -19,12 +19,14 @@ import (
 
 // Plan request API paths.
 const (
-	PlansPath          = "/api/v1/taxpayer-accounts/{account}/plans"
-	TaxpayerPlansPath  = "/api/v1/taxpayers/{taxpayer_reference}/plans"
-	PlanPath           = "/api/v1/plans/{plan}"
-	PlanSubmissionPath = "/api/v1/plans/{plan}/submission"
-	PlanDecisionPath   = "/api/v1/plans/{plan}/decision"
-	PlanWithdrawalPath = "/api/v1/plans/{plan}/withdrawal"
+	PlansPath                   = "/api/v1/taxpayer-accounts/{account}/plans"
+	TaxpayerPlansPath           = "/api/v1/taxpayers/{taxpayer_reference}/plans"
+	PlanPath                    = "/api/v1/plans/{plan}"
+	PlanSubmissionPath          = "/api/v1/plans/{plan}/submission"
+	PlanDecisionPath            = "/api/v1/plans/{plan}/decision"
+	PlanWithdrawalPath          = "/api/v1/plans/{plan}/withdrawal"
+	PlanTerminationsPath        = "/api/v1/plans/{plan}/terminations"
+	PlanTerminationDecisionPath = "/api/v1/plan-terminations/{termination}/decision"
 )
 
 // Plan lifecycle states, decisions and event identifiers.
@@ -35,6 +37,7 @@ const (
 	PlanStateActivating      = "activating"
 	PlanStateActive          = "active"
 	PlanStateInGrace         = "in_grace"
+	PlanStateTerminating     = "terminating"
 	PlanStateCompleted       = "completed"
 	PlanStateTerminated      = "terminated"
 	PlanStateRejected        = "rejected"
@@ -59,6 +62,18 @@ const (
 	SchemaPlanBooked    = "PlanBooked"
 	PlanSettledAction   = "plan_settled"
 	SchemaPlanSettled   = "PlanSettled"
+	PlanUnwoundAction   = "plan_unwound"
+	SchemaPlanUnwound   = "PlanUnwound"
+
+	PlanTerminatedAction    = "plan_terminated"
+	SchemaPlanTerminated    = "PlanTerminated"
+	PlanDefaultedAction     = "plan_defaulted"
+	PlanDefaultedType       = paymentcontract.TypePrefix + PlanDefaultedAction
+	SchemaPlanDefaulted     = "PlanDefaulted"
+	PlanTerminationProposed = "proposed"
+	PlanTerminationApproved = "approved"
+	PlanTerminationRejected = "rejected"
+	PlanTerminationCancel   = "cancelled"
 
 	PlanInstalmentReminderAction = "plan_instalment_reminder"
 	PlanInstalmentReminderType   = paymentcontract.TypePrefix + PlanInstalmentReminderAction
@@ -111,6 +126,14 @@ const (
 	planActionCompleted    = PlanCompletedAction
 	planActionInGrace      = PlanInGraceAction
 	planActionGraceCleared = "plan_grace_cleared"
+
+	planActionTerminating          = "plan_terminating"
+	planActionTerminated           = PlanTerminatedAction
+	planActionTerminationCancelled = "plan_termination_cancelled"
+	planActionTerminationProposed  = "plan_termination_proposed"
+	planActionTerminationApproved  = "plan_termination_approved"
+	planActionTerminationRejected  = "plan_termination_rejected"
+	planActionTerminationVoted     = "plan_termination_voted"
 )
 
 // Plan history field names.
@@ -128,6 +151,7 @@ const (
 	planFieldAcceptanceEvidence = "acceptance_evidence_sha256"
 	planFieldCover              = "cover"
 	planFieldSchedule           = "schedule"
+	planFieldAccelerated        = "accelerated_amount"
 )
 
 // PlanRequest asks to save a plan simulation as a draft request.
@@ -287,6 +311,23 @@ type PlanReduced struct {
 	Instalments        []PlanInstalment `json:"instalments"`
 }
 
+// PlanDefaulted announces that a plan passed grace with an unsettled
+// instalment and a termination opened.
+type PlanDefaulted struct {
+	domain.PayloadSchema
+	Reference             string `json:"reference"`
+	AccountReference      string `json:"account_reference"`
+	RegistrationReference string `json:"registration_reference"`
+	TaxpayerReference     string `json:"taxpayer_reference"`
+	TaxType               string `json:"tax_type"`
+	Currency              string `json:"currency"`
+	InstalmentNumber      int    `json:"instalment_number"`
+	DueDate               string `json:"due_date"`
+	Amount                string `json:"amount"`
+	GraceUntil            string `json:"grace_until"`
+	DefaultedOn           string `json:"defaulted_on"`
+}
+
 type validatedPlanRequest struct {
 	input                    planSimulationInput
 	acceptanceEvidenceSHA256 string
@@ -442,18 +483,25 @@ func planStateTransition(state, action string) (string, error) {
 	}
 	switch action {
 	case planActionWithdrawn:
-		if state != PlanStateDraft && state != PlanStatePendingApproval {
-			return "", planInvalidState()
-		}
-		return PlanStateWithdrawn, nil
+		return planStateOneOf(state, PlanStateWithdrawn, PlanStateDraft, PlanStatePendingApproval)
 	case planActionCompleted:
-		if state != PlanStateActive && state != PlanStateInGrace {
-			return "", planInvalidState()
-		}
-		return PlanStateCompleted, nil
+		return planStateOneOf(state, PlanStateCompleted, PlanStateActive, PlanStateInGrace)
+	case planActionTerminating:
+		return planStateOneOf(state, PlanStateTerminating, PlanStateActive, PlanStateInGrace)
+	case planActionTerminationCancelled:
+		return planStateOneOf(state, PlanStateActive, PlanStateTerminating)
+	case planActionTerminated:
+		return planStateOneOf(state, PlanStateTerminated, PlanStateTerminating)
 	default:
 		return "", planInvalidState()
 	}
+}
+
+func planStateOneOf(state, next string, allowed ...string) (string, error) {
+	if !slices.Contains(allowed, state) {
+		return "", planInvalidState()
+	}
+	return next, nil
 }
 
 func planNextState(state, from, to string) (string, error) {

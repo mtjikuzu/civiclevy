@@ -220,7 +220,7 @@ func TestPlanAnswerHandlersRequireStoreAndClock(t *testing.T) {
 		{"no store", nil, c},
 		{"no clock", &Store{}, nil},
 	} {
-		for _, action := range []string{PlanActivatedAction, PlanSettledAction} {
+		for _, action := range []string{PlanActivatedAction, PlanSettledAction, PlanUnwoundAction} {
 			handler := PlanAnswerHandlers(tc.store, tc.clock)[action]
 			if err := handler(t.Context(), nil, InstructionAnswer{}); !errors.Is(err, domain.ErrUnavailable) {
 				t.Fatalf("%s %s handler = %v", tc.name, action, err)

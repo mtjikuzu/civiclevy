@@ -637,7 +637,13 @@ func (s *PlanService) authorizeRejection(ctx context.Context, tx pgx.Tx,
 	if row.ApprovalID <= 0 {
 		return planNoApprovalReview()
 	}
-	review, pin, err := loadApprovalForUpdate(ctx, tx, row.ApprovalID)
+	return authorizeApprovalRejection(ctx, tx, row.ApprovalID, actor)
+}
+
+func authorizeApprovalRejection(ctx context.Context, tx pgx.Tx,
+	approvalID int64, actor auth.Principal,
+) error {
+	review, pin, err := loadApprovalForUpdate(ctx, tx, approvalID)
 	if err != nil {
 		return err
 	}

@@ -27,5 +27,7 @@ func planRoutes(st, accountingStore, filingStore *store.Store,
 		server.WithRoute(paymentsmodule.PlanSubmissionPath, handler),
 		server.WithRoute(paymentsmodule.PlanDecisionPath, handler),
 		server.WithRoute(paymentsmodule.PlanWithdrawalPath, handler),
+		server.WithRoute(paymentsmodule.PlanTerminationsPath, handler),
+		server.WithRoute(paymentsmodule.PlanTerminationDecisionPath, handler),
 	}
 }

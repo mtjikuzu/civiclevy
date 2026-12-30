@@ -197,7 +197,9 @@
       {"kind": "late_registration", "formula": "fixed", "capAmount": "500",
        "rates": [{"id": "late-registration", "from": "2026-01-01", "value": "500"}]},
       {"kind": "underpayment", "formula": "percent_of_tax", "capRatio": "1",
-       "rates": [{"id": "underpayment", "from": "2026-01-01", "value": "0.10"}]}
+       "rates": [{"id": "underpayment", "from": "2026-01-01", "value": "0.10"}]},
+      {"kind": "plan_termination", "formula": "fixed", "capAmount": "200.00",
+       "rates": [{"id": "plan-termination", "from": "2026-01-01", "value": "200.00"}]}
     ],
     "postingRules": [
       {"id": "assess-tax", "kind": "assessment", "debit": "1100", "credit": "4100"},

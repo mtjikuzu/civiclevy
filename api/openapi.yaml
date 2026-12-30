@@ -225,6 +225,7 @@ info:
     - `arrears_above_plan_ceiling`
     - `returns_outstanding`
     - `plan_already_active`
+    - `plan_not_active`
     - `prior_default`
     - `pass_state_refused`
     - `compulsory_registration_state_refused`
@@ -9011,6 +9012,95 @@ paths:
                 revision: 3
                 created_at: '2026-12-15T12:00:00Z'
                 updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/plans/{plan}/terminations:
+    post:
+      operationId: post_api_v1_plans_plan_terminations
+      tags: [Payments]
+      summary: Propose terminating an instalment plan
+      description: Records a termination proposal for an active or in-grace plan and moves the plan to terminating. A Payments officer proposes it; the proposal opens a pinned two-role approval review and the proposer cannot decide it. A caller outside the Payments officer roles receives 403 role_missing and a plan in another state answers 409 plan_not_active.
+      parameters:
+        - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: A Payments officer proposes terminating an active or in-grace plan. The plan must be active or in grace and a caller outside the Payments officer roles receives 403 role_missing; a plan in another state answers 409 plan_not_active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanTerminationRequest' }
+            example: { reason: Arrears remain unpaid after grace. }
+      responses:
+        '201':
+          description: Proposed plan termination
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanTermination' }
+              example:
+                reference: planterm-example
+                plan_reference: plan-example1234
+                state: proposed
+                maker: principal-supervisor-a
+                reason: Arrears remain unpaid after grace.
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/plan-terminations/{termination}/decision:
+    post:
+      operationId: post_api_v1_plan_terminations_termination_decision
+      tags: [Payments]
+      summary: Decide a proposed plan termination
+      description: Approves or rejects a proposed plan termination. The officer must hold the next role pinned by the review, the proposer receives 403 maker_is_approver and a caller outside the next role receives 403 role_not_in_band. Final approval sends plan_terminated with the pack's termination penalty; rejecting returns the plan to active. A plan that is no longer terminating answers 409 plan_not_active.
+      parameters:
+        - { name: termination, in: path, required: true, schema: { type: string }, example: planterm-example }
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: An officer holding the next role pinned by the termination review approves or rejects a proposed termination. The proposer receives 403 maker_is_approver, a caller outside the next role receives 403 role_not_in_band, and a plan that is no longer terminating answers 409 plan_not_active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanTerminationDecisionRequest' }
+            example: { revision: 1, decision: approve, reason: Approved by review. }
+      responses:
+        '200':
+          description: Decided plan termination
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlanTermination' }
+              example:
+                reference: planterm-example
+                plan_reference: plan-example1234
+                state: approved
+                maker: principal-supervisor-a
+                reason: Arrears remain unpaid after grace.
+                decided_by: principal-commissioner-a
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-16T12:00:00Z'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -20390,6 +20480,33 @@ components:
       properties:
         revision: { type: integer, minimum: 1, description: Expected plan revision; omitted skips the check. }
         reason: { type: string, description: Optional reason recorded in history. }
+    PlanTerminationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason: { type: string, description: Optional reason recorded with the termination proposal. }
+    PlanTerminationDecisionRequest:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Expected termination revision; omitted skips the check. }
+        decision: { type: string, enum: [approve, reject], description: Officer decision on the proposed termination. }
+        reason: { type: string, description: Required for reject and recorded with the decision. }
+    PlanTermination:
+      type: object
+      required: [reference, plan_reference, state, maker, revision, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        plan_reference: { type: string }
+        state: { type: string, enum: [proposed, approved, rejected, cancelled] }
+        maker: { type: string }
+        reason: { type: string }
+        decided_by: { type: string }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     Plan:
       type: object
       required: [reference, account_reference, registration_reference, taxpayer_reference, tax_type, currency, track, instalments, method, arrears, down_payment, not_yet_due, accepted_terms, terms_sha256, state, maker, approved_by_system, covered_liabilities, schedule, revision, created_at, updated_at]
@@ -20410,7 +20527,7 @@ components:
         accepted_terms: { type: boolean }
         acceptance_evidence_sha256: { type: string, description: Digest of the evidence of the taxpayer's acceptance when an officer requested the plan. }
         terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
-        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, completed, terminated, rejected, withdrawn] }
+        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, terminating, completed, terminated, rejected, withdrawn] }
         maker: { type: string }
         approved_by_system: { type: boolean }
         decided_by: { type: string }
@@ -20473,7 +20590,7 @@ components:
         accepted_terms: { type: boolean }
         acceptance_evidence_sha256: { type: string, description: Digest of the evidence of the taxpayer's acceptance when an officer requested the plan. }
         terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
-        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, completed, terminated, rejected, withdrawn] }
+        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, terminating, completed, terminated, rejected, withdrawn] }
         maker: { type: string }
         approved_by_system: { type: boolean }
         decided_by: { type: string }
@@ -21121,6 +21238,7 @@ components:
         - arrears_above_plan_ceiling
         - returns_outstanding
         - plan_already_active
+        - plan_not_active
         - prior_default
         - pass_state_refused
         - compulsory_registration_state_refused
