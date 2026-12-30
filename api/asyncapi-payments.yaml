@@ -829,7 +829,7 @@ components:
         remaining: {type: integer, minimum: 1}
     PaymentCleared:
       type: object
-      description: Cleared payment evidence. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component. A non_tax target with a revenue code posts a non-tax receipt against the general ledger only.
+      description: Cleared payment evidence. A payment split across targets sends one message per part, and each part's payment_reference is the recorded payment reference with a hyphen and its part number. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component. A non_tax target with a revenue code posts a non-tax receipt against the general ledger only.
       required: [schema_id, schema_version, payment_reference, amount, currency, value_date, channel, bank_account]
       properties:
         schema_id: {type: string, const: PaymentCleared}

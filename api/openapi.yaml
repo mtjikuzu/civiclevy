@@ -82,6 +82,7 @@ info:
     - `credit_reserved`
     - `mode_sunset`
     - `payment_reference_conflict`
+    - `payment_already_cleared`
     - `till_already_open`
     - `cashier_has_open_till`
     - `operator_licence_expired`
@@ -8608,7 +8609,7 @@ paths:
       operationId: get_api_v1_payments_payment
       tags: [Payments]
       summary: Read one recorded payment
-      description: Returns one payment recorded as received with its channel, bank account, value day, amount, payer reference and arrival identity. Payments staff roles may read it; an unknown reference answers 404 with not_found and other authenticated callers receive 403 with role_missing.
+      description: Returns one payment recorded as received or cleared with its payment reference number, channel, bank account, value day, amount, payer reference and arrival identity. Payments staff roles may read it; an unknown reference answers 404 with not_found and other authenticated callers receive 403 with role_missing.
       parameters:
         - { name: payment, in: path, required: true, schema: { type: string }, example: payment-example-1 }
       x-access-policy:
@@ -8626,6 +8627,7 @@ paths:
               schema: { $ref: '#/components/schemas/Payment' }
               example:
                 reference: payment-example-1
+                payment_reference: ''
                 state: received
                 channel: bank_transfer
                 bank_account: collections
@@ -19659,10 +19661,11 @@ components:
         reason: { type: string, minLength: 1, description: Reason the owner cancels the payment order. }
     Payment:
       type: object
-      required: [reference, state, channel, bank_account, value_on, amount, currency, payer_reference, provider, provider_reference, entry_reference, revision, created_at, updated_at]
+      required: [reference, payment_reference, state, channel, bank_account, value_on, amount, currency, payer_reference, provider, provider_reference, entry_reference, revision, created_at, updated_at]
       properties:
-        reference: { type: string, description: Stable reference of the recorded payment. }
-        state: { type: string, enum: [received] }
+        reference: { type: string, description: 'Stable reference of the recorded payment, also the base of its evidence part references.' }
+        payment_reference: { type: string, description: 'Payment reference number of the order the payment settles, empty when it matches no order.' }
+        state: { type: string, enum: [received, cleared] }
         channel: { type: string, description: Payment channel that received the money. }
         bank_account: { type: string, description: Bank account that settles the payment. }
         value_on: { type: string, format: date, description: Bank value day of the payment. }
@@ -19836,6 +19839,7 @@ components:
         - credit_reserved
         - mode_sunset
         - payment_reference_conflict
+        - payment_already_cleared
         - till_already_open
         - cashier_has_open_till
         - operator_licence_expired

@@ -13,6 +13,7 @@ import (
 
 type storedPayment struct {
 	Reference        string
+	PaymentReference string
 	State            string
 	Channel          string
 	BankAccount      string
@@ -40,9 +41,10 @@ type storedPaymentPart struct {
 }
 
 const (
-	paymentColumns = `p.reference, p.state, p.channel, p.bank_account,
-		p.value_on::text, p.amount_minor, p.currency, p.fractional_digits,
-		p.payer_reference, p.pack_version, p.revision, p.created_at, p.updated_at`
+	paymentColumns = `p.reference, coalesce(p.payment_reference, ''), p.state,
+		p.channel, p.bank_account, p.value_on::text, p.amount_minor, p.currency,
+		p.fractional_digits, p.payer_reference, p.pack_version, p.revision,
+		p.created_at, p.updated_at`
 	paymentPartColumns = `pt.payment_reference, pt.part_number, pt.identity_kind,
 		coalesce(pt.provider, ''), coalesce(pt.provider_reference, ''),
 		coalesce(pt.bank_account, ''), coalesce(pt.entry_reference, ''),
@@ -61,7 +63,7 @@ const (
 func scanStoredPayment(scanner rowScanner) (storedPayment, error) {
 	var out storedPayment
 	err := scanner.Scan(
-		&out.Reference, &out.State, &out.Channel, &out.BankAccount,
+		&out.Reference, &out.PaymentReference, &out.State, &out.Channel, &out.BankAccount,
 		&out.ValueOn, &out.AmountMinor, &out.Currency, &out.FractionalDigits,
 		&out.PayerReference, &out.PackVersion, &out.Revision,
 		&out.CreatedAt, &out.UpdatedAt,
@@ -80,6 +82,20 @@ func loadPaymentByReference(ctx context.Context, db store.DBTX,
 ) (storedPayment, bool, error) {
 	row, err := scanStoredPayment(db.QueryRow(ctx,
 		paymentSelectFrom+paymentByReferenceWhere+paymentPartOrder, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedPayment{}, false, nil
+	}
+	if err != nil {
+		return storedPayment{}, false, err
+	}
+	return row, true, nil
+}
+
+func lockPaymentByReference(ctx context.Context, tx pgx.Tx,
+	reference string,
+) (storedPayment, bool, error) {
+	row, err := scanStoredPayment(tx.QueryRow(ctx,
+		paymentSelectFrom+paymentByReferenceWhere+paymentPartOrder+` FOR UPDATE OF p`, reference))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedPayment{}, false, nil
 	}
@@ -119,15 +135,29 @@ func lockPaymentIdentity(ctx context.Context, tx pgx.Tx, key string) error {
 
 func insertPayment(ctx context.Context, tx pgx.Tx, row storedPayment) error {
 	_, err := tx.Exec(ctx, `INSERT INTO payments.payment
-		(reference, state, channel, bank_account, value_on, amount_minor,
-		 currency, fractional_digits, payer_reference, pack_version,
+		(reference, payment_reference, state, channel, bank_account, value_on,
+		 amount_minor, currency, fractional_digits, payer_reference, pack_version,
 		 revision, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		row.Reference, row.State, row.Channel, row.BankAccount, row.ValueOn,
-		row.AmountMinor, row.Currency, row.FractionalDigits, row.PayerReference,
-		row.PackVersion, row.Revision, row.CreatedAt, row.UpdatedAt)
+		VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6::date, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		row.Reference, row.PaymentReference, row.State, row.Channel, row.BankAccount,
+		row.ValueOn, row.AmountMinor, row.Currency, row.FractionalDigits,
+		row.PayerReference, row.PackVersion, row.Revision, row.CreatedAt, row.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert payment %s: %w", row.Reference, err)
+	}
+	return nil
+}
+
+func updatePaymentCleared(ctx context.Context, tx pgx.Tx, row storedPayment) error {
+	tag, err := tx.Exec(ctx, `UPDATE payments.payment
+		SET state = $2, revision = $3, updated_at = $4
+		WHERE reference = $1 AND revision = $5`,
+		row.Reference, row.State, row.Revision, row.UpdatedAt, row.Revision-1)
+	if err != nil {
+		return fmt.Errorf("update payment %s: %w", row.Reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("update payment %s: revision conflict", row.Reference)
 	}
 	return nil
 }
