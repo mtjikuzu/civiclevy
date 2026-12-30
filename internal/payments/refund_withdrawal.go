@@ -88,9 +88,9 @@ func invalidRefundState() error {
 	return domain.NewConflict(domain.ReasonInvalidState, refundStatePointer, refundInvalidStateDetail)
 }
 
-// close moves an unapproved claim to its terminal state. A submitted or
-// reserved claim still owns a reservation request, so its cancellation must
-// wait for the ledger answer. A verifying claim never had a reservation.
+// close moves an unapproved claim to its terminal state. A claim with a live
+// reservation sends its cancellation and waits for the ledger answer. Only a
+// verifying claim waiting for held credit had no reservation to cancel.
 func (c RefundClaim) waitForHeldCredit() bool {
 	return c.State == refundVerifying && c.CreditReference != ""
 }

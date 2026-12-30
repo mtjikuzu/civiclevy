@@ -6856,7 +6856,7 @@ paths:
       operationId: post_api_v1_refund_claims_claim_withdrawal
       tags: [Payments]
       summary: Withdraw or reject a refund claim before approval
-      description: A claimant withdraws a claim to withdrawn and a refund checker rejects it to rejected. A submitted or reserved claim sends refund_cancelled and keeps blocking another claim until the ledger answers instruction_applied. A verifying claim closes at once without refund_cancelled. An approved or otherwise closed claim answers 409 invalid_state.
+      description: A claimant withdraws a claim to withdrawn and a refund checker rejects it to rejected. A submitted or reserved claim sends refund_cancelled and keeps blocking another claim until the ledger answers instruction_applied. A verifying claim waiting for held credit closes at once without refund_cancelled. An approved or otherwise closed claim answers 409 invalid_state.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
         - { $ref: '#/components/parameters/IdempotencyKey' }

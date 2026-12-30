@@ -1785,9 +1785,9 @@ it to `rejected`. A `submitted` or `reserved` claim sends `refund_cancelled`
 to release its reservation and publishes `refund_claim_decided`. Another
 claim for the same taxpayer answers `409 claim_already_open` until the ledger
 answers that cancellation with `instruction_applied`. Withdrawing a
-`verifying` claim closes it at once without `refund_cancelled`, so another
-claim can be opened immediately. An approved or otherwise closed claim
-answers `409 invalid_state`.
+`verifying` claim waiting for held credit closes it at once without
+`refund_cancelled`, so another claim can be opened immediately. An approved
+or otherwise closed claim answers `409 invalid_state`.
 
 ## Payout accounts
 
