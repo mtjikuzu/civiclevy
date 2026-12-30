@@ -1,0 +1,131 @@
+package payments
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+const (
+	payoutBatchTable       = "payments.payout_batch"
+	payoutInstructionTable = "payments.payout_instruction"
+	payoutBatchColumns     = `reference,state,currency,fractional_digits,total_minor,
+	prepared_by,prepared_at,withdrawn_by,withdrawn_at,revision`
+	payoutInstructionColumns = `batch_reference,line_number,claim_reference,
+	payout_account_reference,end_to_end_id,amount_minor,state,created_at`
+)
+
+func livePayoutBatchClaims(ctx context.Context, db store.DBTX, refs []string) (map[string]bool, error) {
+	rows, err := db.Query(ctx, `SELECT claim_reference FROM `+payoutInstructionTable+`
+		WHERE claim_reference = ANY($1::text[]) AND state <> $2`,
+		refs, PayoutInstructionStateWithdrawn)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]bool, len(refs))
+	for rows.Next() {
+		var claim string
+		if err := rows.Scan(&claim); err != nil {
+			return nil, err
+		}
+		out[claim] = true
+	}
+	return out, rows.Err()
+}
+
+func insertPayoutBatch(ctx context.Context, db store.DBTX, row storedPayoutBatch) (string, error) {
+	var reference string
+	err := db.QueryRow(ctx, `INSERT INTO `+payoutBatchTable+`
+		(state,currency,fractional_digits,total_minor,prepared_by,prepared_at,revision)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		RETURNING reference`,
+		row.State, row.Currency, row.FractionalDigits, row.TotalMinor,
+		row.PreparedBy, row.PreparedAt, row.Revision).Scan(&reference)
+	return reference, err
+}
+
+func insertPayoutInstruction(ctx context.Context, db store.DBTX, row storedPayoutInstruction) error {
+	_, err := db.Exec(ctx, `INSERT INTO `+payoutInstructionTable+`
+		(batch_reference,line_number,claim_reference,payout_account_reference,
+		 end_to_end_id,amount_minor,state,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		row.BatchReference, row.LineNumber, row.ClaimReference,
+		row.PayoutAccountReference, row.EndToEndID, row.AmountMinor, row.State, row.CreatedAt)
+	return err
+}
+
+func loadPayoutBatch(ctx context.Context, db store.DBTX, reference string,
+	lock bool,
+) (storedPayoutBatch, error) {
+	query := `SELECT ` + payoutBatchColumns + ` FROM ` + payoutBatchTable + ` WHERE reference=$1`
+	if lock {
+		query += ` FOR UPDATE`
+	}
+	row, err := scanPayoutBatch(db.QueryRow(ctx, query, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedPayoutBatch{}, domain.ErrNotFound
+	}
+	return row, err
+}
+
+func scanPayoutBatch(row pgx.Row) (storedPayoutBatch, error) {
+	var out storedPayoutBatch
+	err := row.Scan(&out.Reference, &out.State, &out.Currency, &out.FractionalDigits,
+		&out.TotalMinor, &out.PreparedBy, &out.PreparedAt, &out.WithdrawnBy,
+		&out.WithdrawnAt, &out.Revision)
+	out.PreparedAt = out.PreparedAt.UTC()
+	if out.WithdrawnAt != nil {
+		at := out.WithdrawnAt.UTC()
+		out.WithdrawnAt = &at
+	}
+	return out, err
+}
+
+func listPayoutInstructions(ctx context.Context, db store.DBTX,
+	batchReference string,
+) ([]storedPayoutInstruction, error) {
+	rows, err := db.Query(ctx, `SELECT `+payoutInstructionColumns+`
+		FROM `+payoutInstructionTable+` WHERE batch_reference=$1 ORDER BY line_number`,
+		batchReference)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedPayoutInstruction, error) {
+		var item storedPayoutInstruction
+		err := row.Scan(&item.BatchReference, &item.LineNumber, &item.ClaimReference,
+			&item.PayoutAccountReference, &item.EndToEndID, &item.AmountMinor,
+			&item.State, &item.CreatedAt)
+		item.CreatedAt = item.CreatedAt.UTC()
+		return item, err
+	})
+}
+
+func updatePayoutBatchWithdrawn(ctx context.Context, db store.DBTX,
+	row storedPayoutBatch, previousRevision int,
+) error {
+	tag, err := db.Exec(ctx, `UPDATE `+payoutBatchTable+`
+		SET state=$2, withdrawn_by=$3, withdrawn_at=$4, revision=revision+1
+		WHERE reference=$1 AND revision=$5`,
+		row.Reference, row.State, row.WithdrawnBy, row.WithdrawnAt, previousRevision)
+	if err == nil && tag.RowsAffected() != 1 {
+		return domain.ErrConflict
+	}
+	return err
+}
+
+func withdrawPayoutInstructions(ctx context.Context, db store.DBTX,
+	batchReference string,
+) (int64, error) {
+	tag, err := db.Exec(ctx, `UPDATE `+payoutInstructionTable+`
+		SET state=$2 WHERE batch_reference=$1 AND state=$3`,
+		batchReference, PayoutInstructionStateWithdrawn, PayoutInstructionStateQueued)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}

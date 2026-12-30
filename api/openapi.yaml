@@ -7479,6 +7479,140 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-batches:
+    post:
+      operationId: post_api_v1_payout_batches
+      tags: [Payments]
+      summary: Prepare a payout batch
+      description: A treasury officer with release_payout prepares a batch from queued refund claims. Each claim gets one queued instruction for its ledger payable with an end_to_end_id taken from the claim reference. A missing or no longer queued claim, including one already in a live batch, answers 422 claim_not_queued at /claims/{index}. Blank references, repeated references and an empty list answer 422 at the referenced claim field. A payout account that is unverified answers 409 payout_account_unverified and one still cooling off answers 409 payout_account_cooling_off. A system-approved claim held by an active pause circuit breaker answers 409 breaker_active at /claims. A caller without the release payout role receives 403 role_missing.
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayoutBatchRequest' }
+            example: {claims: [RFC-1, RFC-2]}
+      responses:
+        '201':
+          description: Payout batch prepared with queued instructions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutBatch' }
+              example:
+                reference: PBT-1
+                state: prepared
+                currency: example
+                total: '12500.00'
+                prepared_by: principal-treasury-officer
+                prepared_at: '2026-12-15T12:00:00Z'
+                revision: 1
+                instructions:
+                  - line_number: 1
+                    claim_reference: RFC-1
+                    payout_account_reference: payout-example1234
+                    end_to_end_id: RFC-1
+                    amount: '12500.00'
+                    state: queued
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-batches/{batch}:
+    get:
+      operationId: get_api_v1_payout_batches_batch
+      tags: [Payments]
+      summary: Read a payout batch
+      description: Returns one prepared or withdrawn payout batch with its queued or withdrawn instructions. A caller without the release payout role receives 403 role_missing and an unknown batch receives 404.
+      parameters:
+        - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+      responses:
+        '200':
+          description: Payout batch with instructions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutBatch' }
+              example:
+                reference: PBT-1
+                state: prepared
+                currency: example
+                total: '12500.00'
+                prepared_by: principal-treasury-officer
+                prepared_at: '2026-12-15T12:00:00Z'
+                revision: 1
+                instructions:
+                  - line_number: 1
+                    claim_reference: RFC-1
+                    payout_account_reference: payout-example1234
+                    end_to_end_id: RFC-1
+                    amount: '12500.00'
+                    state: queued
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-batches/{batch}/withdrawal:
+    post:
+      operationId: post_api_v1_payout_batches_batch_withdrawal
+      tags: [Payments]
+      summary: Withdraw a prepared payout batch
+      description: The officer who prepared a prepared payout batch withdraws it, withdrawing its instructions so its claims are queued again for a later batch. Another officer receives 403 owner_only and a batch that is not prepared answers 409 invalid_state. A missing batch receives 404.
+      parameters:
+        - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+      responses:
+        '200':
+          description: Payout batch withdrawn
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutBatch' }
+              example:
+                reference: PBT-1
+                state: withdrawn
+                currency: example
+                total: '12500.00'
+                prepared_by: principal-treasury-officer
+                prepared_at: '2026-12-15T12:00:00Z'
+                withdrawn_by: principal-treasury-officer
+                withdrawn_at: '2026-12-15T12:05:00Z'
+                revision: 2
+                instructions:
+                  - line_number: 1
+                    claim_reference: RFC-1
+                    payout_account_reference: payout-example1234
+                    end_to_end_id: RFC-1
+                    amount: '12500.00'
+                    state: withdrawn
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/refund-circuit-breakers:
     post:
       operationId: post_api_v1_refund_circuit_breakers
@@ -19807,6 +19941,45 @@ components:
           items: {type: string, minLength: 1}
           description: References of refund claims awaiting funding.
         total: {type: string, description: Optional total; when given it must equal the sum of the claims' net residuals.}
+    PayoutBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [claims]
+      properties:
+        claims:
+          type: array
+          minItems: 1
+          items: {type: string, minLength: 1}
+          description: References of queued refund claims to include in the batch.
+    PayoutInstruction:
+      type: object
+      additionalProperties: false
+      required: [line_number, claim_reference, payout_account_reference, end_to_end_id, amount, state]
+      properties:
+        line_number: {type: integer, minimum: 1}
+        claim_reference: {type: string}
+        payout_account_reference: {type: string}
+        end_to_end_id: {type: string, description: End to end identifier derived from the claim reference.}
+        amount: {type: string, description: Payable residual amount in the batch currency.}
+        state: {type: string, enum: [queued, withdrawn]}
+    PayoutBatch:
+      type: object
+      additionalProperties: false
+      required: [reference, state, currency, total, prepared_by, prepared_at, revision, instructions]
+      properties:
+        reference: {type: string}
+        state: {type: string, enum: [prepared, withdrawn]}
+        currency: {type: string}
+        total: {type: string, description: Sum of the instruction amounts.}
+        prepared_by: {type: string}
+        prepared_at: {type: string, format: date-time}
+        withdrawn_by: {type: string}
+        withdrawn_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1}
+        instructions:
+          type: array
+          minItems: 1
+          items: {$ref: '#/components/schemas/PayoutInstruction'}
     RefundFunding:
       type: object
       additionalProperties: false

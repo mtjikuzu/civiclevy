@@ -9,10 +9,20 @@ import (
 func TestPaymentsSectionRejectsUnknownSetting(t *testing.T) {
 	t.Parallel()
 	_, err := loadMutated(t, func(m map[string]any) {
-		m["payments"] = map[string]any{"payouts": map[string]any{}}
+		obj(m, "payments")["unknownPayoutSetting"] = map[string]any{}
 	})
-	if err == nil || !strings.Contains(err.Error(), "payouts") {
+	if err == nil || !strings.Contains(err.Error(), "unknownPayoutSetting") {
 		t.Fatalf("load = %v, want unknown payments setting error", err)
+	}
+}
+
+func TestPaymentsPayoutsSectionRejectsUnknownSetting(t *testing.T) {
+	t.Parallel()
+	_, err := loadMutated(t, func(m map[string]any) {
+		obj(obj(m, "payments"), "payouts")["unknownSetting"] = true
+	})
+	if err == nil || !strings.Contains(err.Error(), "unknownSetting") {
+		t.Fatalf("load = %v, want unknown payouts setting error", err)
 	}
 }
 

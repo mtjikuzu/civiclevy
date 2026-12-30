@@ -402,6 +402,7 @@
       "thirdPartyBases": ["estate", "trust", "court_appointed_liquidator"],
       "sharedAccountLimits": { "individual": 1, "organisation": 1 }
     },
+    "payouts": {},
     "risk": {
       "thresholds": {
         "amber": 40,

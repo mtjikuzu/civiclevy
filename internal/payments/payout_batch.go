@@ -1,0 +1,285 @@
+package payments
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const (
+	// PayoutBatchesPath prepares payout batches and lists reads by reference.
+	PayoutBatchesPath = "/api/v1/payout-batches"
+	// PayoutBatchPath reads one payout batch.
+	PayoutBatchPath = PayoutBatchesPath + "/{batch}"
+	// PayoutBatchWithdrawalPath withdraws one prepared payout batch.
+	PayoutBatchWithdrawalPath = PayoutBatchPath + "/withdrawal"
+
+	// PayoutBatchStatePrepared marks a batch whose instructions are queued.
+	PayoutBatchStatePrepared = "prepared"
+	// PayoutBatchStateWithdrawn marks a batch withdrawn by its preparer.
+	PayoutBatchStateWithdrawn = "withdrawn"
+
+	// PayoutInstructionStateQueued marks an instruction waiting for release.
+	PayoutInstructionStateQueued = "queued"
+	// PayoutInstructionStateWithdrawn marks an instruction of a withdrawn batch.
+	PayoutInstructionStateWithdrawn = "withdrawn"
+
+	payoutBatchTargetKind         = "payout_batch"
+	payoutInstructionTargetKind   = "payout_instruction"
+	payoutBatchPurpose            = "payout_batch"
+	payoutBatchPreparedAction     = "payout_batch_prepared"
+	payoutBatchWithdrawnAction    = "payout_batch_withdrawn"
+	payoutInstructionQueuedAction = "payout_instruction_queued"
+	payoutInstructionGoneAction   = "payout_instruction_withdrawn"
+	payoutBatchRolesPointer       = "/roles"
+	payoutBatchStatePointer       = "/state"
+	payoutBatchWithdrawPointer    = "/prepared_by"
+	payoutBatchRoleDetail         = "A treasury officer role is required."
+	payoutBatchClaimDetail        = "The claim is not queued for payout."
+	payoutBatchBatchedDetail      = "The claim is already in a live payout batch."
+	payoutBatchWithdrawDetail     = "Only a prepared payout batch can be withdrawn."
+	payoutBatchPreparerDetail     = "Only the officer who prepared the batch may withdraw it."
+	payoutBatchStateField         = "state"
+	payoutBatchRevisionField      = "revision"
+	payoutBatchInstructionsField  = "instructions"
+	payoutBatchClaimField         = "claim_reference"
+	payoutBatchAmountField        = "amount"
+	payoutBatchEndToEndField      = "end_to_end_id"
+)
+
+// PayoutBatchRequest lists queued refund claims to place in a payout batch.
+type PayoutBatchRequest struct {
+	Claims []string `json:"claims"`
+}
+
+// PayoutInstruction is one queued payout for a claim's residual.
+type PayoutInstruction struct {
+	LineNumber             int    `json:"line_number"`
+	ClaimReference         string `json:"claim_reference"`
+	PayoutAccountReference string `json:"payout_account_reference"`
+	EndToEndID             string `json:"end_to_end_id"`
+	Amount                 string `json:"amount"`
+	State                  string `json:"state"`
+}
+
+// PayoutBatch is a prepared or withdrawn batch with one instruction per claim.
+type PayoutBatch struct {
+	Reference    string              `json:"reference"`
+	State        string              `json:"state"`
+	Currency     string              `json:"currency"`
+	Total        string              `json:"total"`
+	PreparedBy   domain.PrincipalID  `json:"prepared_by"`
+	PreparedAt   time.Time           `json:"prepared_at"`
+	WithdrawnBy  domain.PrincipalID  `json:"withdrawn_by,omitempty"`
+	WithdrawnAt  *time.Time          `json:"withdrawn_at,omitempty"`
+	Revision     int                 `json:"revision"`
+	Instructions []PayoutInstruction `json:"instructions"`
+}
+
+type storedPayoutBatch struct {
+	Reference        string
+	State            string
+	Currency         string
+	FractionalDigits int
+	TotalMinor       int64
+	PreparedBy       string
+	PreparedAt       time.Time
+	WithdrawnBy      string
+	WithdrawnAt      *time.Time
+	Revision         int
+}
+
+type storedPayoutInstruction struct {
+	BatchReference         string
+	LineNumber             int
+	ClaimReference         string
+	PayoutAccountReference string
+	EndToEndID             string
+	AmountMinor            int64
+	State                  string
+	CreatedAt              time.Time
+}
+
+func parsePayoutBatchRequest(req PayoutBatchRequest) ([]string, error) {
+	claims, issues := normalizeClaimReferences(req.Claims)
+	if len(issues) > 0 {
+		return nil, newFieldValidationError(issues...)
+	}
+	return claims, nil
+}
+
+func payoutBatchClaimReady(pack *countrypack.Pack, claim RefundClaim) bool {
+	return pack != nil && claim.Reference != "" && claim.State == RefundClaimStateQueued &&
+		claim.Currency == pack.Currency && claim.fractionalDigits == pack.FractionalDigits &&
+		claim.residualMinor != nil && *claim.residualMinor > 0
+}
+
+func payoutBatchTotal(pack *countrypack.Pack, claims []RefundClaim) (int64, error) {
+	if pack == nil || len(claims) == 0 {
+		return 0, domain.ErrUnavailable
+	}
+	total := int64(0)
+	for _, claim := range claims {
+		if !payoutBatchClaimReady(pack, claim) || *claim.residualMinor > math.MaxInt64-total {
+			return 0, domain.ErrUnavailable
+		}
+		total += *claim.residualMinor
+	}
+	return total, nil
+}
+
+func payoutInstructionEndToEndID(claimReference string) (string, error) {
+	value := strings.TrimSpace(claimReference)
+	if value == "" {
+		return "", domain.ErrUnavailable
+	}
+	return value, nil
+}
+
+func payoutBatchInstructionView(currency string, digits int,
+	row storedPayoutInstruction,
+) (PayoutInstruction, error) {
+	money, err := domain.NewMoney(currency, digits, row.AmountMinor)
+	if err != nil || row.AmountMinor <= 0 || row.LineNumber <= 0 || strings.TrimSpace(row.ClaimReference) == "" ||
+		strings.TrimSpace(row.PayoutAccountReference) == "" || strings.TrimSpace(row.EndToEndID) == "" ||
+		(row.State != PayoutInstructionStateQueued && row.State != PayoutInstructionStateWithdrawn) {
+		return PayoutInstruction{}, domain.ErrUnavailable
+	}
+	return PayoutInstruction{
+		LineNumber: row.LineNumber, ClaimReference: row.ClaimReference,
+		PayoutAccountReference: row.PayoutAccountReference, EndToEndID: row.EndToEndID,
+		Amount: money.String(), State: row.State,
+	}, nil
+}
+
+func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
+	if strings.TrimSpace(row.Reference) == "" || row.Revision < 1 || row.TotalMinor <= 0 ||
+		instructionCount == 0 || strings.TrimSpace(row.PreparedBy) == "" ||
+		(row.State != PayoutBatchStatePrepared && row.State != PayoutBatchStateWithdrawn) {
+		return domain.ErrUnavailable
+	}
+	withdrawn := strings.TrimSpace(row.WithdrawnBy) != "" && row.WithdrawnAt != nil
+	if (row.State == PayoutBatchStateWithdrawn) != withdrawn {
+		return domain.ErrUnavailable
+	}
+	return nil
+}
+
+func payoutInstructionViews(row storedPayoutBatch,
+	instructions []storedPayoutInstruction,
+) ([]PayoutInstruction, int64, error) {
+	ordered := slices.Clone(instructions)
+	slices.SortFunc(ordered, func(a, b storedPayoutInstruction) int { return a.LineNumber - b.LineNumber })
+	items := make([]PayoutInstruction, 0, len(ordered))
+	sum := int64(0)
+	for i, item := range ordered {
+		if item.LineNumber != i+1 || item.AmountMinor <= 0 || item.AmountMinor > math.MaxInt64-sum {
+			return nil, 0, domain.ErrUnavailable
+		}
+		view, err := payoutBatchInstructionView(row.Currency, row.FractionalDigits, item)
+		if err != nil {
+			return nil, 0, err
+		}
+		items = append(items, view)
+		sum += item.AmountMinor
+	}
+	return items, sum, nil
+}
+
+func payoutBatchView(row storedPayoutBatch, instructions []storedPayoutInstruction) (PayoutBatch, error) {
+	if err := payoutBatchRowValid(row, len(instructions)); err != nil {
+		return PayoutBatch{}, err
+	}
+	total, err := domain.NewMoney(row.Currency, row.FractionalDigits, row.TotalMinor)
+	if err != nil {
+		return PayoutBatch{}, domain.ErrUnavailable
+	}
+	items, sum, err := payoutInstructionViews(row, instructions)
+	if err != nil || sum != row.TotalMinor {
+		return PayoutBatch{}, domain.ErrUnavailable
+	}
+	view := PayoutBatch{
+		Reference: row.Reference, State: row.State, Currency: row.Currency, Total: total.String(),
+		PreparedBy: domain.PrincipalID(row.PreparedBy),
+		PreparedAt: row.PreparedAt.UTC().Truncate(time.Microsecond),
+		Revision:   row.Revision, Instructions: items,
+	}
+	if row.WithdrawnBy != "" {
+		view.WithdrawnBy = domain.PrincipalID(row.WithdrawnBy)
+	}
+	if row.WithdrawnAt != nil {
+		at := row.WithdrawnAt.UTC().Truncate(time.Microsecond)
+		view.WithdrawnAt = &at
+	}
+	return view, nil
+}
+
+type payoutHistoryInput struct {
+	action        string
+	actor         auth.Principal
+	requestID     string
+	previousState string
+	fields        []string
+}
+
+func payoutBatchRecord(in payoutHistoryInput, pack *countrypack.Pack,
+	before *PayoutBatch, after PayoutBatch,
+) HistoryChange {
+	var beforeValue any
+	if before != nil {
+		beforeValue = *before
+	}
+	return HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: after.Reference, TargetKind: payoutBatchTargetKind, TargetRevision: after.Revision,
+			Action: in.action, Actor: in.actor.ID, Office: string(in.actor.Office), Outcome: audit.OutcomeSuccess,
+			PreviousState: in.previousState, NextState: after.State, ChangedFields: in.fields,
+			Purpose: payoutBatchPurpose, BasisReference: pack.Edition,
+			Channel: channelForPaymentActor(in.actor), CorrelationReference: in.requestID,
+		},
+		Before: beforeValue, After: after,
+	}
+}
+
+func payoutInstructionTarget(batchReference, claimReference string) string {
+	return batchReference + ":" + claimReference
+}
+
+func payoutInstructionRecord(in payoutHistoryInput, pack *countrypack.Pack,
+	batchReference string, before *PayoutInstruction, after PayoutInstruction,
+) HistoryChange {
+	var beforeValue any
+	if before != nil {
+		beforeValue = *before
+	}
+	return HistoryChange{
+		Record: audit.HistoryRecord{
+			Target:     payoutInstructionTarget(batchReference, after.ClaimReference),
+			TargetKind: payoutInstructionTargetKind, Action: in.action,
+			Actor: in.actor.ID, Office: string(in.actor.Office), Outcome: audit.OutcomeSuccess,
+			PreviousState: in.previousState, NextState: after.State, ChangedFields: in.fields,
+			Purpose: payoutBatchPurpose, BasisReference: pack.Edition,
+			Channel: channelForPaymentActor(in.actor), CorrelationReference: in.requestID,
+		},
+		Before: beforeValue, After: after,
+	}
+}
+
+func payoutBatchIssue(pointer, detail string) api.FieldError {
+	return api.FieldError{Pointer: pointer, Reason: string(domain.ReasonClaimNotQueued), Detail: detail}
+}
+
+func payoutBatchInvalidState() error {
+	return domain.NewConflict(domain.ReasonInvalidState, payoutBatchStatePointer, payoutBatchWithdrawDetail)
+}
+
+func payoutBatchNotPreparer() error {
+	return domain.NewForbidden(domain.ReasonOwnerOnly, payoutBatchWithdrawPointer, payoutBatchPreparerDetail)
+}

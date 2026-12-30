@@ -51,6 +51,8 @@ type PaymentsPolicy struct {
 	Orders map[string]PaymentOrderPolicy `json:"orders"`
 	// PayoutAccounts configures the payout account identifier scheme.
 	PayoutAccounts PayoutAccountsPolicy `json:"payoutAccounts"`
+	// Payouts reserves the payout batch policy section.
+	Payouts PayoutsPolicy `json:"payouts"`
 	// Reports names the report kinds the Payments module builds daily.
 	Reports PaymentsReportsPolicy `json:"reports"`
 	// Plans configures the payments.plans policy for instalment plans.
@@ -164,6 +166,10 @@ func (p PayoutAccountsPolicy) resolvedFormat() FormatSpec {
 func (p PayoutAccountsPolicy) MatchesIdentifier(value string) bool {
 	return p.resolvedFormat().Matches(value)
 }
+
+// PayoutsPolicy configures payout batches. The reference pack carries an
+// empty section; later payout policies add their settings here.
+type PayoutsPolicy struct{}
 
 // VerificationDepositPolicy bounds the small deposits paid to verify a payout account.
 type VerificationDepositPolicy struct {

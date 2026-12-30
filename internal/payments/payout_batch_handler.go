@@ -1,0 +1,105 @@
+package payments
+
+import (
+	"net/http"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/httproute"
+)
+
+const payoutBatchAccessDescription = "A treasury officer with release_payout prepares, reads and withdraws payout batches."
+
+type payoutBatchHandler struct {
+	svc    *PayoutBatchService
+	access httproute.Access
+}
+
+// NewPayoutBatchHandler exposes payout batch preparation, reads and withdrawal.
+func NewPayoutBatchHandler(svc *PayoutBatchService) http.Handler {
+	access := httproute.Access{
+		Roles: payoutBatchRoles(svc), Ownership: accessNone, Office: accessNone,
+		RequiresPrincipal: true, Description: payoutBatchAccessDescription,
+	}
+	h := payoutBatchHandler{svc: svc, access: access}
+	mux := httproute.NewMux()
+	mux.Handle(PayoutBatchesPath, h.guard(http.MethodPost, h.prepare), httproute.POST(access))
+	mux.Handle(PayoutBatchPath, h.guard(http.MethodGet, h.get), httproute.GET(access))
+	mux.Handle(PayoutBatchWithdrawalPath, h.guard(http.MethodPost, h.withdraw),
+		httproute.POST(access))
+	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
+		api.WriteErrorProblem(w, r, domain.ErrNotFound)
+	})
+	return mux
+}
+
+func payoutBatchRoles(svc *PayoutBatchService) []string {
+	if svc == nil {
+		return nil
+	}
+	return svc.releasePayoutRoles()
+}
+
+func (h payoutBatchHandler) guard(method string,
+	next func(http.ResponseWriter, *http.Request, auth.Principal),
+) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(refundCacheControl, refundCacheControlNoStore)
+		actor, _ := auth.PrincipalFrom(r.Context())
+		switch {
+		case r.Method != method:
+			w.Header().Set("Allow", method)
+			api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		case actor.ID == "":
+			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
+		case h.svc.available() != nil:
+			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
+		case !h.svc.permitted(actor):
+			err := domain.NewForbidden(domain.ReasonRoleMissing, payoutBatchRolesPointer,
+				h.access.Description)
+			api.WriteErrorProblem(w, r, err)
+		default:
+			next(w, r, actor)
+		}
+	}
+}
+
+func (h payoutBatchHandler) prepare(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal,
+) {
+	var req PayoutBatchRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	batch, err := h.svc.Prepare(r.Context(), actor, api.RequestID(r.Context()), req)
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusCreated, batch)
+}
+
+func (h payoutBatchHandler) get(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal,
+) {
+	batch, err := h.svc.Get(r.Context(), actor, r.PathValue("batch"))
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, batch)
+}
+
+func (h payoutBatchHandler) withdraw(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal,
+) {
+	batch, err := h.svc.Withdraw(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("batch"))
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, batch)
+}

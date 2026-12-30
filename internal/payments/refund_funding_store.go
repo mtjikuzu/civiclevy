@@ -16,7 +16,7 @@ const (
 	refundFundingClaimTable = "payments.refund_funding_claim"
 )
 
-func lockFundingClaims(ctx context.Context, tx pgx.Tx, refs []string) (map[string]RefundClaim, error) {
+func lockRefundClaims(ctx context.Context, tx pgx.Tx, refs []string) (map[string]RefundClaim, error) {
 	sorted := slices.Clone(refs)
 	slices.Sort(sorted)
 	claims := make(map[string]RefundClaim, len(sorted))
