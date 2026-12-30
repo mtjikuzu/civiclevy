@@ -134,10 +134,17 @@ func TestLedgerFactsPaymentsPortRejectsUnavailableInput(t *testing.T) {
 		got.CreditReference != "" || got.Held {
 		t.Fatalf("return credit without store = %+v, %v", got, err)
 	}
+	if got, err := facts.OpenLiabilities(ctx, "", 10); !errors.Is(err, accounting.ErrBalanceUnavailable) ||
+		len(got.Liabilities) != 0 || got.NextCursor != "" {
+		t.Fatalf("open liabilities without store = %+v, %v", got, err)
+	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := facts.RefundableBalance(cancelled, "TP-1", cutoff); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled refundable balance = %v", err)
+	}
+	if _, err := facts.OpenLiabilities(cancelled, "", 10); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled open liabilities = %v", err)
 	}
 }
 
@@ -186,6 +193,34 @@ func TestPaymentsPlanFactsMapping(t *testing.T) {
 			paymentsPlanFacts(accounting.PlanFacts{AccountReference: "ACC-1"}),
 			payments.PlanFacts{AccountReference: "ACC-1",
 				Liabilities: []payments.PlanLiability{}, Holds: []payments.PlanHold{}},
+		},
+		{
+			"open liabilities",
+			paymentsOpenLiabilityPage(accounting.OpenLiabilityPage{
+				Liabilities: []accounting.OpenLiability{{
+					LiabilityReference: "LIAB-1", AccountReference: "ACC-1",
+					RegistrationReference: "REG-1", TaxType: "vat", Currency: "example",
+					Origin: "return", PeriodStart: "2026-01-01", PeriodEnd: "2026-03-31",
+					DueDate: "2026-04-24", Settlement: "open",
+					OpenByComponent: map[string]string{"TAXLB": "1200.00"}, Revision: 4,
+				}},
+				NextCursor: "after-liab-1",
+			}),
+			payments.OpenLiabilityPage{
+				Liabilities: []payments.OpenLiability{{
+					LiabilityReference: "LIAB-1", AccountReference: "ACC-1",
+					RegistrationReference: "REG-1", TaxType: "vat", Currency: "example",
+					Origin: "return", PeriodStart: "2026-01-01", PeriodEnd: "2026-03-31",
+					DueDate: "2026-04-24", Settlement: "open",
+					OpenByComponent: map[string]string{"TAXLB": "1200.00"}, Revision: 4,
+				}},
+				NextCursor: "after-liab-1",
+			},
+		},
+		{
+			"empty open liabilities",
+			paymentsOpenLiabilityPage(accounting.OpenLiabilityPage{}),
+			payments.OpenLiabilityPage{Liabilities: []payments.OpenLiability{}},
 		},
 	}
 	for _, tc := range cases {

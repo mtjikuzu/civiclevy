@@ -26,6 +26,7 @@ type LedgerFacts struct {
 	planFacts          accounting.PlanFactsQuery
 	receiptTotals      accounting.ReceiptTotalsQuery
 	receiptReferences  accounting.ReceiptReferencesQuery
+	openLiabilities    accounting.OpenLiabilitiesQuery
 }
 
 // NewLedgerFacts builds the ledger facts adapter from the Accounting store.
@@ -43,6 +44,7 @@ func NewLedgerFacts(st *store.Store, pack *countrypack.Pack) *LedgerFacts {
 		planFacts:          accounting.PlanFactsQuery{Store: st, Pack: pack},
 		receiptTotals:      accounting.ReceiptTotalsQuery{Store: st, Pack: pack},
 		receiptReferences:  accounting.ReceiptReferencesQuery{Store: st, Pack: pack},
+		openLiabilities:    accounting.OpenLiabilitiesQuery{Store: st, Pack: pack},
 	}
 }
 
@@ -358,4 +360,33 @@ func paymentsReceiptReferences(page accounting.ReceiptReferencePage) payments.Re
 		})
 	}
 	return payments.ReceiptReferencePage{References: references, NextCursor: page.NextCursor}
+}
+
+// OpenLiabilities returns one page of open liabilities with the fields the
+// liability settlement event carries.
+func (f *LedgerFacts) OpenLiabilities(ctx context.Context,
+	cursor string, limit int,
+) (payments.OpenLiabilityPage, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.OpenLiabilityPage{}, err
+	}
+	page, err := f.openLiabilities.OpenLiabilities(ctx, cursor, limit)
+	if err != nil {
+		return payments.OpenLiabilityPage{}, err
+	}
+	return paymentsOpenLiabilityPage(page), nil
+}
+
+func paymentsOpenLiabilityPage(page accounting.OpenLiabilityPage) payments.OpenLiabilityPage {
+	items := make([]payments.OpenLiability, 0, len(page.Liabilities))
+	for _, item := range page.Liabilities {
+		items = append(items, payments.OpenLiability{
+			LiabilityReference: item.LiabilityReference, AccountReference: item.AccountReference,
+			RegistrationReference: item.RegistrationReference, TaxType: item.TaxType,
+			Currency: item.Currency, Origin: item.Origin, PeriodStart: item.PeriodStart,
+			PeriodEnd: item.PeriodEnd, DueDate: item.DueDate, Settlement: item.Settlement,
+			OpenByComponent: item.OpenByComponent, Revision: item.Revision,
+		})
+	}
+	return payments.OpenLiabilityPage{Liabilities: items, NextCursor: page.NextCursor}
 }

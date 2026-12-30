@@ -259,6 +259,53 @@ func TestSenderFamilyPlanTakeoverIgnoresRefundWork(t *testing.T) {
 	}
 }
 
+func TestSenderFamilyTakeoverRequiresCompletedLiabilityBackfill(t *testing.T) {
+	t.Parallel()
+	handler, st, _ := newSenderFamilyHandlerForTest(t, &senderFamilyLedgerStub{})
+	path := "/api/v1/payment-sender-families/clearing/takeover"
+	assertTakeoverBackfillIncomplete(t, handler, path)
+	insertSenderFamilyJobRun(t, st, JobReportBuild, jobStateFinished)
+	assertTakeoverBackfillIncomplete(t, handler, path)
+	insertSenderFamilyJobRun(t, st, JobLiabilityBackfill, jobStateStopped)
+	assertTakeoverBackfillIncomplete(t, handler, path)
+	insertSenderFamilyJobRun(t, st, JobLiabilityBackfill, jobStateFinished)
+	rec := senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clearing takeover after backfill = %d %s", rec.Code, rec.Body)
+	}
+	var family SenderFamily
+	if err := json.Unmarshal(rec.Body.Bytes(), &family); err != nil ||
+		family.Family != "clearing" || family.State != SenderFamilyStateReal {
+		t.Fatalf("taken over family = %+v, %v", family, err)
+	}
+}
+
+func assertTakeoverBackfillIncomplete(t *testing.T, handler http.Handler, path string) {
+	t.Helper()
+	rec := senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
+	problem := decodeSenderFamilyProblem(t, rec)
+	if rec.Code != http.StatusConflict || len(problem.Errors) != 1 ||
+		problem.Errors[0].Reason != string(domain.ReasonBackfillIncomplete) {
+		t.Fatalf("takeover without backfill = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func insertSenderFamilyJobRun(t *testing.T, st *Store, kind, state string) {
+	t.Helper()
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	var finishedAt *time.Time
+	if state == jobStateFinished {
+		finishedAt = &at
+	}
+	_, err := st.Exec(t.Context(), `INSERT INTO payments.job_run
+		(kind, cutoff, state, processed, failed, checkpoint, started_at, finished_at, revision)
+		VALUES ($1, $2, $3, 1, 0, 'cursor', $2, $4, 1)`,
+		kind, at, state, finishedAt)
+	if err != nil {
+		t.Fatalf("insert %s job run: %v", kind, err)
+	}
+}
+
 func TestSenderFamilyNilHandlerServiceIsUnavailable(t *testing.T) {
 	t.Parallel()
 	handler := NewSenderFamilyHandler(nil)

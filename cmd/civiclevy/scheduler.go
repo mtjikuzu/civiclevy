@@ -10,6 +10,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 type dailyRunner interface {
@@ -120,6 +121,16 @@ func paymentsDailyJobs(st *store.Store, pack *countrypack.Pack, c clock.Clock) [
 		payments.PayoutAccountCooling{Store: st, Pack: pack, Clock: c},
 		payments.RefundClock{Store: st, Pack: pack, Clock: c},
 	}
+}
+
+// paymentsBackfillDailyJobs binds the liability backfill job to the scheduler.
+func paymentsBackfillDailyJobs(st, ledger *store.Store, pack *countrypack.Pack, c clock.Clock) []dailyJob {
+	if st == nil || ledger == nil || pack == nil || c == nil {
+		return nil
+	}
+	return []dailyJob{payments.LiabilityBackfill{
+		Store: st, Pack: pack, Clock: c, Ledger: wiring.NewLedgerFacts(ledger, pack),
+	}}
 }
 
 // paymentsHourlyJobs binds the registered hourly Payments jobs to the scheduler.

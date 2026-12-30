@@ -71,8 +71,8 @@ func TestJobRunTransitionsRejectInvalidStates(t *testing.T) {
 func TestRegisteredPaymentsJobsAndTriggers(t *testing.T) {
 	t.Parallel()
 	registrations := Registrations()
-	if len(registrations) != 8 {
-		t.Fatalf("registrations = %+v, want 8", registrations)
+	if len(registrations) != 9 {
+		t.Fatalf("registrations = %+v, want 9", registrations)
 	}
 	assertRegistration(t, registrations[0], JobSurgeWatch, TriggerHourly, "")
 	assertRegistration(t, registrations[1], JobRefundHoldResolution, TriggerHourly, "")
@@ -82,11 +82,13 @@ func TestRegisteredPaymentsJobsAndTriggers(t *testing.T) {
 	assertRegistration(t, registrations[5], JobPayoutAccountCooling, TriggerDaily, "")
 	assertRegistration(t, registrations[6], JobTouristExpiry, TriggerDaily, "")
 	assertRegistration(t, registrations[7], JobRefundClock, TriggerDaily, "")
+	assertRegistration(t, registrations[8], JobLiabilityBackfill, TriggerDaily, "")
 	if got := HourlyJobKinds(); len(got) != 2 || got[0] != JobSurgeWatch || got[1] != JobRefundHoldResolution {
 		t.Fatalf("hourly kinds = %v", got)
 	}
-	if got := DailyJobKinds(); len(got) != 5 || got[0] != JobReportBuild || got[1] != JobInstructionAnswerAlert ||
-		got[2] != JobPayoutAccountCooling || got[3] != JobTouristExpiry || got[4] != JobRefundClock {
+	if got := DailyJobKinds(); len(got) != 6 || got[0] != JobReportBuild || got[1] != JobInstructionAnswerAlert ||
+		got[2] != JobPayoutAccountCooling || got[3] != JobTouristExpiry ||
+		got[4] != JobRefundClock || got[5] != JobLiabilityBackfill {
 		t.Fatalf("daily kinds = %v", got)
 	}
 	if !isHourlyKind(JobSurgeWatch) || isHourlyKind(JobBankLineMatching) {

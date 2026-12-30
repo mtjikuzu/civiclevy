@@ -236,6 +236,7 @@ const (
 	ReasonWorkInFlight              Code = "work_in_flight"
 	ReasonFamilyAlreadyReal         Code = "family_already_real"
 	ReasonFamilyNotSwitched         Code = "family_not_switched"
+	ReasonBackfillIncomplete        Code = "backfill_incomplete"
 
 	ReasonStatementSequenceIncomplete Code = "statement_sequence_incomplete"
 	ReasonUnexplainedDifference       Code = "unexplained_difference"
@@ -340,7 +341,7 @@ func AllConflictReasons() []Code {
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
-		ReasonPaymentReferenceConflict,
+		ReasonPaymentReferenceConflict, ReasonBackfillIncomplete,
 	}
 }
 
