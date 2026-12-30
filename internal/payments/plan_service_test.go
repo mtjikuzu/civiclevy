@@ -527,7 +527,7 @@ func TestPlanPinsDownPaymentSharesAndFinancedSchedule(t *testing.T) {
 		t.Fatalf("financed capital = %d, arrears %s, down %s", capital, draft.Arrears, draft.DownPayment)
 	}
 	approved := submitPlanThroughHTTP(t, h, planOwner(), draft.Reference)
-	if approved.State != PlanStateApproved || approved.Revision != 2 ||
+	if approved.State != PlanStateAwaitingDownPayment || approved.Revision != 3 ||
 		planOutboxCount(t, f.st, paymentcontract.TypePrefix+PlanActivatedAction, draft.Reference) != 0 {
 		t.Fatalf("plan with down payment = %+v", approved)
 	}

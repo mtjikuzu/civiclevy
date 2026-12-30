@@ -784,7 +784,10 @@ func (c *PaymentOutcomeConsumer) applyAllocatedOutcome(ctx context.Context, tx p
 			return err
 		}
 	}
-	return c.issueReceipt(ctx, tx, existing.PaymentReference, at)
+	if err := c.issueReceipt(ctx, tx, existing.PaymentReference, at); err != nil {
+		return err
+	}
+	return c.activateDownPaymentPlan(ctx, tx, existing.PaymentReference, eventID, at)
 }
 
 func (c *PaymentOutcomeConsumer) applyHeldOutcome(ctx context.Context, tx pgx.Tx,

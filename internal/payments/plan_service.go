@@ -254,31 +254,15 @@ func (s *PlanService) Get(ctx context.Context, actor auth.Principal,
 		return Plan{}, domain.ErrNotFound
 	}
 	var out Plan
+	var refused error
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		row, found, err := loadPlanByReference(ctx, tx, reference)
+		view, awaiting, err := s.readPlanTx(ctx, tx, actor, requestID, reference)
 		if err != nil {
 			return err
 		}
-		if !found {
-			return domain.ErrNotFound
-		}
-		if err := s.sim.authorize(ctx, actor, planFactsFor(row)); err != nil {
-			return err
-		}
-		record, err := loadPlanRecord(ctx, tx, row)
-		if err != nil {
-			return err
-		}
-		view, err := record.view()
-		if err != nil {
-			return err
-		}
-		if err := s.writer.RecordRead(ctx, tx, audit.Event{
-			Actor: actor.ID, Office: string(actor.Office), Channel: channelForPaymentActor(actor),
-			Purpose: audit.PurposeReadDetail, Correlation: requestID, Target: row.Reference,
-			TargetKind: planTargetKind, Reason: planReadReason,
-		}); err != nil {
-			return err
+		if awaiting {
+			refused = planDownPaymentNotCleared()
+			return s.recordPlanReadDenied(ctx, tx, actor, requestID, reference)
 		}
 		out = view
 		return nil
@@ -286,7 +270,57 @@ func (s *PlanService) Get(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return Plan{}, err
 	}
+	if refused != nil {
+		return Plan{}, refused
+	}
 	return out, nil
+}
+
+func (s *PlanService) readPlanTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
+	requestID, reference string,
+) (Plan, bool, error) {
+	row, found, err := loadPlanByReference(ctx, tx, reference)
+	if err != nil {
+		return Plan{}, false, err
+	}
+	if !found {
+		return Plan{}, false, domain.ErrNotFound
+	}
+	if err := s.sim.authorize(ctx, actor, planFactsFor(row)); err != nil {
+		return Plan{}, false, err
+	}
+	if row.State == PlanStateAwaitingDownPayment {
+		return Plan{}, true, nil
+	}
+	record, err := loadPlanRecord(ctx, tx, row)
+	if err != nil {
+		return Plan{}, false, err
+	}
+	view, err := record.view()
+	if err != nil {
+		return Plan{}, false, err
+	}
+	err = s.writer.RecordRead(ctx, tx, audit.Event{
+		Actor: actor.ID, Office: string(actor.Office), Channel: channelForPaymentActor(actor),
+		Purpose: audit.PurposeReadDetail, Correlation: requestID, Target: row.Reference,
+		TargetKind: planTargetKind, Reason: planReadReason,
+	})
+	return view, false, err
+}
+
+func (s *PlanService) recordPlanReadDenied(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID, reference string,
+) error {
+	return s.writer.RecordReadDenied(ctx, tx, audit.Event{
+		Actor: actor.ID, Office: string(actor.Office), Channel: channelForPaymentActor(actor),
+		Purpose: audit.PurposeReadDetail, Correlation: requestID, Target: reference,
+		TargetKind: planTargetKind, Reason: string(domain.ReasonDownPaymentNotCleared),
+	})
+}
+
+func planDownPaymentNotCleared() error {
+	return domain.NewConflict(domain.ReasonDownPaymentNotCleared, planStatePointer,
+		"The plan is awaiting its down payment.")
 }
 
 func planFactsFor(row storedPlan) PlanFacts {
@@ -425,9 +459,41 @@ func (s *PlanService) finishApproval(ctx context.Context, tx pgx.Tx,
 		return Plan{}, err
 	}
 	if record.row.DownPaymentMinor != 0 {
-		return view, nil
+		return s.awaitDownPayment(ctx, tx, record, view, action)
 	}
 	return s.beginActivation(ctx, tx, record, view, action)
+}
+
+// awaitDownPayment moves an approved plan with a down payment due into
+// awaiting_down_payment and issues the exact order for its pinned shares.
+func (s *PlanService) awaitDownPayment(ctx context.Context, tx pgx.Tx,
+	record planRecord, approved Plan, action planAction,
+) (Plan, error) {
+	if _, err := planStateTransition(record.row.State, planActionAwaitingDownPayment); err != nil {
+		return Plan{}, err
+	}
+	updated := record
+	updated.row.State = PlanStateAwaitingDownPayment
+	updated.row.RefusalReason = ""
+	updated.row.Revision++
+	updated.row.UpdatedAt = action.at
+	if err := updatePlanRow(ctx, tx, updated.row, record.row.Revision); err != nil {
+		return Plan{}, err
+	}
+	if err := s.issueDownPaymentOrder(ctx, tx, updated, action); err != nil {
+		return Plan{}, err
+	}
+	view, err := updated.view()
+	if err != nil {
+		return Plan{}, err
+	}
+	if err := s.writeHistory(ctx, tx, planHistoryChange{
+		action: action, before: approved, after: view, event: planActionAwaitingDownPayment,
+		changedFields: []string{planFieldState, planFieldRevision},
+	}); err != nil {
+		return Plan{}, err
+	}
+	return view, nil
 }
 
 // beginActivation moves an approved plan with no down payment due into
@@ -450,9 +516,13 @@ func (s *PlanService) beginActivation(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return Plan{}, err
 	}
+	payload, err := planActivatedPayload(view, record.row.FractionalDigits)
+	if err != nil {
+		return Plan{}, err
+	}
 	if _, err := AppendInstruction(ctx, tx, action.at, InstructionRequest{
 		Message: PlanActivatedAction, Reference: view.Reference,
-		Payload: planActivatedPayload(view),
+		Payload: payload,
 	}); err != nil {
 		return Plan{}, err
 	}

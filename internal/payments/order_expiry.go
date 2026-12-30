@@ -63,7 +63,57 @@ func (j OrderExpiry) expireNext(ctx context.Context, tx pgx.Tx, run JobRun) (str
 	if err := j.writeExpiredHistory(ctx, tx, before, after, run); err != nil {
 		return "", err
 	}
+	if err := j.lapseExpiredPlan(ctx, tx, row, run); err != nil {
+		return "", err
+	}
 	return after.Reference, nil
+}
+
+func (j OrderExpiry) lapseExpiredPlan(ctx context.Context, tx pgx.Tx,
+	order storedPaymentOrder, run JobRun,
+) error {
+	if !isPlanDownPaymentOrder(order) {
+		return nil
+	}
+	row, found, err := lockPlanByReference(ctx, tx, order.PlanReference)
+	if err != nil || !found || row.State != PlanStateAwaitingDownPayment {
+		return err
+	}
+	record, err := loadPlanRecord(ctx, tx, row)
+	if err != nil {
+		return err
+	}
+	before, err := record.view()
+	if err != nil {
+		return err
+	}
+	next, err := planStateTransition(row.State, planActionLapsed)
+	if err != nil {
+		return err
+	}
+	now := run.Cutoff.UTC()
+	after := before
+	after.State = next
+	after.Revision++
+	after.UpdatedAt = now
+	updated := planUpdatedRow(row, after, now)
+	if err := updatePlanRow(ctx, tx, updated, before.Revision); err != nil {
+		return err
+	}
+	runID := strconv.FormatInt(run.ID, 10)
+	return WriteHistory(ctx, tx, audit.NewWriter(j.Clock), HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: after.Reference, TargetKind: planTargetKind,
+			TargetRevision: after.Revision, PreviousRevision: before.Revision,
+			Action: planActionLapsed, Actor: domain.PrincipalID(Source),
+			Outcome: audit.OutcomeSuccess, PreviousState: before.State, NextState: after.State,
+			ChangedFields: []string{planFieldState, planFieldRevision},
+			Purpose:       planPurpose, BasisReference: j.Pack.Edition,
+			Channel: audit.ChannelService, CorrelationReference: "payments-job-" + runID,
+			TaxpayerReference: after.TaxpayerReference,
+		},
+		Before: before, After: after, JobRun: runID,
+	})
 }
 
 func lockNextExpiredOrder(ctx context.Context, tx pgx.Tx, day, after string,
