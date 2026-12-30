@@ -104,37 +104,39 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	changes := sync.OnceValue(func() bool { return observePayoutDisputeHistory(t) })
 	refundApproval := sync.OnceValue(func() bool { return observeRefundApprovalHistory(t) })
 	scenarios := map[string]func(*testing.T) bool{
-		"POST /api/v1/cash-office/payments":                    cashOfficePaymentHistoryScenario,
-		"POST /api/v1/tourist-claims":                          observeTouristClaimHistory,
-		"POST /api/v1/tourist-claim-batches":                   observeTouristClaimBatchHistory,
-		"POST /api/v1/tourist-claims/{}/exit-checks":           observeTouristExitCheckHistory,
-		"POST /api/v1/tourist-claims/{}/inspection":            observeTouristInspectionHistory,
-		"POST /api/v1/payout-accounts":                         observePayoutAccountRegistrationHistory,
-		"POST /api/v1/payout-accounts/{}/verification":         observePayoutAccountVerificationHistory,
-		"POST /api/v1/payout-accounts/{}/third-party-approval": observePayoutAccountThirdPartyApprovalHistory,
-		"POST /api/v1/agency-claims":                           observeAgencyClaimRecordHistory,
-		"POST /api/v1/agency-claims/{}/decision":               observeAgencyClaimDecisionHistory,
-		"POST /api/v1/taxpayer-accounts/{}/refund-claims":      observeRefundClaimHistory,
-		"POST /api/v1/refund-claims/{}/withdrawal":             observeRefundClaimWithdrawalHistory,
-		"POST /api/v1/refund-claims/{}/recommendation":         func(*testing.T) bool { return refundApproval() },
-		"POST /api/v1/refund-claims/{}/decision":               func(*testing.T) bool { return refundApproval() },
-		"POST /api/v1/payout-accounts/{}/dispute":              func(*testing.T) bool { return changes() },
-		"POST /api/v1/payout-accounts/{}/suspension-lift":      func(*testing.T) bool { return changes() },
-		"POST /api/v1/tills":                                   tillCreateHistoryScenario,
-		"POST /api/v1/tills/{}/sessions":                       tillPrepareHistoryScenario,
-		"POST /api/v1/till-sessions/{}/opening":                tillOpenHistoryScenario,
-		"POST /api/v1/till-sessions/{}/suspension":             tillSuspendHistoryScenario,
-		"POST /api/v1/till-sessions/{}/resumption":             tillResumeHistoryScenario,
-		"POST /api/v1/refund-operators":                        observeRefundOperatorRegistrationHistory,
-		"POST /api/v1/payment-sender-families/{}/takeover":     observeSenderFamilyTakeoverHistory,
-		"POST /api/v1/payment-sender-families/{}/adoptions":    observeSenderFamilyAdoptionHistory,
-		"POST /api/v1/payment-orders":                          observePaymentOrderHistory,
-		"POST /api/v1/payment-orders/{}/payment":               observeNonTaxOrderPaymentHistory,
-		"POST /api/v1/taxpayer-accounts/{}/plans":              observePlanRequestHistory,
-		"POST /api/v1/plans/{}/submission":                     observePlanSubmissionHistory,
-		"POST /api/v1/plans/{}/decision":                       observePlanDecisionHistory,
-		"POST /api/v1/plans/{}/withdrawal":                     observePlanWithdrawalHistory,
-		"POST /api/v1/payment-providers/{}/callbacks":          providerCallbackHistoryScenario,
+		"POST /api/v1/cash-office/payments":                              cashOfficePaymentHistoryScenario,
+		"POST /api/v1/tourist-claims":                                    observeTouristClaimHistory,
+		"POST /api/v1/tourist-claim-batches":                             observeTouristClaimBatchHistory,
+		"POST /api/v1/tourist-claims/{}/exit-checks":                     observeTouristExitCheckHistory,
+		"POST /api/v1/tourist-claims/{}/inspection":                      observeTouristInspectionHistory,
+		"POST /api/v1/payout-accounts":                                   observePayoutAccountRegistrationHistory,
+		"POST /api/v1/payout-accounts/{}/verification":                   observePayoutAccountVerificationHistory,
+		"POST /api/v1/payout-accounts/{}/third-party-approval":           observePayoutAccountThirdPartyApprovalHistory,
+		"POST /api/v1/agency-claims":                                     observeAgencyClaimRecordHistory,
+		"POST /api/v1/agency-claims/{}/decision":                         observeAgencyClaimDecisionHistory,
+		"POST /api/v1/taxpayer-accounts/{}/refund-claims":                observeRefundClaimHistory,
+		"POST /api/v1/refund-claims/{}/withdrawal":                       observeRefundClaimWithdrawalHistory,
+		"POST /api/v1/refund-claims/{}/recommendation":                   func(*testing.T) bool { return refundApproval() },
+		"POST /api/v1/refund-claims/{}/decision":                         func(*testing.T) bool { return refundApproval() },
+		"POST /api/v1/refund-claims/{}/information-requests":             observeRefundInformationRequestHistory,
+		"POST /api/v1/refund-claims/{}/information-requests/{}/response": observeRefundInformationResponseHistory,
+		"POST /api/v1/payout-accounts/{}/dispute":                        func(*testing.T) bool { return changes() },
+		"POST /api/v1/payout-accounts/{}/suspension-lift":                func(*testing.T) bool { return changes() },
+		"POST /api/v1/tills":                                             tillCreateHistoryScenario,
+		"POST /api/v1/tills/{}/sessions":                                 tillPrepareHistoryScenario,
+		"POST /api/v1/till-sessions/{}/opening":                          tillOpenHistoryScenario,
+		"POST /api/v1/till-sessions/{}/suspension":                       tillSuspendHistoryScenario,
+		"POST /api/v1/till-sessions/{}/resumption":                       tillResumeHistoryScenario,
+		"POST /api/v1/refund-operators":                                  observeRefundOperatorRegistrationHistory,
+		"POST /api/v1/payment-sender-families/{}/takeover":               observeSenderFamilyTakeoverHistory,
+		"POST /api/v1/payment-sender-families/{}/adoptions":              observeSenderFamilyAdoptionHistory,
+		"POST /api/v1/payment-orders":                                    observePaymentOrderHistory,
+		"POST /api/v1/payment-orders/{}/payment":                         observeNonTaxOrderPaymentHistory,
+		"POST /api/v1/taxpayer-accounts/{}/plans":                        observePlanRequestHistory,
+		"POST /api/v1/plans/{}/submission":                               observePlanSubmissionHistory,
+		"POST /api/v1/plans/{}/decision":                                 observePlanDecisionHistory,
+		"POST /api/v1/plans/{}/withdrawal":                               observePlanWithdrawalHistory,
+		"POST /api/v1/payment-providers/{}/callbacks":                    providerCallbackHistoryScenario,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -571,6 +573,52 @@ func observeAgencyClaimDecisionHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return rows == 1
+}
+
+func refundInformationHistoryClaim(t *testing.T) (*testEnv, string) {
+	t.Helper()
+	env, payout := newRefundReadEnv(t)
+	postRefundAssessment(t, env, "CREDIT", -25000, "2026-02-10", false)
+	body := requestRefund(t, env, payout, "110.00", http.StatusCreated)
+	var claim struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.Unmarshal([]byte(body), &claim); err != nil || claim.Reference == "" {
+		t.Fatalf("claim = %s, %v", body, err)
+	}
+	return env, claim.Reference
+}
+
+func observeRefundInformationRequestHistory(t *testing.T) bool {
+	t.Helper()
+	env, reference := refundInformationHistoryClaim(t)
+	path := "/api/v1/refund-claims/" + reference + "/information-requests"
+	payoutHistoryRequest(t, env, "refund-officer-a", path,
+		`{"description":"Supply the bank statement."}`, http.StatusCreated)
+	return refundInformationHistoryCount(t, env, reference, "refund_information_request_opened") == 1
+}
+
+func observeRefundInformationResponseHistory(t *testing.T) bool {
+	t.Helper()
+	env, reference := refundInformationHistoryClaim(t)
+	path := "/api/v1/refund-claims/" + reference + "/information-requests"
+	payoutHistoryRequest(t, env, "refund-officer-a", path,
+		`{"description":"Supply the bank statement."}`, http.StatusCreated)
+	payoutHistoryRequest(t, env, "owner", path+"/1/response",
+		`{"evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`,
+		http.StatusOK)
+	return refundInformationHistoryCount(t, env, reference, "refund_information_request_responded") == 1
+}
+
+func refundInformationHistoryCount(t *testing.T, env *testEnv, reference, action string) int {
+	t.Helper()
+	var count int
+	err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='refund_claim' AND target=$1 AND action=$2`, reference, action).Scan(&count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
 // readOnlyPaymentsOperations answer a calculation and store nothing, so they

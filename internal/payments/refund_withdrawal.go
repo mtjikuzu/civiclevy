@@ -42,7 +42,8 @@ const (
 	refundClaimDecidedEventToken = RefundClaimDecidedAction + ":"
 )
 
-// RefundClaimDecided reports a claim decision or its closure before approval.
+// RefundClaimDecided reports a claim decision, information request or its
+// closure before approval.
 type RefundClaimDecided struct {
 	domain.PayloadSchema
 	ClaimReference    string `json:"claim_reference"`
@@ -51,6 +52,8 @@ type RefundClaimDecided struct {
 	RefundReference   string `json:"refund_reference,omitempty"`
 	Decision          string `json:"decision,omitempty"`
 	Rationale         string `json:"rationale,omitempty"`
+	Outcome           string `json:"outcome,omitempty"`
+	RequestNumber     int    `json:"request_number,omitempty"`
 	NextRole          string `json:"next_role,omitempty"`
 	Remaining         int    `json:"remaining,omitempty"`
 }

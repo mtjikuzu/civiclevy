@@ -2,8 +2,6 @@ package payments
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"time"
 
@@ -143,9 +141,8 @@ func validateAgencyClaim(pack *countrypack.Pack, req CreateAgencyClaimRequest) (
 }
 
 func validateAgencyEvidence(raw string, issues []api.FieldError) (string, []api.FieldError) {
-	evidence := strings.ToLower(strings.TrimSpace(raw))
-	decoded, err := hex.DecodeString(evidence)
-	if err != nil || len(decoded) != sha256.Size {
+	evidence, ok := normalizeEvidenceSHA256(raw)
+	if !ok {
 		return evidence, append(issues, agencyClaimIssue(agencyClaimEvidencePointer,
 			agencyClaimReasonEvidence, "Supply the SHA-256 digest of the agency request."))
 	}
