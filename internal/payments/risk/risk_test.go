@@ -295,7 +295,7 @@ func TestEvaluateRuleIgnoresUnknownKind(t *testing.T) {
 func TestFromPackReadsPolicyAndRejectsBadInput(t *testing.T) {
 	t.Parallel()
 	cfg := referenceConfig(t)
-	if cfg.AmberThreshold != 40 || cfg.RedThreshold != 70 || cfg.NewRegistrationMonths != 6 ||
+	if cfg.AmberThreshold != 40 || cfg.RedThreshold != 70 || cfg.AutomaticBandMinor != 100_000 || cfg.NewRegistrationMonths != 6 ||
 		cfg.StructuringDays != 30 || cfg.StructuringBandMinor != 1_000_000 ||
 		cfg.PayoutAccountChangeDays != 30 || len(cfg.Rules) != 5 {
 		t.Fatalf("reference config = %+v", cfg)
@@ -314,5 +314,16 @@ func TestFromPackReadsPolicyAndRejectsBadInput(t *testing.T) {
 	}
 	if _, err := FromPack(bad); err == nil {
 		t.Fatal("FromPack with malformed band succeeded")
+	}
+	badPolicy := &countrypack.Pack{
+		FractionalDigits: 2,
+		Payments: countrypack.PaymentsPolicy{
+			Risk: countrypack.PaymentsRiskPolicy{
+				StructuringBand: "100.00", AutomaticBand: "not-money",
+			},
+		},
+	}
+	if _, err := FromPack(badPolicy); err == nil {
+		t.Fatal("FromPack with malformed automatic band succeeded")
 	}
 }

@@ -66,8 +66,8 @@ func TestRefundReservesUnheldCreditOnce(t *testing.T) {
 	dispatchRefund(t, env)
 	body := payoutHistoryRequest(t, env, "owner", "/api/v1/refund-claims/"+claim.Reference, "", 200)
 	var read payments.RefundClaim
-	if err := json.Unmarshal([]byte(body), &read); err != nil || read.State != "reserved" ||
-		read.Revision != 2 || !strings.HasPrefix(read.Reference, "RFC-") || read.HeldCredit != "100.00" {
+	if err := json.Unmarshal([]byte(body), &read); err != nil || read.State != "verifying" ||
+		read.Revision != 3 || !strings.HasPrefix(read.Reference, "RFC-") || read.HeldCredit != "100.00" {
 		t.Fatalf("after delivery = %s", body)
 	}
 	replayRefundReservation(t, env, claim.Reference)
@@ -137,10 +137,23 @@ func assertRefundWaitAndRelease(t *testing.T, env *testEnv, ref string) {
 	dispatchRefund(t, env)
 	dispatchRefund(t, env)
 	body := payoutHistoryRequest(t, env, "owner", "/api/v1/refund-claims/"+ref, "", 200)
-	if !strings.Contains(body, `"state":"reserved"`) {
+	if !strings.Contains(body, `"state":"verifying"`) {
 		t.Fatalf("after hold release = %s", body)
 	}
+	if got := countRiskScores(t, env, ref); got != 1 {
+		t.Fatalf("risk scores after hold release = %d, want 1", got)
+	}
 	assertLedgerReservation(t, env, ref)
+}
+
+func countRiskScores(t *testing.T, env *testEnv, ref string) int {
+	t.Helper()
+	var count int
+	if err := env.payments.QueryRow(t.Context(), `SELECT count(*) FROM payments.risk_score
+		WHERE claim_reference=$1`, ref).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count
 }
 
 func assertLedgerReservation(t *testing.T, env *testEnv, ref string) {

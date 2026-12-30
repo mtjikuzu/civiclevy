@@ -24,6 +24,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
+	paymentsrisk "github.com/mtjikuzu/civiclevy/internal/payments/risk"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
@@ -674,6 +675,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"Till":                              reflect.TypeOf(paymentsmodule.Till{}),
 		tillSessionSchema:                   reflect.TypeOf(paymentsmodule.TillSession{}),
 		"RefundOperator":                    reflect.TypeOf(paymentsmodule.RefundOperator{}),
+		"RefundRiskScore":                   reflect.TypeOf(paymentsmodule.RefundRiskScore{}),
+		"RefundRiskRule":                    reflect.TypeOf(paymentsrisk.RuleResult{}),
 		"PaymentSenderFamily":               reflect.TypeOf(paymentsmodule.SenderFamily{}),
 		"PaymentSenderFamilyAdoption":       reflect.TypeOf(paymentsmodule.SenderFamilyAdoption{}),
 		"ProviderCallbackReceipt":           reflect.TypeOf(paymentsmodule.ProviderCallbackReceipt{}),

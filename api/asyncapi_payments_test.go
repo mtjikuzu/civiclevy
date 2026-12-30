@@ -78,6 +78,7 @@ func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[st
 	t.Helper()
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaPayoutAccountChanged, reflect.TypeFor[paymentsmodule.PayoutAccountChanged](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaTouristClaimIssued, reflect.TypeFor[paymentsmodule.TouristClaimIssued](), nil, true)
+	assertSchema(t, paymentSpec, paymentsmodule.SchemaRefundAuditReferred, reflect.TypeFor[paymentsmodule.RefundAuditReferred](), nil, true)
 	assertSchema(t, paymentSpec, paymentcontract.SchemaPaymentCleared, reflect.TypeFor[paymentcontract.PaymentCleared](), nil, true)
 	assertSchema(t, paymentSpec, "PaymentTarget", reflect.TypeFor[paymentcontract.Target](), nil, true)
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPaymentOrderIssued, paymentsmodule.PaymentOrderIssued{})
@@ -100,6 +101,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimIssuedAction, paymentsmodule.SchemaTouristClaimIssued},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentOrderIssuedAction, paymentsmodule.SchemaPaymentOrderIssued},
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundAuditReferredAction, paymentsmodule.SchemaRefundAuditReferred},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanApprovedAction, paymentsmodule.SchemaPlanApproved},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanRejectedAction, paymentsmodule.SchemaPlanRejected},
 		{paymentsCatalogue, "instructions", "receive", accountingcontract.Source, accountingcontract.ActionInstructionRefused, accountingcontract.SchemaInstructionRefused},
@@ -125,6 +127,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 	}
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), "RefundInterestDueV2")
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPaymentOrderIssued)
+	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundAuditReferred)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanApproved)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanRejected)
 	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {

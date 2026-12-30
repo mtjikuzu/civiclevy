@@ -51,7 +51,7 @@ func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int
 		 fractional_digits,intake,state,credit_reference,requested_by,created_at,pack_version,refund_reference)
 		SELECT ref,$1,$2,$3,$4,$5,$6,$7,'claim',$8,NULLIF($9,''),$10,$11,$12,ref
 		FROM (SELECT 'RFC-' || nextval('payments.refund_claim_reference_seq') AS ref) AS claim
-		ON CONFLICT (taxpayer) WHERE state IN ('submitted','verifying','reserved') DO NOTHING RETURNING reference`,
+		ON CONFLICT (taxpayer) WHERE state IN ('submitted','verifying','reserved','pending_approval','approved') DO NOTHING RETURNING reference`,
 		c.TaxpayerReference, c.AccountReference, c.TaxType, c.PayoutAccountReference, minor, c.Currency,
 		scale, c.State, c.CreditReference, actor, c.CreatedAt, edition).Scan(&c.Reference)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -66,10 +66,10 @@ func loadRefundClaim(ctx context.Context, tx pgx.Tx, ref string) (RefundClaim, e
 	var scale int
 	err := tx.QueryRow(ctx, `SELECT reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,
 		currency,fractional_digits,state,COALESCE(credit_reference,''),created_at,revision,
-		COALESCE(refusal_reason,''),COALESCE(journal_lock_request,'')
+		COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system
 		FROM payments.refund_claim WHERE reference=$1`, ref).Scan(&c.Reference, &c.TaxpayerReference,
 		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &minor, &c.Currency, &scale, &c.State,
-		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest)
+		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest, &c.ApprovedBySystem)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefundClaim{}, domain.ErrNotFound
 	}

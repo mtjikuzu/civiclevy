@@ -7,7 +7,10 @@ const (
 // PaymentsRiskPolicy configures the Payments risk score, its rule weights and
 // the fact windows the rules use.
 type PaymentsRiskPolicy struct {
-	Thresholds              PaymentsRiskThresholds      `json:"thresholds"`
+	Thresholds PaymentsRiskThresholds `json:"thresholds"`
+	// AutomaticBand is the largest claim eligible for automatic approval in
+	// the green lane. Empty disables automatic approval.
+	AutomaticBand           string                      `json:"automaticBand,omitempty"`
 	NewRegistrationMonths   int                         `json:"newRegistrationMonths"`
 	StructuringDays         int                         `json:"structuringDays"`
 	StructuringBand         string                      `json:"structuringBand"`
@@ -56,6 +59,12 @@ func (p *Pack) checkPaymentsRisk() error {
 	band, err := p.MoneyMinor(r.StructuringBand)
 	if err != nil || band <= 0 {
 		return invalid(settingPaymentsRisk+".structuringBand", reasonInvalidThreshold)
+	}
+	if r.AutomaticBand != "" {
+		automatic, err := p.MoneyMinor(r.AutomaticBand)
+		if err != nil || automatic <= 0 {
+			return invalid(settingPaymentsRisk+".automaticBand", reasonInvalidThreshold)
+		}
 	}
 	if r.PayoutAccountChangeDays < 1 {
 		return invalid(settingPaymentsRisk+".payoutAccountChangeDays", reasonImpossibleRange)

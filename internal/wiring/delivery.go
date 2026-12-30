@@ -93,12 +93,13 @@ func buildEventDeliveryWithFiling(st, filingStore *store.Store, c clock.Clock,
 }
 
 type deliveryModuleStores struct {
-	registrations registrationSnapshotService
-	filing        *store.Store
-	accounting    *store.Store
-	enforcement   *store.Store
-	payments      *store.Store
-	audit         *store.Store
+	registrations    registrationSnapshotService
+	filing           *store.Store
+	accounting       *store.Store
+	enforcement      *store.Store
+	payments         *store.Store
+	audit            *store.Store
+	paymentsRegistry paymentsmodule.RegistryFacts
 
 	handoffDouble delivery.EventSender
 	paymentsJobs  *paymentsmodule.JobService
@@ -212,14 +213,30 @@ func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 		}
 	}
 	if moduleStores.payments != nil {
-		if err := registry.Register(paymentsLiabilityFactDestination(moduleStores.payments, pack, c)); err != nil {
-			return fmt.Errorf("configure Payments liability facts: %w", err)
-		}
-		if err := registry.Register(paymentsInstructionDestination(moduleStores.payments, c, NewLedgerFacts(moduleStores.accounting, pack))); err != nil {
-			return fmt.Errorf("configure Payments instructions: %w", err)
+		if err := registerPaymentsDestinations(registry, moduleStores, c, pack); err != nil {
+			return err
 		}
 	}
 	return registerNoticeAndFilingDestinations(registry, st, c, pack, moduleStores.filing)
+}
+
+func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deliveryModuleStores,
+	c clock.Clock, pack *countrypack.Pack,
+) error {
+	if err := registry.Register(paymentsLiabilityFactDestination(moduleStores.payments, pack, c)); err != nil {
+		return fmt.Errorf("configure Payments liability facts: %w", err)
+	}
+	paymentsRegistry := moduleStores.paymentsRegistry
+	if paymentsRegistry == nil {
+		if source, ok := moduleStores.registrations.(registryFactsService); ok {
+			paymentsRegistry = NewRegistryFacts(source)
+		}
+	}
+	if err := registry.Register(paymentsInstructionDestination(moduleStores.payments, c, pack,
+		NewLedgerFacts(moduleStores.accounting, pack), paymentsRegistry)); err != nil {
+		return fmt.Errorf("configure Payments instructions: %w", err)
+	}
+	return nil
 }
 
 func moduleOutboxOptions(moduleStores deliveryModuleStores) []delivery.Option {

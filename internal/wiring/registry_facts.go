@@ -13,6 +13,7 @@ import (
 
 var _ payments.RegistryFacts = (*RegistryFacts)(nil)
 var _ payments.AccountHolderNamesFacts = (*RegistryFacts)(nil)
+var _ payments.RegistrationDayFacts = (*RegistryFacts)(nil)
 
 type registryFactsService interface {
 	RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (registration.Snapshot, error)
@@ -160,6 +161,28 @@ func (f *RegistryFacts) AccountHolderNames(ctx context.Context, taxpayer string)
 		return nil, nil
 	}
 	return source.AccountHolderNamesForService(ctx, taxpayer)
+}
+
+type registrationDaySource interface {
+	RegistrationDayForService(ctx context.Context, taxpayer string) (string, error)
+}
+
+// RegistrationDay returns the taxpayer's registration day for risk scoring.
+func (f *RegistryFacts) RegistrationDay(ctx context.Context, taxpayer string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := registryFactsAvailable(f, "registration day"); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return "", errors.New("registry registration day: taxpayer reference is required")
+	}
+	source, ok := f.registry.(registrationDaySource)
+	if !ok {
+		return "", nil
+	}
+	return source.RegistrationDayForService(ctx, taxpayer)
 }
 
 // SellerVATStatus returns a seller's VAT status by VAT registration number.

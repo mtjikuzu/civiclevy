@@ -399,6 +399,7 @@
         "amber": 40,
         "red": 70
       },
+      "automaticBand": "1000.00",
       "newRegistrationMonths": 6,
       "structuringDays": 30,
       "structuringBand": "10000.00",
@@ -467,7 +468,8 @@
       "pauseReasons": [
         "information_request",
         "verification",
-        "payout_account_cooling_off"
+        "payout_account_cooling_off",
+        "audit_referral"
       ],
       "informationRequestDays": 15,
       "agencyOffsets": {

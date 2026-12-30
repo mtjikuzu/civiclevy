@@ -33,6 +33,11 @@ var refundClaimListAccess = httproute.Access{
 	Description: "The taxpayer owner, an agent with request_refund for the claim's tax type today, or a refund officer in the account's office may read refund claims. Another applicant or an officer of another office receives 404.",
 }
 
+var refundRiskScoreAccess = httproute.Access{
+	Roles: []string{RolePaymentsOfficer, RoleRefundOfficer, RoleRefundApprover}, Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+	Description: "Payments, refund and refund approver officers read a recorded refund risk score and every rule fact used.",
+}
+
 // NewRefundClaimHandler exposes refund intake and reads against current ledger facts.
 func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, registry RegistryFacts, ledger LedgerFacts) http.Handler {
 	s := refundClaims{db: db, pack: pack, clock: c, registry: registry, ledger: ledger, writer: audit.NewWriter(c)}
@@ -47,7 +52,29 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 	mux.Handle(RefundClaimsPath, s.guard(http.MethodPost, s.create), httproute.POST(access))
 	mux.Handle(RefundClaimPath, s.guard(http.MethodGet, s.get), httproute.GET(access))
 	mux.Handle(TaxpayerRefundClaimsPath, s.guard(http.MethodGet, s.list), httproute.GET(listAccess))
+	mux.Handle(RefundRiskScorePath, s.guardRiskScore(s.getRiskScore), httproute.GET(refundRiskScoreAccess))
 	return mux
+}
+
+func (s refundClaims) guardRiskScore(next refundEndpoint) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		actor, _ := auth.PrincipalFrom(r.Context())
+		switch {
+		case r.Method != http.MethodGet:
+			w.Header().Set("Allow", http.MethodGet)
+			api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		case actor.ID == "":
+			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
+		case !s.riskScoreAvailable():
+			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
+		case !refundRiskReader(actor):
+			err := domain.NewForbidden(domain.ReasonRoleMissing, "/roles", refundRiskScoreAccess.Description)
+			api.WriteErrorProblem(w, r, s.refuse(r.Context(), actor, true, err))
+		default:
+			next(w, r, actor)
+		}
+	}
 }
 
 type refundEndpoint func(http.ResponseWriter, *http.Request, auth.Principal)

@@ -27,7 +27,7 @@ func TestReferencePackRefundPolicyReadable(t *testing.T) {
 	if policy.TaxType != "vat" || policy.IntakeMode != payments.RefundIntakeClaim ||
 		policy.PayoutFloorMinor != 1000 || policy.LimitDays != 30 ||
 		policy.DayKind != payments.RefundDayKindCalendar ||
-		policy.InformationRequestDays != 15 || len(policy.PauseReasons) != 3 || !pack.HasRefundPauseReason("payout_account_cooling_off") {
+		policy.InformationRequestDays != 15 || len(policy.PauseReasons) != 4 || !pack.HasRefundPauseReason("payout_account_cooling_off") || !pack.HasRefundPauseReason("audit_referral") {
 		t.Fatalf("vat refund policy = %+v", policy)
 	}
 	if _, ok, err := payments.RefundPolicyFor(pack, "income_tax"); ok || err != nil {

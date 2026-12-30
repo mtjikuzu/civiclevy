@@ -32,6 +32,12 @@ type AccountHolderNamesFacts interface {
 	AccountHolderNames(ctx context.Context, taxpayer string) ([]string, error)
 }
 
+// RegistrationDayFacts is the optional registry port Payments uses to read a
+// taxpayer's registration day for risk scoring.
+type RegistrationDayFacts interface {
+	RegistrationDay(ctx context.Context, taxpayer string) (string, error)
+}
+
 // RegistrationFacts is one registration's service snapshot as Payments needs
 // it: its taxpayer and tax type, the office and segment that scope its records,
 // and its dated state.

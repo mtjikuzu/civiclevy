@@ -117,6 +117,9 @@ type fakeRegistryFactsSource struct {
 	displayName       string
 	displayErr        error
 	displayTaxpayer   string
+	registrationDay   string
+	registrationErr   error
+	dayTaxpayer       string
 	refunds           []registration.DeregistrationRefundRequest
 	refundsErr        error
 }
@@ -149,6 +152,13 @@ func (f *fakeRegistryFactsSource) PayerDisplayNameForService(_ context.Context,
 	return f.displayName, f.displayErr
 }
 
+func (f *fakeRegistryFactsSource) RegistrationDayForService(_ context.Context,
+	taxpayer string,
+) (string, error) {
+	f.dayTaxpayer = taxpayer
+	return f.registrationDay, f.registrationErr
+}
+
 func (f *fakeRegistryFactsSource) OpenClosureRefundRequestsForService(
 	_ context.Context,
 ) ([]registration.DeregistrationRefundRequest, error) {
@@ -168,11 +178,12 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 				Revision: 2, EffectiveStart: "2026-01-01",
 			},
 		},
-		owner:       "principal-owner",
-		mandates:    []registration.MandateSnapshot{{MandateReference: "M-1", ClientReference: "TP-1", RepresentativePrincipal: "principal-agent", Actions: []string{"read_account"}, State: "accepted"}},
-		vatStatus:   registration.VATStatusActive,
-		displayName: "Ada L.",
-		refunds:     []registration.DeregistrationRefundRequest{{CaseReference: "CASE-1", Registration: "REG-1", Reference: "REF-1", TaxType: "vat", Amount: "50.00"}},
+		owner:           "principal-owner",
+		mandates:        []registration.MandateSnapshot{{MandateReference: "M-1", ClientReference: "TP-1", RepresentativePrincipal: "principal-agent", Actions: []string{"read_account"}, State: "accepted"}},
+		vatStatus:       registration.VATStatusActive,
+		displayName:     "Ada L.",
+		registrationDay: "2024-03-01",
+		refunds:         []registration.DeregistrationRefundRequest{{CaseReference: "CASE-1", Registration: "REG-1", Reference: "REF-1", TaxType: "vat", Amount: "50.00"}},
 	}
 	facts := NewRegistryFacts(source)
 
@@ -197,6 +208,10 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 	name, err := facts.PayerDisplayName(t.Context(), "TP-1")
 	if err != nil || name != "Ada L." || source.displayTaxpayer != "TP-1" {
 		t.Fatalf("payer display name = %q, %v; taxpayer %q", name, err, source.displayTaxpayer)
+	}
+	day, err := facts.RegistrationDay(t.Context(), "TP-1")
+	if err != nil || day != "2024-03-01" || source.dayTaxpayer != "TP-1" {
+		t.Fatalf("registration day = %q, %v; taxpayer %q", day, err, source.dayTaxpayer)
 	}
 	refunds, err := facts.OpenClosureRefundRequests(t.Context())
 	if err != nil || !reflect.DeepEqual(refunds, []payments.ClosureRefundRequest{{
@@ -227,6 +242,10 @@ var registryFactLookups = []registryFactLookup{
 	}},
 	{"payer display name", func(f *RegistryFacts, c context.Context) error {
 		_, err := f.PayerDisplayName(c, "TP-1")
+		return err
+	}},
+	{"registration day", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.RegistrationDay(c, "TP-1")
 		return err
 	}},
 	{"open closure refund requests", func(f *RegistryFacts, c context.Context) error {
@@ -260,7 +279,7 @@ func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
 	sentinel := errors.New("registry source failed")
 	source := &fakeRegistryFactsSource{
 		snapshotErr: sentinel, scopeErr: sentinel, vatErr: sentinel,
-		displayErr: sentinel, refundsErr: sentinel,
+		displayErr: sentinel, registrationErr: sentinel, refundsErr: sentinel,
 	}
 	facts := NewRegistryFacts(source)
 	for _, lookup := range registryFactLookups {
@@ -274,6 +293,7 @@ func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
 	}{
 		{"registration", func() error { _, err := facts.Registration(ctx, ""); return err }},
 		{"account scope", func() error { _, err := facts.AccountScope(ctx, "", "principal-1"); return err }},
+		{"registration day", func() error { _, err := facts.RegistrationDay(ctx, " "); return err }},
 	} {
 		if err := tc.run(); err == nil || errors.Is(err, sentinel) {
 			t.Errorf("%s blank input = %v, want validation error", tc.name, err)

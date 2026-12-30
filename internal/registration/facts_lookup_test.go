@@ -86,6 +86,26 @@ func TestPayerDisplayNameForServiceMasksBusinessName(t *testing.T) {
 	}
 }
 
+func TestRegistrationDayForService(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	day, err := s.svc.RegistrationDayForService(t.Context(), approved.Taxpayer.Reference)
+	if err != nil || day != approved.Taxpayer.RegisteredOn || day == "" {
+		t.Fatalf("registration day = %q, %v; want %q", day, err, approved.Taxpayer.RegisteredOn)
+	}
+	if _, err := s.svc.RegistrationDayForService(t.Context(), "taxpayer-unknown"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("unknown taxpayer error = %v, want not found", err)
+	}
+	if _, err := s.svc.RegistrationDayForService(t.Context(), " "); err == nil {
+		t.Fatal("blank taxpayer succeeded")
+	}
+	var nilSvc *Service
+	if _, err := nilSvc.RegistrationDayForService(t.Context(), "taxpayer-1"); err == nil {
+		t.Fatal("nil service succeeded")
+	}
+}
+
 func TestOpenClosureRefundRequestsForServiceListsOnlyUnconfirmed(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixtureWithoutBalance(t, "000000981", "Cleo", "Lake")
@@ -191,6 +211,10 @@ func TestRegistryFactLookupsRejectUnavailableInput(t *testing.T) {
 		}},
 		{"payer display name", func(svc *Service, c context.Context) error {
 			_, err := svc.PayerDisplayNameForService(c, "TP-1")
+			return err
+		}},
+		{"registration day", func(svc *Service, c context.Context) error {
+			_, err := svc.RegistrationDayForService(c, "TP-1")
 			return err
 		}},
 		{"open closure refund requests", func(svc *Service, c context.Context) error {

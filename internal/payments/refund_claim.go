@@ -11,15 +11,17 @@ import (
 )
 
 const (
-	refundClaimKind     = "refund_claim"
-	refundClaimOpened   = "refund_claim_opened"
-	refundAmountPointer = "/amount"
-	refundPayoutPointer = "/payout_account_reference"
-	refundSubmitted     = "submitted"
-	refundVerifying     = "verifying"
-	refundReserved      = "reserved"
-	refundRefused       = "refused"
-	refundMandateDetail = "No current mandate allows a refund request for this tax type."
+	refundClaimKind       = "refund_claim"
+	refundClaimOpened     = "refund_claim_opened"
+	refundAmountPointer   = "/amount"
+	refundPayoutPointer   = "/payout_account_reference"
+	refundSubmitted       = "submitted"
+	refundVerifying       = "verifying"
+	refundReserved        = "reserved"
+	refundRefused         = "refused"
+	refundMandateDetail   = "No current mandate allows a refund request for this tax type."
+	refundPendingApproval = "pending_approval"
+	refundApproved        = "approved"
 )
 
 // RefundClaimRequest names the destination and the amount in pack currency.
@@ -42,6 +44,7 @@ type RefundClaim struct {
 	RefundableNetCredit    string             `json:"refundable_net_credit"`
 	CreditReference        string             `json:"credit_reference,omitempty"`
 	State                  string             `json:"state"`
+	ApprovedBySystem       bool               `json:"approved_by_system,omitempty"`
 	RefusalReason          string             `json:"refusal_reason,omitempty"`
 	JournalLockRequest     string             `json:"journal_lock_request,omitempty"`
 	CreatedAt              time.Time          `json:"created_at"`

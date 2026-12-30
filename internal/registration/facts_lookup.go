@@ -117,6 +117,31 @@ func holderNames(values ...string) []string {
 	return out
 }
 
+// RegistrationDayForService returns the taxpayer's registration day in
+// YYYY-MM-DD form for risk scoring.
+func (s *Service) RegistrationDayForService(ctx context.Context, taxpayer string) (string, error) {
+	if s == nil || s.store == nil {
+		return "", errors.New("registration day: registry store unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return "", errors.New("registration day: taxpayer reference is required")
+	}
+	var day string
+	err := s.store.QueryRow(ctx,
+		`SELECT COALESCE(to_char(registered_on, 'YYYY-MM-DD'), '') FROM taxpayer WHERE reference = $1`,
+		taxpayer).Scan(&day)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read registration day for %s: %w", taxpayer, err)
+	}
+	return day, nil
+}
+
 // PayerDisplayNameForService returns one taxpayer's display name masked with
 // protected.Name.
 func (s *Service) PayerDisplayNameForService(ctx context.Context, taxpayer string) (string, error) {

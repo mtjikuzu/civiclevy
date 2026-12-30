@@ -3,11 +3,13 @@ package payments
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -40,8 +42,10 @@ func parkWaitingRefund(ctx context.Context, tx pgx.Tx, request *InstructionReque
 
 // RefundAnswerHandlers binds claim transitions to the transaction that
 // records each Accounting reply and appends any parked instruction.
-func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock) map[string]InstructionAnswerHandler {
-	s := refundClaims{ledger: ledger, clock: c, writer: audit.NewWriter(c)}
+func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.Pack,
+	registry RegistryFacts,
+) map[string]InstructionAnswerHandler {
+	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry, writer: audit.NewWriter(c)}
 	return map[string]InstructionAnswerHandler{
 		reservationRequested: s.answerReservation,
 		holdReleased:         s.answerRelease,
@@ -79,7 +83,14 @@ func (s refundClaims) answerReservation(ctx context.Context, tx pgx.Tx, a Instru
 			return err
 		}
 	}
-	return s.saveAnswer(ctx, tx, a, before, after)
+	if err := s.saveAnswer(ctx, tx, a, before, after); err != nil {
+		return err
+	}
+	if after.State == refundReserved {
+		at := s.clock.Now().UTC().Truncate(time.Microsecond)
+		return s.assessReserved(ctx, tx, after, a.EventID, at)
+	}
+	return nil
 }
 
 func (s refundClaims) answerRelease(ctx context.Context, tx pgx.Tx, a InstructionAnswer) error {

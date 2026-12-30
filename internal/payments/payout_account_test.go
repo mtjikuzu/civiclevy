@@ -27,11 +27,13 @@ const (
 )
 
 type payoutTestRegistry struct {
-	owner    domain.PrincipalID
-	mandates []AccountMandate
-	names    []string
-	scopeErr error
-	namesErr error
+	owner           domain.PrincipalID
+	mandates        []AccountMandate
+	names           []string
+	registeredOn    string
+	scopeErr        error
+	namesErr        error
+	registrationErr error
 }
 
 type payoutRegistryNoNames struct {
@@ -40,6 +42,12 @@ type payoutRegistryNoNames struct {
 
 func (r *payoutTestRegistry) Registration(context.Context, string) (RegistrationFacts, error) {
 	return RegistrationFacts{}, nil
+}
+func (r *payoutTestRegistry) RegistrationDay(context.Context, string) (string, error) {
+	if r.registrationErr != nil {
+		return "", r.registrationErr
+	}
+	return r.registeredOn, nil
 }
 func (r *payoutTestRegistry) AccountScope(context.Context, string, domain.PrincipalID) (AccountScope, error) {
 	if r.scopeErr != nil {
