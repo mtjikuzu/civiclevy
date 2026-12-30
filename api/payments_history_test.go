@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -113,6 +118,10 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payment-sender-families/{}/takeover":     observeSenderFamilyTakeoverHistory,
 		"POST /api/v1/payment-sender-families/{}/adoptions":    observeSenderFamilyAdoptionHistory,
 		"POST /api/v1/payment-orders":                          observePaymentOrderHistory,
+		"POST /api/v1/taxpayer-accounts/{}/plans":              observePlanRequestHistory,
+		"POST /api/v1/plans/{}/submission":                     observePlanSubmissionHistory,
+		"POST /api/v1/plans/{}/decision":                       observePlanDecisionHistory,
+		"POST /api/v1/plans/{}/withdrawal":                     observePlanWithdrawalHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -429,7 +438,7 @@ func payoutHistoryRequest(t *testing.T, env *testEnv, token, path, body string, 
 	rec := httptest.NewRecorder()
 	env.server.ServeHTTP(rec, req)
 	if rec.Code != status {
-		t.Fatalf("%s %s as %s = %d %s, want %d", method, path, token, rec.Code, rec.Body, status)
+		t.Fatalf("POST %s as %s = %d %s, want %d", path, token, rec.Code, rec.Body, status)
 	}
 	return rec.Body.String()
 }
@@ -790,6 +799,201 @@ func countTouristClaimHistory(t *testing.T, env *testEnv, filter, claim string) 
 	if err != nil || count == 0 {
 		t.Fatalf("tourist claim history (%s) = %d, %v", filter, count, err)
 	}
+}
+
+const planHistoryToken = "plan-owner"
+const planHistorySupervisor = "plan-supervisor"
+const planHistoryAccount = "taxpayer-payout"
+
+func newPlanHistoryEnv(t *testing.T, arrears string) (*testEnv, string) {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		planHistoryToken: {ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}},
+		planHistorySupervisor: {ID: "supervisor-1", Roles: []auth.Role{auth.RoleSupervisor},
+			Office: "A", Offices: []auth.Office{"A"}},
+	})
+	seedPaymentTaxpayer(t, env)
+	money, err := env.pack.Money(arrears)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := seedPlanAccounting(t, env, planHistoryAccount, money.MinorUnits())
+	return env, account
+}
+
+func seedPlanAccounting(t *testing.T, env *testEnv, taxpayer string, arrearsMinor int64) string {
+	t.Helper()
+	ctx := t.Context()
+	if err := accounting.LoadChart(ctx, env.ledger, env.pack.Accounting.Chart); err != nil {
+		t.Fatal(err)
+	}
+	var accountReference string
+	err := env.ledger.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var accountID, journalID int64
+		var err error
+		accountReference, accountID, err = seedPlanAccount(ctx, tx, env, taxpayer)
+		if err != nil {
+			return err
+		}
+		journalID, err = seedPlanJournal(ctx, tx, env, accountID)
+		if err != nil {
+			return err
+		}
+		return seedPlanLiability(ctx, tx, env, accountID, journalID, arrearsMinor)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accountReference
+}
+
+func seedPlanAccount(ctx context.Context, tx pgx.Tx, env *testEnv,
+	taxpayer string,
+) (string, int64, error) {
+	var accountID int64
+	var accountReference string
+	err := tx.QueryRow(ctx, `INSERT INTO taxpayer_account
+		(registration_reference,taxpayer_reference,tax_type,currency)
+		VALUES ('REG-PLAN',$1,'vat',$2) RETURNING id, account_reference`,
+		taxpayer, env.pack.Currency).Scan(&accountID, &accountReference)
+	return accountReference, accountID, err
+}
+
+func seedPlanJournal(ctx context.Context, tx pgx.Tx, env *testEnv,
+	accountID int64,
+) (int64, error) {
+	if _, err := tx.Exec(ctx, `INSERT INTO accounting_period
+		(period, fiscal_year) VALUES ('2026-12', 2026)`); err != nil {
+		return 0, err
+	}
+	at := env.clock.Now().UTC()
+	var journalID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO ledger_journal
+		(journal_reference, recorded_at, posting_period, actor, pack_version)
+		VALUES ('JRN-PLAN-HIST',$1,'2026-12','principal-owner',$2) RETURNING id`,
+		at, env.pack.Edition).Scan(&journalID); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO account_chain
+		(account_id, revision, journal_id, previous_sha256, sha256)
+		VALUES ($1,1,$2,decode(repeat('00',32),'hex'),decode(repeat('aa',32),'hex'))`,
+		accountID, journalID); err != nil {
+		return 0, err
+	}
+	return journalID, nil
+}
+
+func seedPlanLiability(ctx context.Context, tx pgx.Tx, env *testEnv,
+	accountID, journalID, arrearsMinor int64,
+) error {
+	at := env.clock.Now().UTC()
+	var entryID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO ledger_entry
+		(journal_id, source, kind, business_reference, content_sha256, effective_on, currency)
+		VALUES ($1,'urn:civiclevy:filing','post','plan-history-1',$2,'2026-11-01',$3)
+		RETURNING id`, journalID, strings.Repeat("a", 64), env.pack.Currency).Scan(&entryID); err != nil {
+		return err
+	}
+	var liabilityID int64
+	if err := tx.QueryRow(ctx, `INSERT INTO liability
+		(account_id, origin, origin_reference, period_start, period_end, settlement)
+		VALUES ($1,'return','plan-history-1','2026-10-01','2026-11-01','open')
+		RETURNING id`, accountID).Scan(&liabilityID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO liability_due_date
+		(liability_id, due_on, statutory_due_on, cause, recorded_at)
+		VALUES ($1,'2026-12-01','2026-12-01','first_posting',$2)`, liabilityID, at); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO ledger_line
+		(entry_id, line_no, ledger_account, side, amount_minor, account_id, liability_id, component)
+		VALUES ($1,1,'1100','debit',$2,$3,$4,'TAXLB')`,
+		entryID, arrearsMinor, accountID, liabilityID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO ledger_line
+		(entry_id, line_no, ledger_account, side, amount_minor)
+		VALUES ($1,2,'4100','credit',$2)`, entryID, arrearsMinor)
+	return err
+}
+
+func planHistoryRequest(t *testing.T, env *testEnv, token, path, body string,
+	status int,
+) string {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.SyntheticPrincipalHeader, token)
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != status {
+		t.Fatalf("POST %s as %s = %d %s, want %d", path, token, rec.Code, rec.Body, status)
+	}
+	return rec.Body.String()
+}
+
+func createPlanForHistory(t *testing.T, env *testEnv, account string, instalments int) string {
+	t.Helper()
+	body := fmt.Sprintf(`{"track":"standard","instalments":%d,"method":"annuity",`+
+		`"down_payment":"0.00","accepted_terms":true}`, instalments)
+	response := planHistoryRequest(t, env, planHistoryToken,
+		"/api/v1/taxpayer-accounts/"+account+"/plans", body, http.StatusCreated)
+	var created struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.Unmarshal([]byte(response), &created); err != nil || created.Reference == "" {
+		t.Fatalf("create plan = %s, %v", response, err)
+	}
+	return created.Reference
+}
+
+func planHistoryActionRows(t *testing.T, env *testEnv, action string) int {
+	t.Helper()
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'plan' AND action = $1`, action).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func observePlanRequestHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPlanHistoryEnv(t, "5000.00")
+	createPlanForHistory(t, env, account, 10)
+	return planHistoryActionRows(t, env, "plan_requested") == 1
+}
+
+func observePlanSubmissionHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPlanHistoryEnv(t, "5000.00")
+	reference := createPlanForHistory(t, env, account, 10)
+	planHistoryRequest(t, env, planHistoryToken,
+		"/api/v1/plans/"+reference+"/submission", `{"revision":1}`, http.StatusOK)
+	return planHistoryActionRows(t, env, "plan_approved") == 1
+}
+
+func observePlanDecisionHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPlanHistoryEnv(t, "50000.00")
+	reference := createPlanForHistory(t, env, account, 12)
+	planHistoryRequest(t, env, planHistoryToken,
+		"/api/v1/plans/"+reference+"/submission", `{"revision":1}`, http.StatusOK)
+	planHistoryRequest(t, env, planHistorySupervisor,
+		"/api/v1/plans/"+reference+"/decision",
+		`{"decision":"approve","revision":2}`, http.StatusOK)
+	return planHistoryActionRows(t, env, "plan_approved") == 1
+}
+
+func observePlanWithdrawalHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPlanHistoryEnv(t, "5000.00")
+	reference := createPlanForHistory(t, env, account, 10)
+	planHistoryRequest(t, env, planHistoryToken,
+		"/api/v1/plans/"+reference+"/withdrawal",
+		`{"revision":1,"reason":"No longer needed."}`, http.StatusOK)
+	return planHistoryActionRows(t, env, "plan_withdrawn") == 1
 }
 
 func observeTouristClaimHistory(t *testing.T) bool {

@@ -57,19 +57,29 @@ func (s *PlanSimulationService) Simulate(ctx context.Context, actor auth.Princip
 	if err != nil {
 		return PlanSimulation{}, err
 	}
-	account = strings.TrimSpace(account)
-	if account == "" {
-		return PlanSimulation{}, domain.ErrNotFound
-	}
 	now := s.clock.Now()
-	facts, err := s.ledger.PlanFacts(ctx, account, now)
+	facts, err := s.position(ctx, actor, account, now)
 	if err != nil {
 		return PlanSimulation{}, err
 	}
-	if err := s.authorize(ctx, actor, facts); err != nil {
-		return PlanSimulation{}, err
-	}
 	return s.answer(ctx, input, facts, now)
+}
+
+func (s *PlanSimulationService) position(ctx context.Context, actor auth.Principal,
+	account string, now time.Time,
+) (PlanFacts, error) {
+	account = strings.TrimSpace(account)
+	if account == "" {
+		return PlanFacts{}, domain.ErrNotFound
+	}
+	facts, err := s.ledger.PlanFacts(ctx, account, now)
+	if err != nil {
+		return PlanFacts{}, err
+	}
+	if err := s.authorize(ctx, actor, facts); err != nil {
+		return PlanFacts{}, err
+	}
+	return facts, nil
 }
 
 func (s *PlanSimulationService) authorize(ctx context.Context,

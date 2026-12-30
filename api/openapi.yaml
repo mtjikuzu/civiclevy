@@ -7447,6 +7447,337 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/taxpayer-accounts/{account}/plans:
+    post:
+      operationId: post_api_v1_taxpayer_accounts_account_plans
+      tags: [Payments]
+      summary: Save a plan simulation as a draft request
+      description: Saves an eligible simulation as a draft plan. The plan pins the schedule, the covered past-due liabilities and amounts oldest due day first, and the down payment with each covered liability's share. The request must accept the terms shown and stores their digest. A missing or false acceptance answers 422 terms_not_accepted at /accepted_terms; a pack-invalid field answers its simulation validation reason; an active plan answers 409 plan_already_active, and the other simulation eligibility conflicts apply unchanged.
+      parameters:
+        - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanRequest' }
+            example:
+              track: standard
+              instalments: 10
+              method: annuity
+              down_payment: '0.00'
+              accepted_terms: true
+      responses:
+        '201':
+          description: Draft plan with its pinned cover and schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+              example:
+                reference: plan-example1234
+                account_reference: ACC-1
+                registration_reference: CLREG-0000000000000001
+                taxpayer_reference: TP-1
+                tax_type: vat
+                currency: example
+                track: standard
+                instalments: 10
+                method: annuity
+                arrears: '5000.00'
+                down_payment: '0.00'
+                not_yet_due: '0.00'
+                accepted_terms: true
+                terms_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: draft
+                maker: principal-applicant-1
+                approved_by_system: false
+                covered_liabilities:
+                  - liability_reference: LIAB-1
+                    due_date: '2026-03-01'
+                    amount: '5000.00'
+                    down_payment: '0.00'
+                    open_by_component: { TAXLB: '5000.00' }
+                schedule:
+                  - number: 1
+                    due_date: '2027-01-29'
+                    capital: '437.27'
+                    interest: '41.67'
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/plans/{plan}:
+    get:
+      operationId: get_api_v1_plans_plan
+      tags: [Payments]
+      summary: Read one plan
+      description: Returns one plan with its pinned covered liabilities, down payment shares, schedule, acceptance digest and state. The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may read the plan; another applicant receives 404. The protected read is audited.
+      parameters:
+        - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+      responses:
+        '200':
+          description: Plan with its pinned cover and schedule
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+              example:
+                reference: plan-example1234
+                account_reference: ACC-1
+                registration_reference: CLREG-0000000000000001
+                taxpayer_reference: TP-1
+                tax_type: vat
+                currency: example
+                track: standard
+                instalments: 10
+                method: annuity
+                arrears: '5000.00'
+                down_payment: '0.00'
+                not_yet_due: '0.00'
+                accepted_terms: true
+                terms_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: approved
+                maker: principal-applicant-1
+                approved_by_system: true
+                covered_liabilities:
+                  - liability_reference: LIAB-1
+                    due_date: '2026-03-01'
+                    amount: '5000.00'
+                    down_payment: '0.00'
+                    open_by_component: { TAXLB: '5000.00' }
+                schedule:
+                  - number: 1
+                    due_date: '2027-01-29'
+                    capital: '437.27'
+                    interest: '41.67'
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/plans/{plan}/submission:
+    post:
+      operationId: post_api_v1_plans_plan_submission
+      tags: [Payments]
+      summary: Submit a draft plan
+      description: Submits a draft plan. Inside the pack's self-service band the system approves the plan, marks it approved by the system with no officer deciding, and publishes plan_approved with the full schedule as the contract. Outside the band the plan moves to pending_approval under a pinned banded review. A plan not in draft answers 409 invalid_state; an account plan already active answers 409 plan_already_active.
+      parameters:
+        - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanSubmissionRequest' }
+            example: { revision: 1 }
+      responses:
+        '200':
+          description: Submitted plan, approved inside the self-service band or pending review
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+              example:
+                reference: plan-example1234
+                account_reference: ACC-1
+                registration_reference: CLREG-0000000000000001
+                taxpayer_reference: TP-1
+                tax_type: vat
+                currency: example
+                track: standard
+                instalments: 10
+                method: annuity
+                arrears: '5000.00'
+                down_payment: '0.00'
+                not_yet_due: '0.00'
+                accepted_terms: true
+                terms_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: approved
+                maker: principal-applicant-1
+                approved_by_system: true
+                covered_liabilities:
+                  - liability_reference: LIAB-1
+                    due_date: '2026-03-01'
+                    amount: '5000.00'
+                    down_payment: '0.00'
+                    open_by_component: { TAXLB: '5000.00' }
+                schedule:
+                  - number: 1
+                    due_date: '2027-01-29'
+                    capital: '437.27'
+                    interest: '41.67'
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/plans/{plan}/decision:
+    post:
+      operationId: post_api_v1_plans_plan_decision
+      tags: [Payments]
+      summary: Decide a plan awaiting banded review
+      description: Approves or rejects a plan awaiting banded review. The officer must hold the next role pinned by the review band, the maker receives 403 maker_is_approver, and a caller outside the role receives 403 role_not_in_band. Approval publishes plan_approved with the full schedule as the contract; a rejection requires a reason at /reason and publishes plan_rejected with that reason.
+      parameters:
+        - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: An officer holding the next banded-review role decides a plan awaiting approval. The maker receives 403 maker_is_approver and a caller outside the review role receives 403 role_not_in_band.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanDecisionRequest' }
+            example: { revision: 2, decision: approve, reason: Approved by review. }
+      responses:
+        '200':
+          description: Decided plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+              example:
+                reference: plan-example1234
+                account_reference: ACC-1
+                registration_reference: CLREG-0000000000000001
+                taxpayer_reference: TP-1
+                tax_type: vat
+                currency: example
+                track: standard
+                instalments: 12
+                method: annuity
+                arrears: '50000.00'
+                down_payment: '0.00'
+                not_yet_due: '0.00'
+                accepted_terms: true
+                terms_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: approved
+                maker: principal-applicant-1
+                approved_by_system: false
+                decided_by: principal-supervisor-a
+                covered_liabilities:
+                  - liability_reference: LIAB-1
+                    due_date: '2026-03-01'
+                    amount: '50000.00'
+                    down_payment: '0.00'
+                    open_by_component: { TAXLB: '50000.00' }
+                schedule:
+                  - number: 1
+                    due_date: '2027-01-29'
+                    capital: '4372.73'
+                    interest: '416.67'
+                revision: 3
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/plans/{plan}/withdrawal:
+    post:
+      operationId: post_api_v1_plans_plan_withdrawal
+      tags: [Payments]
+      summary: Withdraw a plan request
+      description: Withdraws a draft plan or a plan awaiting banded review and closes any open review. A plan already approved, rejected or withdrawn answers 409 invalid_state.
+      parameters:
+        - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may request, submit, read or withdraw a plan. Another applicant receives 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PlanWithdrawalRequest' }
+            example: { revision: 2, reason: Request no longer needed. }
+      responses:
+        '200':
+          description: Withdrawn plan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plan' }
+              example:
+                reference: plan-example1234
+                account_reference: ACC-1
+                registration_reference: CLREG-0000000000000001
+                taxpayer_reference: TP-1
+                tax_type: vat
+                currency: example
+                track: standard
+                instalments: 12
+                method: annuity
+                arrears: '50000.00'
+                down_payment: '0.00'
+                not_yet_due: '0.00'
+                accepted_terms: true
+                terms_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                state: withdrawn
+                maker: principal-applicant-1
+                approved_by_system: false
+                covered_liabilities:
+                  - liability_reference: LIAB-1
+                    due_date: '2026-03-01'
+                    amount: '50000.00'
+                    down_payment: '0.00'
+                    open_by_component: { TAXLB: '50000.00' }
+                schedule:
+                  - number: 1
+                    due_date: '2027-01-29'
+                    capital: '4372.73'
+                    interest: '416.67'
+                revision: 3
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-reports/{kind}:
     get:
       operationId: get_api_v1_payment_reports_kind
@@ -18064,6 +18395,89 @@ components:
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PlanRequest:
+      type: object
+      required: [track, instalments, method, down_payment, accepted_terms]
+      additionalProperties: false
+      properties:
+        track: { type: string, description: Repayment track configured by the active pack. }
+        instalments: { type: integer, minimum: 1, description: Number of monthly instalments in the term. }
+        method: { type: string, description: Repayment method configured by the active pack. }
+        down_payment: { type: string, description: Non-negative down payment at the pack scale. }
+        accepted_terms: { type: boolean, description: True when the taxpayer accepted the terms shown. }
+    PlanSubmissionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Expected plan revision; omitted skips the check. }
+    PlanDecisionRequest:
+      type: object
+      required: [decision]
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Expected plan revision; omitted skips the check. }
+        decision: { type: string, enum: [approve, reject], description: Officer decision on the banded review. }
+        reason: { type: string, description: Required for reject and recorded on plan_rejected. }
+    PlanWithdrawalRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        revision: { type: integer, minimum: 1, description: Expected plan revision; omitted skips the check. }
+        reason: { type: string, description: Optional reason recorded in history. }
+    Plan:
+      type: object
+      required: [reference, account_reference, registration_reference, taxpayer_reference, tax_type, currency, track, instalments, method, arrears, down_payment, not_yet_due, accepted_terms, terms_sha256, state, maker, approved_by_system, covered_liabilities, schedule, revision, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        track: { type: string }
+        instalments: { type: integer, minimum: 1 }
+        method: { type: string }
+        arrears: { type: string }
+        down_payment: { type: string }
+        not_yet_due: { type: string }
+        accepted_terms: { type: boolean }
+        terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
+        state: { type: string, enum: [draft, pending_approval, approved, rejected, withdrawn] }
+        maker: { type: string }
+        approved_by_system: { type: boolean }
+        decided_by: { type: string }
+        rejection_reason: { type: string }
+        covered_liabilities:
+          type: array
+          items: { $ref: '#/components/schemas/PlanCover' }
+        schedule:
+          type: array
+          items: { $ref: '#/components/schemas/PlanInstalment' }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    PlanCover:
+      type: object
+      required: [liability_reference, due_date, amount, down_payment, open_by_component]
+      additionalProperties: false
+      properties:
+        liability_reference: { type: string }
+        due_date: { type: string, format: date }
+        amount: { type: string }
+        down_payment: { type: string, description: Share of the plan down payment allocated to this liability. }
+        open_by_component:
+          type: object
+          additionalProperties: { type: string }
+    PlanInstalment:
+      type: object
+      required: [number, due_date, capital, interest]
+      additionalProperties: false
+      properties:
+        number: { type: integer, minimum: 1 }
+        due_date: { type: string, format: date }
+        capital: { type: string }
+        interest: { type: string }
     PlanSimulationRequest:
       type: object
       required: [track, instalments, method, down_payment]

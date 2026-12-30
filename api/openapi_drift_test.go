@@ -395,6 +395,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/tills/{till}/sessions" ||
 		item.Path == "/api/v1/parties/drafts" ||
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
+		item.Path == paymentsmodule.PlansPath ||
 		item.Path == paymentsmodule.TouristClaimsPath ||
 		item.Path == paymentsmodule.RefundClaimsPath ||
 		item.Path == paymentsmodule.PaymentOrdersPath ||
@@ -654,6 +655,9 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
 		"TouristClaim":                      reflect.TypeOf(paymentsmodule.TouristClaim{}),
 		"PaymentOrderLine":                  reflect.TypeOf(paymentsmodule.PaymentOrderLine{}),
+		"Plan":                              reflect.TypeOf(paymentsmodule.Plan{}),
+		"PlanCover":                         reflect.TypeOf(paymentsmodule.PlanCover{}),
+		"PlanInstalment":                    reflect.TypeOf(paymentsmodule.PlanInstalment{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),
@@ -837,6 +841,10 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentSenderFamilyAdoptionRequest":    {reflect.TypeOf(paymentsmodule.SenderFamilyAdoptionRequest{}), []string{"reference"}},
 		"CreatePaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CreatePaymentOrderRequest{}), []string{"kind"}},
 		"PaymentOrderLineInput":                 {reflect.TypeOf(paymentsmodule.PaymentOrderLineInput{}), []string{"liability_reference", "amount"}},
+		"PlanRequest":                           {reflect.TypeOf(paymentsmodule.PlanRequest{}), []string{"track", "instalments", "method", "down_payment", "accepted_terms"}},
+		"PlanSubmissionRequest":                 {reflect.TypeOf(paymentsmodule.PlanSubmissionRequest{}), nil},
+		"PlanDecisionRequest":                   {reflect.TypeOf(paymentsmodule.PlanDecisionRequest{}), []string{"decision"}},
+		"PlanWithdrawalRequest":                 {reflect.TypeOf(paymentsmodule.PlanWithdrawalRequest{}), nil},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
@@ -1154,6 +1162,14 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "PaymentSenderFamily", "family", paymentcontract.SenderFamilies())
 	assertEnum(t, spec, "PaymentSenderFamily", "state", []string{
 		paymentsmodule.SenderFamilyStateSimulated, paymentsmodule.SenderFamilyStateReal,
+	})
+	assertEnum(t, spec, "Plan", "state", []string{
+		paymentsmodule.PlanStateDraft, paymentsmodule.PlanStatePendingApproval,
+		paymentsmodule.PlanStateApproved, paymentsmodule.PlanStateRejected,
+		paymentsmodule.PlanStateWithdrawn,
+	})
+	assertEnum(t, spec, "PlanDecisionRequest", "decision", []string{
+		paymentsmodule.PlanDecisionApprove, paymentsmodule.PlanDecisionReject,
 	})
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,
