@@ -26,10 +26,10 @@ func TestTillRoutesWiring(t *testing.T) {
 	if routes := tillRoutes(new(store.Store), pack, nil); routes != nil {
 		t.Fatalf("nil clock routes = %v", routes)
 	}
-	if routes := tillRoutes(new(store.Store), pack, c); len(routes) != 6 {
-		t.Fatalf("till routes = %d, want 6", len(routes))
+	if routes := tillRoutes(new(store.Store), pack, c); len(routes) != 8 {
+		t.Fatalf("till routes = %d, want 8", len(routes))
 	}
-	if routes := tillRoutes(new(store.Store), &countrypack.Pack{}, c); len(routes) != 6 {
-		t.Fatalf("empty pack till routes = %d, want 6", len(routes))
+	if routes := tillRoutes(new(store.Store), &countrypack.Pack{}, c); len(routes) != 8 {
+		t.Fatalf("empty pack till routes = %d, want 8", len(routes))
 	}
 }

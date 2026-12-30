@@ -337,7 +337,9 @@
       "fees": "4130",
       "fines": "4120",
       "interest": "4110",
-      "other": "4100"
+      "other": "4100",
+      "recovery": "4100",
+      "surplus": "4100"
     },
     "references": {
       "kind": "iso11649",
@@ -378,7 +380,9 @@
         "signature_difference"
       ],
       "strikeLimit": 3,
-      "strikeWindowDays": 30
+      "strikeWindowDays": 30,
+      "recoveryCode": "recovery",
+      "surplusCode": "surplus"
     },
     "channelReplacementOverlapDays": 7,
     "reports": {

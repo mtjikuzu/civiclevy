@@ -42,6 +42,8 @@ const (
 	tillHistoryOpened          = "till_session_opened"
 	tillHistorySuspended       = "till_session_suspended"
 	tillHistoryResumed         = "till_session_resumed"
+	tillHistoryClosedBlind     = "till_session_closed_blind"
+	tillHistoryReconciled      = "till_session_reconciled"
 	tillHistoryJSONContentType = "application/json"
 )
 
@@ -142,6 +144,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/till-sessions/{}/opening":                          tillOpenHistoryScenario,
 		"POST /api/v1/till-sessions/{}/suspension":                       tillSuspendHistoryScenario,
 		"POST /api/v1/till-sessions/{}/resumption":                       tillResumeHistoryScenario,
+		"POST /api/v1/till-sessions/{}/close":                            tillCloseHistoryScenario,
+		"POST /api/v1/till-sessions/{}/reconciliation":                   tillReconcileHistoryScenario,
 		"POST /api/v1/refund-operators":                                  observeRefundOperatorRegistrationHistory,
 		"POST /api/v1/payment-sender-families/{}/takeover":               observeSenderFamilyTakeoverHistory,
 		"POST /api/v1/payment-sender-families/{}/adoptions":              observeSenderFamilyAdoptionHistory,
@@ -409,6 +413,45 @@ func tillResumeHistoryScenario(t *testing.T) bool {
 	tillHistorySessionAction(t, env, paymentsmodule.TillSessionSuspensionPath, session)
 	tillHistorySessionAction(t, env, paymentsmodule.TillSessionResumptionPath, session)
 	return tillHistoryCount(t, env, tillHistorySessionKind, tillHistoryResumed) == 1
+}
+
+func tillCloseHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := tillHistoryEnv(t)
+	session := tillHistoryOpenSession(t, env)
+	tillHistoryClosedSession(t, env, session)
+	return tillHistoryCount(t, env, tillHistorySessionKind, tillHistoryClosedBlind) == 1
+}
+
+func tillReconcileHistoryScenario(t *testing.T) bool {
+	t.Helper()
+	env := tillHistoryEnv(t)
+	session := tillHistoryOpenSession(t, env)
+	tillHistoryClosedSession(t, env, session)
+	rec := tillHistoryCall(t, env, tillHistorySupervisorToken,
+		tillHistoryRoute(paymentsmodule.TillSessionReconciliationPath, "session", session), tillHistoryEmptyBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reconcile session = %d %s", rec.Code, rec.Body)
+	}
+	return tillHistoryCount(t, env, tillHistorySessionKind, tillHistoryReconciled) == 1
+}
+
+func tillHistoryOpenSession(t *testing.T, env *testEnv) string {
+	t.Helper()
+	till := tillHistoryCreateTill(t, env)
+	session := tillHistoryPrepareSession(t, env, till)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionOpeningPath, session)
+	return session
+}
+
+func tillHistoryClosedSession(t *testing.T, env *testEnv, session string) {
+	t.Helper()
+	rec := tillHistoryCall(t, env, tillHistoryCashierToken,
+		tillHistoryRoute(paymentsmodule.TillSessionClosePath, "session", session),
+		`{"counted_cash":"`+tillHistoryFloat+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("close session = %d %s", rec.Code, rec.Body)
+	}
 }
 
 func observePayoutAccountRegistrationHistory(t *testing.T) bool {

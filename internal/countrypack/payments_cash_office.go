@@ -24,13 +24,16 @@ var cashOfficeModes = []string{
 }
 
 // CashOfficePolicy configures counter payment modes, their sunset days, the
-// dishonour reason codes and the cashier strike limit and window.
+// dishonour reason codes, the cashier strike limit and window, and the revenue
+// codes used for till shortages and surpluses.
 type CashOfficePolicy struct {
 	Enabled          bool                      `json:"enabled"`
 	Modes            map[string]CashOfficeMode `json:"modes,omitempty"`
 	DishonourReasons []string                  `json:"dishonourReasons,omitempty"`
 	StrikeLimit      int                       `json:"strikeLimit,omitempty"`
 	StrikeWindowDays int                       `json:"strikeWindowDays,omitempty"`
+	RecoveryCode     string                    `json:"recoveryCode,omitempty"`
+	SurplusCode      string                    `json:"surplusCode,omitempty"`
 }
 
 // CashOfficeMode is one counter payment mode and the day it stops accepting
@@ -59,7 +62,41 @@ func (p *Pack) checkPaymentsCashOffice() error {
 	if policy.StrikeWindowDays < 1 {
 		return invalid(settingPaymentsCashOffice+".strikeWindowDays", reasonImpossibleRange)
 	}
+	if !policy.Enabled {
+		return nil
+	}
+	return p.checkCashOfficeCodes(policy)
+}
+
+func (p *Pack) checkCashOfficeCodes(policy CashOfficePolicy) error {
+	for _, item := range []struct{ setting, code string }{
+		{"recoveryCode", policy.RecoveryCode},
+		{"surplusCode", policy.SurplusCode},
+	} {
+		if item.code == "" {
+			return invalid(settingPaymentsCashOffice+"."+item.setting, reasonMissingCode)
+		}
+		if _, ok := p.RevenueAccount(item.code); !ok {
+			return invalid(settingPaymentsCashOffice+"."+item.setting, "unknown revenue code")
+		}
+	}
 	return nil
+}
+
+// CashOfficeRecoveryCode returns the pack's revenue code for a recovered till shortage.
+func (p *Pack) CashOfficeRecoveryCode() string {
+	if p == nil {
+		return ""
+	}
+	return p.Payments.CashOffice.RecoveryCode
+}
+
+// CashOfficeSurplusCode returns the pack's revenue code for a till surplus.
+func (p *Pack) CashOfficeSurplusCode() string {
+	if p == nil {
+		return ""
+	}
+	return p.Payments.CashOffice.SurplusCode
 }
 
 func (c CashOfficePolicy) checkModes() error {

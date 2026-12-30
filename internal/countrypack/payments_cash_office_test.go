@@ -32,22 +32,36 @@ func TestReferencePackDisablesCashOfficeAndKeepsGenericPolicy(t *testing.T) {
 	if policy.Enabled || pack.CashOfficeEnabled() {
 		t.Fatal("reference pack cash office is enabled")
 	}
+	assertCashOfficeModes(t, pack)
+	assertCashOfficeDishonourReasons(t, pack)
+	if policy.StrikeLimit != 3 || policy.StrikeWindowDays != 30 {
+		t.Fatalf("strike policy = %d/%d, want 3/30", policy.StrikeLimit, policy.StrikeWindowDays)
+	}
+	if pack.CashOfficeRecoveryCode() != "recovery" || pack.CashOfficeSurplusCode() != "surplus" {
+		t.Fatalf("cash office codes = %q/%q, want recovery/surplus",
+			pack.CashOfficeRecoveryCode(), pack.CashOfficeSurplusCode())
+	}
+}
+
+func assertCashOfficeModes(t *testing.T, pack *Pack) {
+	t.Helper()
 	for _, mode := range []string{coCash, coCheque, coCard} {
 		sunset, ok := pack.CashOfficeModeSunsetDay(mode)
 		if !ok || sunset != coSunsetEnd {
 			t.Errorf("cash office mode %q sunset = %q, %t; want %q, true", mode, sunset, ok, coSunsetEnd)
 		}
 	}
-	for _, reason := range policy.DishonourReasons {
+}
+
+func assertCashOfficeDishonourReasons(t *testing.T, pack *Pack) {
+	t.Helper()
+	for _, reason := range pack.Payments.CashOffice.DishonourReasons {
 		if reason == "" || !pack.HasCashOfficeDishonourReason(reason) {
 			t.Errorf("dishonour reason %q missing from pack", reason)
 		}
 	}
 	if pack.HasCashOfficeDishonourReason("unknown") {
 		t.Fatal("unknown dishonour reason resolved")
-	}
-	if policy.StrikeLimit != 3 || policy.StrikeWindowDays != 30 {
-		t.Fatalf("strike policy = %d/%d, want 3/30", policy.StrikeLimit, policy.StrikeWindowDays)
 	}
 }
 
@@ -94,6 +108,22 @@ func TestCashOfficeRejectsInvalidConfiguration(t *testing.T) {
 		}},
 		{"zero strike window", coSetting + ".strikeWindowDays", func(m map[string]any) {
 			coPolicy(m)["strikeWindowDays"] = 0
+		}},
+		{"missing recovery code", coSetting + ".recoveryCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			delete(coPolicy(m), "recoveryCode")
+		}},
+		{"missing surplus code", coSetting + ".surplusCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			delete(coPolicy(m), "surplusCode")
+		}},
+		{"unknown recovery code", coSetting + ".recoveryCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			coPolicy(m)["recoveryCode"] = "missing"
+		}},
+		{"unknown surplus code", coSetting + ".surplusCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			coPolicy(m)["surplusCode"] = "missing"
 		}},
 	}
 	for _, tc := range cases {
@@ -165,5 +195,8 @@ func TestCashOfficeAccessorsHandleDisabledAndNilPack(t *testing.T) {
 	}
 	if missing.CashOfficeModePastSunset(coCash, "2031-01-01") || missing.HasCashOfficeDishonourReason("insufficient_funds") {
 		t.Fatal("nil pack answered cash office queries")
+	}
+	if missing.CashOfficeRecoveryCode() != "" || missing.CashOfficeSurplusCode() != "" {
+		t.Fatal("nil pack returned cash office codes")
 	}
 }

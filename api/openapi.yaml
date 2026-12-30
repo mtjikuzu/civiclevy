@@ -9362,6 +9362,107 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/till-sessions/{session}/close:
+    post:
+      operationId: post_api_v1_till_sessions_session_close
+      tags: [Payments]
+      summary: Close a cashier session blind
+      description: Records the cashier's counted cash and cheques without revealing the expected amount and moves an open or suspended session to closed_blind. The variance is counted cash less expected cash; a negative variance records a shortage against the cashier. A missing counted cash answers 422 count_required at /counted_cash, a malformed or negative count answers 422 invalid_amount, a supervisor of the session answers 403 supervisor_is_cashier, a caller without the cashier role receives 403 role_missing, and any other state answers 409 invalid_state at /state.
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-access-policy:
+        roles: [cashier]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The session's cashier enters the counted cash and cheques without seeing the expected amount; a caller without the cashier role receives 403 role_missing, a supervisor cannot operate the session they supervised and receives 403 supervisor_is_cashier, and a missing count answers 422 count_required at /counted_cash.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloseTillSessionRequest' }
+            example: { counted_cash: '340.00', counted_cheques: '0.00' }
+      responses:
+        '200':
+          description: Closed cashier session without the expected amount or variance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TillSession' }
+              example:
+                reference: tillsession-example1234
+                till: till-example1234
+                supervisor: principal-till-supervisor
+                cashier: principal-cashier
+                counted_cash: '340.00'
+                counted_cheques: '0.00'
+                state: closed_blind
+                revision: 5
+                prepared_at: '2026-12-15T12:00:00Z'
+                opened_at: '2026-12-15T12:05:00Z'
+                closed_at: '2026-12-15T12:20:00Z'
+                updated_at: '2026-12-15T12:20:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/till-sessions/{session}/reconciliation:
+    post:
+      operationId: post_api_v1_till_sessions_session_reconciliation
+      tags: [Payments]
+      summary: Reconcile a closed cashier session
+      description: A till supervisor who is not the session's cashier reconciles a closed_blind session and moves it to reconciled. Reconciliation clears the session's cash and card payments and sends their evidence, records a shortage recovery with the pack's recovery code, or records a surplus receipt with the pack's surplus code, and stores the officer adjustment journal voucher number supplied for a shortage. A supervisor who is the cashier answers 403 supervisor_is_cashier, a caller without the till_supervisor role receives 403 role_missing, and any state other than closed_blind answers 409 invalid_state at /state.
+      parameters:
+        - { name: session, in: path, required: true, schema: { type: string }, example: tillsession-example1234 }
+      x-access-policy:
+        roles: [till_supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A till supervisor who is not the cashier reconciles a closed session; a caller without the till_supervisor role receives 403 role_missing and a supervisor who is the cashier receives 403 supervisor_is_cashier.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReconcileTillSessionRequest' }
+            example: { voucher_number: '26AD000001' }
+      responses:
+        '200':
+          description: Reconciled cashier session with its variance
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TillSession' }
+              example:
+                reference: tillsession-example1234
+                till: till-example1234
+                supervisor: principal-till-supervisor
+                cashier: principal-cashier
+                float: '250.00'
+                expected_cash: '350.00'
+                counted_cash: '340.00'
+                counted_cheques: '0.00'
+                variance: '-10.00'
+                state: reconciled
+                revision: 6
+                prepared_at: '2026-12-15T12:00:00Z'
+                opened_at: '2026-12-15T12:05:00Z'
+                closed_at: '2026-12-15T12:20:00Z'
+                reconciled_at: '2026-12-15T12:30:00Z'
+                reconciled_by: principal-till-supervisor
+                updated_at: '2026-12-15T12:30:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/till-sessions/{session}:
     get:
       operationId: get_api_v1_till_sessions_session
@@ -20685,12 +20786,18 @@ components:
         cashier: { type: string, description: Cashier who opened the session. }
         float: { type: string, description: Opening float prepared by the supervisor; omitted from cashier answers. }
         expected_cash: { type: string, description: 'Cash expected on hand; shown only to a till supervisor.' }
-        state: { type: string, enum: [prepared, open, suspended] }
+        counted_cash: { type: string, description: Cash counted by the cashier at blind close. }
+        counted_cheques: { type: string, description: Cheques counted by the cashier at blind close. }
+        variance: { type: string, description: 'Counted cash less expected cash; shown only to a till supervisor.' }
+        state: { type: string, enum: [prepared, open, suspended, closed_blind, reconciled] }
         suspension_cause: { type: string, enum: [manual, logout, forced] }
         revision: { type: integer, minimum: 1 }
         prepared_at: { type: string, format: date-time }
         opened_at: { type: string, format: date-time }
         suspended_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        reconciled_at: { type: string, format: date-time }
+        reconciled_by: { type: string, description: Supervisor who reconciled the closed session. }
         updated_at: { type: string, format: date-time }
     PrepareTillSessionRequest:
       type: object
@@ -20707,6 +20814,18 @@ components:
       type: object
       additionalProperties: false
       properties: {}
+    CloseTillSessionRequest:
+      type: object
+      required: [counted_cash]
+      additionalProperties: false
+      properties:
+        counted_cash: { type: string, description: Counted cash at the pack currency scale. }
+        counted_cheques: { type: string, description: Counted cheques at the pack currency scale; omitted means zero. }
+    ReconcileTillSessionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        voucher_number: { type: string, description: Officer adjustment journal voucher number recorded for a shortage. }
     PaymentJob:
       type: object
       required: [id, kind, cutoff, state, processed, failed, checkpoint, started_at, revision]

@@ -933,6 +933,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/till-sessions/{session}/opening` | `post_api_v1_till_sessions_session_opening` |
 | POST | `/api/v1/till-sessions/{session}/suspension` | `post_api_v1_till_sessions_session_suspension` |
 | POST | `/api/v1/till-sessions/{session}/resumption` | `post_api_v1_till_sessions_session_resumption` |
+| POST | `/api/v1/till-sessions/{session}/close` | `post_api_v1_till_sessions_session_close` |
+| POST | `/api/v1/till-sessions/{session}/reconciliation` | `post_api_v1_till_sessions_session_reconciliation` |
 | GET | `/api/v1/till-sessions/{session}` | `get_api_v1_till_sessions_session` |
 | GET | `/api/v1/payment-sender-families` | `get_api_v1_payment_sender_families` |
 | POST | `/api/v1/payment-sender-families/{family}/adoptions` | `post_api_v1_payment_sender_families_family_adoptions` |
@@ -2567,6 +2569,31 @@ reference answers `422` with `payment_reference_invalid` at `/reference`. A
 missing session reference answers `422` with `required` at `/session`, an
 unknown session answers `404`, and a cashier cannot operate another cashier's
 session.
+
+## Blind close and reconciliation
+
+The session's cashier closes an open or suspended session with
+`POST /api/v1/till-sessions/{session}/close`, entering the counted cash and
+cheques without seeing the expected amount. The answer moves the session to
+`closed_blind` and never includes the float, the expected cash or the
+variance. The variance is the counted cash less the expected cash; a negative
+variance records a shortage against the cashier. A missing counted cash answers
+`422` with `count_required` at `/counted_cash`, a malformed or negative count
+answers `422` with `invalid_amount`, a supervisor of the session answers `403`
+with `supervisor_is_cashier`, and any other state answers `409` with
+`invalid_state` at `/state`.
+
+A till supervisor who is not the session's cashier reconciles a `closed_blind`
+session with `POST /api/v1/till-sessions/{session}/reconciliation`, moving it to
+`reconciled`. Reconciliation clears the session's cash and card payments and
+sends their cleared evidence. A shortage is settled by a non-tax payment using
+the pack's recovery code and stores the officer adjustment journal voucher
+number supplied in `voucher_number`; a surplus is recorded as a non-tax receipt
+using the pack's surplus code. A supervisor who is the cashier answers `403`
+with `supervisor_is_cashier`, a caller without the `till_supervisor` role
+receives `403` with `role_missing`, and any state other than `closed_blind`
+answers `409` with `invalid_state` at `/state`. The reconciled answer includes
+the float, the expected cash and the variance.
 
 ## Payment sender families
 

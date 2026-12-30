@@ -315,6 +315,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.TillSessionOpeningPath, tillHandler),
 		server.WithRoute(paymentsmodule.TillSessionSuspensionPath, tillHandler),
 		server.WithRoute(paymentsmodule.TillSessionResumptionPath, tillHandler),
+		server.WithRoute(paymentsmodule.TillSessionClosePath, tillHandler),
+		server.WithRoute(paymentsmodule.TillSessionReconciliationPath, tillHandler),
 		server.WithRoute(paymentsmodule.TillSessionPath, tillHandler),
 		server.WithRoute(paymentsmodule.SenderFamiliesPath, senderFamilyHandler),
 		server.WithRoute(paymentsmodule.SenderFamilyAdoptionsPath, senderFamilyHandler),
