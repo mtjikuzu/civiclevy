@@ -213,6 +213,9 @@ func TestReferencePackSetsPaymentMatchingPatterns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if kinds := pack.Payments.Matching.ClearsOn; len(kinds) != 1 || kinds[0] != BankReportStatement {
+		t.Fatalf("payments.matching.clearsOn = %v", kinds)
+	}
 	patterns := pack.Payments.Matching.Patterns
 	if len(patterns) != 2 {
 		t.Fatalf("payments.matching.patterns = %d, want 2", len(patterns))
@@ -476,5 +479,37 @@ func TestRefundPolicyRefusesInvalidSettings(t *testing.T) {
 				t.Fatalf("load = %v, want error naming %s", err, tc.setting)
 			}
 		})
+	}
+}
+
+func TestPaymentClearingReports(t *testing.T) {
+	t.Parallel()
+	for _, kinds := range [][]string{nil, {BankReportIntraday, BankReportNotification}} {
+		pack, err := loadMutated(t, func(m map[string]any) {
+			matching := obj(obj(m, "payments"), "matching")
+			if kinds == nil {
+				delete(matching, "clearsOn")
+			} else {
+				matching["clearsOn"] = kinds
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		policy := pack.Payments.Matching
+		if policy.Clears(BankReportStatement) != (kinds == nil) || policy.Clears(BankReportNotification) != (kinds != nil) ||
+			policy.Clears(BankReportIntraday) != (kinds != nil) || policy.Clears("unknown") {
+			t.Fatalf("unexpected clearing policy %v", policy.ClearsOn)
+		}
+	}
+}
+
+func TestPaymentClearingReportsRejectInvalidKinds(t *testing.T) {
+	t.Parallel()
+	for _, kinds := range [][]string{{}, {"unknown"}, {" statement"}, {"statement", "statement"}} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(obj(m, "payments"), "matching")["clearsOn"] = kinds
+		})
+		assertNamedFailure(t, err, "payments.matching.clearsOn", "")
 	}
 }

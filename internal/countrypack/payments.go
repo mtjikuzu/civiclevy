@@ -39,7 +39,7 @@ type PaymentsPolicy struct {
 	// ChannelReplacementOverlapDays bounds the days a replacement channel may
 	// overlap the channel it replaces.
 	ChannelReplacementOverlapDays int `json:"channelReplacementOverlapDays,omitempty"`
-	// Matching holds the reference patterns used to find payment references in free text.
+	// Matching identifies bank credits and the reports that clear them.
 	Matching MatchingPolicy `json:"matching"`
 	// TouristRefunds configures tourist refund eligibility, inspection and payout limits.
 	TouristRefunds TouristRefundsPolicy `json:"touristRefunds"`
@@ -76,9 +76,25 @@ func (p *Pack) SurgeBaselineClaims() int {
 	return p.Payments.SurgeWatch.BaselineClaims
 }
 
-// MatchingPolicy configures how payment references are found in bank line text.
+// Bank report kinds published by the ledger.
+const (
+	BankReportStatement    = "statement"
+	BankReportIntraday     = "intraday"
+	BankReportNotification = "notification"
+)
+
+// MatchingPolicy configures reference extraction and bank credit clearance.
 type MatchingPolicy struct {
 	Patterns []ReferencePattern `json:"patterns"`
+	ClearsOn []string           `json:"clearsOn,omitempty"`
+}
+
+// Clears keeps statement-only clearance for editions without a report policy.
+func (m MatchingPolicy) Clears(kind string) bool {
+	if m.ClearsOn == nil {
+		return kind == BankReportStatement
+	}
+	return slices.Contains(m.ClearsOn, kind)
 }
 
 // ReferencePattern is one regular expression that finds candidates of a payref kind.
@@ -296,7 +312,22 @@ func (p *Pack) checkMatching() error {
 		}
 		seen[key] = true
 	}
-	return nil
+	return checkClearingReports(p.Payments.Matching.ClearsOn)
+}
+
+func checkClearingReports(kinds []string) error {
+	const setting = "payments.matching.clearsOn"
+	if kinds != nil && len(kinds) == 0 {
+		return invalid(setting, reasonMissingCode)
+	}
+	for _, kind := range kinds {
+		switch kind {
+		case BankReportStatement, BankReportIntraday, BankReportNotification:
+		default:
+			return invalid(setting, "unknown bank report kind")
+		}
+	}
+	return unique(setting, kinds, strings.TrimSpace)
 }
 
 func checkReferencePattern(raw ReferencePattern) error {

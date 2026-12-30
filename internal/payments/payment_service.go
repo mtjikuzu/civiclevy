@@ -75,10 +75,7 @@ func (s *PaymentService) Record(ctx context.Context, actor auth.Principal,
 }
 
 func (s *PaymentService) recordPaymentTx(ctx context.Context, tx pgx.Tx, cmd paymentCommand, result *Payment) error {
-	if err := lockPaymentIdentity(ctx, tx, cmd.value.Identity.lockKey()); err != nil {
-		return err
-	}
-	existing, found, err := loadPaymentByIdentity(ctx, tx, cmd.value.Identity)
+	existing, found, err := lockPaymentByIdentity(ctx, tx, cmd.value.Identity)
 	if err != nil {
 		return err
 	}

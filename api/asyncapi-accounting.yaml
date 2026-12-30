@@ -287,6 +287,17 @@ components:
         bank_account: {type: string, minLength: 1}
         kind: {type: string, enum: [statement, notification, intraday]}
         line_count: {type: integer, minimum: 0}
+        repeated_lines:
+          type: array
+          description: Observations of entries already stored for the same account and sequence.
+          items:
+            type: object
+            required: [id, line_id, value_on, amount_minor]
+            properties:
+              id: {type: integer, minimum: 1, description: Cursor for this observation.}
+              line_id: {type: integer, minimum: 1, description: Original reconciliation line.}
+              value_on: {type: string, format: date}
+              amount_minor: {type: integer}
     ChargePosted:
       type: object
       description: Signed remainder posted for an inclusive range of pack days. Negative amounts reduce previous charges. A full penalty reversal identifies the days of the charge it removes.

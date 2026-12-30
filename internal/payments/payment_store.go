@@ -112,17 +112,20 @@ func lockPaymentByReference(ctx context.Context, tx pgx.Tx,
 	return row, true, nil
 }
 
-func loadPaymentByIdentity(ctx context.Context, db store.DBTX,
+func lockPaymentByIdentity(ctx context.Context, tx pgx.Tx,
 	identity paymentIdentity,
 ) (storedPayment, bool, error) {
+	if err := lockPaymentIdentity(ctx, tx, identity.lockKey()); err != nil {
+		return storedPayment{}, false, err
+	}
 	clause := paymentBankWhere
 	first, second := identity.BankAccount, identity.EntryReference
 	if identity.Kind == paymentIdentityProvider {
 		clause = paymentProviderWhere
 		first, second = identity.Provider, identity.ProviderReference
 	}
-	row, err := scanStoredPayment(db.QueryRow(ctx,
-		paymentSelectFrom+clause+paymentPartOrder, identity.Kind, first, second))
+	row, err := scanStoredPayment(tx.QueryRow(ctx,
+		paymentSelectFrom+clause+paymentPartOrder+` FOR UPDATE OF p`, identity.Kind, first, second))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedPayment{}, false, nil
 	}
