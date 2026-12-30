@@ -198,67 +198,124 @@ func TestEnrichmentMatchAnswerReleasesGreenClaim(t *testing.T) {
 	}
 }
 
-func TestEnrichmentTimeoutReleasesOrHoldsByPack(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name            string
-		action          string
-		wantState       string
-		wantApproved    bool
-		wantLane        string
-		wantInstruction int
-	}{
+type enrichmentTimeoutCase struct {
+	name            string
+	action          string
+	wantState       string
+	wantApproved    bool
+	wantLane        string
+	wantInstruction int
+}
+
+func enrichmentTimeoutCases() []enrichmentTimeoutCase {
+	return []enrichmentTimeoutCase{
 		{"release", countrypack.EnrichmentTimeoutRelease, refundApproved, true, "green", 1},
 		{"hold", countrypack.EnrichmentTimeoutHold, refundVerifying, false, "amber", 0},
 	}
-	for _, tc := range cases {
+}
+
+func TestEnrichmentTimeoutReleasesOrHoldsByPack(t *testing.T) {
+	t.Parallel()
+	for _, tc := range enrichmentTimeoutCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			env, claim, requestRef := openWaitingEnrichmentClaim(t, tc.action)
-			jobs, err := NewJobService(t.Context(), env.svc.store, env.svc.clock)
-			if err != nil {
-				t.Fatal(err)
-			}
-			jobs.SetPack(env.svc.pack)
+			jobs := startEnrichmentTimeoutJob(t, env)
 			cutoff := env.svc.clock.Now().Add(enrichmentTestHours*time.Hour + time.Hour)
 			if err := jobs.RunHourly(t.Context(), JobEnrichmentTimeout, cutoff); err != nil {
 				t.Fatal(err)
 			}
 			after := readEnrichmentClaim(t, env, claim.Reference)
-			if after.State != tc.wantState || after.ApprovedBySystem != tc.wantApproved ||
-				after.EnrichmentAnswer != "" {
-				t.Fatalf("claim after timeout = %+v", after)
-			}
-			if score := env.readRiskScore(t, claim.Reference); score.Lane != tc.wantLane {
-				t.Fatalf("lane after timeout = %q, want %q", score.Lane, tc.wantLane)
-			}
-			row := loadEnrichmentRowForTest(t, env, requestRef)
-			if row.state != EnrichmentStateExpired || row.answer != "" || row.resolvedAt == nil ||
-				row.timeoutAction != tc.action {
-				t.Fatalf("expired enrichment row = %+v", row)
-			}
-			if got := env.count(t, `SELECT count(*) FROM payments.instruction
-				WHERE message='refund_approved' AND reference=$1`, claim.Reference); got != tc.wantInstruction {
-				t.Fatalf("refund_approved instructions = %d, want %d", got, tc.wantInstruction)
-			}
-			if got := env.count(t, `SELECT count(*) FROM core.history_record
-				WHERE target_kind='enrichment_request' AND target=$1 AND action='enrichment_request_expired'`,
-				requestRef); got != 1 {
-				t.Fatalf("expired request history = %d, want 1", got)
-			}
-			if err := jobs.RunHourly(t.Context(), JobEnrichmentTimeout, cutoff.Add(time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-			if again := readEnrichmentClaim(t, env, claim.Reference); again.Revision != after.Revision {
-				t.Fatalf("second timeout run moved claim: %+v -> %+v", after, again)
-			}
-			assertPayoutHTTPProblem(t, env.handler, enrichmentServiceActor(), payoutHTTPProblemCase{
-				method: http.MethodPost, path: enrichmentAnswerPath(t, requestRef),
-				body: `{"answer":"match"}`, status: http.StatusConflict,
-				reason: string(domain.ReasonInvalidState),
-			})
+			assertEnrichmentTimeoutClaim(t, after, tc)
+			assertEnrichmentTimeoutScore(t, env, claim.Reference, tc)
+			assertEnrichmentTimeoutRow(t, env, requestRef, tc)
+			assertEnrichmentTimeoutRecords(t, env, claim.Reference, requestRef, tc)
+			assertEnrichmentTimeoutStable(t, env, jobs, after, requestRef, cutoff)
 		})
 	}
+}
+
+func startEnrichmentTimeoutJob(t *testing.T, env *riskClaimEnv) *JobService {
+	t.Helper()
+	jobs, err := NewJobService(t.Context(), env.svc.store, env.svc.clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.SetPack(env.svc.pack)
+	return jobs
+}
+
+func assertEnrichmentTimeoutClaim(t *testing.T, after RefundClaim, tc enrichmentTimeoutCase) {
+	t.Helper()
+	if after.State != tc.wantState {
+		t.Fatalf("claim after timeout = %+v", after)
+	}
+	if after.ApprovedBySystem != tc.wantApproved {
+		t.Fatalf("claim after timeout = %+v", after)
+	}
+	if after.EnrichmentAnswer != "" {
+		t.Fatalf("claim after timeout = %+v", after)
+	}
+}
+
+func assertEnrichmentTimeoutScore(t *testing.T, env *riskClaimEnv, reference string,
+	tc enrichmentTimeoutCase,
+) {
+	t.Helper()
+	if score := env.readRiskScore(t, reference); score.Lane != tc.wantLane {
+		t.Fatalf("lane after timeout = %q, want %q", score.Lane, tc.wantLane)
+	}
+}
+
+func assertEnrichmentTimeoutRow(t *testing.T, env *riskClaimEnv, requestRef string,
+	tc enrichmentTimeoutCase,
+) {
+	t.Helper()
+	row := loadEnrichmentRowForTest(t, env, requestRef)
+	if row.state != EnrichmentStateExpired {
+		t.Fatalf("expired enrichment row = %+v", row)
+	}
+	if row.answer != "" {
+		t.Fatalf("expired enrichment row = %+v", row)
+	}
+	if row.resolvedAt == nil {
+		t.Fatalf("expired enrichment row = %+v", row)
+	}
+	if row.timeoutAction != tc.action {
+		t.Fatalf("expired enrichment row = %+v", row)
+	}
+}
+
+func assertEnrichmentTimeoutRecords(t *testing.T, env *riskClaimEnv, claimReference,
+	requestRef string, tc enrichmentTimeoutCase,
+) {
+	t.Helper()
+	if got := env.count(t, `SELECT count(*) FROM payments.instruction
+		WHERE message='refund_approved' AND reference=$1`, claimReference); got != tc.wantInstruction {
+		t.Fatalf("refund_approved instructions = %d, want %d", got, tc.wantInstruction)
+	}
+	if got := env.count(t, `SELECT count(*) FROM core.history_record
+		WHERE target_kind='enrichment_request' AND target=$1 AND action='enrichment_request_expired'`,
+		requestRef); got != 1 {
+		t.Fatalf("expired request history = %d, want 1", got)
+	}
+}
+
+func assertEnrichmentTimeoutStable(t *testing.T, env *riskClaimEnv, jobs *JobService,
+	after RefundClaim, requestRef string, cutoff time.Time,
+) {
+	t.Helper()
+	if err := jobs.RunHourly(t.Context(), JobEnrichmentTimeout, cutoff.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if again := readEnrichmentClaim(t, env, after.Reference); again.Revision != after.Revision {
+		t.Fatalf("second timeout run moved claim: %+v -> %+v", after, again)
+	}
+	assertPayoutHTTPProblem(t, env.handler, enrichmentServiceActor(), payoutHTTPProblemCase{
+		method: http.MethodPost, path: enrichmentAnswerPath(t, requestRef),
+		body: `{"answer":"match"}`, status: http.StatusConflict,
+		reason: string(domain.ReasonInvalidState),
+	})
 }
 
 func TestEnrichmentAnswerRouteGuardsAndRefusals(t *testing.T) {

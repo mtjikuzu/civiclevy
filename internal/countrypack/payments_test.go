@@ -347,7 +347,7 @@ func TestAssessmentRefundsNeedAPayoutNotice(t *testing.T) {
 	assertNamedFailure(t, err, "notices."+NoticePayoutAccountRequired, "")
 }
 
-func setRefundEnrichment(m map[string]any, value map[string]any) {
+func setRefundEnrichment(m, value map[string]any) {
 	obj(obj(m, "payments"), "refunds")["enrichment"] = value
 }
 
