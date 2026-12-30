@@ -17,7 +17,7 @@ func TestReferencePackConfiguresPaymentReportKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"receipts", "refund_claims", "refunds", "payouts", "arrears_and_plans"}
+	want := []string{"receipts", "refund_claims", "refunds", "payouts", "arrears_and_plans", "refund_ageing"}
 	if got := pack.PaymentReportKinds(); !slices.Equal(got, want) {
 		t.Fatalf("payment report kinds = %v, want %v", got, want)
 	}

@@ -133,7 +133,7 @@ func (r ReportBuild) buildSnapshot(ctx context.Context, tx pgx.Tx,
 	if snap.State == reportStateComplete {
 		return nil
 	}
-	rows, err := r.reportRows(ctx, tx, kind)
+	rows, err := r.reportRows(ctx, tx, kind, day)
 	if err != nil {
 		return err
 	}
@@ -141,10 +141,14 @@ func (r ReportBuild) buildSnapshot(ctx context.Context, tx pgx.Tx,
 }
 
 func (r ReportBuild) reportRows(ctx context.Context, tx pgx.Tx,
-	kind string,
+	kind, day string,
 ) (json.RawMessage, error) {
-	if kind == ReportKindArrearsAndPlans {
+	switch kind {
+	case ReportKindArrearsAndPlans:
 		return r.arrearsAndPlansRows(ctx, tx)
+	case ReportKindRefundAgeing:
+		return r.refundAgeingRows(ctx, tx, day)
+	default:
+		return json.RawMessage(reportEmptyRows), nil
 	}
-	return json.RawMessage(reportEmptyRows), nil
 }
