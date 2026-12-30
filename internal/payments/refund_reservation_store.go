@@ -9,7 +9,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-
 func waitingRefund(ctx context.Context, tx pgx.Tx, credit string) (RefundClaim, error) {
 	var ref string
 	err := tx.QueryRow(ctx, `SELECT reference FROM payments.refund_claim

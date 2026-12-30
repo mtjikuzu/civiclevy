@@ -5,8 +5,9 @@ CREATE SEQUENCE payments.refund_verification_seq;
 ALTER SEQUENCE payments.refund_verification_seq OWNER TO civiclevy_owner;
 GRANT USAGE ON SEQUENCE payments.refund_verification_seq TO civiclevy_payments_runtime;
 
+DROP INDEX payments.refund_verification_open_credit_idx;
+
 ALTER TABLE payments.refund_verification
-    DROP CONSTRAINT refund_verification_pkey,
     DROP CONSTRAINT refund_verification_state_check,
     DROP CONSTRAINT refund_verification_check,
     ALTER COLUMN claim_reference DROP NOT NULL,
@@ -34,7 +35,6 @@ INSERT INTO payments.refund_clock_pause (id, claim_reference, reason, opened_at,
 ALTER TABLE payments.refund_verification
     ALTER COLUMN credit_reference DROP NOT NULL,
     ADD PRIMARY KEY (reference),
-    ADD UNIQUE (credit_reference),
     ADD CHECK (revision > 0),
     ADD CHECK ((return_reference IS NULL) = (version IS NULL)),
     ADD CHECK (credit_reference IS NOT NULL OR return_reference IS NOT NULL),
@@ -51,6 +51,8 @@ ALTER TABLE payments.refund_verification
     ADD CHECK ((pause_id IS NULL) = (claim_reference IS NULL));
 
 -- Restoring the same version produces a different credit and a new hold.
+CREATE UNIQUE INDEX refund_verification_active_credit ON payments.refund_verification(credit_reference)
+    WHERE credit_reference IS NOT NULL AND state NOT IN ('released', 'declined');
 CREATE UNIQUE INDEX refund_verification_unposted ON payments.refund_verification(return_reference, version)
     WHERE credit_reference IS NULL;
 CREATE UNIQUE INDEX refund_verification_waiting_claim ON payments.refund_verification(claim_reference)
@@ -64,16 +66,17 @@ GRANT UPDATE (credit_reference, claim_reference, refusal_event_id, decision, mak
 
 -- +goose Down
 -- Refuse a downgrade while reviews have no representation in the older schema.
+DROP INDEX payments.refund_verification_active_credit;
 ALTER TABLE payments.refund_verification
     DROP CONSTRAINT refund_verification_pkey,
-    DROP CONSTRAINT refund_verification_credit_reference_key,
     DROP COLUMN reference, DROP COLUMN return_reference, DROP COLUMN version,
     DROP COLUMN flagged_amount, DROP COLUMN flag_event_id, DROP COLUMN decision,
     DROP COLUMN maker, DROP COLUMN approved_by, DROP COLUMN evidence_sha256,
     DROP COLUMN pause_id,
     ALTER COLUMN claim_reference SET NOT NULL,
-    ADD PRIMARY KEY (credit_reference),
     ADD CONSTRAINT refund_verification_state_check CHECK (state IN ('open', 'released')),
     ADD CONSTRAINT refund_verification_check CHECK ((state = 'open' AND released_at IS NULL AND revision = 1)
         OR (state = 'released' AND released_at IS NOT NULL AND revision = 2));
+CREATE UNIQUE INDEX refund_verification_open_credit_idx
+    ON payments.refund_verification(credit_reference) WHERE state = 'open';
 DROP SEQUENCE payments.refund_verification_seq;

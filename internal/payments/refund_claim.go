@@ -60,8 +60,6 @@ type RefundClaim struct {
 	cancellationPending    bool               `json:"-"`
 	heldReturn             string             `json:"-"`
 	heldVersion            int                `json:"-"`
-	VerificationReference  string             `json:"verification_reference,omitempty"`
-	PauseReason            string             `json:"pause_reason,omitempty"`
 }
 
 func refundPayoutEligible(state string) error {

@@ -101,7 +101,7 @@ func (s refundClaims) answerRelease(ctx context.Context, tx pgx.Tx, a Instructio
 	if a.Outcome != InstructionStateAnswered {
 		return nil
 	}
-	v, err := findVerification(ctx, tx, refundVerification{CreditReference: a.Reference})
+	v, err := findActiveVerification(ctx, tx, refundVerification{CreditReference: a.Reference})
 	if err != nil || v.Reference == "" {
 		return err
 	}

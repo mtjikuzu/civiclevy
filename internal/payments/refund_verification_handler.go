@@ -26,10 +26,10 @@ func (s refundClaims) verificationRoutes(mux *httproute.Mux) {
 	if s.pack != nil {
 		access.Roles = s.pack.Permissions[PermissionMakeRefundDecision]
 	}
-	mux.Handle(RefundVerificationPath, s.guard(http.MethodGet, s.verification), httproute.GET(access))
+	mux.Handle(RefundVerificationPath, s.guard(http.MethodGet, access, s.verification), httproute.GET(access))
 	access.SeparationOfDuty = true
 	access.Description = "One refund officer records the outcome and another approves it."
-	mux.Handle(RefundVerificationDecisionPath, s.guard(http.MethodPost, s.verification), httproute.POST(access))
+	mux.Handle(RefundVerificationDecisionPath, s.guard(http.MethodPost, access, s.verification), httproute.POST(access))
 }
 
 func (s refundClaims) verification(w http.ResponseWriter, r *http.Request, actor auth.Principal) {

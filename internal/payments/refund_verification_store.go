@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -53,6 +54,36 @@ func findVerification(ctx context.Context, tx pgx.Tx, key refundVerification) (r
 		return refundVerification{}, nil
 	}
 	return v, err
+}
+
+func findActiveVerification(ctx context.Context, tx pgx.Tx, key refundVerification) (refundVerification, error) {
+	v, err := scanVerification(tx.QueryRow(ctx, verificationSelect+`WHERE state NOT IN ('released', 'declined')
+		AND (credit_reference=$1 OR (credit_reference IS NULL AND return_reference=$2 AND version=$3))
+		ORDER BY CASE WHEN credit_reference=$1 THEN 0 ELSE 1 END LIMIT 1 FOR UPDATE`,
+		key.CreditReference, key.ReturnReference, key.Version))
+	if errors.Is(err, domain.ErrNotFound) {
+		return refundVerification{}, nil
+	}
+	return v, err
+}
+
+// releaseVerification closes an active review when the claim waiting on the
+// credit is withdrawn or rejected.
+func releaseVerification(ctx context.Context, tx pgx.Tx, credit string, at time.Time) error {
+	v, err := findActiveVerification(ctx, tx, refundVerification{CreditReference: credit})
+	if err != nil || v.Reference == "" {
+		return err
+	}
+	if v.PauseID != 0 {
+		if _, _, err := closeRefundClockPause(ctx, tx, v.PauseID, at); err != nil {
+			return err
+		}
+	}
+	releasedAt := at.UTC().Truncate(time.Microsecond)
+	next := v
+	next.State, next.ReleasedAt = verificationReleased, &releasedAt
+	next.Revision++
+	return updateVerification(ctx, tx, next)
 }
 
 func insertVerification(ctx context.Context, tx pgx.Tx, v *refundVerification) error {

@@ -118,12 +118,9 @@ func (s refundClaims) waitForVerification(ctx context.Context, tx pgx.Tx, c *Ref
 	if err := lockReturnVersion(ctx, tx, key.ReturnReference, key.Version); err != nil {
 		return err
 	}
-	before, err := findVerification(ctx, tx, key)
+	before, err := findActiveVerification(ctx, tx, key)
 	if err != nil {
 		return err
-	}
-	if before.State == verificationDeclined || before.State == verificationReleased {
-		return c.CheckDecision()
 	}
 	v := before
 	if v.Reference == "" {
