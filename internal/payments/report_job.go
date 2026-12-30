@@ -17,9 +17,10 @@ import (
 
 // ReportBuild builds each configured Payments report kind as of a day.
 type ReportBuild struct {
-	Store *Store
-	Pack  *countrypack.Pack
-	Clock clock.Clock
+	Store  *Store
+	Pack   *countrypack.Pack
+	Clock  clock.Clock
+	Ledger LedgerFacts
 }
 
 // Name identifies the job in the scheduler and the Payments job history.
@@ -97,7 +98,7 @@ func (r ReportBuild) item(day string) JobItem {
 		if err != nil || !found {
 			return "", err
 		}
-		if err := buildReportSnapshot(ctx, tx, r.Pack, kind, day, run.ID, r.Clock.Now().UTC()); err != nil {
+		if err := r.buildSnapshot(ctx, tx, kind, day, run.ID, r.Clock.Now().UTC()); err != nil {
 			return "", err
 		}
 		return kind, nil
@@ -122,16 +123,28 @@ func nextReportKind(pack *countrypack.Pack, after string) (string, bool, error) 
 	return kinds[index+1], true, nil
 }
 
-func buildReportSnapshot(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
+func (r ReportBuild) buildSnapshot(ctx context.Context, tx pgx.Tx,
 	kind, day string, runID int64, at time.Time,
 ) error {
-	snap, err := openReportSnapshot(ctx, tx, pack, kind, day, runID)
+	snap, err := openReportSnapshot(ctx, tx, r.Pack, kind, day, runID)
 	if err != nil {
 		return err
 	}
 	if snap.State == reportStateComplete {
 		return nil
 	}
-	rows := json.RawMessage(reportEmptyRows)
+	rows, err := r.reportRows(ctx, tx, kind)
+	if err != nil {
+		return err
+	}
 	return completeReportSnapshot(ctx, tx, snap, runID, at, rows)
+}
+
+func (r ReportBuild) reportRows(ctx context.Context, tx pgx.Tx,
+	kind string,
+) (json.RawMessage, error) {
+	if kind == ReportKindArrearsAndPlans {
+		return r.arrearsAndPlansRows(ctx, tx)
+	}
+	return json.RawMessage(reportEmptyRows), nil
 }

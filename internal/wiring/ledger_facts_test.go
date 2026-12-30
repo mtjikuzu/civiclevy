@@ -169,7 +169,11 @@ func TestLedgerFactsArrearsReport(t *testing.T) {
 	}
 	got, err := NewLedgerFacts(ledger, pack).ArrearsReport(t.Context())
 	if err != nil || got.Total != "150000.00" || got.Period != "2026-03" ||
-		got.PeriodState != "closed" || got.RevenueByTreasuryCode["11"] != "1000000.00" {
+		got.PeriodState != "closed" || got.RevenueByTreasuryCode["11"] != "1000000.00" ||
+		got.Currency != pack.Currency || len(got.AgeBands) != len(pack.Accounting.Reports.ArrearsAgeBands) ||
+		len(got.AgeBands) == 0 || got.AgeBands[0].Code != pack.Accounting.Reports.ArrearsAgeBands[0].Code ||
+		len(got.Stock) != 1 || got.Stock[0].Amount != "150000.00" ||
+		got.Stock[0].AgeBand != "0-30" || got.Stock[0].Category != "collectable" {
 		t.Fatalf("arrears report = %+v, %v", got, err)
 	}
 }

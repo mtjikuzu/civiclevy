@@ -178,11 +178,46 @@ func paymentsReturnCredit(credit accounting.ReturnCredit) payments.ReturnCredit 
 }
 
 // ArrearsReport returns the latest complete arrears report with its period revenue.
-func (f *LedgerFacts) ArrearsReport(ctx context.Context) (accounting.ArrearsReport, error) {
+func (f *LedgerFacts) ArrearsReport(ctx context.Context) (payments.ArrearsReport, error) {
 	if err := ctx.Err(); err != nil {
-		return accounting.ArrearsReport{}, err
+		return payments.ArrearsReport{}, err
 	}
-	return f.arrears.ArrearsReport(ctx)
+	report, err := f.arrears.ArrearsReport(ctx)
+	if err != nil {
+		return payments.ArrearsReport{}, err
+	}
+	return paymentsArrearsReport(report), nil
+}
+
+func paymentsArrearsReport(report accounting.ArrearsReport) payments.ArrearsReport {
+	bands := make([]payments.ArrearsAgeBand, 0, len(report.AgeBands))
+	for _, band := range report.AgeBands {
+		item := payments.ArrearsAgeBand{Code: band.Code, FromDays: band.FromDays}
+		if band.ToDays != nil {
+			to := *band.ToDays
+			item.ToDays = &to
+		}
+		bands = append(bands, item)
+	}
+	stock := make([]payments.ArrearsStockRow, 0, len(report.Stock))
+	for _, row := range report.Stock {
+		stock = append(stock, payments.ArrearsStockRow{
+			TaxType: row.TaxType, AgeBand: row.AgeBand,
+			Category: row.Category, Amount: row.Amount,
+		})
+	}
+	var revenue map[string]string
+	if report.RevenueByTreasuryCode != nil {
+		revenue = make(map[string]string, len(report.RevenueByTreasuryCode))
+		for code, amount := range report.RevenueByTreasuryCode {
+			revenue[code] = amount
+		}
+	}
+	return payments.ArrearsReport{
+		Currency: report.Currency, Cutoff: report.Cutoff, Period: report.Period,
+		PeriodState: report.PeriodState, Total: report.Total, AgeBands: bands,
+		Stock: stock, RevenueByTreasuryCode: revenue,
+	}
 }
 
 // RefundLedger returns what the ledger holds for one refund reference: its
