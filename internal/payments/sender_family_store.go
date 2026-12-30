@@ -83,6 +83,13 @@ func insertSenderFamilyAdoption(ctx context.Context, tx pgx.Tx,
 	return tag.RowsAffected() == 1, nil
 }
 
+func liabilityBackfillCompleted(ctx context.Context, db store.DBTX) (bool, error) {
+	var complete bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT FROM `+jobRunTable+`
+		WHERE kind = $1 AND state = $2)`, JobLiabilityBackfill, jobStateFinished).Scan(&complete)
+	return complete, err
+}
+
 func loadSenderFamilyAdoption(ctx context.Context, tx pgx.Tx,
 	family, reference string,
 ) (senderFamilyAdoptionRecord, bool, error) {

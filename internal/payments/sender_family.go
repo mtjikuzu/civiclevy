@@ -206,6 +206,16 @@ func (s *SenderFamilyService) takeover(ctx context.Context, tx pgx.Tx,
 		return SenderFamily{}, domain.NewConflict(domain.ReasonFamilyAlreadyReal, "/state",
 			"The sender family is already real.")
 	}
+	if familyNeedsLiabilityBackfill(family) {
+		complete, err := liabilityBackfillCompleted(ctx, tx)
+		if err != nil {
+			return SenderFamily{}, err
+		}
+		if !complete {
+			return SenderFamily{}, domain.NewConflict(domain.ReasonBackfillIncomplete, "/",
+				"Liability backfill has not completed.")
+		}
+	}
 	items, err := s.ledger.WorkInFlight(ctx, Source)
 	if err != nil {
 		return SenderFamily{}, err
@@ -354,6 +364,10 @@ func senderFamilyState(value any) string {
 		return view.State
 	}
 	return ""
+}
+
+func familyNeedsLiabilityBackfill(family string) bool {
+	return family == paymentcontract.FamilyClearing
 }
 
 func workInFlightForFamily(items []WorkInFlightItem, family string) []WorkInFlightItem {

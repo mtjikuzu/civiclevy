@@ -481,6 +481,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `family_already_real`
 - `family_not_switched`
 - `payment_reference_conflict`
+- `backfill_incomplete`
 - `journal_lock_active`
 - `statement_already_loaded`
 - `statement_sequence_incomplete`
@@ -1594,8 +1595,8 @@ Only a `finished` run has a finish time.
 
 Use `GET /api/v1/payment-jobs/7` to inspect a Payments background job run.
 The reply gives the run kind (`surge_watch`, `refund_hold_resolution`,
-`bank_line_matching`, `report_build`, `instruction_answer_alert` or
-`tourist_expiry`), its frozen cutoff, state, committed
+`bank_line_matching`, `report_build`, `instruction_answer_alert`,
+`tourist_expiry` or `liability_backfill`), its frozen cutoff, state, committed
 checkpoint, counts and timestamps. An unknown or invalid ID returns `404`.
 Payments staff roles may read progress; other authenticated callers receive
 `403` with `role_missing`. A claimed or running run of a kind prevents another
@@ -1972,7 +1973,9 @@ order by its payment reference number, and
 `GET /api/v1/taxpayer-accounts/{account}/payment-orders` lists an account's
 orders. A later fact replaces the open amount by component and the due date
 and keeps the reference; a settled liability moves the order to `paid` and a
-void liability moves it to `cancelled`. An unknown reference answers `404`
+void liability moves it to `cancelled`. The `liability_backfill` job walks
+open liabilities from the ledger and writes the same facts and orders before
+live settlement events arrive. An unknown reference answers `404`
 with `not_found`. The owner, an agent with `read_account` for the tax type
 today, or Payments staff may read; an agent with no mandate on the account
 receives `404`, and an existing mandate without the required scope receives
@@ -2034,7 +2037,9 @@ and nothing is appended.
 `POST /api/v1/payment-sender-families/{family}/takeover` switches a family
 from `simulated` to `real`. It answers `409` with `work_in_flight` and lists
 the ledger references when Accounting still holds open work for that family,
-and `409` with `family_already_real` when the family is already real.
+and `409` with `family_already_real` when the family is already real. Taking
+over the `clearing` family also requires one finished `liability_backfill` run;
+until then it answers `409` with `backfill_incomplete`.
 
 `POST /api/v1/payment-sender-families/{family}/adoptions` creates the
 Payments record around an existing reference. It is a real route, so a family

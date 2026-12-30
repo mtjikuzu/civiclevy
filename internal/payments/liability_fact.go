@@ -201,18 +201,24 @@ const upsertLiabilityFactSQL = `
 	WHERE EXCLUDED.revision > payments.liability_fact.revision`
 
 func (r *LiabilityFactReceiver) apply(ctx context.Context, fact LiabilityFact) error {
+	now := r.clock.Now().UTC()
+	return r.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return applyLiabilityFactTx(ctx, tx, r.pack, fact, now)
+	})
+}
+
+func applyLiabilityFactTx(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack,
+	fact LiabilityFact, at time.Time,
+) error {
 	open, err := encodeOpenComponents(fact.LiabilityReference, fact.OpenByComponent)
 	if err != nil {
 		return err
 	}
-	now := r.clock.Now().UTC()
-	return r.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		applied, err := upsertLiabilityFact(ctx, tx, fact, open)
-		if err != nil || !applied {
-			return err
-		}
-		return syncPaymentOrder(ctx, tx, r.pack, fact, now)
-	})
+	applied, err := upsertLiabilityFact(ctx, tx, fact, open)
+	if err != nil || !applied {
+		return err
+	}
+	return syncPaymentOrder(ctx, tx, pack, fact, at)
 }
 
 func upsertLiabilityFact(ctx context.Context, tx pgx.Tx, fact LiabilityFact, open []byte) (bool, error) {

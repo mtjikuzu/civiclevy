@@ -37,6 +37,32 @@ type LedgerFacts interface {
 	// WorkInFlight lists the open refund references and active plan markers
 	// held by the ledger for one instruction source.
 	WorkInFlight(ctx context.Context, source string) ([]WorkInFlightItem, error)
+	// OpenLiabilities returns one page of open liabilities with the fields
+	// the liability settlement event carries.
+	OpenLiabilities(ctx context.Context, cursor string, limit int) (OpenLiabilityPage, error)
+}
+
+// OpenLiability is one open liability at its account revision.
+type OpenLiability struct {
+	LiabilityReference    string            `json:"liability_reference"`
+	AccountReference      string            `json:"account_reference"`
+	RegistrationReference string            `json:"registration_reference"`
+	TaxType               string            `json:"tax_type"`
+	Currency              string            `json:"currency"`
+	Origin                string            `json:"origin"`
+	PeriodStart           string            `json:"period_start"`
+	PeriodEnd             string            `json:"period_end"`
+	DueDate               string            `json:"due_date"`
+	Settlement            string            `json:"settlement"`
+	OpenByComponent       map[string]string `json:"open_by_component"`
+	Revision              int               `json:"revision"`
+}
+
+// OpenLiabilityPage is one page of open liabilities and the opaque cursor for
+// the next page. NextCursor is empty on the last page.
+type OpenLiabilityPage struct {
+	Liabilities []OpenLiability `json:"liabilities"`
+	NextCursor  string          `json:"next_cursor,omitempty"`
 }
 
 // PlanFacts is one account's position for a plan decision at a recording

@@ -89,6 +89,7 @@ info:
     - `work_in_flight`
     - `family_already_real`
     - `family_not_switched`
+    - `backfill_incomplete`
     - `journal_lock_active`
     - `statement_already_loaded`
     - `statement_sequence_incomplete`
@@ -8381,7 +8382,7 @@ paths:
       operationId: post_api_v1_payment_sender_families_family_takeover
       tags: [Payments]
       summary: Switch a sender family to real
-      description: Switches a simulated family to real while the ledger holds no work in flight for that family. Open ledger work answers 409 work_in_flight listing the references, and an already real family answers 409 family_already_real.
+      description: Switches a simulated family to real while the ledger holds no work in flight for that family. Open ledger work answers 409 work_in_flight listing the references, an unbackfilled clearing family answers 409 backfill_incomplete, and an already real family answers 409 family_already_real.
       parameters:
         - { name: family, in: path, required: true, schema: { type: string, enum: [clearing, refund, plan, tourist_refund] }, example: refund }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -19016,6 +19017,7 @@ components:
         - work_in_flight
         - family_already_real
         - family_not_switched
+        - backfill_incomplete
         - journal_lock_active
         - statement_already_loaded
         - statement_sequence_incomplete
