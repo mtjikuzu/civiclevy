@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -52,6 +53,19 @@ func newRefundApprovalRuntime(t *testing.T, amount string, held bool) *refundApp
 		ledger.credit.Reservable = amount
 	} else {
 		ledger.credit.Reservable, ledger.credit.Free = amount, amount
+	}
+	svc.pack.Payments.Risk.AutomaticBand = "100.00"
+	svc.pack.Payments.Risk.StructuringBand = "1000000.00"
+	if _, err := svc.store.Exec(t.Context(), `INSERT INTO payments.refund_claim
+		(reference, taxpayer, account_reference, tax_type, payout_account_reference,
+		 amount_minor, currency, fractional_digits, intake, state, refusal_reason,
+		 requested_by, created_at, pack_version, revision)
+		VALUES ('RFC-EARLIER', $1, $2, 'vat', $3, 1000, $4, $5,
+		 'claim', 'refused', 'journal_lock_active', 'owner', $6, $7, 1)`,
+		payoutTestTaxpayer, refundTestAccount, account.Reference,
+		svc.pack.Currency, svc.pack.FractionalDigits,
+		svc.clock.Now().Add(-48*time.Hour), svc.pack.Edition); err != nil {
+		t.Fatalf("seed earlier claim: %v", err)
 	}
 	h := NewRefundClaimHandler(svc.store, svc.pack, svc.clock, registry, ledger)
 	return &refundApprovalRuntime{
@@ -435,28 +449,18 @@ func TestRefundReturnForInformationReopensReviewAndKeepsVotesUnique(t *testing.T
 	}
 }
 
-func TestRefundReturnFromVerifyingClaimSkipsCancellationOnReject(t *testing.T) {
+func TestRefundHeldVerifyingClaimCannotBeRecommended(t *testing.T) {
 	t.Parallel()
 	rt := newRefundApprovalRuntime(t, refundApprovalTestAmount, true)
 	claim := rt.open(t, payoutOwner(), refundApprovalTestAmount)
 	if claim.State != refundVerifying || claim.CreditReference == "" {
 		t.Fatalf("verifying claim = %+v", claim)
 	}
-	rt.recommend(t, refundOfficer("officer-1"), claim.Reference, refundRecommendationWhy)
-	returned := rt.decide(t, refundApprover("approver-1"), claim.Reference,
-		RefundDecisionRequest{Decision: RefundDecisionReturnForInformation, Rationale: "Confirm the hold."})
-	if returned.State != refundVerifying || returned.CreditReference == "" {
-		t.Fatalf("returned verifying = %+v", returned)
-	}
-	rt.recommend(t, refundOfficer("officer-1"), claim.Reference, "Hold reviewed.")
-	rt.decide(t, refundApprover("approver-2"), claim.Reference,
-		RefundDecisionRequest{Decision: RefundDecisionReject, Rationale: "Hold cannot be cleared."})
-	var cancelled int
-	err := rt.store.QueryRow(t.Context(), `SELECT count(*) FROM payments.outbox
-		WHERE event_type='io.civiclevy.payments.refund_cancelled' AND subject=$1`, claim.Reference).Scan(&cancelled)
-	if err != nil || cancelled != 0 {
-		t.Fatalf("verifying reject cancellation = %d, %v", cancelled, err)
-	}
+	assertPayoutHTTPProblem(t, rt.handler, refundOfficer("officer-1"), payoutHTTPProblemCase{
+		method: http.MethodPost, path: refundApprovalRoute(claim.Reference, "recommendation"),
+		body: `{"rationale":"` + refundRecommendationWhy + `"}`, status: http.StatusConflict,
+		reason: string(domain.ReasonInvalidState),
+	})
 }
 
 func TestRefundDecisionStorageIsAppendOnlyAndGuardsMaker(t *testing.T) {

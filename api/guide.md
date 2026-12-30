@@ -609,6 +609,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `legal_advice_required`
 - `secondary_identifier_conflict`
 - `refund_state_refused`
+- `lane_not_lower`
 - `arrears_below_plan_floor`
 - `arrears_above_plan_ceiling`
 - `returns_outstanding`
@@ -865,6 +866,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/refund-claims/{claim}/information-requests` | `post_api_v1_refund_claims_claim_information_requests` |
 | POST | `/api/v1/refund-claims/{claim}/information-requests/{number}/response` | `post_api_v1_refund_claims_claim_information_requests_number_response` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/refund-claims` | `get_api_v1_taxpayers_taxpayer_reference_refund_claims` |
+| POST | `/api/v1/refund-claims/{claim}/verification-outcome` | `post_api_v1_refund_claims_claim_verification_outcome` |
+| POST | `/api/v1/refund-claims/{claim}/lane-override` | `post_api_v1_refund_claims_claim_lane_override` |
 | POST | `/api/v1/refund-claims/{claim}/recommendation` | `post_api_v1_refund_claims_claim_recommendation` |
 | POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
 | GET | `/api/v1/refund-verifications/{verification}` | `get_api_v1_refund_verifications_verification` |
@@ -1814,9 +1817,34 @@ today, or a refund officer in the account's office may read the list.
 Another applicant or an officer of another office receives `404`. An
 insufficient mandate returns `403 mandate_action_missing` at `/mandate`.
 
+A refund officer records the outcome of verifying an amber or red claim with
+`POST /api/v1/refund-claims/{claim}/verification-outcome`. The body names a
+`recommendation` of `approve`, `reduce` or `reject`, the evidence digest in
+`evidence_sha256`, and optionally a `rationale`. The claim leaves `verifying`
+for `pending_approval` and opens the banded review with the recording officer
+as its maker, so that officer receives `403` with `maker_is_approver` when
+trying to decide it. The response names the first required `next_role` and the
+`remaining` approvals at that level. A missing or malformed digest returns
+`422` with `evidence_required` at `/evidence_sha256`; an unknown recommendation
+returns `422` with `recommendation_unknown` at `/recommendation`; and a claim
+that is not a risk-routed verifying claim returns `409` with `invalid_state`.
+A verifying claim cannot leave that state through the recommendation route.
+
+Moving a verifying claim to a lower risk lane uses
+`POST /api/v1/refund-claims/{claim}/lane-override` with a lower `lane` and a
+nonblank `rationale`. The first officer's request is recorded as `pending` and
+neither the claim nor its effective lane changes until a different refund
+officer repeats the same lane, which records it as `confirmed`. The proposing
+officer receives `403` with `maker_is_approver` when trying to agree to their
+own request. A lane that is not lower returns `409` with `lane_not_lower` at
+`/lane`; a blank rationale returns `422` with `rationale_required` at
+`/rationale`; and an unknown lane returns `422` with `lane_invalid` at `/lane`.
+Both the proposal and the agreement append history records naming the risk
+score that the override replaced.
+
 A refund officer sends `POST /api/v1/refund-claims/{claim}/recommendation`
-with a nonblank `rationale` to open approval for a `reserved`, `verifying` or
-risk-routed `pending_approval` claim. The review pins the band of
+with a nonblank `rationale` to open approval for a `reserved` or risk-routed
+`pending_approval` claim. The review pins the band of
 `payments.approvals.refund` that contains
 the claimed amount. The claim moves to `pending_approval` and its response
 names the first required `next_role` and the `remaining` approvals at that

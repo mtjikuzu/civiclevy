@@ -21,9 +21,9 @@ func TestRefundApprovalBandsAndDecisionThroughHTTP(t *testing.T) {
 	}
 	dispatchRefund(t, env)
 	base := "/api/v1/refund-claims/" + claim.Reference
-	recommended := payoutHistoryRequest(t, env, "refund-officer", base+"/recommendation",
-		`{"rationale":"Credit and destination are verified."}`, http.StatusOK)
-	assertRefundClaimView(t, recommended, "pending_approval", "refund_approver", 1)
+	outcome := payoutHistoryRequest(t, env, "refund-officer", base+"/verification-outcome",
+		`{"recommendation":"approve","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, http.StatusOK)
+	assertRefundClaimView(t, outcome, "pending_approval", "refund_approver", 1)
 	maker := payoutHistoryRequest(t, env, "refund-officer", base+"/decision",
 		`{"decision":"approve","rationale":"Self approval."}`, http.StatusForbidden)
 	if !strings.Contains(maker, "maker_is_approver") {
@@ -81,7 +81,7 @@ func assertApprovedRefundOutbox(t *testing.T, env *testEnv, ref, amount string) 
 	err = env.payments.QueryRow(t.Context(), `SELECT count(*)
 		FROM payments.refund_claim_decision WHERE claim_reference=$1 AND length(btrim(rationale)) > 0`, ref).
 		Scan(&stored)
-	if err != nil || stored != 3 {
+	if err != nil || stored != 2 {
 		t.Fatalf("stored decisions = %d, %v", stored, err)
 	}
 }

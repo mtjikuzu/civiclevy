@@ -60,10 +60,12 @@ func (e *riskClaimEnv) seedEarlierClaim(t *testing.T, reference string, at time.
 	}
 }
 
-func (e *riskClaimEnv) openClaim(t *testing.T, amount string) RefundClaim {
+const riskClaimTestAmount = "200.00"
+
+func (e *riskClaimEnv) openClaim(t *testing.T) RefundClaim {
 	t.Helper()
 	rec := payoutHTTP(t, e.handler, payoutOwner(), http.MethodPost, refundTestPath,
-		fmt.Sprintf(`{"amount":%q,"payout_account_reference":%q}`, amount, e.account.Reference))
+		fmt.Sprintf(`{"amount":%q,"payout_account_reference":%q}`, riskClaimTestAmount, e.account.Reference))
 	var claim RefundClaim
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &claim) != nil ||
 		claim.State != refundSubmitted {
@@ -122,7 +124,7 @@ func TestGreenRefundInsideAutomaticBandIsApprovedBySystem(t *testing.T) {
 	t.Parallel()
 	env := newRiskClaimEnv(t, nil)
 	env.seedEarlierClaim(t, "RFC-EARLIER", env.svc.clock.Now().Add(-48*time.Hour))
-	claim := env.openClaim(t, "200.00")
+	claim := env.openClaim(t)
 	env.confirmReservation(t, claim)
 
 	state, approved := env.claimState(t, claim.Reference)
@@ -224,7 +226,7 @@ func TestRedRefundPausesClockAndRefersAuditOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create shared account: %v", err)
 	}
-	claim := env.openClaim(t, "200.00")
+	claim := env.openClaim(t)
 	env.confirmReservation(t, claim)
 	env.confirmReservation(t, claim)
 
@@ -270,7 +272,7 @@ func TestGreenRefundOutsideAutomaticBandWaitsForApproval(t *testing.T) {
 		pack.Payments.Risk.AutomaticBand = "100.00"
 	})
 	env.seedEarlierClaim(t, "RFC-EARLIER", env.svc.clock.Now().Add(-48*time.Hour))
-	claim := env.openClaim(t, "200.00")
+	claim := env.openClaim(t)
 	env.confirmReservation(t, claim)
 
 	state, approved := env.claimState(t, claim.Reference)

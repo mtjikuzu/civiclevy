@@ -23,8 +23,8 @@ func approveWithOtherDebt(t *testing.T, debt int64, disputed bool) refundClaimLi
 	}
 	dispatchRefund(t, env)
 	base := "/api/v1/refund-claims/" + claim.Reference
-	payoutHistoryRequest(t, env, "refund-officer", base+"/recommendation",
-		`{"rationale":"Credit checked."}`, http.StatusOK)
+	payoutHistoryRequest(t, env, "refund-officer", base+"/verification-outcome",
+		`{"recommendation":"approve","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`, http.StatusOK)
 	decision := payoutHistoryRequest(t, env, "refund-approver", base+"/decision",
 		`{"decision":"approve","rationale":"Reservation checked."}`, http.StatusOK)
 	assertRefundClaimView(t, decision, "approved", "", 0)

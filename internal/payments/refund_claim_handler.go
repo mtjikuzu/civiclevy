@@ -91,9 +91,9 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 	mux.Handle(TaxpayerRefundClaimsPath, s.guard(http.MethodGet, listAccess, s.list), httproute.GET(listAccess))
 	mux.Handle(RefundRiskScorePath, s.guardRiskScore(s.getRiskScore), httproute.GET(refundRiskScoreAccess))
 	mux.Handle(RefundClaimWithdrawalPath, s.guardWithdrawal(withdrawalAccess, s.withdraw), httproute.POST(withdrawalAccess))
-	mux.Handle(RefundClaimRecommendationPath, s.commandGuard(http.MethodPost, s.handleRecommend),
+	mux.Handle(RefundClaimRecommendationPath, s.commandGuard(s.handleRecommend),
 		httproute.POST(refundRecommendationAccess(pack)))
-	mux.Handle(RefundClaimDecisionPath, s.commandGuard(http.MethodPost, s.handleDecision),
+	mux.Handle(RefundClaimDecisionPath, s.commandGuard(s.handleDecision),
 		httproute.POST(refundDecisionAccess(pack)))
 	mux.Handle(RefundClaimInformationRequestsPath, s.guard(http.MethodPost, infoAccess, s.postInformationRequest),
 		httproute.POST(infoAccess))
@@ -101,6 +101,12 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 		s.guard(http.MethodPost, responseAccess, s.submitInformationResponse),
 		httproute.POST(responseAccess))
 	s.verificationRoutes(mux)
+	mux.Handle(RefundClaimVerificationOutcomePath,
+		s.commandGuard(s.handleVerificationOutcome),
+		httproute.POST(refundVerificationOutcomeAccess(pack)))
+	mux.Handle(RefundClaimLaneOverridePath,
+		s.commandGuard(s.handleLaneOverride),
+		httproute.POST(refundLaneOverrideAccess(pack)))
 	return mux
 }
 
@@ -125,14 +131,32 @@ func (s refundClaims) guardRiskScore(next refundEndpoint) http.HandlerFunc {
 	}
 }
 
-func refundRecommendationAccess(pack *countrypack.Pack) httproute.Access {
+func refundOfficerRoles(pack *countrypack.Pack) []string {
 	roles := []string{RoleRefundOfficer}
 	if pack != nil && len(pack.Permissions[PermissionMakeRefundDecision]) > 0 {
 		roles = append([]string(nil), pack.Permissions[PermissionMakeRefundDecision]...)
 	}
+	return roles
+}
+
+func refundRecommendationAccess(pack *countrypack.Pack) httproute.Access {
 	return httproute.Access{
-		Roles: roles, Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
-		Description: "A refund officer records a recommendation on a reserved or verifying claim and opens its banded approval review.",
+		Roles: refundOfficerRoles(pack), Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+		Description: "A refund officer records a recommendation on a reserved or pending approval claim and opens its banded approval review.",
+	}
+}
+
+func refundVerificationOutcomeAccess(pack *countrypack.Pack) httproute.Access {
+	return httproute.Access{
+		Roles: refundOfficerRoles(pack), Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+		Description: "A refund officer records the outcome of verifying an amber or red claim with evidence and opens its banded approval review.",
+	}
+}
+
+func refundLaneOverrideAccess(pack *countrypack.Pack) httproute.Access {
+	return httproute.Access{
+		Roles: refundOfficerRoles(pack), Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+		Description: "A refund officer proposes a lower risk lane for a verifying claim and a second refund officer agrees with a rationale.",
 	}
 }
 
@@ -208,13 +232,13 @@ func (s refundClaims) guardWith(method string, access httproute.Access,
 	}
 }
 
-func (s refundClaims) commandGuard(method string, next refundEndpoint) http.HandlerFunc {
+func (s refundClaims) commandGuard(next refundEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(refundCacheControl, refundCacheControlNoStore)
 		actor, _ := auth.PrincipalFrom(r.Context())
 		switch {
-		case r.Method != method:
-			w.Header().Set("Allow", method)
+		case r.Method != http.MethodPost:
+			w.Header().Set("Allow", http.MethodPost)
 			api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
 		case actor.ID == "":
 			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
@@ -359,6 +383,38 @@ func (s refundClaims) handleDecision(w http.ResponseWriter, r *http.Request, act
 		return
 	}
 	writePayoutJSON(w, http.StatusOK, claim)
+}
+
+func (s refundClaims) handleVerificationOutcome(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	var req RefundVerificationOutcomeRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	reference := r.PathValue(refundClaimPathParam)
+	claim, err := s.recordVerificationOutcome(r.Context(), actor, reference, req)
+	if err != nil {
+		writePayoutError(w, r, s.refuseDecision(r.Context(), actor,
+			reference, refundVerificationOutcomePurpose, err))
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, claim)
+}
+
+func (s refundClaims) handleLaneOverride(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	var req RefundLaneOverrideRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	reference := r.PathValue(refundClaimPathParam)
+	override, err := s.overrideRefundLane(r.Context(), actor, reference, req)
+	if err != nil {
+		writePayoutError(w, r, s.refuseDecision(r.Context(), actor,
+			reference, refundLaneOverridePurpose, err))
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, override)
 }
 
 func (s refundClaims) refuseDecision(ctx context.Context, actor auth.Principal,
