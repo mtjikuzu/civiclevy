@@ -390,6 +390,7 @@ components:
         amount: {$ref: '#/components/schemas/InstructionAmount'}
     RefundReservationReduced:
       type: object
+      description: The amount is the new total to reserve under the existing refund reference. The ledger keeps the journal lock and replies with refund_reserved or instruction_refused.
       required: [schema_id, schema_version, refund_reference, amount]
       properties:
         schema_id: {type: string, const: RefundReservationReduced}
@@ -859,7 +860,7 @@ components:
         agency_offsets: {type: array, items: {$ref: '#/components/schemas/AgencyOffset'}}
     RefundClaimDecided:
       type: object
-      description: A refund claim decision, information request or pre-approval closure, with the claim and taxpayer references. The subject is the claim reference.
+      description: A refund claim decision, information request or pre-approval closure, with the claim and taxpayer references. A confirmed reduction carries decision reduce and outcome reduced. The subject is the claim reference.
       required: [schema_id, schema_version, claim_reference, taxpayer_reference, state]
       properties:
         schema_id: {type: string, const: RefundClaimDecided}
@@ -867,9 +868,9 @@ components:
         claim_reference: {type: string, minLength: 1}
         taxpayer_reference: {type: string, minLength: 1}
         refund_reference: {type: string, minLength: 1}
-        decision: {type: string, enum: [approve, reject, return_for_information]}
+        decision: {type: string, enum: [approve, reduce, reject, return_for_information]}
         rationale: {type: string, minLength: 1}
-        outcome: {type: string, enum: [information_requested]}
+        outcome: {type: string, enum: [information_requested, reduced]}
         request_number: {type: integer, minimum: 1}
         state: {type: string, enum: [submitted, withdrawn, rejected, pending_approval, approved, verifying, reserved]}
         next_role: {type: string, minLength: 1}

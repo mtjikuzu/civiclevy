@@ -103,6 +103,9 @@ func (v refundVerification) approve(actor domain.PrincipalID) (refundVerificatio
 
 // CheckDecision guards a claim decision while the credit is under review.
 func (c RefundClaim) CheckDecision() error {
+	if c.State == RefundClaimStateReducing {
+		return domain.NewConflict(domain.ReasonInvalidState, refundStatePointer, refundStateDecisionDetail)
+	}
 	if c.State == refundVerifying {
 		return domain.NewConflict(domain.ReasonRefundHoldActive, "/credit_reference", "The claim is waiting for credit verification.")
 	}

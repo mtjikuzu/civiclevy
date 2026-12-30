@@ -16,18 +16,18 @@ import (
 func approvalInstructionKey(ctx context.Context, tx pgx.Tx, ref, eventID string) (string, error) {
 	var revision int
 	err := tx.QueryRow(ctx, `SELECT COALESCE(max(claim_revision),0)
-		FROM payments.refund_approval_refusal WHERE claim_reference=$1
+		FROM payments.refund_approval_refusal WHERE claim_reference=$1 AND message=$3
 		AND NOT EXISTS (SELECT FROM payments.refund_approval_refusal WHERE event_id=$2)`,
-		ref, eventID).Scan(&revision)
+		ref, eventID, instructionRefundApproved).Scan(&revision)
 	if revision > 0 {
 		ref += ":" + strconv.Itoa(revision)
 	}
 	return ref, err
 }
 
-func recordApprovalRefusal(ctx context.Context, tx pgx.Tx, claim RefundClaim, eventID string) error {
+func recordApprovalRefusal(ctx context.Context, tx pgx.Tx, claim RefundClaim, answer InstructionAnswer) error {
 	_, err := tx.Exec(ctx, `INSERT INTO payments.refund_approval_refusal
-		(claim_reference,claim_revision,event_id) VALUES ($1,$2,$3)`, claim.Reference, claim.Revision, eventID)
+		(claim_reference,claim_revision,event_id,message) VALUES ($1,$2,$3,$4)`, claim.Reference, claim.Revision, answer.EventID, answer.Message)
 	return err
 }
 

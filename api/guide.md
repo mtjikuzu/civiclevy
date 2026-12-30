@@ -1860,7 +1860,7 @@ Recommending a claim again after it was returned for information reopens the
 same pinned review with the new officer as its maker.
 
 Send `POST /api/v1/refund-claims/{claim}/decision` with `decision` set to
-`approve`, `reject` or `return_for_information` and a nonblank `rationale`.
+`approve`, `reduce`, `reject` or `return_for_information` and a nonblank `rationale`.
 Rationales are stored with each decision and are never edited. An unknown
 decision returns `422` with `decision_unknown` at `/decision`, and a blank
 rationale returns `422` with `rationale_required` at `/rationale`. Each
@@ -1879,6 +1879,26 @@ reservation. `return_for_information` closes the review and returns the claim
 to `reserved`, or `verifying` while it names a held credit, so it may be
 recommended again. Each decision appends `refund_claim_decided` version 1 to
 the Payments outbox with the decision, rationale and resulting state.
+
+For a reserved claim, use `reduce` with the new total in `amount`. For example,
+to keep 600.00 of a 1000.00 reservation, send the following decision.
+
+```json
+{"decision":"reduce","amount":"600.00","rationale":"Evidence supports only part of the claim."}
+```
+
+The amount must be positive, at least the tax type's payout floor and below
+the current claim amount. A missing or invalid amount returns `422` with
+`reduced_amount_invalid` at `/amount`. Only `reduce` accepts an amount.
+
+The claim shows `reducing` and its previous amount while Accounting handles
+`refund_reservation_reduced`. The refund reference and journal lock stay in
+place. On `refund_reserved`, the difference is available again and the vote
+counts toward the pinned approval chain. Payments publishes
+`refund_claim_decided` with outcome `reduced`. The next approver reviews the
+lower amount, or Payments sends `refund_approved` for that amount if the vote
+completed the review. A refusal restores `pending_approval` with the previous
+amount and vote count.
 
 After Accounting replies with `refund_ready`, the claim shows its
 `voucher_number`, `net_residual` and any `set_offs` in ledger order. Each

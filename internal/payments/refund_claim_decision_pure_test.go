@@ -25,9 +25,10 @@ func TestRefundDecisionRequestValidation(t *testing.T) {
 		wantIssues int
 	}{
 		{"approve", RefundDecisionRequest{Decision: RefundDecisionApprove, Rationale: " checked "}, "", "", 0},
+		{"amount on approval", RefundDecisionRequest{Decision: RefundDecisionApprove, Rationale: "checked", Amount: "10"}, refundAmountPointer, string(domain.ReasonReducedAmountInvalid), 1},
 		{"reject", RefundDecisionRequest{Decision: RefundDecisionReject, Rationale: "not refundable"}, "", "", 0},
 		{"return", RefundDecisionRequest{Decision: RefundDecisionReturnForInformation, Rationale: "need docs"}, "", "", 0},
-		{"unknown", RefundDecisionRequest{Decision: "reduce", Rationale: "less"}, refundDecisionPointer, refundReasonDecisionUnknown, 1},
+		{"unknown", RefundDecisionRequest{Decision: "increase", Rationale: "less"}, refundDecisionPointer, refundReasonDecisionUnknown, 1},
 		{"blank decision", RefundDecisionRequest{Decision: " ", Rationale: "ok"}, refundDecisionPointer, refundReasonDecisionUnknown, 1},
 		{"blank rationale", RefundDecisionRequest{Decision: RefundDecisionApprove, Rationale: " "}, refundRationalePointer, refundReasonRationaleRequired, 1},
 		{"both invalid", RefundDecisionRequest{}, refundDecisionPointer, refundReasonDecisionUnknown, 2},

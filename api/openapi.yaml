@@ -7264,7 +7264,7 @@ paths:
       operationId: post_api_v1_refund_claims_claim_decision
       tags: [Payments]
       summary: Decide a pending refund claim approval
-      description: Records one approver decision with a rationale that is stored and never edited. approve counts at the current band level and moves the claim to approved when the last level completes, placing refund_approved in the outbox for the reserved amount. reject moves the claim to rejected, and return_for_information closes the review and returns the claim to reserved or verifying. A blank rationale answers 422 rationale_required at /rationale; an unknown decision answers 422 decision_unknown at /decision. The maker receives 403 maker_is_approver, a caller outside the current level role receives 403 role_not_in_band, and a caller who already decided receives 409 already_voted.
+      description: Records one approver decision with a rationale that is stored and never edited. approve counts at the current band level and moves the claim to approved when the last level completes, placing refund_approved in the outbox for the reserved amount. reduce requests a lower reservation and returns the claim in reducing until Accounting replies. The amount must be positive, at least the payout floor and below the current claim amount. An invalid or missing reduction amount answers 422 reduced_amount_invalid at /amount. A confirmed reduction counts as a vote on the pinned review. A refusal restores pending_approval without changing the amount or counting the vote. reject moves the claim to rejected, and return_for_information closes the review and returns the claim to reserved or verifying. A blank rationale answers 422 rationale_required at /rationale. An unknown decision answers 422 decision_unknown at /decision. The maker receives 403 maker_is_approver, a caller outside the current level role receives 403 role_not_in_band, and a caller who already decided receives 409 already_voted.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
       x-access-policy:
@@ -19193,8 +19193,17 @@ components:
       type: object
       additionalProperties: false
       required: [decision, rationale]
+      oneOf:
+        - properties:
+            decision: {const: reduce}
+            amount: {type: string, minLength: 1}
+          required: [amount]
+        - properties:
+            decision: {enum: [approve, reject, return_for_information]}
+          not: {required: [amount]}
       properties:
-        decision: {type: string, enum: [approve, reject, return_for_information]}
+        decision: {type: string, enum: [approve, reduce, reject, return_for_information]}
+        amount: {type: string, description: New total to reserve in the claim currency.}
         rationale: {type: string, description: Stored with the decision and never edited.}
     RefundInformationRequestInput:
       type: object
@@ -19270,7 +19279,7 @@ components:
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
         verification_reference: {type: string, description: Verification that pauses the claim.}
         pause_reason: {type: string, enum: [filing_hold]}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: 'Reason for refusing the claim, reservation or approval.'}
         net_residual: {type: string, description: Amount left after Accounting applied the set-offs.}
@@ -19319,7 +19328,7 @@ components:
         payout_account_reference: {type: string}
         amount: {type: string, description: Claimed amount.}
         currency: {type: string}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
         set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
         residual: {type: string, description: Claimed amount less the sum of set-offs.}
         interest: {type: string, description: Delay interest credited on the raised payable.}

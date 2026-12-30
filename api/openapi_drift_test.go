@@ -1209,7 +1209,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.AgencyClaimDecisionWithdraw,
 	})
 	assertEnum(t, spec, "RefundDecisionRequest", "decision", []string{
-		paymentsmodule.RefundDecisionApprove, paymentsmodule.RefundDecisionReject,
+		paymentsmodule.RefundDecisionApprove, paymentsmodule.RefundDecisionReduce, paymentsmodule.RefundDecisionReject,
 		paymentsmodule.RefundDecisionReturnForInformation,
 	})
 	assertEnum(t, spec, "RefundInformationRequest", "state", []string{
@@ -1240,6 +1240,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		countrypack.AmountRuleExact, countrypack.AmountRulePartialAllowed, countrypack.AmountRuleOpen,
 	})
 	assertEnum(t, spec, "RefundClaim", "state", []string{
+		paymentsmodule.RefundClaimStateReducing,
 		"submitted", "verifying", "reserved", "refused", "pending_approval", "approved", "carried_forward",
 		paymentsmodule.RefundClaimStateWithdrawn, paymentsmodule.RefundClaimStateRejected,
 		paymentsmodule.RefundClaimStateSettledBySetOff, paymentsmodule.RefundClaimStateAwaitingFunding,

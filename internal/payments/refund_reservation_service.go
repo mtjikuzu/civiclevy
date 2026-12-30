@@ -26,13 +26,13 @@ func (s refundClaims) startRefundReservation(ctx context.Context, tx pgx.Tx, c *
 		return s.waitForVerification(ctx, tx, c, c.CreatedAt, change)
 	}
 	request := c.reservation()
-	_, err := AppendInstruction(ctx, tx, c.CreatedAt, InstructionRequest{
+	instruction, err := AppendInstruction(ctx, tx, c.CreatedAt, InstructionRequest{
 		Message: request.Message, Reference: request.Reference, Payload: request.Payload,
 	})
 	if err != nil {
 		return err
 	}
-	return recordReservation(ctx, tx, *c, request.Reference)
+	return recordReservation(ctx, tx, *c, instruction.ID)
 }
 
 func parkWaitingRefund(ctx context.Context, tx pgx.Tx, request *InstructionRequest) error {
@@ -57,6 +57,7 @@ func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.P
 	return map[string]InstructionAnswerHandler{
 		instructionRefundApproved:                s.answerApproval,
 		paymentcontract.RefundAgencyOffsetAction: s.answerAgencyOffset,
+		reservationReduced:                       s.answerReduction,
 		reservationRequested:                     s.answerReservation,
 		holdReleased:                             s.answerRelease,
 		refundCancelledMessage:                   s.answerCancellation,
@@ -150,10 +151,13 @@ func (s refundClaims) resumeClaim(ctx context.Context, tx pgx.Tx, a InstructionA
 	// A claim may have joined after the release was sent. The instruction
 	// key also makes this a no-op when the consumer already unparked it.
 	request := before.reservation()
-	if _, err := AppendInstruction(ctx, tx, s.clock.Now(), InstructionRequest{Message: request.Message, Reference: request.Reference, Payload: request.Payload}); err != nil {
+	instruction, err := AppendInstruction(ctx, tx, s.clock.Now(), InstructionRequest{
+		Message: request.Message, Reference: request.Reference, Payload: request.Payload,
+	})
+	if err != nil {
 		return err
 	}
-	if err := recordReservation(ctx, tx, after, request.Reference); err != nil {
+	if err := recordReservation(ctx, tx, after, instruction.ID); err != nil {
 		return err
 	}
 	return s.saveAnswer(ctx, tx, a, before, after)
@@ -170,6 +174,9 @@ func (s refundClaims) saveClaimTransition(ctx context.Context, tx pgx.Tx, before
 		return err
 	}
 	fields := []string{instructionStateField}
+	if before.Amount != after.Amount {
+		fields = append(fields, "amount")
+	}
 	if before.CreditReference != after.CreditReference {
 		fields = append(fields, "credit_reference", "pause_reason", "verification_reference")
 	}
