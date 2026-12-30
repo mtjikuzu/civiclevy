@@ -1752,6 +1752,16 @@ today, or a refund officer in the account's office may read the list.
 Another applicant or an officer of another office receives `404`. An
 insufficient mandate returns `403 mandate_action_missing` at `/mandate`.
 
+The claim read also reports the refund clock: `due_day`, `net_age_days` and
+every `pauses` row with its pack-configured `reason`, `opened_at` and optional
+`closed_at`. The clock starts on the day the claim is accepted. Net age is
+the elapsed days in the pack's calendar or working-day count less paused days,
+never below zero and never above the elapsed days. The due day is the day the
+net age reaches the pack limit. A pause opens once per claim and reason; a
+second request while it is open leaves the existing pause. The daily
+`refund_clock` job closes open pauses when the pack's claimant answer window
+has ended.
+
 ## Payout accounts
 
 Use `POST /api/v1/payout-accounts` to register a taxpayer's payout account.

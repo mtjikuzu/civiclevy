@@ -28,7 +28,9 @@ func TestPaymentsDailyJobsBindInstructionAlertAndPayoutCooling(t *testing.T) {
 		t.Fatalf("nil clock daily jobs = %v", got)
 	}
 	jobs := paymentsDailyJobs(st, pack, c)
-	if len(jobs) != 2 || jobs[0].Name() != payments.JobInstructionAnswerAlert || jobs[1].Name() != payments.JobPayoutAccountCooling {
+	if len(jobs) != 3 || jobs[0].Name() != payments.JobInstructionAnswerAlert ||
+		jobs[1].Name() != payments.JobPayoutAccountCooling ||
+		jobs[2].Name() != payments.JobRefundClock {
 		t.Fatalf("daily jobs = %+v", jobs)
 	}
 }
