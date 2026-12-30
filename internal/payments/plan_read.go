@@ -33,6 +33,7 @@ type PlanSummary struct {
 	Plan
 	Settled    string `json:"settled"`
 	NextDueDay string `json:"next_due_day,omitempty"`
+	LastDueDay string `json:"last_due_day,omitempty"`
 }
 
 // ListByTaxpayer returns a taxpayer's plans with schedule, settled amount,
@@ -174,7 +175,7 @@ func buildPlanSummary(plan Plan, facts []PlanInstalmentFact,
 	byNumber := planFactsByNumber(facts)
 	schedule := make([]PlanInstalment, len(plan.Schedule))
 	var settledMinor int64
-	nextDue := ""
+	nextDue, lastDue := "", ""
 	for index, item := range plan.Schedule {
 		fact, ok := byNumber[item.Number]
 		entry, minor, err := planSummaryInstalment(item, fact, ok, pack)
@@ -185,8 +186,9 @@ func buildPlanSummary(plan Plan, facts []PlanInstalmentFact,
 		if err != nil {
 			return PlanSummary{}, err
 		}
-		if planSummaryHasNextDue(entry) && nextDue == "" {
-			nextDue = entry.DueDate
+		if planSummaryHasNextDue(entry) {
+			nextDue = planNextDue(nextDue, entry.DueDate)
+			lastDue = entry.DueDate
 		}
 		schedule[index] = entry
 	}
@@ -195,7 +197,14 @@ func buildPlanSummary(plan Plan, facts []PlanInstalmentFact,
 		return PlanSummary{}, domain.ErrUnavailable
 	}
 	plan.Schedule = schedule
-	return PlanSummary{Plan: plan, Settled: settled.String(), NextDueDay: nextDue}, nil
+	return PlanSummary{Plan: plan, Settled: settled.String(), NextDueDay: nextDue, LastDueDay: lastDue}, nil
+}
+
+func planNextDue(current, due string) string {
+	if current != "" {
+		return current
+	}
+	return due
 }
 
 func planSummaryPackMatches(plan Plan, pack *countrypack.Pack) bool {

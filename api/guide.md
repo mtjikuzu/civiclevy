@@ -2294,8 +2294,11 @@ active or in-grace plan becomes `completed` and Payments publishes
 
 `GET /api/v1/taxpayers/{taxpayer_reference}/plans` lists the taxpayer's plans
 with each schedule instalment's liability reference and settlement state, the
-total original amount settled, the next due day while an instalment remains
-open, and the accelerated amount for a terminated plan. The owner, an agent
+total original amount settled, the next and last due days while an instalment
+remains open, and the accelerated amount for a terminated plan. When a set-off
+settles tail instalments the plan publishes `plan_reduced` with the remaining
+instalments and the new last due day; the next instalment keeps its due day and
+the schedule is not re-spread. The owner, an agent
 with a current `request_plan` mandate for the taxpayer, or Payments staff may
 read the list; another applicant receives `404` and an insufficient mandate
 returns `403` `mandate_action_missing`.

@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -203,5 +204,36 @@ func TestPlanLedgerReadErrorMapsUnavailable(t *testing.T) {
 	}
 	if got := planLedgerReadError(errors.New("boom")); !errors.Is(got, domain.ErrUnavailable) {
 		t.Fatalf("other = %v", got)
+	}
+}
+
+func TestBuildPlanSummaryShowsNewLastDueDayAfterTailSetOff(t *testing.T) {
+	t.Parallel()
+	pack, _ := planTestPack(t)
+	plan := planReadTestPlan()
+	plan.Schedule = make([]PlanInstalment, 10)
+	facts := make([]PlanInstalmentFact, 10)
+	dueDates := []string{"2027-01-01", "2027-02-01", "2027-03-01", "2027-04-01", "2027-05-01",
+		"2027-06-01", "2027-07-01", "2027-08-01", "2027-09-01", "2027-10-01"}
+	states := make([]string, 10)
+	for index := range states {
+		states[index] = planInstalmentOpen
+	}
+	states[8], states[9] = planInstalmentSettled, planInstalmentSettled
+	for index, due := range dueDates {
+		plan.Schedule[index] = PlanInstalment{Number: index + 1, DueDate: due, Capital: "90.00", Interest: "10.00"}
+		facts[index] = PlanInstalmentFact{
+			Number: index + 1, LiabilityReference: "LIA-" + strconv.Itoa(index+1),
+			DueDate: due, Amount: "100.00", State: states[index],
+		}
+	}
+	summary, err := buildPlanSummary(plan, facts, pack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.NextDueDay != "2027-01-01" || summary.LastDueDay != "2027-08-01" ||
+		summary.Settled != "200.00" || summary.Schedule[8].State != "settled" ||
+		summary.Schedule[9].State != "settled" || summary.Schedule[7].State != "open" {
+		t.Fatalf("reduced summary = %+v", summary)
 	}
 }

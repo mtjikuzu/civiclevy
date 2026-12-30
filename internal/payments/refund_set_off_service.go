@@ -35,10 +35,14 @@ func (s refundClaims) answerApproval(ctx context.Context, tx pgx.Tx, a Instructi
 	if err := recordRefundSetOffs(ctx, tx, after, amounts); err != nil {
 		return err
 	}
+	at := s.clock.Now().UTC()
+	if err := reducePlansForSetOff(ctx, tx, at, claimSetOffRefs(after)); err != nil {
+		return err
+	}
 	if after.State == RefundClaimStateOffsetting {
 		return nil
 	}
-	return notifyRefundSetOff(ctx, tx, after, nil, s.clock.Now().UTC())
+	return notifyRefundSetOff(ctx, tx, after, nil, at)
 }
 
 func notifyRefundSetOff(ctx context.Context, tx pgx.Tx, claim RefundClaim, offsets []AgencyOffset, at time.Time) error {
@@ -55,4 +59,12 @@ func notifyRefundSetOff(ctx context.Context, tx pgx.Tx, claim RefundClaim, offse
 		ID:   RefundSetOffNotifiedAction + ":" + claim.Reference,
 		Type: RefundSetOffNotifiedType, Subject: claim.Reference, Time: at, Data: data,
 	}, claim.Revision)
+}
+
+func claimSetOffRefs(claim RefundClaim) []string {
+	refs := make([]string, len(claim.SetOffs))
+	for index, line := range claim.SetOffs {
+		refs[index] = line.LiabilityReference
+	}
+	return refs
 }

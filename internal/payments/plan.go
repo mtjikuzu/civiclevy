@@ -66,6 +66,9 @@ const (
 	PlanInGraceAction            = "plan_in_grace"
 	PlanInGraceType              = paymentcontract.TypePrefix + PlanInGraceAction
 	SchemaPlanInGrace            = "PlanInGrace"
+	PlanReducedAction            = "plan_reduced"
+	PlanReducedType              = paymentcontract.TypePrefix + PlanReducedAction
+	SchemaPlanReduced            = "PlanReduced"
 
 	planApprovalKind    = "plan"
 	planTargetKind      = planApprovalKind
@@ -269,6 +272,19 @@ type PlanInGrace struct {
 	DueDate           string `json:"due_date"`
 	Amount            string `json:"amount"`
 	GraceUntil        string `json:"grace_until"`
+}
+
+// PlanReduced announces that a set-off settled tail instalments and the
+// remaining instalments were reduced without changing their due days.
+type PlanReduced struct {
+	domain.PayloadSchema
+	Reference          string           `json:"reference"`
+	AccountReference   string           `json:"account_reference"`
+	TaxpayerReference  string           `json:"taxpayer_reference"`
+	Currency           string           `json:"currency"`
+	LastDueDay         string           `json:"last_due_day"`
+	SettledInstalments []int            `json:"settled_instalments"`
+	Instalments        []PlanInstalment `json:"instalments"`
 }
 
 type validatedPlanRequest struct {

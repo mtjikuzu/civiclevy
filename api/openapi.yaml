@@ -20276,6 +20276,7 @@ components:
           description: Liability references booked for the instalments in schedule order.
         settled: { type: string, description: Total original amount of the plan's settled instalments. }
         next_due_day: { type: string, format: date, description: Due day of the next instalment that is neither settled nor unwound. }
+        last_due_day: { type: string, format: date, description: Due day of the last instalment that is neither settled nor unwound. }
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
