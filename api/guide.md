@@ -924,6 +924,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
 | POST | `/api/v1/payment-orders/{order}/payment` | `post_api_v1_payment_orders_order_payment` |
 | POST | `/api/v1/payment-orders/{order}/cancellation` | `post_api_v1_payment_orders_order_cancellation` |
+| GET | `/api/v1/payment-parity-checks/{day}` | `get_api_v1_payment_parity_checks_day` |
 | GET | `/api/v1/payments/{payment}` | `get_api_v1_payments_payment` |
 | POST | `/api/v1/payments/{payment}/cancellation` | `post_api_v1_payments_payment_cancellation` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
@@ -2515,6 +2516,22 @@ answers `422` with `reason_required` at `/reason`. A cleared payment cannot be
 cancelled and answers `409` with `payment_already_cleared`, and a payment that
 is already cancelled answers `409` with `invalid_state`. An unknown reference
 answers `404` with `not_found`.
+
+## Payment parity
+
+Payments staff can call `GET /api/v1/payment-parity-checks/2026-12-15` to read
+the latest checks by bank account for that value day. The response is an array.
+A day without checks returns `404`. The nightly `ledger_parity` job subtracts
+reversals from cleared parts and compares the net count and sum with Accounting.
+The signed `difference` is the Payments sum less the ledger sum.
+
+When totals differ, the job lists evidence found on just one side in
+`payments_only` and `ledger_only`. It distinguishes a reversal from the
+original receipt by `kind`. On Sundays in the pack time zone it also compares
+references for matching totals. A check can therefore be `different` even
+when the difference is zero. The job raises an alert for a new or changed
+discrepancy and rechecks its references on subsequent runs. It leaves both
+sources unchanged.
 
 ## Cashier sessions
 

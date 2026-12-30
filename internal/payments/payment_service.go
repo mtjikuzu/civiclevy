@@ -224,3 +224,42 @@ func (s *PaymentService) Get(ctx context.Context, actor auth.Principal,
 	}
 	return view, nil
 }
+
+// ParityChecks reads the latest comparison for each active bank account on a value day.
+func (s *PaymentService) ParityChecks(ctx context.Context, actor auth.Principal, requestID, day string) ([]ParityCheck, error) {
+	if err := s.available(); err != nil {
+		return nil, err
+	}
+	event := audit.Event{
+		Actor: actor.ID, Office: string(actor.Office), Channel: channelForPaymentActor(actor),
+		Purpose: audit.PurposeReadDetail, Correlation: requestID, TargetKind: parityTarget, Target: parityTarget,
+	}
+	allowed := hasPaymentStaffRole(actor)
+	var checks []ParityCheck
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if !allowed {
+			event.Reason = string(domain.ReasonRoleMissing)
+			return s.writer.RecordReadDenied(ctx, tx, event)
+		}
+		if _, err := time.Parse(time.DateOnly, day); err != nil {
+			return domain.ErrNotFound
+		}
+		items, err := readParityChecks(ctx, tx, day)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return domain.ErrNotFound
+		}
+		checks = items
+		event.Target = day
+		return s.writer.RecordRead(ctx, tx, event)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		return nil, domain.NewForbidden(domain.ReasonRoleMissing, "/roles", paymentRoleRequiredDetail)
+	}
+	return checks, nil
+}

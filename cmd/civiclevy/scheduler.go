@@ -126,14 +126,16 @@ func paymentsDailyJobs(st *store.Store, pack *countrypack.Pack, c clock.Clock) [
 	}
 }
 
-// paymentsBackfillDailyJobs binds the liability backfill job to the scheduler.
+// paymentsBackfillDailyJobs binds the jobs that query the ledger to the scheduler.
 func paymentsBackfillDailyJobs(st, ledger *store.Store, pack *countrypack.Pack, c clock.Clock) []dailyJob {
 	if st == nil || ledger == nil || pack == nil || c == nil {
 		return nil
 	}
-	return []dailyJob{payments.LiabilityBackfill{
-		Store: st, Pack: pack, Clock: c, Ledger: wiring.NewLedgerFacts(ledger, pack),
-	}}
+	facts := wiring.NewLedgerFacts(ledger, pack)
+	return []dailyJob{
+		payments.LiabilityBackfill{Store: st, Pack: pack, Clock: c, Ledger: facts},
+		payments.LedgerParity{Store: st, Pack: pack, Clock: c, Ledger: facts},
+	}
 }
 
 // paymentsHourlyJobs binds the registered hourly Payments jobs to the scheduler.

@@ -59,7 +59,7 @@ func TestPaymentsBackfillDailyJobsBindLiabilityBackfill(t *testing.T) {
 		t.Fatalf("nil clock backfill jobs = %v", got)
 	}
 	jobs := paymentsBackfillDailyJobs(st, st, pack, c)
-	if len(jobs) != 1 || jobs[0].Name() != payments.JobLiabilityBackfill {
+	if len(jobs) != 2 || jobs[0].Name() != payments.JobLiabilityBackfill || jobs[1].Name() != payments.JobLedgerParity {
 		t.Fatalf("backfill jobs = %+v", jobs)
 	}
 }
