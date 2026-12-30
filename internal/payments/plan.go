@@ -59,23 +59,26 @@ const (
 
 // JSON Pointers, validation reasons and history actions used by plan requests.
 const (
-	planAcceptedTermsPointer = "/accepted_terms"
-	planDecisionPointer      = "/decision"
-	planReasonPointer        = "/reason"
-	planRevisionPointer      = "/revision"
-	planStatePointer         = "/state"
-	planMakerPointer         = "/maker"
-	planRolesPointer         = "/roles"
-	planApprovalPointer      = "/approval"
-	planReadReason           = "plan_detail"
-	planReasonTermsRequired  = "terms_not_accepted"
-	planReasonField          = "invalid"
-	planReasonRequired       = "reason_required"
-	planReasonInvalidState   = "The plan is not in a state that accepts this action."
-	planReasonMakerApprover  = "The maker cannot decide this plan."
-	planReasonReasonRequired = "Supply a reason for the rejection."
-	planReasonRevision       = "Supply a non-negative revision."
-	planReasonDecision       = "Choose approve or reject."
+	planAcceptedTermsPointer      = "/accepted_terms"
+	planAcceptanceEvidencePointer = "/acceptance_evidence_sha256"
+	planDecisionPointer           = "/decision"
+	planReasonPointer             = "/reason"
+	planRevisionPointer           = "/revision"
+	planStatePointer              = "/state"
+	planMakerPointer              = "/maker"
+	planRolesPointer              = "/roles"
+	planApprovalPointer           = "/approval"
+	planReadReason                = "plan_detail"
+	planReasonTermsRequired       = "terms_not_accepted"
+	planReasonEvidenceRequired    = "evidence_required"
+	planReasonField               = "invalid"
+	planReasonRequired            = "reason_required"
+	planReasonInvalidState        = "The plan is not in a state that accepts this action."
+	planReasonMakerApprover       = "The maker cannot decide this plan."
+	planReasonReasonRequired      = "Supply a reason for the rejection."
+	planReasonRevision            = "Supply a non-negative revision."
+	planReasonDecision            = "Choose approve or reject."
+	planEvidenceDetail            = "Supply the 64-digit hexadecimal SHA-256 hash of the taxpayer's acceptance evidence."
 
 	planActionRequested  = "plan_requested"
 	planActionSubmitted  = "plan_submitted"
@@ -90,27 +93,29 @@ const (
 
 // Plan history field names.
 const (
-	planFieldState           = "state"
-	planFieldRevision        = "revision"
-	planFieldDecidedBy       = "decided_by"
-	planFieldApprovedSystem  = "approved_by_system"
-	planFieldRejectionReason = "rejection_reason"
-	planFieldRefusal         = "refusal_reason"
-	planFieldReferences      = "instalment_liability_references"
-	planFieldApproval        = "approval"
-	planFieldTermsSHA256     = "terms_sha256"
-	planFieldAcceptance      = "acceptance"
-	planFieldCover           = "cover"
-	planFieldSchedule        = "schedule"
+	planFieldState              = "state"
+	planFieldRevision           = "revision"
+	planFieldDecidedBy          = "decided_by"
+	planFieldApprovedSystem     = "approved_by_system"
+	planFieldRejectionReason    = "rejection_reason"
+	planFieldRefusal            = "refusal_reason"
+	planFieldReferences         = "instalment_liability_references"
+	planFieldApproval           = "approval"
+	planFieldTermsSHA256        = "terms_sha256"
+	planFieldAcceptance         = "acceptance"
+	planFieldAcceptanceEvidence = "acceptance_evidence_sha256"
+	planFieldCover              = "cover"
+	planFieldSchedule           = "schedule"
 )
 
 // PlanRequest asks to save a plan simulation as a draft request.
 type PlanRequest struct {
-	Track         string `json:"track"`
-	Instalments   int    `json:"instalments"`
-	Method        string `json:"method"`
-	DownPayment   string `json:"down_payment"`
-	AcceptedTerms bool   `json:"accepted_terms"`
+	Track                    string `json:"track"`
+	Instalments              int    `json:"instalments"`
+	Method                   string `json:"method"`
+	DownPayment              string `json:"down_payment"`
+	AcceptedTerms            bool   `json:"accepted_terms"`
+	AcceptanceEvidenceSHA256 string `json:"acceptance_evidence_sha256,omitempty"`
 }
 
 // PlanSubmissionRequest submits a draft plan for self-service approval or review.
@@ -146,6 +151,7 @@ type Plan struct {
 	DownPayment                   string             `json:"down_payment"`
 	NotYetDue                     string             `json:"not_yet_due"`
 	AcceptedTerms                 bool               `json:"accepted_terms"`
+	AcceptanceEvidenceSHA256      string             `json:"acceptance_evidence_sha256,omitempty"`
 	TermsSHA256                   string             `json:"terms_sha256"`
 	State                         string             `json:"state"`
 	Maker                         domain.PrincipalID `json:"maker"`
@@ -206,27 +212,59 @@ type PlanRejected struct {
 	Reason            string `json:"reason"`
 }
 
-// validatePlanRequest checks the accepted terms and the simulation fields.
+type validatedPlanRequest struct {
+	input                    planSimulationInput
+	acceptanceEvidenceSHA256 string
+}
+
+// validatePlanRequest checks the accepted terms and the simulation fields
+// for a taxpayer self-service request.
 func validatePlanRequest(pack *countrypack.Pack, req PlanRequest) (planSimulationInput, error) {
+	values, err := validatePlanRequestFor(pack, req, false)
+	return values.input, err
+}
+
+// validatePlanRequestFor checks the simulation fields and the acceptance.
+// An officer request must carry evidence of the taxpayer's acceptance and
+// does not rely on the accepted_terms flag; a self-service request still
+// requires accepted_terms and may optionally record acceptance evidence.
+func validatePlanRequestFor(pack *countrypack.Pack, req PlanRequest,
+	officer bool,
+) (validatedPlanRequest, error) {
 	input, simErr := validatePlanSimulation(pack, PlanSimulationRequest{
 		Track: req.Track, Instalments: req.Instalments, Method: req.Method, DownPayment: req.DownPayment,
 	})
 	var issues []api.FieldError
-	if !req.AcceptedTerms {
+	evidence, evidenceOK := normalizeSHA256(req.AcceptanceEvidenceSHA256)
+	hasEvidence := strings.TrimSpace(req.AcceptanceEvidenceSHA256) != ""
+	if officer || hasEvidence {
+		if !evidenceOK {
+			issues = append(issues, api.FieldError{Pointer: planAcceptanceEvidencePointer,
+				Reason: planReasonEvidenceRequired, Detail: planEvidenceDetail})
+		}
+	}
+	if !officer && !req.AcceptedTerms {
 		issues = append(issues, api.FieldError{Pointer: planAcceptedTermsPointer,
 			Reason: planReasonTermsRequired, Detail: "Accept the plan terms shown before requesting a plan."})
 	}
 	if simErr != nil {
 		var validation *planValidationError
 		if !errors.As(simErr, &validation) {
-			return planSimulationInput{}, simErr
+			return validatedPlanRequest{}, simErr
 		}
 		issues = append(issues, validation.Issues...)
 	}
 	if len(issues) > 0 {
-		return planSimulationInput{}, newPlanValidationError(issues...)
+		return validatedPlanRequest{}, newPlanValidationError(issues...)
 	}
-	return input, nil
+	return validatedPlanRequest{input: input, acceptanceEvidenceSHA256: evidence}, nil
+}
+
+// planRequiresReview reports whether a plan always needs officer review
+// whatever the amount and term band: every non-standard track, including
+// hardship, and every plan requested by an officer with acceptance evidence.
+func planRequiresReview(track, acceptanceEvidenceSHA256 string) bool {
+	return track != countrypack.PlanTrackStandard || acceptanceEvidenceSHA256 != ""
 }
 
 // planSelfServiceBand reports whether it is inside the pack's self-service limit.

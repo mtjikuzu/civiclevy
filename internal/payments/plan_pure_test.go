@@ -40,6 +40,88 @@ func TestValidatePlanRequestRequiresTermsAndSimulation(t *testing.T) {
 	}
 }
 
+func TestValidatePlanRequestOfficerEvidenceRules(t *testing.T) {
+	t.Parallel()
+	pack, _ := planTestPack(t)
+	evidence := strings.Repeat("a", 64)
+	cases := []struct {
+		name       string
+		officer    bool
+		req        PlanRequest
+		wantIssue  *apiIssue
+		wantChosen string
+	}{
+		{"self service without evidence", false, PlanRequest{
+			Track: countrypack.PlanTrackStandard, Instalments: 10,
+			Method: PlanMethodAnnuity, DownPayment: "0.00", AcceptedTerms: true,
+		}, nil, ""},
+		{"self service with evidence", false, PlanRequest{
+			Track: countrypack.PlanTrackStandard, Instalments: 10,
+			Method: PlanMethodAnnuity, DownPayment: "0.00", AcceptedTerms: true,
+			AcceptanceEvidenceSHA256: "  " + strings.ToUpper(evidence) + "  ",
+		}, nil, evidence},
+		{"self service refuses malformed evidence", false, PlanRequest{
+			Track: countrypack.PlanTrackStandard, Instalments: 10,
+			Method: PlanMethodAnnuity, DownPayment: "0.00", AcceptedTerms: true,
+			AcceptanceEvidenceSHA256: "short",
+		}, &apiIssue{Pointer: planAcceptanceEvidencePointer, Reason: planReasonEvidenceRequired}, ""},
+		{"officer requires evidence", true, PlanRequest{
+			Track: countrypack.PlanTrackStandard, Instalments: 10,
+			Method: PlanMethodAnnuity, DownPayment: "0.00",
+		}, &apiIssue{Pointer: planAcceptanceEvidencePointer, Reason: planReasonEvidenceRequired}, ""},
+		{"officer refuses malformed evidence", true, PlanRequest{
+			Track: countrypack.PlanTrackStandard, Instalments: 10,
+			Method: PlanMethodAnnuity, DownPayment: "0.00", AcceptanceEvidenceSHA256: "bad",
+		}, &apiIssue{Pointer: planAcceptanceEvidencePointer, Reason: planReasonEvidenceRequired}, ""},
+		{"officer evidence without terms flag", true, PlanRequest{
+			Track: countrypack.PlanTrackStandard, Instalments: 10,
+			Method: PlanMethodAnnuity, DownPayment: "0.00",
+			AcceptanceEvidenceSHA256: strings.ToUpper(evidence),
+		}, nil, evidence},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := validatePlanRequestFor(pack, tc.req, tc.officer)
+			if tc.wantIssue != nil {
+				issue, ok := planValidationIssue(err)
+				if !ok || issue != *tc.wantIssue {
+					t.Fatalf("issue = %v, %v; want %+v", issue, err, *tc.wantIssue)
+				}
+				return
+			}
+			if err != nil || got.acceptanceEvidenceSHA256 != tc.wantChosen ||
+				got.input.Instalments != tc.req.Instalments {
+				t.Fatalf("validated = %+v, %v; want evidence %q", got, err, tc.wantChosen)
+			}
+		})
+	}
+}
+
+func TestPlanRequiresReviewForHardshipAndOfficerRequests(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		track    string
+		evidence string
+		want     bool
+	}{
+		{"standard self service", countrypack.PlanTrackStandard, "", false},
+		{"standard with officer evidence", countrypack.PlanTrackStandard, strings.Repeat("a", 64), true},
+		{"hardship self service", countrypack.PlanTrackHardship, "", true},
+		{"hardship with officer evidence", countrypack.PlanTrackHardship, strings.Repeat("a", 64), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := planRequiresReview(tc.track, tc.evidence); got != tc.want {
+				t.Fatalf("planRequiresReview(%q, %q) = %t, want %t",
+					tc.track, tc.evidence, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPlanSelfServiceBandBoundsArrearsAndTerm(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -268,7 +350,9 @@ func TestPlanRevisionErrorsCarryPointerAndStatus(t *testing.T) {
 
 func TestPlanViewsConvertStoredRows(t *testing.T) {
 	t.Parallel()
-	row := storedPlan{Reference: "plan-1", Currency: "example", FractionalDigits: 2}
+	evidence := strings.Repeat("b", 64)
+	row := storedPlan{Reference: "plan-1", Currency: "example", FractionalDigits: 2,
+		AcceptanceEvidenceSHA256: evidence}
 	covers := []storedPlanCover{{PlanReference: "plan-1", Ordinal: 1,
 		LiabilityReference: "LI-1", DueDate: "2026-12-01", AmountMinor: 120000,
 		DownPaymentMinor: 10000, OpenByComponent: []byte(`{"TAXLB":"1200.00"}`)}}
@@ -277,7 +361,8 @@ func TestPlanViewsConvertStoredRows(t *testing.T) {
 	view, err := planView(row, covers, instalments)
 	if err != nil || len(view.CoveredLiabilities) != 1 || view.CoveredLiabilities[0].Amount != "1200.00" ||
 		view.CoveredLiabilities[0].DownPayment != "100.00" ||
-		view.Schedule[0].Capital != "1000.00" || view.Schedule[0].Interest != "100.00" {
+		view.Schedule[0].Capital != "1000.00" || view.Schedule[0].Interest != "100.00" ||
+		view.AcceptanceEvidenceSHA256 != evidence {
 		t.Fatalf("view = %+v, %v", view, err)
 	}
 	covers[0].OpenByComponent = []byte("{")

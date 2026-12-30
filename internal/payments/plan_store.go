@@ -21,7 +21,7 @@ const (
 		currency, fractional_digits, track, term_months, method, arrears_minor, down_payment_minor,
 		not_yet_due_minor, accepted_terms, terms_sha256, state, maker, approved_by_system,
 		decided_by, rejection_reason, refusal_reason, instalment_liability_references, approval_id,
-		pack_version, revision, created_at, updated_at`
+		pack_version, revision, created_at, updated_at, acceptance_evidence_sha256`
 	planCoverColumns = `plan_reference, ordinal, liability_reference, due_date::text,
 		amount_minor, down_payment_minor, open_by_component`
 	planInstalmentColumns  = `plan_reference, number, due_date::text, capital_minor, interest_minor`
@@ -45,6 +45,7 @@ type storedPlan struct {
 	DownPaymentMinor              int64
 	NotYetDueMinor                int64
 	AcceptedTerms                 bool
+	AcceptanceEvidenceSHA256      string
 	TermsSHA256                   string
 	State                         string
 	Maker                         domain.PrincipalID
@@ -89,6 +90,7 @@ func scanPlan(scanner rowScanner) (storedPlan, error) {
 		&row.TermsSHA256, &row.State, &row.Maker, &row.ApprovedBySystem,
 		&row.DecidedBy, &row.RejectionReason, &refusal, &row.InstalmentLiabilityReferences,
 		&row.ApprovalID, &row.PackVersion, &row.Revision, &row.CreatedAt, &row.UpdatedAt,
+		&row.AcceptanceEvidenceSHA256,
 	)
 	if err != nil {
 		return row, err
@@ -118,7 +120,7 @@ func planReferencesValue(references []string) []string {
 
 func insertPlan(ctx context.Context, tx pgx.Tx, row storedPlan) error {
 	_, err := tx.Exec(ctx, `INSERT INTO `+planTable+` (`+planColumns+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
 		row.Reference, row.AccountReference, row.RegistrationReference,
 		row.TaxpayerReference, row.TaxType, row.Currency, row.FractionalDigits,
 		row.Track, row.TermMonths, row.Method, row.ArrearsMinor,
@@ -126,7 +128,7 @@ func insertPlan(ctx context.Context, tx pgx.Tx, row storedPlan) error {
 		row.TermsSHA256, row.State, row.Maker, row.ApprovedBySystem,
 		row.DecidedBy, row.RejectionReason, nullablePlanText(row.RefusalReason),
 		planReferencesValue(row.InstalmentLiabilityReferences), row.ApprovalID, row.PackVersion,
-		row.Revision, row.CreatedAt, row.UpdatedAt)
+		row.Revision, row.CreatedAt, row.UpdatedAt, row.AcceptanceEvidenceSHA256)
 	if err != nil {
 		return fmt.Errorf("insert plan %s: %w", row.Reference, err)
 	}
@@ -309,7 +311,8 @@ func planView(row storedPlan, covers []storedPlanCover,
 		Currency: row.Currency, Track: row.Track, Instalments: row.TermMonths,
 		Method: row.Method, Arrears: arrears.String(), DownPayment: down.String(),
 		NotYetDue: notYetDue.String(), AcceptedTerms: row.AcceptedTerms,
-		TermsSHA256: row.TermsSHA256, State: row.State, Maker: row.Maker,
+		AcceptanceEvidenceSHA256: row.AcceptanceEvidenceSHA256,
+		TermsSHA256:              row.TermsSHA256, State: row.State, Maker: row.Maker,
 		ApprovedBySystem: row.ApprovedBySystem, DecidedBy: row.DecidedBy,
 		RejectionReason: row.RejectionReason, RefusalReason: row.RefusalReason,
 		CoveredLiabilities: coverViews, Schedule: scheduleViews,

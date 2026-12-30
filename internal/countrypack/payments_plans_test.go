@@ -38,7 +38,7 @@ func TestReferencePackSetsPlanEligibility(t *testing.T) {
 	if floor, err := p.MoneyMinor(plans.ArrearsRange.Min); err != nil || floor != 100000 {
 		t.Fatalf("arrears floor = %d, %v; want 100000", floor, err)
 	}
-	if plans.Tracks[PlanTrackStandard].MaxTermMonths != 12 || plans.Tracks[PlanTrackHardship].MaxTermMonths != 24 {
+	if plans.Tracks[PlanTrackStandard].MaxTermMonths != 12 || plans.Tracks[PlanTrackHardship].MaxTermMonths != 36 {
 		t.Fatalf("tracks = %+v", plans.Tracks)
 	}
 	if !slices.Equal(plans.Methods, []string{PlanMethodAnnuity, PlanMethodEqualPrincipal}) {
@@ -138,7 +138,7 @@ func TestPaymentsPlansAcceptsValidVariants(t *testing.T) {
 		{"self service at bounds", func(m map[string]any) {
 			plans := paymentsPlans(m)
 			plans["selfService"] = map[string]any{
-				"maxArrears": "50000.00", "maxTermMonths": 24, "maxPriorDefaults": 2,
+				"maxArrears": "50000.00", "maxTermMonths": 36, "maxPriorDefaults": 2,
 			}
 		}},
 	}
@@ -237,7 +237,7 @@ func paymentsPlansInvalidCases() []validationCase {
 			obj(plan(m), "selfService")["maxTermMonths"] = 0
 		}},
 		{"self service term beyond track", planSelfServiceSetting + planMaxTermMonths, "", func(m map[string]any) {
-			obj(plan(m), "selfService")["maxTermMonths"] = 25
+			obj(plan(m), "selfService")["maxTermMonths"] = 37
 		}},
 		{"self service prior defaults negative", planSelfServiceSetting + planMaxPriorDefaults, "", func(m map[string]any) {
 			obj(plan(m), "selfService")["maxPriorDefaults"] = -1
