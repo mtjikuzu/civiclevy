@@ -28,7 +28,7 @@ func decodePaymentReversed(event delivery.Event) (paymentReversedEvent, error) {
 	}
 	reference := strings.TrimSpace(payload.PaymentReference)
 	if reference == "" || reference != event.Subject ||
-		strings.TrimSpace(payload.Class) == "" || strings.TrimSpace(payload.JournalReference) == "" {
+		strings.TrimSpace(payload.JournalReference) == "" {
 		return paymentReversedEvent{}, malformed("incomplete %s payload", PaymentReversedAction)
 	}
 	return paymentReversedEvent{

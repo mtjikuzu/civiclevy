@@ -264,8 +264,6 @@ func TestPaymentReversedDecodingRejectsMalformedPayloads(t *testing.T) {
 			`{"schema_id":"PaymentReversed","schema_version":1,"class":"dishonoured","journal_reference":"JRN-1"}`)}},
 		{"reference mismatch", delivery.Event{Subject: part, Data: []byte(
 			`{"schema_id":"PaymentReversed","schema_version":1,"payment_reference":"other","class":"dishonoured","journal_reference":"JRN-1"}`)}},
-		{"missing class", delivery.Event{Subject: part, Data: []byte(
-			`{"schema_id":"PaymentReversed","schema_version":1,"payment_reference":"payment-1-1","journal_reference":"JRN-1"}`)}},
 		{"missing journal", delivery.Event{Subject: part, Data: []byte(
 			`{"schema_id":"PaymentReversed","schema_version":1,"payment_reference":"payment-1-1","class":"dishonoured"}`)}},
 	}
