@@ -218,7 +218,6 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 		taxpayerKind:    "organisation",
 		trustedTrader:   testRegistryTier,
 		refunds:         []registration.DeregistrationRefundRequest{{CaseReference: "CASE-1", Registration: "REG-1", Reference: "REF-1", TaxType: "vat", Amount: "50.00"}},
-		numberMatches:   []registration.TaxpayerNumberMatch{{TaxpayerReference: "TP-1", TIN: "000000012", Office: "A"}},
 	}
 	facts := NewRegistryFacts(source)
 
@@ -259,6 +258,16 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 	}}) {
 		t.Fatalf("open closure refund requests = %+v, %v", refunds, err)
 	}
+}
+
+func TestRegistryFactsAdapterTaxpayerNumbers(t *testing.T) {
+	t.Parallel()
+	source := &fakeRegistryFactsSource{
+		numberMatches: []registration.TaxpayerNumberMatch{{
+			TaxpayerReference: "TP-1", TIN: "000000012", Office: "A",
+		}},
+	}
+	facts := NewRegistryFacts(source)
 	matches, err := facts.TaxpayersByNumber(t.Context(), "TIN 000-000-012")
 	if err != nil || !reflect.DeepEqual(matches, []payments.TaxpayerNumberMatch{{
 		TaxpayerReference: "TP-1", TIN: "000000012", Office: "A",
