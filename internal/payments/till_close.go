@@ -246,7 +246,7 @@ func (s *TillService) settleVariance(ctx context.Context, tx pgx.Tx,
 	case variance.MinorUnits() < 0:
 		return s.settleShortage(ctx, tx, in, session, -variance.MinorUnits(), now)
 	case variance.MinorUnits() > 0:
-		return s.recordSurplus(ctx, tx, in, session, variance.MinorUnits(), now)
+		return s.recordSurplus(ctx, tx, session, variance.MinorUnits(), now)
 	default:
 		return nil
 	}
@@ -310,7 +310,7 @@ func (s *TillService) settleShortage(ctx context.Context, tx pgx.Tx,
 }
 
 func (s *TillService) recordSurplus(ctx context.Context, tx pgx.Tx,
-	in reconcileSessionInput, session storedTillSession, amountMinor int64, now time.Time,
+	session storedTillSession, amountMinor int64, now time.Time,
 ) error {
 	reference := tillSurplusReferencePrefix + session.Reference
 	return s.appendTillNonTaxEvidence(ctx, tx, now, reference,

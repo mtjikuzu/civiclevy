@@ -218,6 +218,7 @@ func TestTillCloseValidationAndAuthorization(t *testing.T) {
 			tillInvalidAmountReason, tillCountedChequesPointer},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			rec := tillCloseCall(t, h, tillCashier(tillCashierID), TillSessionClosePath, session, tc.body)
 			assertTillProblem(t, rec, http.StatusUnprocessableEntity, tc.reason, tc.pointer)
 		})
