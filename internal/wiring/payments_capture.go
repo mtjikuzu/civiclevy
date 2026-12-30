@@ -29,6 +29,8 @@ func paymentRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 		Renderer: PaymentReceiptDocumentRenderer(signer), Taxpayers: taxpayers,
 	})
 	receiptHandler := paymentsmodule.NewPaymentReceiptHandler(receipts)
+	cheques := paymentsmodule.NewChequeHandler(paymentsmodule.NewChequeService(
+		paymentsmodule.ChequeDeps{Store: st, Pack: pack, Clock: c}))
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PaymentPath, handler),
 		server.WithRoute(paymentsmodule.ParityChecksPath, handler),
@@ -37,5 +39,7 @@ func paymentRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 		server.WithRoute(paymentsmodule.PaymentReceiptPath, receiptHandler),
 		server.WithPublicRoute(paymentsmodule.PaymentReceiptVerificationPath, receiptHandler),
 		server.WithRoute(paymentsmodule.PaymentProblemReportPath, handler),
+		server.WithRoute(paymentsmodule.ChequesPath, cheques),
+		server.WithRoute(paymentsmodule.ChequePath, cheques),
 	}
 }

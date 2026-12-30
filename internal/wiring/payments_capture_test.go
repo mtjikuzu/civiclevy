@@ -20,8 +20,8 @@ func TestPaymentRoutesWiring(t *testing.T) {
 	if routes := paymentRoutes(new(store.Store), pack, nil, nil, nil); routes != nil {
 		t.Fatalf("nil clock routes = %v", routes)
 	}
-	if routes := paymentRoutes(new(store.Store), pack, c, nil, nil); len(routes) != 7 {
-		t.Fatalf("payment routes = %d, want 7", len(routes))
+	if routes := paymentRoutes(new(store.Store), pack, c, nil, nil); len(routes) != 9 {
+		t.Fatalf("payment routes = %d, want 9", len(routes))
 	}
 	if paymentsmodule.ParityChecksPath != "/api/v1/payment-parity-checks/{day}" {
 		t.Fatalf("parity path = %q", paymentsmodule.ParityChecksPath)
@@ -37,5 +37,9 @@ func TestPaymentRoutesWiring(t *testing.T) {
 	}
 	if paymentsmodule.PaymentProblemReportPath != "/api/v1/payments/{payment}/problem-reports" {
 		t.Fatalf("payment problem report path = %q", paymentsmodule.PaymentProblemReportPath)
+	}
+	if paymentsmodule.ChequesPath != "/api/v1/cheques" ||
+		paymentsmodule.ChequePath != "/api/v1/cheques/{cheque}" {
+		t.Fatalf("cheque paths = %q %q", paymentsmodule.ChequesPath, paymentsmodule.ChequePath)
 	}
 }

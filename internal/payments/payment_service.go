@@ -162,7 +162,7 @@ func (s *PaymentService) insertPayment(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	if cmd.cleared {
-		outcomes, err := s.sendClearedEvidence(ctx, tx, row, cmd.now)
+		outcomes, err := s.sendClearedEvidence(ctx, tx, row, cmd.now, "")
 		if err != nil {
 			return err
 		}

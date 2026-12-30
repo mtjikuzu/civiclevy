@@ -6557,7 +6557,7 @@ paths:
       operationId: post_api_v1_counter_payments
       tags: [Payments]
       summary: Record a counter payment at an open till session
-      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A cashier records a received payment at an open till session by cash, card or cheque against a payment reference number. A missing session reference answers 422 required at /session, an unknown session answers 404, and a session that is not open answers 409 till_not_open at /session. A mode at or past its sunset day answers 409 mode_sunset at /mode, a cashier at the pack cheque strike limit answers 409 cheque_blocked at /mode, an unknown mode answers 422 mode_unknown at /mode, a malformed or non-positive amount answers 422 invalid_amount at /amount, and a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. A cash payment raises the session's expected cash and the payment publishes no cleared evidence.
+      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A cashier records a received payment at an open till session by cash, card or cheque against a payment reference number. A missing session reference answers 422 required at /session, an unknown session answers 404, and a session that is not open answers 409 till_not_open at /session. A mode at or past its sunset day answers 409 mode_sunset at /mode, a cashier at the pack cheque strike limit answers 409 cheque_blocked at /mode, an unknown mode answers 422 mode_unknown at /mode, a malformed or non-positive amount answers 422 invalid_amount at /amount, and a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. A cheque payment may also supply drawer, drawer_bank, cheque_number, kind and maturity_day; when any are supplied, the cheque joins the counter payment's deposit slip as deposited. A malformed cheque number answers 422 cheque_number_invalid at /cheque_number, a duplicate drawer bank and cheque number answers 409 payment_reference_conflict at /cheque_number, missing cheque fields answer 422 required at their pointer and a malformed maturity day answers 422 invalid_date at /maturity_day. A cash payment raises the session's expected cash and the payment publishes no cleared evidence.
       x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [cashier]
@@ -6598,6 +6598,85 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/cheques:
+    get:
+      operationId: get_api_v1_cheques
+      tags: [Payments]
+      summary: List the cheque register
+      description: Returns every recorded cheque in stable order with its drawer, drawer bank, number, kind, maturity day, state, payment reference, amount and currency. Payments staff roles may read the register; other authenticated callers receive 403 role_missing.
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff roles read the cheque register and one cheque.
+      responses:
+        '200':
+          description: Cheques in stable order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Cheque' }
+              example:
+                - reference: cheque-example1234
+                  payment: payment-example1234
+                  payment_reference: RF61EXV00017
+                  amount: '500.00'
+                  currency: example
+                  drawer: Example drawer
+                  drawer_bank: example_bank
+                  cheque_number: '000123'
+                  kind: crossed
+                  maturity_day: '2026-12-20'
+                  state: deposited
+                  revision: 2
+                  created_at: '2026-12-15T12:00:00Z'
+                  updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/cheques/{cheque}:
+    get:
+      operationId: get_api_v1_cheques_cheque
+      tags: [Payments]
+      summary: Read one cheque
+      description: Returns one cheque from the register by its reference. An unknown reference answers 404 not_found and other authenticated callers receive 403 role_missing.
+      parameters:
+        - { name: cheque, in: path, required: true, schema: { type: string }, example: cheque-example1234 }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff roles read the cheque register and one cheque.
+      responses:
+        '200':
+          description: One registered cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cheque' }
+              example:
+                reference: cheque-example1234
+                payment: payment-example1234
+                payment_reference: RF61EXV00017
+                amount: '500.00'
+                currency: example
+                drawer: Example drawer
+                drawer_bank: example_bank
+                cheque_number: '000123'
+                kind: crossed
+                maturity_day: '2026-12-20'
+                state: deposited
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/agency-claims:
     post:
@@ -20797,6 +20876,30 @@ components:
         mode: { type: string, enum: [cash, cheque, card], description: Counter payment mode configured by the active country pack. }
         amount: { type: string, description: Positive amount at the pack scale. }
         reference: { type: string, description: Payment reference number quoted at the counter. }
+        drawer: { type: string, description: Drawer of a cheque payment. }
+        drawer_bank: { type: string, description: Bank on which a cheque is drawn. }
+        cheque_number: { type: string, description: Cheque number unique within its drawer bank. }
+        kind: { type: string, description: Cheque kind. }
+        maturity_day: { type: string, format: date, description: Cheque maturity day. }
+    Cheque:
+      type: object
+      required: [reference, payment, payment_reference, amount, currency, drawer, drawer_bank, cheque_number, kind, maturity_day, state, revision, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string, description: Stable reference of the registered cheque. }
+        payment: { type: string, description: Reference of the payment the cheque settles. }
+        payment_reference: { type: string, description: Payment reference number quoted at the counter. }
+        amount: { type: string, description: Amount at the pack scale. }
+        currency: { type: string }
+        drawer: { type: string, description: Drawer of the cheque. }
+        drawer_bank: { type: string, description: Bank on which the cheque is drawn. }
+        cheque_number: { type: string, description: Cheque number unique within its drawer bank. }
+        kind: { type: string, description: Cheque kind. }
+        maturity_day: { type: string, format: date, description: Cheque maturity day. }
+        state: { type: string, enum: [received, deposited, cleared] }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     CounterPayment:
       type: object
       required: [reference, session, mode, payment_reference, amount, currency, state, recorded_at]

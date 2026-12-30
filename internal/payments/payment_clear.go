@@ -27,6 +27,7 @@ type clearCommand struct {
 	requestID string
 	jobRun    string
 	now       time.Time
+	valueOn   string
 }
 
 // Clear moves one received payment to cleared and sends its evidence once.
@@ -75,7 +76,7 @@ func (s *PaymentService) clearPaymentTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return Payment{}, err
 	}
-	outcomes, err := s.sendClearedEvidence(ctx, tx, row, cmd.now)
+	outcomes, err := s.sendClearedEvidence(ctx, tx, row, cmd.now, cmd.valueOn)
 	if err != nil {
 		return Payment{}, err
 	}
@@ -109,7 +110,7 @@ func (s *PaymentService) clearPaymentTx(ctx context.Context, tx pgx.Tx,
 }
 
 func (s *PaymentService) sendClearedEvidence(ctx context.Context, tx pgx.Tx,
-	row storedPayment, at time.Time,
+	row storedPayment, at time.Time, valueOn string,
 ) ([]storedPaymentPartOutcome, error) {
 	order, err := loadPaymentOrderForClear(ctx, tx, row.PaymentReference)
 	if err != nil {
@@ -126,7 +127,7 @@ func (s *PaymentService) sendClearedEvidence(ctx context.Context, tx pgx.Tx,
 	}
 	outcomes := make([]storedPaymentPartOutcome, 0, len(parts))
 	for _, part := range parts {
-		message, err := clearedMessageForPart(row, part)
+		message, err := clearedMessageForPart(row, part, valueOn)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +155,10 @@ func (s *PaymentService) sendClearedEvidence(ctx context.Context, tx pgx.Tx,
 	return outcomes, nil
 }
 
-func clearedMessageForPart(row storedPayment, part paymentClearPart) (Message, error) {
+func clearedMessageForPart(row storedPayment, part paymentClearPart, valueOn string) (Message, error) {
+	if valueOn == "" {
+		valueOn = row.ValueOn
+	}
 	money, err := domain.NewMoney(row.Currency, row.FractionalDigits, part.AmountMinor)
 	if err != nil {
 		return Message{}, fmt.Errorf("render cleared payment part: %w", err)
@@ -164,7 +168,7 @@ func clearedMessageForPart(row storedPayment, part paymentClearPart) (Message, e
 		Evidence: Evidence{
 			PaymentReference: partEvidenceReference(row.Reference, part.Number),
 			Amount:           money.String(), Currency: row.Currency,
-			ValueDate: row.ValueOn, Channel: row.Channel,
+			ValueDate: valueOn, Channel: row.Channel,
 			BankAccount: row.BankAccount, PayerText: row.PayerReference,
 			Target: part.Target,
 		},

@@ -30,11 +30,18 @@ const (
 )
 
 // CounterPaymentRequest records a counter payment at an open till session.
+// A cheque payment also supplies its drawer, drawer bank, number, kind and
+// maturity day so the cheque joins the deposit slip.
 type CounterPaymentRequest struct {
-	Session   string `json:"session"`
-	Mode      string `json:"mode"`
-	Amount    string `json:"amount"`
-	Reference string `json:"reference"`
+	Session      string `json:"session"`
+	Mode         string `json:"mode"`
+	Amount       string `json:"amount"`
+	Reference    string `json:"reference"`
+	Drawer       string `json:"drawer,omitempty"`
+	DrawerBank   string `json:"drawer_bank,omitempty"`
+	ChequeNumber string `json:"cheque_number,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	MaturityDay  string `json:"maturity_day,omitempty"`
 }
 
 // CounterPayment is the recorded counter payment returned by the handler.
@@ -59,6 +66,8 @@ type counterPaymentValue struct {
 	PackVersion      string
 	AmountMinor      int64
 	FractionalDigits int
+	Cheque           chequeValue
+	ChequePresent    bool
 }
 
 func normalizeCounterPaymentRequest(req CounterPaymentRequest) CounterPaymentRequest {
@@ -66,6 +75,11 @@ func normalizeCounterPaymentRequest(req CounterPaymentRequest) CounterPaymentReq
 	req.Mode = strings.TrimSpace(req.Mode)
 	req.Amount = strings.TrimSpace(req.Amount)
 	req.Reference = strings.TrimSpace(req.Reference)
+	req.Drawer = strings.TrimSpace(req.Drawer)
+	req.DrawerBank = strings.TrimSpace(req.DrawerBank)
+	req.ChequeNumber = strings.TrimSpace(req.ChequeNumber)
+	req.Kind = strings.TrimSpace(req.Kind)
+	req.MaturityDay = strings.TrimSpace(req.MaturityDay)
 	return req
 }
 
@@ -87,7 +101,8 @@ func counterPaymentValueFor(pack *countrypack.Pack, day string,
 		Session: req.Session, Mode: req.Mode, Amount: money.String(),
 		Reference: req.Reference, Day: day, Currency: pack.Currency,
 		PackVersion: pack.Edition, AmountMinor: money.MinorUnits(),
-		FractionalDigits: pack.FractionalDigits,
+		FractionalDigits: pack.FractionalDigits, Cheque: chequeValueFor(req),
+		ChequePresent: chequeDetailsPresent(req),
 	}, nil, nil
 }
 
@@ -105,6 +120,9 @@ func counterPaymentIssues(pack *countrypack.Pack, req CounterPaymentRequest) []a
 	if !paymentReferenceValid(pack, req.Reference) {
 		issues = append(issues, counterPaymentIssue(counterPaymentReferencePointer,
 			reasonPaymentReferenceInvalid, paymentReferenceInvalidDetail))
+	}
+	if req.Mode == countrypack.CashOfficeModeCheque && chequeDetailsPresent(req) {
+		issues = append(issues, chequeIssues(req)...)
 	}
 	return issues
 }
