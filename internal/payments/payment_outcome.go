@@ -27,6 +27,7 @@ const (
 	PaymentPartStateRefused   = "refused"
 
 	PaymentAllocatedAction        = "payment_allocated"
+	PaymentReversedAction         = "payment_reversed"
 	PaymentHeldInSuspenseAction   = "payment_held_in_suspense"
 	SuspenseClearedAction         = "suspense_cleared"
 	PaymentAllocatedSchema        = "PaymentAllocated"
@@ -645,6 +646,8 @@ func (c *PaymentOutcomeConsumer) Consume(ctx context.Context, event delivery.Eve
 	}
 	now := c.clock.Now().UTC()
 	switch action {
+	case PaymentReversedAction:
+		return c.recordReversal(ctx, event, now)
 	case PaymentAllocatedAction:
 		data, err := decodePaymentAllocated(event, c.pack.FractionalDigits)
 		if err != nil {
@@ -813,4 +816,30 @@ func paymentPartView(row storedPayment, outcome storedPaymentPartOutcome) (Payme
 		Allocations:       allocations, UnspentCredit: unspent,
 		JournalReference: outcome.JournalReference, Reason: outcome.Reason,
 	}, nil
+}
+
+// Reversals refer to the original part, including when delivery precedes
+// its allocation event. Only the first delivery advances the revision.
+func (c *PaymentOutcomeConsumer) recordReversal(ctx context.Context, event delivery.Event, now time.Time) error {
+	var data struct {
+		domain.PayloadSchema
+		PaymentReference string `json:"payment_reference"`
+		JournalReference string `json:"journal_reference"`
+	}
+	if err := json.Unmarshal(event.Data, &data); err != nil {
+		return malformed("invalid payment reversal payload")
+	}
+	if err := checkAnswerSchema(data.SchemaID, data.SchemaVersion, "PaymentReversed"); err != nil {
+		return err
+	}
+	if strings.TrimSpace(data.PaymentReference) == "" || data.PaymentReference != event.Subject ||
+		strings.TrimSpace(data.JournalReference) == "" {
+		return malformed("incomplete payment reversal")
+	}
+	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE payments.payment_part_outcome
+			SET reversal_journal=$2, updated_at=$3, revision=revision+1
+			WHERE reference=$1 AND reversal_journal IS NULL`, data.PaymentReference, data.JournalReference, now)
+		return err
+	})
 }

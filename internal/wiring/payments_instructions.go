@@ -54,6 +54,10 @@ func paymentsLedgerOutcomeDestination(st *store.Store, pack *countrypack.Pack,
 				Source:    accountingcontract.SourceName,
 				EventType: accountingcontract.EventType(paymentsmodule.SuspenseClearedAction),
 			},
+			{
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.PaymentReversedAction),
+			},
 		},
 		Grant: auth.Principal{Fields: []string{"*"}},
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {

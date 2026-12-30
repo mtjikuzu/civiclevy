@@ -39,6 +39,7 @@ const (
 	JobPlanWatch               = "plan_watch"
 	JobEnrichmentTimeout       = "enrichment_timeout"
 	JobProviderSettlementWatch = "provider_settlement_watch"
+	JobLedgerParity            = "ledger_parity"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in

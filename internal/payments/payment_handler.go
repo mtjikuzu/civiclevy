@@ -29,6 +29,10 @@ func NewPaymentHandler(svc *PaymentService) http.Handler {
 	h := paymentHandler{svc: svc}
 	mux := httproute.NewMux()
 	mux.Handle(PaymentPath, h.handleGet, httproute.GET(paymentReadAccess))
+	mux.Handle(ParityChecksPath, h.handleGet, httproute.GET(httproute.Access{
+		Roles: paymentStaffRoles, Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+		Description: "Payments staff may inspect ledger parity by value day.",
+	}))
 	mux.Handle(PaymentCancellationPath, h.handleCancel, httproute.POST(paymentCancellationAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
@@ -72,8 +76,14 @@ func (h paymentHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	view, err := h.svc.Get(r.Context(), actor, api.RequestID(r.Context()),
-		r.PathValue("payment"))
+	var view any
+	var err error
+	ctx := r.Context()
+	if day := r.PathValue("day"); day != "" {
+		view, err = h.svc.ParityChecks(ctx, actor, api.RequestID(ctx), day)
+	} else {
+		view, err = h.svc.Get(ctx, actor, api.RequestID(ctx), r.PathValue("payment"))
+	}
 	if err != nil {
 		writePaymentError(w, r, err)
 		return

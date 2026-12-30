@@ -9570,6 +9570,45 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-parity-checks/{day}:
+    get:
+      operationId: get_api_v1_payment_parity_checks_day
+      tags: [Payments]
+      summary: Read payment and ledger comparisons for a value day
+      description: Returns the latest checks in bank account order. A day without recorded checks returns 404. A difference raises an alert and leaves the source records unchanged.
+      parameters:
+        - { name: day, in: path, required: true, schema: { type: string, format: date }, example: '2026-12-15' }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may inspect ledger parity by value day.
+      responses:
+        '200':
+          description: Latest checks for the value day
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PaymentParityCheck' }
+              example:
+                - day: '2026-12-15'
+                  bank_account: collections
+                  currency: example
+                  state: different
+                  payments: { count: 2, sum: '15.00' }
+                  ledger: { count: 1, sum: '10.00' }
+                  difference: '5.00'
+                  references_compared: true
+                  payments_only: [{ kind: receipt, reference: payment-example-1 }]
+                  ledger_only: []
+                  checked_at: '2026-12-16T01:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payments/{payment}:
     get:
       operationId: get_api_v1_payments_payment
@@ -20986,6 +21025,38 @@ components:
       required: [reason]
       properties:
         reason: { type: string, minLength: 1, description: Reason the owner cancels the payment order. }
+    PaymentParityCheck:
+      type: object
+      required: [day, bank_account, currency, state, payments, ledger, difference, references_compared, payments_only, ledger_only, checked_at]
+      properties:
+        day: { type: string, format: date }
+        bank_account: { type: string }
+        currency: { type: string }
+        state: { type: string, enum: [equal, different] }
+        payments: { $ref: '#/components/schemas/PaymentParityTotal' }
+        ledger: { $ref: '#/components/schemas/PaymentParityTotal' }
+        difference: { type: string, description: Net Payments sum less the net ledger sum at the pack scale. }
+        references_compared: { type: boolean }
+        payments_only:
+          type: array
+          items: { $ref: '#/components/schemas/PaymentParityEvidence' }
+        ledger_only:
+          type: array
+          items: { $ref: '#/components/schemas/PaymentParityEvidence' }
+        checked_at: { type: string, format: date-time }
+    PaymentParityTotal:
+      type: object
+      description: Receipts less reversals on this value day.
+      required: [count, sum]
+      properties:
+        count: { type: integer }
+        sum: { type: string }
+    PaymentParityEvidence:
+      type: object
+      required: [kind, reference]
+      properties:
+        kind: { type: string, enum: [receipt, reversal] }
+        reference: { type: string }
     Payment:
       type: object
       required: [reference, payment_reference, state, channel, bank_account, value_on, amount, currency, payer_reference, provider, provider_reference, entry_reference, parts, revision, created_at, updated_at]

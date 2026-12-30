@@ -13,6 +13,7 @@ import (
 // Payment API path and lifecycle vocabulary.
 const (
 	PaymentPath             = "/api/v1/payments/{payment}"
+	ParityChecksPath        = "/api/v1/payment-parity-checks/{day}"
 	PaymentCancellationPath = PaymentPath + "/cancellation"
 	PaymentStateReceived    = "received"
 	PaymentStateCleared     = "cleared"
