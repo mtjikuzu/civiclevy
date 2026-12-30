@@ -91,11 +91,15 @@ func invalidRefundState() error {
 // close moves an unapproved claim to its terminal state. A submitted or
 // reserved claim still owns a reservation request, so its cancellation must
 // wait for the ledger answer. A verifying claim never had a reservation.
+func (c RefundClaim) waitForHeldCredit() bool {
+	return c.State == refundVerifying && c.CreditReference != ""
+}
+
 func (c RefundClaim) close(decision refundDecision) (RefundClaim, bool, error) {
 	if !refundClosable(c.State) {
 		return RefundClaim{}, false, invalidRefundState()
 	}
-	sendCancellation := c.State != refundVerifying
+	sendCancellation := !c.waitForHeldCredit()
 	c.State = decision.state()
 	c.CreditReference = ""
 	c.cancellationPending = sendCancellation
@@ -144,7 +148,7 @@ func (s refundClaims) applyClosure(ctx context.Context, tx pgx.Tx, actor auth.Pr
 		if err := sendRefundCancellation(ctx, tx, before.Reference, at); err != nil {
 			return err
 		}
-	} else if before.State == refundVerifying {
+	} else if before.waitForHeldCredit() {
 		if err := releaseVerification(ctx, tx, before.CreditReference, at); err != nil {
 			return err
 		}

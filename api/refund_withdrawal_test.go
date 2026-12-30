@@ -22,11 +22,7 @@ func TestRefundWithdrawalReleasesReservationAfterLedgerAnswer(t *testing.T) {
 	postRefundAssessment(t, env, "WITHDRAW-FREE", -40000, refundDay, false)
 	claim := submitRefund(t, env, payout)
 	dispatchRefund(t, env)
-	var reserved payments.RefundClaim
-	if err := json.Unmarshal([]byte(payoutHistoryRequest(t, env, refundWithdrawalOwner,
-		"/api/v1/refund-claims/"+claim.Reference, "", 200)), &reserved); err != nil || reserved.State != "reserved" {
-		t.Fatalf("reserved claim = %+v, %v", reserved, err)
-	}
+	assertLedgerReservation(t, env, claim.Reference)
 	withdrawn := withdrawRefundClaim(t, env, claim.Reference, http.StatusOK)
 	if !strings.Contains(withdrawn, `"state":"withdrawn"`) {
 		t.Fatalf("withdrawn = %s", withdrawn)

@@ -15,26 +15,28 @@ func TestRefundClaimCloseTransitions(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		state      string
+		credit     string
 		decision   refundDecision
 		wantState  string
 		wantCancel bool
 		wantErr    bool
 	}{
-		{"withdraw reserved", refundReserved, refundDecisionWithdraw, RefundClaimStateWithdrawn, true, false},
-		{"reject reserved", refundReserved, refundDecisionReject, RefundClaimStateRejected, true, false},
-		{"withdraw submitted", refundSubmitted, refundDecisionWithdraw, RefundClaimStateWithdrawn, true, false},
-		{"withdraw verifying", refundVerifying, refundDecisionWithdraw, RefundClaimStateWithdrawn, false, false},
-		{"reject verifying", refundVerifying, refundDecisionReject, RefundClaimStateRejected, false, false},
-		{"withdraw pending approval", refundPendingApproval, refundDecisionWithdraw, RefundClaimStateWithdrawn, true, false},
-		{"reject pending approval", refundPendingApproval, refundDecisionReject, RefundClaimStateRejected, true, false},
-		{"approved", refundApproved, refundDecisionWithdraw, "", false, true},
-		{"approved pending set off", "approved_pending_set_off", refundDecisionReject, "", false, true},
-		{"refused", refundRefused, refundDecisionWithdraw, "", false, true},
-		{"already withdrawn", RefundClaimStateWithdrawn, refundDecisionWithdraw, "", false, true},
+		{"withdraw reserved", refundReserved, "", refundDecisionWithdraw, RefundClaimStateWithdrawn, true, false},
+		{"reject reserved", refundReserved, "", refundDecisionReject, RefundClaimStateRejected, true, false},
+		{"withdraw submitted", refundSubmitted, "", refundDecisionWithdraw, RefundClaimStateWithdrawn, true, false},
+		{"withdraw verifying hold", refundVerifying, "CR-1", refundDecisionWithdraw, RefundClaimStateWithdrawn, false, false},
+		{"reject verifying hold", refundVerifying, "CR-1", refundDecisionReject, RefundClaimStateRejected, false, false},
+		{"withdraw verifying risk", refundVerifying, "", refundDecisionWithdraw, RefundClaimStateWithdrawn, true, false},
+		{"withdraw pending approval", refundPendingApproval, "", refundDecisionWithdraw, RefundClaimStateWithdrawn, true, false},
+		{"reject pending approval", refundPendingApproval, "", refundDecisionReject, RefundClaimStateRejected, true, false},
+		{"approved", refundApproved, "", refundDecisionWithdraw, "", false, true},
+		{"approved pending set off", "approved_pending_set_off", "", refundDecisionReject, "", false, true},
+		{"refused", refundRefused, "", refundDecisionWithdraw, "", false, true},
+		{"already withdrawn", RefundClaimStateWithdrawn, "", refundDecisionWithdraw, "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			before := RefundClaim{State: tc.state, Revision: 1, CreditReference: "CR-1"}
+			before := RefundClaim{State: tc.state, Revision: 1, CreditReference: tc.credit}
 			after, cancel, err := before.close(tc.decision)
 			if tc.wantErr {
 				if conflictReason(err) != domain.ReasonInvalidState || after.State != "" || cancel {
