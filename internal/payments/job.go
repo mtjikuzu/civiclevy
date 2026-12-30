@@ -33,6 +33,7 @@ const (
 	JobRefundClock            = "refund_clock"
 	JobLiabilityBackfill      = "liability_backfill"
 	JobBulkTouristClaims      = "bulk_tourist_claims"
+	JobAssessmentRefunds      = "assessment_refunds"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in

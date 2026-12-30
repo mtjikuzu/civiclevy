@@ -720,6 +720,11 @@
         {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "New payout account {reference} pending. If you did not request this change, sign in to dispute it."}
       ]
     },
+    "payout_account_required": {
+      "templates": [
+        {"channel": "portal", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "To receive a refund for {reference}, add and verify a payout account."}
+      ]
+    },
     "payment_receipted": {
       "templates": [
         {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment receipt {receipt_reference}."}

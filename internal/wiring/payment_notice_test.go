@@ -64,7 +64,7 @@ func insertPaymentReceiptedEvent(t *testing.T, st *store.Store, at time.Time) st
 	return event.ID
 }
 
-func paymentNoticeServices(t *testing.T) (*Services, *store.Store, *countrypack.Pack) {
+func paymentNoticeServices(t *testing.T) (*Services, *store.Store, *store.Store, *countrypack.Pack) {
 	t.Helper()
 	ctx := t.Context()
 	base, registry, filing, accounting := openAccountingModuleStores(t)
@@ -85,13 +85,13 @@ func paymentNoticeServices(t *testing.T) (*Services, *store.Store, *countrypack.
 	if err != nil {
 		t.Fatal(err)
 	}
-	return services, registry, pack
+	return services, registry, accounting, pack
 }
 
 func TestPaymentReceiptedEventDeliversOneOwnerNotice(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	services, registry, _ := paymentNoticeServices(t)
+	services, registry, _, _ := paymentNoticeServices(t)
 	eventID := insertPaymentReceiptedEvent(t, services.PaymentsStore, services.Clock.Now())
 	result, err := services.Dispatcher.DispatchDue(ctx)
 	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
@@ -122,12 +122,8 @@ func assertPaymentReceiptedNotice(t *testing.T, registry *store.Store, eventID s
 func TestPayoutChangeAlertsBothEarlierContactsOnce(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	services, registry, pack := paymentNoticeServices(t)
-	svc := paymentsmodule.NewPayoutAccountService(paymentsmodule.PayoutAccountDeps{
-		Store: services.PaymentsStore, Pack: pack, Clock: services.Clock,
-		Registry: NewRegistryFacts(services.Registration),
-		StepUp:   registration.NewOneTimeStepUpVerifier(services.Registration),
-	})
+	services, registry, _, pack := paymentNoticeServices(t)
+	svc := noticePayoutService(services, pack)
 	verifyNoticeAccount(t, svc, "PAYOUT000001")
 	verifyNoticeAccount(t, svc, "PAYOUT000002")
 	// Delivery lags a subsequent profile edit.
@@ -177,4 +173,12 @@ func verifyNoticeAccount(t *testing.T, svc *paymentsmodule.PayoutAccountService,
 	if _, err := svc.Verify(t.Context(), officer, "confirm", account.Reference, letter); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func noticePayoutService(services *Services, pack *countrypack.Pack) *paymentsmodule.PayoutAccountService {
+	return paymentsmodule.NewPayoutAccountService(paymentsmodule.PayoutAccountDeps{
+		Store: services.PaymentsStore, Pack: pack, Clock: services.Clock,
+		Registry: NewRegistryFacts(services.Registration),
+		StepUp:   registration.NewOneTimeStepUpVerifier(services.Registration),
+	})
 }

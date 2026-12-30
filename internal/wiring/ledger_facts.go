@@ -244,11 +244,21 @@ func (f *LedgerFacts) WorkInFlight(ctx context.Context, source string) ([]paymen
 // the opaque cursor.
 func (f *LedgerFacts) ReservableAccounts(ctx context.Context,
 	cursor string, limit int,
-) (accounting.ReservableAccountPage, error) {
+) (payments.ReservableAccountPage, error) {
 	if err := ctx.Err(); err != nil {
-		return accounting.ReservableAccountPage{}, err
+		return payments.ReservableAccountPage{}, err
 	}
-	return f.reservableAccounts.ReservableAccounts(ctx, cursor, limit)
+	page, err := f.reservableAccounts.ReservableAccounts(ctx, cursor, limit)
+	if err != nil {
+		return payments.ReservableAccountPage{}, err
+	}
+	out := payments.ReservableAccountPage{NextCursor: page.NextCursor}
+	for _, a := range page.Accounts {
+		out.Accounts = append(out.Accounts, payments.ReservableAccount{
+			TaxpayerReference: a.TaxpayerReference, Credit: paymentsReservableCredit(a.ReservableCredit),
+		})
+	}
+	return out, nil
 }
 
 // PlanFacts returns one account's open liabilities, holds and active plan at

@@ -1765,6 +1765,12 @@ A destination cooling off returns `409 payout_account_cooling_off`. A suspended 
 Only one claim can be open per taxpayer across all accounts. Another
 request returns `409 claim_already_open`.
 
+For tax types configured for assessment intake, the daily job considers
+the smaller of the account’s reservable credit and the taxpayer’s refundable
+net credit. It leaves zero balances alone. A positive amount below the floor
+is recorded as `carried_forward` without reserving credit. If the owner needs
+a verified payout account, the portal asks for one once per account.
+
 Use `GET /api/v1/refund-claims/{claim}` for the original `amount` alongside
 current `reservable_credit`, `held_credit` and `refundable_net_credit`.
 A `submitted` claim asks the ledger to reserve credit under its claim

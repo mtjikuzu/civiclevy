@@ -18969,7 +18969,7 @@ components:
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
         verification_reference: {type: string, description: Verification that pauses the claim.}
         pause_reason: {type: string, enum: [filing_hold]}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: Reason the claim or its reservation was refused.}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}

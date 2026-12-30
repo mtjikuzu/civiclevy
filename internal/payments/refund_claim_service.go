@@ -108,6 +108,14 @@ func (s refundClaims) destination(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	return refundPayoutEligible(payout.State)
 }
 
+func (s refundClaims) applyPendingHolds(ctx context.Context, tx pgx.Tx, credit *ReservableCredit) error {
+	pending, err := unconfirmedCredits(ctx, tx, credit.Credits)
+	if err != nil {
+		return err
+	}
+	return credit.includeUnconfirmed(s.pack, pending)
+}
+
 func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundClaim) (RefundClaim, error) {
 	err := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.destination(ctx, tx, actor, &c); err != nil {
@@ -120,11 +128,7 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 		if err != nil {
 			return err
 		}
-		pending, err := unconfirmedCredits(ctx, tx, credit.Credits)
-		if err != nil {
-			return err
-		}
-		if err := credit.includeUnconfirmed(s.pack, pending); err != nil {
+		if err := s.applyPendingHolds(ctx, tx, &credit); err != nil {
 			return err
 		}
 		minor, err := c.evaluate(s.pack, credit)
@@ -132,7 +136,7 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 			return err
 		}
 		c.Revision = 1
-		return s.save(ctx, tx, actor, &c, minor)
+		return s.save(ctx, tx, actor, &c, minor, "")
 	})
 	if err != nil {
 		return c, err
@@ -140,20 +144,31 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 	return refundClockView(s.pack, c, c.Pauses, c.CreatedAt)
 }
 
-func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim, minor int64) error {
-	if err := insertRefundClaim(ctx, tx, c, minor, s.pack.FractionalDigits, s.pack.Edition, actor.ID); err != nil {
+func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim, minor int64, jobRun string) error {
+	intake, channel, correlation := RefundIntakeClaim, channelForPaymentActor(actor), ""
+	if jobRun != "" {
+		intake, channel, correlation = RefundIntakeAssessment, audit.ChannelService, "payments-job-"+jobRun
+	}
+	err := insertRefundClaim(ctx, tx, c, minor, s.pack, actor.ID, intake)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if jobRun != "" {
+			return nil
+		}
+		return domain.NewConflict(domain.ReasonClaimAlreadyOpen, "/account", refundAlreadyOpenDetail)
+	}
+	if err != nil {
 		return err
 	}
-	if err := s.startRefundReservation(ctx, tx, c); err != nil {
+	if err := s.startRefundReservation(ctx, tx, c, jobRun); err != nil {
 		return err
 	}
 	return WriteHistory(ctx, tx, s.writer, HistoryChange{
 		Record: audit.HistoryRecord{
 			Target: c.Reference, TargetKind: refundClaimKind, TargetRevision: c.Revision,
 			TaxpayerReference: c.TaxpayerReference, Action: refundClaimOpened, NextState: c.State,
-			BasisReference: s.pack.Edition, Channel: channelForPaymentActor(actor),
+			BasisReference: s.pack.Edition, Channel: channel, Actor: actor.ID, CorrelationReference: correlation,
 			ChangedFields: []string{fieldState, "account_reference", "amount", "payout_account_reference"},
-		}, After: c,
+		}, After: c, JobRun: jobRun,
 	})
 }
 

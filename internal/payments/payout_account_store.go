@@ -16,6 +16,14 @@ type PayoutAccountQuery struct {
 	Store *store.Store
 }
 
+const eligiblePayoutAccounts = `SELECT a.reference FROM payments.payout_account a
+		WHERE a.taxpayer = $1 AND a.state = $2
+		  AND NOT EXISTS (
+		    SELECT FROM payments.payout_account replacement
+		    WHERE replacement.taxpayer = a.taxpayer AND replacement.replaces = a.reference
+		      AND replacement.state = $3
+		  )`
+
 // HasVerifiedPayoutAccount excludes an account being replaced during cooling.
 // The old account remains payable by explicit reference, but clearance has no
 // selected destination and must wait for the change to resolve.
@@ -25,13 +33,7 @@ func (q PayoutAccountQuery) HasVerifiedPayoutAccount(ctx context.Context, taxpay
 	}
 	var verified bool
 	err := q.Store.QueryRow(ctx, `SELECT EXISTS (
-		SELECT FROM payments.payout_account a
-		WHERE a.taxpayer = $1 AND a.state = $2
-		  AND NOT EXISTS (
-		    SELECT FROM payments.payout_account replacement
-		    WHERE replacement.taxpayer = a.taxpayer AND replacement.replaces = a.reference
-		      AND replacement.state = $3
-		  )
+		`+eligiblePayoutAccounts+`
 	)`, taxpayer, PayoutAccountStateVerified, PayoutAccountStateCoolingOff).Scan(&verified)
 	return verified, err
 }

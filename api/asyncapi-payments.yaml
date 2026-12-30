@@ -19,6 +19,8 @@ x-catalogue:
     - '#/channels/payments/messages/tourist_claim_issued'
   payout_account_changed:
     - '#/channels/payments/messages/payout_account_changed'
+  payout_account_required:
+    - '#/channels/payments/messages/payout_account_required'
   payment_receipted:
     - '#/channels/payments/messages/payment_receipted'
   payment_order_issued:
@@ -113,6 +115,12 @@ channels:
         x-notice-family: payout_account_changed
         x-notice-fields: [reference]
         payload: {$ref: '#/components/schemas/PayoutAccountChanged'}
+      payout_account_required:
+        summary: A credit account needs a verified payout destination. The registry notifies the owner.
+        x-actions: [payout_account_required]
+        x-notice-family: payout_account_required
+        x-notice-fields: [reference]
+        payload: {$ref: '#/components/schemas/PayoutAccountRequired'}
       payment_receipted:
         summary: Payments issued a receipt to a taxpayer. The subject is the receipt reference.
         x-actions: [payment_receipted]
@@ -311,6 +319,7 @@ components:
             - {$ref: '#/components/schemas/PlanApproved'}
             - {$ref: '#/components/schemas/PlanRejected'}
             - {$ref: '#/components/schemas/RefundClaimDecided'}
+            - {$ref: '#/components/schemas/PayoutAccountRequired'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
@@ -682,6 +691,14 @@ components:
         account_reference: {type: string, minLength: 1}
         taxpayer_reference: {type: string, minLength: 1}
         registered_at: {type: string, format: date-time}
+    PayoutAccountRequired:
+      type: object
+      required: [schema_id, schema_version, account_reference, taxpayer_reference]
+      properties:
+        schema_id: {type: string, const: PayoutAccountRequired}
+        schema_version: {type: integer, const: 1}
+        account_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
     PaymentReceipted:
       type: object
       description: A payment receipt issued to a taxpayer and delivered through an owner notice.

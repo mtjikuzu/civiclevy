@@ -338,6 +338,15 @@ func TestRefundPolicyAcceptsValidVariants(t *testing.T) {
 	}
 }
 
+func TestAssessmentRefundsNeedAPayoutNotice(t *testing.T) {
+	t.Parallel()
+	_, err := loadMutated(t, func(m map[string]any) {
+		refundTaxPolicyMap(m)["intakeMode"] = RefundIntakeAssessment
+		delete(obj(m, "notices"), NoticePayoutAccountRequired)
+	})
+	assertNamedFailure(t, err, "notices."+NoticePayoutAccountRequired, "")
+}
+
 func TestRefundPolicyAbsentWithNoRefundTypesLoads(t *testing.T) {
 	t.Parallel()
 	if _, err := loadMutated(t, func(m map[string]any) {

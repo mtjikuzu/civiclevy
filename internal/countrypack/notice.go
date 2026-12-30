@@ -36,6 +36,9 @@ const (
 // NoticePayoutAccountChanged identifies alerts to the previous contact channels.
 const NoticePayoutAccountChanged = "payout_account_changed"
 
+// NoticePayoutAccountRequired asks for a verified refund destination.
+const NoticePayoutAccountRequired = "payout_account_required"
+
 // NoticePaymentReceipted names the Payments receipt notice family.
 const NoticePaymentReceipted = "payment_receipted"
 
@@ -56,16 +59,16 @@ func (p *Pack) checkNotices(now time.Time) error {
 	for _, required := range []string{
 		NoticePenalty, NoticeInterest, NoticePenaltyCorrection,
 		"filing_receipt", "filing_assessment_notice",
-		"filing_deemed_assessment_notice", "filing_draft_discarded", "filing_rejection_notice",
+		"filing_deemed_assessment_notice", "filing_draft_discarded", "filing_rejection_notice", "filing_reminder",
 	} {
 		if _, ok := p.Notices[required]; !ok {
 			return invalid(noticeSetting+"."+required, "missing notice family")
 		}
 	}
-	if _, ok := p.Notices["filing_reminder"]; !ok {
-		return invalid(noticeSetting+".filing_reminder", "missing notice family")
-	}
 	day := StatutoryDay(p, now)
+	if p.HasAssessmentRefunds() && p.Notices[NoticePayoutAccountRequired].Active(p.DefaultLanguage, day)["portal"].Version == 0 {
+		return invalid(noticeSetting+"."+NoticePayoutAccountRequired, "missing portal notice")
+	}
 	if p.Payments.PayoutAccounts.CoolingDays > 0 {
 		alerts := p.Notices[NoticePayoutAccountChanged].Active(p.DefaultLanguage, day)
 		if alerts["email"].Version == 0 || alerts["sms"].Version == 0 {
