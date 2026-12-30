@@ -296,7 +296,7 @@ func (j PlanWatch) applyPlanWatchDecision(ctx context.Context, tx pgx.Tx, row st
 		plan.State = decision.NextState
 		plan.Revision++
 		plan.UpdatedAt = now
-		updated := planActivationRow(row, plan, now)
+		updated := planUpdatedRow(row, plan, now)
 		if err := updatePlanRow(ctx, tx, updated, before.Revision); err != nil {
 			return err
 		}
