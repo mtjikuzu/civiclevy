@@ -49,6 +49,10 @@ func TestReferencePackDisablesCashOfficeAndKeepsGenericPolicy(t *testing.T) {
 	if policy.StrikeLimit != 3 || policy.StrikeWindowDays != 30 {
 		t.Fatalf("strike policy = %d/%d, want 3/30", policy.StrikeLimit, policy.StrikeWindowDays)
 	}
+	if pack.CashOfficeRecoveryCode() != "recovery" || pack.CashOfficeSurplusCode() != "surplus" {
+		t.Fatalf("cash office codes = %q/%q, want recovery/surplus",
+			pack.CashOfficeRecoveryCode(), pack.CashOfficeSurplusCode())
+	}
 }
 
 func TestCashOfficeIsOptionalAndDisabledByDefault(t *testing.T) {
@@ -94,6 +98,22 @@ func TestCashOfficeRejectsInvalidConfiguration(t *testing.T) {
 		}},
 		{"zero strike window", coSetting + ".strikeWindowDays", func(m map[string]any) {
 			coPolicy(m)["strikeWindowDays"] = 0
+		}},
+		{"missing recovery code", coSetting + ".recoveryCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			delete(coPolicy(m), "recoveryCode")
+		}},
+		{"missing surplus code", coSetting + ".surplusCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			delete(coPolicy(m), "surplusCode")
+		}},
+		{"unknown recovery code", coSetting + ".recoveryCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			coPolicy(m)["recoveryCode"] = "missing"
+		}},
+		{"unknown surplus code", coSetting + ".surplusCode", func(m map[string]any) {
+			coPolicy(m)["enabled"] = true
+			coPolicy(m)["surplusCode"] = "missing"
 		}},
 	}
 	for _, tc := range cases {
@@ -165,5 +185,8 @@ func TestCashOfficeAccessorsHandleDisabledAndNilPack(t *testing.T) {
 	}
 	if missing.CashOfficeModePastSunset(coCash, "2031-01-01") || missing.HasCashOfficeDishonourReason("insufficient_funds") {
 		t.Fatal("nil pack answered cash office queries")
+	}
+	if missing.CashOfficeRecoveryCode() != "" || missing.CashOfficeSurplusCode() != "" {
+		t.Fatal("nil pack returned cash office codes")
 	}
 }

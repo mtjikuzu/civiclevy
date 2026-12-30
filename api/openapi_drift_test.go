@@ -933,6 +933,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PrepareTillSessionRequest":             {reflect.TypeOf(paymentsmodule.PrepareTillSessionRequest{}), []string{"float"}},
 		"SuspendTillSessionRequest":             {reflect.TypeOf(paymentsmodule.SuspendTillSessionRequest{}), nil},
 		"TillSessionTransitionRequest":          {reflect.TypeOf(paymentsmodule.TillSessionTransitionRequest{}), nil},
+		"CloseTillSessionRequest":               {reflect.TypeOf(paymentsmodule.CloseTillSessionRequest{}), []string{"counted_cash"}},
+		"ReconcileTillSessionRequest":           {reflect.TypeOf(paymentsmodule.ReconcileTillSessionRequest{}), nil},
 		"TouristExitCheckRequest":               {reflect.TypeOf(paymentsmodule.TouristExitCheckRequest{}), []string{"verification_code", "residency_rule"}},
 		"TouristInspectionRequest":              {reflect.TypeOf(paymentsmodule.TouristInspectionRequest{}), []string{"decision"}},
 		"CreateRefundOperatorRequest":           {reflect.TypeOf(paymentsmodule.CreateRefundOperatorRequest{}), []string{"principal", "licence_number", "licence_valid_until", "bond_amount", "bond_expires_on", "commission"}},
@@ -1318,7 +1320,8 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, tillSessionSchema, "state", []string{
 		string(paymentsmodule.TillSessionStatePrepared), string(paymentsmodule.TillSessionStateOpen),
-		string(paymentsmodule.TillSessionStateSuspended),
+		string(paymentsmodule.TillSessionStateSuspended), string(paymentsmodule.TillSessionStateClosedBlind),
+		string(paymentsmodule.TillSessionStateReconciled),
 	})
 	assertEnum(t, spec, tillSessionSchema, "suspension_cause", []string{"manual", "logout", "forced"})
 	assertEnum(t, spec, "TouristClaim", "state", []string{

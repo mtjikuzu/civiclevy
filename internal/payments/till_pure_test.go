@@ -39,7 +39,14 @@ func TestTillSessionTransitions(t *testing.T) {
 		{"prepared opens", TillSessionStatePrepared, TillSessionStateOpen, tillSessionOpenedAction, true},
 		{"open suspends", TillSessionStateOpen, TillSessionStateSuspended, tillSessionSuspendedAction, true},
 		{"suspended resumes", TillSessionStateSuspended, TillSessionStateOpen, tillSessionResumedAction, true},
+		{"open closes blind", TillSessionStateOpen, TillSessionStateClosedBlind, tillSessionClosedBlindAction, true},
+		{"suspended closes blind", TillSessionStateSuspended, TillSessionStateClosedBlind, tillSessionClosedBlindAction, true},
+		{"closed blind reconciles", TillSessionStateClosedBlind, TillSessionStateReconciled, tillSessionReconciledAction, true},
 		{"prepared cannot suspend", TillSessionStatePrepared, TillSessionStateSuspended, "", false},
+		{"prepared cannot close blind", TillSessionStatePrepared, TillSessionStateClosedBlind, "", false},
+		{"open cannot reconcile", TillSessionStateOpen, TillSessionStateReconciled, "", false},
+		{"closed blind cannot reopen", TillSessionStateClosedBlind, TillSessionStateOpen, "", false},
+		{"reconciled cannot reconcile again", TillSessionStateReconciled, TillSessionStateReconciled, "", false},
 		{"open cannot return to prepared", TillSessionStateOpen, TillSessionStatePrepared, "", false},
 		{"open cannot open again", TillSessionStateOpen, TillSessionStateOpen, "", false},
 		{"suspended cannot return to prepared", TillSessionStateSuspended, TillSessionStatePrepared, "", false},
@@ -166,8 +173,9 @@ func tillPureSessionRow() storedTillSession {
 func TestTillSessionViewHidesFloatFromCashier(t *testing.T) {
 	t.Parallel()
 	row := tillPureSessionRow()
+	row.Variance = "-10.00"
 	cashier := tillSessionView(row, false)
-	if cashier.Float != "" || cashier.ExpectedCash != "" ||
+	if cashier.Float != "" || cashier.ExpectedCash != "" || cashier.Variance != "" ||
 		cashier.Reference != row.Reference || cashier.State != row.State ||
 		cashier.Cashier != row.Cashier || cashier.SuspensionCause != row.SuspensionCause ||
 		cashier.OpenedAt == nil || cashier.SuspendedAt == nil {
@@ -179,12 +187,113 @@ func TestTillSessionViewHidesFloatFromCashier(t *testing.T) {
 	}
 	if strings.Contains(string(data), "float") || strings.Contains(string(data), row.FloatAmount) ||
 		strings.Contains(string(data), "expected_cash") ||
-		strings.Contains(string(data), row.ExpectedCash) {
-		t.Fatalf("cashier view leaked the float or expected cash: %s", data)
+		strings.Contains(string(data), row.ExpectedCash) ||
+		strings.Contains(string(data), "variance") || strings.Contains(string(data), row.Variance) {
+		t.Fatalf("cashier view leaked the float, expected cash or variance: %s", data)
 	}
 	supervisor := tillSessionView(row, true)
-	if supervisor.Float != row.FloatAmount || supervisor.ExpectedCash != row.ExpectedCash {
+	if supervisor.Float != row.FloatAmount || supervisor.ExpectedCash != row.ExpectedCash ||
+		supervisor.Variance != row.Variance {
 		t.Fatalf("supervisor view = %+v", supervisor)
+	}
+}
+
+func TestTillCountedAmountRules(t *testing.T) {
+	t.Parallel()
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name       string
+		raw        string
+		pointer    string
+		required   bool
+		wantValue  string
+		wantReason string
+	}{
+		{"required count", "340", tillCountedCashPointer, true, "340.00", ""},
+		{"optional absent defaults zero", "", tillCountedChequesPointer, false, "0.00", ""},
+		{"missing required count", " ", tillCountedCashPointer, true, "", string(domain.ReasonCountRequired)},
+		{"malformed count", "bad", tillCountedCashPointer, true, "", tillInvalidAmountReason},
+		{"negative count", "-1.00", tillCountedCashPointer, true, "", tillInvalidAmountReason},
+		{"too precise", "1.234", tillCountedCashPointer, true, "", tillInvalidAmountReason},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, issue := tillCountedAmount(pack, tc.raw, tc.pointer, tc.required)
+			if tc.wantReason == "" {
+				if issue != nil || got != tc.wantValue {
+					t.Fatalf("count(%q) = %q issue=%+v, want %q", tc.raw, got, issue, tc.wantValue)
+				}
+				return
+			}
+			if issue == nil || issue.Pointer != tc.pointer || issue.Reason != tc.wantReason {
+				t.Fatalf("count(%q) issue = %+v, want %s at %s", tc.raw, issue, tc.wantReason, tc.pointer)
+			}
+		})
+	}
+}
+
+func TestParseSignedMoney(t *testing.T) {
+	t.Parallel()
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, raw, want string
+		wantErr         bool
+	}{
+		{"negative", "-10.00", "-10.00", false},
+		{"zero", "0.00", "0.00", false},
+		{"positive", "10.00", "10.00", false},
+		{"malformed", "bad", "", true},
+		{"double sign", "--1.00", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseSignedMoney(pack, tc.raw)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("parseSignedMoney(%q) = %q, want error", tc.raw, got.String())
+				}
+				return
+			}
+			if err != nil || got.String() != tc.want {
+				t.Fatalf("parseSignedMoney(%q) = %q, %v; want %q", tc.raw, got.String(), err, tc.want)
+			}
+		})
+	}
+}
+
+func TestTillVarianceCountedLessExpected(t *testing.T) {
+	t.Parallel()
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, expected, counted, want string
+	}{
+		{"shortage", "350.00", "340.00", "-10.00"},
+		{"balanced", "350.00", "350.00", "0.00"},
+		{"surplus", "350.00", "360.00", "10.00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tillVariance(pack, tc.expected, tc.counted)
+			if err != nil || got.String() != tc.want {
+				t.Fatalf("variance(%q, %q) = %q, %v; want %q", tc.expected, tc.counted, got.String(), err, tc.want)
+			}
+		})
+	}
+	if _, err := tillVariance(pack, "bad", "1.00"); err == nil {
+		t.Fatal("malformed expected cash accepted")
+	}
+	if _, err := tillVariance(pack, "1.00", "bad"); err == nil {
+		t.Fatal("malformed counted cash accepted")
 	}
 }
 
@@ -288,6 +397,14 @@ func assertTillUnavailable(ctx context.Context, t *testing.T, svc *TillService) 
 	}
 	if _, err := svc.ResumeSession(ctx, tillCashier(tillCashierID), tillTestRequestID, tillPureSessionRef); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("ResumeSession unavailable = %v", err)
+	}
+	if _, err := svc.CloseSession(ctx, tillCashier(tillCashierID), tillTestRequestID, tillPureSessionRef,
+		CloseTillSessionRequest{CountedCash: "1"}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("CloseSession unavailable = %v", err)
+	}
+	if _, err := svc.ReconcileSession(ctx, tillSupervisor(), tillTestRequestID, tillPureSessionRef,
+		ReconcileTillSessionRequest{}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("ReconcileSession unavailable = %v", err)
 	}
 	if _, err := svc.GetSession(ctx, tillCashier(tillCashierID), tillPureSessionRef); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("GetSession unavailable = %v", err)

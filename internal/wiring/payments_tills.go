@@ -20,6 +20,8 @@ func tillRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server
 		server.WithRoute(paymentsmodule.TillSessionOpeningPath, handler),
 		server.WithRoute(paymentsmodule.TillSessionSuspensionPath, handler),
 		server.WithRoute(paymentsmodule.TillSessionResumptionPath, handler),
+		server.WithRoute(paymentsmodule.TillSessionClosePath, handler),
+		server.WithRoute(paymentsmodule.TillSessionReconciliationPath, handler),
 		server.WithRoute(paymentsmodule.TillSessionPath, handler),
 	}
 }

@@ -15,6 +15,8 @@ const (
 	tillCashierAccessDescription    = "The cashier opens and resumes their till session; a caller without the cashier role receives 403 role_missing and a supervisor cannot operate the session they supervised, receiving 403 supervisor_is_cashier."
 	tillSuspendAccessDescription    = "The session's cashier suspends the session, and a till supervisor may force-suspend an open session; a caller without an allowed role receives 403 role_missing."
 	tillReadAccessDescription       = "The session's cashier reads their session without the float; a till supervisor reads it with the float; other callers receive 403 role_missing."
+	tillCloseAccessDescription      = "The session's cashier enters the counted cash and cheques without seeing the expected amount; a caller without the cashier role receives 403 role_missing, a supervisor cannot operate the session they supervised and receives 403 supervisor_is_cashier, and a missing count answers 422 count_required at /counted_cash."
+	tillReconcileAccessDescription  = "A till supervisor who is not the cashier reconciles a closed session; a caller without the till_supervisor role receives 403 role_missing and a supervisor who is the cashier receives 403 supervisor_is_cashier."
 )
 
 var tillSupervisorAccess = httproute.Access{
@@ -37,6 +39,16 @@ var tillReadAccess = httproute.Access{
 	RequiresPrincipal: true, Description: tillReadAccessDescription,
 }
 
+var tillCloseAccess = httproute.Access{
+	Roles: []string{RoleCashier}, Ownership: accessNone, Office: accessNone,
+	RequiresPrincipal: true, Description: tillCloseAccessDescription,
+}
+
+var tillReconcileAccess = httproute.Access{
+	Roles: []string{RoleTillSupervisor}, Ownership: accessNone, Office: accessNone,
+	RequiresPrincipal: true, Description: tillReconcileAccessDescription,
+}
+
 type tillHandler struct {
 	svc *TillService
 }
@@ -50,6 +62,8 @@ func NewTillHandler(svc *TillService) http.Handler {
 	mux.Handle(TillSessionOpeningPath, h.openSession, httproute.POST(tillCashierAccess))
 	mux.Handle(TillSessionSuspensionPath, h.suspendSession, httproute.POST(tillSuspendAccess))
 	mux.Handle(TillSessionResumptionPath, h.resumeSession, httproute.POST(tillCashierAccess))
+	mux.Handle(TillSessionClosePath, h.closeSession, httproute.POST(tillCloseAccess))
+	mux.Handle(TillSessionReconciliationPath, h.reconcileSession, httproute.POST(tillReconcileAccess))
 	mux.Handle(TillSessionPath, h.getSession, httproute.GET(tillReadAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
@@ -91,6 +105,26 @@ func (h tillHandler) resumeSession(w http.ResponseWriter, r *http.Request) {
 		) (TillSession, error) {
 			return h.svc.ResumeSession(ctx, actor, api.RequestID(ctx),
 				r.PathValue(tillPathSessionParam))
+		})
+}
+
+func (h tillHandler) closeSession(w http.ResponseWriter, r *http.Request) {
+	serveTillBody(w, r, http.StatusOK,
+		func(ctx context.Context, actor auth.Principal,
+			request CloseTillSessionRequest,
+		) (TillSession, error) {
+			return h.svc.CloseSession(ctx, actor, api.RequestID(ctx),
+				r.PathValue(tillPathSessionParam), request)
+		})
+}
+
+func (h tillHandler) reconcileSession(w http.ResponseWriter, r *http.Request) {
+	serveTillBody(w, r, http.StatusOK,
+		func(ctx context.Context, actor auth.Principal,
+			request ReconcileTillSessionRequest,
+		) (TillSession, error) {
+			return h.svc.ReconcileSession(ctx, actor, api.RequestID(ctx),
+				r.PathValue(tillPathSessionParam), request)
 		})
 }
 

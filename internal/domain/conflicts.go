@@ -6,6 +6,9 @@ const ReasonReducedAmountInvalid Code = "reduced_amount_invalid"
 // ReasonClaimNotQueued is a field validation reason (HTTP 422).
 const ReasonClaimNotQueued Code = "claim_not_queued"
 
+// ReasonCountRequired is a field validation reason (HTTP 422) for a missing count.
+const ReasonCountRequired Code = "count_required"
+
 // Stable machine reasons for 409 conflicts returned on the registry and party
 // HTTP surfaces. Each value names the rule that refused the request so a
 // client can react without parsing free text.
