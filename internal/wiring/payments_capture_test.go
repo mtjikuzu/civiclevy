@@ -19,10 +19,13 @@ func TestPaymentRoutesWiring(t *testing.T) {
 	if routes := paymentRoutes(new(store.Store), pack, nil); routes != nil {
 		t.Fatalf("nil clock routes = %v", routes)
 	}
-	if routes := paymentRoutes(new(store.Store), pack, c); len(routes) != 1 {
-		t.Fatalf("payment routes = %d, want 1", len(routes))
+	if routes := paymentRoutes(new(store.Store), pack, c); len(routes) != 2 {
+		t.Fatalf("payment routes = %d, want 2", len(routes))
 	}
 	if paymentsmodule.PaymentPath != "/api/v1/payments/{payment}" {
 		t.Fatalf("payment path = %q", paymentsmodule.PaymentPath)
+	}
+	if paymentsmodule.PaymentCancellationPath != "/api/v1/payments/{payment}/cancellation" {
+		t.Fatalf("payment cancellation path = %q", paymentsmodule.PaymentCancellationPath)
 	}
 }

@@ -8609,7 +8609,7 @@ paths:
       operationId: get_api_v1_payments_payment
       tags: [Payments]
       summary: Read one recorded payment
-      description: Returns one payment recorded as received or cleared with its payment reference number, channel, bank account, value day, amount, payer reference and arrival identity. Payments staff roles may read it; an unknown reference answers 404 with not_found and other authenticated callers receive 403 with role_missing.
+      description: Returns one payment recorded as received, cleared or cancelled with its payment reference number, channel, bank account, value day, amount, payer reference and arrival identity. Payments staff roles may read it; an unknown reference answers 404 with not_found and other authenticated callers receive 403 with role_missing.
       parameters:
         - { name: payment, in: path, required: true, schema: { type: string }, example: payment-example-1 }
       x-access-policy:
@@ -8644,6 +8644,58 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payments/{payment}/cancellation:
+    post:
+      operationId: post_api_v1_payments_payment_cancellation
+      tags: [Payments]
+      summary: Cancel a received payment
+      description: Cancels a payment that is still received and records the reason in history; nothing is sent to the ledger or outbox. A cleared payment answers 409 payment_already_cleared, a payment in another state answers 409 invalid_state, and a missing or blank reason answers 422 reason_required at /reason. An unknown reference answers 404 not_found and a caller without the payments_officer role receives 403 role_missing.
+      parameters:
+        - { name: payment, in: path, required: true, schema: { type: string }, example: payment-example-1 }
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A payments officer cancels a received payment with a reason, refusing cleared or already cancelled payments.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentCancellationRequest' }
+            example:
+              reason: Duplicate intake
+      responses:
+        '200':
+          description: Cancelled payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+              example:
+                reference: payment-example-1
+                payment_reference: ''
+                state: cancelled
+                channel: bank_transfer
+                bank_account: collections
+                value_on: '2026-12-15'
+                amount: '125.25'
+                currency: example
+                payer_reference: Example payer
+                provider: ''
+                provider_reference: ''
+                entry_reference: E-001
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-orders:
     post:
@@ -19665,7 +19717,7 @@ components:
       properties:
         reference: { type: string, description: 'Stable reference of the recorded payment, also the base of its evidence part references.' }
         payment_reference: { type: string, description: 'Payment reference number of the order the payment settles, empty when it matches no order.' }
-        state: { type: string, enum: [received, cleared] }
+        state: { type: string, enum: [received, cleared, cancelled] }
         channel: { type: string, description: Payment channel that received the money. }
         bank_account: { type: string, description: Bank account that settles the payment. }
         value_on: { type: string, format: date, description: Bank value day of the payment. }
@@ -19685,6 +19737,12 @@ components:
         channel: { type: string, minLength: 1, description: Payment channel that received the money. }
         bank_account: { type: string, minLength: 1, description: Settlement bank account credited by the payment. }
         value_date: { type: string, format: date, description: Bank value date of the payment. }
+    PaymentCancellationRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, maxLength: 500, description: Why the received payment is cancelled. }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]

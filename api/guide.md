@@ -900,6 +900,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payment-orders/{order}/payment` | `post_api_v1_payment_orders_order_payment` |
 | POST | `/api/v1/payment-orders/{order}/cancellation` | `post_api_v1_payment_orders_order_cancellation` |
 | GET | `/api/v1/payments/{payment}` | `get_api_v1_payments_payment` |
+| POST | `/api/v1/payments/{payment}/cancellation` | `post_api_v1_payments_payment_cancellation` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | GET | `/api/v1/payment-references/{reference}` | `get_api_v1_payment_references_reference` |
 | POST | `/api/v1/tills` | `post_api_v1_tills` |
@@ -2237,6 +2238,16 @@ returns the cleared payment. An intake may also record a payment as cleared in
 one step. `GET /api/v1/payments/{payment}` reads one payment; Payments staff roles may
 read it, an unknown reference answers `404` with `not_found`, and other
 authenticated callers receive `403` with `role_missing`.
+
+`POST /api/v1/payments/{payment}/cancellation` cancels a payment that is still
+`received`, moving it to `cancelled` and recording the supplied reason in its
+history. Nothing is sent to the ledger or the outbox, because the ledger never
+knew of the payment. Only a payments officer may cancel a payment, and a caller
+without that role receives `403` with `role_missing`; a missing or blank reason
+answers `422` with `reason_required` at `/reason`. A cleared payment cannot be
+cancelled and answers `409` with `payment_already_cleared`, and a payment that
+is already cancelled answers `409` with `invalid_state`. An unknown reference
+answers `404` with `not_found`.
 
 ## Cashier sessions
 

@@ -900,6 +900,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentOrderLineInput":                 {reflect.TypeOf(paymentsmodule.PaymentOrderLineInput{}), []string{"liability_reference", "amount"}},
 		"PayPaymentOrderRequest":                {reflect.TypeOf(paymentsmodule.PayPaymentOrderRequest{}), []string{"channel", "bank_account", "value_date"}},
 		"CancelPaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CancelPaymentOrderRequest{}), []string{"reason"}},
+		"PaymentCancellationRequest":            {reflect.TypeOf(paymentsmodule.PaymentCancellationRequest{}), []string{"reason"}},
 		"PlanRequest":                           {reflect.TypeOf(paymentsmodule.PlanRequest{}), []string{"track", "instalments", "method", "down_payment"}},
 		"PlanSubmissionRequest":                 {reflect.TypeOf(paymentsmodule.PlanSubmissionRequest{}), nil},
 		"PlanDecisionRequest":                   {reflect.TypeOf(paymentsmodule.PlanDecisionRequest{}), []string{"decision"}},
@@ -1228,7 +1229,10 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.RefundClaimStateWithdrawn, paymentsmodule.RefundClaimStateRejected,
 		paymentsmodule.RefundClaimStateSettledBySetOff, paymentsmodule.RefundClaimStateAwaitingFunding,
 	})
-	assertEnum(t, spec, "Payment", "state", []string{paymentsmodule.PaymentStateReceived, paymentsmodule.PaymentStateCleared})
+	assertEnum(t, spec, "Payment", "state", []string{
+		paymentsmodule.PaymentStateReceived, paymentsmodule.PaymentStateCleared,
+		paymentsmodule.PaymentStateCancelled,
+	})
 	assertEnum(t, spec, tillSessionSchema, "state", []string{
 		string(paymentsmodule.TillSessionStatePrepared), string(paymentsmodule.TillSessionStateOpen),
 		string(paymentsmodule.TillSessionStateSuspended),

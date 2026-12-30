@@ -250,5 +250,9 @@ func TestPaymentServiceUnavailable(t *testing.T) {
 		if _, err := tc.svc.Get(t.Context(), auth.Principal{}, "req", "payment-1"); !errors.Is(err, domain.ErrUnavailable) {
 			t.Errorf("%s read = %v", tc.name, err)
 		}
+		if _, err := tc.svc.Cancel(t.Context(), auth.Principal{}, "req", "payment-1",
+			PaymentCancellationRequest{Reason: "Duplicate intake"}); !errors.Is(err, domain.ErrUnavailable) {
+			t.Errorf("%s cancel = %v", tc.name, err)
+		}
 	}
 }

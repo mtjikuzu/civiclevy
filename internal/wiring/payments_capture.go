@@ -18,5 +18,6 @@ func paymentRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []ser
 	handler := paymentsmodule.NewPaymentHandler(service)
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PaymentPath, handler),
+		server.WithRoute(paymentsmodule.PaymentCancellationPath, handler),
 	}
 }

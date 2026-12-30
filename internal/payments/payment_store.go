@@ -148,7 +148,7 @@ func insertPayment(ctx context.Context, tx pgx.Tx, row storedPayment) error {
 	return nil
 }
 
-func updatePaymentCleared(ctx context.Context, tx pgx.Tx, row storedPayment) error {
+func updatePaymentState(ctx context.Context, tx pgx.Tx, row storedPayment) error {
 	tag, err := tx.Exec(ctx, `UPDATE payments.payment
 		SET state = $2, revision = $3, updated_at = $4
 		WHERE reference = $1 AND revision = $5`,
