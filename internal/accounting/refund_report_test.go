@@ -93,7 +93,7 @@ func assertRefundAtLimit(t *testing.T, report ReportView) {
 	}
 	row := report.Stock[0]
 	want := ReportRefund{Reference: refundReference, AgeDays: 30, DelayInterest: "0.00"}
-	if row.AgeBand != "0-30" || row.Refund == nil || *row.Refund != want {
+	if row.AgeBand != "16-30" || row.Refund == nil || *row.Refund != want {
 		t.Fatalf("day 30 stock = %+v, refund %+v", row, row.Refund)
 	}
 }
@@ -101,7 +101,7 @@ func assertRefundAtLimit(t *testing.T, report ReportView) {
 func assertRefundStock(t *testing.T, report ReportView, trial TrialBalance, cutoff time.Time) {
 	t.Helper()
 	if report.Kind != "refund" || !report.Cutoff.Equal(cutoff) || report.AgeLimitDays != 30 ||
-		len(report.Stock) != 1 || len(report.AgeBands) != 2 {
+		len(report.Stock) != 1 || len(report.AgeBands) != 4 {
 		t.Fatalf("refund report = %+v", report)
 	}
 	row := report.Stock[0]

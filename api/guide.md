@@ -2316,6 +2316,13 @@ malformed day or a day with no complete snapshot answers `404` with
 `not_found`; an unknown format answers `422` with `invalid_format` at
 `/format`. Only Payments staff roles may read a report.
 
+The `refund_ageing` report lists open refund claims at the end of its day by
+stage (`verification`, `approval`, `awaiting_funding`, `queued`) and by each
+band in `accounting.reports.refundAgeBands`. Each row carries the stage and
+`age_band` with the claim `count` and `value` at the pack currency scale.
+Awaiting-funding, offsetting and queued claims use the net residual payable,
+while earlier stages use the claim amount.
+
 ## Payments instructions
 
 Use `GET /api/v1/payment-instructions?state=sent` to list logged Payments

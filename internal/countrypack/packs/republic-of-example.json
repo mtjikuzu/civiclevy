@@ -32,7 +32,9 @@
     "statements": {"credentialType": "StatementOfAccountCredential", "deliveryChannels": ["portal", "email", "post", "print"]},
     "reports": {
       "refundAgeBands": [
-        {"code": "0-30", "fromDays": 0, "toDays": 30},
+        {"code": "0-5", "fromDays": 0, "toDays": 5},
+        {"code": "6-15", "fromDays": 6, "toDays": 15},
+        {"code": "16-30", "fromDays": 16, "toDays": 30},
         {"code": "over-30", "fromDays": 31}
       ],
       "arrearsAgeBands": [
@@ -378,7 +380,7 @@
     },
     "channelReplacementOverlapDays": 7,
     "reports": {
-      "kinds": ["receipts", "refund_claims", "refunds", "payouts", "arrears_and_plans"]
+      "kinds": ["receipts", "refund_claims", "refunds", "payouts", "arrears_and_plans", "refund_ageing"]
     },
     "channels": [
       {"code": "bank_transfer", "kind": "bank_transfer", "provider": "example_bank", "bankAccount": "collections", "callbackClears": true, "effectiveDay": "2026-01-01"},

@@ -9775,7 +9775,9 @@ paths:
                 cutoff: '2026-12-15T12:00:00Z'
                 flow_month: '2026-12'
                 age_bands:
-                  - { code: '0-30', from_days: 0, to_days: 30 }
+                  - { code: '0-5', from_days: 0, to_days: 5 }
+                  - { code: '6-15', from_days: 6, to_days: 15 }
+                  - { code: '16-30', from_days: 16, to_days: 30 }
                   - { code: over-30, from_days: 31 }
                 stock:
                   - { tax_type: vat, age_band: '0-30', category: collectable, amount: '1200.00' }
