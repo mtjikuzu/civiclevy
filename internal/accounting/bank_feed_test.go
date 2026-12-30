@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -188,6 +189,14 @@ func TestBankFeedBatchParentMustExist(t *testing.T) {
 func assertBookedStatementPage(t *testing.T, f bankFixture, statement BankStatement) {
 	t.Helper()
 	q := BankStatementLinesQuery{Store: f.store, Pack: f.pack}
+	if _, err := q.BookedLines(t.Context(), statement.BankAccount, -1); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("negative booking cursor = %v", err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := q.BookedLines(cancelled, statement.BankAccount, 0); !errors.Is(err, ErrBalanceUnavailable) {
+		t.Fatalf("cancelled booking read = %v", err)
+	}
 	lines, err := q.BookedLines(t.Context(), statement.BankAccount, 0)
 	if err != nil || len(lines) != len(statement.Lines) || len(lines) != 2 {
 		t.Fatalf("booked lines = %+v, %v", lines, err)

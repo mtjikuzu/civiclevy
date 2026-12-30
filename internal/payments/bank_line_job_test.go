@@ -40,6 +40,7 @@ func (r *statementTestReader) BookedLines(_ context.Context, account string, aft
 			{ID: 6, EntryReference: "unknown", ValueOn: prefToday, AmountMinor: 100, CreditorReference: "1747"},
 			{ID: 7, EntryReference: "future", ValueOn: prefTomorrow, AmountMinor: 100, CreditorReference: prefValidRef},
 			{ID: 8, EntryReference: "cancelled", ValueOn: prefToday, AmountMinor: 100, CreditorReference: prefValidRef},
+			{ID: 9, EntryReference: "excess", ValueOn: prefToday, AmountMinor: prefAmountMinor + 1, CreditorReference: prefValidRef},
 		}, nil
 	}
 	return nil, nil
@@ -75,24 +76,32 @@ func TestDailyMatchingResumesByAccountAfterLedgerFailure(t *testing.T) {
 	if err := job.RunDaily(ctx, "resume"); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(reader.cursors, []int64{0, 1, 1, 8}) {
+	if !slices.Equal(reader.cursors, []int64{0, 1, 1, 9}) {
 		t.Fatalf("read cursors = %v", reader.cursors)
 	}
 	assertCancelledPaymentStored(t, st, cancelled)
+	assertBankLineReplay(t, st)
+
+	// A delivery racing another matching run must leave the cursor untouched.
+	if _, err := jobs.worker.Start(ctx, JobBankLineMatching, c.Now()); err != nil {
+		t.Fatal(err)
+	}
+	requireJobRunning(t, jobs.RunEvent(ctx, BankStatementLoadedEventType, c.Now()))
 	assertBankLineReplay(t, st)
 }
 
 func assertBankLineReplay(t *testing.T, st *Store) {
 	t.Helper()
-	var matched, uniquePayments, conflicts, returned, unknown, future int
+	var matched, uniquePayments, conflicts, returned, unknown, future, excess int
 	err := st.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE outcome='matched'),
 		count(DISTINCT payment_reference), count(*) FILTER (WHERE reason='payment_reference_conflict'),
 		count(*) FILTER (WHERE outcome='return'), count(*) FILTER (WHERE reason='order_not_found'),
-		count(*) FILTER (WHERE reason='value_day_in_future') FROM payments.bank_line`).
-		Scan(&matched, &uniquePayments, &conflicts, &returned, &unknown, &future)
-	if err != nil || matched != 3 || uniquePayments != 2 || conflicts != 1 || returned != 1 || unknown != 1 || future != 1 {
-		t.Fatalf("matched=%d payments=%d conflicts=%d returned=%d unknown=%d future=%d, %v",
-			matched, uniquePayments, conflicts, returned, unknown, future, err)
+		count(*) FILTER (WHERE reason='value_day_in_future'),
+		count(*) FILTER (WHERE reason='amount_not_allowed') FROM payments.bank_line`).
+		Scan(&matched, &uniquePayments, &conflicts, &returned, &unknown, &future, &excess)
+	if err != nil || matched != 3 || uniquePayments != 2 || conflicts != 1 || returned != 1 || unknown != 1 || future != 1 || excess != 1 {
+		t.Fatalf("matched=%d payments=%d conflicts=%d returned=%d unknown=%d future=%d excess=%d, %v",
+			matched, uniquePayments, conflicts, returned, unknown, future, excess, err)
 	}
 	if got := len(clearTestEvidence(t, st)); got != 2 {
 		t.Fatalf("evidence = %d, want one per bank identity", got)
