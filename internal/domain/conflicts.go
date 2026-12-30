@@ -253,6 +253,7 @@ const (
 
 	// Forbidden reasons carried by 403 problem issues.
 	ReasonMakerIsApprover         Code = "maker_is_approver"
+	ReasonApproverIsFunder        Code = "approver_is_funder"
 	ReasonRoleNotInBand           Code = "role_not_in_band"
 	ReasonApprovalLevelMissing    Code = "approval_level_missing"
 	ReasonMandateActionMissing    Code = "mandate_action_missing"
@@ -365,7 +366,7 @@ func AllConflictReasons() []Code {
 func AllForbiddenReasons() []Code {
 	return []Code{ReasonRoleMissing, ReasonOfficeScope, ReasonSeparationOfDuties,
 		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled,
-		ReasonFamilySwitched, ReasonMakerIsApprover, ReasonRoleNotInBand,
+		ReasonFamilySwitched, ReasonMakerIsApprover, ReasonApproverIsFunder, ReasonRoleNotInBand,
 		ReasonApprovalLevelMissing, ReasonOwnerOnly,
 		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate,
 		ReasonSignatureInvalid, ReasonCallbackReplayed}

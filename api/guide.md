@@ -698,6 +698,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `role_missing`
 - `owner_only`
 - `maker_is_approver`
+- `approver_is_funder`
 - `role_not_in_band`
 - `approval_level_missing`
 - `simulated_sender_disabled`
@@ -870,6 +871,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/refund-claims/{claim}/lane-override` | `post_api_v1_refund_claims_claim_lane_override` |
 | POST | `/api/v1/refund-claims/{claim}/recommendation` | `post_api_v1_refund_claims_claim_recommendation` |
 | POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
+| POST | `/api/v1/refund-fundings` | `post_api_v1_refund_fundings` |
+| GET | `/api/v1/refund-fundings` | `get_api_v1_refund_fundings` |
 | GET | `/api/v1/refund-verifications/{verification}` | `get_api_v1_refund_verifications_verification` |
 | POST | `/api/v1/refund-verifications/{verification}/decision` | `post_api_v1_refund_verifications_verification_decision` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
@@ -1981,6 +1984,28 @@ An approved release enters `releasing`. Only the ledger’s confirmation
 closes the pause and sends the reservation. An approved decline closes
 the claim as `refused` with reason `verification_declined`. No cancellation
 is needed because the ledger has no reservation to undo.
+
+### Refund funding
+
+A treasury officer with `release_payout` records that funds are available for
+claims awaiting funding with `POST /api/v1/refund-fundings`. The body lists
+the claim references in `claims` and may also carry the `total`. Every claim
+must be `awaiting_funding`; otherwise the answer is `422` with
+`claim_not_queued` at `/claims/{index}` using zero-based positions. An empty
+list answers `422` with `claims_required` at `/claims`, a blank reference
+answers `claim_required` and a repeated reference answers `claim_duplicated`
+at its index. An optional `total` that is not a positive pack amount answers
+`422` with `invalid_amount` at `/total`, and one that differs from the sum of
+the claims’ net residuals answers `422` with `total_mismatch` at `/total`.
+
+The recording officer must not be the maker or an approver of any claim in
+the list; otherwise the answer is `403` with `approver_is_funder`. A recorded
+funding returns `201` with its reference, total, currency, claim references,
+recording principal and instant. It moves every listed claim to `queued` and
+increases its revision. An unfunded claim still reads `awaiting_funding` with
+its age. `GET /api/v1/refund-fundings` lists recorded fundings in reverse
+recording order. A caller without the release payout role receives `403` with
+`role_missing`.
 
 ## Payout accounts
 

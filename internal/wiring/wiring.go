@@ -398,9 +398,12 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 		return nil
 	}
 	refunds := paymentsmodule.NewRefundClaimHandler(st, pack, c, facts, NewLedgerFacts(ledger, pack))
+	fundings := paymentsmodule.NewRefundFundingHandler(paymentsmodule.NewRefundFundingService(
+		paymentsmodule.RefundFundingDeps{Store: st, Pack: pack, Clock: c}))
 	return []server.Option{
 		server.WithRoute(paymentsmodule.RefundClaimsPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimPath, refunds),
+		server.WithRoute(paymentsmodule.RefundFundingsPath, fundings),
 		server.WithRoute(paymentsmodule.RefundRiskScorePath, refunds),
 		server.WithRoute(paymentsmodule.TaxpayerRefundClaimsPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimWithdrawalPath, refunds),
