@@ -146,8 +146,8 @@ func (j *BankLineMatching) matchCredit(ctx context.Context, tx pgx.Tx, cmd payme
 		return bankLineResult{}, err
 	}
 	if found {
-		result, clear := line.confirm(row, cmd.cleared)
-		if clear {
+		result, shouldClear := line.confirm(row, cmd.cleared)
+		if shouldClear {
 			_, err = j.service.clearPaymentTx(ctx, tx, row, clearCommand{
 				actor: cmd.actor, requestID: cmd.requestID, now: cmd.now, jobRun: cmd.jobRun,
 			})

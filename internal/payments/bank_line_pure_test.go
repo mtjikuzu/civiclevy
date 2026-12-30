@@ -109,13 +109,13 @@ func TestBankCreditConfirmation(t *testing.T) {
 		{PaymentStateCancelled, true, 100, string(domain.ReasonInvalidState), false},
 	} {
 		row := storedPayment{Reference: "pay-1", State: tc.state, AmountMinor: 100}
-		got, clear := (StatementLine{AmountMinor: tc.amount}).confirm(row, tc.clears)
+		got, shouldClear := (StatementLine{AmountMinor: tc.amount}).confirm(row, tc.clears)
 		want := bankLineResult{outcome: bankMatched, payment: row.Reference}
 		if tc.reason != "" {
 			want = unmatchedLine(tc.reason)
 		}
-		if got != want || clear != tc.clear {
-			t.Errorf("%+v gave %+v, clear=%t", tc, got, clear)
+		if got != want || shouldClear != tc.clear {
+			t.Errorf("%+v gave %+v, clear=%t", tc, got, shouldClear)
 		}
 	}
 }

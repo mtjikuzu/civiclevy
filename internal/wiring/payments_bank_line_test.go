@@ -143,30 +143,30 @@ func TestBankReportDelivery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := t.Context()
 			services, ledger := paymentJobServices(t)
 			st := services.PaymentsStore
 			seedStatementOrder(t, st, 100000)
 			c, pack := wiringPack(t)
 			pack.Accounting.BankAccounts[0].StatementFormat = "camt"
 			handler := accounting.NewBankStatementHandler(ledger, pack, c)
-			deliver := func(content string) {
-				t.Helper()
-				uploadPaymentFile(t, handler, "collections", []byte(content), http.StatusOK)
-				if _, err := services.Dispatcher.DispatchDue(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-			deliver(tc.first)
+			deliverPaymentReport(t, services, handler, tc.first)
 			assertReportedPayment(t, st, tc.firstState, 1, 0)
 			if tc.second != "" {
-				deliver(tc.second)
+				deliverPaymentReport(t, services, handler, tc.second)
 			}
-			if err := services.PaymentsJobs.BankLines.RunDaily(ctx, "2026-12-15"); err != nil {
+			if err := services.PaymentsJobs.BankLines.RunDaily(t.Context(), "2026-12-15"); err != nil {
 				t.Fatal(err)
 			}
 			assertReportedPayment(t, st, tc.finalState, tc.matched, tc.differs)
 		})
+	}
+}
+
+func deliverPaymentReport(t *testing.T, services *Services, handler http.Handler, content string) {
+	t.Helper()
+	uploadPaymentFile(t, handler, "collections", []byte(content), http.StatusOK)
+	if _, err := services.Dispatcher.DispatchDue(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 
