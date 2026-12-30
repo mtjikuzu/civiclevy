@@ -77,6 +77,29 @@ func TestPaymentsEnvelopeAcceptsPlanCompleted(t *testing.T) {
 	}
 }
 
+func TestPaymentsEnvelopeAcceptsPlanWatchEvents(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		action, schema string
+	}{
+		{paymentsmodule.PlanInstalmentReminderAction, paymentsmodule.SchemaPlanInstalmentReminder},
+		{paymentsmodule.PlanInGraceAction, paymentsmodule.SchemaPlanInGrace},
+	}
+	for _, tc := range cases {
+		t.Run(tc.action, func(t *testing.T) {
+			t.Parallel()
+			raw := []byte(`{"specversion":"1.0","id":"event-1","source":"urn:civiclevy:payments",` +
+				`"type":"io.civiclevy.payments.` + tc.action + `","subject":"PLAN-1",` +
+				`"sequence":1,"time":"2027-02-01T00:00:00Z",` +
+				`"data":{"schema_id":"` + tc.schema + `","schema_version":1}}`)
+			got, err := decodePaymentEnvelope(raw)
+			if err != nil || got.PayloadError != nil || got.Action != tc.action {
+				t.Fatalf("decode = %+v, err=%v", got, err)
+			}
+		})
+	}
+}
+
 func TestPaymentOrderPlanFactsAdapter(t *testing.T) {
 	t.Parallel()
 	facts := paymentOrderPlanFacts{}

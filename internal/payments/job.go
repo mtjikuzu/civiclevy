@@ -36,6 +36,7 @@ const (
 	JobAssessmentRefunds      = "assessment_refunds"
 	JobRefundRiskScoring      = "refund_risk_scoring"
 	JobOrderExpiry            = "order_expiry"
+	JobPlanWatch              = "plan_watch"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in

@@ -2243,6 +2243,14 @@ references in schedule order. If the ledger refuses activation, the plan
 returns to `draft` with `refusal_reason` set so a new simulation can be drawn
 up. A plan with a down payment due stays `approved` for that step.
 
+The daily `plan_watch` job follows each booked instalment's settlement.
+It publishes `plan_instalment_reminder` for an unsettled instalment the pack's
+reminder days before its due day. When an instalment remains unsettled after
+its due day the plan moves from `active` to `in_grace` and publishes
+`plan_in_grace`; settling the overdue instalments inside the pack's grace days
+returns the plan to `active`. Re-running the job for the same day sends each
+reminder or warning once.
+
 When the ledger reports the last instalment settled through `plan_settled`, an
 active or in-grace plan becomes `completed` and Payments publishes
 `plan_completed` once.

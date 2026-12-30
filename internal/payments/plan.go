@@ -60,6 +60,13 @@ const (
 	PlanSettledAction   = "plan_settled"
 	SchemaPlanSettled   = "PlanSettled"
 
+	PlanInstalmentReminderAction = "plan_instalment_reminder"
+	PlanInstalmentReminderType   = paymentcontract.TypePrefix + PlanInstalmentReminderAction
+	SchemaPlanInstalmentReminder = "PlanInstalmentReminder"
+	PlanInGraceAction            = "plan_in_grace"
+	PlanInGraceType              = paymentcontract.TypePrefix + PlanInGraceAction
+	SchemaPlanInGrace            = "PlanInGrace"
+
 	planApprovalKind    = "plan"
 	planTargetKind      = planApprovalKind
 	planPurpose         = "plan_request"
@@ -89,16 +96,18 @@ const (
 	planReasonDecision            = "Choose approve or reject."
 	planEvidenceDetail            = "Supply the 64-digit hexadecimal SHA-256 hash of the taxpayer's acceptance evidence."
 
-	planActionRequested  = "plan_requested"
-	planActionSubmitted  = "plan_submitted"
-	planActionApproved   = "plan_approved"
-	planActionRejected   = "plan_rejected"
-	planActionWithdrawn  = "plan_withdrawn"
-	planActionVoted      = "plan_review_voted"
-	planActionActivating = "plan_activating"
-	planActionActivated  = PlanActivatedAction
-	planActionFailed     = "plan_activation_refused"
-	planActionCompleted  = PlanCompletedAction
+	planActionRequested    = "plan_requested"
+	planActionSubmitted    = "plan_submitted"
+	planActionApproved     = "plan_approved"
+	planActionRejected     = "plan_rejected"
+	planActionWithdrawn    = "plan_withdrawn"
+	planActionVoted        = "plan_review_voted"
+	planActionActivating   = "plan_activating"
+	planActionActivated    = PlanActivatedAction
+	planActionFailed       = "plan_activation_refused"
+	planActionCompleted    = PlanCompletedAction
+	planActionInGrace      = PlanInGraceAction
+	planActionGraceCleared = "plan_grace_cleared"
 )
 
 // Plan history field names.
@@ -235,6 +244,31 @@ type PlanCompleted struct {
 	TaxpayerReference     string `json:"taxpayer_reference"`
 	TaxType               string `json:"tax_type"`
 	Currency              string `json:"currency"`
+}
+
+// PlanInstalmentReminder announces an upcoming unsettled instalment.
+type PlanInstalmentReminder struct {
+	domain.PayloadSchema
+	Reference         string `json:"reference"`
+	AccountReference  string `json:"account_reference"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+	Currency          string `json:"currency"`
+	InstalmentNumber  int    `json:"instalment_number"`
+	DueDate           string `json:"due_date"`
+	Amount            string `json:"amount"`
+}
+
+// PlanInGrace warns that a plan has an unsettled instalment past its due day.
+type PlanInGrace struct {
+	domain.PayloadSchema
+	Reference         string `json:"reference"`
+	AccountReference  string `json:"account_reference"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+	Currency          string `json:"currency"`
+	InstalmentNumber  int    `json:"instalment_number"`
+	DueDate           string `json:"due_date"`
+	Amount            string `json:"amount"`
+	GraceUntil        string `json:"grace_until"`
 }
 
 type validatedPlanRequest struct {
@@ -394,6 +428,10 @@ func planStateTransition(state, action string) (string, error) {
 			return "", planInvalidState()
 		}
 		return PlanStateCompleted, nil
+	case planActionInGrace:
+		return planNextState(state, PlanStateActive, PlanStateInGrace)
+	case planActionGraceCleared:
+		return planNextState(state, PlanStateInGrace, PlanStateActive)
 	default:
 		return "", planInvalidState()
 	}
