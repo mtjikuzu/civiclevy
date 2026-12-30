@@ -1882,8 +1882,12 @@ the Payments outbox with the decision, rationale and resulting state.
 
 After Accounting replies with `refund_ready`, the claim shows its
 `voucher_number`, `net_residual` and any `set_offs` in ledger order. Each
-line identifies a liability and the amount cleared. Payments publishes
-`refund_set_off_notified` with the same breakdown. A zero residual closes
+line identifies a tax liability and the amount cleared. When agency offsets
+are enabled, an approved claim with a positive residual and active agency
+claims enters `offsetting`. Accounting applies the deductions in pack order.
+Payments then publishes `refund_set_off_notified` with the tax breakdown,
+any `agency_offsets` (agency code, claim reference, amount and basis) and
+the remaining payable. A zero residual closes
 the claim as `settled_by_set_off` without a payout. Otherwise the claim
 enters `awaiting_funding`. If Accounting refuses the approval, the claim
 returns to `pending_approval` with a `refusal_reason`. An officer can

@@ -67,6 +67,14 @@ func buildRefundClaimSummary(in refundClaimSummaryInput) (RefundClaimSummary, er
 	if err != nil || residual.MinorUnits() < 0 {
 		return RefundClaimSummary{}, domain.ErrUnavailable
 	}
+	// The confirmed payable also reflects agency deductions, which are
+	// separate from the ledger's tax liability lines.
+	if claim.ResidualMinor != nil {
+		residual, err = domain.NewMoney(claim.Currency, claim.FractionalDigits, *claim.ResidualMinor)
+		if err != nil {
+			return RefundClaimSummary{}, err
+		}
+	}
 	interest, err := refundClaimInterest(in.Ledger.Payable, pack)
 	if err != nil {
 		return RefundClaimSummary{}, err

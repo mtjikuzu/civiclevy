@@ -35,6 +35,7 @@ type InstructionAnswer struct {
 	NetResidual                   string
 	VoucherNumber                 string
 	Standalone                    bool
+	Offsets                       []AgencyOffset
 }
 
 // InstructionAnswerHandler reacts to one answer inside the consumer's transaction.
@@ -77,8 +78,9 @@ func (c *AnswerConsumer) Consume(ctx context.Context, event delivery.Event) erro
 }
 
 func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer InstructionAnswer, now time.Time) error {
-	if answer.Standalone {
-		handler := c.handlers[answer.Message]
+	handler := c.handlers[answer.Message]
+	// A cumulative offset reply can answer several instructions atomically.
+	if answer.Standalone || len(answer.Offsets) > 0 {
 		if handler == nil {
 			return nil
 		}
@@ -88,6 +90,13 @@ func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer Instructio
 	if err != nil || !found || record.State != InstructionStateSent {
 		return err
 	}
+	if err := recordInstructionAnswer(ctx, tx, record, answer, now); err != nil || handler == nil {
+		return err
+	}
+	return handler(ctx, tx, answer)
+}
+
+func recordInstructionAnswer(ctx context.Context, tx pgx.Tx, record instructionRecord, answer InstructionAnswer, now time.Time) error {
 	updated, err := applyInstructionAnswer(ctx, tx, record, answer.Outcome, answer.Reason, now)
 	if err != nil {
 		return err
@@ -102,15 +111,9 @@ func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer Instructio
 		return err
 	}
 	if answer.Outcome == InstructionStateAnswered {
-		if err := appendParkedInstruction(ctx, tx, now, updated, answer.EventID); err != nil {
-			return err
-		}
+		return appendParkedInstruction(ctx, tx, now, updated, answer.EventID)
 	}
-	handler := c.handlers[answer.Message]
-	if handler == nil {
-		return nil
-	}
-	return handler(ctx, tx, answer)
+	return nil
 }
 
 func answerHistoryAction(outcome string) string {
@@ -137,6 +140,8 @@ func decodeInstructionAnswer(event delivery.Event) (InstructionAnswer, bool, err
 		action, _ = strings.CutPrefix(event.Type, accountingcontract.EventType(""))
 	}
 	switch action {
+	case accountingcontract.ActionRefundOffsetApplied:
+		return decodeAgencyOffsets(event)
 	case RefundReadyAction:
 		return decodeRefundReady(event)
 	case RefundReservedAction:

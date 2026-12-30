@@ -85,10 +85,10 @@ func loadAgencyClaimForUpdate(ctx context.Context, tx pgx.Tx,
 func updateAgencyClaim(ctx context.Context, tx pgx.Tx, claim storedAgencyClaim) error {
 	tag, err := tx.Exec(ctx, `UPDATE payments.agency_claim
 		SET state = $3, decided_by = $4, withdrawal_requested_by = $5,
-		    revision = revision + 1, updated_at = $6
+		    revision = revision + 1, updated_at = $6, amount_outstanding_minor = $7
 		WHERE reference = $1 AND revision = $2`,
 		claim.Reference, claim.Revision-1, claim.State, claim.DecidedBy,
-		claim.WithdrawalRequestedBy, claim.UpdatedAt)
+		claim.WithdrawalRequestedBy, claim.UpdatedAt, claim.AmountOutstandingMinor)
 	if err == nil && tag.RowsAffected() != 1 {
 		return domain.NewConflict(domain.ReasonRevisionConflict,
 			agencyClaimRevisionPointer, "The agency claim changed.")
