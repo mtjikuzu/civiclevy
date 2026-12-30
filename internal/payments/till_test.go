@@ -53,9 +53,9 @@ func tillBothRoles(id string) auth.Principal {
 	}
 }
 
-func tillNoRole(id string) auth.Principal {
+func tillNoRole() auth.Principal {
 	return auth.Principal{
-		ID: domain.PrincipalID(id), Roles: []auth.Role{auth.RoleApplicant},
+		ID: domain.PrincipalID(tillTestNoRoleID), Roles: []auth.Role{auth.RoleApplicant},
 		Office: tillTestOffice, Offices: []auth.Office{tillTestOffice},
 	}
 }
@@ -401,7 +401,7 @@ func TestTillResumeRefusalsAndCauseValidation(t *testing.T) {
 	assertTillProblem(t, tillRequest(t, h, tillCashier(tillCashierThreeID), http.MethodPost,
 		tillPath(TillSessionResumptionPath, tillPathSessionParam, third.Reference), tillTestEmpty),
 		http.StatusForbidden, string(domain.ReasonRoleMissing), tillRolesPointer)
-	assertTillProblem(t, tillRequest(t, h, tillNoRole(tillTestNoRoleID), http.MethodPost,
+	assertTillProblem(t, tillRequest(t, h, tillNoRole(), http.MethodPost,
 		tillPath(TillSessionSuspensionPath, tillPathSessionParam, fourth.Reference), tillTestEmpty),
 		http.StatusForbidden, string(domain.ReasonRoleMissing), tillRolesPointer)
 	assertTillProblem(t, tillRequest(t, h, cashierThree, http.MethodPost,
@@ -447,10 +447,10 @@ func TestTillAuthorizationAndRequestErrors(t *testing.T) {
 	assertTillProblem(t, tillRequest(t, h, tillCashier(tillCashierID), http.MethodPost,
 		tillPath(TillSessionOpeningPath, tillPathSessionParam, tillTestMissing), tillTestEmpty),
 		http.StatusNotFound, "", "")
-	assertTillProblem(t, tillRequest(t, h, tillNoRole(tillTestNoRoleID), http.MethodPost,
+	assertTillProblem(t, tillRequest(t, h, tillNoRole(), http.MethodPost,
 		tillPath(TillSessionOpeningPath, tillPathSessionParam, prepared.Reference), tillTestEmpty),
 		http.StatusForbidden, string(domain.ReasonRoleMissing), tillRolesPointer)
-	assertTillProblem(t, tillRequest(t, h, tillNoRole(tillTestNoRoleID), http.MethodGet,
+	assertTillProblem(t, tillRequest(t, h, tillNoRole(), http.MethodGet,
 		tillPath(TillSessionPath, tillPathSessionParam, prepared.Reference), ""),
 		http.StatusForbidden, string(domain.ReasonRoleMissing), tillRolesPointer)
 	assertTillProblem(t, tillRequest(t, h, tillCashier(tillCashierTwoID), http.MethodGet,

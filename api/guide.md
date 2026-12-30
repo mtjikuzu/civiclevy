@@ -475,6 +475,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `mode_sunset`
 - `till_already_open`
 - `cashier_has_open_till`
+- `till_not_open`
+- `cheque_blocked`
 - `operator_licence_expired`
 - `operator_bond_expired`
 - `batch_already_loaded`
@@ -861,6 +863,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/accounting-jobs/{run}` | `get_api_v1_accounting_jobs_run` |
 | GET | `/api/v1/payment-jobs/{run}` | `get_api_v1_payment_jobs_run` |
 | POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
+| POST | `/api/v1/counter-payments` | `post_api_v1_counter_payments` |
 | POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
@@ -2419,7 +2422,33 @@ The cashier suspends an open session with
 supervisor may force-suspend an open session with cause `forced`; an unknown
 cause answers `422` with `invalid_cause` at `/cause`.
 `GET /api/v1/till-sessions/{session}` reads one session: the session's cashier
-reads it without the float, and a till supervisor reads it with the float.
+reads it without the float, and a till supervisor reads it with the float and
+the session's expected cash.
+
+## Counter payments
+
+Counter payment recording is optional. It is mounted only when the active
+country pack sets `payments.cashOffice.enabled` to true. When the pack leaves
+it disabled, the route answers `404` and does not appear in the served route
+contract.
+
+A cashier records a payment at their open till session with
+`POST /api/v1/counter-payments`, sending the session reference, a mode of
+`cash`, `cheque` or `card`, a positive amount at the pack scale and a payment
+reference number. The recorded payment starts `received` and publishes no
+cleared evidence. A cash payment raises the session's expected cash; card and
+cheque payments do not.
+
+A session that is not open answers `409` with `till_not_open` at `/session`, a
+mode at or past its sunset day answers `409` with `mode_sunset` at `/mode`, and
+a cashier who has reached the pack's cheque strike limit answers `409` with
+`cheque_blocked` at `/mode` when recording a cheque. An unknown mode answers
+`422` with `mode_unknown` at `/mode`, a non-positive or malformed amount
+answers `422` with `invalid_amount` at `/amount`, and a missing or malformed
+reference answers `422` with `payment_reference_invalid` at `/reference`. A
+missing session reference answers `422` with `required` at `/session`, an
+unknown session answers `404`, and a cashier cannot operate another cashier's
+session.
 
 ## Payment sender families
 

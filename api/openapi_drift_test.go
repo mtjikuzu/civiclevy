@@ -155,12 +155,17 @@ func assertPackGatedOperationsMatchInventory(t *testing.T, ops map[string]specOp
 		t.Fatal("no pack-gated operation is documented")
 	}
 	cashOffice := paymentsmodule.NewCashOfficeHandler(nil, pack, c)
+	counterPayments := paymentsmodule.NewCounterPaymentHandler(
+		paymentsmodule.NewCounterPaymentService(paymentsmodule.CounterPaymentDeps{
+			Pack: pack, Clock: c,
+		}))
 	agencyClaims := paymentsmodule.NewAgencyClaimHandler(
 		paymentsmodule.NewAgencyClaimService(paymentsmodule.AgencyClaimDeps{Pack: pack, Clock: c}))
 	logger := slog.New(slog.DiscardHandler)
 	resolver := auth.NewSyntheticResolver(wiring.DemoPrincipals())
 	inventory := server.New(c, nil, logger, resolver,
 		server.WithRoute(paymentsmodule.CashOfficePaymentsPath, cashOffice),
+		server.WithRoute(paymentsmodule.CounterPaymentsPath, counterPayments),
 		server.WithRoute(paymentsmodule.AgencyClaimsPath, agencyClaims),
 		server.WithRoute(paymentsmodule.AgencyClaimPath, agencyClaims),
 		server.WithRoute(paymentsmodule.AgencyClaimDecisionPath, agencyClaims)).Inventory()
@@ -420,6 +425,7 @@ func expectedSuccessStatus(item specOperation) string {
 	if item.Method == "POST" && (item.Path == "/api/v1/simulated-audit/messages" ||
 		item.Path == "/api/v1/simulated-payments/messages" ||
 		item.Path == "/api/v1/cash-office/payments" ||
+		item.Path == paymentsmodule.CounterPaymentsPath ||
 		item.Path == "/api/v1/agency-claims" ||
 		item.Path == "/api/v1/tills" ||
 		item.Path == "/api/v1/tills/{till}/sessions" ||
@@ -691,6 +697,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentJob":                        reflect.TypeOf(paymentsmodule.JobRun{}),
 		"PaymentReport":                     reflect.TypeOf(paymentsmodule.ReportView{}),
 		"CashOfficePayment":                 reflect.TypeOf(paymentsmodule.CashOfficePayment{}),
+		"CounterPayment":                    reflect.TypeOf(paymentsmodule.CounterPayment{}),
 		"AgencyClaim":                       reflect.TypeOf(paymentsmodule.AgencyClaim{}),
 		"Till":                              reflect.TypeOf(paymentsmodule.Till{}),
 		tillSessionSchema:                   reflect.TypeOf(paymentsmodule.TillSession{}),
@@ -892,6 +899,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"BankStatementLineExplanationRequest":   {reflect.TypeOf(accounting.BankStatementLineExplanationRequest{}), []string{"reason"}},
 		"CreditSweepRequest":                    {reflect.TypeOf(accounting.CreditSweepRequest{}), nil},
 		"CashOfficePaymentRequest":              {reflect.TypeOf(paymentsmodule.CashOfficePaymentRequest{}), []string{"mode", "amount"}},
+		"CounterPaymentRequest":                 {reflect.TypeOf(paymentsmodule.CounterPaymentRequest{}), []string{"session", "mode", "amount", "reference"}},
 		"PayoutAccountVerificationRequest":      {reflect.TypeOf(paymentsmodule.PayoutAccountVerificationRequest{}), []string{"method"}},
 		"CreateAgencyClaimRequest":              {reflect.TypeOf(paymentsmodule.CreateAgencyClaimRequest{}), []string{"agency", "taxpayer_reference", "amount_outstanding", "basis", "evidence_sha256"}},
 		"AgencyClaimDecisionRequest":            {reflect.TypeOf(paymentsmodule.AgencyClaimDecisionRequest{}), []string{"decision"}},
@@ -1262,6 +1270,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.PaymentStateReceived, paymentsmodule.PaymentStateCleared,
 		paymentsmodule.PaymentStateCancelled,
 	})
+	assertEnum(t, spec, "CounterPayment", "state", []string{paymentsmodule.PaymentStateReceived})
 	assertEnum(t, spec, tillSessionSchema, "state", []string{
 		string(paymentsmodule.TillSessionStatePrepared), string(paymentsmodule.TillSessionStateOpen),
 		string(paymentsmodule.TillSessionStateSuspended),

@@ -390,8 +390,14 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute("/api/v1/", regHandler),
 	}
 	if pack.CashOfficeEnabled() {
-		options = append(options, server.WithRoute(paymentsmodule.CashOfficePaymentsPath,
-			paymentsmodule.NewCashOfficeHandler(paymentsStore, pack, c)))
+		options = append(options,
+			server.WithRoute(paymentsmodule.CashOfficePaymentsPath,
+				paymentsmodule.NewCashOfficeHandler(paymentsStore, pack, c)),
+			server.WithRoute(paymentsmodule.CounterPaymentsPath,
+				paymentsmodule.NewCounterPaymentHandler(
+					paymentsmodule.NewCounterPaymentService(paymentsmodule.CounterPaymentDeps{
+						Store: paymentsStore, Pack: pack, Clock: c,
+					}))))
 	}
 	if pack.AgencyOffsetsEnabled() {
 		agencyClaims := paymentsmodule.NewAgencyClaimHandler(

@@ -237,6 +237,8 @@ const (
 	ReasonPaymentAlreadyCleared     Code = "payment_already_cleared"
 	ReasonTillAlreadyOpen           Code = "till_already_open"
 	ReasonCashierHasOpenTill        Code = "cashier_has_open_till"
+	ReasonTillNotOpen               Code = "till_not_open"
+	ReasonChequeBlocked             Code = "cheque_blocked"
 	ReasonDepartureOutsideWindow    Code = "departure_outside_window"
 	ReasonInspectionPending         Code = "inspection_pending"
 	ReasonResidencyRuleFailed       Code = "residency_rule_failed"
@@ -354,6 +356,7 @@ func AllConflictReasons() []Code {
 		ReasonJournalLockActive, ReasonStatementAlreadyLoaded, ReasonSuspenseNotUnallocated, ReasonLiabilityUnderHold, ReasonEntryAlreadyReversed,
 		ReasonWriteOffExtinguished, ReasonWriteOffAlreadyReinstated, ReasonModeSunset,
 		ReasonTillAlreadyOpen, ReasonCashierHasOpenTill,
+		ReasonTillNotOpen, ReasonChequeBlocked,
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
