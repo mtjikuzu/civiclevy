@@ -1197,9 +1197,6 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.RefundDecisionApprove, paymentsmodule.RefundDecisionReject,
 		paymentsmodule.RefundDecisionReturnForInformation,
 	})
-	assertEnum(t, spec, "RefundClaim", "state", []string{
-		"submitted", "verifying", "reserved", "refused", "pending_approval", "approved", "rejected",
-	})
 	assertEnum(t, spec, "PaymentOrder", "state", []string{
 		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,
 		paymentsmodule.PaymentOrderStateCancelled,

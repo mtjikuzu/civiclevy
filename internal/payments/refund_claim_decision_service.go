@@ -286,18 +286,18 @@ func (s refundClaims) rejectRefundClaim(ctx context.Context, tx pgx.Tx,
 	if err := closeApproval(ctx, tx, state.approval.ID, state.now); err != nil {
 		return RefundClaim{}, err
 	}
-	closed, sendCancellation, err := state.claim.close(refundDecisionReject)
+	heldCredit := state.claim.CreditReference
+	closed, _, err := state.claim.close(refundDecisionReject)
 	if err != nil {
 		return RefundClaim{}, err
 	}
-	if sendCancellation {
-		if err := sendRefundCancellation(ctx, tx, state.claim.Reference, state.now); err != nil {
+	closed.cancellationPending = heldCredit == ""
+	if heldCredit != "" {
+		if err := releaseVerification(ctx, tx, heldCredit, state.now); err != nil {
 			return RefundClaim{}, err
 		}
-	} else if state.claim.waitForHeldCredit() {
-		if err := releaseVerification(ctx, tx, state.claim.CreditReference, state.now); err != nil {
-			return RefundClaim{}, err
-		}
+	} else if err := sendRefundCancellation(ctx, tx, state.claim.Reference, state.now); err != nil {
+		return RefundClaim{}, err
 	}
 	next := closed
 	next.Revision = state.claim.Revision
