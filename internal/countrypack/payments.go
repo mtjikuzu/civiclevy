@@ -100,11 +100,27 @@ type PayoutAccountsPolicy struct {
 	// ThirdPartyBases lists the bases accepted for a payout account whose
 	// holder is not the taxpayer. Empty means third parties are not allowed.
 	ThirdPartyBases []string `json:"thirdPartyBases,omitempty"`
+	// SharedAccountLimits is the largest number of distinct live taxpayers
+	// that may share one payout account blind index before review, by party kind.
+	SharedAccountLimits map[string]int `json:"sharedAccountLimits,omitempty"`
 }
 
 // AllowsThirdPartyBasis reports whether basis is configured for third-party payout accounts.
 func (p PayoutAccountsPolicy) AllowsThirdPartyBasis(basis string) bool {
 	return slices.Contains(p.ThirdPartyBases, basis)
+}
+
+// DefaultSharedPayoutAccountLimit is the shared payout account limit when the
+// pack does not configure one for a party kind. It preserves the single-owner
+// behaviour.
+const DefaultSharedPayoutAccountLimit = 1
+
+// SharedAccountLimit returns the shared payout account limit for one party kind.
+func (p PayoutAccountsPolicy) SharedAccountLimit(kind string) int {
+	if limit, ok := p.SharedAccountLimits[kind]; ok && limit > 0 {
+		return limit
+	}
+	return DefaultSharedPayoutAccountLimit
 }
 
 // DefaultPayoutAccountVerificationAttempts is the attempt limit used when a
@@ -229,8 +245,24 @@ func (p *Pack) checkPayoutAccounts() error {
 	if err := p.checkThirdPartyBases(); err != nil {
 		return err
 	}
+	if err := p.checkPayoutAccountSharedLimits(); err != nil {
+		return err
+	}
 	const setting = "payments.payoutAccounts.format"
 	return checkFormat(setting, p.Payments.PayoutAccounts.resolvedFormat(), "")
+}
+
+func (p *Pack) checkPayoutAccountSharedLimits() error {
+	const setting = "payments.payoutAccounts.sharedAccountLimits"
+	for kind, limit := range p.Payments.PayoutAccounts.SharedAccountLimits {
+		if !isKnownPartyKind(kind) {
+			return invalid(setting, "unknown party kind")
+		}
+		if limit < 1 {
+			return invalid(setting, reasonImpossibleRange)
+		}
+	}
+	return nil
 }
 
 func (p *Pack) checkThirdPartyBases() error {

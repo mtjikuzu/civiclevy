@@ -96,6 +96,42 @@ func TestInvalidThirdPartyBasesRefuseLoad(t *testing.T) {
 	}
 }
 
+func TestPayoutAccountSharedLimits(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pack.Payments.PayoutAccounts.SharedAccountLimit(PartyKindIndividual) != 1 ||
+		pack.Payments.PayoutAccounts.SharedAccountLimit(PartyKindOrganisation) != 1 {
+		t.Fatalf("reference shared limits = %+v", pack.Payments.PayoutAccounts.SharedAccountLimits)
+	}
+	if got := (PayoutAccountsPolicy{}).SharedAccountLimit(PartyKindOrganisation); got != DefaultSharedPayoutAccountLimit {
+		t.Fatalf("default shared limit = %d, want %d", got, DefaultSharedPayoutAccountLimit)
+	}
+	review, err := pack.PaymentsApproval("payout_account_link")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Schedule.Chain) != 1 || review.Schedule.Chain[0].Role != "payments_officer" ||
+		review.Schedule.Chain[0].Minimum != 1 {
+		t.Fatalf("payout account link approval chain = %+v", review.Schedule.Chain)
+	}
+	for name, limits := range map[string]map[string]any{
+		"unknown kind": {"other": 1},
+		"zero limit":   {PartyKindOrganisation: 0},
+		"negative":     {PartyKindIndividual: -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadMutated(t, func(m map[string]any) {
+				obj(obj(m, "payments"), "payoutAccounts")["sharedAccountLimits"] = limits
+			})
+			assertNamedFailure(t, err, "payments.payoutAccounts.sharedAccountLimits", "")
+		})
+	}
+}
+
 func TestPayoutCoolingPolicy(t *testing.T) {
 	t.Parallel()
 	_, err := loadMutated(t, func(m map[string]any) {

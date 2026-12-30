@@ -161,11 +161,17 @@ func (s refundClaims) refundRiskFacts(ctx context.Context, tx pgx.Tx, claim Refu
 		return risk.Facts{}, 0, domain.ErrUnavailable
 	}
 	facts.PayoutAccountChangedOn = countrypack.StatutoryDay(s.pack, account.CreatedAt)
-	shared, err := sharedPayoutAccountIndex(ctx, tx, account)
+	kind, err := taxpayerKind(ctx, s.registry, account.Taxpayer)
 	if err != nil {
 		return risk.Facts{}, 0, err
 	}
-	facts.SharedPayoutAccount = shared
+	count, err := countSharedPayoutTaxpayers(ctx, tx,
+		account.AccountIdentifierIndex, account.Taxpayer)
+	if err != nil {
+		return risk.Facts{}, 0, err
+	}
+	limit := s.pack.Payments.PayoutAccounts.SharedAccountLimit(kind)
+	facts.SharedPayoutAccount = count > limit
 	if riskRuleConfigured(s.pack, risk.RuleRatioOutlier) {
 		if err := s.fillReturnRiskFact(ctx, claim, amountMinor, &facts); err != nil {
 			return risk.Facts{}, 0, err
@@ -285,15 +291,6 @@ func loadEarlierRiskClaims(ctx context.Context, tx pgx.Tx, pack *countrypack.Pac
 		})
 	}
 	return claims, rows.Err()
-}
-
-func sharedPayoutAccountIndex(ctx context.Context, tx pgx.Tx, account storedPayoutAccount) (bool, error) {
-	var shared bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM payments.payout_account
-		WHERE account_identifier_index=$1 AND taxpayer<>$2 AND reference<>$3
-	)`, account.AccountIdentifierIndex, account.Taxpayer, account.Reference).Scan(&shared)
-	return shared, err
 }
 
 func storeRefundRiskScore(ctx context.Context, tx pgx.Tx, claimReference string,

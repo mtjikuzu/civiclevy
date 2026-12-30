@@ -438,6 +438,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == paymentsmodule.RefundCircuitBreakersPath ||
 		item.Path == paymentsmodule.RefundClaimInformationRequestsPath ||
 		item.Path == paymentsmodule.PaymentOrdersPath ||
+		item.Path == paymentsmodule.PayoutAccountLinksPath ||
 		item.Path == "/api/v1/payout-accounts" ||
 		item.Path == "/api/v1/refund-operators" ||
 		item.Path == "/api/v1/payment-sender-families/{family}/adoptions" ||
@@ -710,6 +711,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"ProviderCallbackReceipt":           reflect.TypeOf(paymentsmodule.ProviderCallbackReceipt{}),
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
+		"PayoutAccountLink":                 reflect.TypeOf(paymentsmodule.PayoutAccountLink{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
 		"PaymentReferenceLookup":            reflect.TypeOf(paymentsmodule.PaymentReferenceView{}),
 		"Payment":                           reflect.TypeOf(paymentsmodule.Payment{}),
@@ -905,6 +907,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CashOfficePaymentRequest":              {reflect.TypeOf(paymentsmodule.CashOfficePaymentRequest{}), []string{"mode", "amount"}},
 		"CounterPaymentRequest":                 {reflect.TypeOf(paymentsmodule.CounterPaymentRequest{}), []string{"session", "mode", "amount", "reference"}},
 		"PayoutAccountVerificationRequest":      {reflect.TypeOf(paymentsmodule.PayoutAccountVerificationRequest{}), []string{"method"}},
+		"CreatePayoutAccountLinkRequest":        {reflect.TypeOf(paymentsmodule.CreatePayoutAccountLinkRequest{}), []string{"account_reference", "taxpayers"}},
 		"CreateAgencyClaimRequest":              {reflect.TypeOf(paymentsmodule.CreateAgencyClaimRequest{}), []string{"agency", "taxpayer_reference", "amount_outstanding", "basis", "evidence_sha256"}},
 		"AgencyClaimDecisionRequest":            {reflect.TypeOf(paymentsmodule.AgencyClaimDecisionRequest{}), []string{"decision"}},
 		"RefundRecommendationRequest":           {reflect.TypeOf(paymentsmodule.RefundRecommendationRequest{}), []string{"rationale"}},

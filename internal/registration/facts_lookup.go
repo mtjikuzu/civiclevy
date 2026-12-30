@@ -150,6 +150,31 @@ func trustedTraderTier(ctx context.Context, db store.DBTX, taxpayer string) (str
 	return tier, nil
 }
 
+// TaxpayerKindForService returns a taxpayer's party kind for shared payout
+// account limits.
+func (s *Service) TaxpayerKindForService(ctx context.Context, taxpayer string) (string, error) {
+	if s == nil || s.store == nil {
+		return "", errors.New("taxpayer kind: registry store unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return "", errors.New("taxpayer kind: taxpayer reference is required")
+	}
+	var kind string
+	err := s.store.QueryRow(ctx,
+		`SELECT p.kind FROM taxpayer t JOIN party p ON p.reference = t.party
+		 WHERE t.reference = $1`, taxpayer).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read taxpayer kind for %s: %w", taxpayer, err)
+	}
+	return kind, nil
+}
+
 // RegistrationDayForService returns the taxpayer's registration day in
 // YYYY-MM-DD form for risk scoring.
 func (s *Service) RegistrationDayForService(ctx context.Context, taxpayer string) (string, error) {

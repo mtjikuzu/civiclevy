@@ -85,6 +85,12 @@ func (s *PayoutAccountService) insertThirdParty(ctx context.Context, actor auth.
 		}
 		row.AccountIdentifierCipher = sealed
 		row.AccountIdentifierIndex = key.BlindIndex(payoutAccountIndexKind, in.identifier)
+		state, err := s.registeredPayoutAccountState(ctx, tx,
+			row.AccountIdentifierIndex, in.taxpayer, in.kind)
+		if err != nil {
+			return err
+		}
+		row.State = state
 		if err := insertPayoutAccount(ctx, tx, row); err != nil {
 			return err
 		}

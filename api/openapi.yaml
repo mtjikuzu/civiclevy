@@ -8304,6 +8304,103 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payout-account-links:
+    post:
+      operationId: post_api_v1_payout_account_links
+      tags: [Payments]
+      summary: Record named taxpayers who may share a payout account
+      description: |
+        A payments officer with an active office records that the named
+        taxpayers may share the blind index of an existing payout account, such
+        as a joint or family account. The link starts pending and a different
+        payments officer approves it through the approval path. Approved links
+        leave the named taxpayers out of the shared payout account count.
+        The account reference must exist; an unknown account receives 404. A
+        missing account reference answers 422 missing at /account_reference; a
+        blank or fewer than two distinct taxpayers answers 422 at /taxpayers.
+        A caller without the role receives 403 role_missing and a caller without
+        an active office receives 403 office_scope.
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A payments officer with an active office records named taxpayers who may share one payout account blind index; a second payments officer approves the link. A caller without the role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePayoutAccountLinkRequest' }
+            example:
+              account_reference: payout-example1234
+              taxpayers: [taxpayer-example1234, taxpayer-example5678]
+      responses:
+        '201':
+          description: Pending payout account link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutAccountLink' }
+              example:
+                reference: payoutlink-example1234
+                account_reference: payout-example1234
+                taxpayers: [taxpayer-example1234, taxpayer-example5678]
+                state: pending
+                recorded_by: principal-payments
+                recorded_office: A
+                recorded_at: '2026-12-15T12:00:00Z'
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payout-account-links/{link}/approval:
+    post:
+      operationId: post_api_v1_payout_account_links_link_approval
+      tags: [Payments]
+      summary: Approve a payout account link
+      description: |
+        Records the second payments officer's approval of a pending payout
+        account link. The recording officer cannot approve it and receives 403
+        maker_is_approver; another approval by the same officer answers 409
+        already_voted. An approved or missing link answers 409 invalid_state or
+        404. A caller without the role receives 403 role_missing.
+      parameters:
+        - { name: link, in: path, required: true, schema: { type: string }, example: payoutlink-example1234 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: A different payments officer approves a payout account link recorded by another officer. The recording maker receives 403 maker_is_approver; a caller without the role receives 403 role_missing.
+      responses:
+        '200':
+          description: Payout account link after the approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutAccountLink' }
+              example:
+                reference: payoutlink-example1234
+                account_reference: payout-example1234
+                taxpayers: [taxpayer-example1234, taxpayer-example5678]
+                state: approved
+                recorded_by: principal-payments
+                recorded_office: A
+                recorded_at: '2026-12-15T12:00:00Z'
+                approved_by: principal-payments-second
+                approved_at: '2026-12-15T12:05:00Z'
+                revision: 2
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayer-accounts/{account}/plan-simulations:
     post:
       operationId: post_api_v1_taxpayer_accounts_account_plan_simulations
@@ -19915,6 +20012,34 @@ components:
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    CreatePayoutAccountLinkRequest:
+      type: object
+      required: [account_reference, taxpayers]
+      additionalProperties: false
+      properties:
+        account_reference: { type: string, description: Existing payout account whose blind index the named taxpayers may share. }
+        taxpayers:
+          type: array
+          minItems: 2
+          items: { type: string }
+          description: Distinct taxpayer references approved to share the account blind index.
+    PayoutAccountLink:
+      type: object
+      required: [reference, account_reference, taxpayers, state, recorded_by, recorded_office, recorded_at, revision]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        account_reference: { type: string }
+        taxpayers:
+          type: array
+          items: { type: string }
+        state: { type: string, enum: [pending, approved] }
+        recorded_by: { type: string }
+        recorded_office: { type: string }
+        recorded_at: { type: string, format: date-time }
+        approved_by: { type: string }
+        approved_at: { type: string, format: date-time }
+        revision: { type: integer, minimum: 1 }
     CreateRefundOperatorRequest:
       type: object
       required: [principal, licence_number, licence_valid_until, bond_amount, bond_expires_on, commission]

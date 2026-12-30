@@ -229,6 +229,31 @@ func TestAccountHolderNamesForService(t *testing.T) {
 	}
 }
 
+func TestTaxpayerKindForService(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	kind, err := s.svc.TaxpayerKindForService(t.Context(), approved.Taxpayer.Reference)
+	if err != nil || kind != "individual" {
+		t.Fatalf("taxpayer kind = %q, %v", kind, err)
+	}
+	if _, err := s.svc.TaxpayerKindForService(t.Context(), "missing"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing taxpayer kind = %v, want not found", err)
+	}
+	if _, err := s.svc.TaxpayerKindForService(t.Context(), " "); err == nil {
+		t.Fatal("blank taxpayer kind lookup succeeded")
+	}
+	var nilSvc *Service
+	if _, err := nilSvc.TaxpayerKindForService(t.Context(), "taxpayer-1"); err == nil {
+		t.Fatal("nil service returned taxpayer kind")
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := s.svc.TaxpayerKindForService(cancelled, "taxpayer-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled kind lookup = %v", err)
+	}
+}
+
 func TestRegistryFactLookupsRejectUnavailableInput(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -253,6 +278,10 @@ func TestRegistryFactLookupsRejectUnavailableInput(t *testing.T) {
 		}},
 		{"trusted trader tier", func(svc *Service, c context.Context) error {
 			_, err := svc.TrustedTraderTierForService(c, "TP-1")
+			return err
+		}},
+		{"taxpayer kind", func(svc *Service, c context.Context) error {
+			_, err := svc.TaxpayerKindForService(c, "TP-1")
 			return err
 		}},
 		{"open closure refund requests", func(svc *Service, c context.Context) error {

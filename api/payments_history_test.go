@@ -116,6 +116,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payout-accounts":                                   observePayoutAccountRegistrationHistory,
 		"POST /api/v1/payout-accounts/{}/verification":                   observePayoutAccountVerificationHistory,
 		"POST /api/v1/payout-accounts/{}/third-party-approval":           observePayoutAccountThirdPartyApprovalHistory,
+		"POST /api/v1/payout-account-links":                              observePayoutAccountLinkRecordHistory,
+		"POST /api/v1/payout-account-links/{}/approval":                  observePayoutAccountLinkApprovalHistory,
 		"POST /api/v1/agency-claims":                                     observeAgencyClaimRecordHistory,
 		"POST /api/v1/agency-claims/{}/decision":                         observeAgencyClaimDecisionHistory,
 		"POST /api/v1/taxpayer-accounts/{}/refund-claims":                observeRefundClaimHistory,
@@ -669,6 +671,60 @@ func observePayoutAccountThirdPartyApprovalHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return rows == 2
+}
+
+func newPayoutLinkHistoryEnv(t *testing.T) (*testEnv, string) {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		"owner":    {ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}},
+		"recorder": {ID: "principal-recorder", Roles: []auth.Role{"payments_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+		"approver": {ID: "principal-approver", Roles: []auth.Role{"payments_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+	})
+	seedPaymentTaxpayer(t, env)
+	return env, createPayoutForHistory(t, env, "PAYOUT000001")
+}
+
+func recordPayoutLinkForHistory(t *testing.T, env *testEnv, account string) string {
+	t.Helper()
+	body := `{"account_reference":"` + account +
+		`","taxpayers":["taxpayer-payout","taxpayer-shared"]}`
+	response := payoutHistoryRequest(t, env, "recorder", "/api/v1/payout-account-links",
+		body, http.StatusCreated)
+	var link historyClaimReference
+	if err := json.Unmarshal([]byte(response), &link); err != nil || link.Reference == "" {
+		t.Fatalf("payout account link = %s, %v", response, err)
+	}
+	return link.Reference
+}
+
+func observePayoutAccountLinkRecordHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPayoutLinkHistoryEnv(t)
+	link := recordPayoutLinkForHistory(t, env, account)
+	var rows int
+	err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payout_account_link' AND target = $1
+		  AND action = 'payout_account_link_recorded'`, link).Scan(&rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
+}
+
+func observePayoutAccountLinkApprovalHistory(t *testing.T) bool {
+	t.Helper()
+	env, account := newPayoutLinkHistoryEnv(t)
+	link := recordPayoutLinkForHistory(t, env, account)
+	payoutHistoryRequest(t, env, "approver",
+		"/api/v1/payout-account-links/"+link+"/approval", "{}", http.StatusOK)
+	var rows int
+	err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payout_account_link' AND target = $1
+		  AND action = 'payout_account_link_approved'`, link).Scan(&rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
 
 func payoutHistoryRequest(t *testing.T, env *testEnv, token, path, body string, status int) string {

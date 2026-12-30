@@ -324,6 +324,9 @@
       },
       "third_party_account": {
         "chain": [ { "role": "payments_officer", "minimum": 2 } ]
+      },
+      "payout_account_link": {
+        "chain": [ { "role": "payments_officer", "minimum": 1 } ]
       }
     },
     "revenueCodes": {
@@ -393,7 +396,8 @@
       },
       "verificationAttempts": 3,
       "coolingDays": 10,
-      "thirdPartyBases": ["estate", "trust", "court_appointed_liquidator"]
+      "thirdPartyBases": ["estate", "trust", "court_appointed_liquidator"],
+      "sharedAccountLimits": { "individual": 1, "organisation": 1 }
     },
     "risk": {
       "thresholds": {
