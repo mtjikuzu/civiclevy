@@ -69,21 +69,22 @@ type RecordPaymentRequest struct {
 
 // Payment is one recorded payment and the arrival identity it carries.
 type Payment struct {
-	Reference         string    `json:"reference"`
-	PaymentReference  string    `json:"payment_reference"`
-	State             string    `json:"state"`
-	Channel           string    `json:"channel"`
-	BankAccount       string    `json:"bank_account"`
-	ValueOn           string    `json:"value_on"`
-	Amount            string    `json:"amount"`
-	Currency          string    `json:"currency"`
-	PayerReference    string    `json:"payer_reference"`
-	Provider          string    `json:"provider"`
-	ProviderReference string    `json:"provider_reference"`
-	EntryReference    string    `json:"entry_reference"`
-	Revision          int       `json:"revision"`
-	CreatedAt         time.Time `json:"created_at"`
-	UpdatedAt         time.Time `json:"updated_at"`
+	Reference         string        `json:"reference"`
+	PaymentReference  string        `json:"payment_reference"`
+	State             string        `json:"state"`
+	Channel           string        `json:"channel"`
+	BankAccount       string        `json:"bank_account"`
+	ValueOn           string        `json:"value_on"`
+	Amount            string        `json:"amount"`
+	Currency          string        `json:"currency"`
+	PayerReference    string        `json:"payer_reference"`
+	Provider          string        `json:"provider"`
+	ProviderReference string        `json:"provider_reference"`
+	EntryReference    string        `json:"entry_reference"`
+	Parts             []PaymentPart `json:"parts"`
+	Revision          int           `json:"revision"`
+	CreatedAt         time.Time     `json:"created_at"`
+	UpdatedAt         time.Time     `json:"updated_at"`
 }
 
 type paymentIdentity struct {
@@ -260,13 +261,17 @@ func paymentView(row storedPayment) (Payment, error) {
 	if err != nil {
 		return Payment{}, err
 	}
+	parts, err := paymentPartViews(row)
+	if err != nil {
+		return Payment{}, err
+	}
 	return Payment{
 		Reference: row.Reference, PaymentReference: row.PaymentReference,
 		State: row.State, Channel: row.Channel,
 		BankAccount: row.BankAccount, ValueOn: row.ValueOn, Amount: money.String(),
 		Currency: row.Currency, PayerReference: row.PayerReference,
 		Provider: row.Part.Provider, ProviderReference: row.Part.ProviderReference,
-		EntryReference: row.Part.EntryReference, Revision: row.Revision,
+		EntryReference: row.Part.EntryReference, Parts: parts, Revision: row.Revision,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}, nil
 }

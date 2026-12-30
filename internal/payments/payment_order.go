@@ -47,7 +47,7 @@ var paymentOrderMoves = map[string][]string{
 	PaymentOrderStateIssued: {
 		PaymentOrderStatePaid, PaymentOrderStateCancelled, PaymentOrderStateExpired,
 	},
-	PaymentOrderStatePartPaid: {PaymentOrderStateExpired},
+	PaymentOrderStatePartPaid: {PaymentOrderStatePaid, PaymentOrderStateExpired},
 }
 
 func paymentOrderCanMove(from, to string) bool {
@@ -177,8 +177,10 @@ func sumOpenComponents(open map[string]string, scale int) (int64, error) {
 
 func paymentOrderStateForSettlement(settlement string) (string, error) {
 	switch settlement {
-	case liabilitySettlementOpen, liabilitySettlementPartSettled:
+	case liabilitySettlementOpen:
 		return PaymentOrderStateIssued, nil
+	case liabilitySettlementPartSettled:
+		return PaymentOrderStatePartPaid, nil
 	case liabilitySettlementSettled:
 		return PaymentOrderStatePaid, nil
 	case liabilitySettlementVoid:
@@ -190,7 +192,13 @@ func paymentOrderStateForSettlement(settlement string) (string, error) {
 
 func shouldIssuePaymentOrder(settlement string, amountMinor int64) bool {
 	state, err := paymentOrderStateForSettlement(settlement)
-	return err == nil && state == PaymentOrderStateIssued && amountMinor > 0
+	return err == nil &&
+		(state == PaymentOrderStateIssued || state == PaymentOrderStatePartPaid) &&
+		amountMinor > 0
+}
+
+func paymentOrderOpen(state string) bool {
+	return state == PaymentOrderStateIssued || state == PaymentOrderStatePartPaid
 }
 
 func buildPaymentOrderReference(pack *countrypack.Pack, taxType string, number int64) (string, error) {
@@ -231,8 +239,12 @@ func newStoredPaymentOrder(reference string, fact LiabilityFact, amountMinor int
 	if err != nil {
 		return storedPaymentOrder{}, err
 	}
+	state, err := paymentOrderStateForSettlement(fact.Settlement)
+	if err != nil {
+		return storedPaymentOrder{}, err
+	}
 	return storedPaymentOrder{
-		Reference: reference, Kind: PaymentOrderKindLiability, State: PaymentOrderStateIssued,
+		Reference: reference, Kind: PaymentOrderKindLiability, State: state,
 		LiabilityReference: fact.LiabilityReference, AccountReference: fact.AccountReference,
 		RegistrationReference: fact.RegistrationReference, TaxType: fact.TaxType,
 		Currency: fact.Currency, AmountMinor: amountMinor, OpenByComponent: open,
@@ -244,7 +256,7 @@ func newStoredPaymentOrder(reference string, fact LiabilityFact, amountMinor int
 func applyLiabilityFactToPaymentOrder(existing storedPaymentOrder, fact LiabilityFact,
 	amountMinor int64, at time.Time,
 ) (storedPaymentOrder, bool, error) {
-	if existing.State != PaymentOrderStateIssued || fact.Revision <= existing.AccountRevision {
+	if !paymentOrderOpen(existing.State) || fact.Revision <= existing.AccountRevision {
 		return existing, false, nil
 	}
 	state, err := paymentOrderStateForSettlement(fact.Settlement)

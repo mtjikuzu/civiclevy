@@ -371,7 +371,8 @@ func TestPaymentClearStoredEvidenceErrors(t *testing.T) {
 			Reference: "payment-bad", Channel: "", BankAccount: paymentTestBank,
 			ValueOn: paymentTestDay, AmountMinor: 100, Currency: testPackCurrency(), FractionalDigits: 2,
 		}
-		return svc.sendClearedEvidence(ctx, tx, row, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+		_, err := svc.sendClearedEvidence(ctx, tx, row, time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+		return err
 	})
 	if err == nil {
 		t.Fatal("invalid evidence payload accepted")

@@ -233,6 +233,9 @@ func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deli
 		}
 	}
 	ledger := NewLedgerFacts(moduleStores.accounting, pack)
+	if err := registry.Register(paymentsLedgerOutcomeDestination(moduleStores.payments, pack, c)); err != nil {
+		return fmt.Errorf("configure Payments ledger outcomes: %w", err)
+	}
 	if err := registry.Register(refundFlagDestination(moduleStores.payments, pack, c, ledger)); err != nil {
 		return fmt.Errorf("configure Payments refund flags: %w", err)
 	}

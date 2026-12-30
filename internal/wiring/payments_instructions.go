@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	paymentsInstructionDestinationID = "payments"
-	paymentsRefundAuditDestinationID = "payments-refund-audit"
+	paymentsInstructionDestinationID   = "payments"
+	paymentsRefundAuditDestinationID   = "payments-refund-audit"
+	paymentsLedgerOutcomeDestinationID = "payments-ledger-outcomes"
 )
 
 func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypack.Pack,
@@ -26,7 +27,39 @@ func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypa
 	for message, handler := range paymentsmodule.PlanAnswerHandlers(st, c) {
 		handlers[message] = handler
 	}
+	for message, handler := range paymentsmodule.PaymentAnswerHandlers(c) {
+		handlers[message] = handler
+	}
 	return handlers
+}
+
+// paymentsLedgerOutcomeDestination consumes the ledger's outcome events for
+// cleared payment parts.
+func paymentsLedgerOutcomeDestination(st *store.Store, pack *countrypack.Pack,
+	c clock.Clock,
+) delivery.Destination {
+	consumer := paymentsmodule.NewPaymentOutcomeConsumer(st, pack, c)
+	return delivery.Destination{
+		ID: paymentsLedgerOutcomeDestinationID,
+		Subscriptions: []delivery.Subscription{
+			{
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.PaymentAllocatedAction),
+			},
+			{
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.PaymentHeldInSuspenseAction),
+			},
+			{
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.SuspenseClearedAction),
+			},
+		},
+		Grant: auth.Principal{Fields: []string{"*"}},
+		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {
+			return consumer.Consume(ctx, event)
+		}),
+	}
 }
 
 // paymentsInstructionDestination consumes Accounting's answers to Payments instructions.

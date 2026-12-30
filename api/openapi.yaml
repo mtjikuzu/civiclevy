@@ -20338,7 +20338,7 @@ components:
         reason: { type: string, minLength: 1, description: Reason the owner cancels the payment order. }
     Payment:
       type: object
-      required: [reference, payment_reference, state, channel, bank_account, value_on, amount, currency, payer_reference, provider, provider_reference, entry_reference, revision, created_at, updated_at]
+      required: [reference, payment_reference, state, channel, bank_account, value_on, amount, currency, payer_reference, provider, provider_reference, entry_reference, parts, revision, created_at, updated_at]
       properties:
         reference: { type: string, description: 'Stable reference of the recorded payment, also the base of its evidence part references.' }
         payment_reference: { type: string, description: 'Payment reference number of the order the payment settles, empty when it matches no order.' }
@@ -20352,9 +20352,37 @@ components:
         provider: { type: string, description: 'Provider of a provider arrival identity, empty for a bank entry identity.' }
         provider_reference: { type: string, description: 'Provider reference of a provider arrival identity, empty for a bank entry identity.' }
         entry_reference: { type: string, description: 'Entry reference of a bank arrival identity, empty for a provider identity.' }
+        parts:
+          type: array
+          description: 'Cleared evidence parts with the ledger outcome recorded for each. A payment that is only received has no parts.'
+          items: { $ref: '#/components/schemas/PaymentPart' }
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PaymentPart:
+      type: object
+      required: [reference, part_number, amount, state, account_reference, suspense_reference, allocations, unspent_credit, journal_reference, reason]
+      properties:
+        reference: { type: string, description: 'Evidence reference of the part, the recorded payment reference and part number.' }
+        part_number: { type: integer, minimum: 1 }
+        amount: { type: string, description: Amount at the pack scale. }
+        state: { type: string, enum: [pending, allocated, held, cleared, refused] }
+        account_reference: { type: string, description: 'Taxpayer account the ledger named, empty when no account is named such as while held in suspense.' }
+        suspense_reference: { type: string, description: 'Suspense item holding the part, empty when it was not held.' }
+        allocations:
+          type: array
+          description: Liability components the ledger cleared with the part.
+          items: { $ref: '#/components/schemas/PaymentPartAllocation' }
+        unspent_credit: { type: string, description: 'Credit left after the ledger allocated the part, empty before allocation.' }
+        journal_reference: { type: string, description: 'Ledger journal that applied the part, empty before the ledger answered.' }
+        reason: { type: string, description: 'Why the ledger refused the part, empty when it was not refused.' }
+    PaymentPartAllocation:
+      type: object
+      required: [liability_reference, component, amount]
+      properties:
+        liability_reference: { type: string }
+        component: { type: string }
+        amount: { type: string, description: Amount at the pack scale. }
     PayPaymentOrderRequest:
       type: object
       required: [channel, bank_account, value_date]

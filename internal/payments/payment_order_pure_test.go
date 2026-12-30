@@ -106,7 +106,7 @@ func TestPaymentOrderSettlementMapping(t *testing.T) {
 	t.Parallel()
 	cases := []paymentOrderSettlementCase{
 		{orderSettlementOpen, PaymentOrderStateIssued, true, false},
-		{orderSettlementPart, PaymentOrderStateIssued, true, false},
+		{orderSettlementPart, PaymentOrderStatePartPaid, true, false},
 		{orderSettlementSettled, PaymentOrderStatePaid, false, false},
 		{orderSettlementVoid, PaymentOrderStateCancelled, false, false},
 		{"closed", "", false, true},
@@ -139,10 +139,11 @@ func assertPaymentOrderShouldIssue(t *testing.T, tc paymentOrderSettlementCase) 
 	if tc.issue && !shouldIssuePaymentOrder(tc.settlement, 1) {
 		t.Fatalf("shouldIssue(%q, 1) = false, want true", tc.settlement)
 	}
-	if tc.state == PaymentOrderStateIssued && shouldIssuePaymentOrder(tc.settlement, 0) {
+	issuable := tc.state == PaymentOrderStateIssued || tc.state == PaymentOrderStatePartPaid
+	if issuable && shouldIssuePaymentOrder(tc.settlement, 0) {
 		t.Fatalf("shouldIssue(%q, 0) = true, want false", tc.settlement)
 	}
-	if tc.state != PaymentOrderStateIssued && shouldIssuePaymentOrder(tc.settlement, 1) {
+	if !issuable && shouldIssuePaymentOrder(tc.settlement, 1) {
 		t.Fatalf("shouldIssue(%q, 1) = true, want false", tc.settlement)
 	}
 }
@@ -251,9 +252,27 @@ func TestPaymentOrderFactApplication(t *testing.T) {
 	if _, _, err := applyLiabilityFactToPaymentOrder(created, bad, 1, at); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("unknown settlement update = %v", err)
 	}
-	if _, err := newStoredPaymentOrder("REF", LiabilityFact{OpenByComponent: map[string]string{"A": "1"}}, 1,
-		at); err != nil {
+	if _, err := newStoredPaymentOrder("REF", LiabilityFact{
+		Settlement: orderSettlementOpen, OpenByComponent: map[string]string{"A": "1"},
+	}, 1, at); err != nil {
 		t.Fatalf("stored order with simple component = %v", err)
+	}
+	partPaidFact := fact
+	partPaidFact.Revision = 2
+	partPaidFact.Settlement = orderSettlementPart
+	partPaidFact.OpenByComponent = map[string]string{liabilityTestComponent: "800.00"}
+	partial, changed, err := applyLiabilityFactToPaymentOrder(created, partPaidFact, 80000, at)
+	if err != nil || !changed || partial.State != PaymentOrderStatePartPaid ||
+		partial.AmountMinor != 80000 || partial.AccountRevision != 2 {
+		t.Fatalf("partial update = %+v, %t, %v", partial, changed, err)
+	}
+	thenPaid := partPaidFact
+	thenPaid.Revision = 3
+	thenPaid.Settlement = orderSettlementSettled
+	thenPaid.OpenByComponent = map[string]string{liabilityTestComponent: "0.00"}
+	paid, changed, err := applyLiabilityFactToPaymentOrder(partial, thenPaid, 0, at)
+	if err != nil || !changed || paid.State != PaymentOrderStatePaid || paid.AmountMinor != 0 {
+		t.Fatalf("part-paid to paid update = %+v, %t, %v", paid, changed, err)
 	}
 }
 
