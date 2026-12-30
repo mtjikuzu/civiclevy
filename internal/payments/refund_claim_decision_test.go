@@ -57,7 +57,7 @@ func newRefundApprovalRuntime(t *testing.T, amount string, held bool) *refundApp
 	return &refundApprovalRuntime{
 		store: svc.store, pack: svc.pack, clock: svc.clock, handler: h,
 		payout:   account.Reference,
-		consumer: NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock)),
+		consumer: NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry)),
 	}
 }
 
