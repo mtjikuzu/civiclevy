@@ -74,7 +74,7 @@ func (r *planTestRows) Scan(dest ...any) error {
 
 func assignPlanTestScan(dest, raw any) error {
 	target := reflect.ValueOf(dest)
-	if target.Kind() != reflect.Ptr || target.IsNil() {
+	if target.Kind() != reflect.Pointer || target.IsNil() {
 		return fmt.Errorf("plan test scan target %T is not a pointer", dest)
 	}
 	value := reflect.ValueOf(raw)
@@ -118,18 +118,22 @@ func (r planTestRow) Scan(dest ...any) error {
 	return nil
 }
 
-func planTestQuery(fail string, rows map[string][][]any, rowErrors map[string]error) func(string) (pgx.Rows, error) {
+func planTestQuery(fail string, rows map[string][][]any) func(string) (pgx.Rows, error) {
 	return func(sql string) (pgx.Rows, error) {
 		if fail != "" && strings.Contains(sql, fail) {
 			return nil, errors.New(planTestError)
 		}
 		for marker, values := range rows {
 			if strings.Contains(sql, marker) {
-				return &planTestRows{rows: values, rowErr: rowErrors[marker]}, nil
+				return &planTestRows{rows: values}, nil
 			}
 		}
 		return &planTestRows{}, nil
 	}
+}
+
+func planTestActiveRow(string) pgx.Row {
+	return planTestRow{state: PlanStateActive, currency: "example"}
 }
 
 func TestPlanSetOffQueryErrorsAreReturned(t *testing.T) {
@@ -146,7 +150,7 @@ func TestPlanSetOffQueryErrorsAreReturned(t *testing.T) {
 		[]string{planTestLiabilityRef}); err == nil || !strings.Contains(err.Error(), planTestError) {
 		t.Fatalf("plan reference query error = %v", err)
 	}
-	tx.query = planTestQuery("", planRows, nil)
+	tx.query = planTestQuery("", planRows)
 	if err := reducePlansForSetOff(t.Context(), tx, watchDay(t, watchBaseDay),
 		[]string{planTestLiabilityRef}); err == nil || !strings.Contains(err.Error(), planTestError) {
 		t.Fatalf("plan reduction error = %v", err)
@@ -157,66 +161,66 @@ func planTestInstalmentRows() [][]any {
 	return [][]any{{watchPlanRef, 1, "2027-01-01", int64(10000), int64(500)}}
 }
 
+func planTestInstalmentRowsQuery() map[string][][]any {
+	return map[string][][]any{planTestInstSQL: planTestInstalmentRows()}
+}
+
+func planTestSettlementScanQuery(sql string) (pgx.Rows, error) {
+	if strings.Contains(sql, planTestInstSQL) {
+		return &planTestRows{rows: planTestInstalmentRows()}, nil
+	}
+	return &planTestRows{rows: [][]any{{planTestLiabilityRef, "open"}},
+		scanErr: errors.New(planTestError)}, nil
+}
+
+func planTestSettlementRowsQuery(sql string) (pgx.Rows, error) {
+	if strings.Contains(sql, planTestInstSQL) {
+		return &planTestRows{rows: planTestInstalmentRows()}, nil
+	}
+	return &planTestRows{rowErr: errors.New(planTestError)}, nil
+}
+
+func planTestSetOffCollectQuery(sql string) (pgx.Rows, error) {
+	if strings.Contains(sql, planTestInstSQL) {
+		return &planTestRows{rows: planTestInstalmentRows()}, nil
+	}
+	if strings.Contains(sql, planTestLiabSQL) {
+		return &planTestRows{}, nil
+	}
+	return &planTestRows{rows: [][]any{{planTestLiabilityRef}},
+		scanErr: errors.New(planTestError)}, nil
+}
+
 func TestReducePlanForSetOffReturnsLoaderFailures(t *testing.T) {
 	t.Parallel()
 	failure := errors.New(planTestError)
-	successRow := func(string) pgx.Row {
-		return planTestRow{state: PlanStateActive, currency: "example"}
-	}
+	settlementRows := planTestInstalmentRowsQuery()
+	settlementRows[planTestLiabSQL] = [][]any{}
 	cases := []struct {
 		name  string
 		row   func(string) pgx.Row
 		query func(string) (pgx.Rows, error)
 	}{
-		{"lock", func(string) pgx.Row { return planTestRow{err: failure} }, planTestQuery("", nil, nil)},
-		{"instalments", successRow, planTestQuery(planTestInstSQL, nil, nil)},
-		{"settlement query", successRow, planTestQuery(planTestLiabSQL,
-			map[string][][]any{planTestInstSQL: planTestInstalmentRows()}, nil)},
-		{"settlement scan", successRow, planTestQuery("",
-			map[string][][]any{planTestInstSQL: planTestInstalmentRows()}, nil)},
-		{"settlement rows", successRow, planTestQuery("",
-			map[string][][]any{planTestInstSQL: planTestInstalmentRows()}, nil)},
-		{"set-off query", successRow, planTestQuery(planTestSetOffSQL,
-			map[string][][]any{planTestInstSQL: planTestInstalmentRows(), planTestLiabSQL: {}}, nil)},
-		{"set-off collect", successRow, planTestQuery("",
-			map[string][][]any{planTestInstSQL: planTestInstalmentRows(), planTestLiabSQL: {}}, nil)},
+		{"lock", func(string) pgx.Row { return planTestRow{err: failure} }, planTestQuery("", nil)},
+		{"instalments", planTestActiveRow, planTestQuery(planTestInstSQL, nil)},
+		{"settlement query", planTestActiveRow, planTestQuery(planTestLiabSQL, planTestInstalmentRowsQuery())},
+		{"settlement scan", planTestActiveRow, planTestSettlementScanQuery},
+		{"settlement rows", planTestActiveRow, planTestSettlementRowsQuery},
+		{"set-off query", planTestActiveRow, planTestQuery(planTestSetOffSQL, settlementRows)},
+		{"set-off collect", planTestActiveRow, planTestSetOffCollectQuery},
 		{"reduction", func(string) pgx.Row {
 			return planTestRow{state: PlanStateActive, currency: " "}
-		}, planTestQuery("", map[string][][]any{planTestInstSQL: planTestInstalmentRows()}, nil)},
+		}, planTestQuery("", planTestInstalmentRowsQuery())},
 	}
 	for _, tc := range cases {
-		tx := planTestTx{row: tc.row, query: tc.query}
-		if tc.name == "settlement scan" {
-			tx.query = func(sql string) (pgx.Rows, error) {
-				if strings.Contains(sql, planTestInstSQL) {
-					return &planTestRows{rows: planTestInstalmentRows()}, nil
-				}
-				return &planTestRows{rows: [][]any{{planTestLiabilityRef, "open"}}, scanErr: failure}, nil
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tx := planTestTx{row: tc.row, query: tc.query}
+			if err := reducePlanForSetOff(t.Context(), tx, planTestPlanRef,
+				watchDay(t, watchBaseDay)); err == nil {
+				t.Fatal("reduction succeeded")
 			}
-		}
-		if tc.name == "settlement rows" {
-			tx.query = func(sql string) (pgx.Rows, error) {
-				if strings.Contains(sql, planTestInstSQL) {
-					return &planTestRows{rows: planTestInstalmentRows()}, nil
-				}
-				return &planTestRows{rowErr: failure}, nil
-			}
-		}
-		if tc.name == "set-off collect" {
-			tx.query = func(sql string) (pgx.Rows, error) {
-				if strings.Contains(sql, planTestInstSQL) {
-					return &planTestRows{rows: planTestInstalmentRows()}, nil
-				}
-				if strings.Contains(sql, planTestLiabSQL) {
-					return &planTestRows{}, nil
-				}
-				return &planTestRows{rows: [][]any{{planTestLiabilityRef}}, scanErr: failure}, nil
-			}
-		}
-		err := reducePlanForSetOff(t.Context(), tx, planTestPlanRef, watchDay(t, watchBaseDay))
-		if err == nil {
-			t.Errorf("%s: reduction succeeded", tc.name)
-		}
+		})
 	}
 }
 
