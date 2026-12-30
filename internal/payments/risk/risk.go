@@ -151,17 +151,6 @@ func cloneTrustedTrader(source map[string]int) map[string]int {
 	return out
 }
 
-func cloneTrustedTrader(source map[string]int) map[string]int {
-	if source == nil {
-		return nil
-	}
-	out := make(map[string]int, len(source))
-	for tier, weight := range source {
-		out[tier] = weight
-	}
-	return out
-}
-
 // FromPack converts a validated pack's payments.risk policy into a Config.
 func FromPack(p *countrypack.Pack) (Config, error) {
 	if p == nil {
@@ -246,24 +235,6 @@ func Score(cfg Config, facts Facts) Result {
 	}
 	result.Lane = lane
 	return result
-}
-
-func applyTrustedTrader(result *Result, cfg Config, facts Facts) {
-	if facts.TrustedTraderTier == "" {
-		return
-	}
-	weight, ok := cfg.TrustedTrader[facts.TrustedTraderTier]
-	if !ok || weight >= 0 {
-		return
-	}
-	result.Score += weight
-	if result.Score < 0 {
-		result.Score = 0
-	}
-	result.Rules = append(result.Rules, RuleResult{
-		Kind: RuleTrustedTrader, Fired: true, Weight: weight,
-		Fact: fmt.Sprintf("trusted_trader_tier=%s", facts.TrustedTraderTier),
-	})
 }
 
 func applyTrustedTrader(result *Result, cfg Config, facts Facts) {
