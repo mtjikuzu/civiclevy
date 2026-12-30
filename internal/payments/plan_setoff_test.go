@@ -95,7 +95,7 @@ func assertOnePlanReducedNotice(t *testing.T, f watchFixture, notice PlanReduced
 	if got := watchCount(t, f.store, PlanReducedType); got != 1 {
 		t.Fatalf("plan reduced notices = %d, want 1", got)
 	}
-	if notice.PayloadSchema.SchemaID != SchemaPlanReduced || notice.PayloadSchema.SchemaVersion != 1 ||
+	if notice.SchemaID != SchemaPlanReduced || notice.SchemaVersion != 1 ||
 		notice.Reference != watchPlanRef || notice.AccountReference != watchAccount ||
 		notice.TaxpayerReference != watchTaxpayer || notice.Currency != f.pack.Currency ||
 		notice.LastDueDay != "2027-08-01" || len(notice.SettledInstalments) != 2 ||
@@ -128,7 +128,7 @@ func TestPlanTailSetOffPublishesReducedNoticeAndMarksSettled(t *testing.T) {
 	assertOnePlanReducedNotice(t, f, readPlanReduced(t, f))
 	assertPlanInstalmentSettledOn(t, f, 9, setOffFactDay)
 	assertPlanInstalmentSettledOn(t, f, 10, setOffFactDay)
-	f.seedFact(t, planSetOffRefs()[9], planSetOffDueDates()[9], liabilitySettlementSettled, 1,
+	f.seedFact(t, planSetOffRefs()[9], planSetOffDueDates()[9], liabilitySettlementSettled, 2,
 		watchDay(t, setOffFactDay))
 	if got := watchCount(t, f.store, PlanReducedType); got != 1 {
 		t.Fatalf("plan reduced notices after replay = %d, want 1", got)

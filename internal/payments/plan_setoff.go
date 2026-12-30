@@ -153,9 +153,6 @@ func planReductionFor(row storedPlan, instalments []storedPlanInstalment,
 	}
 	remaining := planRemainingInstalments(row.InstalmentLiabilityReferences,
 		views, settlements, lastOpen)
-	if len(remaining) == 0 {
-		return planSetOffReduction{}, false, nil
-	}
 	return planSetOffReduction{
 		lastOpenNumber:     instalments[lastOpen].Number,
 		lastDueDay:         instalments[lastOpen].DueDate,

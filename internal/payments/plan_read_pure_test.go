@@ -215,7 +215,11 @@ func TestBuildPlanSummaryShowsNewLastDueDayAfterTailSetOff(t *testing.T) {
 	facts := make([]PlanInstalmentFact, 10)
 	dueDates := []string{"2027-01-01", "2027-02-01", "2027-03-01", "2027-04-01", "2027-05-01",
 		"2027-06-01", "2027-07-01", "2027-08-01", "2027-09-01", "2027-10-01"}
-	states := []string{"open", "open", "open", "open", "open", "open", "open", "open", "settled", "settled"}
+	states := make([]string, 10)
+	for index := range states {
+		states[index] = planInstalmentOpen
+	}
+	states[8], states[9] = planInstalmentSettled, planInstalmentSettled
 	for index, due := range dueDates {
 		plan.Schedule[index] = PlanInstalment{Number: index + 1, DueDate: due, Capital: "90.00", Interest: "10.00"}
 		facts[index] = PlanInstalmentFact{
