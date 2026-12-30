@@ -44,7 +44,7 @@ var paymentOrderWriteAccess = httproute.Access{
 	Ownership:         paymentOrderAccessScope,
 	Office:            accessNone,
 	RequiresPrincipal: true,
-	Description:       "The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan or advance payment order. Unknown kinds, liabilities and line amounts return 422; a liability not open or a plan not payable returns 409.",
+	Description:       "The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan, advance or non-tax payment order. Unknown kinds, liabilities, revenue codes and line amounts return 422; a liability not open or a plan not payable returns 409.",
 }
 
 // PaymentOrderOption configures optional payment order dependencies.
@@ -76,8 +76,10 @@ func NewPaymentOrderHandler(db *Store, pack *countrypack.Pack, c clock.Clock,
 		opt(&h)
 	}
 	create := idempotency.New(db).Handler(http.HandlerFunc(h.handleCreate))
+	pay := idempotency.New(db).Handler(http.HandlerFunc(h.handlePay))
 	mux := httproute.NewMux()
-	mux.Handle(PaymentOrdersPath, h.guardCreate(create.ServeHTTP), httproute.POST(paymentOrderWriteAccess))
+	mux.Handle(PaymentOrdersPath, h.guardPost(createOrderRole, create.ServeHTTP), httproute.POST(paymentOrderWriteAccess))
+	mux.Handle(PaymentOrderPaymentPath, h.guardPost(payOrderRole, pay.ServeHTTP), httproute.POST(paymentOrderPayAccess))
 	mux.Handle(PaymentOrderPath, h.handleGet, httproute.GET(paymentOrderReadAccess))
 	mux.Handle(AccountPaymentOrdersPath, h.handleList, httproute.GET(paymentOrderReadAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
@@ -86,7 +88,9 @@ func NewPaymentOrderHandler(db *Store, pack *countrypack.Pack, c clock.Clock,
 	return mux
 }
 
-func (h paymentOrderHandler) guardCreate(next http.HandlerFunc) http.HandlerFunc {
+func (h paymentOrderHandler) guardPost(roleCheck func(auth.Principal) error,
+	next http.HandlerFunc,
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method != http.MethodPost {
@@ -105,12 +109,23 @@ func (h paymentOrderHandler) guardCreate(next http.HandlerFunc) http.HandlerFunc
 			api.WriteErrorProblem(w, r, err)
 			return
 		}
-		if err := checkPaymentOrderRole(principal, hasPaymentStaffRole(principal)); err != nil {
+		if err := roleCheck(principal); err != nil {
 			api.WriteErrorProblem(w, r, err)
 			return
 		}
 		next(w, r)
 	}
+}
+
+func createOrderRole(principal auth.Principal) error {
+	return checkPaymentOrderRole(principal, hasPaymentStaffRole(principal))
+}
+
+func payOrderRole(principal auth.Principal) error {
+	if principal.ID == "" || !hasPaymentStaffRole(principal) {
+		return domain.NewForbidden(domain.ReasonRoleMissing, "/roles", paymentRoleRequiredDetail)
+	}
+	return nil
 }
 
 func (h paymentOrderHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
@@ -181,7 +196,7 @@ func (h paymentOrderHandler) serve(w http.ResponseWriter, r *http.Request,
 }
 
 func (h paymentOrderHandler) available() error {
-	if h.db == nil || h.pack == nil || h.clock == nil || h.registry == nil {
+	if h.db == nil || h.pack == nil || h.clock == nil {
 		return domain.ErrUnavailable
 	}
 	return nil
@@ -291,6 +306,9 @@ func checkPaymentOrderRole(actor auth.Principal, staff bool) error {
 func (h paymentOrderHandler) authorizeScope(ctx context.Context, actor auth.Principal,
 	row storedPaymentOrder,
 ) error {
+	if row.Kind == PaymentOrderKindNonTax {
+		return nil
+	}
 	if row.Kind == PaymentOrderKindComposed && len(row.Lines) > 0 {
 		for _, line := range row.Lines {
 			if err := h.authorizeRegistration(ctx, actor, line.RegistrationReference, line.TaxType); err != nil {
@@ -305,6 +323,9 @@ func (h paymentOrderHandler) authorizeScope(ctx context.Context, actor auth.Prin
 func (h paymentOrderHandler) authorizeRegistration(ctx context.Context, actor auth.Principal,
 	registrationReference, taxType string,
 ) error {
+	if h.registry == nil {
+		return domain.ErrUnavailable
+	}
 	registration, err := h.registry.Registration(ctx, registrationReference)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {

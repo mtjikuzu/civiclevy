@@ -889,6 +889,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
+| POST | `/api/v1/payment-orders/{order}/payment` | `post_api_v1_payment_orders_order_payment` |
 | GET | `/api/v1/payments/{payment}` | `get_api_v1_payments_payment` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | GET | `/api/v1/payment-references/{reference}` | `get_api_v1_payment_references_reference` |
@@ -2067,11 +2068,14 @@ with `not_found`. The owner, an agent with `read_account` for the tax type
 today, or Payments staff may read; an agent with no mandate on the account
 receives `404`, and an existing mandate without the required scope receives
 `403` with `mandate_action_missing`.
-`POST /api/v1/payment-orders` composes an order of kind `composed`, `plan` or
-`advance`. A `composed` order carries `lines` that each name an open liability
+`POST /api/v1/payment-orders` composes an order of kind `composed`, `plan`,
+`advance` or `non_tax`. A `composed` order carries `lines` that each name an open liability
 and an amount at the pack scale; the order total is their sum. A `plan` order
 names a plan reference and amount, and an `advance` order names an account and
-a period from `period_start` to `period_end`. The order gets its own payment
+a period from `period_start` to `period_end`. A `non_tax` order names a pack
+`revenue_code`, a `payer_text` and an `amount`, with no taxpayer, account or
+tax type; an unknown or missing revenue code answers `422 revenue_code_unknown`
+at `/revenue_code`. The order gets its own payment
 reference and a validity window from the pack's order policy; an order with
 zero validity days stays valid until it is closed. An unknown or missing kind
 answers `422 order_kind_unknown` at `/kind`. An unknown line liability answers
@@ -2084,6 +2088,19 @@ required`, a bad amount answers `422 amount_invalid`, and a bad advance period
 answers `422 invalid_date` or `422 period_invalid`. The route supports
 `Idempotency-Key`; a replay with the same key returns the first order without
 creating another.
+
+`POST /api/v1/payment-orders/{order}/payment` pays an issued non-tax order with
+a `channel`, `bank_account` and `value_date`. It sends cleared-payment evidence
+whose target carries the `non_tax` purpose and the order's revenue code and
+whose payer text is the order's payer text, so Accounting posts a
+general-ledger receipt with the mapped revenue account and no taxpayer
+account. The order moves to `paid` and records `payment_order_paid` history.
+Only Payments staff may pay. An order that is not non-tax answers `409
+not_allowed` at `/kind`, a closed order answers `409 order_closed` at `/state`,
+an expired order answers `409 payment_reference_expired` at `/order`, and an
+unknown revenue code answers `422 revenue_code_unknown` at `/revenue_code`.
+Missing request fields and a malformed value date answer `422`. The route
+supports `Idempotency-Key`.
 
 `GET /api/v1/payment-references/{reference}` is an anonymous, rate-limited
 lookup of one payment reference. The reference check digits are verified before

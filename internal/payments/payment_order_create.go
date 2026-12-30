@@ -28,25 +28,32 @@ const (
 	orderAccountPointer      = "/account_reference"
 	orderPeriodStartPointer  = "/period_start"
 	orderPeriodEndPointer    = "/period_end"
+	orderRevenueCodePointer  = "/revenue_code"
+	orderPayerTextPointer    = "/payer_text"
+	orderStatePointer        = "/state"
+	orderReferencePointer    = "/order"
 	orderLinePointerPattern  = "/lines/%d"
 	orderLineReferenceSuffix = "/liability_reference"
 	orderLineAmountSuffix    = "/amount"
 
-	reasonOrderKindUnknown   = "order_kind_unknown"
-	reasonLiabilityUnknown   = "liability_unknown"
-	reasonLineAmountInvalid  = "line_amount_invalid"
-	reasonLinesRequired      = "lines_required"
-	reasonOrderAmountInvalid = "amount_invalid"
-	reasonOrderFieldRequired = "required"
-	reasonOrderInvalidDate   = "invalid_date"
-	reasonOrderPeriodInvalid = "period_invalid"
-	orderDateDetail          = "Use a valid YYYY-MM-DD date."
-	paymentOrderInvalidText  = "validation failed"
-	paymentOrderFieldState   = "state"
-	paymentOrderFieldAmount  = "amount"
+	reasonOrderKindUnknown      = "order_kind_unknown"
+	reasonLiabilityUnknown      = "liability_unknown"
+	reasonLineAmountInvalid     = "line_amount_invalid"
+	reasonLinesRequired         = "lines_required"
+	reasonOrderAmountInvalid    = "amount_invalid"
+	reasonOrderFieldRequired    = "required"
+	reasonOrderInvalidDate      = "invalid_date"
+	reasonOrderPeriodInvalid    = "period_invalid"
+	reasonRevenueCodeUnknown    = "revenue_code_unknown"
+	reasonRevenueCodeUnknownMsg = "Choose a revenue code configured by the pack."
+	nonTaxAmountDetail          = "Supply a positive non-tax amount at the pack scale."
+	orderDateDetail             = "Use a valid YYYY-MM-DD date."
+	paymentOrderInvalidText     = "validation failed"
+	paymentOrderFieldState      = "state"
+	paymentOrderFieldAmount     = "amount"
 )
 
-// CreatePaymentOrderRequest composes a composed, plan or advance payment order.
+// CreatePaymentOrderRequest composes a composed, plan, advance or non-tax payment order.
 type CreatePaymentOrderRequest struct {
 	Kind             string                  `json:"kind"`
 	Lines            []PaymentOrderLineInput `json:"lines,omitempty"`
@@ -55,6 +62,8 @@ type CreatePaymentOrderRequest struct {
 	AccountReference string                  `json:"account_reference,omitempty"`
 	PeriodStart      string                  `json:"period_start,omitempty"`
 	PeriodEnd        string                  `json:"period_end,omitempty"`
+	RevenueCode      string                  `json:"revenue_code,omitempty"`
+	PayerText        string                  `json:"payer_text,omitempty"`
 }
 
 // PaymentOrderLineInput names one open liability and the amount to pay on it.
@@ -102,6 +111,12 @@ type advanceOrderInput struct {
 	PeriodEnd        string
 }
 
+type nonTaxOrderInput struct {
+	RevenueCode string
+	PayerText   string
+	AmountMinor int64
+}
+
 type orderLinePlan struct {
 	LineNumber            int
 	LiabilityReference    string
@@ -126,6 +141,8 @@ func normalizeCreatePaymentOrder(req CreatePaymentOrderRequest) CreatePaymentOrd
 	req.AccountReference = strings.TrimSpace(req.AccountReference)
 	req.PeriodStart = strings.TrimSpace(req.PeriodStart)
 	req.PeriodEnd = strings.TrimSpace(req.PeriodEnd)
+	req.RevenueCode = strings.TrimSpace(req.RevenueCode)
+	req.PayerText = strings.TrimSpace(req.PayerText)
 	for i := range req.Lines {
 		req.Lines[i].LiabilityReference = strings.TrimSpace(req.Lines[i].LiabilityReference)
 		req.Lines[i].Amount = strings.TrimSpace(req.Lines[i].Amount)
@@ -135,14 +152,46 @@ func normalizeCreatePaymentOrder(req CreatePaymentOrderRequest) CreatePaymentOrd
 
 func validatePaymentOrderKind(kind string) (string, []api.FieldError) {
 	switch kind {
-	case PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance:
+	case PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance, PaymentOrderKindNonTax:
 		return kind, nil
 	default:
 		return "", []api.FieldError{{
 			Pointer: orderKindPointer, Reason: reasonOrderKindUnknown,
-			Detail: "Choose composed, plan or advance.",
+			Detail: "Choose composed, plan, advance or non_tax.",
 		}}
 	}
+}
+
+func validateNonTaxOrderRequest(pack *countrypack.Pack,
+	req CreatePaymentOrderRequest,
+) (nonTaxOrderInput, []api.FieldError) {
+	var issues []api.FieldError
+	if _, ok := pack.RevenueAccount(req.RevenueCode); !ok {
+		issues = append(issues, api.FieldError{
+			Pointer: orderRevenueCodePointer, Reason: reasonRevenueCodeUnknown,
+			Detail: reasonRevenueCodeUnknownMsg,
+		})
+	}
+	if req.PayerText == "" {
+		issues = append(issues, api.FieldError{
+			Pointer: orderPayerTextPointer, Reason: reasonOrderFieldRequired,
+			Detail: "Supply the payer text.",
+		})
+	}
+	money, err := pack.Money(req.Amount)
+	if err != nil || money.MinorUnits() <= 0 {
+		issues = append(issues, api.FieldError{
+			Pointer: orderAmountPointer, Reason: reasonOrderAmountInvalid,
+			Detail: nonTaxAmountDetail,
+		})
+	}
+	if len(issues) > 0 {
+		return nonTaxOrderInput{}, issues
+	}
+	return nonTaxOrderInput{
+		RevenueCode: req.RevenueCode, PayerText: req.PayerText,
+		AmountMinor: money.MinorUnits(),
+	}, nil
 }
 
 func validateComposedOrderLines(pack *countrypack.Pack, lines []PaymentOrderLineInput,

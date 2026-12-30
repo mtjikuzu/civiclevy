@@ -57,6 +57,7 @@ func paymentOrderRoutes(st, accountingStore *store.Store,
 	handler := paymentsmodule.NewPaymentOrderHandler(st, pack, c, registry, options...)
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PaymentOrdersPath, handler),
+		server.WithRoute(paymentsmodule.PaymentOrderPaymentPath, handler),
 		server.WithRoute(paymentsmodule.PaymentOrderPath, handler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, handler),
 	}

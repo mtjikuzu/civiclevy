@@ -15,6 +15,7 @@ const (
 	OrderKindPlan      = countrypack.OrderKindPlan
 	OrderKindAdvance   = countrypack.OrderKindAdvance
 	OrderKindAccount   = countrypack.OrderKindAccount
+	OrderKindNonTax    = countrypack.OrderKindNonTax
 )
 
 // Payment order amount rules configured by the pack.

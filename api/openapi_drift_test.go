@@ -892,6 +892,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentSenderFamilyAdoptionRequest":    {reflect.TypeOf(paymentsmodule.SenderFamilyAdoptionRequest{}), []string{"reference"}},
 		"CreatePaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CreatePaymentOrderRequest{}), []string{"kind"}},
 		"PaymentOrderLineInput":                 {reflect.TypeOf(paymentsmodule.PaymentOrderLineInput{}), []string{"liability_reference", "amount"}},
+		"PayPaymentOrderRequest":                {reflect.TypeOf(paymentsmodule.PayPaymentOrderRequest{}), []string{"channel", "bank_account", "value_date"}},
 		"PlanRequest":                           {reflect.TypeOf(paymentsmodule.PlanRequest{}), []string{"track", "instalments", "method", "down_payment", "accepted_terms"}},
 		"PlanSubmissionRequest":                 {reflect.TypeOf(paymentsmodule.PlanSubmissionRequest{}), nil},
 		"PlanDecisionRequest":                   {reflect.TypeOf(paymentsmodule.PlanDecisionRequest{}), []string{"decision"}},

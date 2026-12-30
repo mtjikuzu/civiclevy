@@ -547,6 +547,7 @@ const (
 	OrderKindPlan      = "plan"
 	OrderKindAdvance   = "advance"
 	OrderKindAccount   = "account"
+	OrderKindNonTax    = "non_tax"
 )
 
 // Payment order amount rules configured by the pack.
@@ -565,7 +566,7 @@ const (
 
 var (
 	referenceSchemeKinds = []string{ReferenceKindISO11649, ReferenceKindDomesticMod97}
-	paymentOrderKinds    = []string{OrderKindLiability, OrderKindComposed, OrderKindPlan, OrderKindAdvance, OrderKindAccount}
+	paymentOrderKinds    = []string{OrderKindLiability, OrderKindComposed, OrderKindPlan, OrderKindAdvance, OrderKindAccount, OrderKindNonTax}
 	paymentAmountRules   = []string{AmountRuleExact, AmountRulePartialAllowed, AmountRuleOpen}
 )
 

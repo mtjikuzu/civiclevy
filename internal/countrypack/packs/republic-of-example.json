@@ -347,7 +347,8 @@
       "composed": { "amountRule": "exact", "validityDays": 14 },
       "plan": { "amountRule": "partial_allowed", "validityDays": 0 },
       "advance": { "amountRule": "open", "validityDays": 0 },
-      "account": { "amountRule": "open", "validityDays": 0 }
+      "account": { "amountRule": "open", "validityDays": 0 },
+      "non_tax": { "amountRule": "exact", "validityDays": 0 }
     },
     "matching": {
       "patterns": [
