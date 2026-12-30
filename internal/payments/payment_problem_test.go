@@ -140,7 +140,8 @@ func instructionCountFor(t *testing.T, st *Store, message, reference string) int
 func reversedProblemEvent(part string) delivery.Event {
 	data := fmt.Sprintf(`{"schema_id":%q,"schema_version":1,"payment_reference":%q,
 		"class":%q,"penalty_amount":%q,"journal_reference":%q}`,
-		problemTestReversedSchema, part, class, problemTestZeroAmount, problemTestJournal)
+		problemTestReversedSchema, part, PaymentProblemClassDishonoured,
+		problemTestZeroAmount, problemTestJournal)
 	return outcomeEvent(PaymentReversedAction, part, data)
 }
 
@@ -251,7 +252,7 @@ func TestBankReturnTwoPartsReversesOnlyWhenAllReversed(t *testing.T) {
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateReturnReported)
 	assertProblemReports(t, st, cleared.Reference, parts)
 	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
-	consumeOutcome(t, consumer, reversedProblemEvent(parts[0], PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(parts[0]))
 	if got := reportState(t, st, parts[0]); got != paymentProblemStateReversed {
 		t.Fatalf("first part report state = %q", got)
 	}
@@ -609,7 +610,7 @@ func TestPaymentProblemConsumerIgnoresUnknownParts(t *testing.T) {
 	st := openHistoryStore(t)
 	_, pack, c := problemTestService(t, st)
 	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
-	consumeOutcome(t, consumer, reversedProblemEvent("missing-part", PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent("missing-part"))
 	consumeOutcome(t, consumer, closedProblemEvent("missing-part", paymentProblemOutcomeNoReversal))
 }
 
@@ -754,8 +755,7 @@ func TestPaymentProblemOutcomeEdgeStates(t *testing.T) {
 		WHERE reference = $1`, cancelled.Reference, PaymentStateCancelled); err != nil {
 		t.Fatalf("cancel payment: %v", err)
 	}
-	if err := consumer.Consume(t.Context(), reversedProblemEvent(cancelled.Parts[0].Reference,
-		PaymentProblemClassDishonoured)); !errors.Is(err, domain.ErrMalformedPayload) {
+	if err := consumer.Consume(t.Context(), reversedProblemEvent(cancelled.Parts[0].Reference)); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("cancelled payment reversal error = %v", err)
 	}
 	assertPaymentStoredState(t, st, cancelled.Reference, PaymentStateCancelled)
@@ -788,8 +788,7 @@ func TestPaymentProblemNoReversalWaitsForEveryPart(t *testing.T) {
 	jobs := problemTestJobs(t, st, pack, c, reader)
 	runBankJob(t, jobs, "multi-a")
 	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
-	consumeOutcome(t, consumer, reversedProblemEvent(first.Parts[0].Reference,
-		PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(first.Parts[0].Reference))
 	consumeOutcome(t, consumer, closedProblemEvent(first.Parts[1].Reference,
 		paymentProblemOutcomeNoReversal))
 	assertPaymentStoredState(t, st, first.Reference, PaymentStateReturnReported)

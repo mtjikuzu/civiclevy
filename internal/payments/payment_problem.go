@@ -245,6 +245,10 @@ type paymentReturnHistory struct {
 func writePaymentReturnHistory(ctx context.Context, tx pgx.Tx, writer *audit.Writer,
 	change paymentReturnHistory,
 ) error {
+	fields := []string{paymentFieldState}
+	if change.action == paymentReversedHistoryAction {
+		fields = append(fields, paymentReceiptReversedField)
+	}
 	return WriteHistory(ctx, tx, writer, HistoryChange{
 		Record: audit.HistoryRecord{
 			Target: change.row.Reference, TargetKind: paymentTargetKind,
@@ -253,7 +257,7 @@ func writePaymentReturnHistory(ctx context.Context, tx pgx.Tx, writer *audit.Wri
 			Office:  string(change.command.actor.Office),
 			Outcome: audit.OutcomeSuccess, PreviousState: change.before.State,
 			NextState:     change.after.State,
-			ChangedFields: []string{paymentFieldState},
+			ChangedFields: fields,
 			Purpose:       paymentPurpose, BasisReference: change.row.PackVersion,
 			Channel:              channelForPaymentActor(change.command.actor),
 			CorrelationReference: change.command.requestID,

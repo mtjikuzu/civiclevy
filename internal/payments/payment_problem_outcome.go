@@ -118,22 +118,48 @@ func (c *PaymentOutcomeConsumer) recordProblemReportState(ctx context.Context, t
 	return updated, true, nil
 }
 
+func (c *PaymentOutcomeConsumer) consumeProblemClosed(ctx context.Context,
+	event delivery.Event, now time.Time,
+) error {
+	data, err := decodeProblemClosed(event)
+	if err != nil {
+		return err
+	}
+	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return c.applyProblemClosed(ctx, tx, event.ID, data, now)
+	})
+}
+
+func checkPaymentReversible(row storedPayment) error {
+	if row.State == PaymentStateReversed {
+		return nil
+	}
+	if row.State != PaymentStateCleared && row.State != PaymentStateReturnReported {
+		return malformed("payment %s is not cleared and cannot be reversed", row.Reference)
+	}
+	return nil
+}
+
 func (c *PaymentOutcomeConsumer) applyPaymentReversed(ctx context.Context, tx pgx.Tx,
 	eventID string, data paymentReversedEvent, at time.Time,
 ) error {
 	outcome, found, err := lockPartOutcomeByReference(ctx, tx, data.PaymentReference)
-	if err != nil || !found {
+	if err != nil {
 		return err
 	}
-	paymentRow, found, err := lockPaymentByReference(ctx, tx, outcome.PaymentReference)
-	if err != nil || !found {
+	paymentReference := data.PaymentReference
+	if found {
+		paymentReference = outcome.PaymentReference
+	}
+	paymentRow, paymentFound, err := lockPaymentByReference(ctx, tx, paymentReference)
+	if err != nil || !paymentFound {
 		return err
 	}
-	if paymentRow.State == PaymentStateReversed {
+	if err := checkPaymentReversible(paymentRow); err != nil {
+		return err
+	}
+	if paymentRow.State == PaymentStateReversed || !found {
 		return nil
-	}
-	if paymentRow.State != PaymentStateCleared && paymentRow.State != PaymentStateReturnReported {
-		return malformed("payment %s is not cleared and cannot be reversed", paymentRow.Reference)
 	}
 	if err := markOutcomeReversed(ctx, tx, outcome.Reference, data.JournalReference, at); err != nil {
 		return err
@@ -167,13 +193,13 @@ func (c *PaymentOutcomeConsumer) finishPaymentReversal(ctx context.Context, tx p
 	if err != nil {
 		return err
 	}
-	paymentRow.State = PaymentStateReversed
-	paymentRow.Revision++
-	paymentRow.UpdatedAt = at
 	reversedOn := countrypack.StatutoryDay(c.pack, at)
 	if err := markPaymentReversed(ctx, tx, paymentRow, reversedOn, at); err != nil {
 		return err
 	}
+	paymentRow.State = PaymentStateReversed
+	paymentRow.Revision++
+	paymentRow.UpdatedAt = at
 	after, err := paymentView(paymentRow)
 	if err != nil {
 		return err

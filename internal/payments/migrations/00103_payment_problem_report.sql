@@ -35,7 +35,7 @@ GRANT SELECT, INSERT, UPDATE ON payments.payment_problem_report TO civiclevy_pay
 DROP TABLE payments.payment_problem_report;
 ALTER TABLE payments.payment_part_outcome DROP COLUMN reversed_at;
 UPDATE payments.payment SET state = 'cleared'
-    WHERE state IN ('return_reported', 'reversed');
+    WHERE state = 'return_reported';
 ALTER TABLE payments.payment DROP CONSTRAINT payment_state_check;
 ALTER TABLE payments.payment ADD CONSTRAINT payment_state_check
-    CHECK (state IN ('received', 'cleared', 'cancelled'));
+    CHECK (state IN ('received', 'cleared', 'cancelled', 'reversed'));
