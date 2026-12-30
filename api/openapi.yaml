@@ -6952,7 +6952,7 @@ paths:
       operationId: post_api_v1_refund_claims_claim_recommendation
       tags: [Payments]
       summary: Recommend a reserved refund claim for banded approval
-      description: A refund officer records a recommendation that opens the payments.approvals.refund review with the claim amount's band. A reserved or verifying claim moves to pending_approval and names the first required role. A blank rationale answers 422 rationale_required at /rationale. A claim in another state answers 409 invalid_state and a caller without a refund officer role receives 403 role_missing.
+      description: A refund officer records a recommendation that opens the payments.approvals.refund review with the claim amount's band. A reserved or verifying claim moves to pending_approval; a risk-routed pending_approval claim opens the review without changing state. The answer names the first required role. A blank rationale answers 422 rationale_required at /rationale. A claim in another state answers 409 invalid_state and a caller without a refund officer role receives 403 role_missing.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
       x-access-policy:

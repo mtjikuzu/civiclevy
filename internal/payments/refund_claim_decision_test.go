@@ -537,10 +537,15 @@ func TestRefundDecisionRefusesClosedOrMissingReview(t *testing.T) {
 		body:   `{"decision":"approve","rationale":"` + refundApprovalReason + `"}`,
 		status: http.StatusConflict, reason: string(domain.ReasonInvalidState),
 	})
-	assertPayoutHTTPProblem(t, missing.handler, payoutOwner(), payoutHTTPProblemCase{
-		method: http.MethodGet, path: "/api/v1/refund-claims/" + missingClaim.Reference,
-		status: http.StatusServiceUnavailable,
-	})
+	read := missing.readClaim(t, payoutOwner(), missingClaim.Reference)
+	if read.State != refundPendingApproval || read.NextRole != "" || read.Remaining != 0 {
+		t.Fatalf("risk pending read = %+v", read)
+	}
+	recommended := missing.recommend(t, refundOfficer("officer-1"), missingClaim.Reference,
+		refundRecommendationWhy)
+	if recommended.State != refundPendingApproval || recommended.NextRole != RoleRefundApprover {
+		t.Fatalf("risk pending recommendation = %+v", recommended)
+	}
 }
 
 func TestRefundRecommendationFailsWithoutConfiguredBand(t *testing.T) {

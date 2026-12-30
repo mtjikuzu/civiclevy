@@ -84,7 +84,8 @@ func (s refundClaims) recommendTx(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	if err != nil {
 		return RefundClaim{}, err
 	}
-	if claim.State != refundReserved && claim.State != refundVerifying {
+	if claim.State != refundReserved && claim.State != refundVerifying &&
+		claim.State != refundPendingApproval {
 		return RefundClaim{}, domain.NewConflict(domain.ReasonInvalidState,
 			refundStatePointer, refundStateRecommendDetail)
 	}
@@ -130,6 +131,9 @@ func (s refundClaims) openRefundApproval(ctx context.Context, tx pgx.Tx, maker d
 		}, at)
 	case err != nil:
 		return Approval{}, pinnedApproval{}, err
+	case review.State == ApprovalOpen:
+		return Approval{}, pinnedApproval{}, domain.NewConflict(domain.ReasonInvalidState,
+			approvalPointer, refundReviewAlreadyOpenDetail)
 	default:
 		if err := reopenApproval(ctx, tx, review.ID, maker); err != nil {
 			return Approval{}, pinnedApproval{}, err
@@ -444,7 +448,7 @@ func (s refundClaims) approvalProgressFor(ctx context.Context, tx pgx.Tx,
 ) (approval.Progress, error) {
 	review, pin, err := loadApprovalByTarget(ctx, tx, refundApprovalKind, reference)
 	if errors.Is(err, domain.ErrNotFound) {
-		return approval.Progress{}, domain.ErrUnavailable
+		return approval.Progress{}, nil
 	}
 	if err != nil {
 		return approval.Progress{}, err

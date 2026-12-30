@@ -1795,9 +1795,11 @@ The taxpayer owner, an agent with `request_refund` for the claim's tax type
 today, or a refund officer in the account's office may read the list.
 Another applicant or an officer of another office receives `404`. An
 insufficient mandate returns `403 mandate_action_missing` at `/mandate`.
+
 A refund officer sends `POST /api/v1/refund-claims/{claim}/recommendation`
-with a nonblank `rationale` to open approval for a `reserved` or `verifying`
-claim. The review pins the band of `payments.approvals.refund` that contains
+with a nonblank `rationale` to open approval for a `reserved`, `verifying` or
+risk-routed `pending_approval` claim. The review pins the band of
+`payments.approvals.refund` that contains
 the claimed amount. The claim moves to `pending_approval` and its response
 names the first required `next_role` and the `remaining` approvals at that
 level. A blank rationale returns `422` with `rationale_required` at

@@ -1,13 +1,4 @@
 -- +goose Up
-ALTER TABLE payments.refund_claim
-    DROP CONSTRAINT refund_claim_state_check,
-    ADD CONSTRAINT refund_claim_state_check CHECK (state IN
-        ('submitted', 'verifying', 'reserved', 'refused', 'pending_approval', 'approved', 'rejected'));
-
-DROP INDEX payments.refund_claim_open_taxpayer_idx;
-CREATE UNIQUE INDEX refund_claim_open_taxpayer_idx ON payments.refund_claim(taxpayer)
-    WHERE state IN ('submitted', 'verifying', 'reserved', 'pending_approval', 'approved');
-
 CREATE TABLE payments.refund_claim_decision (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     claim_reference text NOT NULL REFERENCES payments.refund_claim(reference),
@@ -78,10 +69,3 @@ REVOKE UPDATE (maker) ON payments.approval FROM civiclevy_payments_runtime;
 DROP TABLE payments.refund_claim_decision;
 DROP FUNCTION payments.guard_refund_claim_decision();
 DROP FUNCTION payments.refund_claim_decision_append_only();
-DROP INDEX payments.refund_claim_open_taxpayer_idx;
-CREATE UNIQUE INDEX refund_claim_open_taxpayer_idx ON payments.refund_claim(taxpayer)
-    WHERE state IN ('submitted', 'verifying', 'reserved');
-ALTER TABLE payments.refund_claim
-    DROP CONSTRAINT refund_claim_state_check,
-    ADD CONSTRAINT refund_claim_state_check CHECK (state IN
-        ('submitted', 'verifying', 'reserved', 'refused'));
