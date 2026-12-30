@@ -26,6 +26,9 @@ const (
 	RefundClaimsPath         = "/api/v1/taxpayer-accounts/{account}/refund-claims"
 	RefundClaimPath          = "/api/v1/refund-claims/{claim}"
 	TaxpayerRefundClaimsPath = "/api/v1/taxpayers/{taxpayer_reference}/refund-claims"
+
+	refundCacheControl        = "Cache-Control"
+	refundCacheControlNoStore = "no-store"
 )
 
 var refundClaimAccess = httproute.Access{
@@ -80,7 +83,7 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 
 func (s refundClaims) guardRiskScore(next refundEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(refundCacheControl, refundCacheControlNoStore)
 		actor, _ := auth.PrincipalFrom(r.Context())
 		switch {
 		case r.Method != http.MethodGet:
@@ -163,7 +166,7 @@ func (s refundClaims) guardWith(method string, access httproute.Access,
 	allowed func(auth.Principal) bool, next refundEndpoint,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(refundCacheControl, refundCacheControlNoStore)
 		actor, _ := auth.PrincipalFrom(r.Context())
 		switch {
 		case r.Method != method:
@@ -184,7 +187,7 @@ func (s refundClaims) guardWith(method string, access httproute.Access,
 
 func (s refundClaims) commandGuard(method string, next refundEndpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set(refundCacheControl, refundCacheControlNoStore)
 		actor, _ := auth.PrincipalFrom(r.Context())
 		switch {
 		case r.Method != method:
