@@ -513,6 +513,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `step_up_required`
 - `invoice_already_claimed`
 - `claim_already_open`
+- `information_outstanding`
 - `payout_account_unverified`
 - `payout_account_cooling_off`
 - `third_party_not_allowed`
@@ -858,6 +859,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
 | POST | `/api/v1/refund-claims/{claim}/withdrawal` | `post_api_v1_refund_claims_claim_withdrawal` |
+| POST | `/api/v1/refund-claims/{claim}/information-requests` | `post_api_v1_refund_claims_claim_information_requests` |
+| POST | `/api/v1/refund-claims/{claim}/information-requests/{number}/response` | `post_api_v1_refund_claims_claim_information_requests_number_response` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/refund-claims` | `get_api_v1_taxpayers_taxpayer_reference_refund_claims` |
 | POST | `/api/v1/refund-claims/{claim}/recommendation` | `post_api_v1_refund_claims_claim_recommendation` |
 | POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
@@ -1850,6 +1853,26 @@ answers that cancellation with `instruction_applied`. Withdrawing a
 `verifying` claim waiting for held credit closes it at once without
 `refund_cancelled`, so another claim can be opened immediately. An approved
 or otherwise closed claim answers `409 invalid_state`.
+
+### Information requests
+
+A refund officer asks a claimant for evidence with
+`POST /api/v1/refund-claims/{claim}/information-requests` and a `description`.
+Requests are numbered from 1 for each claim. An open request pauses the claim
+clock with reason `information_request` at the request instant and publishes
+`refund_claim_decided` with outcome `information_requested`. A second request
+while one is open returns `409` with `information_outstanding`. A blank
+description returns `422` with `description_required` at `/description`, and a
+claim that is no longer open returns `409` with `invalid_state`.
+
+The owner or an agent with a current `request_refund` mandate answers with
+`POST /api/v1/refund-claims/{claim}/information-requests/{number}/response`
+and the evidence digest in `evidence_sha256` (64 hexadecimal digits). The
+pause closes at the response instant and the clock runs again. A response
+after the pack's answer window leaves the pause closed at that window's end.
+A missing or malformed digest returns `422` with `evidence_required` at
+`/evidence_sha256`. An already answered request returns `409` with
+`invalid_state`.
 
 ## Payout accounts
 

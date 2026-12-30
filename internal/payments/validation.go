@@ -1,13 +1,24 @@
 package payments
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 )
+
+// normalizeEvidenceSHA256 returns a trimmed lowercase SHA-256 digest when raw
+// is a 64-digit hexadecimal string.
+func normalizeEvidenceSHA256(raw string) (string, bool) {
+	evidence := strings.ToLower(strings.TrimSpace(raw))
+	decoded, err := hex.DecodeString(evidence)
+	return evidence, err == nil && len(decoded) == sha256.Size
+}
 
 type fieldValidationError struct {
 	Issues []api.FieldError

@@ -428,6 +428,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == paymentsmodule.PlansPath ||
 		item.Path == paymentsmodule.TouristClaimsPath ||
 		item.Path == paymentsmodule.RefundClaimsPath ||
+		item.Path == paymentsmodule.RefundClaimInformationRequestsPath ||
 		item.Path == paymentsmodule.PaymentOrdersPath ||
 		item.Path == "/api/v1/payout-accounts" ||
 		item.Path == "/api/v1/refund-operators" ||
@@ -532,6 +533,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"get_api_v1_taxpayers_taxpayer_reference_refund_claims",
 		"post_api_v1_refund_claims_claim_withdrawal",
 		"post_api_v1_refund_claims_claim_recommendation", "post_api_v1_refund_claims_claim_decision",
+		"post_api_v1_refund_claims_claim_information_requests",
+		"post_api_v1_refund_claims_claim_information_requests_number_response",
 		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
@@ -704,6 +707,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundClaimPayout":                 reflect.TypeOf(paymentsmodule.RefundClaimPayout{}),
 		"RefundClaimSummary":                reflect.TypeOf(paymentsmodule.RefundClaimSummary{}),
 		"RefundClaim":                       reflect.TypeOf(paymentsmodule.RefundClaim{}),
+		"RefundInformationRequest":          reflect.TypeOf(paymentsmodule.RefundInformationRequest{}),
 		"RefundClockPause":                  reflect.TypeOf(paymentsmodule.RefundClockPause{}),
 		"TouristClaimBatch":                 reflect.TypeOf(paymentsmodule.TouristClaimBatch{}),
 		"TouristClaimBatchRow":              reflect.TypeOf(paymentsmodule.TouristClaimBatchRow{}),
@@ -882,6 +886,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"AgencyClaimDecisionRequest":            {reflect.TypeOf(paymentsmodule.AgencyClaimDecisionRequest{}), []string{"decision"}},
 		"RefundRecommendationRequest":           {reflect.TypeOf(paymentsmodule.RefundRecommendationRequest{}), []string{"rationale"}},
 		"RefundDecisionRequest":                 {reflect.TypeOf(paymentsmodule.RefundDecisionRequest{}), []string{"decision", "rationale"}},
+		"RefundInformationRequestInput":         {reflect.TypeOf(paymentsmodule.RefundInformationRequestInput{}), []string{"description"}},
+		"RefundInformationRequestResponse":      {reflect.TypeOf(paymentsmodule.RefundInformationRequestResponse{}), []string{"evidence_sha256"}},
 		"CreateTillRequest":                     {reflect.TypeOf(paymentsmodule.CreateTillRequest{}), nil},
 		"PrepareTillSessionRequest":             {reflect.TypeOf(paymentsmodule.PrepareTillSessionRequest{}), []string{"float"}},
 		"SuspendTillSessionRequest":             {reflect.TypeOf(paymentsmodule.SuspendTillSessionRequest{}), nil},
@@ -1198,6 +1204,10 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "RefundDecisionRequest", "decision", []string{
 		paymentsmodule.RefundDecisionApprove, paymentsmodule.RefundDecisionReject,
 		paymentsmodule.RefundDecisionReturnForInformation,
+	})
+	assertEnum(t, spec, "RefundInformationRequest", "state", []string{
+		paymentsmodule.RefundInformationRequestStateOpen,
+		paymentsmodule.RefundInformationRequestStateResponded,
 	})
 	assertEnum(t, spec, "PaymentOrder", "state", []string{
 		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,

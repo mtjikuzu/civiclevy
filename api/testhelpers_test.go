@@ -252,6 +252,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.RefundClaimWithdrawalPath, refundClaims),
 		server.WithRoute(paymentsmodule.RefundClaimRecommendationPath, refundClaims),
 		server.WithRoute(paymentsmodule.RefundClaimDecisionPath, refundClaims),
+		server.WithRoute(paymentsmodule.RefundClaimInformationRequestsPath, refundClaims),
+		server.WithRoute(paymentsmodule.RefundClaimInformationRequestResponsePath, refundClaims),
 		server.WithRoute(paymentsmodule.TouristClaimsPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimBatchesPath, touristBatches),

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -51,12 +52,24 @@ var refundClaimWithdrawalAccess = httproute.Access{
 	Description: "The taxpayer owner, an agent with request_refund for this tax type today, or a refund checker may withdraw or reject an unapproved claim.",
 }
 
-// NewRefundClaimHandler exposes refund intake, reads and closure before approval.
+var refundInformationRequestAccess = httproute.Access{
+	Roles: []string{RoleRefundOfficer}, Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+	Description: "A refund officer asks the claimant for evidence, pausing the claim clock. A second request while one is open answers 409 information_outstanding and a caller without the role receives 403 role_missing.",
+}
+
+var refundInformationResponseAccess = httproute.Access{
+	Roles: []string{string(auth.RoleApplicant), RoleRefundOfficer}, Ownership: accessOwnerOrStaff, Office: accessNone, RequiresPrincipal: true,
+	Description: "The taxpayer owner or an agent with request_refund for the claim's tax type today answers an open information request, closing the pause. Another applicant receives 404 or 403.",
+}
+
+// NewRefundClaimHandler exposes refund intake, reads, information requests and closure before approval.
 func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, registry RegistryFacts, ledger LedgerFacts) http.Handler {
 	s := refundClaims{db: db, pack: pack, clock: c, registry: registry, ledger: ledger, writer: audit.NewWriter(c)}
 	access := refundClaimAccess
 	listAccess := refundClaimListAccess
 	withdrawalAccess := refundClaimWithdrawalAccess
+	infoAccess := refundInformationRequestAccess
+	responseAccess := refundInformationResponseAccess
 	if pack != nil {
 		roles := pack.Permissions[PermissionMakeRefundDecision]
 		access.Roles = append([]string{string(auth.RoleApplicant)}, roles...)
@@ -66,6 +79,10 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 			if !slices.Contains(withdrawalAccess.Roles, role) {
 				withdrawalAccess.Roles = append(withdrawalAccess.Roles, role)
 			}
+		}
+		if len(roles) > 0 {
+			infoAccess.Roles = append([]string(nil), roles...)
+			responseAccess.Roles = append([]string{string(auth.RoleApplicant)}, roles...)
 		}
 	}
 	mux := httproute.NewMux()
@@ -78,6 +95,11 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 		httproute.POST(refundRecommendationAccess(pack)))
 	mux.Handle(RefundClaimDecisionPath, s.commandGuard(http.MethodPost, s.handleDecision),
 		httproute.POST(refundDecisionAccess(pack)))
+	mux.Handle(RefundClaimInformationRequestsPath, s.guard(http.MethodPost, infoAccess, s.postInformationRequest),
+		httproute.POST(infoAccess))
+	mux.Handle(RefundClaimInformationRequestResponsePath,
+		s.guard(http.MethodPost, responseAccess, s.submitInformationResponse),
+		httproute.POST(responseAccess))
 	return mux
 }
 
@@ -268,6 +290,43 @@ func (s refundClaims) withdraw(w http.ResponseWriter, r *http.Request, actor aut
 			return
 		}
 		writePayoutJSON(w, http.StatusOK, claim)
+	})).ServeHTTP(w, r)
+}
+
+func (s refundClaims) postInformationRequest(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	idempotency.New(s.db).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req RefundInformationRequestInput
+		if err := api.DecodeJSON(r, &req); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+		request, err := s.openInformationRequest(r.Context(), actor, r.PathValue("claim"), req)
+		if err != nil {
+			writePayoutError(w, r, s.refuse(r.Context(), actor, false, err))
+			return
+		}
+		writePayoutJSON(w, http.StatusCreated, request)
+	})).ServeHTTP(w, r)
+}
+
+func (s refundClaims) submitInformationResponse(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	idempotency.New(s.db).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		number, err := strconv.Atoi(r.PathValue("number"))
+		if err != nil {
+			api.WriteErrorProblem(w, r, domain.ErrNotFound)
+			return
+		}
+		var req RefundInformationRequestResponse
+		if err := api.DecodeJSON(r, &req); err != nil {
+			api.WriteErrorProblem(w, r, err)
+			return
+		}
+		request, err := s.respondInformationRequest(r.Context(), actor, r.PathValue("claim"), number, req)
+		if err != nil {
+			writePayoutError(w, r, s.refuse(r.Context(), actor, false, err))
+			return
+		}
+		writePayoutJSON(w, http.StatusOK, request)
 	})).ServeHTTP(w, r)
 }
 

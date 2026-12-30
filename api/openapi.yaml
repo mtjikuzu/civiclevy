@@ -121,6 +121,7 @@ info:
     - `step_up_required`
     - `invoice_already_claimed`
     - `claim_already_open`
+    - `information_outstanding`
     - `payout_account_unverified`
     - `payout_account_cooling_off`
     - `third_party_not_allowed`
@@ -6897,6 +6898,96 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-claims/{claim}/information-requests:
+    post:
+      operationId: post_api_v1_refund_claims_claim_information_requests
+      tags: [Payments]
+      summary: Ask a claimant for evidence on a refund claim
+      description: A refund officer opens an information request that pauses the claim clock with reason information_request and publishes refund_claim_decided with outcome information_requested. A blank description answers 422 description_required at /description. A second request while one is open answers 409 information_outstanding, a claim in another state answers 409 invalid_state, and a caller without the refund officer role receives 403 role_missing.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+      x-access-policy:
+        roles: [refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A refund officer asks the claimant for evidence, pausing the claim clock. A second request while one is open answers 409 information_outstanding and a caller without the role receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundInformationRequestInput' }
+            example: {description: 'Supply the bank statement for the assessed period.'}
+      responses:
+        '201':
+          description: Open information request with its pause on the claim clock
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundInformationRequest' }
+              example:
+                claim_reference: RFC-1
+                number: 1
+                description: Supply the bank statement for the assessed period.
+                requested_at: '2026-12-15T12:00:00Z'
+                requested_by: principal-refund-officer-a
+                state: open
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-claims/{claim}/information-requests/{number}/response:
+    post:
+      operationId: post_api_v1_refund_claims_claim_information_requests_number_response
+      tags: [Payments]
+      summary: Answer an open refund information request
+      description: The claimant answers with the evidence digest and the pause closes at the response instant, never after the pack answer window. A missing or malformed digest answers 422 evidence_required at /evidence_sha256. A request already answered or a claim in another state answers 409 invalid_state, and an unknown claim or request number answers 404.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+        - {name: number, in: path, required: true, schema: {type: integer, minimum: 1}, example: 1}
+      x-access-policy:
+        roles: [applicant, refund_officer]
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner or an agent with request_refund for the claim's tax type today answers an open information request, closing the pause. Another applicant receives 404 or 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundInformationRequestResponse' }
+            example: {evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'}
+      responses:
+        '200':
+          description: Answered information request with its closed pause
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundInformationRequest' }
+              example:
+                claim_reference: RFC-1
+                number: 1
+                description: Supply the bank statement for the assessed period.
+                requested_at: '2026-12-15T12:00:00Z'
+                requested_by: principal-refund-officer-a
+                evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                responded_at: '2026-12-16T12:00:00Z'
+                responded_by: principal-owner
+                state: responded
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/taxpayers/{taxpayer_reference}/refund-claims:
@@ -18762,6 +18853,32 @@ components:
       properties:
         decision: {type: string, enum: [approve, reject, return_for_information]}
         rationale: {type: string, description: Stored with the decision and never edited.}
+    RefundInformationRequestInput:
+      type: object
+      additionalProperties: false
+      required: [description]
+      properties:
+        description: {type: string, description: Evidence the refund officer asks the claimant to supply.}
+    RefundInformationRequestResponse:
+      type: object
+      additionalProperties: false
+      required: [evidence_sha256]
+      properties:
+        evidence_sha256: {type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the claimant's evidence.}
+    RefundInformationRequest:
+      type: object
+      additionalProperties: false
+      required: [claim_reference, number, description, requested_at, requested_by, state]
+      properties:
+        claim_reference: {type: string}
+        number: {type: integer, minimum: 1}
+        description: {type: string}
+        requested_at: {type: string, format: date-time}
+        requested_by: {type: string}
+        evidence_sha256: {type: string, description: SHA-256 digest supplied with the claimant's response.}
+        responded_at: {type: string, format: date-time}
+        responded_by: {type: string}
+        state: {type: string, enum: [open, responded]}
     RefundClaim:
       type: object
       additionalProperties: false
@@ -19589,6 +19706,7 @@ components:
         - step_up_required
         - invoice_already_claimed
         - claim_already_open
+        - information_outstanding
         - payout_account_unverified
         - payout_account_cooling_off
         - third_party_not_allowed
