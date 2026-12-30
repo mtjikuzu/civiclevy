@@ -126,11 +126,11 @@ func TestRefundWithdrawalRefusesClosedClaim(t *testing.T) {
 	postRefundAssessment(t, env, "WITHDRAW-CLOSED", -40000, refundDay, false)
 	claim := submitRefund(t, env, payout)
 	if _, err := env.payments.Exec(t.Context(), `UPDATE payments.refund_claim
-		SET state='refused', refusal_reason='refund_hold_active' WHERE reference=$1`, claim.Reference); err != nil {
+		SET state='approved', refusal_reason=NULL WHERE reference=$1`, claim.Reference); err != nil {
 		t.Fatal(err)
 	}
 	body := withdrawRefundClaim(t, env, claim.Reference, http.StatusConflict)
 	if !strings.Contains(body, "invalid_state") {
-		t.Fatalf("closed claim withdrawal = %s", body)
+		t.Fatalf("approved claim withdrawal = %s", body)
 	}
 }
