@@ -102,10 +102,10 @@ func TestPaymentsRouteHistoryGuardNamesMissingRoute(t *testing.T) {
 // history and stays false. Add the scenario beside each new Payments route.
 func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[string]bool {
 	t.Helper()
-	changes := sync.OnceValue(func() bool { return observePayoutDisputeHistory(t) })
-	refundApproval := sync.OnceValue(func() bool { return observeRefundApprovalHistory(t) })
-	refundDesk := sync.OnceValue(func() bool { return observeRefundDeskHistory(t) })
-	circuitBreaker := sync.OnceValue(func() bool { return observeCircuitBreakerHistory(t) })
+	changes := onceHistoryScenario(observePayoutDisputeHistory)
+	refundApproval := onceHistoryScenario(observeRefundApprovalHistory)
+	refundDesk := onceHistoryScenario(observeRefundDeskHistory)
+	circuitBreaker := onceHistoryScenario(observeCircuitBreakerHistory)
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                              cashOfficePaymentHistoryScenario,
 		"POST /api/v1/counter-payments":                                  observeCounterPaymentHistory,
@@ -121,18 +121,18 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/taxpayer-accounts/{}/refund-claims":                observeRefundClaimHistory,
 		"POST /api/v1/refund-claims/{}/withdrawal":                       observeRefundClaimWithdrawalHistory,
 		"POST /api/v1/refund-verifications/{}/decision":                  observeRefundVerificationHistory,
-		"POST /api/v1/refund-claims/{}/recommendation":                   func(*testing.T) bool { return refundApproval() },
-		"POST /api/v1/refund-claims/{}/decision":                         func(*testing.T) bool { return refundApproval() },
-		"POST /api/v1/refund-claims/{}/verification-outcome":             func(*testing.T) bool { return refundDesk() },
-		"POST /api/v1/refund-claims/{}/lane-override":                    func(*testing.T) bool { return refundDesk() },
-		"POST /api/v1/refund-circuit-breakers":                           func(*testing.T) bool { return circuitBreaker() },
-		"POST /api/v1/refund-circuit-breakers/{}/lift":                   func(*testing.T) bool { return circuitBreaker() },
-		"POST /api/v1/refund-circuit-breakers/{}/lift/decision":          func(*testing.T) bool { return circuitBreaker() },
+		"POST /api/v1/refund-claims/{}/recommendation":                   refundApproval,
+		"POST /api/v1/refund-claims/{}/decision":                         refundApproval,
+		"POST /api/v1/refund-claims/{}/verification-outcome":             refundDesk,
+		"POST /api/v1/refund-claims/{}/lane-override":                    refundDesk,
+		"POST /api/v1/refund-circuit-breakers":                           circuitBreaker,
+		"POST /api/v1/refund-circuit-breakers/{}/lift":                   circuitBreaker,
+		"POST /api/v1/refund-circuit-breakers/{}/lift/decision":          circuitBreaker,
 		"POST /api/v1/refund-claims/{}/information-requests":             observeRefundInformationRequestHistory,
 		"POST /api/v1/refund-claims/{}/information-requests/{}/response": observeRefundInformationResponseHistory,
 		"POST /api/v1/refund-fundings":                                   observeRefundFundingHistory,
-		"POST /api/v1/payout-accounts/{}/dispute":                        func(*testing.T) bool { return changes() },
-		"POST /api/v1/payout-accounts/{}/suspension-lift":                func(*testing.T) bool { return changes() },
+		"POST /api/v1/payout-accounts/{}/dispute":                        changes,
+		"POST /api/v1/payout-accounts/{}/suspension-lift":                changes,
 		"POST /api/v1/tills":                                             tillCreateHistoryScenario,
 		"POST /api/v1/tills/{}/sessions":                                 tillPrepareHistoryScenario,
 		"POST /api/v1/till-sessions/{}/opening":                          tillOpenHistoryScenario,
@@ -155,10 +155,24 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	for _, route := range routes {
 		key := paymentsOperationKey(route)
 		if scenario, ok := scenarios[key]; ok {
-			writes[key] = scenario(t)
+			// Release each route's stores and database slot before the next route.
+			t.Run(route.OpID, func(t *testing.T) {
+				writes[key] = scenario(t)
+			})
 		}
 	}
 	return writes
+}
+
+// Several routes can share one scenario. Keep only its result after cleanup.
+func onceHistoryScenario(scenario func(*testing.T) bool) func(*testing.T) bool {
+	var once sync.Once
+	var wrote bool
+	return func(t *testing.T) bool {
+		t.Helper()
+		once.Do(func() { wrote = scenario(t) })
+		return wrote
+	}
 }
 
 func observeRefundOperatorRegistrationHistory(t *testing.T) bool {
@@ -872,12 +886,14 @@ func providerCallbackHistoryScenario(t *testing.T) bool {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("provider callback = %d %s", rec.Code, rec.Body)
 	}
-	var rows int
-	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
-		WHERE target_kind = 'provider_event' AND action = 'provider_event_recorded'`).Scan(&rows); err != nil {
+	var events, payments int
+	if err := env.db.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE target_kind = 'provider_event' AND action = 'provider_event_recorded'),
+		count(*) FILTER (WHERE target_kind = 'payment' AND action = 'payment_cleared')
+		FROM history_record`).Scan(&events, &payments); err != nil {
 		t.Fatal(err)
 	}
-	return rows == 1
+	return events == 1 && payments == 1
 }
 
 func stateChangingPaymentsRoutes(ops map[string]specOperation) []specOperation {

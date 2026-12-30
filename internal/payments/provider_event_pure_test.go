@@ -152,6 +152,7 @@ func TestParseProviderCallbackFieldValidation(t *testing.T) {
 		{"missing reference", `{"amount":"10.00"}`, "/provider_reference", "missing"},
 		{"blank reference", `{"provider_reference":" ","amount":"10.00"}`, "/provider_reference", "missing"},
 		{"non-string reference", `{"provider_reference":1,"amount":"10.00"}`, "/provider_reference", "invalid"},
+		{"invalid channel", `{"provider_reference":"TXN-1","amount":"1","channel":false}`, "/channel", "invalid"},
 		{"missing amount", `{"provider_reference":"TXN-1"}`, "/amount", "missing"},
 		{"non-string amount", `{"provider_reference":"TXN-1","amount":10}`, "/amount", "invalid_amount"},
 		{"malformed amount", `{"provider_reference":"TXN-1","amount":"ten"}`, "/amount", "invalid_amount"},
@@ -227,5 +228,57 @@ func TestParseProviderCallbackCollectsBothIssues(t *testing.T) {
 	}
 	if validation.Issues[0].Pointer != "/provider_reference" || validation.Issues[1].Pointer != "/amount" {
 		t.Fatalf("issues = %+v", validation.Issues)
+	}
+}
+
+func TestCallbackChannelUsesActiveProviderChannels(t *testing.T) {
+	t.Parallel()
+	pack, _ := paymentTestPack(t)
+	const (
+		mobile = "example_mobile"
+		legacy = "mobile_money_legacy"
+		first  = "2026-01-01"
+		sunset = "2026-01-04"
+	)
+	for _, tc := range []struct {
+		name, code, day, want string
+	}{
+		{"effective day", legacy, first, legacy},
+		{"sunset day", legacy, sunset, ""},
+		{"replacement", "", sunset, "mobile_money"},
+		{"other provider", paymentTestChannel, first, ""},
+		{"before effective day", "", "2025-12-31", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ch, ok := callbackChannel(pack, mobile, tc.code, tc.day)
+			if ok != (tc.want != "") || ch.Code != tc.want {
+				t.Fatalf("channel = %q, found=%v, want %q", ch.Code, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestCallbackPaymentUsesVerifiedOrderAndPayer(t *testing.T) {
+	t.Parallel()
+	pack, c := paymentTestPack(t)
+	ref := paymentReferenceFor(t, pack, 25)
+	event := providerEvent{
+		Provider: paymentTestProvider, ReceivedAt: c.Now(),
+		parsedProviderCallback: parsedProviderCallback{
+			ProviderReference: paymentTestProvRef, AmountMinor: 100,
+			PaymentReference: ref, PayerReference: paymentTestPayer,
+		},
+	}
+	cmd, err := callbackPaymentCommand(pack, event)
+	if err != nil || !cmd.cleared || cmd.value.PaymentReference != ref ||
+		cmd.value.PayerReference != paymentTestPayer || cmd.value.ValueOn != paymentTestDay {
+		t.Fatalf("callback payment = %+v, err=%v", cmd, err)
+	}
+	event.PaymentReference = wrongCheckDigit(ref)
+	event.PayerReference = ""
+	cmd, err = callbackPaymentCommand(pack, event)
+	if err != nil || cmd.value.PaymentReference != "" || cmd.value.PayerReference != paymentTestProvRef {
+		t.Fatalf("untargeted payment = %+v, err=%v", cmd, err)
 	}
 }

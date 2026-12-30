@@ -2492,8 +2492,20 @@ whole as one `provider_event` for its provider and `provider_reference`. The
 first delivery records it and answers `200` with the receipt. Repeating the
 same provider reference with identical content returns the first receipt; the
 same reference with different content, including another amount, answers `409`
-with `payment_reference_conflict`. The route only commits the event and does no
-other work.
+with `payment_reference_conflict`.
+
+The first delivery also records a payment with the local receipt day as its
+value date. The optional `channel` selects an active channel for this provider.
+If omitted, the first active channel in pack order applies. If none matches,
+the route returns `409` with `channel_not_allowed` and stores nothing.
+The payment uses the channel's bank account and the supplied `payer_reference`,
+which defaults to `provider_reference`.
+
+When `callbackClears` is true, the payment clears immediately and its evidence
+carries `provider_reference` as the bank entry reference. Otherwise it stays
+`received` until cleared. Only a verified `payment_reference` can identify an
+order. If the reference is missing, invalid or unknown, Accounting holds the
+cleared amount in suspense.
 
 ## Accounting report snapshots
 

@@ -41,11 +41,14 @@ const (
 	callbackTimestampPointer = "/timestamp"
 )
 
-// ProviderCallbackRequest names the fields every provider callback carries.
+// ProviderCallbackRequest names the callback fields used to record a payment.
 // Providers may include further fields; the whole body is stored.
 type ProviderCallbackRequest struct {
 	ProviderReference string `json:"provider_reference"`
 	Amount            string `json:"amount"`
+	Channel           string `json:"channel,omitempty"`
+	PaymentReference  string `json:"payment_reference,omitempty"`
+	PayerReference    string `json:"payer_reference,omitempty"`
 }
 
 // ProviderCallbackReceipt is the answer to one accepted provider callback.
@@ -57,20 +60,21 @@ type ProviderCallbackReceipt struct {
 }
 
 type providerEvent struct {
-	Provider          string
-	ProviderReference string
-	AmountMinor       int64
-	ContentSHA256     string
-	Body              []byte
-	Signature         string
-	SignedAt          time.Time
-	ReceivedAt        time.Time
+	parsedProviderCallback
+	Provider      string
+	ContentSHA256 string
+	Signature     string
+	SignedAt      time.Time
+	ReceivedAt    time.Time
 }
 
 type parsedProviderCallback struct {
 	ProviderReference string
 	AmountMinor       int64
 	CanonicalBody     []byte
+	Channel           string
+	PaymentReference  string
+	PayerReference    string
 }
 
 type callbackValidationError struct {
@@ -154,11 +158,23 @@ func parseProviderCallback(body []byte, pack *countrypack.Pack) (parsedProviderC
 		return parsedProviderCallback{}, err
 	}
 	issues, reference, amountMinor := validateCallbackFields(object, pack)
+	rawChannel, supplied := object["channel"]
+	channel, _ := rawChannel.(string)
+	if supplied && strings.TrimSpace(channel) == "" {
+		issues = append(issues, api.FieldError{
+			Pointer: paymentChannelPointer, Reason: callbackReasonInvalid,
+			Detail: "Supply a channel code.",
+		})
+	}
 	if len(issues) > 0 {
 		return parsedProviderCallback{}, &callbackValidationError{Issues: issues}
 	}
+	paymentRef, _ := object["payment_reference"].(string)
+	payer, _ := object["payer_reference"].(string)
 	return parsedProviderCallback{
 		ProviderReference: reference, AmountMinor: amountMinor, CanonicalBody: canonical,
+		Channel: strings.TrimSpace(channel), PaymentReference: strings.TrimSpace(paymentRef),
+		PayerReference: strings.TrimSpace(payer),
 	}, nil
 }
 
