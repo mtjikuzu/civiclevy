@@ -137,7 +137,7 @@ func TestDecodeTouristClaimBatchRow(t *testing.T) {
 	}
 }
 
-func TestTouristClaimBatchSmallHelpers(t *testing.T) {
+func TestTouristClaimBatchTokenAndDigestHelpers(t *testing.T) {
 	t.Parallel()
 	if touristClaimBatchStatusLink("batch-1") != "/api/v1/tourist-claim-batches/batch-1" {
 		t.Fatal("status link is wrong")
@@ -148,26 +148,35 @@ func TestTouristClaimBatchSmallHelpers(t *testing.T) {
 	if digest := touristClaimBatchDigest([]byte("x")); len(digest) != 64 || digest != touristClaimBatchDigest([]byte("x")) {
 		t.Fatalf("digest = %q", digest)
 	}
+	var req TouristClaimRequest
+	if err := json.Unmarshal([]byte(batchTestClaimJSON), &req); err != nil || len(req.Invoices) != 1 {
+		t.Fatalf("fixture claim = %+v %v", req, err)
+	}
+}
+
+func TestTouristClaimBatchIssueAndCheckpointHelpers(t *testing.T) {
+	t.Parallel()
 	if got := nonNilIssues(nil); got == nil || len(got) != 0 {
 		t.Fatalf("nonNilIssues(nil) = %#v", got)
 	}
 	if got := nonNilIssues([]api.FieldError{}); got == nil || len(got) != 0 {
 		t.Fatalf("nonNilIssues(empty) = %#v", got)
 	}
-	if id, err := parseBatchCheckpoint(""); err != nil || id != 0 {
-		t.Fatalf("empty checkpoint = %d %v", id, err)
-	}
-	if id, err := parseBatchCheckpoint("42"); err != nil || id != 42 {
-		t.Fatalf("checkpoint = %d %v", id, err)
-	}
-	for _, bad := range []string{"bad", "-1"} {
-		if _, err := parseBatchCheckpoint(bad); err == nil {
-			t.Fatalf("bad checkpoint %q accepted", bad)
+	for _, tc := range []struct {
+		checkpoint string
+		want       int64
+		wantErr    bool
+	}{
+		{"", 0, false},
+		{"42", 42, false},
+		{"bad", 0, true},
+		{"-1", 0, true},
+	} {
+		got, err := parseBatchCheckpoint(tc.checkpoint)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Fatalf("parseBatchCheckpoint(%q) = %d, %v; want %d, error=%t",
+				tc.checkpoint, got, err, tc.want, tc.wantErr)
 		}
-	}
-	var req TouristClaimRequest
-	if err := json.Unmarshal([]byte(batchTestClaimJSON), &req); err != nil || len(req.Invoices) != 1 {
-		t.Fatalf("fixture claim = %+v %v", req, err)
 	}
 }
 
