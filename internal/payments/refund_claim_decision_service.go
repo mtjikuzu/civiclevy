@@ -29,7 +29,6 @@ type refundDecisionState struct {
 	decision  string
 	rationale string
 	decisions []refundClaimDecision
-	progress  approval.Progress
 	role      string
 	now       time.Time
 }
@@ -243,7 +242,7 @@ func (s refundClaims) prepareDecision(ctx context.Context, tx pgx.Tx,
 		return state, domain.NewForbidden(domain.ReasonRoleNotInBand,
 			approvalRolesPointer, refundDecisionRoleDetail)
 	}
-	state.decisions, state.progress, state.role = decisions, progress, progress.NextRole
+	state.decisions, state.role = decisions, progress.NextRole
 	state.now = s.clock.Now().UTC().Truncate(time.Microsecond)
 	return state, nil
 }

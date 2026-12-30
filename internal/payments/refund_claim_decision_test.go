@@ -33,7 +33,6 @@ type refundApprovalRuntime struct {
 	pack     *countrypack.Pack
 	clock    clock.Clock
 	handler  http.Handler
-	ledger   *reservationLedger
 	consumer *AnswerConsumer
 	payout   string
 }
@@ -57,7 +56,7 @@ func newRefundApprovalRuntime(t *testing.T, amount string, held bool) *refundApp
 	h := NewRefundClaimHandler(svc.store, svc.pack, svc.clock, registry, ledger)
 	return &refundApprovalRuntime{
 		store: svc.store, pack: svc.pack, clock: svc.clock, handler: h,
-		ledger: ledger, payout: account.Reference,
+		payout:   account.Reference,
 		consumer: NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock)),
 	}
 }
