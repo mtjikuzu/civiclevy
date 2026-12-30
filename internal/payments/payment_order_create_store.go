@@ -146,6 +146,8 @@ func (h paymentOrderHandler) createOrder(ctx context.Context, actor auth.Princip
 		return h.createPlanOrder(ctx, actor, requestID, req, now)
 	case PaymentOrderKindNonTax:
 		return h.createNonTaxOrder(ctx, actor, requestID, req, now)
+	case PaymentOrderKindAccount:
+		return h.createAccountOrder(ctx, actor, requestID, req, now)
 	default:
 		return h.createAdvanceOrder(ctx, actor, requestID, req, now)
 	}

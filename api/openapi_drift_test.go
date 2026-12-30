@@ -899,6 +899,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CreatePaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CreatePaymentOrderRequest{}), []string{"kind"}},
 		"PaymentOrderLineInput":                 {reflect.TypeOf(paymentsmodule.PaymentOrderLineInput{}), []string{"liability_reference", "amount"}},
 		"PayPaymentOrderRequest":                {reflect.TypeOf(paymentsmodule.PayPaymentOrderRequest{}), []string{"channel", "bank_account", "value_date"}},
+		"CancelPaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CancelPaymentOrderRequest{}), []string{"reason"}},
 		"PlanRequest":                           {reflect.TypeOf(paymentsmodule.PlanRequest{}), []string{"track", "instalments", "method", "down_payment"}},
 		"PlanSubmissionRequest":                 {reflect.TypeOf(paymentsmodule.PlanSubmissionRequest{}), nil},
 		"PlanDecisionRequest":                   {reflect.TypeOf(paymentsmodule.PlanDecisionRequest{}), []string{"decision"}},
@@ -1210,12 +1211,14 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.RefundInformationRequestStateResponded,
 	})
 	assertEnum(t, spec, "PaymentOrder", "state", []string{
-		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,
-		paymentsmodule.PaymentOrderStateCancelled,
+		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePartPaid,
+		paymentsmodule.PaymentOrderStatePaid, paymentsmodule.PaymentOrderStateCancelled,
+		paymentsmodule.PaymentOrderStateExpired,
 	})
 	assertEnum(t, spec, "PaymentReferenceLookup", "state", []string{
-		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,
-		paymentsmodule.PaymentOrderStateCancelled,
+		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePartPaid,
+		paymentsmodule.PaymentOrderStatePaid, paymentsmodule.PaymentOrderStateCancelled,
+		paymentsmodule.PaymentOrderStateExpired,
 	})
 	assertEnum(t, spec, "PaymentReferenceLookup", "amount_rule", []string{
 		countrypack.AmountRuleExact, countrypack.AmountRulePartialAllowed, countrypack.AmountRuleOpen,

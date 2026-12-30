@@ -44,7 +44,7 @@ var paymentOrderWriteAccess = httproute.Access{
 	Ownership:         paymentOrderAccessScope,
 	Office:            accessNone,
 	RequiresPrincipal: true,
-	Description:       "The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan, advance or non-tax payment order. Unknown kinds, liabilities, revenue codes and line amounts return 422; a liability not open or a plan not payable returns 409.",
+	Description:       "The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan, advance, account or non-tax payment order. Unknown kinds, liabilities, revenue codes and line amounts return 422; an unknown account returns 404; a liability not open or a plan not payable returns 409.",
 }
 
 // PaymentOrderOption configures optional payment order dependencies.
@@ -55,12 +55,18 @@ func WithPaymentOrderPlanFacts(facts PaymentOrderPlanFacts) PaymentOrderOption {
 	return func(h *paymentOrderHandler) { h.plans = facts }
 }
 
+// WithPaymentOrderAccountFacts supplies the Accounting account facts used for account orders.
+func WithPaymentOrderAccountFacts(facts PaymentOrderAccountFacts) PaymentOrderOption {
+	return func(h *paymentOrderHandler) { h.accounts = facts }
+}
+
 type paymentOrderHandler struct {
 	db       *Store
 	pack     *countrypack.Pack
 	clock    clock.Clock
 	registry RegistryFacts
 	plans    PaymentOrderPlanFacts
+	accounts PaymentOrderAccountFacts
 	writer   *audit.Writer
 }
 
@@ -77,9 +83,11 @@ func NewPaymentOrderHandler(db *Store, pack *countrypack.Pack, c clock.Clock,
 	}
 	create := idempotency.New(db).Handler(http.HandlerFunc(h.handleCreate))
 	pay := idempotency.New(db).Handler(http.HandlerFunc(h.handlePay))
+	cancel := idempotency.New(db).Handler(http.HandlerFunc(h.handleCancel))
 	mux := httproute.NewMux()
 	mux.Handle(PaymentOrdersPath, h.guardPost(createOrderRole, create.ServeHTTP), httproute.POST(paymentOrderWriteAccess))
 	mux.Handle(PaymentOrderPaymentPath, h.guardPost(payOrderRole, pay.ServeHTTP), httproute.POST(paymentOrderPayAccess))
+	mux.Handle(PaymentOrderCancellationPath, h.guardPost(cancelOrderRole, cancel.ServeHTTP), httproute.POST(paymentOrderCancelAccess))
 	mux.Handle(PaymentOrderPath, h.handleGet, httproute.GET(paymentOrderReadAccess))
 	mux.Handle(AccountPaymentOrdersPath, h.handleList, httproute.GET(paymentOrderReadAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {

@@ -38,13 +38,14 @@ func TestNormalizeCreatePaymentOrder(t *testing.T) {
 
 func TestValidatePaymentOrderKind(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance, PaymentOrderKindNonTax} {
+	for _, kind := range []string{PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance,
+		PaymentOrderKindAccount, PaymentOrderKindNonTax} {
 		got, issues := validatePaymentOrderKind(kind)
 		if got != kind || len(issues) != 0 {
 			t.Fatalf("kind %q = %q, %+v", kind, got, issues)
 		}
 	}
-	for _, kind := range []string{"", "liability", "account", "unknown"} {
+	for _, kind := range []string{"", "liability", "unknown"} {
 		if _, issues := validatePaymentOrderKind(kind); len(issues) != 1 ||
 			issues[0].Pointer != orderKindPointer || issues[0].Reason != reasonOrderKindUnknown {
 			t.Fatalf("kind %q issues = %+v", kind, issues)

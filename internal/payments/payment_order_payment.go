@@ -78,7 +78,7 @@ func nonTaxOrderPayable(order storedPaymentOrder, today string) error {
 		return domain.NewConflict(domain.ReasonNotAllowed, orderKindPointer,
 			"Only a non-tax order can be paid here.")
 	}
-	if order.State != PaymentOrderStateIssued {
+	if !paymentOrderCanMove(order.State, PaymentOrderStatePaid) {
 		return domain.NewConflict(domain.ReasonOrderClosed, orderStatePointer,
 			"The payment order is closed.")
 	}
@@ -218,7 +218,7 @@ func (h paymentOrderHandler) payOrderTx(ctx context.Context, tx pgx.Tx,
 	row.State = PaymentOrderStatePaid
 	row.Revision++
 	row.UpdatedAt = command.at
-	if err := updatePaymentOrderPaid(ctx, tx, row); err != nil {
+	if err := updatePaymentOrderState(ctx, tx, row); err != nil {
 		return err
 	}
 	*view, err = row.view(h.pack.FractionalDigits)

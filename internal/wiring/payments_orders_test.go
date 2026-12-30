@@ -5,9 +5,12 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/accounting"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
+	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 )
 
 func TestPaymentOrderRoutesWiring(t *testing.T) {
@@ -26,8 +29,8 @@ func TestPaymentOrderRoutesWiring(t *testing.T) {
 	if routes := paymentOrderRoutes(new(store.Store), nil, pack, c, nil); routes != nil {
 		t.Fatalf("nil registry routes = %v", routes)
 	}
-	if routes := paymentOrderRoutes(new(store.Store), new(store.Store), pack, c, registry); len(routes) != 4 {
-		t.Fatalf("payment order routes = %d, want 4", len(routes))
+	if routes := paymentOrderRoutes(new(store.Store), new(store.Store), pack, c, registry); len(routes) != 5 {
+		t.Fatalf("payment order routes = %d, want 5", len(routes))
 	}
 }
 
@@ -84,5 +87,45 @@ func TestPaymentOrderPlanFactsAdapter(t *testing.T) {
 	}
 	if empty := paymentsPlanInstalments(nil); len(empty) != 0 {
 		t.Fatalf("empty plan instalments = %+v", empty)
+	}
+}
+
+func TestPaymentOrderAccountFactsAdapter(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var facts paymentOrderAccountFacts
+	if _, err := facts.PaymentOrderAccount(ctx, "ACC-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled account facts = %v", err)
+	}
+	if _, err := facts.PaymentOrderAccount(t.Context(), "ACC-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("account facts without a store = %v", err)
+	}
+	_, pack := wiringPack(t)
+	base := storetest.MigratedURL(t)
+	ledger, err := OpenAccountingStore(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(ledger.Close)
+	if err := ledger.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var account accounting.TaxpayerAccount
+	err = ledger.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		var openErr error
+		account, openErr = accounting.FindOrOpenAccount(ctx, tx, pack,
+			accounting.AccountKey{Registration: "REG-1", TaxType: "vat", Currency: pack.Currency}, "TP-1")
+		return openErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts = paymentOrderAccountFacts{query: accounting.AccountReferenceQuery{Store: ledger}}
+	got, err := facts.PaymentOrderAccount(t.Context(), account.Reference)
+	if err != nil || got.AccountReference != account.Reference ||
+		got.RegistrationReference != "REG-1" || got.TaxpayerReference != "TP-1" ||
+		got.TaxType != "vat" || got.Currency != pack.Currency {
+		t.Fatalf("account fact = %+v, %v", got, err)
 	}
 }

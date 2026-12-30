@@ -23,18 +23,41 @@ const (
 	PaymentOrderKindComposed  = countrypack.OrderKindComposed
 	PaymentOrderKindPlan      = countrypack.OrderKindPlan
 	PaymentOrderKindAdvance   = countrypack.OrderKindAdvance
+	PaymentOrderKindAccount   = countrypack.OrderKindAccount
 	PaymentOrderKindNonTax    = countrypack.OrderKindNonTax
 
 	PaymentOrderStateIssued    = "issued"
+	PaymentOrderStatePartPaid  = "part_paid"
 	PaymentOrderStatePaid      = "paid"
 	PaymentOrderStateCancelled = "cancelled"
+	PaymentOrderStateExpired   = "expired"
 
 	PaymentOrderIssuedAction      = "payment_order_issued"
+	PaymentOrderCancelledAction   = "payment_order_cancelled"
+	PaymentOrderExpiredAction     = "payment_order_expired"
 	PaymentOrderIssuedType        = paymentcontract.TypePrefix + PaymentOrderIssuedAction
 	SchemaPaymentOrderIssued      = "PaymentOrderIssued"
 	paymentOrderNumberPadding     = "%05d"
 	paymentOrderIssuedEventPrefix = "payment-order-issued:"
+	paymentOrderAccountKindIndex  = "payment_order_account_kind_idx"
 )
+
+// paymentOrderMoves lists the states each payment order state may move to.
+var paymentOrderMoves = map[string][]string{
+	PaymentOrderStateIssued: {
+		PaymentOrderStatePaid, PaymentOrderStateCancelled, PaymentOrderStateExpired,
+	},
+	PaymentOrderStatePartPaid: {PaymentOrderStateExpired},
+}
+
+func paymentOrderCanMove(from, to string) bool {
+	for _, candidate := range paymentOrderMoves[from] {
+		if candidate == to {
+			return true
+		}
+	}
+	return false
+}
 
 // PaymentOrder is one payment order for a liability, several liabilities, a
 // plan, an advance period or non-tax revenue.
@@ -331,7 +354,7 @@ func insertPaymentOrder(ctx context.Context, tx pgx.Tx, row storedPaymentOrder) 
 	return nil
 }
 
-func updatePaymentOrderPaid(ctx context.Context, tx pgx.Tx, row storedPaymentOrder) error {
+func updatePaymentOrderState(ctx context.Context, tx pgx.Tx, row storedPaymentOrder) error {
 	tag, err := tx.Exec(ctx, `UPDATE `+paymentOrderTable+`
 		SET state = $2, revision = $3, updated_at = $4
 		WHERE reference = $1 AND revision = $5`,
