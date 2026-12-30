@@ -54,7 +54,7 @@ func (scope templateScope) modules() []module {
 	}
 }
 
-// TemplateName identifies a sealed database by its migrations and runtime grants.
+// TemplateName identifies a sealed database by all its embedded migrations.
 func TemplateName() (string, error) {
 	return allModules.name()
 }
@@ -75,9 +75,7 @@ func templateName(registry string, modules []module) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("digest %s: %w", m.schema, err)
 		}
-		// Applying missing grants on a clone marks its schema dirty and
-		// forces the pool to replace it after each test.
-		_, _ = fmt.Fprintf(h, "%s:%s:%q\n", m.schema, digest, m.grants)
+		_, _ = fmt.Fprintf(h, "%s:%s\n", m.schema, digest)
 	}
 	_, _ = fmt.Fprintln(h, "layout:no-non-unique-indexes+accounting-core-access+payments-core-access+compacted+estimates-reset")
 	return fmt.Sprintf("%s%x", templatePrefix, h.Sum(nil)[:12]), nil
