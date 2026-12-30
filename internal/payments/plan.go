@@ -20,6 +20,7 @@ import (
 // Plan request API paths.
 const (
 	PlansPath          = "/api/v1/taxpayer-accounts/{account}/plans"
+	TaxpayerPlansPath  = "/api/v1/taxpayers/{taxpayer_reference}/plans"
 	PlanPath           = "/api/v1/plans/{plan}"
 	PlanSubmissionPath = "/api/v1/plans/{plan}/submission"
 	PlanDecisionPath   = "/api/v1/plans/{plan}/decision"
@@ -33,23 +34,31 @@ const (
 	PlanStateApproved        = "approved"
 	PlanStateActivating      = "activating"
 	PlanStateActive          = "active"
+	PlanStateInGrace         = "in_grace"
+	PlanStateCompleted       = "completed"
+	PlanStateTerminated      = "terminated"
 	PlanStateRejected        = "rejected"
 	PlanStateWithdrawn       = "withdrawn"
 
 	PlanDecisionApprove = "approve"
 	PlanDecisionReject  = "reject"
 
-	PlanApprovedAction = "plan_approved"
-	PlanApprovedType   = paymentcontract.TypePrefix + PlanApprovedAction
-	SchemaPlanApproved = "PlanApproved"
-	PlanRejectedAction = "plan_rejected"
-	PlanRejectedType   = paymentcontract.TypePrefix + PlanRejectedAction
-	SchemaPlanRejected = "PlanRejected"
+	PlanApprovedAction  = "plan_approved"
+	PlanApprovedType    = paymentcontract.TypePrefix + PlanApprovedAction
+	SchemaPlanApproved  = "PlanApproved"
+	PlanRejectedAction  = "plan_rejected"
+	PlanRejectedType    = paymentcontract.TypePrefix + PlanRejectedAction
+	SchemaPlanRejected  = "PlanRejected"
+	PlanCompletedAction = "plan_completed"
+	PlanCompletedType   = paymentcontract.TypePrefix + PlanCompletedAction
+	SchemaPlanCompleted = "PlanCompleted"
 
 	PlanActivatedAction = "plan_activated"
 	SchemaPlanActivated = "PlanActivated"
 	PlanBookedAction    = "plan_booked"
 	SchemaPlanBooked    = "PlanBooked"
+	PlanSettledAction   = "plan_settled"
+	SchemaPlanSettled   = "PlanSettled"
 
 	planApprovalKind    = "plan"
 	planTargetKind      = planApprovalKind
@@ -89,6 +98,7 @@ const (
 	planActionActivating = "plan_activating"
 	planActionActivated  = PlanActivatedAction
 	planActionFailed     = "plan_activation_refused"
+	planActionCompleted  = PlanCompletedAction
 )
 
 // Plan history field names.
@@ -159,6 +169,7 @@ type Plan struct {
 	DecidedBy                     domain.PrincipalID `json:"decided_by,omitempty"`
 	RejectionReason               string             `json:"rejection_reason,omitempty"`
 	RefusalReason                 string             `json:"refusal_reason,omitempty"`
+	AcceleratedAmount             string             `json:"accelerated_amount,omitempty"`
 	CoveredLiabilities            []PlanCover        `json:"covered_liabilities"`
 	Schedule                      []PlanInstalment   `json:"schedule"`
 	InstalmentLiabilityReferences []string           `json:"instalment_liability_references,omitempty"`
@@ -176,12 +187,15 @@ type PlanCover struct {
 	OpenByComponent    map[string]string `json:"open_by_component"`
 }
 
-// PlanInstalment is one pinned instalment of a saved schedule.
+// PlanInstalment is one pinned instalment of a saved schedule. The Liability
+// reference and settlement State are filled on plan reads once booked.
 type PlanInstalment struct {
-	Number   int    `json:"number"`
-	DueDate  string `json:"due_date"`
-	Capital  string `json:"capital"`
-	Interest string `json:"interest"`
+	Number             int    `json:"number"`
+	DueDate            string `json:"due_date"`
+	Capital            string `json:"capital"`
+	Interest           string `json:"interest"`
+	LiabilityReference string `json:"liability_reference,omitempty"`
+	State              string `json:"state,omitempty"`
 }
 
 // PlanApproved announces a plan contract with its pinned cover and schedule.
@@ -210,6 +224,17 @@ type PlanRejected struct {
 	AccountReference  string `json:"account_reference"`
 	TaxpayerReference string `json:"taxpayer_reference"`
 	Reason            string `json:"reason"`
+}
+
+// PlanCompleted announces that a plan settled and completed.
+type PlanCompleted struct {
+	domain.PayloadSchema
+	Reference             string `json:"reference"`
+	AccountReference      string `json:"account_reference"`
+	RegistrationReference string `json:"registration_reference"`
+	TaxpayerReference     string `json:"taxpayer_reference"`
+	TaxType               string `json:"tax_type"`
+	Currency              string `json:"currency"`
 }
 
 type validatedPlanRequest struct {
@@ -364,6 +389,11 @@ func planStateTransition(state, action string) (string, error) {
 		return planNextState(state, PlanStateActivating, PlanStateActive)
 	case planActionFailed:
 		return planNextState(state, PlanStateActivating, PlanStateDraft)
+	case planActionCompleted:
+		if state != PlanStateActive && state != PlanStateInGrace {
+			return "", planInvalidState()
+		}
+		return PlanStateCompleted, nil
 	default:
 		return "", planInvalidState()
 	}
@@ -407,6 +437,15 @@ func planRejectedPayload(plan Plan) PlanRejected {
 		PayloadSchema: domain.VersionOne(SchemaPlanRejected),
 		Reference:     plan.Reference, AccountReference: plan.AccountReference,
 		TaxpayerReference: plan.TaxpayerReference, Reason: plan.RejectionReason,
+	}
+}
+
+func planCompletedPayload(plan Plan) PlanCompleted {
+	return PlanCompleted{
+		PayloadSchema: domain.VersionOne(SchemaPlanCompleted),
+		Reference:     plan.Reference, AccountReference: plan.AccountReference,
+		RegistrationReference: plan.RegistrationReference,
+		TaxpayerReference:     plan.TaxpayerReference, TaxType: plan.TaxType, Currency: plan.Currency,
 	}
 }
 

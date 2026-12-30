@@ -892,6 +892,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/refund-operators` | `post_api_v1_refund_operators` |
 | GET | `/api/v1/refund-operators/{operator}` | `get_api_v1_refund_operators_operator` |
 | POST | `/api/v1/taxpayer-accounts/{account}/plans` | `post_api_v1_taxpayer_accounts_account_plans` |
+| GET | `/api/v1/taxpayers/{taxpayer_reference}/plans` | `get_api_v1_taxpayers_taxpayer_reference_plans` |
 | GET | `/api/v1/plans/{plan}` | `get_api_v1_plans_plan` |
 | POST | `/api/v1/plans/{plan}/submission` | `post_api_v1_plans_plan_submission` |
 | POST | `/api/v1/plans/{plan}/decision` | `post_api_v1_plans_plan_decision` |
@@ -2146,6 +2147,18 @@ reference per instalment: the plan becomes `active` and keeps those
 references in schedule order. If the ledger refuses activation, the plan
 returns to `draft` with `refusal_reason` set so a new simulation can be drawn
 up. A plan with a down payment due stays `approved` for that step.
+
+When the ledger reports the last instalment settled through `plan_settled`, an
+active or in-grace plan becomes `completed` and Payments publishes
+`plan_completed` once.
+
+`GET /api/v1/taxpayers/{taxpayer_reference}/plans` lists the taxpayer's plans
+with each schedule instalment's liability reference and settlement state, the
+total original amount settled, the next due day while an instalment remains
+open, and the accelerated amount for a terminated plan. The owner, an agent
+with a current `request_plan` mandate for the taxpayer, or Payments staff may
+read the list; another applicant receives `404` and an insufficient mandate
+returns `403` `mandate_action_missing`.
 
 ## Payment report snapshots
 

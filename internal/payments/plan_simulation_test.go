@@ -28,17 +28,30 @@ const (
 
 type planLedgerFake struct {
 	LedgerFacts
-	facts   PlanFacts
-	err     error
-	calls   int
-	account string
-	cutoff  time.Time
+	facts          PlanFacts
+	err            error
+	calls          int
+	account        string
+	cutoff         time.Time
+	instalments    map[string][]PlanInstalmentFact
+	instalmentsErr error
+	instalmentRefs []string
 }
 
 func (f *planLedgerFake) PlanFacts(_ context.Context, account string, cutoff time.Time) (PlanFacts, error) {
 	f.calls++
 	f.account, f.cutoff = account, cutoff
 	return f.facts, f.err
+}
+
+func (f *planLedgerFake) PlanInstalments(_ context.Context,
+	planReference string,
+) ([]PlanInstalmentFact, error) {
+	f.instalmentRefs = append(f.instalmentRefs, planReference)
+	if f.instalmentsErr != nil {
+		return nil, f.instalmentsErr
+	}
+	return f.instalments[planReference], nil
 }
 
 type planFilingFake struct {

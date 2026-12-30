@@ -18,6 +18,13 @@ var planOwnerAccess = httproute.Access{
 	RequiresPrincipal: true, Description: planOwnerAccessDescription,
 }
 
+var planListAccess = httproute.Access{
+	Roles: []string{}, Ownership: accessOwnerOrStaff, Office: accessNone,
+	RequiresPrincipal: true,
+	Description: "The taxpayer owner, an agent with a current request_plan mandate for the taxpayer, " +
+		"or Payments staff may list a taxpayer's plans. Another applicant receives 404.",
+}
+
 const planDecisionAccessDescription = "An officer holding the next banded-review role decides a plan awaiting approval. The requester, including the officer who requested the plan, receives 403 maker_is_approver and a caller outside the review role receives 403 role_not_in_band."
 
 var planDecisionAccess = httproute.Access{
@@ -35,6 +42,7 @@ func NewPlanHandler(svc *PlanService) http.Handler {
 	h := planHandler{svc: svc}
 	mux := httproute.NewMux()
 	mux.Handle(PlansPath, h.handleCreate, httproute.POST(planOwnerAccess))
+	mux.Handle(TaxpayerPlansPath, h.handleList, httproute.GET(planListAccess))
 	mux.Handle(PlanPath, h.handleGet, httproute.GET(planOwnerAccess))
 	mux.Handle(PlanSubmissionPath, h.handleSubmit, httproute.POST(planOwnerAccess))
 	mux.Handle(PlanDecisionPath, h.handleDecision, httproute.POST(planDecisionAccess))
@@ -83,6 +91,20 @@ func (h planHandler) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Location", "/api/v1/plans/"+plan.Reference)
 	writePayoutJSON(w, http.StatusCreated, plan)
+}
+
+func (h planHandler) handleList(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.prepare(w, r, http.MethodGet)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	plans, err := h.svc.ListByTaxpayer(ctx, actor, api.RequestID(ctx), r.PathValue("taxpayer_reference"))
+	if err != nil {
+		writePlanSimulationError(w, r, err)
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, plans)
 }
 
 func (h planHandler) handleGet(w http.ResponseWriter, r *http.Request) {

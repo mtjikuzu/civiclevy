@@ -7042,6 +7042,69 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/taxpayers/{taxpayer_reference}/plans:
+    get:
+      operationId: get_api_v1_taxpayers_taxpayer_reference_plans
+      tags: [Payments]
+      summary: List a taxpayer's instalment plans
+      description: Returns each plan for the taxpayer with its schedule and each instalment's settlement state, the total settled amount, the next due day while an instalment remains, and the accelerated amount for a terminated plan. The owner, an agent with a current request_plan mandate for the taxpayer, or Payments staff may read the list; another applicant receives 404 and an insufficient mandate returns 403 mandate_action_missing.
+      parameters:
+        - { name: taxpayer_reference, in: path, required: true, schema: { type: string }, example: TP-EXAMPLE }
+      x-access-policy:
+        roles: []
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an agent with a current request_plan mandate for the taxpayer, or Payments staff may list a taxpayer's plans. Another applicant receives 404.
+      responses:
+        '200':
+          description: Plans with their schedule, settlement progress, next due day and accelerated amount
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PlanSummary' }
+              example:
+                - reference: plan-example1234
+                  account_reference: ACC-1
+                  registration_reference: CLREG-0000000000000001
+                  taxpayer_reference: TP-1
+                  tax_type: vat
+                  currency: example
+                  track: standard
+                  instalments: 10
+                  method: annuity
+                  arrears: '5000.00'
+                  down_payment: '0.00'
+                  not_yet_due: '0.00'
+                  accepted_terms: true
+                  terms_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                  state: active
+                  maker: principal-applicant-1
+                  approved_by_system: true
+                  covered_liabilities:
+                    - liability_reference: LIAB-1
+                      due_date: '2026-03-01'
+                      amount: '5000.00'
+                      down_payment: '0.00'
+                      open_by_component: { TAXLB: '5000.00' }
+                  schedule:
+                    - number: 1
+                      due_date: '2027-01-29'
+                      capital: '437.27'
+                      interest: '41.67'
+                      liability_reference: LIAB-PLAN-1
+                      state: settled
+                  settled: '478.94'
+                  next_due_day: '2027-02-28'
+                  revision: 4
+                  created_at: '2026-12-15T12:00:00Z'
+                  updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/refund-claims/{claim}/verification-outcome:
     post:
       operationId: post_api_v1_refund_claims_claim_verification_outcome
@@ -19554,12 +19617,13 @@ components:
         accepted_terms: { type: boolean }
         acceptance_evidence_sha256: { type: string, description: Digest of the evidence of the taxpayer's acceptance when an officer requested the plan. }
         terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
-        state: { type: string, enum: [draft, pending_approval, approved, activating, active, rejected, withdrawn] }
+        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, completed, terminated, rejected, withdrawn] }
         maker: { type: string }
         approved_by_system: { type: boolean }
         decided_by: { type: string }
         rejection_reason: { type: string }
         refusal_reason: { type: string, description: 'Reason the ledger refused to activate the plan, shown on the returned draft.' }
+        accelerated_amount: { type: string, description: Unpaid capital accelerated when the plan was terminated. }
         covered_liabilities:
           type: array
           items: { $ref: '#/components/schemas/PlanCover' }
@@ -19594,6 +19658,50 @@ components:
         due_date: { type: string, format: date }
         capital: { type: string }
         interest: { type: string }
+        liability_reference: { type: string, description: Booked liability reference when the plan is active. }
+        state: { type: string, enum: [scheduled, open, settled, unwound], description: Settlement state on a plan read. }
+    PlanSummary:
+      type: object
+      required: [reference, account_reference, registration_reference, taxpayer_reference, tax_type, currency, track, instalments, method, arrears, down_payment, not_yet_due, accepted_terms, terms_sha256, state, maker, approved_by_system, covered_liabilities, schedule, settled, revision, created_at, updated_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string }
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        taxpayer_reference: { type: string }
+        tax_type: { type: string }
+        currency: { type: string }
+        track: { type: string }
+        instalments: { type: integer, minimum: 1 }
+        method: { type: string }
+        arrears: { type: string }
+        down_payment: { type: string }
+        not_yet_due: { type: string }
+        accepted_terms: { type: boolean }
+        acceptance_evidence_sha256: { type: string, description: Digest of the evidence of the taxpayer's acceptance when an officer requested the plan. }
+        terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
+        state: { type: string, enum: [draft, pending_approval, approved, activating, active, in_grace, completed, terminated, rejected, withdrawn] }
+        maker: { type: string }
+        approved_by_system: { type: boolean }
+        decided_by: { type: string }
+        rejection_reason: { type: string }
+        refusal_reason: { type: string, description: 'Reason the ledger refused to activate the plan, shown on the returned draft.' }
+        accelerated_amount: { type: string, description: Unpaid capital accelerated when the plan was terminated. }
+        covered_liabilities:
+          type: array
+          items: { $ref: '#/components/schemas/PlanCover' }
+        schedule:
+          type: array
+          items: { $ref: '#/components/schemas/PlanInstalment' }
+        instalment_liability_references:
+          type: array
+          items: { type: string }
+          description: Liability references booked for the instalments in schedule order.
+        settled: { type: string, description: Total original amount of the plan's settled instalments. }
+        next_due_day: { type: string, format: date, description: Due day of the next instalment that is neither settled nor unwound. }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     PlanSimulationRequest:
       type: object
       required: [track, instalments, method, down_payment]

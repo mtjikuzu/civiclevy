@@ -66,6 +66,17 @@ func TestPaymentsEnvelopeAcceptsPaymentOrderIssued(t *testing.T) {
 	}
 }
 
+func TestPaymentsEnvelopeAcceptsPlanCompleted(t *testing.T) {
+	t.Parallel()
+	raw := []byte(`{"specversion":"1.0","id":"event-plan-completed","source":"urn:civiclevy:payments",
+		"type":"io.civiclevy.payments.plan_completed","subject":"PLAN-1",
+		"sequence":1,"time":"2027-02-01T00:00:00Z","data":{"schema_id":"PlanCompleted","schema_version":1}}`)
+	got, err := decodePaymentEnvelope(raw)
+	if err != nil || got.PayloadError != nil || got.Action != paymentsmodule.PlanCompletedAction {
+		t.Fatalf("decode = %+v, err=%v", got, err)
+	}
+}
+
 func TestPaymentOrderPlanFactsAdapter(t *testing.T) {
 	t.Parallel()
 	facts := paymentOrderPlanFacts{}
@@ -81,7 +92,7 @@ func TestPaymentOrderPlanFactsAdapter(t *testing.T) {
 		Number: 1, LiabilityReference: "LIA-1", DueDate: "2026-04-01",
 		Amount: "100.00", State: accounting.PlanInstalmentOpen,
 	}})
-	if len(got) != 1 || got[0].LiabilityReference != "LIA-1" ||
+	if len(got) != 1 || got[0].Number != 1 || got[0].LiabilityReference != "LIA-1" ||
 		got[0].State != accounting.PlanInstalmentOpen || got[0].Amount != "100.00" {
 		t.Fatalf("converted plan instalments = %+v", got)
 	}

@@ -31,6 +31,8 @@ x-catalogue:
     - '#/channels/payments/messages/plan_approved'
   plan_rejected:
     - '#/channels/payments/messages/plan_rejected'
+  plan_completed:
+    - '#/channels/payments/messages/plan_completed'
   refund_claim_decided:
     - '#/channels/payments/messages/refund_claim_decided'
   refund_set_off_notified:
@@ -145,6 +147,10 @@ channels:
         summary: Payments rejected a plan and states why. The subject is the plan reference.
         x-actions: [plan_rejected]
         payload: {$ref: '#/components/schemas/PlanRejected'}
+      plan_completed:
+        summary: Payments completed a plan after its last instalment settled. The subject is the plan reference.
+        x-actions: [plan_completed]
+        payload: {$ref: '#/components/schemas/PlanCompleted'}
       refund_claim_decided:
         summary: Payments recorded an approver decision or information request on a refund claim or closed it before approval. The subject is the claim reference.
         x-actions: [refund_claim_decided]
@@ -324,6 +330,7 @@ components:
             - {$ref: '#/components/schemas/PayoutAccountChanged'}
             - {$ref: '#/components/schemas/PlanApproved'}
             - {$ref: '#/components/schemas/PlanRejected'}
+            - {$ref: '#/components/schemas/PlanCompleted'}
             - {$ref: '#/components/schemas/RefundClaimDecided'}
             - {$ref: '#/components/schemas/PayoutAccountRequired'}
             - {$ref: '#/components/schemas/RefundSetOffNotified'}
@@ -797,6 +804,19 @@ components:
         account_reference: {type: string, minLength: 1}
         taxpayer_reference: {type: string, minLength: 1}
         reason: {type: string, minLength: 1}
+    PlanCompleted:
+      type: object
+      description: A plan completed after the ledger reported its last instalment settled.
+      required: [schema_id, schema_version, reference, account_reference, registration_reference, taxpayer_reference, tax_type, currency]
+      properties:
+        schema_id: {type: string, const: PlanCompleted}
+        schema_version: {type: integer, const: 1}
+        reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        tax_type: {type: string, minLength: 1}
+        currency: {type: string, minLength: 1}
     RefundSetOffNotified:
       type: object
       description: The subject is the claim reference. Each debt appears once in ledger order. With no debts, set_offs is empty.

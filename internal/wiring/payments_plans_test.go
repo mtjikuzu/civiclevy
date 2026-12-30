@@ -29,7 +29,7 @@ func TestPlanRoutesWiring(t *testing.T) {
 	if routes := planRoutes(new(store.Store), new(store.Store), new(store.Store), registry, pack, clock.Clock(nil)); routes != nil {
 		t.Fatalf("nil clock routes = %v", routes)
 	}
-	if routes := planRoutes(new(store.Store), new(store.Store), new(store.Store), registry, pack, c); len(routes) != 5 {
-		t.Fatalf("plan routes = %d, want 5", len(routes))
+	if routes := planRoutes(new(store.Store), new(store.Store), new(store.Store), registry, pack, c); len(routes) != 6 {
+		t.Fatalf("plan routes = %d, want 6", len(routes))
 	}
 }

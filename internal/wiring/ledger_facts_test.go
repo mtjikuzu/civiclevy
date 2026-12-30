@@ -121,6 +121,16 @@ func TestLedgerFactsPlanQueriesRejectUnavailableInput(t *testing.T) {
 	}
 }
 
+func TestLedgerFactsPlanInstalmentsReturnsMappedList(t *testing.T) {
+	t.Parallel()
+	_, pack := wiringPack(t)
+	_, _, _, ledger := openAccountingModuleStores(t)
+	items, err := NewLedgerFacts(ledger, pack).PlanInstalments(t.Context(), "PLAN-NONE")
+	if err != nil || len(items) != 0 {
+		t.Fatalf("plan instalments = %+v, %v", items, err)
+	}
+}
+
 func TestLedgerFactsArrearsReport(t *testing.T) {
 	t.Parallel()
 	_, pack := wiringPack(t)

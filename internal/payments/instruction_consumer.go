@@ -34,6 +34,7 @@ type InstructionAnswer struct {
 	SetOffs                       []paymentcontract.LiabilityAmount
 	NetResidual                   string
 	VoucherNumber                 string
+	Standalone                    bool
 }
 
 // InstructionAnswerHandler reacts to one answer inside the consumer's transaction.
@@ -76,6 +77,13 @@ func (c *AnswerConsumer) Consume(ctx context.Context, event delivery.Event) erro
 }
 
 func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer InstructionAnswer, now time.Time) error {
+	if answer.Standalone {
+		handler := c.handlers[answer.Message]
+		if handler == nil {
+			return nil
+		}
+		return handler(ctx, tx, answer)
+	}
 	record, found, err := lockAnsweredInstruction(ctx, tx, answer)
 	if err != nil || !found || record.State != InstructionStateSent {
 		return err
@@ -135,6 +143,8 @@ func decodeInstructionAnswer(event delivery.Event) (InstructionAnswer, bool, err
 		return decodeRefundReserved(event)
 	case PlanBookedAction:
 		return decodePlanBooked(event)
+	case PlanSettledAction:
+		return decodePlanSettled(event)
 	case accountingcontract.ActionInstructionApplied:
 		return decodeAppliedAnswer(event)
 	case accountingcontract.ActionInstructionRefused:

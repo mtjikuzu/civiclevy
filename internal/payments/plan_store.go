@@ -21,7 +21,8 @@ const (
 		currency, fractional_digits, track, term_months, method, arrears_minor, down_payment_minor,
 		not_yet_due_minor, accepted_terms, terms_sha256, state, maker, approved_by_system,
 		decided_by, rejection_reason, refusal_reason, instalment_liability_references, approval_id,
-		pack_version, revision, created_at, updated_at, acceptance_evidence_sha256`
+		pack_version, revision, created_at, updated_at, acceptance_evidence_sha256,
+		accelerated_amount_minor`
 	planCoverColumns = `plan_reference, ordinal, liability_reference, due_date::text,
 		amount_minor, down_payment_minor, open_by_component`
 	planInstalmentColumns  = `plan_reference, number, due_date::text, capital_minor, interest_minor`
@@ -59,6 +60,7 @@ type storedPlan struct {
 	Revision                      int
 	CreatedAt                     time.Time
 	UpdatedAt                     time.Time
+	AcceleratedAmountMinor        *int64
 }
 
 type storedPlanCover struct {
@@ -90,7 +92,7 @@ func scanPlan(scanner rowScanner) (storedPlan, error) {
 		&row.TermsSHA256, &row.State, &row.Maker, &row.ApprovedBySystem,
 		&row.DecidedBy, &row.RejectionReason, &refusal, &row.InstalmentLiabilityReferences,
 		&row.ApprovalID, &row.PackVersion, &row.Revision, &row.CreatedAt, &row.UpdatedAt,
-		&row.AcceptanceEvidenceSHA256,
+		&row.AcceptanceEvidenceSHA256, &row.AcceleratedAmountMinor,
 	)
 	if err != nil {
 		return row, err
@@ -120,7 +122,7 @@ func planReferencesValue(references []string) []string {
 
 func insertPlan(ctx context.Context, tx pgx.Tx, row storedPlan) error {
 	_, err := tx.Exec(ctx, `INSERT INTO `+planTable+` (`+planColumns+`)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
 		row.Reference, row.AccountReference, row.RegistrationReference,
 		row.TaxpayerReference, row.TaxType, row.Currency, row.FractionalDigits,
 		row.Track, row.TermMonths, row.Method, row.ArrearsMinor,
@@ -128,7 +130,8 @@ func insertPlan(ctx context.Context, tx pgx.Tx, row storedPlan) error {
 		row.TermsSHA256, row.State, row.Maker, row.ApprovedBySystem,
 		row.DecidedBy, row.RejectionReason, nullablePlanText(row.RefusalReason),
 		planReferencesValue(row.InstalmentLiabilityReferences), row.ApprovalID, row.PackVersion,
-		row.Revision, row.CreatedAt, row.UpdatedAt, row.AcceptanceEvidenceSHA256)
+		row.Revision, row.CreatedAt, row.UpdatedAt, row.AcceptanceEvidenceSHA256,
+		row.AcceleratedAmountMinor)
 	if err != nil {
 		return fmt.Errorf("insert plan %s: %w", row.Reference, err)
 	}
@@ -139,12 +142,12 @@ func updatePlanRow(ctx context.Context, tx pgx.Tx, row storedPlan, previousRevis
 	tag, err := tx.Exec(ctx, `UPDATE `+planTable+`
 		SET state = $2, approved_by_system = $3, decided_by = $4, rejection_reason = $5,
 		    refusal_reason = $6, instalment_liability_references = $7, approval_id = $8,
-		    revision = $9, updated_at = $10
-		WHERE reference = $1 AND revision = $11`,
+		    revision = $9, updated_at = $10, accelerated_amount_minor = $11
+		WHERE reference = $1 AND revision = $12`,
 		row.Reference, row.State, row.ApprovedBySystem, row.DecidedBy,
 		row.RejectionReason, nullablePlanText(row.RefusalReason),
 		planReferencesValue(row.InstalmentLiabilityReferences), row.ApprovalID,
-		row.Revision, row.UpdatedAt, previousRevision)
+		row.Revision, row.UpdatedAt, row.AcceleratedAmountMinor, previousRevision)
 	if err != nil {
 		return fmt.Errorf("update plan %s: %w", row.Reference, err)
 	}
@@ -164,6 +167,29 @@ func loadPlanByReference(ctx context.Context, db store.DBTX, reference string) (
 		return storedPlan{}, false, err
 	}
 	return row, true, nil
+}
+
+func listPlansByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) ([]storedPlan, error) {
+	rows, err := db.Query(ctx, `SELECT `+planColumns+` FROM `+planTable+`
+		WHERE taxpayer_reference = $1 ORDER BY created_at, reference`, taxpayer)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedPlan, error) {
+		return scanPlan(row)
+	})
+}
+
+func loadPlanRecord(ctx context.Context, db store.DBTX, row storedPlan) (planRecord, error) {
+	covers, err := loadPlanCovers(ctx, db, row.Reference)
+	if err != nil {
+		return planRecord{}, err
+	}
+	instalments, err := loadPlanInstalments(ctx, db, row.Reference)
+	if err != nil {
+		return planRecord{}, err
+	}
+	return planRecord{row: row, covers: covers, instalments: instalments}, nil
 }
 
 func lockPlanByReference(ctx context.Context, tx pgx.Tx, reference string) (storedPlan, bool, error) {
@@ -296,6 +322,14 @@ func planView(row storedPlan, covers []storedPlanCover,
 	if err != nil {
 		return Plan{}, err
 	}
+	accelerated := ""
+	if row.AcceleratedAmountMinor != nil {
+		acceleratedMoney, moneyErr := domain.NewMoney(row.Currency, row.FractionalDigits, *row.AcceleratedAmountMinor)
+		if moneyErr != nil {
+			return Plan{}, moneyErr
+		}
+		accelerated = acceleratedMoney.String()
+	}
 	coverViews, err := planCoversView(row, covers)
 	if err != nil {
 		return Plan{}, err
@@ -315,6 +349,7 @@ func planView(row storedPlan, covers []storedPlanCover,
 		TermsSHA256:              row.TermsSHA256, State: row.State, Maker: row.Maker,
 		ApprovedBySystem: row.ApprovedBySystem, DecidedBy: row.DecidedBy,
 		RejectionReason: row.RejectionReason, RefusalReason: row.RefusalReason,
+		AcceleratedAmount:  accelerated,
 		CoveredLiabilities: coverViews, Schedule: scheduleViews,
 		InstalmentLiabilityReferences: append([]string(nil), row.InstalmentLiabilityReferences...),
 		Revision:                      row.Revision, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
