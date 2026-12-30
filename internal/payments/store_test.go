@@ -57,6 +57,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00064_non_tax_order.sql",
 		"00065_plan_activation.sql",
 		"00066_plan_acceptance_evidence.sql",
+		"00067_refund_interest_notice.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -92,8 +93,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 66 {
-			t.Fatalf("payments version = %d, want 66", version)
+		if version := schemaVersion(t, st); version != 67 {
+			t.Fatalf("payments version = %d, want 67", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -324,6 +325,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.payment_part", "INSERT", true},
 		{"payments.payment_part", "UPDATE", false},
 		{"payments.payment_part", "DELETE", false},
+		{"payments.refund_interest_notice", "SELECT", true},
+		{"payments.refund_interest_notice", "INSERT", true},
+		{"payments.refund_interest_notice", "UPDATE", false},
+		{"payments.refund_interest_notice", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -445,8 +450,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 66 {
-		t.Fatalf("module version = %d, want 66", version)
+	if version := schemaVersion(t, module); version != 67 {
+		t.Fatalf("module version = %d, want 67", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

@@ -27,12 +27,21 @@ type Input struct {
 	Count      func(start, end time.Time) int
 }
 
+// Interval is one inclusive run of counted, unpaused calendar days.
+type Interval struct {
+	From time.Time
+	To   time.Time
+}
+
 // Summary is the resulting age and due day. DueDay is a UTC date at midnight.
+// Late holds the counted, unpaused days after the due day through AsOf,
+// merged into runs of consecutive calendar days.
 type Summary struct {
 	ElapsedDays int
 	PausedDays  int
 	NetAge      int
 	DueDay      time.Time
+	Late        []Interval
 }
 
 type span struct {
@@ -56,12 +65,44 @@ func Compute(in Input) Summary {
 	spans := mergeSpans(clampPauses(in.Pauses, accepted, asOf))
 	elapsed := count(accepted, asOf)
 	paused := pausedDays(spans, count)
+	due := dueDay(accepted, in.LimitDays, spans, count)
 	return Summary{
 		ElapsedDays: elapsed,
 		PausedDays:  paused,
 		NetAge:      clamp(elapsed-paused, 0, elapsed),
-		DueDay:      dueDay(accepted, in.LimitDays, spans, count),
+		DueDay:      due,
+		Late:        lateIntervals(asOf, due, spans, count),
 	}
+}
+
+func lateIntervals(asOf, due time.Time, spans []span, count func(time.Time, time.Time) int) []Interval {
+	if due.IsZero() || due.After(asOf) {
+		return nil
+	}
+	var intervals []Interval
+	for cursor := due.AddDate(0, 0, 1); !cursor.After(asOf); cursor = cursor.AddDate(0, 0, 1) {
+		if count(cursor, cursor) <= 0 || pausedOn(spans, cursor) {
+			continue
+		}
+		if len(intervals) > 0 && intervals[len(intervals)-1].To.AddDate(0, 0, 1).Equal(cursor) {
+			intervals[len(intervals)-1].To = cursor
+			continue
+		}
+		intervals = append(intervals, Interval{From: cursor, To: cursor})
+	}
+	return intervals
+}
+
+func pausedOn(spans []span, cursor time.Time) bool {
+	for _, current := range spans {
+		if current.start.After(cursor) {
+			return false
+		}
+		if !current.end.Before(cursor) {
+			return true
+		}
+	}
+	return false
 }
 
 func day(at time.Time) time.Time {

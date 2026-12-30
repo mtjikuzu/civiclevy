@@ -439,7 +439,7 @@ components:
         to: {type: string, format: date}
     RefundInterestDueV2:
       type: object
-      description: Version 2 reports cumulative dated intervals whose rates apply day by day.
+      description: Version 2 reports cumulative dated intervals whose rates apply day by day. Paused days are omitted and adjacent days are merged into runs.
       required: [schema_id, schema_version, refund_reference, intervals]
       properties:
         schema_id: {type: string, const: RefundInterestDue}

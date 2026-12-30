@@ -11,7 +11,26 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-const refundClockPauseTable = "payments.refund_clock_pause"
+const (
+	refundClockPauseTable     = "payments.refund_clock_pause"
+	refundInterestNoticeTable = "payments.refund_interest_notice"
+	refundInterestClaimState  = "approved"
+	refundInterestClaimTable  = "payments.refund_claim"
+)
+
+type interestClaim struct {
+	Reference string
+	TaxType   string
+	CreatedAt time.Time
+}
+
+type refundInterestNotice struct {
+	claim         string
+	day           string
+	days          int
+	instructionID int64
+	recordedAt    time.Time
+}
 
 type savedPause struct {
 	pause    RefundClockPause
@@ -96,6 +115,39 @@ func lockNextOpenPause(ctx context.Context, tx pgx.Tx, afterID int64) (openPause
 	}
 	row.OpenedAt = row.OpenedAt.UTC()
 	return row, true, nil
+}
+
+func lockNextInterestClaim(ctx context.Context, tx pgx.Tx, after string) (interestClaim, bool, error) {
+	var claim interestClaim
+	err := tx.QueryRow(ctx, `SELECT reference, tax_type, created_at
+		FROM `+refundInterestClaimTable+`
+		WHERE state = $2 AND reference > $1
+		ORDER BY reference LIMIT 1 FOR UPDATE`, after, refundInterestClaimState).
+		Scan(&claim.Reference, &claim.TaxType, &claim.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return interestClaim{}, false, nil
+	}
+	if err != nil {
+		return interestClaim{}, false, err
+	}
+	claim.CreatedAt = claim.CreatedAt.UTC()
+	return claim, true, nil
+}
+
+func refundInterestNoticeExists(ctx context.Context, tx pgx.Tx, claim, day string) (bool, error) {
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+refundInterestNoticeTable+`
+		WHERE claim_reference = $1 AND notice_day = $2::date)`, claim, day).Scan(&exists)
+	return exists, err
+}
+
+func insertRefundInterestNotice(ctx context.Context, tx pgx.Tx, notice refundInterestNotice) error {
+	_, err := tx.Exec(ctx, `INSERT INTO `+refundInterestNoticeTable+`
+		(claim_reference, notice_day, days, instruction_id, recorded_at)
+		VALUES ($1, $2::date, $3, $4, $5)`,
+		notice.claim, notice.day, notice.days, notice.instructionID,
+		notice.recordedAt.UTC().Truncate(time.Microsecond))
+	return err
 }
 
 func closeRefundClockPause(ctx context.Context, tx pgx.Tx, id int64, at time.Time) (RefundClockPause, bool, error) {
