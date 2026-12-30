@@ -27,6 +27,7 @@ type storedPayment struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	Part             storedPaymentPart
+	Outcomes         []storedPaymentPartOutcome
 }
 
 type storedPaymentPart struct {
@@ -88,6 +89,9 @@ func loadPaymentByReference(ctx context.Context, db store.DBTX,
 	if err != nil {
 		return storedPayment{}, false, err
 	}
+	if err := attachPaymentOutcomes(ctx, db, &row); err != nil {
+		return storedPayment{}, false, err
+	}
 	return row, true, nil
 }
 
@@ -100,6 +104,9 @@ func lockPaymentByReference(ctx context.Context, tx pgx.Tx,
 		return storedPayment{}, false, nil
 	}
 	if err != nil {
+		return storedPayment{}, false, err
+	}
+	if err := attachPaymentOutcomes(ctx, tx, &row); err != nil {
 		return storedPayment{}, false, err
 	}
 	return row, true, nil
@@ -122,7 +129,19 @@ func loadPaymentByIdentity(ctx context.Context, db store.DBTX,
 	if err != nil {
 		return storedPayment{}, false, err
 	}
+	if err := attachPaymentOutcomes(ctx, db, &row); err != nil {
+		return storedPayment{}, false, err
+	}
 	return row, true, nil
+}
+
+func attachPaymentOutcomes(ctx context.Context, db store.DBTX, row *storedPayment) error {
+	outcomes, err := loadPaymentPartOutcomes(ctx, db, row.Reference)
+	if err != nil {
+		return err
+	}
+	row.Outcomes = outcomes
+	return nil
 }
 
 func lockPaymentIdentity(ctx context.Context, tx pgx.Tx, key string) error {

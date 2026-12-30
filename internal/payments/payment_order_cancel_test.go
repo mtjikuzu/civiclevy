@@ -418,6 +418,7 @@ func TestOrderExpiryTransitions(t *testing.T) {
 		{"issued to paid", PaymentOrderStateIssued, PaymentOrderStatePaid, true},
 		{"issued to cancelled", PaymentOrderStateIssued, PaymentOrderStateCancelled, true},
 		{"issued to expired", PaymentOrderStateIssued, PaymentOrderStateExpired, true},
+		{"part paid to paid", PaymentOrderStatePartPaid, PaymentOrderStatePaid, true},
 		{"part paid to expired", PaymentOrderStatePartPaid, PaymentOrderStateExpired, true},
 		{"part paid to cancelled", PaymentOrderStatePartPaid, PaymentOrderStateCancelled, false},
 		{"paid to expired", PaymentOrderStatePaid, PaymentOrderStateExpired, false},

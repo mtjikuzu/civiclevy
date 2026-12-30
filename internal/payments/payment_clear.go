@@ -75,9 +75,11 @@ func (s *PaymentService) clearPaymentTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return Payment{}, err
 	}
-	if err := s.sendClearedEvidence(ctx, tx, row, cmd.now); err != nil {
+	outcomes, err := s.sendClearedEvidence(ctx, tx, row, cmd.now)
+	if err != nil {
 		return Payment{}, err
 	}
+	row.Outcomes = outcomes
 	row.State = PaymentStateCleared
 	row.Revision++
 	row.UpdatedAt = cmd.now
@@ -108,37 +110,43 @@ func (s *PaymentService) clearPaymentTx(ctx context.Context, tx pgx.Tx,
 
 func (s *PaymentService) sendClearedEvidence(ctx context.Context, tx pgx.Tx,
 	row storedPayment, at time.Time,
-) error {
+) ([]storedPaymentPartOutcome, error) {
 	order, err := loadPaymentOrderForClear(ctx, tx, row.PaymentReference)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	parts, err := splitPaymentParts(row.AmountMinor, order)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	outcomes := make([]storedPaymentPartOutcome, 0, len(parts))
 	for _, part := range parts {
 		message, err := clearedMessageForPart(row, part)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		payload, issues := BuildPaymentCleared(message, row.FractionalDigits)
 		if len(issues) > 0 {
-			return fmt.Errorf("%w: cleared payment evidence: %v",
+			return nil, fmt.Errorf("%w: cleared payment evidence: %v",
 				domain.ErrMalformedPayload, issues[0].Reason)
 		}
 		if row.Part.ProviderReference != "" {
 			payload.SchemaVersion = 2
 			payload.BankEntryReference = row.Part.ProviderReference
 		}
+		outcome := pendingPartOutcome(row.Reference, part, at)
+		if err := insertPendingPartOutcome(ctx, tx, outcome); err != nil {
+			return nil, err
+		}
+		outcomes = append(outcomes, outcome)
 		if _, err := AppendInstruction(ctx, tx, at, InstructionRequest{
 			Message: ActionPaymentCleared, Reference: payload.PaymentReference,
 			Payload: payload,
 		}); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return outcomes, nil
 }
 
 func clearedMessageForPart(row storedPayment, part paymentClearPart) (Message, error) {

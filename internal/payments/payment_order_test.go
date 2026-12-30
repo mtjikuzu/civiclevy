@@ -146,7 +146,7 @@ func TestPaymentOrderAmendmentKeepsReference(t *testing.T) {
 	row := orderByLiability(t, st, liabilityTestRef)
 	view, err := row.view(pack.FractionalDigits)
 	if err != nil || row.Reference != first.Reference || row.AmountMinor != 90000 ||
-		row.State != PaymentOrderStateIssued || row.AccountRevision != 2 || row.Revision != 2 ||
+		row.State != PaymentOrderStatePartPaid || row.AccountRevision != 2 || row.Revision != 2 ||
 		view.Amount != "900.00" || orderOutboxCount(t, st) != 1 {
 		t.Fatalf("amended row=%+v view=%+v err=%v outbox=%d", row, view, err, orderOutboxCount(t, st))
 	}

@@ -83,6 +83,7 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 		t.Fatalf("event %q from %q for %q", id, source, subject)
 	}
 	assertAccountingDispatch(t, svc.Dispatcher, 1, 0)
+	assertAccountingDispatch(t, svc.Dispatcher, 1, 0)
 	assertAccountingDispatch(t, svc.Dispatcher, 0, 0)
 	assertAccountingDelivery(t, svc.Dispatcher, id, delivery.StateAcknowledged, 1, "")
 	// Replay the unknown registration with a distinct delivery ID.

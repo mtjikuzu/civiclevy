@@ -2297,8 +2297,9 @@ Accounting's settlement facts. `GET /api/v1/payment-orders/{order}` reads one
 order by its payment reference number, and
 `GET /api/v1/taxpayer-accounts/{account}/payment-orders` lists an account's
 orders. A later fact replaces the open amount by component and the due date
-and keeps the reference; a settled liability moves the order to `paid` and a
-void liability moves it to `cancelled`. The `liability_backfill` job walks
+and keeps the reference; a partly settled liability moves the order to
+`part_paid` with its remaining open amount, a settled liability moves it to
+`paid` and a void liability moves it to `cancelled`. The `liability_backfill` job walks
 open liabilities from the ledger and writes the same facts and orders before
 live settlement events arrive. An unknown reference answers `404`
 with `not_found`. The owner, an agent with `read_account` for the tax type
@@ -2382,7 +2383,12 @@ day, names the account for any overpayment, and sends one untargeted part when
 no order matches. Each part's evidence reference is the recorded payment
 reference and its part number. Repeating a clearance sends nothing new and
 returns the cleared payment. An intake may also record a payment as cleared in
-one step. `GET /api/v1/payments/{payment}` reads one payment; Payments staff roles may
+one step. Each cleared part records the ledger outcome as it arrives:
+`pending` before an answer, `allocated` with the account, journal, allocations
+and unspent credit, `held` when the ledger holds it in suspense with no
+account named, `cleared` when a suspense item is cleared to an account, or
+`refused` with the ledger reason. Replayed outcomes change nothing.
+`GET /api/v1/payments/{payment}` reads one payment and its parts; Payments staff roles may
 read it, an unknown reference answers `404` with `not_found`, and other
 authenticated callers receive `403` with `role_missing`.
 

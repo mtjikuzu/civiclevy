@@ -712,6 +712,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
 		"PaymentReferenceLookup":            reflect.TypeOf(paymentsmodule.PaymentReferenceView{}),
 		"Payment":                           reflect.TypeOf(paymentsmodule.Payment{}),
+		"PaymentPart":                       reflect.TypeOf(paymentsmodule.PaymentPart{}),
+		"PaymentPartAllocation":             reflect.TypeOf(paymentsmodule.PaymentPartAllocation{}),
 		"TouristClaim":                      reflect.TypeOf(paymentsmodule.TouristClaim{}),
 		"PaymentOrderLine":                  reflect.TypeOf(paymentsmodule.PaymentOrderLine{}),
 		"Plan":                              reflect.TypeOf(paymentsmodule.Plan{}),
@@ -1271,6 +1273,11 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.PaymentStateCancelled,
 	})
 	assertEnum(t, spec, "CounterPayment", "state", []string{paymentsmodule.PaymentStateReceived})
+	assertEnum(t, spec, "PaymentPart", "state", []string{
+		paymentsmodule.PaymentPartStatePending, paymentsmodule.PaymentPartStateAllocated,
+		paymentsmodule.PaymentPartStateHeld, paymentsmodule.PaymentPartStateCleared,
+		paymentsmodule.PaymentPartStateRefused,
+	})
 	assertEnum(t, spec, tillSessionSchema, "state", []string{
 		string(paymentsmodule.TillSessionStatePrepared), string(paymentsmodule.TillSessionStateOpen),
 		string(paymentsmodule.TillSessionStateSuspended),
