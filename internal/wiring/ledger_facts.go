@@ -304,11 +304,17 @@ func paymentsPlanFacts(f accounting.PlanFacts) payments.PlanFacts {
 }
 
 // PlanInstalments returns the whole instalment list of one plan reference.
-func (f *LedgerFacts) PlanInstalments(ctx context.Context, planReference string) ([]accounting.PlanInstalment, error) {
+func (f *LedgerFacts) PlanInstalments(ctx context.Context,
+	planReference string,
+) ([]payments.PlanInstalmentFact, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return f.planFacts.PlanInstalments(ctx, planReference)
+	items, err := f.planFacts.PlanInstalments(ctx, planReference)
+	if err != nil {
+		return nil, err
+	}
+	return paymentsPlanInstalments(items), nil
 }
 
 // ActivePlanInstalments returns the whole instalment list of an account's

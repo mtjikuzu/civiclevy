@@ -66,6 +66,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00073_payment_clearance.sql",
 		"00074_payment_cancellation.sql",
 		"00075_refund_desk_verification.sql",
+		"00077_plan_completion.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -101,8 +102,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 75 {
-			t.Fatalf("payments version = %d, want 75", version)
+		if version := schemaVersion(t, st); version != 77 {
+			t.Fatalf("payments version = %d, want 77", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -471,8 +472,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 75 {
-		t.Fatalf("module version = %d, want 75", version)
+	if version := schemaVersion(t, module); version != 77 {
+		t.Fatalf("module version = %d, want 77", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

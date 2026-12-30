@@ -34,6 +34,9 @@ type LedgerFacts interface {
 	// PlanFacts returns one account's open liabilities, holds and active plan
 	// at a recording cutoff.
 	PlanFacts(ctx context.Context, account string, cutoff time.Time) (PlanFacts, error)
+	// PlanInstalments returns the whole instalment list of one plan reference
+	// with each instalment's current settlement state.
+	PlanInstalments(ctx context.Context, planReference string) ([]PlanInstalmentFact, error)
 	// WorkInFlight lists the open refund references and active plan markers
 	// held by the ledger for one instruction source.
 	WorkInFlight(ctx context.Context, source string) ([]WorkInFlightItem, error)

@@ -34,6 +34,7 @@ func paymentsPlanInstalments(items []accounting.PlanInstalment) []paymentsmodule
 	out := make([]paymentsmodule.PlanInstalmentFact, 0, len(items))
 	for _, item := range items {
 		out = append(out, paymentsmodule.PlanInstalmentFact{
+			Number:             item.Number,
 			LiabilityReference: item.LiabilityReference,
 			DueDate:            item.DueDate,
 			Amount:             item.Amount,

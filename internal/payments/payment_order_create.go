@@ -74,6 +74,7 @@ type PaymentOrderLineInput struct {
 
 // PlanInstalmentFact is one instalment of a plan as Accounting reports it.
 type PlanInstalmentFact struct {
+	Number             int    `json:"number"`
 	LiabilityReference string `json:"liability_reference"`
 	DueDate            string `json:"due_date"`
 	Amount             string `json:"amount"`

@@ -289,18 +289,6 @@ func (s *PlanService) Get(ctx context.Context, actor auth.Principal,
 	return out, nil
 }
 
-func loadPlanRecord(ctx context.Context, tx pgx.Tx, row storedPlan) (planRecord, error) {
-	covers, err := loadPlanCovers(ctx, tx, row.Reference)
-	if err != nil {
-		return planRecord{}, err
-	}
-	instalments, err := loadPlanInstalments(ctx, tx, row.Reference)
-	if err != nil {
-		return planRecord{}, err
-	}
-	return planRecord{row: row, covers: covers, instalments: instalments}, nil
-}
-
 func planFactsFor(row storedPlan) PlanFacts {
 	return PlanFacts{TaxpayerReference: row.TaxpayerReference, TaxType: row.TaxType}
 }

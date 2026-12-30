@@ -46,12 +46,13 @@ type planAnswers struct {
 	writer *audit.Writer
 }
 
-// PlanAnswerHandlers binds plan activation transitions to the transaction
-// that records each Accounting reply.
+// PlanAnswerHandlers binds plan activation and settlement transitions to the
+// transaction that records each Accounting reply.
 func PlanAnswerHandlers(store *Store, c clock.Clock) map[string]InstructionAnswerHandler {
 	answers := planAnswers{store: store, clock: c, writer: audit.NewWriter(c)}
 	return map[string]InstructionAnswerHandler{
 		PlanActivatedAction: answers.answerActivation,
+		PlanSettledAction:   answers.answerCompletion,
 	}
 }
 
@@ -77,14 +78,14 @@ func (s planAnswers) answerActivation(ctx context.Context, tx pgx.Tx, answer Ins
 	}
 	now := s.clock.Now().UTC()
 	after.UpdatedAt = now
-	row = planActivationRow(row, after, now)
+	row = planUpdatedRow(row, after, now)
 	if err := updatePlanRow(ctx, tx, row, before.Revision); err != nil {
 		return err
 	}
 	return s.writeActivationHistory(ctx, tx, answer, before, after)
 }
 
-func planActivationRow(row storedPlan, after Plan, now time.Time) storedPlan {
+func planUpdatedRow(row storedPlan, after Plan, now time.Time) storedPlan {
 	row.State = after.State
 	row.ApprovedBySystem = after.ApprovedBySystem
 	row.DecidedBy = after.DecidedBy

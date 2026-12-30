@@ -702,6 +702,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TouristClaim":                      reflect.TypeOf(paymentsmodule.TouristClaim{}),
 		"PaymentOrderLine":                  reflect.TypeOf(paymentsmodule.PaymentOrderLine{}),
 		"Plan":                              reflect.TypeOf(paymentsmodule.Plan{}),
+		"PlanSummary":                       reflect.TypeOf(paymentsmodule.PlanSummary{}),
 		"PlanCover":                         reflect.TypeOf(paymentsmodule.PlanCover{}),
 		"PlanInstalment":                    reflect.TypeOf(paymentsmodule.PlanInstalment{}),
 		"RefundClaimSetOff":                 reflect.TypeOf(paymentsmodule.RefundClaimSetOff{}),
@@ -1272,12 +1273,15 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "PaymentSenderFamily", "state", []string{
 		paymentsmodule.SenderFamilyStateSimulated, paymentsmodule.SenderFamilyStateReal,
 	})
-	assertEnum(t, spec, "Plan", "state", []string{
+	planStates := []string{
 		paymentsmodule.PlanStateDraft, paymentsmodule.PlanStatePendingApproval,
 		paymentsmodule.PlanStateApproved, paymentsmodule.PlanStateActivating,
-		paymentsmodule.PlanStateActive, paymentsmodule.PlanStateRejected,
-		paymentsmodule.PlanStateWithdrawn,
-	})
+		paymentsmodule.PlanStateActive, paymentsmodule.PlanStateInGrace,
+		paymentsmodule.PlanStateCompleted, paymentsmodule.PlanStateTerminated,
+		paymentsmodule.PlanStateRejected, paymentsmodule.PlanStateWithdrawn,
+	}
+	assertEnum(t, spec, "Plan", "state", planStates)
+	assertEnum(t, spec, "PlanSummary", "state", planStates)
 	assertEnum(t, spec, "PlanDecisionRequest", "decision", []string{
 		paymentsmodule.PlanDecisionApprove, paymentsmodule.PlanDecisionReject,
 	})

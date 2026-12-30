@@ -22,6 +22,7 @@ func planRoutes(st, accountingStore, filingStore *store.Store,
 	handler := paymentsmodule.NewPlanHandler(service)
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PlansPath, handler),
+		server.WithRoute(paymentsmodule.TaxpayerPlansPath, handler),
 		server.WithRoute(paymentsmodule.PlanPath, handler),
 		server.WithRoute(paymentsmodule.PlanSubmissionPath, handler),
 		server.WithRoute(paymentsmodule.PlanDecisionPath, handler),
