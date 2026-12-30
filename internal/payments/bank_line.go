@@ -6,9 +6,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/payments/remittance"
 )
 
-// StatementLine carries the booked entry and its remittance details.
+// StatementLine carries a reported entry and its remittance details.
 type StatementLine struct {
 	ID                int64
+	Kind              string
 	EntryReference    string
 	ValueOn           string
 	AmountMinor       int64
@@ -19,6 +20,8 @@ type StatementLine struct {
 }
 
 const (
+	bankMatched          = "matched"
+	bankAmountDiffers    = "amount_differs"
 	bankUnmatched        = "unmatched"
 	bankAmountNotAllowed = "amount_not_allowed"
 )
@@ -33,19 +36,32 @@ func unmatchedLine(reason string) bankLineResult {
 	return bankLineResult{outcome: bankUnmatched, reason: reason}
 }
 
-// Provider reports identify individual credits by entry reference. The
-// remittance may still supply an order, but only when it is unambiguous.
-func (line StatementLine) classify(matcher *remittance.Matcher, report bool) (string, bankLineResult) {
+func (line StatementLine) reportKind() string {
+	// Older readers only supplied statements.
+	if line.Kind == "" {
+		return countrypack.BankReportStatement
+	}
+	return line.Kind
+}
+
+// Only individual credits can create or confirm a payment.
+func (line StatementLine) classify() bankLineResult {
 	switch {
 	case line.AmountMinor < 0 && line.Returned:
-		return "", bankLineResult{outcome: "return"}
+		return bankLineResult{outcome: "return"}
 	case line.AmountMinor < 0:
-		return "", bankLineResult{outcome: "ignored"}
+		return bankLineResult{outcome: "ignored"}
 	case line.AmountMinor == 0:
-		return "", unmatchedLine(bankAmountNotAllowed)
+		return unmatchedLine(bankAmountNotAllowed)
 	case line.Batch:
-		return "", unmatchedLine("batch_total")
+		return unmatchedLine("batch_total")
 	}
+	return bankLineResult{}
+}
+
+// Provider reports identify individual credits by entry reference. Only an
+// unambiguous remittance supplies an optional order for these credits.
+func (line StatementLine) reference(matcher *remittance.Matcher, report bool) (string, bankLineResult) {
 	refs := matcher.Read(line.CreditorReference, line.ReferenceText)
 	switch {
 	case len(refs) == 1:
@@ -56,6 +72,24 @@ func (line StatementLine) classify(matcher *remittance.Matcher, report bool) (st
 		return "", unmatchedLine(reasonPaymentReferenceInvalid)
 	default:
 		return "", unmatchedLine("ambiguous_reference")
+	}
+}
+
+// A later report confirms the original match even when it omits the
+// remittance or the order has since closed.
+func (line StatementLine) confirm(row storedPayment, clears bool) (bankLineResult, bool) {
+	matched := bankLineResult{outcome: bankMatched, payment: row.Reference}
+	switch {
+	case row.State == PaymentStateCleared:
+		return matched, false
+	case row.State != PaymentStateReceived:
+		return unmatchedLine(string(domain.ReasonInvalidState)), false
+	case clears && line.AmountMinor != row.AmountMinor:
+		return unmatchedLine(bankAmountDiffers), false
+	case line.AmountMinor != row.AmountMinor:
+		return unmatchedLine(string(domain.ReasonPaymentReferenceConflict)), false
+	default:
+		return matched, clears
 	}
 }
 

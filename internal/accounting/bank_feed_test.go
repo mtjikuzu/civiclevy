@@ -63,6 +63,16 @@ func TestBankFeedNotificationAndLaterStatementKeepOneLine(t *testing.T) {
 	if statements, lines := f.counts(t); statements != 2 || lines != 2 {
 		t.Fatalf("stored after both = %d files, %d lines", statements, lines)
 	}
+	query := BankStatementLinesQuery{Store: f.store, Pack: f.pack}
+	lines, err := query.ReportedLines(t.Context(), statement.BankAccount, 0)
+	if err != nil || len(lines) != 4 || lines[0].Kind != notification.Kind || lines[2].Kind != statement.Kind ||
+		lines[0].EntryReference != lines[2].EntryReference || lines[0].ID >= lines[2].ID {
+		t.Fatalf("reported entries = %+v, %v", lines, err)
+	}
+	tail, err := query.ReportedLines(t.Context(), statement.BankAccount, lines[2].ID)
+	if err != nil || len(tail) != 1 || tail[0] != lines[3] {
+		t.Fatalf("remaining entries = %+v, %v", tail, err)
+	}
 	for _, reference := range []string{"EXAMPLE-E-001", "EXAMPLE-E-002"} {
 		if count := entryLineCount(t, f.store, "collections", reference); count != 1 {
 			t.Fatalf("lines for %s = %d, want 1", reference, count)

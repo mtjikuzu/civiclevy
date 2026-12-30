@@ -14,7 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/payments/remittance"
 )
 
-// StatementReader returns one account's booked entries after a ledger line id.
+// StatementReader returns one account's reported entries after a ledger line id.
 type StatementReader interface {
 	BookedLines(ctx context.Context, account string, after int64) ([]StatementLine, error)
 }
@@ -110,59 +110,71 @@ func (j *BankLineMatching) readPage(ctx context.Context, tx pgx.Tx, account stri
 func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, account string, line StatementLine) (string, error) {
 	key := strconv.FormatInt(line.ID, 10)
 	now := j.worker.clock.Now().UTC().Truncate(time.Microsecond)
-	_, report := j.reports[account]
-	ref, result := line.classify(j.matcher, report)
+	line.Kind = line.reportKind()
+	result := line.classify()
 	if result.outcome == "" {
 		runID := strconv.FormatInt(run.ID, 10)
 		cmd := paymentCommand{
 			actor:     auth.Principal{ID: domain.PrincipalID(Source), Roles: []auth.Role{auth.RoleService}},
-			requestID: "payments-job-" + runID, jobRun: runID, now: now, cleared: true,
+			requestID: "payments-job-" + runID, jobRun: runID, now: now,
+			cleared: j.service.pack.Payments.Matching.Clears(line.Kind),
 		}
 		var err error
-		result, err = j.clearCredit(ctx, tx, cmd, account, line, ref)
+		result, err = j.matchCredit(ctx, tx, cmd, account, line)
 		if err != nil {
 			return "", err
 		}
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO payments.bank_line
 		(bank_account, ledger_line_id, entry_reference, value_on, amount_minor, outcome,
-		 reason, payment_reference, pack_version, job_run_id, recorded_at)
-		VALUES ($1,$2,$3,$4::date,$5,$6,NULLIF($7,''),NULLIF($8,''),$9,$10,$11)`,
+		 reason, payment_reference, pack_version, job_run_id, recorded_at, report_kind)
+		VALUES ($1,$2,$3,$4::date,$5,$6,NULLIF($7,''),NULLIF($8,''),$9,$10,$11,$12)`,
 		account, line.ID, line.EntryReference, line.ValueOn, line.AmountMinor, result.outcome,
-		result.reason, result.payment, j.service.pack.Edition, run.ID, now)
+		result.reason, result.payment, j.service.pack.Edition, run.ID, now, line.Kind)
 	return key, err
 }
 
-func (j *BankLineMatching) clearCredit(ctx context.Context, tx pgx.Tx, cmd paymentCommand,
-	account string, line StatementLine, ref string,
+func (j *BankLineMatching) matchCredit(ctx context.Context, tx pgx.Tx, cmd paymentCommand,
+	account string, line StatementLine,
 ) (bankLineResult, error) {
-	pack := j.service.pack
 	if channel, report := j.reports[account]; report {
-		cmd.settlement = true
-		cmd.value = settlementValue(pack, channel, line, ref)
-	} else {
-		if reason, err := j.checkBankOrder(ctx, tx, line, ref); err != nil || reason != "" {
-			return unmatchedLine(reason), err
-		}
-		cmd.value = paymentValue{
-			Channel: countrypack.PaymentChannelBankTransfer, BankAccount: account, ValueOn: line.ValueOn,
-			PaymentReference: ref, PayerReference: ref, Currency: pack.Currency, PackVersion: pack.Edition,
-			AmountMinor: line.AmountMinor, FractionalDigits: pack.FractionalDigits,
-			Identity: paymentIdentity{Kind: paymentIdentityBank, BankAccount: account, EntryReference: line.EntryReference},
-		}
+		return j.matchSettlement(ctx, tx, cmd, channel, line)
 	}
+	identity := paymentIdentity{Kind: paymentIdentityBank, BankAccount: account, EntryReference: line.EntryReference}
+	row, found, err := lockPaymentByIdentity(ctx, tx, identity)
+	if err != nil {
+		return bankLineResult{}, err
+	}
+	if found {
+		result, shouldClear := line.confirm(row, cmd.cleared)
+		if shouldClear {
+			_, err = j.service.clearPaymentTx(ctx, tx, row, clearCommand{
+				actor: cmd.actor, requestID: cmd.requestID, now: cmd.now, jobRun: cmd.jobRun,
+			})
+		}
+		return result, err
+	}
+
+	ref, result := line.reference(j.matcher, false)
+	if ref == "" {
+		return result, nil
+	}
+	if reason, err := j.checkBankOrder(ctx, tx, line, ref); err != nil || reason != "" {
+		return unmatchedLine(reason), err
+	}
+	pack := j.service.pack
 	if issues := paymentValueDayIssues(line.ValueOn, countrypack.StatutoryDay(pack, cmd.now)); len(issues) > 0 {
 		return unmatchedLine(issues[0].Reason), nil
 	}
-	var paid Payment
-	err := j.service.recordPaymentTx(ctx, tx, cmd, &paid)
-	if conflict, ok := errors.AsType[domain.ConflictError](err); ok {
-		switch reason := conflict.Conflict().Reason; reason {
-		case domain.ReasonPaymentReferenceConflict, domain.ReasonInvalidState, domain.ReasonChannelNotAllowed:
-			return unmatchedLine(string(reason)), nil
-		}
+	cmd.value = paymentValue{
+		Channel: countrypack.PaymentChannelBankTransfer, BankAccount: account, ValueOn: line.ValueOn,
+		PaymentReference: ref, PayerReference: ref, Currency: pack.Currency, PackVersion: pack.Edition,
+		AmountMinor: line.AmountMinor, FractionalDigits: pack.FractionalDigits,
+		Identity: identity,
 	}
-	return bankLineResult{outcome: "matched", payment: paid.Reference}, err
+	var paid Payment
+	err = j.service.insertPayment(ctx, tx, cmd, &paid)
+	return bankLineResult{outcome: bankMatched, payment: paid.Reference}, err
 }
 
 func (j *BankLineMatching) checkBankOrder(ctx context.Context, tx pgx.Tx, line StatementLine, ref string) (string, error) {
@@ -174,4 +186,25 @@ func (j *BankLineMatching) checkBankOrder(ctx context.Context, tx pgx.Tx, line S
 		return "order_not_found", nil
 	}
 	return bankOrderRefusal(j.service.pack, order, line), nil
+}
+
+func (j *BankLineMatching) matchSettlement(ctx context.Context, tx pgx.Tx, cmd paymentCommand,
+	channel countrypack.PaymentChannel, line StatementLine,
+) (bankLineResult, error) {
+	pack := j.service.pack
+	ref, _ := line.reference(j.matcher, true)
+	cmd.settlement = true
+	cmd.value = settlementValue(pack, channel, line, ref)
+	if issues := paymentValueDayIssues(line.ValueOn, countrypack.StatutoryDay(pack, cmd.now)); len(issues) > 0 {
+		return unmatchedLine(issues[0].Reason), nil
+	}
+	var paid Payment
+	err := j.service.recordPaymentTx(ctx, tx, cmd, &paid)
+	if conflict, ok := errors.AsType[domain.ConflictError](err); ok {
+		switch reason := conflict.Conflict().Reason; reason {
+		case domain.ReasonPaymentReferenceConflict, domain.ReasonInvalidState, domain.ReasonChannelNotAllowed:
+			return unmatchedLine(string(reason)), nil
+		}
+	}
+	return bankLineResult{outcome: bankMatched, payment: paid.Reference}, err
 }

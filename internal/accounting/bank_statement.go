@@ -81,10 +81,20 @@ type BankStatementLine struct {
 // BankStatementLoaded reports a bank file committed with its line count.
 type BankStatementLoaded struct {
 	domain.PayloadSchema
-	StatementReference string `json:"statement_reference"`
-	BankAccount        string `json:"bank_account"`
-	Kind               string `json:"kind"`
-	LineCount          int    `json:"line_count"`
+	StatementReference string             `json:"statement_reference"`
+	BankAccount        string             `json:"bank_account"`
+	Kind               string             `json:"kind"`
+	LineCount          int                `json:"line_count"`
+	RepeatedLines      []RepeatedBankLine `json:"repeated_lines,omitempty"`
+}
+
+// RepeatedBankLine preserves a new observation of an existing reconciliation
+// line. Its own cursor lets readers resume after either report.
+type RepeatedBankLine struct {
+	ID          int64  `json:"id"`
+	LineID      int64  `json:"line_id"`
+	ValueOn     string `json:"value_on"`
+	AmountMinor int64  `json:"amount_minor"`
 }
 
 // Schema identifies the versioned bank file load payload for the Accounting outbox.
@@ -173,7 +183,7 @@ func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, load bankStatem
 		return BankStatement{}, err
 	}
 	result := batch.result
-	if err := publishBankStatementLoaded(ctx, tx, result, load.at); err != nil {
+	if err := publishBankStatementLoaded(ctx, tx, result, batch.repeated, load.at); err != nil {
 		return BankStatement{}, err
 	}
 	if result.Kind != bankfile.KindStatement {
@@ -185,7 +195,9 @@ func (s bankStatements) loadInTx(ctx context.Context, tx pgx.Tx, load bankStatem
 	return s.selectStatement(ctx, tx, result.Reference)
 }
 
-func publishBankStatementLoaded(ctx context.Context, tx pgx.Tx, statement BankStatement, at time.Time) error {
+func publishBankStatementLoaded(ctx context.Context, tx pgx.Tx, statement BankStatement,
+	repeated []RepeatedBankLine, at time.Time,
+) error {
 	var sequence int
 	if err := tx.QueryRow(ctx, `SELECT nextval('outbox_sequence_seq')`).Scan(&sequence); err != nil {
 		return err
@@ -197,7 +209,7 @@ func publishBankStatementLoaded(ctx context.Context, tx pgx.Tx, statement BankSt
 		Data: BankStatementLoaded{
 			PayloadSchema:      domain.VersionOne(SchemaBankStatementLoaded),
 			StatementReference: statement.Reference, BankAccount: statement.BankAccount,
-			Kind: statement.Kind, LineCount: len(statement.Lines),
+			Kind: statement.Kind, LineCount: len(statement.Lines), RepeatedLines: repeated,
 		},
 	}
 	var batch pgx.Batch
@@ -274,6 +286,7 @@ type bankLineBatch struct {
 	sequenceNo      int
 	ids             map[string]int64
 	pending         []bankLinePending
+	repeated        []RepeatedBankLine
 	result          BankStatement
 }
 
@@ -396,49 +409,41 @@ func (b *bankLineBatch) insertPending(ctx context.Context) ([]int64, error) {
 	}
 	results := b.tx.SendBatch(ctx, batch)
 	ids := make([]int64, len(b.pending))
-	var missing []int
-	for i := range b.pending {
-		err := results.QueryRow().Scan(&ids[i])
-		if errors.Is(err, pgx.ErrNoRows) {
-			missing = append(missing, i)
-			continue
-		}
+	for i, pending := range b.pending {
+		var cursor int64
+		err := results.QueryRow().Scan(&ids[i], &cursor)
 		if err != nil {
 			_ = results.Close()
 			return nil, bankStatementConflict(err)
+		}
+		if ids[i] != cursor {
+			b.repeated = append(b.repeated, RepeatedBankLine{
+				ID: cursor, LineID: ids[i], ValueOn: pending.line.ValueOn, AmountMinor: pending.line.Amount,
+			})
 		}
 	}
 	if err := results.Close(); err != nil {
 		return nil, bankStatementConflict(err)
 	}
-	for _, i := range missing {
-		id, err := selectBankLineID(ctx, b.tx, b.bankAccount, b.sequenceNo,
-			b.pending[i].line.EntryReference)
-		if err != nil {
-			return nil, err
-		}
-		ids[i] = id
-	}
 	return ids, nil
 }
 
-const bankLineInsertSQL = `INSERT INTO bank_statement_line
+// A conflict keeps the original reconciliation line. The identity allocated
+// by this insert still orders the observation within this account's reports.
+const bankLineInsertSQL = `WITH inserted AS (
+	INSERT INTO bank_statement_line
 	(statement_id, bank_account, sequence_no, entry_reference, value_on, amount_minor,
 	 reference_text, creditor_reference, return_reason_code,
 	 original_entry_reference, original_end_to_end_reference, parent_line_id)
 	VALUES ($1, $2, $3, $4, $5::text::date, $6, $7, $8, $9, $10, $11, $12)
 	ON CONFLICT (bank_account, sequence_no, entry_reference) DO NOTHING
-	RETURNING id`
-
-func selectBankLineID(ctx context.Context, tx pgx.Tx, bankAccount string,
-	sequenceNo int, reference string,
-) (int64, error) {
-	var id int64
-	err := tx.QueryRow(ctx, `SELECT id FROM bank_statement_line
-		WHERE bank_account=$1 AND sequence_no=$2 AND entry_reference=$3`,
-		bankAccount, sequenceNo, reference).Scan(&id)
-	return id, err
-}
+	RETURNING id
+)
+SELECT id, id FROM inserted
+UNION ALL
+SELECT id, currval('bank_statement_line_id_seq') FROM bank_statement_line
+WHERE bank_account=$2 AND sequence_no=$3 AND entry_reference=$4
+  AND NOT EXISTS (SELECT FROM inserted)`
 
 func batchLineParent(ids map[string]int64, batchReference string) (*int64, error) {
 	if batchReference == "" {

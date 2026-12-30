@@ -79,11 +79,44 @@ func TestStatementLineClassification(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ref, result := tc.line.classify(matcher, false)
+			result := tc.line.classify()
+			var ref string
+			if result.outcome == "" {
+				ref, result = tc.line.reference(matcher, false)
+			}
 			if ref != tc.reference || result.outcome != tc.outcome || (result.outcome == bankUnmatched && result.reason == "") {
 				t.Fatalf("reference = %q, result = %+v", ref, result)
 			}
 		})
+	}
+}
+
+func TestBankCreditConfirmation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		state  string
+		clears bool
+		amount int64
+		reason string
+		clear  bool
+	}{
+		{PaymentStateReceived, false, 100, "", false},
+		{PaymentStateReceived, true, 100, "", true},
+		{PaymentStateReceived, true, 90, bankAmountDiffers, false},
+		{PaymentStateReceived, false, 90, string(domain.ReasonPaymentReferenceConflict), false},
+		{PaymentStateCleared, false, 90, "", false},
+		{PaymentStateCleared, true, 90, "", false},
+		{PaymentStateCancelled, true, 100, string(domain.ReasonInvalidState), false},
+	} {
+		row := storedPayment{Reference: "pay-1", State: tc.state, AmountMinor: 100}
+		got, shouldClear := (StatementLine{AmountMinor: tc.amount}).confirm(row, tc.clears)
+		want := bankLineResult{outcome: bankMatched, payment: row.Reference}
+		if tc.reason != "" {
+			want = unmatchedLine(tc.reason)
+		}
+		if got != want || shouldClear != tc.clear {
+			t.Errorf("%+v gave %+v, clear=%t", tc, got, shouldClear)
+		}
 	}
 }
 

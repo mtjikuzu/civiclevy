@@ -57,6 +57,7 @@ func (q BankStatementLinesQuery) validate(account string, afterLineID int64) err
 // carry the individual transfers.
 type BookedLine struct {
 	ID                int64
+	Kind              string
 	EntryReference    string
 	ValueOn           string
 	AmountMinor       int64
@@ -68,19 +69,41 @@ type BookedLine struct {
 
 // BookedLines reads a bounded page of final statement entries in line id order.
 func (q BankStatementLinesQuery) BookedLines(ctx context.Context, account string, after int64) ([]BookedLine, error) {
+	return q.reportPage(ctx, account, after, true)
+}
+
+// ReportedLines includes notifications and intraday reports in the same
+// cursor as statements. The load event retains the amount and value day
+// when Accounting reused a line for the same sequence and entry.
+func (q BankStatementLinesQuery) ReportedLines(ctx context.Context, account string, after int64) ([]BookedLine, error) {
+	return q.reportPage(ctx, account, after, false)
+}
+
+func (q BankStatementLinesQuery) reportPage(ctx context.Context, account string, after int64, statementsOnly bool) ([]BookedLine, error) {
 	account = strings.TrimSpace(account)
 	if err := q.validate(account, after); err != nil {
 		return nil, err
 	}
 	var page []BookedLine
 	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT l.id, l.entry_reference, l.value_on::text, l.amount_minor,
+		rows, err := tx.Query(ctx, `WITH reports AS (
+			SELECT l.id, s.kind, l.id AS line_id, l.value_on::text, l.amount_minor
+			FROM bank_statement_line l JOIN bank_statement s ON s.id = l.statement_id
+			WHERE l.bank_account = $1 AND l.id > $2 AND (NOT $3 OR s.kind = 'statement')
+			UNION ALL
+			SELECT r.id, s.kind, r.line_id, r.value_on, r.amount_minor
+			FROM bank_statement s JOIN outbox e ON e.event_id = 'bank-statement-loaded:' || s.statement_reference
+			CROSS JOIN LATERAL jsonb_to_recordset(e.data->'repeated_lines')
+				AS r(id bigint, line_id bigint, value_on text, amount_minor bigint)
+			WHERE s.bank_account = $1 AND r.id > $2 AND (NOT $3 OR s.kind = 'statement')
+			ORDER BY id LIMIT 100
+		)
+		SELECT r.id, r.kind, l.entry_reference, r.value_on, r.amount_minor,
 			l.reference_text, l.creditor_reference,
 			length(l.return_reason_code || l.original_entry_reference || l.original_end_to_end_reference) > 0,
 			EXISTS (SELECT FROM bank_statement_line child WHERE child.parent_line_id = l.id)
-			FROM bank_statement_line l JOIN bank_statement s ON s.id = l.statement_id
-			WHERE s.kind = 'statement' AND l.bank_account = $1 AND l.id > $2
-			ORDER BY l.id LIMIT 100`, account, after)
+		FROM reports r JOIN bank_statement_line l ON l.id = r.line_id
+		ORDER BY r.id`, account, after, statementsOnly)
 		if err != nil {
 			return err
 		}

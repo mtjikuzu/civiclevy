@@ -2,6 +2,12 @@
 -- and fresh installations after that role exists, without advancing goose.
 DO $$
 BEGIN
+    -- The line identity advances even on a conflicting insert. Allow the
+    -- loader to read that cursor without granting sequence updates.
+    IF NOT has_sequence_privilege('civiclevy_accounting_runtime', 'accounting.bank_statement_line_id_seq', 'SELECT') THEN
+        GRANT SELECT ON SEQUENCE accounting.bank_statement_line_id_seq TO civiclevy_accounting_runtime;
+    END IF;
+
     IF has_schema_privilege('civiclevy_accounting_runtime', 'core', 'USAGE') THEN
         RETURN;
     END IF;
