@@ -180,6 +180,35 @@ func TestNilMatcherReadsNothing(t *testing.T) {
 	if got := matcher.Read("", "INV "+exampleISO); got != nil {
 		t.Fatalf("nil matcher Read = %v, want nil", got)
 	}
+	if matcher.HasCandidate("", "INV "+exampleISO) {
+		t.Fatal("nil matcher found a candidate")
+	}
+}
+
+func TestHasCandidateSeparatesDamagedAndMissingReferences(t *testing.T) {
+	t.Parallel()
+	matcher := testMatcher(t)
+	cases := []struct {
+		name, structured, text string
+		want                   bool
+	}{
+		{"invalid structured", invalidISO, plainText, true},
+		{"damaged iso in text", "INV 77 RF18 EXV0 0017 thanks", "", true},
+		{"damaged domestic in text", "Order 1748 paid", "", true},
+		{"valid reference in text", "", spacedText, true},
+		{"no reference words", "", "nothing here", false},
+		{"only separators", "---", " - / . ", false},
+		{"empty", "", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := matcher.HasCandidate(tc.structured, tc.text); got != tc.want {
+				t.Fatalf("HasCandidate(%q, %q) = %t, want %t",
+					tc.structured, tc.text, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestNewRejectsInvalidMatching(t *testing.T) {

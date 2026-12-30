@@ -932,6 +932,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payments/{payment}/cancellation` | `post_api_v1_payments_payment_cancellation` |
 | GET | `/api/v1/payment-receipts/{receipt}` | `get_api_v1_payment_receipts_receipt` |
 | GET | `/api/v1/payment-receipts/{receipt}/verification` | `get_api_v1_payment_receipts_receipt_verification` |
+| GET | `/api/v1/unmatched-bank-lines` | `get_api_v1_unmatched_bank_lines` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | GET | `/api/v1/payment-references/{reference}` | `get_api_v1_payment_references_reference` |
 | POST | `/api/v1/tills` | `post_api_v1_tills` |
@@ -2575,6 +2576,27 @@ and answers the payment's current state. A payment later reversed by a verified
 problem verifies as genuine and `reversed` with the day of the reversal. An
 altered stored receipt or invalid proof answers `valid` false with no receipt
 facts. Unknown references answer `404` and the public lookup's limits apply.
+
+## Unmatched bank lines
+
+An unmatched bank credit still becomes a cleared payment with no target, so
+Accounting holds the money in suspense. The credit's line records its reason,
+such as `payment_reference_missing` when no reference appears,
+`payment_reference_invalid` when a reference-like text fails its check,
+`payment_reference_expired` when the order has expired, `amount_not_allowed`
+when the order's amount rule refuses it, or `channel_not_in_effect` when the
+channel was not active on the bank value day.
+
+`GET /api/v1/unmatched-bank-lines` returns up to 100 unresolved lines oldest
+value day first to officers with `read_account` and an assigned office. The
+queue only informs ledger officers: allocation uses the ledger's suspense
+clearance request, which needs a maker and a second approving officer. Lines
+with a known suggested order or taxpayer in another office are absent for an
+officer outside that office. Each line carries its payment and suspense
+references and an ordered `suggestions` list: orders whose reference is equal
+or one character away from the remittance text first, then taxpayers whose TIN
+or reference appears in the text, then open orders of the same amount. A line
+leaves the queue once the ledger answers the payment with an account.
 
 ## Cashier sessions
 

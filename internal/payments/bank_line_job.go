@@ -127,10 +127,12 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO payments.bank_line
 		(bank_account, ledger_line_id, entry_reference, value_on, amount_minor, outcome,
-		 reason, payment_reference, pack_version, job_run_id, recorded_at, report_kind)
-		VALUES ($1,$2,$3,$4::date,$5,$6,NULLIF($7,''),NULLIF($8,''),$9,$10,$11,$12)`,
+		 reason, payment_reference, pack_version, job_run_id, recorded_at, report_kind,
+		 reference_text, creditor_reference)
+		VALUES ($1,$2,$3,$4::date,$5,$6,NULLIF($7,''),NULLIF($8,''),$9,$10,$11,$12,$13,$14)`,
 		account, line.ID, line.EntryReference, line.ValueOn, line.AmountMinor, result.outcome,
-		result.reason, result.payment, j.service.pack.Edition, run.ID, now, line.Kind)
+		result.reason, result.payment, j.service.pack.Edition, run.ID, now, line.Kind,
+		line.ReferenceText, line.CreditorReference)
 	return key, err
 }
 
@@ -176,21 +178,37 @@ func (j *BankLineMatching) newBankCredit(ctx context.Context, tx pgx.Tx, cmd pay
 		}
 		ref = transfer.order
 	}
-	if ref == "" {
-		return result, nil
-	}
 	pack := j.service.pack
 	channel := transfer.channel
 	if channel == "" {
 		channel = countrypack.PaymentChannelBankTransfer
 	}
-	if pack.PaymentChannelInEffect(channel, line.ValueOn) {
-		if reason, err := j.checkBankOrder(ctx, tx, line, ref); err != nil || reason != "" {
-			return unmatchedLine(reason), err
-		}
+	if ref == "" {
+		return j.unmatchedCredit(ctx, tx, cmd, unmatchedCreditInput{
+			account: account, line: line, channel: channel, result: result,
+		})
+	}
+	if !pack.PaymentChannelInEffect(channel, line.ValueOn) {
+		return j.unmatchedCredit(ctx, tx, cmd, unmatchedCreditInput{
+			account: account, line: line, ref: ref, channel: channel,
+			result: unmatchedLine(bankChannelNotInEffect),
+		})
+	}
+	reason, err := j.checkBankOrder(ctx, tx, line, ref)
+	if err != nil {
+		return bankLineResult{}, err
+	}
+	if reason != "" {
+		return j.unmatchedCredit(ctx, tx, cmd, unmatchedCreditInput{
+			account: account, line: line, ref: ref, channel: channel,
+			result: unmatchedLine(reason),
+		})
 	}
 	if issues := paymentValueDayIssues(line.ValueOn, countrypack.StatutoryDay(pack, cmd.now)); len(issues) > 0 {
-		return unmatchedLine(issues[0].Reason), nil
+		return j.unmatchedCredit(ctx, tx, cmd, unmatchedCreditInput{
+			account: account, line: line, ref: ref, channel: channel,
+			result: unmatchedLine(issues[0].Reason),
+		})
 	}
 	cmd.value = paymentValue{
 		Channel: channel, BankAccount: account, ValueOn: line.ValueOn,
@@ -203,13 +221,47 @@ func (j *BankLineMatching) newBankCredit(ctx context.Context, tx pgx.Tx, cmd pay
 	return bankLineResult{outcome: bankMatched, payment: paid.Reference}, err
 }
 
+type unmatchedCreditInput struct {
+	account string
+	line    StatementLine
+	ref     string
+	channel string
+	result  bankLineResult
+}
+
+// unmatchedCredit sends an unmatched statement credit on as a cleared payment
+// with no target. Accounting holds the money in suspense until officers
+// allocate it.
+func (j *BankLineMatching) unmatchedCredit(ctx context.Context, tx pgx.Tx, cmd paymentCommand,
+	in unmatchedCreditInput,
+) (bankLineResult, error) {
+	if !cmd.cleared {
+		return in.result, nil
+	}
+	pack := j.service.pack
+	cmd.value = paymentValue{
+		Channel: in.channel, BankAccount: in.account, ValueOn: in.line.ValueOn,
+		PayerReference: unmatchedPayerReference(in.ref, in.line.EntryReference),
+		Currency:       pack.Currency, PackVersion: pack.Edition,
+		AmountMinor: in.line.AmountMinor, FractionalDigits: pack.FractionalDigits,
+		Identity: paymentIdentity{Kind: paymentIdentityBank, BankAccount: in.account,
+			EntryReference: in.line.EntryReference},
+	}
+	var paid Payment
+	if err := j.service.insertPayment(ctx, tx, cmd, &paid); err != nil {
+		return bankLineResult{}, err
+	}
+	in.result.payment = paid.Reference
+	return in.result, nil
+}
+
 func (j *BankLineMatching) checkBankOrder(ctx context.Context, tx pgx.Tx, line StatementLine, ref string) (string, error) {
 	order, found, err := lockPaymentOrderByReference(ctx, tx, ref)
 	if err != nil {
 		return "", err
 	}
 	if !found {
-		return "order_not_found", nil
+		return bankOrderNotFound, nil
 	}
 	return bankOrderRefusal(j.service.pack, order, line), nil
 }

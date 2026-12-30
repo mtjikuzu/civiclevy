@@ -108,7 +108,7 @@ func assertStatementClearance(t *testing.T, st *store.Store) {
 		(SELECT count(*) FROM payments.outbox WHERE event_type=$2
 		 AND data->>'value_date'='2026-12-14' AND data->>'amount'='1200.00')`,
 		statementOrder, payments.PaymentClearedType).Scan(&paid, &matched, &messages, &evidence)
-	if err != nil || paid != 1 || matched != 1 || messages != 1 || evidence != 1 {
+	if err != nil || paid != 2 || matched != 1 || messages != 2 || evidence != 1 {
 		t.Fatalf("payments=%d matching=%d messages=%d evidence=%d, %v", paid, matched, messages, evidence, err)
 	}
 	var total, cleared, short, ignored int

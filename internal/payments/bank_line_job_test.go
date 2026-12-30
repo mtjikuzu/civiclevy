@@ -104,12 +104,12 @@ func assertBankLineReplay(t *testing.T, st *Store) {
 		count(*) FILTER (WHERE reason='value_day_in_future'),
 		count(*) FILTER (WHERE reason='amount_not_allowed') FROM payments.bank_line`).
 		Scan(&matched, &uniquePayments, &later, &returned, &unknown, &future, &excess)
-	if err != nil || matched != 6 || uniquePayments != 3 || later != 1 || returned != 1 || unknown != 1 || future != 1 || excess != 1 {
+	if err != nil || matched != 6 || uniquePayments != 6 || later != 1 || returned != 1 || unknown != 1 || future != 1 || excess != 1 {
 		t.Fatalf("matched=%d payments=%d later=%d returned=%d unknown=%d future=%d excess=%d, %v",
 			matched, uniquePayments, later, returned, unknown, future, excess, err)
 	}
-	if got := len(clearTestEvidence(t, st)); got != 3 {
-		t.Fatalf("evidence = %d, want one per bank identity", got)
+	if got := len(clearTestEvidence(t, st)); got != 6 {
+		t.Fatalf("evidence = %d, want matched credits and unmatched credits held for suspense", got)
 	}
 }
 

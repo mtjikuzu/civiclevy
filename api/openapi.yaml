@@ -9816,6 +9816,62 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/unmatched-bank-lines:
+    get:
+      operationId: get_api_v1_unmatched_bank_lines
+      tags: [Payments]
+      summary: List unmatched bank credits awaiting suspense clearance
+      description: Returns up to 100 unresolved unmatched bank credits in value day, bank account and ledger line order. An unmatched credit becomes a cleared payment with no target so the ledger holds it in suspense; the queue only informs ledger officers, who allocate with the suspense clearance request. Each line carries its reason and suggestions ordered closest reference match first, then taxpayers whose number appears in the text, then open orders of the same amount. Lines whose known suggested orders or taxpayers belong to another office are absent for an officer of another office. Reasons include payment_reference_missing, payment_reference_invalid, payment_reference_expired, amount_not_allowed and channel_not_in_effect.
+      x-access-policy:
+        roles: [accounting_officer, accounting_supervisor, chief_accountant, treasury_officer]
+        ownership: none
+        office: assigned
+        separation_of_duties: false
+        requires_principal: true
+        description: A ledger officer with an assigned office reads the unmatched bank line queue.
+      responses:
+        '200':
+          description: Unmatched bank lines with ordered suggestions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/UnmatchedBankLine' }
+              example:
+                - bank_account: collections
+                  ledger_line_id: 7
+                  entry_reference: E-001
+                  value_on: '2026-12-14'
+                  amount: '125.25'
+                  currency: example
+                  reason: payment_reference_invalid
+                  payment_reference: payment-example-1
+                  suspense_reference: SUS-1
+                  reference_text: Transfer for order
+                  creditor_reference: RF61EXV00018
+                  suggestions:
+                    - kind: order
+                      basis: reference
+                      reference: RF61EXV00017
+                      taxpayer_reference: TP-1
+                      registration_reference: REG-1
+                      account_reference: ACC-1
+                      amount: '125.25'
+                      state: issued
+                    - kind: taxpayer
+                      basis: taxpayer_number
+                      reference: TP-1
+                      tin: '000000017'
+                    - kind: order
+                      basis: same_amount
+                      reference: RF91EXV17
+                      registration_reference: REG-1
+                      account_reference: ACC-1
+                      amount: '125.25'
+                      state: issued
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-orders:
     post:
       operationId: post_api_v1_payment_orders
@@ -21253,6 +21309,38 @@ components:
         unspent_credit: { type: string, description: 'Credit left after the ledger allocated the part, empty before allocation.' }
         journal_reference: { type: string, description: 'Ledger journal that applied the part, empty before the ledger answered.' }
         reason: { type: string, description: 'Why the ledger refused the part, empty when it was not refused.' }
+    UnmatchedBankLine:
+      type: object
+      required: [bank_account, ledger_line_id, entry_reference, value_on, amount, currency, reason, payment_reference, suspense_reference, reference_text, creditor_reference, suggestions]
+      properties:
+        bank_account: { type: string, description: Bank account that reported the credit. }
+        ledger_line_id: { type: integer, minimum: 1, description: Ledger line identity of the reported credit. }
+        entry_reference: { type: string, description: Bank entry reference of the credit. }
+        value_on: { type: string, format: date, description: Bank value day of the credit. }
+        amount: { type: string, description: Amount at the pack scale. }
+        currency: { type: string }
+        reason: { type: string, description: 'Why the credit is unmatched, such as payment_reference_missing, payment_reference_invalid, payment_reference_expired, amount_not_allowed or channel_not_in_effect.' }
+        payment_reference: { type: string, description: 'Recorded payment created for the credit with no target.' }
+        suspense_reference: { type: string, description: 'Suspense item holding the credit when the ledger has answered, empty before it answers.' }
+        reference_text: { type: string, description: Free remittance text reported with the credit. }
+        creditor_reference: { type: string, description: Structured creditor reference reported with the credit. }
+        suggestions:
+          type: array
+          description: Suggested orders and taxpayers ordered nearest reference match first, then taxpayer number matches, then open orders of the same amount.
+          items: { $ref: '#/components/schemas/BankLineSuggestion' }
+    BankLineSuggestion:
+      type: object
+      required: [kind, basis, reference]
+      properties:
+        kind: { type: string, enum: [order, taxpayer] }
+        basis: { type: string, enum: [reference, taxpayer_number, same_amount] }
+        reference: { type: string, description: 'Suggested order reference or taxpayer reference.' }
+        taxpayer_reference: { type: string, description: 'Taxpayer reference of a suggested order, empty when unknown.' }
+        tin: { type: string, description: 'Taxpayer number that appeared in the remittance text.' }
+        registration_reference: { type: string, description: 'Registration reference of a suggested order.' }
+        account_reference: { type: string, description: 'Account reference of a suggested order.' }
+        amount: { type: string, description: 'Suggested order amount at the pack scale.' }
+        state: { type: string, description: 'Suggested order state.' }
     PaymentPartAllocation:
       type: object
       required: [liability_reference, component, amount]

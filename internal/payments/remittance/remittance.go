@@ -89,6 +89,29 @@ func (m *Matcher) Read(structured, freeText string) []Reference {
 	return m.scan(normalize(freeText))
 }
 
+// HasCandidate reports whether the remittance text carries something shaped
+// like a reference even though Read returned none. It separates a damaged
+// reference from text that names no reference at all.
+func (m *Matcher) HasCandidate(structured, freeText string) bool {
+	if m == nil {
+		return false
+	}
+	structuredText := normalize(structured)
+	if structuredText.text != "" {
+		return true
+	}
+	text := normalize(freeText)
+	if text.text == "" {
+		return false
+	}
+	for _, p := range m.patterns {
+		if p.expr.MatchString(text.text) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Matcher) verifyStructured(value string) (Reference, bool) {
 	for _, p := range m.patterns {
 		if p.matchesWhole(value) && payref.Valid(p.kind, value) {

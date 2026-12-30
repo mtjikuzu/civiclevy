@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 
@@ -224,6 +225,68 @@ func (s *Service) PayerDisplayNameForService(ctx context.Context, taxpayer strin
 		return "", fmt.Errorf("read payer display name for %s: %w", taxpayer, err)
 	}
 	return protected.Name(name), nil
+}
+
+// TaxpayerNumberMatch is one taxpayer whose number appears in remittance text.
+type TaxpayerNumberMatch struct {
+	TaxpayerReference string
+	TIN               string
+	Office            string
+}
+
+// TaxpayersByNumberForService finds taxpayers whose TIN or taxpayer reference
+// appears in the supplied bank remittance text. Comparisons ignore spacing and
+// punctuation and are case-insensitive.
+func (s *Service) TaxpayersByNumberForService(ctx context.Context,
+	text string,
+) ([]TaxpayerNumberMatch, error) {
+	if s == nil || s.store == nil {
+		return nil, errors.New("taxpayer number lookup: registry store unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	normalized := normalizeTaxpayerNumberText(text)
+	if normalized == "" {
+		return []TaxpayerNumberMatch{}, nil
+	}
+	rows, err := s.store.Query(ctx,
+		`SELECT t.reference, t.tin, coalesce(a.office, '')
+		 FROM taxpayer t
+		 JOIN party p ON p.reference = t.party
+		 LEFT JOIN party_application a ON a.reference = p.application
+		 WHERE $1 <> ''
+		   AND (position(upper(regexp_replace(t.tin, '[^A-Za-z0-9]', '', 'g')) IN $1) > 0
+		     OR position(upper(regexp_replace(t.reference, '[^A-Za-z0-9]', '', 'g')) IN $1) > 0)
+		 ORDER BY t.reference
+		 LIMIT 20`, normalized)
+	if err != nil {
+		return nil, fmt.Errorf("read taxpayer numbers: %w", err)
+	}
+	defer rows.Close()
+	out := make([]TaxpayerNumberMatch, 0)
+	for rows.Next() {
+		var item TaxpayerNumberMatch
+		if err := rows.Scan(&item.TaxpayerReference, &item.TIN, &item.Office); err != nil {
+			return nil, fmt.Errorf("scan taxpayer number match: %w", err)
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate taxpayer number matches: %w", err)
+	}
+	return out, nil
+}
+
+func normalizeTaxpayerNumberText(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range strings.ToUpper(text) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // OpenClosureRefundRequestsForService returns the closure refund requests the

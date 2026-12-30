@@ -1,6 +1,8 @@
 package payments
 
 import (
+	"strings"
+
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/payments/remittance"
@@ -20,10 +22,18 @@ type StatementLine struct {
 }
 
 const (
-	bankMatched          = "matched"
-	bankAmountDiffers    = "amount_differs"
-	bankUnmatched        = "unmatched"
-	bankAmountNotAllowed = "amount_not_allowed"
+	bankMatched              = "matched"
+	bankAmountDiffers        = "amount_differs"
+	bankUnmatched            = "unmatched"
+	bankAmountNotAllowed     = "amount_not_allowed"
+	bankReferenceMissing     = "payment_reference_missing"
+	bankChannelNotInEffect   = "channel_not_in_effect"
+	bankAmbiguousReference   = "ambiguous_reference"
+	bankBatchTotal           = "batch_total"
+	bankOrderNotFound        = "order_not_found"
+	bankUnmatchedPayer       = "bank credit"
+	bankReferenceNotYetValid = "payment_reference_not_yet_valid"
+	bankCurrencyMismatch     = "currency_mismatch"
 )
 
 type bankLineResult struct {
@@ -54,7 +64,7 @@ func (line StatementLine) classify() bankLineResult {
 	case line.AmountMinor == 0:
 		return unmatchedLine(bankAmountNotAllowed)
 	case line.Batch:
-		return unmatchedLine("batch_total")
+		return unmatchedLine(bankBatchTotal)
 	}
 	return bankLineResult{}
 }
@@ -68,10 +78,12 @@ func (line StatementLine) reference(matcher *remittance.Matcher, report bool) (s
 		return refs[0].Value, bankLineResult{}
 	case report:
 		return "", bankLineResult{}
-	case len(refs) == 0:
+	case len(refs) == 0 && matcher.HasCandidate(line.CreditorReference, line.ReferenceText):
 		return "", unmatchedLine(reasonPaymentReferenceInvalid)
+	case len(refs) == 0:
+		return "", unmatchedLine(bankReferenceMissing)
 	default:
-		return "", unmatchedLine("ambiguous_reference")
+		return "", unmatchedLine(bankAmbiguousReference)
 	}
 }
 
@@ -95,14 +107,16 @@ func (line StatementLine) confirm(row storedPayment, clears bool) (bankLineResul
 
 func bankOrderRefusal(pack *countrypack.Pack, order storedPaymentOrder, line StatementLine) string {
 	switch {
+	case order.State == PaymentOrderStateExpired:
+		return string(domain.ReasonPaymentReferenceExpired)
 	case order.State != PaymentOrderStateIssued && order.State != PaymentOrderStatePartPaid:
 		return string(domain.ReasonOrderClosed)
 	case order.ValidUntil != "" && line.ValueOn >= order.ValidUntil:
 		return string(domain.ReasonPaymentReferenceExpired)
 	case line.ValueOn < order.ValidFrom:
-		return "payment_reference_not_yet_valid"
+		return bankReferenceNotYetValid
 	case order.Currency != pack.Currency:
-		return "currency_mismatch"
+		return bankCurrencyMismatch
 	}
 	rule, _ := paymentReferenceAmountRule(pack, order.Kind)
 	if rule == AmountRuleOpen || (rule == AmountRuleExact && line.AmountMinor == order.AmountMinor) ||
@@ -121,6 +135,16 @@ func settlementValue(pack *countrypack.Pack, channel countrypack.PaymentChannel,
 			Kind: paymentIdentityProvider, Provider: channel.Provider, ProviderReference: line.EntryReference,
 		},
 	}
+}
+
+func unmatchedPayerReference(ref, entry string) string {
+	if strings.TrimSpace(ref) != "" {
+		return ref
+	}
+	if strings.TrimSpace(entry) != "" {
+		return entry
+	}
+	return bankUnmatchedPayer
 }
 
 // A booked credit confirms a callback even when the bank's value day or

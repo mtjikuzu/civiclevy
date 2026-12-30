@@ -182,8 +182,8 @@ func TestTwoLinksKeepDistinctBankIdentities(t *testing.T) {
 		AND reason='payment_reference_conflict'`).Scan(&mismatches); err != nil || mismatches != 2 {
 		t.Fatalf("mismatches = %d, %v", mismatches, err)
 	}
-	if got := clearTestEvidence(t, st); len(got) != 2 || got[0].Amount != orderTestAmount {
-		t.Fatalf("expected one clearance per distinct transfer, got %+v", got)
+	if got := clearTestEvidence(t, st); len(got) != 3 || got[0].Amount != orderTestAmount {
+		t.Fatalf("expected two transfer clearances and one suspense clearance, got %+v", got)
 	}
 }
 
