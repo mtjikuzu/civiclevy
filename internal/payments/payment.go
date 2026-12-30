@@ -18,6 +18,7 @@ const (
 	PaymentStateReceived    = "received"
 	PaymentStateCleared     = "cleared"
 	PaymentStateCancelled   = "cancelled"
+	PaymentStateReversed    = "reversed"
 
 	paymentTargetKind      = "payment"
 	paymentPurpose         = "payment"

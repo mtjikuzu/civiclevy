@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
@@ -30,9 +31,11 @@ const (
 	PaymentReversedAction         = "payment_reversed"
 	PaymentHeldInSuspenseAction   = "payment_held_in_suspense"
 	SuspenseClearedAction         = "suspense_cleared"
+	PaymentReversedAction         = "payment_reversed"
 	PaymentAllocatedSchema        = "PaymentAllocated"
 	PaymentHeldInSuspenseSchema   = "PaymentHeldInSuspense"
 	SuspenseClearedSchema         = "SuspenseCleared"
+	PaymentReversedSchema         = "PaymentReversed"
 	paymentPartOutcomeTable       = "payments.payment_part_outcome"
 	paymentPartAllocationTable    = "payments.payment_part_allocation"
 	paymentSuspenseClearanceTable = "payments.payment_suspense_clearance"
@@ -108,6 +111,12 @@ type suspenseClearedEvent struct {
 	SuspenseReference string
 	AccountReference  string
 	JournalReference  string
+}
+
+type paymentReversedEvent struct {
+	PaymentReference string
+	Class            string
+	JournalReference string
 }
 
 type paymentAllocatedPayload struct {
@@ -622,63 +631,123 @@ func markPaymentPartInstructionAnswered(ctx context.Context, tx pgx.Tx,
 // PaymentOutcomeConsumer records the ledger's outcome for each cleared
 // payment part. Replayed events match the stored outcome and change nothing.
 type PaymentOutcomeConsumer struct {
-	db    *Store
-	pack  *countrypack.Pack
-	clock clock.Clock
+	db        *Store
+	pack      *countrypack.Pack
+	clock     clock.Clock
+	signer    PaymentReceiptSigner
+	taxpayers PaymentReceiptTaxpayers
 }
 
 // NewPaymentOutcomeConsumer builds a consumer over the Payments store.
-func NewPaymentOutcomeConsumer(db *Store, pack *countrypack.Pack, c clock.Clock) *PaymentOutcomeConsumer {
-	return &PaymentOutcomeConsumer{db: db, pack: pack, clock: c}
+func NewPaymentOutcomeConsumer(db *Store, pack *countrypack.Pack, c clock.Clock,
+	signer PaymentReceiptSigner, taxpayers PaymentReceiptTaxpayers,
+) *PaymentOutcomeConsumer {
+	return &PaymentOutcomeConsumer{
+		db: db, pack: pack, clock: c, signer: signer, taxpayers: taxpayers,
+	}
 }
 
 // Consume handles one Accounting outcome for a cleared payment part.
 func (c *PaymentOutcomeConsumer) Consume(ctx context.Context, event delivery.Event) error {
-	if c == nil || c.db == nil || c.pack == nil || c.clock == nil {
+	if !c.available() {
 		return domain.ErrUnavailable
 	}
 	if event.Source != accountingcontract.Source {
 		return malformed("unsupported ledger outcome source %q", event.Source)
 	}
-	action := event.Action
-	if action == "" {
-		action, _ = strings.CutPrefix(event.Type, accountingcontract.EventType(""))
-	}
+	action := eventAction(event)
 	now := c.clock.Now().UTC()
 	switch action {
 	case PaymentReversedAction:
 		return c.recordReversal(ctx, event, now)
 	case PaymentAllocatedAction:
-		data, err := decodePaymentAllocated(event, c.pack.FractionalDigits)
-		if err != nil {
-			return err
-		}
-		return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			return applyAllocatedOutcome(ctx, tx, event.ID, data, now)
-		})
+		return c.consumeAllocated(ctx, event, now)
 	case PaymentHeldInSuspenseAction:
-		data, err := decodePaymentHeld(event)
-		if err != nil {
-			return err
-		}
-		return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			return applyHeldOutcome(ctx, tx, event.ID, data, now)
-		})
+		return c.consumeHeld(ctx, event, now)
 	case SuspenseClearedAction:
-		data, err := decodeSuspenseCleared(event)
-		if err != nil {
-			return err
-		}
-		return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-			return applySuspenseClearedOutcome(ctx, tx, data, now)
-		})
+		return c.consumeSuspenseCleared(ctx, event, now)
+	case PaymentReversedAction:
+		return c.consumeReversed(ctx, event, now)
 	default:
 		return malformed("unsupported ledger outcome %q", event.Type)
 	}
 }
 
-func applyAllocatedOutcome(ctx context.Context, tx pgx.Tx, eventID string,
-	data paymentAllocatedEvent, at time.Time,
+func (c *PaymentOutcomeConsumer) available() bool {
+	return c != nil && c.db != nil && c.pack != nil && c.clock != nil
+}
+
+func eventAction(event delivery.Event) string {
+	if event.Action != "" {
+		return event.Action
+	}
+	action, _ := strings.CutPrefix(event.Type, accountingcontract.EventType(""))
+	return action
+}
+
+func (c *PaymentOutcomeConsumer) consumeAllocated(ctx context.Context,
+	event delivery.Event, now time.Time,
+) error {
+	data, err := decodePaymentAllocated(event, c.pack.FractionalDigits)
+	if err != nil {
+		return err
+	}
+	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return c.applyAllocatedOutcome(ctx, tx, event.ID, data, now)
+	})
+}
+
+func (c *PaymentOutcomeConsumer) consumeHeld(ctx context.Context,
+	event delivery.Event, now time.Time,
+) error {
+	data, err := decodePaymentHeld(event)
+	if err != nil {
+		return err
+	}
+	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return c.applyHeldOutcome(ctx, tx, event.ID, data, now)
+	})
+}
+
+func (c *PaymentOutcomeConsumer) consumeSuspenseCleared(ctx context.Context,
+	event delivery.Event, now time.Time,
+) error {
+	data, err := decodeSuspenseCleared(event)
+	if err != nil {
+		return err
+	}
+	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return c.applySuspenseClearedOutcome(ctx, tx, data, now)
+	})
+}
+
+func (c *PaymentOutcomeConsumer) consumeReversed(ctx context.Context,
+	event delivery.Event, now time.Time,
+) error {
+	data, err := decodePaymentReversed(event)
+	if err != nil {
+		return err
+	}
+	at := event.Time
+	if at.IsZero() {
+		at = now
+	}
+	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return c.applyReversedOutcome(ctx, tx, event.ID, data, at)
+	})
+}
+
+func (c *PaymentOutcomeConsumer) issueReceipt(ctx context.Context, tx pgx.Tx,
+	payment string, at time.Time,
+) error {
+	_, err := paymentReceiptIssuer{
+		pack: c.pack, signer: c.signer, taxpayers: c.taxpayers,
+	}.issueTx(ctx, tx, payment, at)
+	return err
+}
+
+func (c *PaymentOutcomeConsumer) applyAllocatedOutcome(ctx context.Context, tx pgx.Tx,
+	eventID string, data paymentAllocatedEvent, at time.Time,
 ) error {
 	existing, found, err := lockPartOutcomeByReference(ctx, tx, data.PaymentReference)
 	if err != nil || !found {
@@ -690,20 +759,25 @@ func applyAllocatedOutcome(ctx context.Context, tx pgx.Tx, eventID string,
 		return err
 	}
 	desired, changed, err := applyAllocatedPartOutcome(existing, data, at)
-	if err != nil || !changed {
+	if err != nil {
 		return err
 	}
-	if err := updatePartOutcome(ctx, tx, existing, desired); err != nil {
-		return err
+	if changed {
+		if err := updatePartOutcome(ctx, tx, existing, desired); err != nil {
+			return err
+		}
+		if err := insertOutcomeAllocations(ctx, tx, desired); err != nil {
+			return err
+		}
+		if err := markPaymentPartInstructionAnswered(ctx, tx, desired.Reference, eventID, at); err != nil {
+			return err
+		}
 	}
-	if err := insertOutcomeAllocations(ctx, tx, desired); err != nil {
-		return err
-	}
-	return markPaymentPartInstructionAnswered(ctx, tx, desired.Reference, eventID, at)
+	return c.issueReceipt(ctx, tx, existing.PaymentReference, at)
 }
 
-func applyHeldOutcome(ctx context.Context, tx pgx.Tx, eventID string,
-	data paymentHeldEvent, at time.Time,
+func (c *PaymentOutcomeConsumer) applyHeldOutcome(ctx context.Context, tx pgx.Tx,
+	eventID string, data paymentHeldEvent, at time.Time,
 ) error {
 	existing, found, err := lockPartOutcomeByReference(ctx, tx, data.PaymentReference)
 	if err != nil || !found {
@@ -718,16 +792,21 @@ func applyHeldOutcome(ctx context.Context, tx pgx.Tx, eventID string,
 		clearance = &clearanceRow
 	}
 	desired, changed, err := applyHeldPartOutcome(existing, data, clearance, at)
-	if err != nil || !changed {
+	if err != nil {
 		return err
 	}
-	if err := updatePartOutcome(ctx, tx, existing, desired); err != nil {
-		return err
+	if changed {
+		if err := updatePartOutcome(ctx, tx, existing, desired); err != nil {
+			return err
+		}
+		if err := markPaymentPartInstructionAnswered(ctx, tx, desired.Reference, eventID, at); err != nil {
+			return err
+		}
 	}
-	return markPaymentPartInstructionAnswered(ctx, tx, desired.Reference, eventID, at)
+	return c.issueReceipt(ctx, tx, existing.PaymentReference, at)
 }
 
-func applySuspenseClearedOutcome(ctx context.Context, tx pgx.Tx,
+func (c *PaymentOutcomeConsumer) applySuspenseClearedOutcome(ctx context.Context, tx pgx.Tx,
 	data suspenseClearedEvent, at time.Time,
 ) error {
 	if err := recordSuspenseClearance(ctx, tx, data, at); err != nil {
@@ -738,21 +817,93 @@ func applySuspenseClearedOutcome(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	desired, changed, err := applyClearedPartOutcome(existing, data, at)
-	if err != nil || !changed {
+	if err != nil {
 		return err
 	}
-	return updatePartOutcome(ctx, tx, existing, desired)
+	if changed {
+		if err := updatePartOutcome(ctx, tx, existing, desired); err != nil {
+			return err
+		}
+	}
+	return c.issueReceipt(ctx, tx, existing.PaymentReference, at)
+}
+
+func (c *PaymentOutcomeConsumer) applyReversedOutcome(ctx context.Context, tx pgx.Tx,
+	eventID string, data paymentReversedEvent, at time.Time,
+) error {
+	existing, found, err := lockPartOutcomeByReference(ctx, tx, data.PaymentReference)
+	if err != nil {
+		return err
+	}
+	paymentReference := data.PaymentReference
+	if found {
+		paymentReference = existing.PaymentReference
+	}
+	row, found, err := lockPaymentByReference(ctx, tx, paymentReference)
+	if err != nil || !found {
+		return err
+	}
+	if row.State == PaymentStateReversed {
+		return nil
+	}
+	if row.State != PaymentStateCleared {
+		return malformed("payment %s is not cleared and cannot be reversed", row.Reference)
+	}
+	before, err := paymentView(row)
+	if err != nil {
+		return err
+	}
+	reversedOn := countrypack.StatutoryDay(c.pack, at)
+	if err := markPaymentReversed(ctx, tx, row, reversedOn, at); err != nil {
+		return err
+	}
+	after := before
+	after.State = PaymentStateReversed
+	after.Revision = row.Revision + 1
+	after.UpdatedAt = at.UTC()
+	return WriteHistory(ctx, tx, audit.NewWriter(clock.NewFixedClock(at)), HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: row.Reference, TargetKind: paymentTargetKind,
+			TargetRevision: row.Revision, PreviousRevision: row.Revision - 1,
+			Action: paymentReceiptReversedAction, Actor: domain.PrincipalID(Source),
+			Channel: audit.ChannelService, PreviousState: before.State,
+			NextState: after.State, ChangedFields: []string{paymentFieldState, paymentReceiptReversedField},
+			Purpose: paymentPurpose, BasisReference: row.PackVersion,
+			CorrelationReference: eventID,
+		},
+		Before: before, After: after,
+	})
+}
+
+func markPaymentReversed(ctx context.Context, tx pgx.Tx, row storedPayment, reversedOn string,
+	at time.Time,
+) error {
+	tag, err := tx.Exec(ctx, `UPDATE payments.payment
+		SET state = $2, reversed_on = $3::date, revision = $4, updated_at = $5
+		WHERE reference = $1 AND revision = $6`,
+		row.Reference, PaymentStateReversed, reversedOn, row.Revision+1, at.UTC(), row.Revision)
+	if err != nil {
+		return fmt.Errorf("reverse payment %s: %w", row.Reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("reverse payment %s: revision conflict", row.Reference)
+	}
+	return nil
 }
 
 // PaymentAnswerHandlers binds payment part refusals to the transaction that
 // records the refused instruction and its outcome.
-func PaymentAnswerHandlers(c clock.Clock) map[string]InstructionAnswerHandler {
+func PaymentAnswerHandlers(c clock.Clock, pack *countrypack.Pack,
+	signer PaymentReceiptSigner, taxpayers PaymentReceiptTaxpayers,
+) map[string]InstructionAnswerHandler {
 	return map[string]InstructionAnswerHandler{
-		ActionPaymentCleared: answerPaymentRefusal(c),
+		ActionPaymentCleared: answerPaymentRefusal(c, pack, signer, taxpayers),
 	}
 }
 
-func answerPaymentRefusal(c clock.Clock) InstructionAnswerHandler {
+func answerPaymentRefusal(c clock.Clock, pack *countrypack.Pack,
+	signer PaymentReceiptSigner, taxpayers PaymentReceiptTaxpayers,
+) InstructionAnswerHandler {
 	return func(ctx context.Context, tx pgx.Tx, answer InstructionAnswer) error {
 		if c == nil {
 			return domain.ErrUnavailable
@@ -760,16 +911,36 @@ func answerPaymentRefusal(c clock.Clock) InstructionAnswerHandler {
 		if answer.Outcome != InstructionStateRefused {
 			return nil
 		}
-		existing, found, err := lockPartOutcomeByReference(ctx, tx, answer.Reference)
-		if err != nil || !found {
+		at := c.Now().UTC()
+		existing, err := refusePaymentPart(ctx, tx, answer, at)
+		if err != nil {
 			return err
 		}
-		desired, changed, err := applyRefusedPartOutcome(existing, answer.Reason, c.Now().UTC())
-		if err != nil || !changed {
-			return err
+		if pack == nil || signer == nil {
+			return nil
 		}
-		return updatePartOutcome(ctx, tx, existing, desired)
+		_, err = paymentReceiptIssuer{
+			pack: pack, signer: signer, taxpayers: taxpayers,
+		}.issueTx(ctx, tx, existing.PaymentReference, at)
+		return err
 	}
+}
+
+func refusePaymentPart(ctx context.Context, tx pgx.Tx, answer InstructionAnswer,
+	at time.Time,
+) (storedPaymentPartOutcome, error) {
+	existing, found, err := lockPartOutcomeByReference(ctx, tx, answer.Reference)
+	if err != nil || !found {
+		return existing, err
+	}
+	desired, changed, err := applyRefusedPartOutcome(existing, answer.Reason, at)
+	if err != nil || !changed {
+		return existing, err
+	}
+	if err := updatePartOutcome(ctx, tx, existing, desired); err != nil {
+		return existing, err
+	}
+	return existing, nil
 }
 
 func paymentPartViews(row storedPayment) ([]PaymentPart, error) {

@@ -31,12 +31,12 @@ func consumeOutcome(t *testing.T, consumer *PaymentOutcomeConsumer, event delive
 	}
 }
 
-func outcomeAllocatedData(part, account, liability, amount string) string {
+func outcomeAllocatedData(part, amount string) string {
 	return fmt.Sprintf(`{"schema_id":"PaymentAllocated","schema_version":1,
 		"payment_reference":%q,"account_reference":%q,
 		"allocations":[{"liability_reference":%q,"component":%q,"amount":%q}],
 		"unspent_credit":"0.00","journal_reference":"JRN-1"}`,
-		part, account, liability, liabilityTestComponent, amount)
+		part, liabilityTestAccount, liabilityTestRef, liabilityTestComponent, amount)
 }
 
 func outcomeHeldData(part, suspense string) string {
@@ -80,9 +80,9 @@ func TestPaymentPartOutcomeAllocatesPartAndUpdatesOrder(t *testing.T) {
 		t.Fatalf("cleared payment = %+v", cleared)
 	}
 	part := cleared.Parts[0]
-	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant))
+	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant), receiptTestSigner(t, pack), nil)
 	event := outcomeEvent(PaymentAllocatedAction, part.Reference,
-		outcomeAllocatedData(part.Reference, liabilityTestAccount, liabilityTestRef, "400.00"))
+		outcomeAllocatedData(part.Reference, "400.00"))
 	consumeOutcome(t, consumer, event)
 	read := readOutcomePayment(t, svc, cleared.Reference)
 	assertAllocatedPart(t, read.Parts)
@@ -174,7 +174,7 @@ func TestPaymentPartOutcomeHeldInSuspenseAndCleared(t *testing.T) {
 	t.Parallel()
 	st := openHistoryStore(t)
 	svc, pack := paymentTestService(t, st)
-	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant))
+	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant), receiptTestSigner(t, pack), nil)
 	cleared := clearedOutcomePart(t, svc, "125.25", "")
 	part := cleared.Parts[0]
 	held := outcomeHeldData(part.Reference, "SUS-1")
@@ -217,7 +217,7 @@ func TestPaymentPartOutcomeSuspenseClearedBeforeHeld(t *testing.T) {
 	t.Parallel()
 	st := openHistoryStore(t)
 	svc, pack := paymentTestService(t, st)
-	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant))
+	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant), receiptTestSigner(t, pack), nil)
 	cleared := clearedOutcomePart(t, svc, "50.00", "")
 	part := cleared.Parts[0]
 	consumeOutcome(t, consumer, outcomeEvent(SuspenseClearedAction, "SUS-2",
@@ -240,11 +240,11 @@ func TestPaymentPartOutcomeSuspenseClearedBeforeHeld(t *testing.T) {
 func TestPaymentPartOutcomeRefusal(t *testing.T) {
 	t.Parallel()
 	st := openHistoryStore(t)
-	svc, _ := paymentTestService(t, st)
+	svc, pack := paymentTestService(t, st)
 	cleared := clearedOutcomePart(t, svc, "60.00", "")
 	part := cleared.Parts[0]
 	c := clock.NewFixedClock(historyInstant.Add(time.Minute))
-	consumer := NewAnswerConsumer(st, c, PaymentAnswerHandlers(c))
+	consumer := NewAnswerConsumer(st, c, PaymentAnswerHandlers(c, pack, receiptTestSigner(t, pack), nil))
 	data := fmt.Sprintf(`{"schema_id":"InstructionRefused","schema_version":1,
 		"source":%q,"message":%q,"reference":%q,"reason":%q}`,
 		Source, ActionPaymentCleared, part.Reference, "fx_rate_missing")
@@ -294,7 +294,7 @@ func TestPaymentPartOutcomeErrorsAndIgnoredEvents(t *testing.T) {
 	svc, pack := paymentTestService(t, st)
 	cleared := clearedOutcomePart(t, svc, "75.00", "")
 	part := cleared.Parts[0]
-	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant))
+	consumer := NewPaymentOutcomeConsumer(st, pack, clock.NewFixedClock(historyInstant), receiptTestSigner(t, pack), nil)
 	for _, test := range []struct {
 		event delivery.Event
 		want  error
@@ -311,7 +311,7 @@ func TestPaymentPartOutcomeErrorsAndIgnoredEvents(t *testing.T) {
 		}
 	}
 	for _, event := range []delivery.Event{
-		outcomeEvent(PaymentAllocatedAction, "missing-part", outcomeAllocatedData("missing-part", "ACC-1", "LIAB-1", "1.00")),
+		outcomeEvent(PaymentAllocatedAction, "missing-part", outcomeAllocatedData("missing-part", "1.00")),
 		outcomeEvent(PaymentHeldInSuspenseAction, "missing-part", outcomeHeldData("missing-part", "SUS-MISSING")),
 		outcomeEvent(SuspenseClearedAction, "SUS-UNKNOWN", outcomeClearedData("SUS-UNKNOWN", "ACC-1", "JRN-1")),
 	} {
@@ -326,16 +326,17 @@ func TestPaymentPartOutcomeErrorsAndIgnoredEvents(t *testing.T) {
 	if !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("conflicting suspense clearance error = %v", err)
 	}
-	if err := NewPaymentOutcomeConsumer(nil, pack, clock.NewFixedClock(historyInstant)).Consume(
+	if err := NewPaymentOutcomeConsumer(nil, pack, clock.NewFixedClock(historyInstant),
+		receiptTestSigner(t, pack), nil).Consume(
 		t.Context(), delivery.Event{}); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("unavailable consumer error = %v", err)
 	}
-	handlers := PaymentAnswerHandlers(nil)
+	handlers := PaymentAnswerHandlers(nil, pack, nil, nil)
 	if err := handlers[ActionPaymentCleared](t.Context(), nil,
 		InstructionAnswer{Outcome: InstructionStateRefused, Reference: part.Reference, Reason: "r"}); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("handler without clock error = %v", err)
 	}
-	handlers = PaymentAnswerHandlers(clock.NewFixedClock(historyInstant))
+	handlers = PaymentAnswerHandlers(clock.NewFixedClock(historyInstant), pack, receiptTestSigner(t, pack), nil)
 	if err := handlers[ActionPaymentCleared](t.Context(), nil,
 		InstructionAnswer{Outcome: InstructionStateAnswered, Reference: "missing"}); err != nil {
 		t.Fatalf("answered handler error = %v", err)
@@ -369,6 +370,7 @@ func TestPaymentPartViewErrors(t *testing.T) {
 func TestPaymentPartOutcomeStoreErrors(t *testing.T) {
 	t.Parallel()
 	st := openHistoryStore(t)
+	_, pack := paymentTestService(t, st)
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		return updatePartOutcome(ctx, tx,
 			storedPaymentPartOutcome{Reference: "missing", Revision: 1},
@@ -397,7 +399,7 @@ func TestPaymentPartOutcomeStoreErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("allocation for missing outcome inserted")
 	}
-	handlers := PaymentAnswerHandlers(clock.NewFixedClock(historyInstant))
+	handlers := PaymentAnswerHandlers(clock.NewFixedClock(historyInstant), pack, receiptTestSigner(t, pack), nil)
 	err = st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
 		return handlers[ActionPaymentCleared](ctx, tx, InstructionAnswer{
 			Outcome: InstructionStateRefused, Reference: "missing", Reason: "reason",

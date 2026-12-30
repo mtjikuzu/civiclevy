@@ -86,6 +86,7 @@ func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[st
 	assertSchema(t, paymentSpec, paymentcontract.SchemaPaymentCleared, reflect.TypeFor[paymentcontract.PaymentCleared](), nil, true)
 	assertSchema(t, paymentSpec, "PaymentTarget", reflect.TypeFor[paymentcontract.Target](), nil, true)
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPaymentOrderIssued, paymentsmodule.PaymentOrderIssued{})
+	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPaymentReceipted, paymentsmodule.PaymentReceipted{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPlanApproved, paymentsmodule.PlanApproved{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPlanRejected, paymentsmodule.PlanRejected{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPlanCompleted, paymentsmodule.PlanCompleted{})
@@ -113,6 +114,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundSetOffNotifiedAction, paymentsmodule.SchemaRefundSetOffNotified},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentReceiptedAction, paymentsmodule.SchemaPaymentReceipted},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentOrderIssuedAction, paymentsmodule.SchemaPaymentOrderIssued},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundAuditReferredAction, paymentsmodule.SchemaRefundAuditReferred},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundAuditSampledAction, paymentsmodule.SchemaRefundAuditSampled},

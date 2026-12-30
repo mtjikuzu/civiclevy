@@ -242,6 +242,7 @@ const (
 	ReasonModeSunset                Code = "mode_sunset"
 	ReasonPaymentReferenceConflict  Code = "payment_reference_conflict"
 	ReasonPaymentAlreadyCleared     Code = "payment_already_cleared"
+	ReasonReceiptNotReady           Code = "receipt_not_ready"
 	ReasonTillAlreadyOpen           Code = "till_already_open"
 	ReasonCashierHasOpenTill        Code = "cashier_has_open_till"
 	ReasonTillNotOpen               Code = "till_not_open"
@@ -368,7 +369,7 @@ func AllConflictReasons() []Code {
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
-		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonBackfillIncomplete,
+		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonReceiptNotReady, ReasonBackfillIncomplete,
 		ReasonPaymentReferenceExpired, ReasonOrderClosed, ReasonChannelNotInEffect,
 	}
 }

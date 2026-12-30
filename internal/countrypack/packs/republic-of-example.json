@@ -1436,6 +1436,8 @@
     "factOfFilingReceiptSerialPrefix": "CLFACTOF",
     "filingReceiptTypes": ["VerifiableCredential", "FilingReceiptCredential"],
     "filingReceiptSerialPrefix": "CLRECEIPT",
+    "paymentReceiptTypes": ["VerifiableCredential", "PaymentReceiptCredential"],
+    "paymentReceiptSerialPrefix": "CLPAYRECEIPT",
     "noticeTypes": ["VerifiableCredential", "DeregistrationNotice"],
     "noticeSerialPrefix": "CLNOTICE",
     "issuer": "did:example:republic-of-example-registry",

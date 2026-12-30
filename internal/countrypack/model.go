@@ -391,6 +391,8 @@ type CredentialPolicy struct {
 	FactOfFilingReceiptSerialPrefix string                        `json:"factOfFilingReceiptSerialPrefix"`
 	FilingReceiptTypes              []string                      `json:"filingReceiptTypes"`
 	FilingReceiptSerialPrefix       string                        `json:"filingReceiptSerialPrefix"`
+	PaymentReceiptTypes             []string                      `json:"paymentReceiptTypes"`
+	PaymentReceiptSerialPrefix      string                        `json:"paymentReceiptSerialPrefix"`
 }
 
 // Delivery holds the joint delivery retry policy.

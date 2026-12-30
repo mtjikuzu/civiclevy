@@ -45,15 +45,16 @@ type PayoutAccountChanged struct {
 
 // PaymentReceipted announces one receipt issued to a taxpayer.
 type PaymentReceipted struct {
-	SchemaID          string `json:"schema_id"`
-	SchemaVersion     int    `json:"schema_version"`
-	ReceiptReference  string `json:"receipt_reference"`
-	PaymentReference  string `json:"payment_reference,omitempty"`
-	TaxpayerReference string `json:"taxpayer_reference"`
-	AccountReference  string `json:"account_reference,omitempty"`
-	Amount            string `json:"amount,omitempty"`
-	Currency          string `json:"currency,omitempty"`
-	ValueDate         string `json:"value_date,omitempty"`
+	SchemaID              string `json:"schema_id"`
+	SchemaVersion         int    `json:"schema_version"`
+	ReceiptReference      string `json:"receipt_reference"`
+	PaymentReference      string `json:"payment_reference,omitempty"`
+	TaxpayerReference     string `json:"taxpayer_reference"`
+	RegistrationReference string `json:"registration_reference,omitempty"`
+	AccountReference      string `json:"account_reference,omitempty"`
+	Amount                string `json:"amount,omitempty"`
+	Currency              string `json:"currency,omitempty"`
+	ValueDate             string `json:"value_date,omitempty"`
 }
 
 // Subject orders receipt notices by receipt reference.

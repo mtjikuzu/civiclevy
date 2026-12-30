@@ -102,6 +102,8 @@ type Signer struct {
 	factOfFilingReceiptPrefix string
 	filingReceiptTypes        []string
 	filingReceiptPrefix       string
+	paymentReceiptTypes       []string
+	paymentReceiptPrefix      string
 	issuer                    string
 	contexts                  []string
 	regTypes                  []string
@@ -150,6 +152,8 @@ func NewSigner(pack *countrypack.Pack) (*Signer, error) {
 		factOfFilingReceiptPrefix: policy.FactOfFilingReceiptSerialPrefix,
 		filingReceiptTypes:        slices.Clone(policy.FilingReceiptTypes),
 		filingReceiptPrefix:       policy.FilingReceiptSerialPrefix,
+		paymentReceiptTypes:       slices.Clone(policy.PaymentReceiptTypes),
+		paymentReceiptPrefix:      policy.PaymentReceiptSerialPrefix,
 		issuer:                    policy.Issuer, contexts: append([]string(nil), policy.Contexts...),
 		regTypes:  append([]string(nil), policy.RegistrationTypes...),
 		taxTypes:  append([]string(nil), policy.TaxTypeTypes...),
@@ -164,8 +168,9 @@ func completeCredentialPolicy(policy countrypack.CredentialPolicy) bool {
 		len(policy.RegistrationTypes) > 0 && len(policy.TaxTypeTypes) > 0 &&
 		policy.RegistrationSerialPrefix != "" && policy.TaxTypeSerialPrefix != "" &&
 		len(policy.FactOfFilingReceiptTypes) > 0 && len(policy.FilingReceiptTypes) > 0 &&
+		len(policy.PaymentReceiptTypes) > 0 &&
 		policy.FactOfFilingReceiptSerialPrefix != "" && policy.FilingReceiptSerialPrefix != "" &&
-		strings.TrimSpace(policy.KeyID) != ""
+		policy.PaymentReceiptSerialPrefix != "" && strings.TrimSpace(policy.KeyID) != ""
 }
 
 func decodeKey(encoded string, size int) ([]byte, error) {
@@ -207,6 +212,8 @@ func (s *Signer) serialFor(kind, issuanceKey string) string {
 		prefix = s.filingReceiptPrefix
 	case KindFactOfFilingReceipt:
 		prefix = s.factOfFilingReceiptPrefix
+	case KindPaymentReceipt:
+		prefix = s.paymentReceiptPrefix
 	}
 	sum := sha256.Sum256([]byte("credential|" + kind + "|" + issuanceKey))
 	return prefix + "-" + strings.ToUpper(hex.EncodeToString(sum[:8]))

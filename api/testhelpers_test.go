@@ -160,6 +160,13 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		wiring.NewRegistryFacts(regSvc))
 	paymentHandler := paymentsmodule.NewPaymentHandler(paymentsmodule.NewPaymentService(
 		paymentsmodule.PaymentDeps{Store: paymentsStore, Pack: pack, Clock: c}))
+	paymentReceiptHandler := paymentsmodule.NewPaymentReceiptHandler(
+		paymentsmodule.NewPaymentReceiptService(paymentsmodule.PaymentReceiptDeps{
+			Store: paymentsStore, Pack: pack, Clock: c,
+			Signer:    wiring.PaymentReceiptSigner(signer),
+			Renderer:  wiring.PaymentReceiptDocumentRenderer(signer),
+			Taxpayers: wiring.PaymentReceiptTaxpayers(registryFacts),
+		}))
 	planSimulations := paymentsmodule.NewPlanSimulationService(paymentsmodule.PlanSimulationDeps{
 		Pack: pack, Clock: c, Ledger: wiring.NewLedgerFacts(accountingStore, pack),
 		Filing: wiring.NewFilingFacts(filingStore), Registry: registryFacts,
@@ -295,6 +302,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PaymentCancellationPath, paymentHandler),
 		server.WithRoute(paymentsmodule.PaymentChannelsPath,
 			paymentsmodule.NewPaymentChannelHandler(pack, c)),
+		server.WithRoute(paymentsmodule.PaymentReceiptPath, paymentReceiptHandler),
+		server.WithPublicRoute(paymentsmodule.PaymentReceiptVerificationPath, paymentReceiptHandler),
 		server.WithRoute(paymentsmodule.PaymentOrderPath, paymentOrderHandler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, paymentOrderHandler),
 		server.WithPublicRoute(paymentsmodule.PaymentReferencePath, paymentReferenceHandler),

@@ -9,18 +9,19 @@ import (
 
 func TestPaymentRoutesWiring(t *testing.T) {
 	t.Parallel()
-	c, pack := wiringPack(t)
-	if routes := paymentRoutes(nil, pack, c); routes != nil {
+	_, pack := wiringPack(t)
+	c, _ := wiringPack(t)
+	if routes := paymentRoutes(nil, pack, c, nil, nil); routes != nil {
 		t.Fatalf("nil store routes = %v", routes)
 	}
-	if routes := paymentRoutes(new(store.Store), nil, c); routes != nil {
+	if routes := paymentRoutes(new(store.Store), nil, c, nil, nil); routes != nil {
 		t.Fatalf("nil pack routes = %v", routes)
 	}
-	if routes := paymentRoutes(new(store.Store), pack, nil); routes != nil {
+	if routes := paymentRoutes(new(store.Store), pack, nil, nil, nil); routes != nil {
 		t.Fatalf("nil clock routes = %v", routes)
 	}
-	if routes := paymentRoutes(new(store.Store), pack, c); len(routes) != 4 {
-		t.Fatalf("payment routes = %d, want 4", len(routes))
+	if routes := paymentRoutes(new(store.Store), pack, c, nil, nil); len(routes) != 6 {
+		t.Fatalf("payment routes = %d, want 6", len(routes))
 	}
 	if paymentsmodule.ParityChecksPath != "/api/v1/payment-parity-checks/{day}" {
 		t.Fatalf("parity path = %q", paymentsmodule.ParityChecksPath)
