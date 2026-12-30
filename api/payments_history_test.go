@@ -133,6 +133,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payment-sender-families/{}/adoptions":              observeSenderFamilyAdoptionHistory,
 		"POST /api/v1/payment-orders":                                    observePaymentOrderHistory,
 		"POST /api/v1/payment-orders/{}/payment":                         observeNonTaxOrderPaymentHistory,
+		"POST /api/v1/payment-orders/{}/cancellation":                    observePaymentOrderCancellationHistory,
 		"POST /api/v1/taxpayer-accounts/{}/plans":                        observePlanRequestHistory,
 		"POST /api/v1/plans/{}/submission":                               observePlanSubmissionHistory,
 		"POST /api/v1/plans/{}/decision":                                 observePlanDecisionHistory,
@@ -1293,8 +1294,94 @@ func observeNonTaxOrderPaymentHistory(t *testing.T) bool {
 
 func orderHistoryPost(t *testing.T, env *testEnv, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return orderHistoryPostToken(t, env, "order-officer", path, body)
+}
+
+const (
+	orderCancellationToken = "order-owner"
+	orderCancellationBody  = `{"reason":"Cancelled for history."}`
+)
+
+func observePaymentOrderCancellationHistory(t *testing.T) bool {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		orderCancellationToken: {ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}},
+	})
+	seedPaymentTaxpayer(t, env)
+	seedCancellationRegistration(t, env)
+	seedCancellationLiability(t, env)
+	order := createCancellationOrder(t, env)
+	cancel := orderHistoryPostToken(t, env, orderCancellationToken,
+		"/api/v1/payment-orders/"+order+"/cancellation", orderCancellationBody)
+	if cancel.Code != http.StatusOK {
+		t.Fatalf("cancel payment order = %d %s", cancel.Code, cancel.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment_order' AND action = 'payment_order_cancelled'
+		AND target = $1 AND actor = 'principal-owner'`, order).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
+}
+
+func seedCancellationLiability(t *testing.T, env *testEnv) {
+	t.Helper()
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.liability_fact
+		(liability_reference,account_reference,registration_reference,tax_type,currency,
+		 origin,period_start,period_end,due_date,settlement,open_by_component,revision)
+		VALUES ('LIAB-ORDER-CANCEL','ACC-ORDER-CANCEL','REG-ORDER-CANCEL','vat',$1,'return',
+		 '2026-01-01','2026-03-31','2026-04-24','open','{"TAXLB":"125.00"}'::jsonb,1)`,
+		env.pack.Currency); err != nil {
+		t.Fatalf("seed cancellation liability: %v", err)
+	}
+}
+
+func createCancellationOrder(t *testing.T, env *testEnv) string {
+	t.Helper()
+	rec := orderHistoryPostToken(t, env, orderCancellationToken, "/api/v1/payment-orders",
+		`{"kind":"composed","lines":[{"liability_reference":"LIAB-ORDER-CANCEL","amount":"125.00"}]}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("compose cancellation order = %d %s", rec.Code, rec.Body)
+	}
+	var order struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &order); err != nil || order.Reference == "" {
+		t.Fatalf("decode cancellation order = %s, %v", rec.Body, err)
+	}
+	return order.Reference
+}
+
+func seedCancellationRegistration(t *testing.T, env *testEnv) {
+	t.Helper()
+	at := env.clock.Now()
+	if _, err := env.db.Exec(t.Context(), `INSERT INTO type_registration
+		(reference,taxpayer,type,state,requested_start,effective_start,requester,requested_at,
+		 pack_version,revision,created_at,updated_at,fin)
+		VALUES ('REG-ORDER-CANCEL','taxpayer-payout','vat','active','2026-01-01','2026-01-01',
+		 'principal-owner',$1,$2,1,$1,$1,'VAT-CANCEL')`, at, env.pack.Edition); err != nil {
+		t.Fatalf("seed cancellation registration: %v", err)
+	}
+	if _, err := env.db.Exec(t.Context(), `INSERT INTO type_registration_details
+		(registration,details) VALUES ('REG-ORDER-CANCEL','{}'::jsonb)`); err != nil {
+		t.Fatalf("seed cancellation registration details: %v", err)
+	}
+	if _, err := env.db.Exec(t.Context(), `INSERT INTO history_record
+		(target,target_kind,target_revision,action,actor,office,recorded_at,outcome,
+		 previous_state,next_state,changed_fields,purpose,basis_reference,channel,correlation_reference)
+		VALUES ('REG-ORDER-CANCEL','type_registration',1,'type_registration_activated',
+		 'principal-owner','A',$1,'success','approved','active','{state}',
+		 'tax_type_registration',$2,'officer','seed-cancel-history')`, at, env.pack.Edition); err != nil {
+		t.Fatalf("seed cancellation registration history: %v", err)
+	}
+}
+
+func orderHistoryPostToken(t *testing.T, env *testEnv, token, path, body string,
+) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
-	req.Header.Set(auth.SyntheticPrincipalHeader, "order-officer")
+	req.Header.Set(auth.SyntheticPrincipalHeader, token)
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	env.server.ServeHTTP(rec, req)

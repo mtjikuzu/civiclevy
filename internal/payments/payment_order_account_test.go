@@ -134,6 +134,7 @@ func TestAccountOrderReferenceIssuedOncePerAccount(t *testing.T) {
 		second.RegistrationReference != orderTestIncomeReg {
 		t.Fatalf("second account order = %+v", second)
 	}
+	assertAccountOrderStored(t, st, second, 2)
 	read := orderGetRequest(t, handler, PaymentOrdersPath+"/"+first.Reference, owner)
 	if read.Code != http.StatusOK {
 		t.Fatalf("read account order = %d %s", read.Code, read.Body)

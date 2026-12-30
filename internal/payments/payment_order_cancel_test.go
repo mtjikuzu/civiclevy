@@ -47,7 +47,7 @@ func ownerApplicant() auth.Principal {
 	return auth.Principal{ID: paymentOrderTestActor, Roles: []auth.Role{auth.RoleApplicant}}
 }
 
-func cancelFixture(t *testing.T) (*Store, *countrypack.Pack, clock.Clock, *LiabilityFactReceiver) {
+func cancelFixture(t *testing.T) (*Store, *countrypack.Pack, clock.Clock) {
 	t.Helper()
 	st := openHistoryStore(t)
 	receiver, pack, c := orderReceiver(t, st)
@@ -55,7 +55,7 @@ func cancelFixture(t *testing.T) (*Store, *countrypack.Pack, clock.Clock, *Liabi
 		Ref: liabilityTestRef, Account: liabilityTestAccount, Registration: liabilityTestReg,
 		TaxType: orderTestVAT, Due: "2026-04-24", Settlement: "open", Amount: "700.00",
 	})
-	return st, pack, c, receiver
+	return st, pack, c
 }
 
 func createComposedOrderForCancel(t *testing.T, handler http.Handler, pack *countrypack.Pack) PaymentOrder {
@@ -83,7 +83,7 @@ func cancellationHandler(st *Store, pack *countrypack.Pack, c clock.Clock,
 
 func TestOwnerCancelsIssuedOrder(t *testing.T) {
 	t.Parallel()
-	st, pack, c, _ := cancelFixture(t)
+	st, pack, c := cancelFixture(t)
 	handler := cancellationHandler(st, pack, c, orderTestRegistry(paymentOrderTestActor, nil))
 	order := createComposedOrderForCancel(t, handler, pack)
 	rec := cancelOrderRequest(t, handler, order.Reference, cancelReasonBody, ownerApplicant(), "cancel-key")
@@ -158,7 +158,7 @@ func assertCancelledHistory(t *testing.T, st *Store, reference string) {
 
 func TestOwnerCancellationRefusals(t *testing.T) {
 	t.Parallel()
-	st, pack, c, _ := cancelFixture(t)
+	st, pack, c := cancelFixture(t)
 	handler := cancellationHandler(st, pack, c, orderTestRegistry(paymentOrderTestActor, nil))
 	order := createComposedOrderForCancel(t, handler, pack)
 	assertCancelBadReasons(t, handler, order.Reference)
@@ -233,13 +233,14 @@ func assertCancelUnknownAndNonTax(t *testing.T, handler http.Handler) {
 
 func TestOwnerCancellationClosedStates(t *testing.T) {
 	t.Parallel()
-	st, pack, c, _ := cancelFixture(t)
+	st, pack, c := cancelFixture(t)
 	handler := cancellationHandler(st, pack, c, orderTestRegistry(paymentOrderTestActor, nil))
 	for _, state := range []string{
 		PaymentOrderStatePartPaid, PaymentOrderStatePaid,
 		PaymentOrderStateExpired, PaymentOrderStateCancelled,
 	} {
 		t.Run(state, func(t *testing.T) {
+			t.Parallel()
 			order := createComposedOrderForCancel(t, handler, pack)
 			if _, err := st.Exec(t.Context(), `UPDATE payments.payment_order SET state = $2
 				WHERE reference = $1`, order.Reference, state); err != nil {
@@ -256,7 +257,7 @@ func TestOwnerCancellationClosedStates(t *testing.T) {
 
 func TestOwnerCancellationServiceErrors(t *testing.T) {
 	t.Parallel()
-	st, pack, c, _ := cancelFixture(t)
+	st, pack, c := cancelFixture(t)
 	handler := cancellationHandler(st, pack, c, orderTestRegistry(paymentOrderTestActor, nil))
 	order := createComposedOrderForCancel(t, handler, pack)
 	assertCancellationRegistryFailures(t, st, pack, c, order.Reference)
@@ -293,7 +294,7 @@ func assertCancellationRegistryFailures(t *testing.T, st *Store, pack *countrypa
 			http.StatusInternalServerError},
 		{"blank taxpayer", func(r *paymentOrderTestRegistry) { r.registration.TaxpayerReference = "" },
 			http.StatusNotFound},
-		{"empty owner", func(r *paymentOrderTestRegistry) { r.payoutTestRegistry.owner = "" },
+		{"empty owner", func(r *paymentOrderTestRegistry) { r.owner = "" },
 			http.StatusNotFound},
 	}
 	for _, tc := range cases {
