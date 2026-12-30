@@ -5,7 +5,8 @@
 -- recorded by a later clearing step leaves a cheque strike against its cashier.
 ALTER TABLE payments.till_session
     ADD COLUMN expected_cash text;
-UPDATE payments.till_session SET expected_cash = float_amount;
+UPDATE payments.till_session SET expected_cash = float_amount
+WHERE expected_cash IS NULL;
 ALTER TABLE payments.till_session
     ALTER COLUMN expected_cash SET NOT NULL,
     ADD CONSTRAINT till_session_expected_cash_check
