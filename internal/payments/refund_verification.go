@@ -10,17 +10,18 @@ import (
 )
 
 const (
-	verificationKind      = "refund_verification"
-	awaitingCredit        = "awaiting_credit"
-	verificationOpen      = "open"
-	verificationPending   = "pending_approval"
-	verificationReleasing = "releasing"
-	verificationReleased  = "released"
-	verificationDeclined  = "declined"
-	decisionRelease       = "release"
-	decisionDecline       = "decline"
-	decisionApprove       = "approve"
-	filingHold            = "filing_hold"
+	verificationKind          = "refund_verification"
+	verificationDecisionField = "decision"
+	awaitingCredit            = "awaiting_credit"
+	verificationOpen          = "open"
+	verificationPending       = "pending_approval"
+	verificationReleasing     = "releasing"
+	verificationReleased      = "released"
+	verificationDeclined      = "declined"
+	decisionRelease           = "release"
+	decisionDecline           = "decline"
+	decisionApprove           = "approve"
+	filingHold                = "filing_hold"
 )
 
 // RefundFlag identifies an assessed credit that Filing marked for review.
@@ -47,6 +48,7 @@ type refundVerification struct {
 	Maker           domain.PrincipalID `json:"maker,omitempty"`
 	ApprovedBy      domain.PrincipalID `json:"approved_by,omitempty"`
 	OpenedAt        time.Time          `json:"opened_at"`
+	PauseID         int64              `json:"-"`
 	PausedAt        *time.Time         `json:"paused_at,omitempty"`
 	ResumedAt       *time.Time         `json:"resumed_at,omitempty"`
 	ReleasedAt      *time.Time         `json:"released_at,omitempty"`
@@ -70,7 +72,7 @@ func (v refundVerification) decide(req verificationDecision, actor domain.Princi
 		return refundVerification{}, approvalClosed()
 	}
 	if req.Decision != decisionRelease && req.Decision != decisionDecline {
-		return refundVerification{}, newPayoutValidationError(api.FieldError{Pointer: "/decision", Reason: string(domain.CodeInvalid), Detail: "Choose release, decline or approve."})
+		return refundVerification{}, newPayoutValidationError(api.FieldError{Pointer: "/" + verificationDecisionField, Reason: string(domain.CodeInvalid), Detail: "Choose release, decline or approve."})
 	}
 	if req.Decision == decisionRelease && v.CreditReference == "" {
 		return refundVerification{}, domain.NewConflict(domain.ReasonCreditNotPosted, "/credit_reference", "The ledger has not posted this credit.")

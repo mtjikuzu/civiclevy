@@ -13,13 +13,16 @@ const verificationSelect = `SELECT reference,COALESCE(credit_reference,''),COALE
 	COALESCE(version,0),COALESCE(flagged_amount,''),COALESCE(flag_event_id,''),
 	COALESCE(claim_reference,''),COALESCE(refusal_event_id,''),state,revision,
 	COALESCE(decision,''),COALESCE(evidence_sha256,''),COALESCE(maker,''),COALESCE(approved_by,''),
-	opened_at,paused_at,resumed_at,released_at FROM payments.refund_verification `
+	opened_at,COALESCE(pause_id,0),
+	(SELECT opened_at FROM payments.refund_clock_pause WHERE id=pause_id),
+	(SELECT closed_at FROM payments.refund_clock_pause WHERE id=pause_id),
+	released_at FROM payments.refund_verification `
 
 func scanVerification(row pgx.Row) (refundVerification, error) {
 	var v refundVerification
 	err := row.Scan(&v.Reference, &v.CreditReference, &v.ReturnReference, &v.Version, &v.FlaggedAmount, &v.FlagEventID,
 		&v.ClaimReference, &v.RefusalEventID, &v.State, &v.Revision, &v.Decision, &v.EvidenceSHA256, &v.Maker, &v.ApprovedBy,
-		&v.OpenedAt, &v.PausedAt, &v.ResumedAt, &v.ReleasedAt)
+		&v.OpenedAt, &v.PauseID, &v.PausedAt, &v.ResumedAt, &v.ReleasedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return refundVerification{}, domain.ErrNotFound
 	}
@@ -55,11 +58,11 @@ func findVerification(ctx context.Context, tx pgx.Tx, key refundVerification) (r
 func insertVerification(ctx context.Context, tx pgx.Tx, v *refundVerification) error {
 	return tx.QueryRow(ctx, `INSERT INTO payments.refund_verification
 		(credit_reference,return_reference,version,flagged_amount,flag_event_id,claim_reference,refusal_event_id,
-		 state,opened_at,paused_at,pause_reason)
+		 state,opened_at,pause_id)
 		VALUES (NULLIF($1,''),NULLIF($2,''),NULLIF($3,0),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),NULLIF($7,''),
-		 $8,$9,$10,CASE WHEN $10::timestamptz IS NOT NULL THEN 'filing_hold' END) RETURNING reference`,
+		 $8,$9,NULLIF($10::bigint,0)) RETURNING reference`,
 		v.CreditReference, v.ReturnReference, v.Version, v.FlaggedAmount, v.FlagEventID, v.ClaimReference, v.RefusalEventID,
-		v.State, v.OpenedAt, v.PausedAt).Scan(&v.Reference)
+		v.State, v.OpenedAt, v.PauseID).Scan(&v.Reference)
 }
 
 func updateVerification(ctx context.Context, tx pgx.Tx, v refundVerification) error {
@@ -67,11 +70,10 @@ func updateVerification(ctx context.Context, tx pgx.Tx, v refundVerification) er
 		return_reference=NULLIF($4,''),version=NULLIF($5,0),flagged_amount=NULLIF($6,''),flag_event_id=NULLIF($7,''),
 		claim_reference=NULLIF($8,''),refusal_event_id=NULLIF($9,''),state=$10,decision=NULLIF($11,''),
 		evidence_sha256=NULLIF($12,''),maker=NULLIF($13,''),approved_by=NULLIF($14,''),
-		paused_at=$15,pause_reason=CASE WHEN $15::timestamptz IS NOT NULL THEN 'filing_hold' END,
-		resumed_at=$16,released_at=$17,revision=revision+1 WHERE reference=$1 AND revision=$2`,
+		pause_id=NULLIF($15::bigint,0),released_at=$16,revision=revision+1 WHERE reference=$1 AND revision=$2`,
 		v.Reference, v.Revision-1, v.CreditReference, v.ReturnReference, v.Version, v.FlaggedAmount, v.FlagEventID,
 		v.ClaimReference, v.RefusalEventID, v.State, v.Decision, v.EvidenceSHA256, v.Maker, v.ApprovedBy,
-		v.PausedAt, v.ResumedAt, v.ReleasedAt)
+		v.PauseID, v.ReleasedAt)
 	if err == nil && tag.RowsAffected() != 1 {
 		return domain.ErrConflict
 	}

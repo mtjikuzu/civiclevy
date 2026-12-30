@@ -137,7 +137,7 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 	if err != nil {
 		return c, err
 	}
-	return refundClockView(s.pack, c, []RefundClockPause{}, c.CreatedAt)
+	return refundClockView(s.pack, c, c.Pauses, c.CreatedAt)
 }
 
 func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim, minor int64) error {

@@ -19,13 +19,17 @@ ALTER TABLE payments.refund_verification
     ADD COLUMN maker text CHECK (length(btrim(maker)) > 0),
     ADD COLUMN approved_by text CHECK (length(btrim(approved_by)) > 0),
     ADD COLUMN evidence_sha256 text CHECK (evidence_sha256 ~ '^[0-9a-f]{64}$'),
-    ADD COLUMN pause_reason text CHECK (pause_reason = 'filing_hold'),
-    ADD COLUMN paused_at timestamptz,
-    ADD COLUMN resumed_at timestamptz;
+    ADD COLUMN pause_id bigint UNIQUE;
 
+-- Carry the previous claim-linked reviews into the shared refund clock.
 UPDATE payments.refund_verification
-SET paused_at = opened_at, pause_reason = 'filing_hold', resumed_at = released_at
+SET pause_id = nextval('payments.refund_clock_pause_id_seq')
 WHERE claim_reference IS NOT NULL;
+
+INSERT INTO payments.refund_clock_pause (id, claim_reference, reason, opened_at, closed_at)
+    OVERRIDING SYSTEM VALUE
+    SELECT pause_id, claim_reference, 'filing_hold', opened_at, released_at
+    FROM payments.refund_verification WHERE pause_id IS NOT NULL;
 
 ALTER TABLE payments.refund_verification
     ALTER COLUMN credit_reference DROP NOT NULL,
@@ -43,18 +47,18 @@ ALTER TABLE payments.refund_verification
     ADD CHECK (state != 'pending_approval' OR (maker IS NOT NULL AND approved_by IS NULL)),
     ADD CHECK (state != 'releasing' OR (approved_by IS NOT NULL AND decision = 'release' AND credit_reference IS NOT NULL)),
     ADD CHECK (state != 'declined' OR (approved_by IS NOT NULL AND decision = 'decline')),
-    ADD CHECK ((paused_at IS NULL) = (claim_reference IS NULL) AND (paused_at IS NULL) = (pause_reason IS NULL)),
-    ADD CHECK (resumed_at IS NULL OR (paused_at IS NOT NULL AND resumed_at >= paused_at));
+    ADD FOREIGN KEY (pause_id) REFERENCES payments.refund_clock_pause(id),
+    ADD CHECK ((pause_id IS NULL) = (claim_reference IS NULL));
 
 -- Restoring the same version produces a different credit and a new hold.
 CREATE UNIQUE INDEX refund_verification_unposted ON payments.refund_verification(return_reference, version)
     WHERE credit_reference IS NULL;
 CREATE UNIQUE INDEX refund_verification_waiting_claim ON payments.refund_verification(claim_reference)
-    WHERE claim_reference IS NOT NULL AND resumed_at IS NULL;
+    WHERE claim_reference IS NOT NULL AND state NOT IN ('released', 'declined');
 CREATE INDEX refund_verification_resolution ON payments.refund_verification(reference)
     WHERE credit_reference IS NULL;
 GRANT UPDATE (credit_reference, claim_reference, refusal_event_id, decision, maker, evidence_sha256,
-              approved_by, pause_reason, paused_at, resumed_at, flag_event_id, flagged_amount,
+              approved_by, pause_id, flag_event_id, flagged_amount,
               return_reference, version)
     ON payments.refund_verification TO civiclevy_payments_runtime;
 
@@ -66,7 +70,7 @@ ALTER TABLE payments.refund_verification
     DROP COLUMN reference, DROP COLUMN return_reference, DROP COLUMN version,
     DROP COLUMN flagged_amount, DROP COLUMN flag_event_id, DROP COLUMN decision,
     DROP COLUMN maker, DROP COLUMN approved_by, DROP COLUMN evidence_sha256,
-    DROP COLUMN pause_reason, DROP COLUMN paused_at, DROP COLUMN resumed_at,
+    DROP COLUMN pause_id,
     ALTER COLUMN claim_reference SET NOT NULL,
     ADD PRIMARY KEY (credit_reference),
     ADD CONSTRAINT refund_verification_state_check CHECK (state IN ('open', 'released')),

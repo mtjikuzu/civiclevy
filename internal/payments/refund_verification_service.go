@@ -133,7 +133,10 @@ func (s refundClaims) waitForVerification(ctx context.Context, tx pgx.Tx, c *Ref
 	if v.State == awaitingCredit {
 		v.State = verificationOpen
 	}
-	v.CreditReference, v.ClaimReference, v.RefusalEventID, v.PausedAt = c.CreditReference, c.Reference, event, &at
+	if err := v.pauseClaim(ctx, tx, c, at, event); err != nil {
+		return err
+	}
+	v.CreditReference, v.ClaimReference, v.RefusalEventID = c.CreditReference, c.Reference, event
 	v.Revision++
 	change := verificationChange{event: event, fields: []string{"claim_reference", "credit_reference", "paused_at", "pause_reason"}}
 	if event != "" {
@@ -169,7 +172,7 @@ func (s refundClaims) review(ctx context.Context, actor auth.Principal, ref stri
 		if err := s.applyDecision(ctx, tx, &v, actor); err != nil {
 			return err
 		}
-		fields := []string{instructionStateField, "maker", "decision", "evidence_sha256"}
+		fields := []string{instructionStateField, "maker", verificationDecisionField, "evidence_sha256"}
 		if v.ApprovedBy != "" {
 			fields = []string{instructionStateField, "approved_by"}
 		}
@@ -197,7 +200,9 @@ func (s refundClaims) applyDecision(ctx context.Context, tx pgx.Tx, v *refundVer
 		if before.Reference != v.ClaimReference {
 			return domain.ErrConflict
 		}
-		v.ResumedAt = &now
+		if err := v.closePause(ctx, tx, now, ""); err != nil {
+			return err
+		}
 		after := before
 		after.State, after.RefusalReason = refundRefused, "verification_declined"
 		after.CreditReference, after.PauseReason, after.VerificationReference = "", "", ""
@@ -205,4 +210,36 @@ func (s refundClaims) applyDecision(ctx context.Context, tx pgx.Tx, v *refundVer
 		return s.saveClaimTransition(ctx, tx, before, after, audit.HistoryRecord{Actor: actor.ID, Channel: channelForPaymentActor(actor), Reason: after.RefusalReason})
 	}
 	return nil
+}
+
+// A filing hold is a system pause. Its lifetime follows the credit decision,
+// independent of any deadline for information requested from the claimant.
+func (v *refundVerification) pauseClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, at time.Time, event string) error {
+	saved, err := saveRefundClockPause(ctx, tx, validatedPause{claimReference: c.Reference, reason: filingHold, openedAt: at})
+	if err != nil {
+		return err
+	}
+	v.PauseID, v.PausedAt = saved.id, &saved.pause.OpenedAt
+	c.Pauses = []RefundClockPause{saved.pause}
+	if !saved.inserted {
+		return nil
+	}
+	return writeRefundClockPauseHistory(ctx, tx, refundClockHistoryChange{
+		claim: c.Reference, action: refundClockPauseOpenedAction, pause: saved.pause, at: at, correlation: event,
+	})
+}
+
+func (v *refundVerification) closePause(ctx context.Context, tx pgx.Tx, at time.Time, event string) error {
+	pause, closed, err := closeRefundClockPause(ctx, tx, v.PauseID, at)
+	if err != nil {
+		return err
+	}
+	if !closed {
+		return domain.ErrConflict
+	}
+	v.ResumedAt = pause.ClosedAt
+	before := RefundClockPause{Reason: filingHold, OpenedAt: pause.OpenedAt}
+	return writeRefundClockPauseHistory(ctx, tx, refundClockHistoryChange{
+		claim: v.ClaimReference, action: refundClockPauseClosedAction, pause: pause, previous: &before, at: at, correlation: event,
+	})
 }

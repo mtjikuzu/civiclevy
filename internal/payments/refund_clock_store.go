@@ -33,36 +33,38 @@ type refundInterestNotice struct {
 }
 
 type savedPause struct {
+	id       int64
 	pause    RefundClockPause
 	inserted bool
 }
 
 func saveRefundClockPause(ctx context.Context, tx pgx.Tx, input validatedPause) (savedPause, error) {
 	var saved RefundClockPause
+	var id int64
 	err := tx.QueryRow(ctx, `INSERT INTO `+refundClockPauseTable+`
 		(claim_reference, reason, opened_at, closed_at)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (claim_reference, reason) WHERE closed_at IS NULL DO NOTHING
-		RETURNING reason, opened_at, closed_at`,
+		RETURNING id, reason, opened_at, closed_at`,
 		input.claimReference, input.reason, input.openedAt, input.closedAt).
-		Scan(&saved.Reason, &saved.OpenedAt, &saved.ClosedAt)
+		Scan(&id, &saved.Reason, &saved.OpenedAt, &saved.ClosedAt)
 	if err == nil {
-		return savedPause{pause: normalizePause(saved), inserted: true}, nil
+		return savedPause{id: id, pause: normalizePause(saved), inserted: true}, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return savedPause{}, err
 	}
-	err = tx.QueryRow(ctx, `SELECT reason, opened_at, closed_at
+	err = tx.QueryRow(ctx, `SELECT id, reason, opened_at, closed_at
 		FROM `+refundClockPauseTable+`
 		WHERE claim_reference=$1 AND reason=$2 AND closed_at IS NULL`,
-		input.claimReference, input.reason).Scan(&saved.Reason, &saved.OpenedAt, &saved.ClosedAt)
+		input.claimReference, input.reason).Scan(&id, &saved.Reason, &saved.OpenedAt, &saved.ClosedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return savedPause{}, domain.ErrUnavailable
 	}
 	if err != nil {
 		return savedPause{}, err
 	}
-	return savedPause{pause: normalizePause(saved)}, nil
+	return savedPause{id: id, pause: normalizePause(saved)}, nil
 }
 
 func loadRefundClockPauses(ctx context.Context, db store.DBTX, claim string) ([]RefundClockPause, error) {
@@ -104,8 +106,8 @@ func lockNextOpenPause(ctx context.Context, tx pgx.Tx, afterID int64) (openPause
 	var row openPauseRow
 	err := tx.QueryRow(ctx, `SELECT id, claim_reference, reason, opened_at
 		FROM `+refundClockPauseTable+`
-		WHERE closed_at IS NULL AND id > $1
-		ORDER BY id LIMIT 1 FOR UPDATE`, afterID).
+		WHERE closed_at IS NULL AND id > $1 AND reason != $2
+		ORDER BY id LIMIT 1 FOR UPDATE`, afterID, filingHold).
 		Scan(&row.ID, &row.ClaimReference, &row.Reason, &row.OpenedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return openPauseRow{}, false, nil

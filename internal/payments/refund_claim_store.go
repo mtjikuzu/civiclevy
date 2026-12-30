@@ -82,7 +82,7 @@ const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,
 	currency,fractional_digits,state,COALESCE(credit_reference,''),created_at,revision,
 	COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system,cancellation_pending,
 	COALESCE((SELECT v.reference FROM payments.refund_verification v
-	WHERE v.claim_reference=c.reference AND v.resumed_at IS NULL),'')
+	WHERE v.claim_reference=c.reference AND v.state NOT IN ('released','declined')),'')
 	FROM payments.refund_claim c WHERE c.reference=$1`
 
 func scanRefundClaim(row pgx.Row) (RefundClaim, error) {

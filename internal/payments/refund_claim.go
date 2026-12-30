@@ -44,6 +44,8 @@ type RefundClaim struct {
 	HeldCredit             string             `json:"held_credit"`
 	RefundableNetCredit    string             `json:"refundable_net_credit"`
 	CreditReference        string             `json:"credit_reference,omitempty"`
+	VerificationReference  string             `json:"verification_reference,omitempty"`
+	PauseReason            string             `json:"pause_reason,omitempty"`
 	State                  string             `json:"state"`
 	ApprovedBySystem       bool               `json:"approved_by_system,omitempty"`
 	RefusalReason          string             `json:"refusal_reason,omitempty"`

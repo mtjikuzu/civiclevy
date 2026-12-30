@@ -18909,7 +18909,7 @@ components:
       additionalProperties: false
       required: [reason, opened_at]
       properties:
-        reason: {type: string, minLength: 1, description: Pack-configured reason the refund clock paused.}
+        reason: {type: string, minLength: 1, description: Reason for the pause such as filing_hold for credit verification.}
         opened_at: {type: string, format: date-time}
         closed_at: {type: string, format: date-time, description: Set once when the pause cause ends.}
     RefundRecommendationRequest:

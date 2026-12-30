@@ -110,7 +110,7 @@ func (f verificationFixture) openClaim(t *testing.T) RefundClaim {
 	t.Helper()
 	rec := payoutHTTP(t, f.handler, payoutOwner(), http.MethodPost, refundTestPath, refundTestBody(f.payout))
 	var claim RefundClaim
-	if rec.Code != 201 || json.Unmarshal(rec.Body.Bytes(), &claim) != nil || claim.PauseReason != filingHold || claim.State != refundVerifying {
+	if rec.Code != 201 || json.Unmarshal(rec.Body.Bytes(), &claim) != nil || claim.PauseReason != filingHold || claim.State != refundVerifying || len(claim.Pauses) != 1 || claim.Pauses[0].Reason != filingHold {
 		t.Fatalf("waiting claim = %d %s", rec.Code, rec.Body)
 	}
 	return claim
@@ -133,6 +133,13 @@ func TestFlaggedClaimWaitsForAppliedRelease(t *testing.T) {
 	f.officer(t, payoutMakerID, path+decisionSuffix, decisionBody(2, decisionRelease), 200, verificationPending)
 	f.officer(t, payoutCheckerID, path+decisionSuffix, `{"revision":3,"decision":"approve"}`, 200, verificationReleasing)
 	f.assertClaim(t, claim.Reference, refundVerifying, 0, true)
+	later := &mutableClock{at: f.clock.Now().AddDate(0, 0, 30)}
+	job := RefundClock{Store: f.store, Clock: later, Pack: f.pack}
+	if err := job.RunDaily(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	f.assertClaim(t, claim.Reference, refundVerifying, 0, true)
+	f.clock = later
 	f.confirmRelease(t)
 	f.assertClaim(t, claim.Reference, refundSubmitted, 1, false)
 }
@@ -149,13 +156,14 @@ func (f verificationFixture) confirmRelease(t *testing.T) {
 func (f verificationFixture) assertClaim(t *testing.T, ref, state string, count int, paused bool) {
 	t.Helper()
 	rec := payoutHTTP(t, f.handler, payoutOwner(), http.MethodGet, "/api/v1/refund-claims/"+ref, "")
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"`+state+`"`) || strings.Contains(rec.Body.String(), filingHold) != paused {
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"state":"`+state+`"`) || strings.Contains(rec.Body.String(), `"pause_reason":"filing_hold"`) != paused {
 		t.Fatalf("claim = %d %s", rec.Code, rec.Body)
 	}
 	var sent int
 	var waiting bool
 	err := f.store.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM payments.outbox WHERE subject=$1),
-		paused_at IS NOT NULL AND resumed_at IS NULL FROM payments.refund_verification WHERE claim_reference=$1`, ref).Scan(&sent, &waiting)
+		p.closed_at IS NULL FROM payments.refund_verification v JOIN payments.refund_clock_pause p ON v.pause_id=p.id
+		WHERE p.claim_reference=$1 AND p.reason='filing_hold'`, ref).Scan(&sent, &waiting)
 	if err != nil || sent != count || waiting != paused {
 		t.Fatalf("sent = %d, paused = %v, err = %v", sent, waiting, err)
 	}

@@ -113,7 +113,9 @@ func (s refundClaims) answerRelease(ctx context.Context, tx pgx.Tx, a Instructio
 	next.ReleasedAt, next.State = &now, verificationReleased
 	next.Revision++
 	if v.ClaimReference != "" {
-		next.ResumedAt = &now
+		if err := next.closePause(ctx, tx, now, a.EventID); err != nil {
+			return err
+		}
 		if err := s.resumeClaim(ctx, tx, a, v.ClaimReference); err != nil {
 			return err
 		}
