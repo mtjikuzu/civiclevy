@@ -28,13 +28,14 @@ type PaymentInitiation struct {
 // LocalPaymentInitiator encodes a test URI without contacting a bank.
 type LocalPaymentInitiator struct{}
 
+// Initiate encodes the same transfer URI for the link and the QR code.
 func (LocalPaymentInitiator) Initiate(ctx context.Context, transfer BankTransfer) (PaymentInitiation, error) {
 	if err := ctx.Err(); err != nil {
 		return PaymentInitiation{}, err
 	}
 	values := url.Values{
 		"bank_account": {transfer.BankAccount}, "reference": {transfer.Reference},
-		"currency": {transfer.Currency}, "amount": {transfer.Amount},
+		"currency": {transfer.Currency}, paymentOrderFieldAmount: {transfer.Amount},
 		endToEndField: {transfer.EndToEndID},
 	}
 	link := "paybybank:transfer?" + values.Encode()
