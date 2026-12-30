@@ -52,6 +52,7 @@ type RefundClaim struct {
 	NetAgeDays             int                `json:"net_age_days"`
 	Pauses                 []RefundClockPause `json:"pauses"`
 	Revision               int                `json:"revision"`
+	cancellationPending    bool
 }
 
 func refundPayoutEligible(state string) error {

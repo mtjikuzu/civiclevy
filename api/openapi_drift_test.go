@@ -523,6 +523,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_tourist_claims_claim_exit_checks", "post_api_v1_tourist_claims_claim_inspection",
 		"post_api_v1_taxpayer_accounts_account_refund_claims", refundClaimReadOperation,
 		"get_api_v1_taxpayers_taxpayer_reference_refund_claims",
+		"post_api_v1_refund_claims_claim_withdrawal",
 		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
@@ -1181,6 +1182,10 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "PaymentOrder", "state", []string{
 		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,
 		paymentsmodule.PaymentOrderStateCancelled,
+	})
+	assertEnum(t, spec, "RefundClaim", "state", []string{
+		"submitted", "verifying", "reserved", "refused", "pending_approval", "approved",
+		paymentsmodule.RefundClaimStateWithdrawn, paymentsmodule.RefundClaimStateRejected,
 	})
 	assertEnum(t, spec, tillSessionSchema, "state", []string{
 		string(paymentsmodule.TillSessionStatePrepared), string(paymentsmodule.TillSessionStateOpen),

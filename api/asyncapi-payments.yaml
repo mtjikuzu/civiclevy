@@ -29,6 +29,8 @@ x-catalogue:
     - '#/channels/payments/messages/plan_approved'
   plan_rejected:
     - '#/channels/payments/messages/plan_rejected'
+  refund_claim_decided:
+    - '#/channels/payments/messages/refund_claim_decided'
   refund_reservation_requested:
     - '#/channels/payment_instructions/messages/refund_reservation_requested'
   refund_reservation_reduced:
@@ -133,6 +135,10 @@ channels:
         summary: Payments rejected a plan and states why. The subject is the plan reference.
         x-actions: [plan_rejected]
         payload: {$ref: '#/components/schemas/PlanRejected'}
+      refund_claim_decided:
+        summary: Payments closed a refund claim before approval. The subject is the claim reference.
+        x-actions: [refund_claim_decided]
+        payload: {$ref: '#/components/schemas/RefundClaimDecided'}
   payment_instructions:
     address: payments.instructions
     x-source: urn:civiclevy:payments
@@ -304,6 +310,7 @@ components:
             - {$ref: '#/components/schemas/PayoutAccountChanged'}
             - {$ref: '#/components/schemas/PlanApproved'}
             - {$ref: '#/components/schemas/PlanRejected'}
+            - {$ref: '#/components/schemas/RefundClaimDecided'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
@@ -366,6 +373,15 @@ components:
         schema_id: {type: string, const: RefundHoldReleased}
         schema_version: {type: integer, const: 1}
         credit_reference: {type: string, minLength: 1}
+    RefundClaimDecided:
+      type: object
+      required: [schema_id, schema_version, claim_reference, taxpayer_reference, state]
+      properties:
+        schema_id: {type: string, const: RefundClaimDecided}
+        schema_version: {type: integer, const: 1}
+        claim_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        state: {type: string, enum: [withdrawn, rejected]}
     RefundCancelled:
       type: object
       required: [schema_id, schema_version, refund_reference]

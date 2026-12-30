@@ -854,6 +854,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
+| POST | `/api/v1/refund-claims/{claim}/withdrawal` | `post_api_v1_refund_claims_claim_withdrawal` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/refund-claims` | `get_api_v1_taxpayers_taxpayer_reference_refund_claims` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
@@ -1777,6 +1778,16 @@ net age reaches the pack limit. A pause opens once per claim and reason; a
 second request while it is open leaves the existing pause. The daily
 `refund_clock` job closes open pauses when the pack's claimant answer window
 has ended.
+
+`POST /api/v1/refund-claims/{claim}/withdrawal` closes a claim before
+approval. The claimant withdraws it to `withdrawn`; a refund checker rejects
+it to `rejected`. A `submitted` or `reserved` claim sends `refund_cancelled`
+to release its reservation and publishes `refund_claim_decided`. Another
+claim for the same taxpayer answers `409 claim_already_open` until the ledger
+answers that cancellation with `instruction_applied`. Withdrawing a
+`verifying` claim closes it at once without `refund_cancelled`, so another
+claim can be opened immediately. An approved or otherwise closed claim
+answers `409 invalid_state`.
 
 ## Payout accounts
 

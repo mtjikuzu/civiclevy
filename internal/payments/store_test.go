@@ -50,6 +50,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00047_provider_event.sql",
 		"00056_refund_clock_pause.sql",
 		"00058_refund_risk_score.sql",
+		"00060_refund_claim_withdrawal.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -85,8 +86,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 58 {
-			t.Fatalf("payments version = %d, want 58", version)
+		if version := schemaVersion(t, st); version != 60 {
+			t.Fatalf("payments version = %d, want 60", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -341,6 +342,8 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.border_check", "officer", false},
 		{"payments.refund_clock_pause", "closed_at", true},
 		{"payments.refund_clock_pause", "reason", false},
+		{"payments.refund_claim", "cancellation_pending", true},
+		{"payments.refund_claim", "taxpayer", false},
 	} {
 		if got := queryBool(t, admin,
 			`SELECT has_column_privilege($1, $2, $3, 'UPDATE')`,
@@ -428,8 +431,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 58 {
-		t.Fatalf("module version = %d, want 58", version)
+	if version := schemaVersion(t, module); version != 60 {
+		t.Fatalf("module version = %d, want 60", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

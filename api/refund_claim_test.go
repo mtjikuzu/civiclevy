@@ -123,6 +123,27 @@ func observeRefundClaimHistory(t *testing.T) bool {
 	return count == 1
 }
 
+func observeRefundClaimWithdrawalHistory(t *testing.T) bool {
+	t.Helper()
+	env, payout := newRefundEnv(t)
+	postRefundAssessment(t, env, "WITHDRAW-HISTORY", -15000, "2026-02-10", false)
+	body := requestRefund(t, env, payout, "110.00", http.StatusCreated)
+	var claim struct {
+		Reference string
+	}
+	if json.Unmarshal([]byte(body), &claim) != nil || claim.Reference == "" {
+		t.Fatalf("claim = %s", body)
+	}
+	withdrawRefundClaim(t, env, "owner", claim.Reference, http.StatusOK)
+	var count int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='refund_claim' AND target=$1 AND action='refund_claim_withdrawn'`,
+		claim.Reference).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
+}
+
 func TestRefundClaimWaitsForHeldLotWithoutReservation(t *testing.T) {
 	t.Parallel()
 	env, payout := newRefundEnv(t)

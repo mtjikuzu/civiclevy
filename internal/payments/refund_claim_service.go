@@ -32,8 +32,14 @@ func (s refundClaims) officer(actor auth.Principal) bool {
 	})
 }
 
+func (s refundClaims) checker(actor auth.Principal) bool {
+	return s.officer(actor) || slices.ContainsFunc(s.pack.Permissions[PermissionApproveRefund], func(role string) bool {
+		return actor.HasRole(auth.Role(role))
+	})
+}
+
 func (s refundClaims) authorize(ctx context.Context, actor auth.Principal, c RefundClaim, at time.Time) error {
-	if s.officer(actor) {
+	if s.checker(actor) {
 		return nil
 	}
 	scope, err := s.registry.AccountScope(ctx, c.TaxpayerReference, actor.ID)
@@ -107,6 +113,9 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 		if err := s.destination(ctx, tx, actor, &c); err != nil {
 			return err
 		}
+		if err := ensureRefundClaimAvailable(ctx, tx, c.TaxpayerReference); err != nil {
+			return err
+		}
 		credit, err := s.credit(ctx, &c)
 		if err != nil {
 			return err
@@ -153,14 +162,7 @@ func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string
 		if err := s.authorize(ctx, actor, c, now); err != nil {
 			return err
 		}
-		if err := s.balance(ctx, &c, now); err != nil {
-			return err
-		}
-		credit, err := s.credit(ctx, &c)
-		if err != nil {
-			return err
-		}
-		if _, err := c.limits(s.pack, credit); err != nil {
+		if err := s.refresh(ctx, &c, now); err != nil {
 			return err
 		}
 		c, err = loadRefundClockView(ctx, tx, s.pack, c, now)
@@ -172,6 +174,18 @@ func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string
 		return s.writer.RecordRead(ctx, tx, event)
 	})
 	return c, err
+}
+
+func (s refundClaims) refresh(ctx context.Context, c *RefundClaim, at time.Time) error {
+	if err := s.balance(ctx, c, at); err != nil {
+		return err
+	}
+	credit, err := s.credit(ctx, c)
+	if err != nil {
+		return err
+	}
+	_, err = c.limits(s.pack, credit)
+	return err
 }
 
 func refundEvent(ctx context.Context, actor auth.Principal) audit.Event {

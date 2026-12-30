@@ -13,7 +13,7 @@ import (
 func openRefundVerification(ctx context.Context, tx pgx.Tx, c RefundClaim, at time.Time, eventID string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO payments.refund_verification
 		(credit_reference,claim_reference,opened_at,refusal_event_id)
-		VALUES ($1,$2,$3,NULLIF($4,'')) ON CONFLICT (credit_reference) DO NOTHING`,
+		VALUES ($1,$2,$3,NULLIF($4,'')) ON CONFLICT (credit_reference) WHERE state = 'open' DO NOTHING`,
 		c.CreditReference, c.Reference, at, eventID)
 	return err
 }
@@ -65,9 +65,10 @@ func reservationInstructionKey(ctx context.Context, tx pgx.Tx, answer Instructio
 
 func updateRefundClaim(ctx context.Context, tx pgx.Tx, c RefundClaim) error {
 	tag, err := tx.Exec(ctx, `UPDATE payments.refund_claim SET state=$2,credit_reference=NULLIF($3,''),
-		refusal_reason=NULLIF($4,''),journal_lock_request=NULLIF($5,''),approved_by_system=$7,revision=revision+1
-		WHERE reference=$1 AND revision=$6`, c.Reference, c.State, c.CreditReference,
-		c.RefusalReason, c.JournalLockRequest, c.Revision-1, c.ApprovedBySystem)
+		refusal_reason=NULLIF($4,''),journal_lock_request=NULLIF($5,''),approved_by_system=$6,
+		cancellation_pending=$7,revision=revision+1
+		WHERE reference=$1 AND revision=$8`, c.Reference, c.State, c.CreditReference,
+		c.RefusalReason, c.JournalLockRequest, c.ApprovedBySystem, c.cancellationPending, c.Revision-1)
 	if err == nil && tag.RowsAffected() != 1 {
 		return domain.ErrConflict
 	}

@@ -47,8 +47,9 @@ func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.P
 ) map[string]InstructionAnswerHandler {
 	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry, writer: audit.NewWriter(c)}
 	return map[string]InstructionAnswerHandler{
-		reservationRequested: s.answerReservation,
-		holdReleased:         s.answerRelease,
+		reservationRequested:   s.answerReservation,
+		holdReleased:           s.answerRelease,
+		refundCancelledMessage: s.answerCancellation,
 	}
 }
 
@@ -59,6 +60,9 @@ func (s refundClaims) answerReservation(ctx context.Context, tx pgx.Tx, a Instru
 	}
 	if err != nil {
 		return err
+	}
+	if refundClosed(before.State) {
+		return nil
 	}
 	var credit ReservableCredit
 	var lock JournalLock

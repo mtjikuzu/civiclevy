@@ -6851,6 +6851,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/refund-claims/{claim}/withdrawal:
+    post:
+      operationId: post_api_v1_refund_claims_claim_withdrawal
+      tags: [Payments]
+      summary: Withdraw or reject a refund claim before approval
+      description: A claimant withdraws a claim to withdrawn and a refund checker rejects it to rejected. A submitted or reserved claim sends refund_cancelled and keeps blocking another claim until the ledger answers instruction_applied. A verifying claim closes at once without refund_cancelled. An approved or otherwise closed claim answers 409 invalid_state.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      x-access-policy:
+        roles: [applicant, refund_officer, refund_approver]
+        ownership: owner_or_staff
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an agent with request_refund for this tax type today, or a refund checker may withdraw or reject an unapproved claim.
+      responses:
+        '200':
+          description: Claim closed as withdrawn or rejected
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundClaim' }
+              example:
+                reference: RFC-1
+                account_reference: ACC-EXAMPLE
+                taxpayer_reference: TP-EXAMPLE
+                tax_type: vat
+                payout_account_reference: payout-example
+                amount: '110.00'
+                currency: example
+                reservable_credit: '150.00'
+                held_credit: '0.00'
+                refundable_net_credit: '110.00'
+                state: withdrawn
+                created_at: '2026-12-15T12:00:00Z'
+                revision: 2
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/taxpayers/{taxpayer_reference}/refund-claims:
     get:
       operationId: get_api_v1_taxpayers_taxpayer_reference_refund_claims
@@ -18373,7 +18415,7 @@ components:
         held_credit: {type: string, description: Part of reservable credit under a verification hold.}
         refundable_net_credit: {type: string, description: Net refundable amount across the taxpayer's accounts.}
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: Reason the ledger refused the reservation.}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}

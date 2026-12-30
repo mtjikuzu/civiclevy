@@ -45,6 +45,24 @@ func listRefundClaimsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer str
 	})
 }
 
+const refundAlreadyOpenDetail = "The taxpayer already has an open refund claim."
+
+func ensureRefundClaimAvailable(ctx context.Context, tx pgx.Tx, taxpayer string) error {
+	var open bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM payments.refund_claim
+		WHERE taxpayer=$1 AND (state IN
+			('submitted','verifying','reserved','pending_approval','approved') OR cancellation_pending)
+	)`, taxpayer).Scan(&open)
+	if err != nil {
+		return err
+	}
+	if open {
+		return domain.NewConflict(domain.ReasonClaimAlreadyOpen, "/account", refundAlreadyOpenDetail)
+	}
+	return nil
+}
+
 func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int64, scale int, edition string, actor domain.PrincipalID) error {
 	err := tx.QueryRow(ctx, `INSERT INTO payments.refund_claim
 		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
@@ -55,21 +73,24 @@ func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int
 		c.TaxpayerReference, c.AccountReference, c.TaxType, c.PayoutAccountReference, minor, c.Currency,
 		scale, c.State, c.CreditReference, actor, c.CreatedAt, edition).Scan(&c.Reference)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.NewConflict(domain.ReasonClaimAlreadyOpen, "/account", "The taxpayer already has an open refund claim.")
+		return domain.NewConflict(domain.ReasonClaimAlreadyOpen, "/account", refundAlreadyOpenDetail)
 	}
 	return err
 }
 
-func loadRefundClaim(ctx context.Context, tx pgx.Tx, ref string) (RefundClaim, error) {
+const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,
+	currency,fractional_digits,state,COALESCE(credit_reference,''),created_at,revision,
+	COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system,cancellation_pending
+	FROM payments.refund_claim WHERE reference=$1`
+
+func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	var c RefundClaim
 	var minor int64
 	var scale int
-	err := tx.QueryRow(ctx, `SELECT reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,
-		currency,fractional_digits,state,COALESCE(credit_reference,''),created_at,revision,
-		COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system
-		FROM payments.refund_claim WHERE reference=$1`, ref).Scan(&c.Reference, &c.TaxpayerReference,
+	err := row.Scan(&c.Reference, &c.TaxpayerReference,
 		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &minor, &c.Currency, &scale, &c.State,
-		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest, &c.ApprovedBySystem)
+		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest,
+		&c.ApprovedBySystem, &c.cancellationPending)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefundClaim{}, domain.ErrNotFound
 	}
@@ -80,4 +101,12 @@ func loadRefundClaim(ctx context.Context, tx pgx.Tx, ref string) (RefundClaim, e
 	c.Amount = amount.String()
 	c.CreatedAt = c.CreatedAt.UTC()
 	return c, err
+}
+
+func loadRefundClaim(ctx context.Context, tx pgx.Tx, ref string) (RefundClaim, error) {
+	return scanRefundClaim(tx.QueryRow(ctx, refundClaimSelect, ref))
+}
+
+func lockRefundClaim(ctx context.Context, tx pgx.Tx, ref string) (RefundClaim, error) {
+	return scanRefundClaim(tx.QueryRow(ctx, refundClaimSelect+` FOR UPDATE`, ref))
 }
