@@ -662,6 +662,12 @@ func (c *PaymentOutcomeConsumer) Consume(ctx context.Context, event delivery.Eve
 	}
 	action := eventAction(event)
 	now := c.clock.Now().UTC()
+	return c.consumeAction(ctx, event, action, now)
+}
+
+func (c *PaymentOutcomeConsumer) consumeAction(ctx context.Context, event delivery.Event,
+	action string, now time.Time,
+) error {
 	switch action {
 	case PaymentReversedAction:
 		return c.consumePaymentReversed(ctx, event, now)

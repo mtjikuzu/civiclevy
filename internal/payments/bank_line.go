@@ -28,6 +28,7 @@ const (
 	bankAmountDiffers        = "amount_differs"
 	bankUnmatched            = "unmatched"
 	bankAmountNotAllowed     = "amount_not_allowed"
+	bankReturnOutcome        = "return"
 	bankReferenceMissing     = "payment_reference_missing"
 	bankChannelNotInEffect   = "channel_not_in_effect"
 	bankAmbiguousReference   = "ambiguous_reference"
@@ -60,7 +61,7 @@ func (line StatementLine) reportKind() string {
 func (line StatementLine) classify() bankLineResult {
 	switch {
 	case line.AmountMinor < 0 && line.Returned:
-		return bankLineResult{outcome: "return"}
+		return bankLineResult{outcome: bankReturnOutcome}
 	case line.AmountMinor < 0:
 		return bankLineResult{outcome: "ignored"}
 	case line.AmountMinor == 0:

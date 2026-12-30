@@ -121,7 +121,7 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 		cleared: j.service.pack.Payments.Matching.Clears(line.Kind),
 	}
 	switch result.outcome {
-	case "return":
+	case bankReturnOutcome:
 		if err := j.reportReturn(ctx, tx, cmd, account, line); err != nil {
 			return "", err
 		}

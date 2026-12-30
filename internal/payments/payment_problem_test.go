@@ -98,12 +98,12 @@ func setOrderState(t *testing.T, st *Store, reference, state string) {
 	}
 }
 
-func orderState(t *testing.T, st *Store, reference string) string {
+func orderState(t *testing.T, st *Store) string {
 	t.Helper()
 	var state string
 	if err := st.QueryRow(t.Context(), `SELECT state FROM payments.payment_order
-		WHERE reference = $1`, reference).Scan(&state); err != nil {
-		t.Fatalf("read order %s: %v", reference, err)
+		WHERE reference = $1`, clearTestPayRef).Scan(&state); err != nil {
+		t.Fatalf("read order %s: %v", clearTestPayRef, err)
 	}
 	return state
 }
@@ -137,7 +137,7 @@ func instructionCountFor(t *testing.T, st *Store, message, reference string) int
 		WHERE message = $1 AND reference = $2`, message, reference)
 }
 
-func reversedProblemEvent(part, class string) delivery.Event {
+func reversedProblemEvent(part string) delivery.Event {
 	data := fmt.Sprintf(`{"schema_id":%q,"schema_version":1,"payment_reference":%q,
 		"class":%q,"penalty_amount":%q,"journal_reference":%q}`,
 		problemTestReversedSchema, part, class, problemTestZeroAmount, problemTestJournal)
@@ -256,19 +256,19 @@ func TestBankReturnTwoPartsReversesOnlyWhenAllReversed(t *testing.T) {
 		t.Fatalf("first part report state = %q", got)
 	}
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateReturnReported)
-	if got := orderState(t, st, clearTestPayRef); got != PaymentOrderStatePaid {
+	if got := orderState(t, st); got != PaymentOrderStatePaid {
 		t.Fatalf("order after first reversal = %q, want paid", got)
 	}
 	if got := outboxCount(t, st, PaymentReturnNotifiedType, cleared.Reference); got != 0 {
 		t.Fatalf("early return notices = %d, want 0", got)
 	}
-	consumeOutcome(t, consumer, reversedProblemEvent(parts[1], PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(parts[1]))
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateReversed)
-	if got := orderState(t, st, clearTestPayRef); got != PaymentOrderStateIssued {
+	if got := orderState(t, st); got != PaymentOrderStateIssued {
 		t.Fatalf("order after all reversals = %q, want issued", got)
 	}
 	assertReturnNotice(t, st, cleared.Reference, 1)
-	consumeOutcome(t, consumer, reversedProblemEvent(parts[1], PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(parts[1]))
 	assertReturnNotice(t, st, cleared.Reference, 1)
 	consumeOutcome(t, consumer, closedProblemEvent(parts[1], paymentProblemOutcomeReversed))
 	if got := reportState(t, st, parts[1]); got != paymentProblemStateClosed {
@@ -314,13 +314,13 @@ func TestPaymentReversedReopensSingleOrderAndNotifiesOnce(t *testing.T) {
 	runBankJob(t, problemTestJobs(t, st, pack, c, reader), "return")
 	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
 	part := cleared.Parts[0].Reference
-	consumeOutcome(t, consumer, reversedProblemEvent(part, PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(part))
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateReversed)
-	if got := orderState(t, st, clearTestPayRef); got != PaymentOrderStateIssued {
+	if got := orderState(t, st); got != PaymentOrderStateIssued {
 		t.Fatalf("reopened order = %q, want issued", got)
 	}
 	assertReturnNotice(t, st, cleared.Reference, 1)
-	consumeOutcome(t, consumer, reversedProblemEvent(part, PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(part))
 	assertReturnNotice(t, st, cleared.Reference, 1)
 }
 
@@ -343,7 +343,7 @@ func TestPaymentProblemClosedWithoutReversalClearsPayment(t *testing.T) {
 	part := cleared.Parts[0].Reference
 	consumeOutcome(t, consumer, closedProblemEvent(part, paymentProblemOutcomeNoReversal))
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateCleared)
-	if got := orderState(t, st, clearTestPayRef); got != PaymentOrderStatePaid {
+	if got := orderState(t, st); got != PaymentOrderStatePaid {
 		t.Fatalf("order after no-reversal close = %q, want paid", got)
 	}
 	if got := reportState(t, st, part); got != paymentProblemStateClosed {
@@ -522,7 +522,7 @@ func TestProblemReportStateTransitions(t *testing.T) {
 
 func TestPaymentProblemDecodersRejectMalformedEvents(t *testing.T) {
 	t.Parallel()
-	validReversed := reversedProblemEvent("part-1", PaymentProblemClassDishonoured)
+	validReversed := reversedProblemEvent("part-1")
 	if _, err := decodePaymentReversed(validReversed); err != nil {
 		t.Fatalf("valid reversed event = %v", err)
 	}
@@ -566,8 +566,7 @@ func TestPaymentProblemConsumerWithoutReport(t *testing.T) {
 	svc, pack, c := problemTestService(t, st)
 	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
 	cleared := clearedEntryPayment(t, svc, "E-NO-REPORT-1")
-	consumeOutcome(t, consumer, reversedProblemEvent(cleared.Parts[0].Reference,
-		PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(cleared.Parts[0].Reference))
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateReversed)
 	assertReturnNotice(t, st, cleared.Reference, 1)
 	closed := clearedEntryPayment(t, svc, "E-NO-REPORT-2")
@@ -761,8 +760,7 @@ func TestPaymentProblemOutcomeEdgeStates(t *testing.T) {
 	}
 	assertPaymentStoredState(t, st, cancelled.Reference, PaymentStateCancelled)
 	orderPayment := clearedOrderEntryPayment(t, svc, "E-EDGE-ORDER", "ORDER-MISSING")
-	consumeOutcome(t, consumer, reversedProblemEvent(orderPayment.Parts[0].Reference,
-		PaymentProblemClassDishonoured))
+	consumeOutcome(t, consumer, reversedProblemEvent(orderPayment.Parts[0].Reference))
 	assertPaymentStoredState(t, st, orderPayment.Reference, PaymentStateReversed)
 	assertReturnNotice(t, st, orderPayment.Reference, 1)
 }
