@@ -8,6 +8,11 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
+const (
+	paymentCacheControlHeader = "Cache-Control"
+	paymentCacheControlNone   = "no-store"
+)
+
 var paymentReadAccess = httproute.Access{
 	Roles: paymentStaffRoles, Ownership: accessNone, Office: accessNone,
 	RequiresPrincipal: true,
@@ -61,7 +66,7 @@ func (h paymentHandler) handleProblemReport(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(paymentCacheControlHeader, paymentCacheControlNone)
 	var req PaymentProblemReportRequest
 	if err := api.DecodeJSON(r, &req); err != nil {
 		api.WriteErrorProblem(w, r, err)
@@ -86,7 +91,7 @@ func (h paymentHandler) handleCancel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(paymentCacheControlHeader, paymentCacheControlNone)
 	var req PaymentCancellationRequest
 	if err := api.DecodeJSON(r, &req); err != nil {
 		api.WriteErrorProblem(w, r, err)
@@ -111,7 +116,7 @@ func (h paymentHandler) handleGet(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(paymentCacheControlHeader, paymentCacheControlNone)
 	var view any
 	var err error
 	ctx := r.Context()
