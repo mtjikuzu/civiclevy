@@ -72,6 +72,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00080_refund_funding.sql",
 		"00082_circuit_breaker.sql",
 		"00083_plan_watch.sql",
+		"00084_counter_payment.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -107,8 +108,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 83 {
-			t.Fatalf("payments version = %d, want 83", version)
+		if version := schemaVersion(t, st); version != 84 {
+			t.Fatalf("payments version = %d, want 84", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -279,6 +280,14 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.till_session", "INSERT", true},
 		{"payments.till_session", "UPDATE", true},
 		{"payments.till_session", "DELETE", false},
+		{"payments.counter_payment", "SELECT", true},
+		{"payments.counter_payment", "INSERT", true},
+		{"payments.counter_payment", "UPDATE", false},
+		{"payments.counter_payment", "DELETE", false},
+		{"payments.cheque_strike", "SELECT", true},
+		{"payments.cheque_strike", "INSERT", true},
+		{"payments.cheque_strike", "UPDATE", false},
+		{"payments.cheque_strike", "DELETE", false},
 		{"payments.border_check", "SELECT", true},
 		{"payments.border_check", "INSERT", true},
 		{"payments.border_check", "UPDATE", false},
@@ -493,8 +502,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 83 {
-		t.Fatalf("module version = %d, want 83", version)
+	if version := schemaVersion(t, module); version != 84 {
+		t.Fatalf("module version = %d, want 84", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

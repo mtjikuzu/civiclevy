@@ -14,8 +14,8 @@ import (
 const tillColumns = `reference, office, created_at`
 
 const tillSessionColumns = `reference, till, supervisor, cashier, float_amount,
-	pack_version, state, suspension_cause, revision, prepared_at, opened_at,
-	suspended_at, updated_at`
+	expected_cash, pack_version, state, suspension_cause, revision, prepared_at,
+	opened_at, suspended_at, updated_at`
 
 func insertTill(ctx context.Context, db store.DBTX, row storedTill) error {
 	_, err := db.Exec(ctx, `INSERT INTO payments.till (reference, office, created_at)
@@ -40,20 +40,21 @@ func scanTillSession(row pgx.Row) (storedTillSession, error) {
 	var out storedTillSession
 	err := row.Scan(
 		&out.Reference, &out.Till, &out.Supervisor, &out.Cashier, &out.FloatAmount,
-		&out.PackVersion, &out.State, &out.SuspensionCause, &out.Revision,
-		&out.PreparedAt, &out.OpenedAt, &out.SuspendedAt, &out.UpdatedAt,
+		&out.ExpectedCash, &out.PackVersion, &out.State, &out.SuspensionCause,
+		&out.Revision, &out.PreparedAt, &out.OpenedAt, &out.SuspendedAt, &out.UpdatedAt,
 	)
 	return out, err
 }
 
 func insertTillSession(ctx context.Context, db store.DBTX, row storedTillSession) error {
 	_, err := db.Exec(ctx, `INSERT INTO payments.till_session
-		(reference, till, supervisor, cashier, float_amount, pack_version, state,
-		 suspension_cause, revision, prepared_at, opened_at, suspended_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		(reference, till, supervisor, cashier, float_amount, expected_cash,
+		 pack_version, state, suspension_cause, revision, prepared_at,
+		 opened_at, suspended_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		row.Reference, row.Till, row.Supervisor, row.Cashier, row.FloatAmount,
-		row.PackVersion, row.State, row.SuspensionCause, row.Revision, row.PreparedAt,
-		row.OpenedAt, row.SuspendedAt, row.UpdatedAt)
+		row.ExpectedCash, row.PackVersion, row.State, row.SuspensionCause,
+		row.Revision, row.PreparedAt, row.OpenedAt, row.SuspendedAt, row.UpdatedAt)
 	return tillSessionDBError(err)
 }
 
@@ -102,10 +103,11 @@ func updateTillSession(ctx context.Context, tx pgx.Tx, expectedRevision int,
 ) error {
 	tag, err := tx.Exec(ctx, `UPDATE payments.till_session
 		SET state = $3, cashier = $4, suspension_cause = $5, opened_at = $6,
-		    suspended_at = $7, updated_at = $8, revision = revision + 1
+		    suspended_at = $7, updated_at = $8, expected_cash = $9,
+		    revision = revision + 1
 		WHERE reference = $1 AND revision = $2`,
 		row.Reference, expectedRevision, row.State, row.Cashier, row.SuspensionCause,
-		row.OpenedAt, row.SuspendedAt, row.UpdatedAt)
+		row.OpenedAt, row.SuspendedAt, row.UpdatedAt, row.ExpectedCash)
 	if err != nil {
 		return tillSessionDBError(err)
 	}

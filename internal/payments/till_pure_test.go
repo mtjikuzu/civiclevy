@@ -156,10 +156,10 @@ func tillPureSessionRow() storedTillSession {
 	suspended := prepared.Add(10 * time.Minute)
 	return storedTillSession{
 		Reference: "tillsession-pure", Till: "till-pure", Supervisor: tillPureSupervisor,
-		Cashier: tillPureCashier, FloatAmount: "250.00", PackVersion: "EXAMPLE-1",
-		State: string(TillSessionStateSuspended), SuspensionCause: tillCauseManual,
-		Revision: 3, PreparedAt: prepared, OpenedAt: &opened, SuspendedAt: &suspended,
-		UpdatedAt: suspended,
+		Cashier: tillPureCashier, FloatAmount: "250.00", ExpectedCash: "350.00",
+		PackVersion: "EXAMPLE-1", State: string(TillSessionStateSuspended),
+		SuspensionCause: tillCauseManual, Revision: 3, PreparedAt: prepared,
+		OpenedAt: &opened, SuspendedAt: &suspended, UpdatedAt: suspended,
 	}
 }
 
@@ -167,7 +167,8 @@ func TestTillSessionViewHidesFloatFromCashier(t *testing.T) {
 	t.Parallel()
 	row := tillPureSessionRow()
 	cashier := tillSessionView(row, false)
-	if cashier.Float != "" || cashier.Reference != row.Reference || cashier.State != row.State ||
+	if cashier.Float != "" || cashier.ExpectedCash != "" ||
+		cashier.Reference != row.Reference || cashier.State != row.State ||
 		cashier.Cashier != row.Cashier || cashier.SuspensionCause != row.SuspensionCause ||
 		cashier.OpenedAt == nil || cashier.SuspendedAt == nil {
 		t.Fatalf("cashier view = %+v", cashier)
@@ -176,12 +177,14 @@ func TestTillSessionViewHidesFloatFromCashier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "float") || strings.Contains(string(data), row.FloatAmount) {
-		t.Fatalf("cashier view leaked float: %s", data)
+	if strings.Contains(string(data), "float") || strings.Contains(string(data), row.FloatAmount) ||
+		strings.Contains(string(data), "expected_cash") ||
+		strings.Contains(string(data), row.ExpectedCash) {
+		t.Fatalf("cashier view leaked the float or expected cash: %s", data)
 	}
 	supervisor := tillSessionView(row, true)
-	if supervisor.Float != row.FloatAmount {
-		t.Fatalf("supervisor view float = %q, want %q", supervisor.Float, row.FloatAmount)
+	if supervisor.Float != row.FloatAmount || supervisor.ExpectedCash != row.ExpectedCash {
+		t.Fatalf("supervisor view = %+v", supervisor)
 	}
 }
 

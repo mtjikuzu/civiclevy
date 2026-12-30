@@ -51,7 +51,14 @@ func (s *TillService) available() error {
 }
 
 func (s *TillService) permitted(actor auth.Principal, permission string) bool {
-	return slices.ContainsFunc(s.pack.Permissions[permission], func(role string) bool {
+	return packPermits(s.pack, actor, permission)
+}
+
+func packPermits(pack *countrypack.Pack, actor auth.Principal, permission string) bool {
+	if pack == nil {
+		return false
+	}
+	return slices.ContainsFunc(pack.Permissions[permission], func(role string) bool {
 		return actor.HasRole(auth.Role(role))
 	})
 }
@@ -160,7 +167,7 @@ func (s *TillService) preparedSessionRow(till, supervisor, amount string) stored
 	now := s.clock.Now().UTC()
 	return storedTillSession{
 		Reference: newTillSessionReference(), Till: till, Supervisor: supervisor,
-		FloatAmount: amount, PackVersion: s.pack.Edition,
+		FloatAmount: amount, ExpectedCash: amount, PackVersion: s.pack.Edition,
 		State: string(TillSessionStatePrepared), Revision: 1,
 		PreparedAt: now, UpdatedAt: now,
 	}
@@ -412,6 +419,12 @@ func (s *TillService) GetSession(ctx context.Context, actor auth.Principal,
 }
 
 func (s *TillService) authorizeCashier(actor auth.Principal, row storedTillSession) error {
+	return authorizeSessionCashier(s.pack, actor, row)
+}
+
+func authorizeSessionCashier(pack *countrypack.Pack, actor auth.Principal,
+	row storedTillSession,
+) error {
 	if actor.ID == "" {
 		return domain.ErrForbidden
 	}
@@ -419,7 +432,7 @@ func (s *TillService) authorizeCashier(actor auth.Principal, row storedTillSessi
 		return domain.NewForbidden(domain.ReasonSupervisorIsCashier, tillSupervisorPointer,
 			tillSupervisorIsCashierDetail)
 	}
-	if !s.permitted(actor, PermissionOperateTill) {
+	if !packPermits(pack, actor, PermissionOperateTill) {
 		return domain.NewForbidden(domain.ReasonRoleMissing, tillRolesPointer,
 			tillCashierRoleDetail)
 	}

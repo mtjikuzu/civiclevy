@@ -85,6 +85,8 @@ info:
     - `payment_already_cleared`
     - `till_already_open`
     - `cashier_has_open_till`
+    - `till_not_open`
+    - `cheque_blocked`
     - `operator_licence_expired`
     - `operator_bond_expired`
     - `batch_already_loaded`
@@ -6545,6 +6547,53 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/counter-payments:
+    post:
+      operationId: post_api_v1_counter_payments
+      tags: [Payments]
+      summary: Record a counter payment at an open till session
+      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A cashier records a received payment at an open till session by cash, card or cheque against a payment reference number. A missing session reference answers 422 required at /session, an unknown session answers 404, and a session that is not open answers 409 till_not_open at /session. A mode at or past its sunset day answers 409 mode_sunset at /mode, a cashier at the pack cheque strike limit answers 409 cheque_blocked at /mode, an unknown mode answers 422 mode_unknown at /mode, a malformed or non-positive amount answers 422 invalid_amount at /amount, and a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. A cash payment raises the session's expected cash and the payment publishes no cleared evidence.
+      x-pack-feature: payments.cashOffice
+      x-access-policy:
+        roles: [cashier]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A cashier records a counter payment at their open till session; a caller without the cashier role receives 403 role_missing, a supervisor cannot operate the session they supervised and receives 403 supervisor_is_cashier, and another cashier receives 403 role_missing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CounterPaymentRequest' }
+            example:
+              session: tillsession-example1234
+              mode: cash
+              amount: '100.00'
+              reference: RF61EXV00017
+      responses:
+        '201':
+          description: Recorded counter payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CounterPayment' }
+              example:
+                reference: payment-example1234
+                session: tillsession-example1234
+                mode: cash
+                payment_reference: RF61EXV00017
+                amount: '100.00'
+                currency: example
+                state: received
+                recorded_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/agency-claims:
     post:
       operationId: post_api_v1_agency_claims
@@ -8972,6 +9021,7 @@ paths:
                 supervisor: principal-till-supervisor
                 cashier: principal-cashier
                 float: '250.00'
+                expected_cash: '250.00'
                 state: open
                 revision: 2
                 prepared_at: '2026-12-15T12:00:00Z'
@@ -19840,6 +19890,28 @@ components:
         mode: { type: string, enum: [cash, cheque, card] }
         amount: { type: string }
         recorded_on: { type: string, format: date }
+    CounterPaymentRequest:
+      type: object
+      required: [session, mode, amount, reference]
+      additionalProperties: false
+      properties:
+        session: { type: string, description: Till session reference that records the payment. }
+        mode: { type: string, enum: [cash, cheque, card], description: Counter payment mode configured by the active country pack. }
+        amount: { type: string, description: Positive amount at the pack scale. }
+        reference: { type: string, description: Payment reference number quoted at the counter. }
+    CounterPayment:
+      type: object
+      required: [reference, session, mode, payment_reference, amount, currency, state, recorded_at]
+      additionalProperties: false
+      properties:
+        reference: { type: string, description: Stable reference of the recorded payment. }
+        session: { type: string, description: Till session that recorded the payment. }
+        mode: { type: string, enum: [cash, cheque, card] }
+        payment_reference: { type: string, description: Payment reference number quoted at the counter. }
+        amount: { type: string, description: Amount at the pack scale. }
+        currency: { type: string }
+        state: { type: string, enum: [received] }
+        recorded_at: { type: string, format: date-time }
     CreateAgencyClaimRequest:
       type: object
       required: [agency, taxpayer_reference, amount_outstanding, basis, evidence_sha256]
@@ -20081,6 +20153,7 @@ components:
         supervisor: { type: string }
         cashier: { type: string, description: Cashier who opened the session. }
         float: { type: string, description: Opening float prepared by the supervisor; omitted from cashier answers. }
+        expected_cash: { type: string, description: 'Cash expected on hand; shown only to a till supervisor.' }
         state: { type: string, enum: [prepared, open, suspended] }
         suspension_cause: { type: string, enum: [manual, logout, forced] }
         revision: { type: integer, minimum: 1 }
@@ -20449,6 +20522,8 @@ components:
         - payment_already_cleared
         - till_already_open
         - cashier_has_open_till
+        - till_not_open
+        - cheque_blocked
         - operator_licence_expired
         - operator_bond_expired
         - batch_already_loaded

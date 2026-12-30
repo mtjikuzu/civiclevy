@@ -25,6 +25,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
+	"github.com/mtjikuzu/civiclevy/internal/payments/payref"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
@@ -107,6 +108,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	circuitBreaker := sync.OnceValue(func() bool { return observeCircuitBreakerHistory(t) })
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                              cashOfficePaymentHistoryScenario,
+		"POST /api/v1/counter-payments":                                  observeCounterPaymentHistory,
 		"POST /api/v1/tourist-claims":                                    observeTouristClaimHistory,
 		"POST /api/v1/tourist-claim-batches":                             observeTouristClaimBatchHistory,
 		"POST /api/v1/tourist-claims/{}/exit-checks":                     observeTouristExitCheckHistory,
@@ -219,6 +221,50 @@ func cashOfficePaymentHistoryScenario(t *testing.T) bool {
 	return rows == 1
 }
 
+func observeCounterPaymentHistory(t *testing.T) bool {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	pack, err := testpack.Default(clock.NewFixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.CashOffice.Enabled = true
+	env := newTestEnvWithPack(t, map[string]auth.Principal{
+		tillHistorySupervisorToken: {
+			ID:     "principal-till-history-supervisor",
+			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleTillSupervisor)},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+		tillHistoryCashierToken: {
+			ID:     "principal-till-history-cashier",
+			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleCashier)},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+	}, pack)
+	till := tillHistoryCreateTill(t, env)
+	session := tillHistoryPrepareSession(t, env, till)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionOpeningPath, session)
+	reference, err := payref.Build(pack.Payments.References.Kind,
+		pack.Payments.References.Prefix, "V", "00001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"session":%q,"mode":"cash","amount":"100.00","reference":%q}`,
+		session, reference)
+	rec := tillHistoryCall(t, env, tillHistoryCashierToken,
+		paymentsmodule.CounterPaymentsPath, body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("counter payment = %d %s", rec.Code, rec.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment' AND action = 'payment_received' AND next_state = 'received'`).
+		Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
+}
+
 func tillHistoryEnv(t *testing.T) *testEnv {
 	t.Helper()
 	return newTestEnv(t, map[string]auth.Principal{
@@ -235,9 +281,9 @@ func tillHistoryEnv(t *testing.T) *testEnv {
 	})
 }
 
-func tillHistoryCall(t *testing.T, env *testEnv, token, method, path, body string) *httptest.ResponseRecorder {
+func tillHistoryCall(t *testing.T, env *testEnv, token, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
 	req.Header.Set(auth.SyntheticPrincipalHeader, token)
 	if body != "" {
 		req.Header.Set("Content-Type", tillHistoryJSONContentType)
@@ -253,7 +299,7 @@ func tillHistoryRoute(template, name, value string) string {
 
 func tillHistoryCreateTill(t *testing.T, env *testEnv) string {
 	t.Helper()
-	rec := tillHistoryCall(t, env, tillHistorySupervisorToken, http.MethodPost,
+	rec := tillHistoryCall(t, env, tillHistorySupervisorToken,
 		paymentsmodule.TillsPath, tillHistoryEmptyBody)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create till = %d %s", rec.Code, rec.Body)
@@ -267,7 +313,7 @@ func tillHistoryCreateTill(t *testing.T, env *testEnv) string {
 
 func tillHistoryPrepareSession(t *testing.T, env *testEnv, till string) string {
 	t.Helper()
-	rec := tillHistoryCall(t, env, tillHistorySupervisorToken, http.MethodPost,
+	rec := tillHistoryCall(t, env, tillHistorySupervisorToken,
 		tillHistoryRoute(paymentsmodule.TillSessionsPath, "till", till),
 		`{"float":"`+tillHistoryFloat+`"}`)
 	if rec.Code != http.StatusCreated {
@@ -282,7 +328,7 @@ func tillHistoryPrepareSession(t *testing.T, env *testEnv, till string) string {
 
 func tillHistorySessionAction(t *testing.T, env *testEnv, template, session string) {
 	t.Helper()
-	rec := tillHistoryCall(t, env, tillHistoryCashierToken, http.MethodPost,
+	rec := tillHistoryCall(t, env, tillHistoryCashierToken,
 		tillHistoryRoute(template, "session", session), tillHistoryEmptyBody)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("session action = %d %s", rec.Code, rec.Body)

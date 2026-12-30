@@ -130,6 +130,7 @@ type TillSession struct {
 	Supervisor      string     `json:"supervisor"`
 	Cashier         string     `json:"cashier,omitempty"`
 	Float           string     `json:"float,omitempty"`
+	ExpectedCash    string     `json:"expected_cash,omitempty"`
 	State           string     `json:"state"`
 	SuspensionCause string     `json:"suspension_cause,omitempty"`
 	Revision        int        `json:"revision"`
@@ -168,6 +169,7 @@ type storedTillSession struct {
 	Supervisor      string
 	Cashier         string
 	FloatAmount     string
+	ExpectedCash    string
 	PackVersion     string
 	State           string
 	SuspensionCause string
@@ -233,6 +235,7 @@ func tillSessionView(row storedTillSession, showFloat bool) TillSession {
 	}
 	if showFloat {
 		view.Float = row.FloatAmount
+		view.ExpectedCash = row.ExpectedCash
 	}
 	return view
 }
