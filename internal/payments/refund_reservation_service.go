@@ -13,9 +13,9 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func startRefundReservation(ctx context.Context, tx pgx.Tx, c RefundClaim) error {
+func (s refundClaims) startRefundReservation(ctx context.Context, tx pgx.Tx, c *RefundClaim) error {
 	if c.State == refundVerifying {
-		return openRefundVerification(ctx, tx, c, c.CreatedAt, "")
+		return s.waitForVerification(ctx, tx, c, c.CreatedAt, "")
 	}
 	request := c.reservation()
 	_, err := AppendInstruction(ctx, tx, c.CreatedAt, InstructionRequest{
@@ -24,7 +24,7 @@ func startRefundReservation(ctx context.Context, tx pgx.Tx, c RefundClaim) error
 	if err != nil {
 		return err
 	}
-	return recordReservation(ctx, tx, c, request.Reference)
+	return recordReservation(ctx, tx, *c, request.Reference)
 }
 
 func parkWaitingRefund(ctx context.Context, tx pgx.Tx, request *InstructionRequest) error {
@@ -83,7 +83,7 @@ func (s refundClaims) answerReservation(ctx context.Context, tx pgx.Tx, a Instru
 		return err
 	}
 	if after.State == refundVerifying {
-		if err := openRefundVerification(ctx, tx, after, s.clock.Now(), a.EventID); err != nil {
+		if err := s.waitForVerification(ctx, tx, &after, s.clock.Now(), a.EventID); err != nil {
 			return err
 		}
 	}
@@ -101,30 +101,64 @@ func (s refundClaims) answerRelease(ctx context.Context, tx pgx.Tx, a Instructio
 	if a.Outcome != InstructionStateAnswered {
 		return nil
 	}
-	before, err := waitingRefund(ctx, tx, a.Reference)
-	if err != nil || before.Reference == "" {
+	v, err := findVerification(ctx, tx, refundVerification{CreditReference: a.Reference})
+	if err != nil || v.Reference == "" {
 		return err
+	}
+	if a.LedgerReference != a.Reference {
+		return domain.ErrMalformedPayload
+	}
+	now := s.clock.Now().UTC()
+	next := v
+	next.ReleasedAt, next.State = &now, verificationReleased
+	next.Revision++
+	if v.ClaimReference != "" {
+		next.ResumedAt = &now
+		if err := s.resumeClaim(ctx, tx, a, v.ClaimReference); err != nil {
+			return err
+		}
+	}
+	change := verificationChange{actor: accountingActor, event: a.EventID, fields: []string{"released_at", "resumed_at", "state"}}
+	return s.saveVerification(ctx, tx, v, &next, change)
+}
+
+func (s refundClaims) resumeClaim(ctx context.Context, tx pgx.Tx, a InstructionAnswer, ref string) error {
+	before, err := waitingRefund(ctx, tx, a.Reference)
+	if err != nil {
+		return err
+	}
+	if before.Reference != ref {
+		return domain.ErrConflict
 	}
 	after, err := before.transitionReservation(a, ReservableCredit{}, JournalLock{})
 	if err != nil {
 		return err
 	}
-	if err := releaseVerification(ctx, tx, a.Reference, s.clock.Now()); err != nil {
+	// A claim may have joined after the release was sent. The instruction
+	// key also makes this a no-op when the consumer already unparked it.
+	request := before.reservation()
+	if _, err := AppendInstruction(ctx, tx, s.clock.Now(), InstructionRequest{Message: request.Message, Reference: request.Reference, Payload: request.Payload}); err != nil {
 		return err
 	}
-	if err := recordReservation(ctx, tx, after, before.reservation().Reference); err != nil {
+	if err := recordReservation(ctx, tx, after, request.Reference); err != nil {
 		return err
 	}
 	return s.saveAnswer(ctx, tx, a, before, after)
 }
 
 func (s refundClaims) saveAnswer(ctx context.Context, tx pgx.Tx, a InstructionAnswer, before, after RefundClaim) error {
+	return s.saveClaimTransition(ctx, tx, before, after, audit.HistoryRecord{
+		Actor: accountingActor, Channel: audit.ChannelService, CorrelationReference: a.EventID, Reason: a.Reason,
+	})
+}
+
+func (s refundClaims) saveClaimTransition(ctx context.Context, tx pgx.Tx, before, after RefundClaim, record audit.HistoryRecord) error {
 	if err := updateRefundClaim(ctx, tx, after); err != nil {
 		return err
 	}
 	fields := []string{instructionStateField}
 	if before.CreditReference != after.CreditReference {
-		fields = append(fields, "credit_reference")
+		fields = append(fields, "credit_reference", "pause_reason", "verification_reference")
 	}
 	if after.RefusalReason != "" {
 		fields = append(fields, "refusal_reason")
@@ -132,13 +166,9 @@ func (s refundClaims) saveAnswer(ctx context.Context, tx pgx.Tx, a InstructionAn
 	if after.JournalLockRequest != "" {
 		fields = append(fields, "journal_lock_request")
 	}
-	return WriteHistory(ctx, tx, s.writer, HistoryChange{
-		Record: audit.HistoryRecord{
-			Target: after.Reference, TargetKind: refundClaimKind, TargetRevision: after.Revision,
-			TaxpayerReference: after.TaxpayerReference, Action: refundClaimKind + "_" + after.State,
-			PreviousRevision: before.Revision, PreviousState: before.State, NextState: after.State,
-			Actor: accountingActor, Channel: audit.ChannelService, CorrelationReference: a.EventID,
-			ChangedFields: fields, Reason: a.Reason,
-		}, Before: before, After: after,
-	})
+	record.Target, record.TargetKind, record.TargetRevision = after.Reference, refundClaimKind, after.Revision
+	record.TaxpayerReference, record.Action = after.TaxpayerReference, refundClaimKind+"_"+after.State
+	record.PreviousRevision, record.PreviousState, record.NextState = before.Revision, before.State, after.State
+	record.ChangedFields = fields
+	return WriteHistory(ctx, tx, s.writer, HistoryChange{Record: record, Before: before, After: after})
 }

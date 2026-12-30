@@ -80,8 +80,10 @@ func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int
 
 const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,
 	currency,fractional_digits,state,COALESCE(credit_reference,''),created_at,revision,
-	COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system,cancellation_pending
-	FROM payments.refund_claim WHERE reference=$1`
+	COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system,cancellation_pending,
+	COALESCE((SELECT v.reference FROM payments.refund_verification v
+	WHERE v.claim_reference=c.reference AND v.resumed_at IS NULL),'')
+	FROM payments.refund_claim c WHERE c.reference=$1`
 
 func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	var c RefundClaim
@@ -90,12 +92,15 @@ func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	err := row.Scan(&c.Reference, &c.TaxpayerReference,
 		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &minor, &c.Currency, &scale, &c.State,
 		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest,
-		&c.ApprovedBySystem, &c.cancellationPending)
+		&c.ApprovedBySystem, &c.cancellationPending, &c.VerificationReference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefundClaim{}, domain.ErrNotFound
 	}
 	if err != nil {
 		return RefundClaim{}, err
+	}
+	if c.VerificationReference != "" {
+		c.PauseReason = filingHold
 	}
 	amount, err := domain.NewMoney(c.Currency, scale, minor)
 	c.Amount = amount.String()

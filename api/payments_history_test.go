@@ -116,6 +116,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/agency-claims/{}/decision":                         observeAgencyClaimDecisionHistory,
 		"POST /api/v1/taxpayer-accounts/{}/refund-claims":                observeRefundClaimHistory,
 		"POST /api/v1/refund-claims/{}/withdrawal":                       observeRefundClaimWithdrawalHistory,
+		"POST /api/v1/refund-verifications/{}/decision":                  observeRefundVerificationHistory,
 		"POST /api/v1/refund-claims/{}/recommendation":                   func(*testing.T) bool { return refundApproval() },
 		"POST /api/v1/refund-claims/{}/decision":                         func(*testing.T) bool { return refundApproval() },
 		"POST /api/v1/refund-claims/{}/information-requests":             observeRefundInformationRequestHistory,
@@ -492,12 +493,14 @@ func payoutHistoryRequest(t *testing.T, env *testEnv, token, path, body string, 
 func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 	t.Helper()
 	env := newTestEnv(t, map[string]auth.Principal{
-		"owner":           {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
-		"maker":           {ID: "principal-maker", Roles: []auth.Role{"payments_officer"}},
-		"checker":         {ID: "principal-checker", Roles: []auth.Role{"payments_officer"}},
-		"refund-officer":  {ID: "principal-refund-officer", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
-		"refund-approver": {ID: "principal-refund-approver", Roles: []auth.Role{paymentsmodule.RoleRefundApprover}},
-		"supervisor":      {ID: "principal-supervisor", Roles: []auth.Role{"supervisor"}},
+		verificationMaker:   {ID: verificationMaker, Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
+		verificationChecker: {ID: verificationChecker, Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
+		"owner":             {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
+		"maker":             {ID: "principal-maker", Roles: []auth.Role{"payments_officer"}},
+		"checker":           {ID: "principal-checker", Roles: []auth.Role{"payments_officer"}},
+		"refund-officer":    {ID: "principal-refund-officer", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
+		"refund-approver":   {ID: "principal-refund-approver", Roles: []auth.Role{paymentsmodule.RoleRefundApprover}},
+		"supervisor":        {ID: "principal-supervisor", Roles: []auth.Role{"supervisor"}},
 	})
 	seedPaymentTaxpayer(t, env)
 

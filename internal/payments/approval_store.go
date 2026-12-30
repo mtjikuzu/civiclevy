@@ -31,8 +31,12 @@ func insertApproval(ctx context.Context, db store.DBTX, target OpenReview,
 }
 
 func loadApprovalForUpdate(ctx context.Context, tx pgx.Tx, id int64) (Approval, pinnedApproval, error) {
-	return scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM `+
+	review, pin, err := scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM `+
 		approvalTable+` WHERE id = $1 FOR UPDATE`, id))
+	if err == nil {
+		err = guardRefundDecision(ctx, tx, review.TargetKind, review.TargetReference)
+	}
+	return review, pin, err
 }
 
 func lockApprovalByTarget(ctx context.Context, tx pgx.Tx, kind, target string) (Approval, pinnedApproval, error) {

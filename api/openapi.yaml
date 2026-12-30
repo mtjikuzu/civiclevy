@@ -122,6 +122,8 @@ info:
     - `invoice_already_claimed`
     - `claim_already_open`
     - `information_outstanding`
+    - `refund_hold_active`
+    - `credit_not_posted`
     - `payout_account_unverified`
     - `payout_account_cooling_off`
     - `third_party_not_allowed`
@@ -7142,6 +7144,76 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-verifications/{verification}:
+    get:
+      operationId: get_api_v1_refund_verifications_verification
+      tags: [Payments]
+      summary: Read a refund verification
+      description: The reference stays the same when an awaiting_credit verification receives its credit reference.
+      parameters:
+        - {name: verification, in: path, required: true, schema: {type: string}, example: RFV-1}
+      x-access-policy:
+        roles: [refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A refund officer may read the credit verification.
+      responses:
+        '200':
+          description: Current verification and any recorded decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundVerification' }
+              example: {reference: RFV-1, state: open, credit_reference: CR-1, revision: 1, opened_at: '2026-12-15T12:00:00Z'}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/refund-verifications/{verification}/decision:
+    post:
+      operationId: post_api_v1_refund_verifications_verification_decision
+      tags: [Payments]
+      summary: Record or approve a verification decision
+      description: A release or decline needs a digest (422 evidence_required at /evidence_sha256). A release requires a posted credit (409 credit_not_posted). The maker cannot approve (403 maker_is_approver). A claim awaiting verification cannot be decided (409 refund_hold_active).
+      parameters:
+        - {name: verification, in: path, required: true, schema: {type: string}, example: RFV-1}
+      x-access-policy:
+        roles: [refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: One refund officer records the outcome and another approves it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundVerificationDecision' }
+            example: {revision: 1, decision: release, evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'}
+      responses:
+        '200':
+          description: Updated review. A releasing verification still awaits the ledger reply.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundVerification' }
+              example:
+                reference: RFV-1
+                credit_reference: CR-1
+                state: pending_approval
+                revision: 2
+                opened_at: '2026-12-15T12:00:00Z'
+                maker: principal-reviewer
+                decision: release
+                evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/tourist-claims:
     post:
       operationId: post_api_v1_tourist_claims
@@ -18895,9 +18967,11 @@ components:
         held_credit: {type: string, description: Part of reservable credit under a verification hold.}
         refundable_net_credit: {type: string, description: Net refundable amount across the taxpayer's accounts.}
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
+        verification_reference: {type: string, description: Verification that pauses the claim.}
+        pause_reason: {type: string, enum: [filing_hold]}
         state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
-        refusal_reason: {type: string, description: Reason the ledger refused the reservation.}
+        refusal_reason: {type: string, description: Reason the claim or its reservation was refused.}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}
         next_role: {type: string, description: Role required at the current approval level while the claim is pending_approval.}
         remaining: {type: integer, minimum: 1, description: Distinct approvals still required at the current level.}
@@ -18964,6 +19038,34 @@ components:
           items: {$ref: '#/components/schemas/RefundRiskRule'}
         assessed_on: {type: string, format: date, description: Statutory assessment day used by the date rules.}
         pack_version: {type: string, minLength: 1, description: Pack edition that supplied the thresholds and rules.}
+    RefundVerificationDecision:
+      type: object
+      additionalProperties: false
+      required: [revision, decision]
+      properties:
+        revision: {type: integer, minimum: 1}
+        decision: {type: string, enum: [release, decline, approve]}
+        evidence_sha256: {type: string, pattern: '^[a-fA-F0-9]{64}$', description: Required to propose release or decline.}
+    RefundVerification:
+      type: object
+      required: [reference, state, revision, opened_at]
+      properties:
+        reference: {type: string}
+        credit_reference: {type: string}
+        return_reference: {type: string}
+        version: {type: integer, minimum: 1}
+        flagged_amount: {type: string}
+        claim_reference: {type: string}
+        state: {type: string, enum: [awaiting_credit, open, pending_approval, releasing, released, declined]}
+        revision: {type: integer, minimum: 1}
+        decision: {type: string, enum: [release, decline]}
+        evidence_sha256: {type: string}
+        maker: {type: string}
+        approved_by: {type: string}
+        opened_at: {type: string, format: date-time}
+        paused_at: {type: string, format: date-time}
+        resumed_at: {type: string, format: date-time}
+        released_at: {type: string, format: date-time}
     TouristInvoice:
       type: object
       additionalProperties: false
@@ -19707,6 +19809,8 @@ components:
         - invoice_already_claimed
         - claim_already_open
         - information_outstanding
+        - refund_hold_active
+        - credit_not_posted
         - payout_account_unverified
         - payout_account_cooling_off
         - third_party_not_allowed

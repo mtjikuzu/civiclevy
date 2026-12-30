@@ -3,20 +3,12 @@ package payments
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func openRefundVerification(ctx context.Context, tx pgx.Tx, c RefundClaim, at time.Time, eventID string) error {
-	_, err := tx.Exec(ctx, `INSERT INTO payments.refund_verification
-		(credit_reference,claim_reference,opened_at,refusal_event_id)
-		VALUES ($1,$2,$3,NULLIF($4,'')) ON CONFLICT (credit_reference) WHERE state = 'open' DO NOTHING`,
-		c.CreditReference, c.Reference, at, eventID)
-	return err
-}
 
 func waitingRefund(ctx context.Context, tx pgx.Tx, credit string) (RefundClaim, error) {
 	var ref string
@@ -29,12 +21,6 @@ func waitingRefund(ctx context.Context, tx pgx.Tx, credit string) (RefundClaim, 
 		return RefundClaim{}, err
 	}
 	return loadRefundClaim(ctx, tx, ref)
-}
-
-func releaseVerification(ctx context.Context, tx pgx.Tx, credit string, at time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE payments.refund_verification SET state='released',released_at=$2,revision=revision+1
-		WHERE credit_reference=$1 AND state='open' AND revision=1`, credit, at)
-	return err
 }
 
 func recordReservation(ctx context.Context, tx pgx.Tx, c RefundClaim, key string) error {

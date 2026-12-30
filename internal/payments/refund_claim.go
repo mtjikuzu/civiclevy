@@ -56,6 +56,10 @@ type RefundClaim struct {
 	Pauses                 []RefundClockPause `json:"pauses"`
 	Revision               int                `json:"revision"`
 	cancellationPending    bool               `json:"-"`
+	heldReturn             string             `json:"-"`
+	heldVersion            int                `json:"-"`
+	VerificationReference  string             `json:"verification_reference,omitempty"`
+	PauseReason            string             `json:"pause_reason,omitempty"`
 }
 
 func refundPayoutEligible(state string) error {
@@ -158,6 +162,7 @@ func (c *RefundClaim) waitForCredit(credit ReservableCredit) error {
 	for _, lot := range credit.Credits {
 		if lot.Held && lot.CreditReference != "" {
 			c.State, c.CreditReference = refundVerifying, lot.CreditReference
+			c.heldReturn, c.heldVersion = lot.ReturnReference, lot.Version
 			return nil
 		}
 	}
