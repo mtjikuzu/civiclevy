@@ -34,15 +34,16 @@ func fullEnvironment(t *testing.T) map[string]string {
 		t.Fatalf("encode field keys: %v", err)
 	}
 	return map[string]string{
-		SyntheticPrincipalsEnv:      "enabled",
-		"CIVICLEVY_FIELD_KEYS":      string(keys),
-		"CIVICLEVY_PROTECTED_KEY":   "wiring-test-protected-key",
-		"CIVICLEVY_SMS_DIR":         t.TempDir(),
-		"CIVICLEVY_EID_DIR":         t.TempDir(),
-		"CIVICLEVY_COMPANY_DIR":     t.TempDir(),
-		"CIVICLEVY_GLEIF_DIR":       t.TempDir(),
-		"CIVICLEVY_CIVIL_DEATH_DIR": t.TempDir(),
-		"CIVICLEVY_PRACTICE_DIR":    t.TempDir(),
+		SyntheticPrincipalsEnv:         "enabled",
+		"CIVICLEVY_FIELD_KEYS":         string(keys),
+		"CIVICLEVY_PROTECTED_KEY":      "wiring-test-protected-key",
+		"CIVICLEVY_SMS_DIR":            t.TempDir(),
+		"CIVICLEVY_EID_DIR":            t.TempDir(),
+		"CIVICLEVY_COMPANY_DIR":        t.TempDir(),
+		"CIVICLEVY_GLEIF_DIR":          t.TempDir(),
+		"CIVICLEVY_CIVIL_DEATH_DIR":    t.TempDir(),
+		"CIVICLEVY_PRACTICE_DIR":       t.TempDir(),
+		PaymentProviderCallbackKeysEnv: `{"example_bank":"wiring-callback-key"}`,
 	}
 }
 
@@ -121,6 +122,7 @@ func TestBuildRefusesInvalidConfiguration(t *testing.T) {
 		{"short officer key", "CIVICLEVY_FIELD_KEYS", `{"principal-field-a":"AAAA"}`, "invalid officer public key"},
 		{"invalid delivery attempts", "CIVICLEVY_DELIVERY_MAX_ATTEMPTS", "0", "configure event delivery"},
 		{"invalid bank statement upload limit", BankStatementUploadLimitEnv, "0", "configure accounting bank statements"},
+		{"malformed provider secrets", PaymentProviderCallbackKeysEnv, "not json", "configure Payments provider callbacks"},
 	}
 	for _, tc := range cases {
 		services, err := Build(st, pack, c, func(key string) string {

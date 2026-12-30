@@ -64,6 +64,58 @@ func TestInstructionAnswerTimeoutDefaultsAndValidates(t *testing.T) {
 	}
 }
 
+func TestCallbackWindowDefaultsAndValidates(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pack.Payments.CallbackWindowMinutes != 5 || pack.CallbackWindow() != 5*time.Minute {
+		t.Fatalf("callback window = %d, %v", pack.Payments.CallbackWindowMinutes, pack.CallbackWindow())
+	}
+	if _, err := loadMutated(t, func(m map[string]any) {
+		delete(obj(m, "payments"), "callbackWindowMinutes")
+	}); err != nil {
+		t.Fatalf("absent callbackWindowMinutes = %v", err)
+	}
+	var empty *Pack
+	if empty.CallbackWindow() != 5*time.Minute {
+		t.Fatalf("nil pack callback window = %v", empty.CallbackWindow())
+	}
+	custom := &Pack{Payments: PaymentsPolicy{CallbackWindowMinutes: 7}}
+	if custom.CallbackWindow() != 7*time.Minute {
+		t.Fatalf("custom callback window = %v", custom.CallbackWindow())
+	}
+	for _, value := range []any{-1, 1 << 60} {
+		_, err := loadMutated(t, func(m map[string]any) {
+			obj(m, "payments")["callbackWindowMinutes"] = value
+		})
+		assertNamedFailure(t, err, "payments.callbackWindowMinutes", "")
+	}
+}
+
+func TestPaymentProvidersRecognizeConfiguredChannels(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []string{"example_bank", "example_mobile", "example_card"} {
+		if !pack.HasPaymentProvider(provider) {
+			t.Errorf("provider %q is not recognized", provider)
+		}
+	}
+	for _, provider := range []string{"", "unknown_provider"} {
+		if pack.HasPaymentProvider(provider) {
+			t.Errorf("provider %q is recognized", provider)
+		}
+	}
+	var missing *Pack
+	if missing.HasPaymentProvider("example_bank") {
+		t.Fatal("nil pack recognized a provider")
+	}
+}
+
 func TestReferencePackMapsGenericRevenueCodes(t *testing.T) {
 	t.Parallel()
 	pack, err := Default(testClock())

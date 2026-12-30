@@ -59,16 +59,20 @@ func resolveBuildModes(config buildOptions, getenv func(string) string) (Account
 	return resolveAccountingMode(config.accountingMode, getenv)
 }
 
-func resolveBuildSettings(config buildOptions, getenv func(string) string) (AccountingMode, int64, error) {
+func resolveBuildSettings(config buildOptions, getenv func(string) string) (AccountingMode, int64, map[string]string, error) {
 	mode, err := resolveBuildModes(config, getenv)
 	if err != nil {
-		return "", 0, err
+		return "", 0, nil, err
 	}
 	limit, err := bankStatementUploadLimit(getenv)
 	if err != nil {
-		return "", 0, fmt.Errorf("configure accounting bank statements: %w", err)
+		return "", 0, nil, fmt.Errorf("configure accounting bank statements: %w", err)
 	}
-	return mode, limit, nil
+	secrets, err := paymentProviderSecrets(getenv)
+	if err != nil {
+		return "", 0, nil, err
+	}
+	return mode, limit, secrets, nil
 }
 
 func normalizeAccountingMode(mode AccountingMode) (AccountingMode, error) {

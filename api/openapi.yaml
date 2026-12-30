@@ -81,6 +81,7 @@ info:
     - `budget_version_stale`
     - `credit_reserved`
     - `mode_sunset`
+    - `payment_reference_conflict`
     - `till_already_open`
     - `cashier_has_open_till`
     - `operator_licence_expired`
@@ -8396,6 +8397,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-providers/{provider}/callbacks:
+    post:
+      operationId: post_api_v1_payment_providers_provider_callbacks
+      tags: [Payments]
+      summary: Receive a signed payment provider callback
+      description: Accepts a signed callback for a payment provider configured in the active country pack's payment channels. An unknown provider answers 404. The signature header carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body using the provider's deployment secret. A missing, malformed or mismatching signature answers 403 signature_invalid and stores nothing. A timestamp outside payments.callbackWindowMinutes of the service clock answers 403 callback_replayed. The whole JSON body is stored once per provider and provider_reference. A repeat with identical content returns the first receipt; the same reference with different content answers 409 payment_reference_conflict. The route commits the event and does no other work.
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string }, example: example_bank }
+        - { name: X-Callback-Timestamp, in: header, required: true, schema: { type: string }, description: 'Unix timestamp in seconds used in the signature and the window check.' }
+        - { name: X-Callback-Signature, in: header, required: true, schema: { type: string }, description: 'Lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body.' }
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: false
+        description: Anonymous signed callback route for payment providers configured in the active country pack; the path names the provider and the request must carry a fresh valid signature.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProviderCallbackRequest' }
+            example: { provider_reference: TXN-1001, amount: '125.25' }
+      responses:
+        '200':
+          description: Callback stored or already received with the same content
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProviderCallbackReceipt' }
+              example:
+                provider: example_bank
+                provider_reference: TXN-1001
+                state: recorded
+                received_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/accounting-reports/{kind}:
     get:
@@ -18776,6 +18819,22 @@ components:
       properties:
         liability_reference: { type: string }
         amount: { type: string, description: Amount at the pack scale within the open liability. }
+    ProviderCallbackRequest:
+      type: object
+      required: [provider_reference, amount]
+      additionalProperties: true
+      properties:
+        provider_reference: { type: string, minLength: 1, description: 'Provider transaction reference, unique within the provider.' }
+        amount: { type: string, description: Positive amount at the pack scale. }
+    ProviderCallbackReceipt:
+      type: object
+      required: [provider, provider_reference, state, received_at]
+      additionalProperties: false
+      properties:
+        provider: { type: string }
+        provider_reference: { type: string }
+        state: { type: string, enum: [recorded] }
+        received_at: { type: string, format: date-time }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]
@@ -18929,6 +18988,7 @@ components:
         - budget_version_stale
         - credit_reserved
         - mode_sunset
+        - payment_reference_conflict
         - till_already_open
         - cashier_has_open_till
         - operator_licence_expired
@@ -19149,6 +19209,8 @@ components:
         - simulated_sender_disabled
         - family_switched
         - separation_of_duties
+        - signature_invalid
+        - callback_replayed
         - supervisor_is_cashier
         - operator_cannot_validate
     Choice:

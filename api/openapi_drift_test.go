@@ -363,23 +363,47 @@ func documentedStatuses(t *testing.T, item specOperation) map[string]bool {
 
 func assertCommonErrorStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
 	t.Helper()
-	requiredCodes := []string{"401", "403", "500"}
-	if item.OpID == "getPublicValidity" {
-		requiredCodes = []string{"422", "429", "500", "503"}
-		if security, ok := item.Op["security"]; !ok || len(asSlice(t, security)) != 0 || statuses["401"] || statuses["403"] {
-			t.Error("public validity must allow anonymous access")
-		}
-	}
-	if item.OpID == "get_api_v1_filing_receipts_reference_verification" || item.OpID == statementVerificationOperation {
-		requiredCodes = []string{"404", "429", "500", "503"}
-		if security, ok := item.Op["security"]; !ok || len(asSlice(t, security)) != 0 || statuses["401"] || statuses["403"] {
-			t.Error("public verification must allow anonymous access")
-		}
-	}
+	requiredCodes := commonErrorStatuses(item)
+	assertCommonAccessStatuses(t, item, statuses)
 	for _, required := range requiredCodes {
 		if !statuses[required] {
 			t.Errorf("%s is missing common error status %s", item.OpID, required)
 		}
+	}
+}
+
+func commonErrorStatuses(item specOperation) []string {
+	switch item.OpID {
+	case "getPublicValidity":
+		return []string{"422", "429", "500", "503"}
+	case "get_api_v1_filing_receipts_reference_verification", statementVerificationOperation:
+		return []string{"404", "429", "500", "503"}
+	case providerCallbackOperation:
+		return []string{"403", "404", "409", "422", "500"}
+	default:
+		return []string{"401", "403", "500"}
+	}
+}
+
+func assertCommonAccessStatuses(t *testing.T, item specOperation, statuses map[string]bool) {
+	t.Helper()
+	switch item.OpID {
+	case "getPublicValidity":
+		assertAnonymousAccess(t, item, statuses, false, "public validity must allow anonymous access")
+	case "get_api_v1_filing_receipts_reference_verification", statementVerificationOperation:
+		assertAnonymousAccess(t, item, statuses, true, "public verification must allow anonymous access")
+	case providerCallbackOperation:
+		assertAnonymousAccess(t, item, statuses, false, "provider callbacks must allow anonymous signed access")
+	}
+}
+
+func assertAnonymousAccess(t *testing.T, item specOperation, statuses map[string]bool,
+	forbidForbidden bool, message string,
+) {
+	t.Helper()
+	security, ok := item.Op["security"]
+	if !ok || len(asSlice(t, security)) != 0 || statuses["401"] || (forbidForbidden && statuses["403"]) {
+		t.Error(message)
 	}
 }
 
@@ -445,6 +469,7 @@ const (
 	tillSessionSchema              = "TillSession"
 	refundClaimReadOperation       = "get_api_v1_refund_claims_claim"
 	statementVerificationOperation = "get_api_v1_statement_issues_issue_verification"
+	providerCallbackOperation      = "post_api_v1_payment_providers_provider_callbacks"
 	financialStatementsOperation   = "get_api_v1_fiscal_years_year_financial_statements"
 	trialBalanceOperation          = "get_api_v1_accounting_periods_period_trial_balance"
 	executionOperation             = "get_api_v1_budget_execution"
@@ -651,6 +676,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundOperator":                    reflect.TypeOf(paymentsmodule.RefundOperator{}),
 		"PaymentSenderFamily":               reflect.TypeOf(paymentsmodule.SenderFamily{}),
 		"PaymentSenderFamilyAdoption":       reflect.TypeOf(paymentsmodule.SenderFamilyAdoption{}),
+		"ProviderCallbackReceipt":           reflect.TypeOf(paymentsmodule.ProviderCallbackReceipt{}),
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
@@ -849,6 +875,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PlanSubmissionRequest":                 {reflect.TypeOf(paymentsmodule.PlanSubmissionRequest{}), nil},
 		"PlanDecisionRequest":                   {reflect.TypeOf(paymentsmodule.PlanDecisionRequest{}), []string{"decision"}},
 		"PlanWithdrawalRequest":                 {reflect.TypeOf(paymentsmodule.PlanWithdrawalRequest{}), nil},
+		"ProviderCallbackRequest":               {reflect.TypeOf(paymentsmodule.ProviderCallbackRequest{}), []string{"provider_reference", "amount"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
@@ -1175,6 +1202,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "PlanDecisionRequest", "decision", []string{
 		paymentsmodule.PlanDecisionApprove, paymentsmodule.PlanDecisionReject,
 	})
+	assertEnum(t, spec, "ProviderCallbackReceipt", "state", []string{paymentsmodule.ProviderEventRecorded})
 	assertEnum(t, spec, "TaxDecision", "outcome", []string{
 		countrypack.TaxOutcomeRefused, countrypack.TaxOutcomeVoluntaryOnly, countrypack.TaxOutcomeDirectlyEligible,
 	})

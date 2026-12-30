@@ -111,6 +111,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 			Store: paymentsStore, Clock: c,
 			Ledger: wiring.NewLedgerFacts(accountingStore, pack),
 		}))
+	providerCallbackHandler := paymentsmodule.NewProviderCallbackHandler(paymentsStore, pack, c,
+		map[string]string{"example_bank": "example-callback-key"})
 	creditSweeps := accounting.NewCreditSweepHandler(accountingStore, pack, c)
 	reports := accounting.NewReportHandler(accountingStore, pack, c)
 	chargeRuns := accounting.NewChargeRunHandler(accountingStore, c)
@@ -274,6 +276,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.SenderFamiliesPath, senderFamilyHandler),
 		server.WithRoute(paymentsmodule.SenderFamilyAdoptionsPath, senderFamilyHandler),
 		server.WithRoute(paymentsmodule.SenderFamilyTakeoverPath, senderFamilyHandler),
+		server.WithPublicRoute(paymentsmodule.ProviderCallbacksPath, providerCallbackHandler),
 		server.WithRoute(accounting.CreditSweepsPath, creditSweeps),
 		server.WithRoute(accounting.CreditSweepsPath+"/", creditSweeps),
 		server.WithRoute(accounting.ChargeRunsPath, chargeRuns),

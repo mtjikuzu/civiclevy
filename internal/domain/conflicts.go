@@ -225,6 +225,7 @@ const (
 	ReasonWriteOffExtinguished      Code = "write_off_extinguished"
 	ReasonWriteOffAlreadyReinstated Code = "write_off_already_reinstated"
 	ReasonModeSunset                Code = "mode_sunset"
+	ReasonPaymentReferenceConflict  Code = "payment_reference_conflict"
 	ReasonTillAlreadyOpen           Code = "till_already_open"
 	ReasonCashierHasOpenTill        Code = "cashier_has_open_till"
 	ReasonDepartureOutsideWindow    Code = "departure_outside_window"
@@ -252,6 +253,8 @@ const (
 	ReasonSimulatedSenderDisabled Code = "simulated_sender_disabled"
 	ReasonFamilySwitched          Code = "family_switched"
 	ReasonSeparationOfDuties      Code = "separation_of_duties"
+	ReasonSignatureInvalid        Code = "signature_invalid"
+	ReasonCallbackReplayed        Code = "callback_replayed"
 	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 	ReasonOperatorCannotValidate  Code = "operator_cannot_validate"
 )
@@ -337,6 +340,7 @@ func AllConflictReasons() []Code {
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
+		ReasonPaymentReferenceConflict,
 	}
 }
 
@@ -347,5 +351,6 @@ func AllForbiddenReasons() []Code {
 		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled,
 		ReasonFamilySwitched, ReasonMakerIsApprover, ReasonRoleNotInBand,
 		ReasonApprovalLevelMissing, ReasonOwnerOnly,
-		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate}
+		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate,
+		ReasonSignatureInvalid, ReasonCallbackReplayed}
 }

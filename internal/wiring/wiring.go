@@ -176,7 +176,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		return nil, err
 	}
 	config := applyBuildOptions(buildOpts)
-	accountingMode, statementLimit, err := resolveBuildSettings(config, getenv)
+	accountingMode, statementLimit, providerSecrets, err := resolveBuildSettings(config, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -355,6 +355,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, paymentsReportRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, paymentsInstructionRoutes(config.paymentsStore, c)...)
 	opts = append(opts, senderFamilyRoutes(config.paymentsStore, config.accountingStore, pack, c)...)
+	opts = append(opts, paymentsProviderCallbackRoutes(config.paymentsStore, pack, c, providerSecrets)...)
 	opts = append(opts, accountingImportRoutes(config.accountingStore, c)...)
 	opts = append(opts, accountingReconciliationRoutes(config.accountingStore, pack, c)...)
 	opts = append(opts, accountingCreditSweepRoutes(config.accountingStore, c, pack)...)
