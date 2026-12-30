@@ -2,6 +2,7 @@ package payments
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/accountingcontract"
@@ -73,78 +74,120 @@ func activatablePlan() Plan {
 	}
 }
 
-func TestPlanApplyActivationAnswerMovesOnlyActivatingPlans(t *testing.T) {
+type activationExpectation struct {
+	state     string
+	reason    string
+	refs      []string
+	changed   bool
+	err       error
+	approved  bool
+	decidedBy domain.PrincipalID
+}
+
+func assertActivationPlan(t *testing.T, before Plan, answer InstructionAnswer,
+	want activationExpectation,
+) {
+	t.Helper()
+	after, changed, err := planApplyActivationAnswer(before, answer)
+	if changed != want.changed {
+		t.Fatalf("changed = %t, want %t; after=%+v", changed, want.changed, after)
+	}
+	if !errors.Is(err, want.err) {
+		t.Fatalf("err = %v, want %v", err, want.err)
+	}
+	if !want.changed {
+		assertActivationUnchanged(t, before, after)
+		return
+	}
+	assertActivationFields(t, before, after, want)
+}
+
+func assertActivationUnchanged(t *testing.T, before, after Plan) {
+	t.Helper()
+	if after.Revision != before.Revision {
+		t.Fatalf("revision = %d, want %d", after.Revision, before.Revision)
+	}
+	if after.State != before.State {
+		t.Fatalf("state = %q, want %q", after.State, before.State)
+	}
+	if after.RefusalReason != before.RefusalReason {
+		t.Fatalf("refusal reason = %q, want %q", after.RefusalReason, before.RefusalReason)
+	}
+}
+
+func assertActivationFields(t *testing.T, before, after Plan, want activationExpectation) {
+	t.Helper()
+	if after.State != want.state || after.RefusalReason != want.reason {
+		t.Fatalf("after = %+v, want %+v", after, want)
+	}
+	if after.Revision != before.Revision+1 {
+		t.Fatalf("revision = %d, want %d", after.Revision, before.Revision+1)
+	}
+	if after.ApprovedBySystem != want.approved || after.DecidedBy != want.decidedBy {
+		t.Fatalf("approval = %+v, want %+v", after, want)
+	}
+	if !slices.Equal(after.InstalmentLiabilityReferences, want.refs) {
+		t.Fatalf("references = %v, want %v", after.InstalmentLiabilityReferences, want.refs)
+	}
+}
+
+func TestPlanApplyActivationAnswerBooksAndRefuses(t *testing.T) {
 	t.Parallel()
 	answered := InstructionAnswer{
 		Reference: planActivationSubject, Outcome: InstructionStateAnswered,
 		InstalmentLiabilityReferences: []string{"LIAB-1", "LIAB-2"},
 	}
+	assertActivationPlan(t, activatablePlan(), answered, activationExpectation{
+		state: PlanStateActive, refs: answered.InstalmentLiabilityReferences,
+		changed: true, approved: true,
+	})
 	refused := InstructionAnswer{Reference: planActivationSubject,
 		Outcome: InstructionStateRefused, Reason: " plan_cover_changed "}
+	assertActivationPlan(t, activatablePlan(), refused, activationExpectation{
+		state: PlanStateDraft, reason: "plan_cover_changed", changed: true,
+	})
+}
+
+func TestPlanApplyActivationAnswerRejectsBadAnswers(t *testing.T) {
+	t.Parallel()
+	answered := func(references ...string) InstructionAnswer {
+		return InstructionAnswer{Reference: planActivationSubject,
+			Outcome: InstructionStateAnswered, InstalmentLiabilityReferences: references}
+	}
 	for _, tc := range []struct {
-		name            string
-		plan            Plan
-		answer          InstructionAnswer
-		state           string
-		refusal         string
-		references      []string
-		changed         bool
-		want            error
-		clearedApproval bool
+		name   string
+		answer InstructionAnswer
+		want   error
 	}{
-		{"booked", activatablePlan(), answered, PlanStateActive, "", answered.InstalmentLiabilityReferences, true, nil, false},
-		{"refused", activatablePlan(), refused, PlanStateDraft, "plan_cover_changed", nil, true, nil, true},
-		{"fewer references", activatablePlan(), InstructionAnswer{
-			Reference: planActivationSubject, Outcome: InstructionStateAnswered,
-			InstalmentLiabilityReferences: []string{"LIAB-1"}}, "", "", nil, false, domain.ErrMalformedPayload, false},
-		{"repeated references", activatablePlan(), InstructionAnswer{
-			Reference: planActivationSubject, Outcome: InstructionStateAnswered,
-			InstalmentLiabilityReferences: []string{"LIAB-1", "LIAB-1"}}, "", "", nil, false, domain.ErrMalformedPayload, false},
-		{"blank reference", activatablePlan(), InstructionAnswer{
-			Reference: planActivationSubject, Outcome: InstructionStateAnswered,
-			InstalmentLiabilityReferences: []string{"LIAB-1", " "}}, "", "", nil, false, domain.ErrMalformedPayload, false},
-		{"no reason", activatablePlan(), InstructionAnswer{Reference: planActivationSubject,
-			Outcome: InstructionStateRefused, Reason: " "}, "", "", nil, false, domain.ErrMalformedPayload, false},
-		{"unknown outcome", activatablePlan(), InstructionAnswer{Reference: planActivationSubject,
-			Outcome: "unknown"}, "", "", nil, false, domain.ErrMalformedPayload, false},
-		{"wrong plan", activatablePlan(), InstructionAnswer{Reference: "other-plan",
-			Outcome: InstructionStateAnswered}, "", "", nil, false, domain.ErrConflict, false},
+		{"fewer references", answered("LIAB-1"), domain.ErrMalformedPayload},
+		{"repeated references", answered("LIAB-1", "LIAB-1"), domain.ErrMalformedPayload},
+		{"blank reference", answered("LIAB-1", " "), domain.ErrMalformedPayload},
+		{"no reason", InstructionAnswer{Reference: planActivationSubject,
+			Outcome: InstructionStateRefused, Reason: " "}, domain.ErrMalformedPayload},
+		{"unknown outcome", InstructionAnswer{Reference: planActivationSubject,
+			Outcome: "unknown"}, domain.ErrMalformedPayload},
+		{"wrong plan", InstructionAnswer{Reference: "other-plan",
+			Outcome: InstructionStateAnswered}, domain.ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			before := tc.plan
-			after, changed, err := planApplyActivationAnswer(tc.plan, tc.answer)
-			if !errors.Is(err, tc.want) || changed != tc.changed {
-				t.Fatalf("apply = %+v, changed=%t, err=%v", after, changed, err)
-			}
-			if !tc.changed {
-				if after.Revision != before.Revision || after.State != before.State || after.RefusalReason != before.RefusalReason {
-					t.Fatalf("unchanged plan moved: %+v", after)
-				}
-				return
-			}
-			if after.State != tc.state || after.RefusalReason != tc.refusal ||
-				len(after.InstalmentLiabilityReferences) != len(tc.references) ||
-				after.Revision != before.Revision+1 {
-				t.Fatalf("after = %+v", after)
-			}
-			for i, ref := range tc.references {
-				if after.InstalmentLiabilityReferences[i] != ref {
-					t.Fatalf("references = %v", after.InstalmentLiabilityReferences)
-				}
-			}
-			if tc.clearedApproval && (after.ApprovedBySystem || after.DecidedBy != "") {
-				t.Fatalf("refused draft kept approval: %+v", after)
-			}
+			assertActivationPlan(t, activatablePlan(), tc.answer, activationExpectation{
+				err: tc.want,
+			})
 		})
 	}
+}
+
+func TestPlanApplyActivationAnswerIgnoresOtherStates(t *testing.T) {
+	t.Parallel()
+	answer := InstructionAnswer{
+		Reference: planActivationSubject, Outcome: InstructionStateAnswered,
+		InstalmentLiabilityReferences: []string{"LIAB-1", "LIAB-2"},
+	}
 	for _, state := range []string{PlanStateActive, PlanStateDraft, PlanStateApproved} {
-		plan := activatablePlan()
-		plan.State = state
-		after, changed, err := planApplyActivationAnswer(plan, answered)
-		if err != nil || changed || after.State != state || after.Revision != plan.Revision {
-			t.Fatalf("state %s changed: %+v, %t, %v", state, after, changed, err)
-		}
+		before := activatablePlan()
+		before.State = state
+		assertActivationPlan(t, before, answer, activationExpectation{})
 	}
 }
 
