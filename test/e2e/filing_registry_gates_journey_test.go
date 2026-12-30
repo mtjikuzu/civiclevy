@@ -47,6 +47,12 @@ func j20RegisterVAT(t *testing.T, a *app, setup registrationSetup,
 	t.Helper()
 	fx := registerAndApproveTaxpayer(t, a, setup)
 	vat := activateVAT(t, a, fx, applicant, "")
+	// Deliver each activation before setting up the next taxpayer. Daily work
+	// needs both views in place when it derives overdue obligations.
+	a.dispatchPass(t)
+	if view := captureFilingView(t, a, vat.Reference); view.state != filing.ViewReady {
+		t.Fatalf("VAT registration %s has Filing view state %q, want ready", vat.Reference, view.state)
+	}
 	return fx, vat
 }
 
@@ -294,7 +300,6 @@ func TestFilingJ20RegistryGatesThroughHTTP(t *testing.T) {
 	fx2, vat2 := j20RegisterVAT(t, a, registrationSetup{
 		Kind: "organisation", Applicant: testTokenApplicant2, Profile: idleProfile,
 	}, testTokenApplicant2)
-	a.dispatchPass(t)
 
 	clk := newFilingClock(t, a)
 	clk.toDay("2027-02-02")
