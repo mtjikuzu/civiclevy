@@ -142,7 +142,7 @@ func watchHistoryCount(t *testing.T, st *Store, action string) int {
 	return count
 }
 
-func runWatch(t *testing.T, f watchFixture, day string, request string) {
+func runWatch(t *testing.T, f watchFixture, day, request string) {
 	t.Helper()
 	job := PlanWatch{Store: f.store, Pack: f.pack, Clock: clock.NewFixedClock(watchDay(t, day))}
 	if err := job.RunDaily(t.Context(), request); err != nil {
