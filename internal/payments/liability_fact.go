@@ -221,6 +221,11 @@ func applyLiabilityFactTx(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack
 	if err := syncPlanInstalmentSettlement(ctx, tx, pack, fact, at); err != nil {
 		return err
 	}
+	if fact.Settlement == liabilitySettlementSettled && fact.Origin == "plan" {
+		if err := reducePlansForSetOff(ctx, tx, at, []string{fact.LiabilityReference}); err != nil {
+			return err
+		}
+	}
 	return syncPaymentOrder(ctx, tx, pack, fact, at)
 }
 

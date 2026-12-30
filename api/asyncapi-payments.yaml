@@ -39,6 +39,8 @@ x-catalogue:
     - '#/channels/payments/messages/plan_instalment_reminder'
   plan_in_grace:
     - '#/channels/payments/messages/plan_in_grace'
+  plan_reduced:
+    - '#/channels/payments/messages/plan_reduced'
   refund_claim_decided:
     - '#/channels/payments/messages/refund_claim_decided'
   refund_set_off_notified:
@@ -169,6 +171,10 @@ channels:
         summary: An unsettled instalment passed its due day and the plan entered grace. The subject is the plan reference.
         x-actions: [plan_in_grace]
         payload: {$ref: '#/components/schemas/PlanInGrace'}
+      plan_reduced:
+        summary: A set-off settled tail instalments and the plan's remaining instalments were reduced. The subject is the plan reference.
+        x-actions: [plan_reduced]
+        payload: {$ref: '#/components/schemas/PlanReduced'}
       refund_claim_decided:
         summary: Payments recorded an approver decision or information request on a refund claim or closed it before approval. The subject is the claim reference.
         x-actions: [refund_claim_decided]
@@ -352,6 +358,7 @@ components:
             - {$ref: '#/components/schemas/PlanCompleted'}
             - {$ref: '#/components/schemas/PlanInstalmentReminder'}
             - {$ref: '#/components/schemas/PlanInGrace'}
+            - {$ref: '#/components/schemas/PlanReduced'}
             - {$ref: '#/components/schemas/RefundClaimDecided'}
             - {$ref: '#/components/schemas/PayoutAccountRequired'}
             - {$ref: '#/components/schemas/RefundSetOffNotified'}
@@ -887,6 +894,24 @@ components:
         due_date: {type: string, format: date}
         amount: {$ref: '#/components/schemas/BalanceAmount'}
         grace_until: {type: string, format: date}
+    PlanReduced:
+      type: object
+      description: A plan whose tail instalments were settled by a set-off, with the remaining instalments still due on their original days and the new last due day.
+      required: [schema_id, schema_version, reference, account_reference, taxpayer_reference, currency, last_due_day, settled_instalments, instalments]
+      properties:
+        schema_id: {type: string, const: PlanReduced}
+        schema_version: {type: integer, const: 1}
+        reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        currency: {type: string, minLength: 1}
+        last_due_day: {type: string, format: date}
+        settled_instalments:
+          type: array
+          items: {type: integer, minimum: 1}
+        instalments:
+          type: array
+          items: {$ref: '#/components/schemas/PlanInstalment'}
     RefundSetOffNotified:
       type: object
       description: The subject is the claim reference. Each debt appears once in ledger order. With no debts, set_offs is empty. Agency offsets follow tax debts in pack order. The residual is the final payable.

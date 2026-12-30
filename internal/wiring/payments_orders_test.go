@@ -84,6 +84,7 @@ func TestPaymentsEnvelopeAcceptsPlanWatchEvents(t *testing.T) {
 	}{
 		{paymentsmodule.PlanInstalmentReminderAction, paymentsmodule.SchemaPlanInstalmentReminder},
 		{paymentsmodule.PlanInGraceAction, paymentsmodule.SchemaPlanInGrace},
+		{paymentsmodule.PlanReducedAction, paymentsmodule.SchemaPlanReduced},
 	}
 	for _, tc := range cases {
 		t.Run(tc.action, func(t *testing.T) {
