@@ -133,17 +133,10 @@ func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPos
 	// Unquoted settlements are held even if the registration is known.
 	// Never open a taxpayer account for such a receipt.
 	if v.reason == "" {
-		if r.Target == nil && !p.pack.PaymentChannelInEffect(r.Channel, r.ValueDate) {
-			v.reason = channelNotInEffectReason
-		} else {
-			var err error
-			account, err = receiptAccount(ctx, tx, p.pack, r.Target)
-			if err != nil {
-				return part, earmark, err
-			}
-			if account.id == 0 {
-				v.reason = "account_unknown"
-			}
+		var err error
+		account, err = p.receiptAccountFor(ctx, tx, r, v)
+		if err != nil {
+			return part, earmark, err
 		}
 	}
 	if v.reason != "" {
@@ -166,6 +159,23 @@ func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPos
 	part.TaxType = account.taxType
 	part.Credit = postingTarget{AccountID: account.id, CreditID: creditID}
 	return part, earmark, nil
+}
+
+func (p journalPoster) receiptAccountFor(ctx context.Context, tx pgx.Tx,
+	r *receiptPosting, v *receiptValue,
+) (paymentAccount, error) {
+	if r.Target == nil && !p.pack.PaymentChannelInEffect(r.Channel, r.ValueDate) {
+		v.reason = channelNotInEffectReason
+		return paymentAccount{}, nil
+	}
+	account, err := receiptAccount(ctx, tx, p.pack, r.Target)
+	if err != nil {
+		return account, err
+	}
+	if account.id == 0 {
+		v.reason = "account_unknown"
+	}
+	return account, nil
 }
 
 func (p journalPoster) postReceipt(ctx context.Context, tx pgx.Tx, key instructionKey, r *receiptPosting, v receiptValue) error {
