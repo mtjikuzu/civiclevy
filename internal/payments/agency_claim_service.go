@@ -193,6 +193,15 @@ func (s *AgencyClaimService) decideInTx(ctx context.Context, tx pgx.Tx, actor au
 	if err != nil {
 		return AgencyClaim{}, err
 	}
+	if decision.state == AgencyClaimStateWithdrawn {
+		pending, err := agencyOffsetPending(ctx, tx, reference)
+		if err != nil {
+			return AgencyClaim{}, err
+		}
+		if pending {
+			return AgencyClaim{}, agencyClaimInvalidState()
+		}
+	}
 	next := applyAgencyClaimDecision(row, decision, s.clock.Now().UTC())
 	if err := updateAgencyClaim(ctx, tx, next); err != nil {
 		return AgencyClaim{}, err

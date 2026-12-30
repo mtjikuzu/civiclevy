@@ -23,6 +23,9 @@ func (s refundClaims) answerApproval(ctx context.Context, tx pgx.Tx, a Instructi
 	if err != nil {
 		return err
 	}
+	if err := s.startAgencyOffsets(ctx, tx, &after); err != nil {
+		return err
+	}
 	if err := s.saveAnswer(ctx, tx, a, before, after); err != nil {
 		return err
 	}
@@ -32,15 +35,18 @@ func (s refundClaims) answerApproval(ctx context.Context, tx pgx.Tx, a Instructi
 	if err := recordRefundSetOffs(ctx, tx, after, amounts); err != nil {
 		return err
 	}
-	return notifyRefundSetOff(ctx, tx, after, s.clock.Now().UTC())
+	if after.State == RefundClaimStateOffsetting {
+		return nil
+	}
+	return notifyRefundSetOff(ctx, tx, after, nil, s.clock.Now().UTC())
 }
 
-func notifyRefundSetOff(ctx context.Context, tx pgx.Tx, claim RefundClaim, at time.Time) error {
+func notifyRefundSetOff(ctx context.Context, tx pgx.Tx, claim RefundClaim, offsets []AgencyOffset, at time.Time) error {
 	data, err := json.Marshal(RefundSetOffNotified{
 		PayloadSchema:  domain.VersionOne(SchemaRefundSetOffNotified),
 		ClaimReference: claim.Reference, TaxpayerReference: claim.TaxpayerReference,
 		RefundReference: claim.Reference, SetOffs: claim.SetOffs,
-		NetResidual: claim.NetResidual, VoucherNumber: claim.VoucherNumber,
+		NetResidual: claim.NetResidual, VoucherNumber: claim.VoucherNumber, AgencyOffsets: offsets,
 	})
 	if err != nil {
 		return err

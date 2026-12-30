@@ -58,6 +58,7 @@ const (
 const (
 	agencyClaimActionRecorded            = "agency_claim_recorded"
 	agencyClaimActionApproved            = "agency_claim_approved"
+	agencyClaimActionOffset              = "agency_claim_offset"
 	agencyClaimActionRejected            = "agency_claim_rejected"
 	agencyClaimActionWithdrawalRequested = "agency_claim_withdrawal_requested"
 	agencyClaimActionWithdrawn           = "agency_claim_withdrawn"

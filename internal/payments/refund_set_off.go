@@ -30,6 +30,7 @@ type RefundSetOffNotified struct {
 	SetOffs           []paymentcontract.LiabilityAmount `json:"set_offs"`
 	NetResidual       string                            `json:"net_residual"`
 	VoucherNumber     string                            `json:"voucher_number"`
+	AgencyOffsets     []AgencyOffset                    `json:"agency_offsets,omitempty"`
 }
 
 func decodeRefundReady(event delivery.Event) (InstructionAnswer, bool, error) {
@@ -81,13 +82,17 @@ func (c RefundClaim) transitionSetOff(pack *countrypack.Pack, a InstructionAnswe
 	if err != nil {
 		return RefundClaim{}, nil, err
 	}
-	c.State = RefundClaimStateAwaitingFunding
-	if minor == 0 {
-		c.State = RefundClaimStateSettledBySetOff
-	}
+	c.State = refundPayableState(minor)
 	c.SetOffs, c.NetResidual, c.VoucherNumber = a.SetOffs, residual.String(), a.VoucherNumber
 	c.residualMinor = &minor
 	return c, lines, nil
+}
+
+func refundPayableState(minor int64) string {
+	if minor == 0 {
+		return RefundClaimStateSettledBySetOff
+	}
+	return RefundClaimStateAwaitingFunding
 }
 
 // Check the ledger totals without selecting debts or allocating credit.

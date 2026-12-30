@@ -19,6 +19,7 @@ type storedRefundClaim struct {
 	TaxType                string
 	PayoutAccountReference string
 	AmountMinor            int64
+	ResidualMinor          *int64
 	Currency               string
 	FractionalDigits       int
 	State                  string
@@ -28,7 +29,7 @@ type storedRefundClaim struct {
 }
 
 const refundClaimListColumns = `reference,taxpayer,account_reference,tax_type,payout_account_reference,
-	amount_minor,currency,fractional_digits,state,coalesce(refund_reference,''),created_at,revision`
+	amount_minor,currency,fractional_digits,state,coalesce(refund_reference,''),created_at,revision,net_residual_minor`
 
 func listRefundClaimsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) ([]storedRefundClaim, error) {
 	rows, err := db.Query(ctx, `SELECT `+refundClaimListColumns+` FROM payments.refund_claim
@@ -40,7 +41,7 @@ func listRefundClaimsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer str
 		var c storedRefundClaim
 		err := row.Scan(&c.Reference, &c.Taxpayer, &c.AccountReference, &c.TaxType,
 			&c.PayoutAccountReference, &c.AmountMinor, &c.Currency, &c.FractionalDigits, &c.State,
-			&c.RefundReference, &c.CreatedAt, &c.Revision)
+			&c.RefundReference, &c.CreatedAt, &c.Revision, &c.ResidualMinor)
 		c.CreatedAt = c.CreatedAt.UTC()
 		return c, err
 	})
@@ -60,7 +61,7 @@ func ensureRefundClaimAvailable(ctx context.Context, tx pgx.Tx, taxpayer string)
 }
 
 // Keep automatic intake and the conflict target aligned with the open-claim index.
-const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','approved','awaiting_funding') OR cancellation_pending)`
+const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','approved','awaiting_funding','offsetting') OR cancellation_pending)`
 
 func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, error) {
 	var open bool

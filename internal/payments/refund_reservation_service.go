@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 func (s refundClaims) startRefundReservation(ctx context.Context, tx pgx.Tx, c *RefundClaim, jobRun string) error {
@@ -54,10 +55,11 @@ func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.P
 ) map[string]InstructionAnswerHandler {
 	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry, writer: audit.NewWriter(c)}
 	return map[string]InstructionAnswerHandler{
-		instructionRefundApproved: s.answerApproval,
-		reservationRequested:      s.answerReservation,
-		holdReleased:              s.answerRelease,
-		refundCancelledMessage:    s.answerCancellation,
+		instructionRefundApproved:                s.answerApproval,
+		paymentcontract.RefundAgencyOffsetAction: s.answerAgencyOffset,
+		reservationRequested:                     s.answerReservation,
+		holdReleased:                             s.answerRelease,
+		refundCancelledMessage:                   s.answerCancellation,
 	}
 }
 
@@ -171,7 +173,9 @@ func (s refundClaims) saveClaimTransition(ctx context.Context, tx pgx.Tx, before
 	if before.CreditReference != after.CreditReference {
 		fields = append(fields, "credit_reference", "pause_reason", "verification_reference")
 	}
-	if after.VoucherNumber != "" {
+	if before.State == RefundClaimStateOffsetting {
+		fields = append(fields, "agency_offsets", "net_residual")
+	} else if after.VoucherNumber != "" {
 		fields = append(fields, "set_offs", "net_residual", "voucher_number")
 	}
 	if after.ApprovedBySystem != before.ApprovedBySystem {

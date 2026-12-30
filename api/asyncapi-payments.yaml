@@ -835,9 +835,17 @@ components:
         taxpayer_reference: {type: string, minLength: 1}
         tax_type: {type: string, minLength: 1}
         currency: {type: string, minLength: 1}
+    AgencyOffset:
+      type: object
+      required: [agency_code, agency_claim_reference, amount, basis]
+      properties:
+        agency_code: {type: string, minLength: 1}
+        agency_claim_reference: {type: string, minLength: 1}
+        amount: {$ref: '#/components/schemas/InstructionAmount'}
+        basis: {type: string, minLength: 1}
     RefundSetOffNotified:
       type: object
-      description: The subject is the claim reference. Each debt appears once in ledger order. With no debts, set_offs is empty.
+      description: The subject is the claim reference. Each debt appears once in ledger order. With no debts, set_offs is empty. Agency offsets follow tax debts in pack order. The residual is the final payable.
       required: [schema_id, schema_version, claim_reference, taxpayer_reference, refund_reference, set_offs, net_residual, voucher_number]
       properties:
         schema_id: {type: string, const: RefundSetOffNotified}
@@ -848,6 +856,7 @@ components:
         set_offs: {type: array, items: {$ref: '#/components/schemas/LiabilityAmount'}}
         net_residual: {$ref: '#/components/schemas/InstructionAmount'}
         voucher_number: {type: string, minLength: 1}
+        agency_offsets: {type: array, items: {$ref: '#/components/schemas/AgencyOffset'}}
     RefundClaimDecided:
       type: object
       description: A refund claim decision, information request or pre-approval closure, with the claim and taxpayer references. The subject is the claim reference.

@@ -19270,7 +19270,7 @@ components:
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
         verification_reference: {type: string, description: Verification that pauses the claim.}
         pause_reason: {type: string, enum: [filing_hold]}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, settled_by_set_off, awaiting_funding]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: 'Reason for refusing the claim, reservation or approval.'}
         net_residual: {type: string, description: Amount left after Accounting applied the set-offs.}
@@ -19319,7 +19319,7 @@ components:
         payout_account_reference: {type: string}
         amount: {type: string, description: Claimed amount.}
         currency: {type: string}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, settled_by_set_off, awaiting_funding]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
         set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
         residual: {type: string, description: Claimed amount less the sum of set-offs.}
         interest: {type: string, description: Delay interest credited on the raised payable.}
