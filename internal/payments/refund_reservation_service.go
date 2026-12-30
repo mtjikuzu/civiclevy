@@ -118,7 +118,7 @@ func (s refundClaims) answerRelease(ctx context.Context, tx pgx.Tx, a Instructio
 			return err
 		}
 	}
-	change := verificationChange{actor: accountingActor, event: a.EventID, fields: []string{"released_at", "resumed_at", "state"}}
+	change := verificationChange{actor: accountingActor, event: a.EventID, fields: []string{"released_at", "resumed_at", instructionStateField}}
 	return s.saveVerification(ctx, tx, v, &next, change)
 }
 

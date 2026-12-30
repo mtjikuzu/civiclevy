@@ -70,7 +70,7 @@ func (v refundVerification) decide(req verificationDecision, actor domain.Princi
 		return refundVerification{}, approvalClosed()
 	}
 	if req.Decision != decisionRelease && req.Decision != decisionDecline {
-		return refundVerification{}, newPayoutValidationError(api.FieldError{Pointer: "/decision", Reason: "invalid", Detail: "Choose release, decline or approve."})
+		return refundVerification{}, newPayoutValidationError(api.FieldError{Pointer: "/decision", Reason: string(domain.CodeInvalid), Detail: "Choose release, decline or approve."})
 	}
 	if req.Decision == decisionRelease && v.CreditReference == "" {
 		return refundVerification{}, domain.NewConflict(domain.ReasonCreditNotPosted, "/credit_reference", "The ledger has not posted this credit.")

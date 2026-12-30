@@ -24,7 +24,8 @@ ALTER TABLE payments.refund_verification
     ADD COLUMN resumed_at timestamptz;
 
 UPDATE payments.refund_verification
-SET paused_at = opened_at, pause_reason = 'filing_hold', resumed_at = released_at;
+SET paused_at = opened_at, pause_reason = 'filing_hold', resumed_at = released_at
+WHERE claim_reference IS NOT NULL;
 
 ALTER TABLE payments.refund_verification
     ALTER COLUMN credit_reference DROP NOT NULL,
