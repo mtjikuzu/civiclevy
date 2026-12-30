@@ -142,6 +142,7 @@ const (
 	ReasonLegalAdviceRequired            Code = "legal_advice_required"
 	ReasonSecondaryIdentifierConflict    Code = "secondary_identifier_conflict"
 	ReasonRefundStateRefused             Code = "refund_state_refused"
+	ReasonLaneNotLower                   Code = "lane_not_lower"
 	ReasonArrearsBelowPlanFloor          Code = "arrears_below_plan_floor"
 	ReasonArrearsAbovePlanCeiling        Code = "arrears_above_plan_ceiling"
 	ReasonReturnsOutstanding             Code = "returns_outstanding"
@@ -301,7 +302,7 @@ func AllConflictReasons() []Code {
 		ReasonResolutionNotAllowed, ReasonReservationConflict, ReasonOpenMaintenanceRequest, ReasonBankConfirmationRequired,
 		ReasonAccountSequenceExhausted, ReasonClosureAlreadyPending, ReasonConfirmationRequired, ReasonClosurePaused,
 		ReasonClosureReviewState, ReasonClosureAlreadyDecided, ReasonTaxpayerStatusRefused, ReasonDeregistrationProofMissing,
-		ReasonDeregistrationRefundRejected, ReasonGroundVerificationNotTerminal, ReasonOutstandingLocalRequest, ReasonTypeAlreadyReserved,
+		ReasonDeregistrationRefundRejected, ReasonGroundVerificationNotTerminal, ReasonOutstandingLocalRequest, ReasonTypeAlreadyReserved, ReasonLaneNotLower,
 		ReasonTypeStatusPending, ReasonTypeActivationBlocked, ReasonTypeNotDueForActivation, ReasonTypeStartPreventsClosure,
 		ReasonTypeOutsidePackValidity, ReasonTypeStateRefused, ReasonTypeStatusRefused, ReasonTypeStatusPaused,
 		ReasonSuspensionClearanceRequired, ReasonSuspensionLocked, ReasonSuspensionChecksStale, ReasonSuspensionCaseClosed,

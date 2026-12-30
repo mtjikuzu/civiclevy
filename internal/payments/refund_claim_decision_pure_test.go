@@ -99,11 +99,17 @@ func TestRefundDecisionPayloadAndReturnState(t *testing.T) {
 	if payload.NextRole != "" || payload.Remaining != 0 {
 		t.Fatalf("complete payload = %+v", payload)
 	}
-	if refundReturnState(RefundClaim{}) != refundReserved {
+	if refundReturnState(RefundClaim{}, "") != refundReserved ||
+		refundReturnState(RefundClaim{}, "green") != refundReserved {
 		t.Fatal("reserved claim did not return to reserved")
 	}
-	if refundReturnState(RefundClaim{CreditReference: "CR-1"}) != refundVerifying {
-		t.Fatal("held claim did not return to verifying")
+	if refundReturnState(RefundClaim{CreditReference: "CR-1"}, "") != refundVerifying {
+		t.Fatal("held claim did not return to held verifying")
+	}
+	for _, lane := range []string{"amber", "red"} {
+		if refundReturnState(RefundClaim{}, lane) != refundVerifying {
+			t.Fatalf("%s risk claim did not return to verifying", lane)
+		}
 	}
 	claim := RefundClaim{State: refundPendingApproval}
 	applyRefundApprovalProgress(&claim, approval.Progress{NextRole: "supervisor", Remaining: 1})
@@ -184,5 +190,13 @@ func TestRefundApprovalServicesRequireDependencies(t *testing.T) {
 	if _, err := missing.decide(t.Context(), auth.Principal{}, "RFC-1",
 		RefundDecisionRequest{Decision: RefundDecisionApprove, Rationale: "why"}); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("nil service decide = %v", err)
+	}
+	if _, err := missing.recordVerificationOutcome(t.Context(), auth.Principal{}, "RFC-1",
+		RefundVerificationOutcomeRequest{}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("nil service verification outcome = %v", err)
+	}
+	if _, err := missing.overrideRefundLane(t.Context(), auth.Principal{}, "RFC-1",
+		RefundLaneOverrideRequest{}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("nil service lane override = %v", err)
 	}
 }

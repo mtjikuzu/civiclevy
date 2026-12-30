@@ -103,6 +103,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	t.Helper()
 	changes := sync.OnceValue(func() bool { return observePayoutDisputeHistory(t) })
 	refundApproval := sync.OnceValue(func() bool { return observeRefundApprovalHistory(t) })
+	refundDesk := sync.OnceValue(func() bool { return observeRefundDeskHistory(t) })
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                              cashOfficePaymentHistoryScenario,
 		"POST /api/v1/tourist-claims":                                    observeTouristClaimHistory,
@@ -119,6 +120,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/refund-verifications/{}/decision":                  observeRefundVerificationHistory,
 		"POST /api/v1/refund-claims/{}/recommendation":                   func(*testing.T) bool { return refundApproval() },
 		"POST /api/v1/refund-claims/{}/decision":                         func(*testing.T) bool { return refundApproval() },
+		"POST /api/v1/refund-claims/{}/verification-outcome":             func(*testing.T) bool { return refundDesk() },
+		"POST /api/v1/refund-claims/{}/lane-override":                    func(*testing.T) bool { return refundDesk() },
 		"POST /api/v1/refund-claims/{}/information-requests":             observeRefundInformationRequestHistory,
 		"POST /api/v1/refund-claims/{}/information-requests/{}/response": observeRefundInformationResponseHistory,
 		"POST /api/v1/payout-accounts/{}/dispute":                        func(*testing.T) bool { return changes() },
@@ -414,11 +417,52 @@ func observePayoutDisputeHistory(t *testing.T) bool {
 	return disputes == 1 && lifts == 1
 }
 
+func seedRefundHistoryEarlierClaim(t *testing.T, env *testEnv, payout string) {
+	t.Helper()
+	path := refundClaimPath(t, env)
+	account := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v1/taxpayer-accounts/"), "/refund-claims")
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.refund_claim
+		(reference, taxpayer, account_reference, tax_type, payout_account_reference,
+		 amount_minor, currency, fractional_digits, intake, state, refusal_reason,
+		 requested_by, created_at, pack_version, revision)
+		VALUES ('RFC-EARLIER', 'taxpayer-payout', $1, 'vat', $2, 1000, $3, $4,
+		 'claim', 'refused', 'journal_lock_active', 'owner', $5, $6, 1)`,
+		account, payout, env.pack.Currency, env.pack.FractionalDigits,
+		env.clock.Now().Add(-48*time.Hour), env.pack.Edition); err != nil {
+		t.Fatalf("seed earlier claim: %v", err)
+	}
+}
+
+func refundHistoryClaim(t *testing.T, env *testEnv, amount string) paymentsmodule.RefundClaim {
+	t.Helper()
+	body := requestRefund(t, env, refundHistoryPayout(t, env), amount, http.StatusCreated)
+	var claim paymentsmodule.RefundClaim
+	if err := json.Unmarshal([]byte(body), &claim); err != nil || claim.Reference == "" {
+		t.Fatalf("claim = %s", body)
+	}
+	return claim
+}
+
+func refundHistoryPayout(t *testing.T, env *testEnv) string {
+	t.Helper()
+	var payout string
+	if err := env.payments.QueryRow(t.Context(), `SELECT reference FROM payments.payout_account
+		WHERE taxpayer='taxpayer-payout' ORDER BY created_at, reference LIMIT 1`).Scan(&payout); err != nil {
+		t.Fatalf("find payout account: %v", err)
+	}
+	return payout
+}
+
 func observeRefundApprovalHistory(t *testing.T) bool {
 	t.Helper()
 	env, payout := newRefundEnv(t)
-	postRefundAssessment(t, env, "FREE", -40000, refundDay, false)
-	claim := submitRefund(t, env, payout)
+	if _, err := env.db.Exec(t.Context(), `UPDATE taxpayer SET registered_on='2024-03-01'
+		WHERE reference='taxpayer-payout'`); err != nil {
+		t.Fatalf("age taxpayer registration: %v", err)
+	}
+	postRefundAssessment(t, env, "FREE", -150000, refundDay, false)
+	seedRefundHistoryEarlierClaim(t, env, payout)
+	claim := refundHistoryClaim(t, env, "1500.00")
 	dispatchRefund(t, env)
 	recommend := payoutHistoryRequest(t, env, "refund-officer",
 		"/api/v1/refund-claims/"+claim.Reference+"/recommendation",
@@ -443,6 +487,41 @@ func observeRefundApprovalHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return recommended == 1 && decided == 1
+}
+
+func observeRefundDeskHistory(t *testing.T) bool {
+	t.Helper()
+	env, payout := newRefundEnv(t)
+	postRefundAssessment(t, env, "FREE", -40000, refundDay, false)
+	claim := submitRefund(t, env, payout)
+	dispatchRefund(t, env)
+	overridePath := "/api/v1/refund-claims/" + claim.Reference + "/lane-override"
+	overrideBody := `{"lane":"green","rationale":"Evidence checked."}`
+	payoutHistoryRequest(t, env, "refund-officer", overridePath, overrideBody, http.StatusOK)
+	confirmed := payoutHistoryRequest(t, env, "refund-officer-2", overridePath, overrideBody, http.StatusOK)
+	var override paymentsmodule.RefundLaneOverride
+	if err := json.Unmarshal([]byte(confirmed), &override); err != nil || override.State != "confirmed" {
+		t.Fatalf("confirmed override = %s", confirmed)
+	}
+	outcomeBody := payoutHistoryRequest(t, env, "refund-officer-3",
+		"/api/v1/refund-claims/"+claim.Reference+"/verification-outcome",
+		`{"recommendation":"approve","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`,
+		http.StatusOK)
+	var claimView paymentsmodule.RefundClaim
+	if err := json.Unmarshal([]byte(outcomeBody), &claimView); err != nil || claimView.State != "pending_approval" {
+		t.Fatalf("outcome = %s", outcomeBody)
+	}
+	var requested, agreed, outcome int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE action='refund_claim_lane_override_requested'),
+		count(*) FILTER (WHERE action='refund_claim_lane_override_confirmed'),
+		count(*) FILTER (WHERE action='refund_claim_verification_outcome')
+		FROM history_record WHERE target_kind='refund_claim' AND target=$1`, claim.Reference).
+		Scan(&requested, &agreed, &outcome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return requested == 1 && agreed == 1 && outcome == 1
 }
 
 func observePayoutAccountThirdPartyApprovalHistory(t *testing.T) bool {
@@ -503,6 +582,8 @@ func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 		"refund-officer":    {ID: "principal-refund-officer", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 		"refund-approver":   {ID: "principal-refund-approver", Roles: []auth.Role{paymentsmodule.RoleRefundApprover}},
 		"supervisor":        {ID: "principal-supervisor", Roles: []auth.Role{"supervisor"}},
+		"refund-officer-2":  {ID: "principal-refund-officer-2", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
+		"refund-officer-3":  {ID: "principal-refund-officer-3", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 	})
 	seedPaymentTaxpayer(t, env)
 

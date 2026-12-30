@@ -217,6 +217,7 @@ info:
     - `legal_advice_required`
     - `secondary_identifier_conflict`
     - `refund_state_refused`
+    - `lane_not_lower`
     - `arrears_below_plan_floor`
     - `arrears_above_plan_ceiling`
     - `returns_outstanding`
@@ -7041,12 +7042,12 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
-  /api/v1/refund-claims/{claim}/recommendation:
+  /api/v1/refund-claims/{claim}/verification-outcome:
     post:
-      operationId: post_api_v1_refund_claims_claim_recommendation
+      operationId: post_api_v1_refund_claims_claim_verification_outcome
       tags: [Payments]
-      summary: Recommend a reserved refund claim for banded approval
-      description: A refund officer records a recommendation that opens the payments.approvals.refund review with the claim amount's band. A reserved or verifying claim moves to pending_approval; a risk-routed pending_approval claim opens the review without changing state. The answer names the first required role. A blank rationale answers 422 rationale_required at /rationale. A claim in another state answers 409 invalid_state and a caller without a refund officer role receives 403 role_missing.
+      summary: Record a desk verification outcome
+      description: A refund officer records the outcome of verifying an amber or red claim with its evidence digest and a recommendation to approve, reduce or reject. The claim moves to pending_approval under a banded approval review whose maker is the recording officer, so that officer receives 403 maker_is_approver when deciding it. A missing or malformed digest answers 422 evidence_required at /evidence_sha256 and an unknown recommendation answers 422 recommendation_unknown at /recommendation. A claim not in verifying with an amber or red risk score answers 409 invalid_state. A claim in verifying cannot leave it by another route.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
       x-access-policy:
@@ -7055,7 +7056,109 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A refund officer records a recommendation on a reserved or verifying claim and opens its banded approval review.
+        description: A refund officer records the outcome of verifying an amber or red claim with evidence and opens its banded approval review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundVerificationOutcomeRequest' }
+            example:
+              recommendation: approve
+              evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+              rationale: 'Bank statement checked.'
+      responses:
+        '200':
+          description: Claim awaiting its first approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundClaim' }
+              example:
+                reference: RFC-1
+                account_reference: ACC-EXAMPLE
+                taxpayer_reference: TP-EXAMPLE
+                tax_type: vat
+                payout_account_reference: payout-example
+                amount: '110.00'
+                currency: example
+                reservable_credit: '150.00'
+                held_credit: '0.00'
+                refundable_net_credit: '110.00'
+                state: pending_approval
+                next_role: refund_approver
+                remaining: 1
+                created_at: '2026-12-15T12:00:00Z'
+                revision: 3
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-claims/{claim}/lane-override:
+    post:
+      operationId: post_api_v1_refund_claims_claim_lane_override
+      tags: [Payments]
+      summary: Propose or agree to a lower risk lane
+      description: A refund officer proposes moving a verifying claim to a lower risk lane with a rationale. The proposal stays pending and the claim keeps its lane until a different refund officer agrees by repeating the same lane. The proposing officer receives 403 maker_is_approver when agreeing to their own proposal. A lane that is not lower than the effective lane answers 409 lane_not_lower at /lane, and a different proposal while one is pending answers 409 invalid_state. A blank rationale answers 422 rationale_required at /rationale and an unknown lane answers 422 lane_invalid at /lane. Each proposal and agreement is recorded in history with the risk score it overrode.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+      x-access-policy:
+        roles: [refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A refund officer proposes a lower risk lane for a verifying claim and a second refund officer agrees with a rationale.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundLaneOverrideRequest' }
+            example:
+              lane: amber
+              rationale: 'Bank statement checked.'
+      responses:
+        '200':
+          description: Proposed or confirmed lane override
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundLaneOverride' }
+              example:
+                claim_reference: RFC-1
+                from_lane: red
+                to_lane: amber
+                score: 80
+                rationale: 'Bank statement checked.'
+                requested_by: refund-officer-one
+                state: pending
+                requested_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-claims/{claim}/recommendation:
+    post:
+      operationId: post_api_v1_refund_claims_claim_recommendation
+      tags: [Payments]
+      summary: Recommend a reserved refund claim for banded approval
+      description: A refund officer records a recommendation that opens the payments.approvals.refund review with the claim amount's band. A reserved claim moves to pending_approval; a risk-routed pending_approval claim opens the review without changing state. A verifying claim cannot leave verifying this way and answers 409 invalid_state. The answer names the first required role. A blank rationale answers 422 rationale_required at /rationale. A claim in another state answers 409 invalid_state and a caller without a refund officer role receives 403 role_missing.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+      x-access-policy:
+        roles: [refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A refund officer records a recommendation on a reserved or pending approval claim and opens its banded approval review.
       requestBody:
         required: true
         content:
@@ -19056,6 +19159,36 @@ components:
         responded_at: {type: string, format: date-time}
         responded_by: {type: string}
         state: {type: string, enum: [open, responded]}
+    RefundVerificationOutcomeRequest:
+      type: object
+      additionalProperties: false
+      required: [recommendation, evidence_sha256]
+      properties:
+        recommendation: {type: string, enum: [approve, reduce, reject], description: Verification officer's recommendation to banded approval.}
+        evidence_sha256: {type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the verification evidence.}
+        rationale: {type: string, description: Optional note stored with the outcome.}
+    RefundLaneOverrideRequest:
+      type: object
+      additionalProperties: false
+      required: [lane, rationale]
+      properties:
+        lane: {type: string, enum: [green, amber, red], description: Lower risk lane to move the claim to.}
+        rationale: {type: string, description: Why the current risk lane should be lowered.}
+    RefundLaneOverride:
+      type: object
+      additionalProperties: false
+      required: [claim_reference, from_lane, to_lane, score, rationale, requested_by, state, requested_at]
+      properties:
+        claim_reference: {type: string}
+        from_lane: {type: string, enum: [green, amber, red]}
+        to_lane: {type: string, enum: [green, amber, red]}
+        score: {type: integer, minimum: 0, maximum: 100}
+        rationale: {type: string, minLength: 1}
+        requested_by: {type: string}
+        confirmed_by: {type: string, description: Set when a second officer agrees.}
+        state: {type: string, enum: [pending, confirmed]}
+        requested_at: {type: string, format: date-time}
+        confirmed_at: {type: string, format: date-time}
     RefundClaim:
       type: object
       additionalProperties: false
@@ -20032,6 +20165,7 @@ components:
         - legal_advice_required
         - secondary_identifier_conflict
         - refund_state_refused
+        - lane_not_lower
         - arrears_below_plan_floor
         - arrears_above_plan_ceiling
         - returns_outstanding

@@ -8,6 +8,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/payments/risk"
 )
 
 const (
@@ -32,7 +33,7 @@ const (
 	refundReasonDecisionUnknown    = "decision_unknown"
 	refundRolesPointer             = "/roles"
 	refundRolesDetail              = "A refund officer role is required."
-	refundStateRecommendDetail     = "Only a reserved, verifying or pending approval claim can be recommended."
+	refundStateRecommendDetail     = "Only a reserved or pending approval claim can be recommended."
 	refundStateDecisionDetail      = "The claim is not awaiting an approval decision."
 	refundReviewClosedDetail       = "The approval review is not open."
 	refundDecisionMakerDetail      = "The maker cannot approve their own refund claim."
@@ -142,8 +143,8 @@ func refundActorVoted(decisions []refundClaimDecision, actor domain.PrincipalID)
 	})
 }
 
-func refundReturnState(claim RefundClaim) string {
-	if claim.CreditReference != "" {
+func refundReturnState(claim RefundClaim, riskLane string) string {
+	if claim.CreditReference != "" || riskLane == risk.LaneAmber || riskLane == risk.LaneRed {
 		return refundVerifying
 	}
 	return refundReserved

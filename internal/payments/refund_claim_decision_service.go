@@ -84,8 +84,7 @@ func (s refundClaims) recommendTx(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	if err != nil {
 		return RefundClaim{}, err
 	}
-	if claim.State != refundReserved && claim.State != refundVerifying &&
-		claim.State != refundPendingApproval {
+	if claim.State != refundReserved && claim.State != refundPendingApproval {
 		return RefundClaim{}, domain.NewConflict(domain.ReasonInvalidState,
 			refundStatePointer, refundStateRecommendDetail)
 	}
@@ -315,10 +314,25 @@ func (s refundClaims) returnRefundClaim(ctx context.Context, tx pgx.Tx,
 	if err := closeApproval(ctx, tx, state.approval.ID, state.now); err != nil {
 		return RefundClaim{}, err
 	}
+	riskLane, err := refundClaimRiskLane(ctx, tx, state.claim.Reference)
+	if err != nil {
+		return RefundClaim{}, err
+	}
 	next := state.claim
-	next.State = refundReturnState(state.claim)
+	next.State = refundReturnState(state.claim, riskLane)
 	return s.finishDecision(ctx, tx, state, next, approval.Progress{Complete: true},
 		refundClaimReturnedAction)
+}
+
+func refundClaimRiskLane(ctx context.Context, tx pgx.Tx, reference string) (string, error) {
+	score, err := loadRefundRiskScore(ctx, tx, reference)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return score.Lane, nil
 }
 
 func (s refundClaims) insertDecision(ctx context.Context, tx pgx.Tx,

@@ -410,6 +410,8 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 		server.WithRoute(paymentsmodule.RefundClaimInformationRequestResponsePath, refunds),
 		server.WithRoute(paymentsmodule.RefundVerificationPath, refunds),
 		server.WithRoute(paymentsmodule.RefundVerificationDecisionPath, refunds),
+		server.WithRoute(paymentsmodule.RefundClaimVerificationOutcomePath, refunds),
+		server.WithRoute(paymentsmodule.RefundClaimLaneOverridePath, refunds),
 	}
 }
 
