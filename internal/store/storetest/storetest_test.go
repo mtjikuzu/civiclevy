@@ -538,6 +538,9 @@ func TestTemplateNameIsDigestAddressed(t *testing.T) {
 	checkName("changed", allModules.modules(), false)
 	for i := range allModules.modules() {
 		modules := allModules.modules()
+		modules[i].grants += "SELECT 1;"
+		checkName(digest, modules, false)
+		modules = allModules.modules()
 		modules[i].files = fstest.MapFS{"99999_new.sql": {Data: []byte("-- +goose Up\nSELECT 1;")}}
 		checkName(digest, modules, false)
 	}
