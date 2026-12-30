@@ -412,3 +412,16 @@ func paymentsOpenLiabilityPage(page accounting.OpenLiabilityPage) payments.OpenL
 	}
 	return payments.OpenLiabilityPage{Liabilities: items, NextCursor: page.NextCursor}
 }
+
+// BookedLines adapts a page of final statement entries for payment matching.
+func (f *LedgerFacts) BookedLines(ctx context.Context, account string, after int64) ([]payments.StatementLine, error) {
+	page, err := f.lines.BookedLines(ctx, account, after)
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]payments.StatementLine, len(page))
+	for i, line := range page {
+		lines[i] = payments.StatementLine(line)
+	}
+	return lines, nil
+}

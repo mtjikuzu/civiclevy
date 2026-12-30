@@ -257,6 +257,8 @@ func (s *PayoutAccountService) writeCreateHistory(ctx context.Context, tx pgx.Tx
 
 func channelForPaymentActor(actor auth.Principal) string {
 	switch {
+	case actor.ID == domain.PrincipalID(Source):
+		return audit.ChannelService
 	case actor.ID == "":
 		return audit.ChannelNone
 	case actor.HasRole(auth.RoleApplicant):

@@ -142,6 +142,7 @@ func TestBankFeedIntradayLeavesStatementBalancesUnchanged(t *testing.T) {
 		intraday.Lines[0].EntryReference != "EXAMPLE-I-001" || intraday.Lines[0].Amount != "500.00" {
 		t.Fatalf("intraday report = %+v", intraday)
 	}
+	assertBookedStatementPage(t, f, statement)
 	read := decodeBankStatement(t, f.get(t, f.actor, statement.Reference, http.StatusOK, ""))
 	if read.OpeningBalance != "1000.00" || read.ClosingBalance != "2050.00" {
 		t.Fatalf("statement balances changed to %s/%s", read.OpeningBalance, read.ClosingBalance)
@@ -181,5 +182,18 @@ func TestBankFeedBatchParentMustExist(t *testing.T) {
 	parent, err := batchLineParent(map[string]int64{"B-1": 7}, "B-1")
 	if err != nil || parent == nil || *parent != 7 {
 		t.Fatalf("batch parent = %v, %v", parent, err)
+	}
+}
+
+func assertBookedStatementPage(t *testing.T, f bankFixture, statement BankStatement) {
+	t.Helper()
+	q := BankStatementLinesQuery{Store: f.store, Pack: f.pack}
+	lines, err := q.BookedLines(t.Context(), statement.BankAccount, 0)
+	if err != nil || len(lines) != len(statement.Lines) || len(lines) != 2 {
+		t.Fatalf("booked lines = %+v, %v", lines, err)
+	}
+	page, err := q.BookedLines(t.Context(), statement.BankAccount, lines[0].ID)
+	if err != nil || len(page) != 1 || page[0] != lines[1] || page[0].EntryReference != statement.Lines[1].EntryReference {
+		t.Fatalf("booked lines after first = %+v, %v", page, err)
 	}
 }
