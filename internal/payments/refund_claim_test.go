@@ -26,17 +26,38 @@ type refundTestLedger struct {
 	LedgerFacts
 	balance               RefundableBalance
 	credit                ReservableCredit
+	refundLedger          RefundLedger
 	balanceErr, creditErr error
+	refundLedgerErr       error
+	refundLedgerCalls     []string
+	omitCutoff            bool
 }
 
 func (l *refundTestLedger) RefundableBalance(_ context.Context, _ string, at time.Time) (RefundableBalance, error) {
 	b := l.balance
-	b.Cutoff = at
+	if !l.omitCutoff {
+		b.Cutoff = at
+	}
 	return b, l.balanceErr
 }
 
 func (l *refundTestLedger) ReservableCredit(context.Context, string) (ReservableCredit, error) {
 	return l.credit, l.creditErr
+}
+
+func (l *refundTestLedger) RefundLedger(_ context.Context, reference string) (RefundLedger, error) {
+	l.refundLedgerCalls = append(l.refundLedgerCalls, reference)
+	if l.refundLedgerErr != nil {
+		return RefundLedger{}, l.refundLedgerErr
+	}
+	if l.refundLedger.RefundReference != "" && l.refundLedger.RefundReference != reference {
+		return RefundLedger{}, domain.ErrNotFound
+	}
+	out := l.refundLedger
+	if out.RefundReference == "" {
+		out.RefundReference = reference
+	}
+	return out, nil
 }
 
 func refundLedger(currency string) *refundTestLedger {

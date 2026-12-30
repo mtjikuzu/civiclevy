@@ -46,6 +46,9 @@ type BalanceSnapshot struct {
 	// NotYetDue is the assessed tax posted but not yet effective and not yet
 	// settled. It is outside Debit, Amount and Kind until its due date (D6).
 	NotYetDue string `json:"not_yet_due"`
+	// Office is the registration's service office for account scope. It is not
+	// part of a balance response.
+	Office string `json:"-"`
 
 	oldestDueDate                                          string `json:"-"`
 	debitMinor, creditMinor, reservedMinor, availableMinor int64  `json:"-"`

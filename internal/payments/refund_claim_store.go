@@ -3,11 +3,47 @@ package payments
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+type storedRefundClaim struct {
+	Reference              string
+	Taxpayer               string
+	AccountReference       string
+	TaxType                string
+	PayoutAccountReference string
+	AmountMinor            int64
+	Currency               string
+	FractionalDigits       int
+	State                  string
+	RefundReference        string
+	CreatedAt              time.Time
+	Revision               int
+}
+
+const refundClaimListColumns = `reference,taxpayer,account_reference,tax_type,payout_account_reference,
+	amount_minor,currency,fractional_digits,state,coalesce(refund_reference,''),created_at,revision`
+
+func listRefundClaimsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer string) ([]storedRefundClaim, error) {
+	rows, err := db.Query(ctx, `SELECT `+refundClaimListColumns+` FROM payments.refund_claim
+		WHERE taxpayer=$1 ORDER BY created_at,reference`, taxpayer)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (storedRefundClaim, error) {
+		var c storedRefundClaim
+		err := row.Scan(&c.Reference, &c.Taxpayer, &c.AccountReference, &c.TaxType,
+			&c.PayoutAccountReference, &c.AmountMinor, &c.Currency, &c.FractionalDigits, &c.State,
+			&c.RefundReference, &c.CreatedAt, &c.Revision)
+		c.CreatedAt = c.CreatedAt.UTC()
+		return c, err
+	})
+}
 
 func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int64, scale int, edition string, actor domain.PrincipalID) error {
 	err := tx.QueryRow(ctx, `INSERT INTO payments.refund_claim
