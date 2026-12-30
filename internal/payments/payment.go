@@ -12,9 +12,11 @@ import (
 
 // Payment API path and lifecycle vocabulary.
 const (
-	PaymentPath          = "/api/v1/payments/{payment}"
-	PaymentStateReceived = "received"
-	PaymentStateCleared  = "cleared"
+	PaymentPath             = "/api/v1/payments/{payment}"
+	PaymentCancellationPath = PaymentPath + "/cancellation"
+	PaymentStateReceived    = "received"
+	PaymentStateCleared     = "cleared"
+	PaymentStateCancelled   = "cancelled"
 
 	paymentTargetKind      = "payment"
 	paymentPurpose         = "payment"

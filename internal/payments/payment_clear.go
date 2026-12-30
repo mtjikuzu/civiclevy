@@ -76,7 +76,7 @@ func (s *PaymentService) clearPaymentTx(ctx context.Context, tx pgx.Tx,
 	row.State = PaymentStateCleared
 	row.Revision++
 	row.UpdatedAt = cmd.now
-	if err := updatePaymentCleared(ctx, tx, row); err != nil {
+	if err := updatePaymentState(ctx, tx, row); err != nil {
 		return Payment{}, err
 	}
 	after, err := paymentView(row)

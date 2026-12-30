@@ -440,7 +440,7 @@ func TestPaymentClearStoredUpdateErrors(t *testing.T) {
 	t.Parallel()
 	st := openHistoryStore(t)
 	err := st.WithTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		return updatePaymentCleared(ctx, tx, storedPayment{
+		return updatePaymentState(ctx, tx, storedPayment{
 			Reference: "payment-missing", State: PaymentStateCleared,
 			Revision: 2, UpdatedAt: time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC),
 		})

@@ -14,19 +14,51 @@ var paymentReadAccess = httproute.Access{
 	Description:       "Payments staff roles read a recorded payment and its arrival identity.",
 }
 
+var paymentCancellationAccess = httproute.Access{
+	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
+	RequiresPrincipal: true,
+	Description:       "A payments officer cancels a received payment with a reason, refusing cleared or already cancelled payments.",
+}
+
 type paymentHandler struct {
 	svc *PaymentService
 }
 
-// NewPaymentHandler exposes the recorded payment read.
+// NewPaymentHandler exposes the recorded payment read and cancellation.
 func NewPaymentHandler(svc *PaymentService) http.Handler {
 	h := paymentHandler{svc: svc}
 	mux := httproute.NewMux()
 	mux.Handle(PaymentPath, h.handleGet, httproute.GET(paymentReadAccess))
+	mux.Handle(PaymentCancellationPath, h.handleCancel, httproute.POST(paymentCancellationAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 	})
 	return mux
+}
+
+func (h paymentHandler) handleCancel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := paymentPrincipal(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	var req PaymentCancellationRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.svc.Cancel(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("payment"), req)
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, view)
 }
 
 func (h paymentHandler) handleGet(w http.ResponseWriter, r *http.Request) {

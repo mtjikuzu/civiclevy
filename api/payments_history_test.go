@@ -134,6 +134,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payment-orders":                                    observePaymentOrderHistory,
 		"POST /api/v1/payment-orders/{}/payment":                         observeNonTaxOrderPaymentHistory,
 		"POST /api/v1/payment-orders/{}/cancellation":                    observePaymentOrderCancellationHistory,
+		"POST /api/v1/payments/{}/cancellation":                          observePaymentCancellationHistory,
 		"POST /api/v1/taxpayer-accounts/{}/plans":                        observePlanRequestHistory,
 		"POST /api/v1/plans/{}/submission":                               observePlanSubmissionHistory,
 		"POST /api/v1/plans/{}/decision":                                 observePlanDecisionHistory,
@@ -1386,4 +1387,41 @@ func orderHistoryPostToken(t *testing.T, env *testEnv, token, path, body string,
 	rec := httptest.NewRecorder()
 	env.server.ServeHTTP(rec, req)
 	return rec
+}
+
+func observePaymentCancellationHistory(t *testing.T) bool {
+	t.Helper()
+	const token = "payments-cancel-officer"
+	env := newTestEnv(t, map[string]auth.Principal{
+		token: {
+			ID: "principal-payments-cancel", Roles: []auth.Role{"payments_officer"},
+			Office: "A", Offices: []auth.Office{"A"},
+		},
+	})
+	svc := paymentsmodule.NewPaymentService(paymentsmodule.PaymentDeps{
+		Store: env.payments, Pack: env.pack, Clock: env.clock,
+	})
+	created, err := svc.Record(t.Context(), auth.Principal{
+		ID: "principal-payments-intake", Roles: []auth.Role{auth.RoleService}, Office: "A",
+	}, "payment-cancel-history", paymentsmodule.RecordPaymentRequest{
+		Channel: "bank_transfer", BankAccount: "collections", ValueOn: "2026-12-15",
+		Amount: "125.25", PayerReference: "History payer", EntryReference: "E-HISTORY",
+	})
+	if err != nil {
+		t.Fatalf("record payment: %v", err)
+	}
+	path := strings.Replace(paymentsmodule.PaymentCancellationPath, "{payment}", created.Reference, 1)
+	response := payoutHistoryRequest(t, env, token, path, `{"reason":"Duplicate intake"}`, http.StatusOK)
+	var view paymentsmodule.Payment
+	if err := json.Unmarshal([]byte(response), &view); err != nil ||
+		view.State != paymentsmodule.PaymentStateCancelled {
+		t.Fatalf("cancel payment = %s, %v", response, err)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment' AND target = $1 AND action = 'payment_cancelled'`,
+		created.Reference).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
