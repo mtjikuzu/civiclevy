@@ -429,6 +429,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == paymentsmodule.TouristClaimsPath ||
 		item.Path == paymentsmodule.RefundClaimsPath ||
 		item.Path == paymentsmodule.RefundFundingsPath ||
+		item.Path == paymentsmodule.RefundCircuitBreakersPath ||
 		item.Path == paymentsmodule.RefundClaimInformationRequestsPath ||
 		item.Path == paymentsmodule.PaymentOrdersPath ||
 		item.Path == "/api/v1/payout-accounts" ||
@@ -538,6 +539,9 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_refund_claims_claim_information_requests_number_response",
 		"post_api_v1_refund_claims_claim_verification_outcome", "post_api_v1_refund_claims_claim_lane_override",
 		"post_api_v1_refund_fundings", "get_api_v1_refund_fundings",
+		"post_api_v1_refund_circuit_breakers", "get_api_v1_refund_circuit_breakers",
+		"post_api_v1_refund_circuit_breakers_breaker_lift",
+		"post_api_v1_refund_circuit_breakers_breaker_lift_decision",
 		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
@@ -712,6 +716,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundClaimSummary":                reflect.TypeOf(paymentsmodule.RefundClaimSummary{}),
 		"RefundClaim":                       reflect.TypeOf(paymentsmodule.RefundClaim{}),
 		"RefundFunding":                     reflect.TypeOf(paymentsmodule.RefundFunding{}),
+		"CircuitBreaker":                    reflect.TypeOf(paymentsmodule.CircuitBreaker{}),
 		"RefundInformationRequest":          reflect.TypeOf(paymentsmodule.RefundInformationRequest{}),
 		"RefundLaneOverride":                reflect.TypeOf(paymentsmodule.RefundLaneOverride{}),
 		"RefundClockPause":                  reflect.TypeOf(paymentsmodule.RefundClockPause{}),
@@ -893,6 +898,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundRecommendationRequest":           {reflect.TypeOf(paymentsmodule.RefundRecommendationRequest{}), []string{"rationale"}},
 		"RefundDecisionRequest":                 {reflect.TypeOf(paymentsmodule.RefundDecisionRequest{}), []string{"decision", "rationale"}},
 		"RefundFundingRequest":                  {reflect.TypeOf(paymentsmodule.RefundFundingRequest{}), []string{"claims"}},
+		"CircuitBreakerRequest":                 {reflect.TypeOf(paymentsmodule.CircuitBreakerRequest{}), []string{"scope", "target", "kind"}},
+		"CircuitBreakerDecisionRequest":         {reflect.TypeOf(paymentsmodule.CircuitBreakerDecisionRequest{}), []string{"decision"}},
 		"RefundInformationRequestInput":         {reflect.TypeOf(paymentsmodule.RefundInformationRequestInput{}), []string{"description"}},
 		"RefundInformationRequestResponse":      {reflect.TypeOf(paymentsmodule.RefundInformationRequestResponse{}), []string{"evidence_sha256"}},
 		"RefundVerificationOutcomeRequest":      {reflect.TypeOf(paymentsmodule.RefundVerificationOutcomeRequest{}), []string{"recommendation", "evidence_sha256"}},

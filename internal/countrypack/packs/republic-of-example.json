@@ -435,6 +435,9 @@
         }
       }
     },
+    "surgeWatch": {
+      "baselineClaims": 100
+    },
     "plans": {
       "arrearsRange": { "min": "1000.00", "max": "50000.00" },
       "tracks": {

@@ -125,6 +125,7 @@ info:
     - `information_outstanding`
     - `refund_hold_active`
     - `credit_not_posted`
+    - `breaker_active`
     - `payout_account_unverified`
     - `payout_account_cooling_off`
     - `third_party_not_allowed`
@@ -7380,6 +7381,173 @@ paths:
                   recorded_at: '2026-12-15T12:00:00Z'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-circuit-breakers:
+    post:
+      operationId: post_api_v1_refund_circuit_breakers
+      tags: [Payments]
+      summary: Raise a refund circuit breaker
+      description: A commissioner pauses automatic approval or lowers the automatic band for one tax type or risk lane. A pause breaker blocks automatic approval for its scope; a tighten breaker needs an automatic_band lower than the pack automatic band. An active breaker already covering the same scope and target answers 409 invalid_state. A caller without the commissioner role receives 403 role_missing.
+      x-access-policy:
+        roles: [commissioner]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A commissioner raises and lists refund circuit breakers and asks to lift one. Lifting needs a second commissioner.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CircuitBreakerRequest' }
+            example: {scope: tax_type, target: vat, kind: pause, reason: Review unusual claim volume.}
+      responses:
+        '201':
+          description: Raised circuit breaker
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CircuitBreaker' }
+              example:
+                reference: CBR-1
+                scope: tax_type
+                target: vat
+                kind: pause
+                reason: Review unusual claim volume.
+                state: active
+                raised_by: principal-commissioner-a
+                raised_at: '2026-12-15T12:00:00Z'
+                revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    get:
+      operationId: get_api_v1_refund_circuit_breakers
+      tags: [Payments]
+      summary: List refund circuit breakers
+      description: Returns every raised refund circuit breaker in raise order, including active, lift_requested and lifted breakers. A caller without the commissioner role receives 403 role_missing.
+      x-access-policy:
+        roles: [commissioner]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A commissioner raises and lists refund circuit breakers and asks to lift one. Lifting needs a second commissioner.
+      responses:
+        '200':
+          description: Refund circuit breakers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CircuitBreaker' }
+              example:
+                - reference: CBR-1
+                  scope: tax_type
+                  target: vat
+                  kind: pause
+                  reason: Review unusual claim volume.
+                  state: active
+                  raised_by: principal-commissioner-a
+                  raised_at: '2026-12-15T12:00:00Z'
+                  revision: 1
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-circuit-breakers/{breaker}/lift:
+    post:
+      operationId: post_api_v1_refund_circuit_breakers_breaker_lift
+      tags: [Payments]
+      summary: Ask to lift a refund circuit breaker
+      description: Records the commissioner's request to lift an active circuit breaker. A second commissioner must decide the request. A breaker that is not active answers 409 invalid_state; an unknown reference answers 404.
+      parameters:
+        - { name: breaker, in: path, required: true, schema: { type: string }, example: CBR-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [commissioner]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A commissioner raises and lists refund circuit breakers and asks to lift one. Lifting needs a second commissioner.
+      responses:
+        '200':
+          description: Circuit breaker awaiting a second commissioner's decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CircuitBreaker' }
+              example:
+                reference: CBR-1
+                scope: tax_type
+                target: vat
+                kind: pause
+                reason: Review unusual claim volume.
+                state: lift_requested
+                raised_by: principal-commissioner-a
+                raised_at: '2026-12-15T12:00:00Z'
+                lift_requested_by: principal-commissioner-a
+                lift_requested_at: '2026-12-15T12:05:00Z'
+                revision: 2
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-circuit-breakers/{breaker}/lift/decision:
+    post:
+      operationId: post_api_v1_refund_circuit_breakers_breaker_lift_decision
+      tags: [Payments]
+      summary: Decide a refund circuit breaker lift
+      description: The second commissioner approves or rejects a pending lift request. The commissioner who asked to lift the breaker receives 403 maker_is_approver. A breaker without a pending lift request answers 409 invalid_state; an unknown decision returns 422 decision_unknown.
+      parameters:
+        - { name: breaker, in: path, required: true, schema: { type: string }, example: CBR-1 }
+      x-access-policy:
+        roles: [commissioner]
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: A commissioner other than the one who asked to lift decides a circuit breaker lift. The requester receives 403 maker_is_approver.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CircuitBreakerDecisionRequest' }
+            example: {decision: approve}
+      responses:
+        '200':
+          description: Circuit breaker after the lift decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CircuitBreaker' }
+              example:
+                reference: CBR-1
+                scope: tax_type
+                target: vat
+                kind: pause
+                reason: Review unusual claim volume.
+                state: lifted
+                raised_by: principal-commissioner-a
+                raised_at: '2026-12-15T12:00:00Z'
+                lift_requested_by: principal-commissioner-a
+                lift_requested_at: '2026-12-15T12:05:00Z'
+                lift_decided_by: principal-commissioner-b
+                lift_decided_at: '2026-12-15T12:10:00Z'
+                revision: 3
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/refund-verifications/{verification}:
@@ -19332,6 +19500,41 @@ components:
         state: {type: string, enum: [pending, confirmed]}
         requested_at: {type: string, format: date-time}
         confirmed_at: {type: string, format: date-time}
+    CircuitBreakerRequest:
+      type: object
+      additionalProperties: false
+      required: [scope, target, kind]
+      properties:
+        scope: {type: string, enum: [tax_type, lane]}
+        target: {type: string, minLength: 1}
+        kind: {type: string, enum: [pause, tighten]}
+        automatic_band: {type: string, description: Lower positive automatic band in pack currency for a tighten breaker.}
+        reason: {type: string, description: Optional note recorded with the breaker.}
+    CircuitBreakerDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [approve, reject]}
+    CircuitBreaker:
+      type: object
+      additionalProperties: false
+      required: [reference, scope, target, kind, state, raised_by, raised_at, revision]
+      properties:
+        reference: {type: string}
+        scope: {type: string, enum: [tax_type, lane]}
+        target: {type: string}
+        kind: {type: string, enum: [pause, tighten]}
+        automatic_band: {type: string}
+        reason: {type: string}
+        state: {type: string, enum: [active, lift_requested, lifted]}
+        raised_by: {type: string}
+        raised_at: {type: string, format: date-time}
+        lift_requested_by: {type: string}
+        lift_requested_at: {type: string, format: date-time}
+        lift_decided_by: {type: string}
+        lift_decided_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1}
     RefundClaim:
       type: object
       additionalProperties: false
@@ -20286,6 +20489,7 @@ components:
         - information_outstanding
         - refund_hold_active
         - credit_not_posted
+        - breaker_active
         - payout_account_unverified
         - payout_account_cooling_off
         - third_party_not_allowed

@@ -118,7 +118,11 @@ func (s refundClaims) assessReserved(ctx context.Context, tx pgx.Tx, claim Refun
 	if err := storeRefundRiskScore(ctx, tx, claim.Reference, result, facts.AssessedOn, s.pack.Edition, at); err != nil {
 		return err
 	}
-	route := routeRefundRisk(result.Lane, amountMinor, cfg.AutomaticBandMinor)
+	effect, err := loadActiveBreakerEffect(ctx, tx, s.pack, claim.TaxType, result.Lane, cfg.AutomaticBandMinor)
+	if err != nil {
+		return err
+	}
+	route := routeRefundRiskWithBreakers(result.Lane, amountMinor, effect.bandMinor, effect.pause)
 	return s.applyRefundRiskRoute(ctx, tx, refundRiskAssessment{
 		claim: claim, route: route, result: result, correlation: correlation, at: at,
 	})

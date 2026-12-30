@@ -124,6 +124,7 @@ func prepareBuild(ctx context.Context, config buildOptions, pack *countrypack.Pa
 	}
 	jobs, err := buildPaymentsJobs(ctx, config.paymentsStore, c)
 	if jobs != nil {
+		jobs.SetPack(pack)
 		jobs.SetRefundLedger(NewLedgerFacts(config.accountingStore, pack))
 	}
 	return jobs, err
@@ -337,6 +338,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, withFilingReceiptVerification(config.filingStore, pack, c)...)
 	registryFacts := NewRegistryFacts(regSvc)
 	opts = append(opts, refundClaimRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
+	opts = append(opts, circuitBreakerRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc), localPayeeVerifier())...)
@@ -423,6 +425,21 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 		server.WithRoute(paymentsmodule.RefundVerificationDecisionPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimVerificationOutcomePath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimLaneOverridePath, refunds),
+	}
+}
+
+func circuitBreakerRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
+	if st == nil {
+		return nil
+	}
+	svc := paymentsmodule.NewCircuitBreakerService(paymentsmodule.CircuitBreakerDeps{
+		Store: st, Pack: pack, Clock: c,
+	})
+	handler := paymentsmodule.NewCircuitBreakerHandler(svc)
+	return []server.Option{
+		server.WithRoute(paymentsmodule.RefundCircuitBreakersPath, handler),
+		server.WithRoute(paymentsmodule.RefundCircuitBreakerLiftPath, handler),
+		server.WithRoute(paymentsmodule.RefundCircuitBreakerLiftDecisionPath, handler),
 	}
 }
 
