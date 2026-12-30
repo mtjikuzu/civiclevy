@@ -29,10 +29,20 @@ type RefundLedger struct {
 }
 
 // RefundLedgerReservation is the credit reserved for a refund reference,
-// carrying the reservation state.
+// carrying the reservation state and the reserved credit lots.
 type RefundLedgerReservation struct {
-	Amount string `json:"amount"`
-	State  string `json:"state"`
+	Amount  string               `json:"amount"`
+	State   string               `json:"state"`
+	Credits []RefundLedgerCredit `json:"credits,omitempty"`
+}
+
+// RefundLedgerCredit is one credit lot reserved for a refund reference. An
+// assessment credit also names the return version it was posted from.
+type RefundLedgerCredit struct {
+	CreditReference string `json:"credit_reference"`
+	Amount          string `json:"amount"`
+	ReturnReference string `json:"return_reference,omitempty"`
+	Version         int    `json:"version,omitempty"`
 }
 
 // RefundLedgerSetOff is one liability the refund's set-off cleared and the
@@ -122,7 +132,49 @@ func (q RefundLedgerQuery) readReservation(ctx context.Context, tx pgx.Tx, refer
 	if err := formatLedgerAmounts(q.Pack, ledgerAmount{amount, &reservation.Amount}); err != nil {
 		return nil, err
 	}
+	credits, err := q.readReservationCredits(ctx, tx, reference)
+	if err != nil {
+		return nil, err
+	}
+	reservation.Credits = credits
 	return reservation, nil
+}
+
+func (q RefundLedgerQuery) readReservationCredits(ctx context.Context, tx pgx.Tx,
+	reference string,
+) ([]RefundLedgerCredit, error) {
+	rows, err := tx.Query(ctx, `SELECT c.credit_reference, r.amount_minor, c.origin, c.origin_reference
+		FROM credit_reservation r JOIN credit c ON c.id=r.credit_id
+		WHERE r.reference=$1 AND r.purpose IN ($2,$3)
+		ORDER BY c.effective_on, c.id`, reference, refundKind, refundResidualPurpose)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	credits := make([]RefundLedgerCredit, 0)
+	for rows.Next() {
+		var credit RefundLedgerCredit
+		var minor int64
+		var origin, originReference string
+		if err := rows.Scan(&credit.CreditReference, &minor, &origin, &originReference); err != nil {
+			return nil, err
+		}
+		if err := formatLedgerAmounts(q.Pack, ledgerAmount{minor, &credit.Amount}); err != nil {
+			return nil, err
+		}
+		if origin == assessmentCreditOrigin {
+			returnRef, version, err := parseAssessmentPostReference(originReference)
+			if err != nil {
+				return nil, err
+			}
+			credit.ReturnReference, credit.Version = returnRef, version
+		}
+		credits = append(credits, credit)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return credits, nil
 }
 
 func (q RefundLedgerQuery) readSetOffs(ctx context.Context, tx pgx.Tx, reference string) ([]RefundLedgerSetOff, error) {

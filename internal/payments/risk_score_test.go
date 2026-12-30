@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/payments/risk"
 )
 
 type riskClaimEnv struct {
@@ -20,6 +23,7 @@ type riskClaimEnv struct {
 	handler  http.Handler
 	consumer *AnswerConsumer
 	account  PayoutAccount
+	filing   *stubFilingFacts
 }
 
 func newRiskClaimEnv(t *testing.T, mutate func(*countrypack.Pack)) *riskClaimEnv {
@@ -39,10 +43,12 @@ func newRiskClaimEnv(t *testing.T, mutate func(*countrypack.Pack)) *riskClaimEnv
 	ledger := &reservationLedger{refundTestLedger: refundLedger(pack.Currency)}
 	ledger.balance.RefundableNetCredit = "1000.00"
 	ledger.credit.Reservable, ledger.credit.Free = "1000.00", "1000.00"
+	filing := &stubFilingFacts{}
 	return &riskClaimEnv{
 		svc: svc, registry: registry, ledger: ledger, account: account,
 		handler:  NewRefundClaimHandler(st, pack, c, registry, ledger),
-		consumer: NewAnswerConsumer(st, c, RefundAnswerHandlers(ledger, c, pack, registry)),
+		consumer: NewAnswerConsumer(st, c, RefundAnswerHandlers(ledger, c, pack, registry, filing)),
+		filing:   filing,
 	}
 }
 
@@ -64,8 +70,13 @@ const riskClaimTestAmount = "200.00"
 
 func (e *riskClaimEnv) openClaim(t *testing.T) RefundClaim {
 	t.Helper()
+	return e.openClaimAmount(t, riskClaimTestAmount)
+}
+
+func (e *riskClaimEnv) openClaimAmount(t *testing.T, amount string) RefundClaim {
+	t.Helper()
 	rec := payoutHTTP(t, e.handler, payoutOwner(), http.MethodPost, refundTestPath,
-		fmt.Sprintf(`{"amount":%q,"payout_account_reference":%q}`, riskClaimTestAmount, e.account.Reference))
+		fmt.Sprintf(`{"amount":%q,"payout_account_reference":%q}`, amount, e.account.Reference))
 	var claim RefundClaim
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &claim) != nil ||
 		claim.State != refundSubmitted {
@@ -149,12 +160,12 @@ func TestGreenRefundInsideAutomaticBandIsApprovedBySystem(t *testing.T) {
 		t.Fatalf("reserved history = %d, want 1", got)
 	}
 	score := env.readRiskScore(t, claim.Reference)
-	if score.Lane != "green" || score.PackVersion != env.svc.pack.Edition || len(score.Rules) != 5 {
+	if score.Lane != "green" || score.PackVersion != env.svc.pack.Edition || len(score.Rules) != 6 {
 		t.Fatalf("risk score = %+v", score)
 	}
 	assertRiskRulesExplained(t, score)
 	if got := env.count(t, `SELECT count(*) FROM payments.risk_score WHERE claim_reference=$1
-		AND lane='green' AND pack_version=$2 AND jsonb_array_length(rules)=5`, claim.Reference, env.svc.pack.Edition); got != 1 {
+		AND lane='green' AND pack_version=$2 AND jsonb_array_length(rules)=6`, claim.Reference, env.svc.pack.Edition); got != 1 {
 		t.Fatalf("stored risk score = %d, want 1", got)
 	}
 	assertRiskScoreAccess(t, env, claim.Reference)
@@ -172,7 +183,7 @@ func assertRiskRulesExplained(t *testing.T, score RefundRiskScore) {
 			t.Fatalf("new_registration fact = %q, want registry day", rule.Fact)
 		}
 	}
-	for _, kind := range []string{"first_claim", "new_registration", "structuring", "payout_account_changed", "shared_payout_account"} {
+	for _, kind := range []string{"first_claim", "new_registration", "ratio_outlier", "structuring", "payout_account_changed", "shared_payout_account"} {
 		if !seen[kind] {
 			t.Fatalf("risk score missing rule %s: %+v", kind, score.Rules)
 		}
@@ -247,7 +258,7 @@ func TestTrustedTraderTierLowersScoreAndReleasesGreenClaim(t *testing.T) {
 		t.Fatalf("risk score missing trusted trader reduction: %+v", score.Rules)
 	}
 	if got := env.count(t, `SELECT count(*) FROM payments.risk_score WHERE claim_reference=$1
-		AND score=25 AND lane='green' AND jsonb_array_length(rules)=6`, claim.Reference); got != 1 {
+		AND score=25 AND lane='green' AND jsonb_array_length(rules)=7`, claim.Reference); got != 1 {
 		t.Fatalf("stored trusted risk score = %d, want 1", got)
 	}
 }
@@ -317,5 +328,110 @@ func TestGreenRefundOutsideAutomaticBandWaitsForApproval(t *testing.T) {
 	if got := env.count(t, `SELECT count(*) FROM payments.instruction
 		WHERE message='refund_approved' AND reference=$1`, claim.Reference); got != 0 {
 		t.Fatalf("pending approval refund_approved instructions = %d, want 0", got)
+	}
+}
+
+func (e *riskClaimEnv) seedCreditReturn(t *testing.T, claim RefundClaim, returnRef string) {
+	t.Helper()
+	e.ledger.refundLedger = RefundLedger{
+		Reservation: &RefundLedgerReservation{
+			Amount: claim.Amount, State: "active",
+			Credits: []RefundLedgerCredit{{
+				CreditReference: "CR-1", Amount: claim.Amount,
+				ReturnReference: returnRef, Version: 1,
+			}},
+		},
+	}
+}
+
+func TestJP17RatioOutlierUsesCreditReturnFigures(t *testing.T) {
+	t.Parallel()
+	env := newRiskClaimEnv(t, nil)
+	env.ledger.balance.RefundableNetCredit = "9000.00"
+	env.ledger.credit.Reservable, env.ledger.credit.Free = "9000.00", "9000.00"
+	claim := env.openClaimAmount(t, "9000.00")
+	env.seedCreditReturn(t, claim, "RET-RATIO")
+	env.filing.returnFacts = FilingReturnFacts{
+		Found: true, HasDeclaredTurnover: true, DeclaredTurnoverMinor: 1_000_000,
+		HasInputVAT: true, InputVATMinor: 50_000,
+		HasOutputVAT: true, OutputVATMinor: 100_000,
+	}
+	env.confirmReservation(t, claim)
+
+	score := env.readRiskScore(t, claim.Reference)
+	rule := riskRuleForTest(t, score, "ratio_outlier")
+	if !rule.Fired || !strings.Contains(rule.Fact, "refund_minor=900000") ||
+		!strings.Contains(rule.Fact, "turnover_minor=1000000") ||
+		!strings.Contains(rule.Fact, "share_limit=0.50") {
+		t.Fatalf("ratio outlier rule = %+v, want fired refund and turnover figures", rule)
+	}
+	wantQuery := FilingReturnQuery{
+		Taxpayer: payoutTestTaxpayer, TaxType: "vat",
+		Returns: []ReturnVersionRef{{ReturnReference: "RET-RATIO", Version: 1}},
+	}
+	if env.filing.returnQuery.Taxpayer != wantQuery.Taxpayer ||
+		env.filing.returnQuery.TaxType != wantQuery.TaxType ||
+		len(env.filing.returnQuery.Returns) != 1 ||
+		env.filing.returnQuery.Returns[0] != wantQuery.Returns[0] {
+		t.Fatalf("filing return query = %+v, want %+v", env.filing.returnQuery, wantQuery)
+	}
+}
+
+func riskRuleForTest(t *testing.T, score RefundRiskScore, kind string) risk.RuleResult {
+	t.Helper()
+	for _, rule := range score.Rules {
+		if rule.Kind == kind {
+			return rule
+		}
+	}
+	t.Fatalf("risk score missing rule %q: %+v", kind, score.Rules)
+	return risk.RuleResult{}
+}
+
+func TestJP17RiskScoringWaitsForFilingAndRetriesReservedClaim(t *testing.T) {
+	t.Parallel()
+	env := newRiskClaimEnv(t, nil)
+	env.filing.returnErr = errors.New("filing unavailable")
+	claim := env.openClaim(t)
+	env.seedCreditReturn(t, claim, "RET-RETRY")
+	env.confirmReservation(t, claim)
+
+	if state, approved := env.claimState(t, claim.Reference); state != refundReserved || approved {
+		t.Fatalf("claim without filing = %q approved=%t, want reserved false", state, approved)
+	}
+	if got := env.count(t, `SELECT count(*) FROM payments.risk_score
+		WHERE claim_reference=$1`, claim.Reference); got != 0 {
+		t.Fatalf("risk scores without filing = %d, want 0", got)
+	}
+	job := RefundRiskScoring{
+		Store: env.svc.store, Pack: env.svc.pack, Clock: env.svc.clock,
+		Ledger: env.ledger, Registry: env.registry, Filing: env.filing,
+	}
+	if err := job.RunDaily(t.Context(), ""); err == nil {
+		t.Fatal("retry risk scoring without filing succeeded")
+	}
+	if state, _ := env.claimState(t, claim.Reference); state != refundReserved {
+		t.Fatalf("claim after failed retry = %q, want reserved", state)
+	}
+	env.filing.returnErr = nil
+	env.filing.returnFacts = FilingReturnFacts{
+		Found: true, HasDeclaredTurnover: true, DeclaredTurnoverMinor: 30_000,
+	}
+	if err := job.RunDaily(t.Context(), ""); err != nil {
+		t.Fatalf("retry risk scoring: %v", err)
+	}
+	if state, _ := env.claimState(t, claim.Reference); state == refundReserved {
+		t.Fatal("reserved claim stayed unreserved after filing facts returned")
+	}
+	score := env.readRiskScore(t, claim.Reference)
+	if rule := riskRuleForTest(t, score, "ratio_outlier"); !rule.Fired ||
+		!strings.Contains(rule.Fact, "refund_minor=20000") {
+		t.Fatalf("retried ratio outlier rule = %+v", rule)
+	}
+	if err := job.RunDaily(t.Context(), ""); err != nil {
+		t.Fatalf("second risk scoring retry: %v", err)
+	}
+	if err := (RefundRiskScoring{}).RunDaily(t.Context(), ""); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("empty risk scoring job = %v, want unavailable", err)
 	}
 }

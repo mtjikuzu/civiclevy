@@ -24,7 +24,17 @@ type PaymentsRiskPolicy struct {
 	StructuringDays         int                         `json:"structuringDays"`
 	StructuringBand         string                      `json:"structuringBand"`
 	PayoutAccountChangeDays int                         `json:"payoutAccountChangeDays"`
+	RatioOutlier            PaymentsRiskRatioOutlier    `json:"ratioOutlier"`
 	Rules                   map[string]PaymentsRiskRule `json:"rules"`
+}
+
+// PaymentsRiskRatioOutlier holds the limits the ratio outlier rule compares
+// a refund and its backing return against. TurnoverShare is the largest
+// refund as a fraction of declared turnover. InputVatMultiple is the largest
+// input VAT as a multiple of output VAT.
+type PaymentsRiskRatioOutlier struct {
+	TurnoverShare    string `json:"turnoverShare"`
+	InputVatMultiple string `json:"inputVatMultiple"`
 }
 
 // PaymentsRiskThresholds are the minimum scores for the amber and red lanes.
@@ -70,6 +80,9 @@ func (p *Pack) checkPaymentsRisk() error {
 	}
 	if len(r.Rules) == 0 {
 		return invalid(settingPaymentsRisk+".rules", reasonMissingCode)
+	}
+	if err := p.checkPaymentsRiskRatioOutlier(r); err != nil {
+		return err
 	}
 	for kind, rule := range r.Rules {
 		if err := checkPaymentsRiskRule(kind, rule); err != nil {
@@ -124,6 +137,28 @@ func checkAuditSampleRate(raw string) error {
 	rate, ok := new(big.Rat).SetString(raw)
 	if !ok || rate.Sign() < 0 || rate.Cmp(big.NewRat(1, 1)) > 0 {
 		return invalid(settingPaymentsRisk+".auditSampleRate", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkPaymentsRiskRatioOutlier(r PaymentsRiskPolicy) error {
+	_, configured := r.Rules["ratio_outlier"]
+	limits := r.RatioOutlier
+	if !configured && limits.TurnoverShare == "" && limits.InputVatMultiple == "" {
+		return nil
+	}
+	for _, item := range []struct {
+		key   string
+		value string
+	}{
+		{"turnoverShare", limits.TurnoverShare},
+		{"inputVatMultiple", limits.InputVatMultiple},
+	} {
+		setting := settingPaymentsRisk + ".ratioOutlier." + item.key
+		value, err := domain.ParseDecimal(item.value, maxRateFractionDigits)
+		if err != nil || !value.IsPositive() {
+			return invalid(setting, reasonInvalidThreshold)
+		}
 	}
 	return nil
 }

@@ -146,7 +146,7 @@ func TestFlaggedClaimWaitsForAppliedRelease(t *testing.T) {
 
 func (f verificationFixture) confirmRelease(t *testing.T) {
 	t.Helper()
-	consumer := NewAnswerConsumer(f.store, f.clock, RefundAnswerHandlers(f.ledger, f.clock, f.pack, f.registry))
+	consumer := NewAnswerConsumer(f.store, f.clock, RefundAnswerHandlers(f.ledger, f.clock, f.pack, f.registry, &stubFilingFacts{}))
 	for range 2 {
 		consumeAnswer(t.Context(), t, consumer, "applied-credit", accountingcontract.ActionInstructionApplied,
 			`{"schema_id":"InstructionApplied","schema_version":1,"message":"refund_hold_released","reference":"CR-2","subject":"CR-2"}`)

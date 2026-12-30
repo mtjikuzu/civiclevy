@@ -2,6 +2,7 @@ package risk
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +39,8 @@ func referenceConfig(t *testing.T) Config {
 }
 
 func baseConfig() Config {
+	share, _ := parseRatioLimit("0.50")
+	multiple, _ := parseRatioLimit("2.00")
 	return Config{
 		AmberThreshold:          40,
 		RedThreshold:            70,
@@ -45,7 +48,22 @@ func baseConfig() Config {
 		StructuringDays:         30,
 		StructuringBandMinor:    1_000_000,
 		PayoutAccountChangeDays: 30,
+		TurnoverShare:           share,
+		InputVatMultiple:        multiple,
 		Rules:                   map[string]Rule{},
+	}
+}
+
+func minorPointer(value int64) *int64 { return &value }
+
+func ratioFacts(refund, turnover, input, output int64) Facts {
+	return Facts{
+		RefundMinor: refund,
+		Return: &ReturnFacts{
+			DeclaredTurnoverMinor: minorPointer(turnover),
+			InputVATMinor:         minorPointer(input),
+			OutputVATMinor:        minorPointer(output),
+		},
 	}
 }
 
@@ -85,11 +103,12 @@ func TestJP17FirstClaimAndNewRegistrationScore(t *testing.T) {
 	}
 	assertFiredRule(t, got, RuleFirstClaim, 20, LaneAmber)
 	assertFiredRule(t, got, RuleNewRegistration, 25, "")
-	if len(got.Rules) != 5 {
-		t.Fatalf("rules listed = %d, want the five launch rules", len(got.Rules))
+	if len(got.Rules) != 6 {
+		t.Fatalf("rules listed = %d, want the six configured rules", len(got.Rules))
 	}
-	if _, found := cfg.Rules[RuleRatioOutlier]; found {
-		t.Fatal("reference pack switched ratio_outlier on before P5d")
+	ratio := ruleResult(t, got, RuleRatioOutlier)
+	if ratio.Fired || ratio.Fact == "" {
+		t.Fatalf("ratio outlier without return = %+v, want not fired with explanation", ratio)
 	}
 }
 
@@ -227,7 +246,8 @@ func TestJP17ScoreBoundsAndDeterminism(t *testing.T) {
 		AssessedOn:             testAssessedOn,
 		FirstClaim:             true,
 		RegisteredOn:           testTwoMonthsAgo,
-		RatioOutlier:           true,
+		RefundMinor:            600_000,
+		Return:                 ratioFacts(600_000, 1, 1, 0).Return,
 		Claims:                 []Claim{{On: testAssessedOn, AmountMinor: 600_000}},
 		PayoutAccountChangedOn: testAssessedOn,
 		SharedPayoutAccount:    true,
@@ -285,7 +305,7 @@ func TestRulesTriggerOnFactsAndBoundaries(t *testing.T) {
 		{"new registration future", RuleNewRegistration, Facts{AssessedOn: testAssessedOn, RegisteredOn: "2026-07-01"}, false},
 		{"new registration missing", RuleNewRegistration, Facts{AssessedOn: testAssessedOn}, false},
 		{"new registration malformed", RuleNewRegistration, Facts{AssessedOn: testAssessedOn, RegisteredOn: testBadDate}, false},
-		{"ratio outlier", RuleRatioOutlier, Facts{RatioOutlier: true}, true},
+		{"ratio outlier", RuleRatioOutlier, ratioFacts(900_000, 1_000_000, 0, 0), true},
 		{"structuring above", RuleStructuring, structuringFacts([]Claim{{testStructuringOnA, 400_000}, {testStructuringOnB, 400_000}, {testAssessedOn, 400_000}}), true},
 		{"structuring at band", RuleStructuring, structuringFacts([]Claim{{testStructuringOnA, 500_000}, {testStructuringOnB, 500_000}}), false},
 		{"structuring window edge", RuleStructuring, structuringFacts([]Claim{{testAssessedOn, 600_000}, {"2026-05-16", 600_000}}), false},
@@ -382,7 +402,8 @@ func TestFromPackReadsPolicyAndRejectsBadInput(t *testing.T) {
 	cfg := referenceConfig(t)
 	if cfg.AmberThreshold != 40 || cfg.RedThreshold != 70 || cfg.AutomaticBandMinor != 100_000 || cfg.NewRegistrationMonths != 6 ||
 		cfg.StructuringDays != 30 || cfg.StructuringBandMinor != 1_000_000 ||
-		cfg.PayoutAccountChangeDays != 30 || len(cfg.Rules) != 5 {
+		cfg.PayoutAccountChangeDays != 30 || len(cfg.Rules) != 6 ||
+		cfg.TurnoverShare.String() != "0.50" || cfg.InputVatMultiple.String() != "2.00" {
 		t.Fatalf("reference config = %+v", cfg)
 	}
 	if got := cfg.Rules[RuleSharedPayoutAccount]; got.Weight != 60 || got.MinimumLane != LaneRed {
@@ -410,5 +431,88 @@ func TestFromPackReadsPolicyAndRejectsBadInput(t *testing.T) {
 	}
 	if _, err := FromPack(badPolicy); err == nil {
 		t.Fatal("FromPack with malformed automatic band succeeded")
+	}
+	for _, limits := range []countrypack.PaymentsRiskRatioOutlier{
+		{}, {TurnoverShare: "0.50"}, {TurnoverShare: "0", InputVatMultiple: "2.00"},
+		{TurnoverShare: "0.50", InputVatMultiple: "bad"},
+	} {
+		badRatio := &countrypack.Pack{
+			FractionalDigits: 2,
+			Payments: countrypack.PaymentsPolicy{
+				Risk: countrypack.PaymentsRiskPolicy{
+					StructuringBand: "100.00", RatioOutlier: limits,
+					Rules: map[string]countrypack.PaymentsRiskRule{
+						RuleRatioOutlier: {Weight: 40},
+					},
+				},
+			},
+		}
+		if _, err := FromPack(badRatio); err == nil {
+			t.Fatalf("FromPack with ratio limits %+v succeeded", limits)
+		}
+	}
+}
+
+type ratioRuleCase struct {
+	name      string
+	facts     Facts
+	wantFired bool
+	wantFact  []string
+}
+
+func TestJP17RatioOutlierFiresOnTurnoverOrVatRatio(t *testing.T) {
+	t.Parallel()
+	cases := []ratioRuleCase{
+		{
+			"refund above share of turnover", ratioFacts(900_000, 1_000_000, 0, 0), true,
+			[]string{"refund_minor=900000", "turnover_minor=1000000", "share_limit=0.50"},
+		},
+		{
+			"refund at share of turnover", ratioFacts(500_000, 1_000_000, 0, 0), false,
+			[]string{"refund_minor=500000", "turnover_minor=1000000"},
+		},
+		{
+			"input above multiple of output", ratioFacts(10_000, 1_000_000, 300_001, 150_000), true,
+			[]string{"input_vat_minor=300001", "output_vat_minor=150000", "multiple_limit=2.00"},
+		},
+		{
+			"input at multiple of output", ratioFacts(10_000, 1_000_000, 300_000, 150_000), false,
+			[]string{"input_vat_minor=300000", "output_vat_minor=150000"},
+		},
+		{
+			"no return behind claim", Facts{RefundMinor: 900_000}, false,
+			[]string{"refund_minor=900000", "turnover_minor=missing"},
+		},
+		{
+			"missing turnover does not fire", Facts{
+				RefundMinor: 900_000,
+				Return:      &ReturnFacts{InputVATMinor: minorPointer(0), OutputVATMinor: minorPointer(0)},
+			}, false, []string{"turnover_minor=missing"},
+		},
+	}
+	cfg := baseConfig()
+	cfg.Rules = map[string]Rule{RuleRatioOutlier: {Weight: 40, MinimumLane: LaneAmber}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertRatioRuleCase(t, cfg, tc)
+		})
+	}
+}
+
+func assertRatioRuleCase(t *testing.T, cfg Config, tc ratioRuleCase) {
+	t.Helper()
+	got := Score(cfg, tc.facts)
+	rule := ruleResult(t, got, RuleRatioOutlier)
+	if rule.Fired != tc.wantFired {
+		t.Fatalf("ratio rule = %+v, want fired=%v", rule, tc.wantFired)
+	}
+	for _, fragment := range tc.wantFact {
+		if !strings.Contains(rule.Fact, fragment) {
+			t.Fatalf("ratio fact %q missing %q", rule.Fact, fragment)
+		}
+	}
+	if tc.wantFired && (got.Score != 40 || got.Lane != LaneAmber) {
+		t.Fatalf("ratio score = %d lane = %q, want 40 amber", got.Score, got.Lane)
 	}
 }

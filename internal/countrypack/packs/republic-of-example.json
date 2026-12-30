@@ -406,6 +406,10 @@
       "structuringDays": 30,
       "structuringBand": "10000.00",
       "payoutAccountChangeDays": 30,
+      "ratioOutlier": {
+        "turnoverShare": "0.50",
+        "inputVatMultiple": "2.00"
+      },
       "rules": {
         "first_claim": {
           "weight": 20,
@@ -413,6 +417,10 @@
         },
         "new_registration": {
           "weight": 25
+        },
+        "ratio_outlier": {
+          "weight": 40,
+          "minimumLane": "amber"
         },
         "structuring": {
           "weight": 30,

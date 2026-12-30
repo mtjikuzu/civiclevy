@@ -40,12 +40,14 @@ func TestReferencePackSetsPaymentsRiskRules(t *testing.T) {
 	if risk.Thresholds.Amber != 40 || risk.Thresholds.Red != 70 ||
 		risk.AutomaticBand != "1000.00" || risk.AuditSampleRate != "0.03" ||
 		risk.NewRegistrationMonths != 6 || risk.StructuringDays != 30 ||
-		risk.StructuringBand != "10000.00" || risk.PayoutAccountChangeDays != 30 {
+		risk.StructuringBand != "10000.00" || risk.PayoutAccountChangeDays != 30 ||
+		risk.RatioOutlier.TurnoverShare != "0.50" || risk.RatioOutlier.InputVatMultiple != "2.00" {
 		t.Fatalf("payments.risk = %+v", risk)
 	}
 	wantRules := map[string]PaymentsRiskRule{
 		paymentRiskFirstClaim:    {Weight: 20, MinimumLane: paymentRiskAmber},
 		"new_registration":       {Weight: 25},
+		"ratio_outlier":          {Weight: 40, MinimumLane: paymentRiskAmber},
 		"structuring":            {Weight: 30, MinimumLane: paymentRiskAmber},
 		"payout_account_changed": {Weight: 20},
 		"shared_payout_account":  {Weight: 60, MinimumLane: paymentRiskRed},
@@ -57,9 +59,6 @@ func TestReferencePackSetsPaymentsRiskRules(t *testing.T) {
 		if got := risk.Rules[kind]; got != want {
 			t.Errorf("payments.risk.rules.%s = %+v, want %+v", kind, got, want)
 		}
-	}
-	if _, found := risk.Rules["ratio_outlier"]; found {
-		t.Fatal("reference pack enables ratio_outlier before P5d")
 	}
 }
 
@@ -133,6 +132,28 @@ func TestPaymentsRiskRejectsInvalidConfiguration(t *testing.T) {
 		}},
 		{"unknown minimum lane", paymentRiskRulesSetting + "." + paymentRiskFirstClaim + ".minimumLane", "orange", func(m map[string]any) {
 			paymentsRiskFirstClaimRule(m)["minimumLane"] = "orange"
+		}},
+		{"ratio turnover share missing", paymentRiskSetting + ".ratioOutlier.turnoverShare", "", func(m map[string]any) {
+			delete(obj(paymentsRisk(m), "ratioOutlier"), "turnoverShare")
+		}},
+		{"ratio turnover share zero", paymentRiskSetting + ".ratioOutlier.turnoverShare", "", func(m map[string]any) {
+			obj(paymentsRisk(m), "ratioOutlier")["turnoverShare"] = "0.00"
+		}},
+		{"ratio turnover share malformed", paymentRiskSetting + ".ratioOutlier.turnoverShare", "half", func(m map[string]any) {
+			obj(paymentsRisk(m), "ratioOutlier")["turnoverShare"] = "half"
+		}},
+		{"ratio input multiple missing", paymentRiskSetting + ".ratioOutlier.inputVatMultiple", "", func(m map[string]any) {
+			delete(obj(paymentsRisk(m), "ratioOutlier"), "inputVatMultiple")
+		}},
+		{"ratio input multiple zero", paymentRiskSetting + ".ratioOutlier.inputVatMultiple", "", func(m map[string]any) {
+			obj(paymentsRisk(m), "ratioOutlier")["inputVatMultiple"] = "0"
+		}},
+		{"ratio input multiple malformed", paymentRiskSetting + ".ratioOutlier.inputVatMultiple", "twice", func(m map[string]any) {
+			obj(paymentsRisk(m), "ratioOutlier")["inputVatMultiple"] = "twice"
+		}},
+		{"ratio malformed without rule", paymentRiskSetting + ".ratioOutlier.turnoverShare", "bad", func(m map[string]any) {
+			delete(paymentsRiskRules(m), "ratio_outlier")
+			obj(paymentsRisk(m), "ratioOutlier")["turnoverShare"] = "bad"
 		}},
 	}
 	for _, tc := range cases {

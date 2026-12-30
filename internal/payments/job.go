@@ -34,6 +34,7 @@ const (
 	JobLiabilityBackfill      = "liability_backfill"
 	JobBulkTouristClaims      = "bulk_tourist_claims"
 	JobAssessmentRefunds      = "assessment_refunds"
+	JobRefundRiskScoring      = "refund_risk_scoring"
 	JobOrderExpiry            = "order_expiry"
 )
 

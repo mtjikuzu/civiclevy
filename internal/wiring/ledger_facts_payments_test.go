@@ -89,15 +89,27 @@ func TestPaymentsLedgerFactMapping(t *testing.T) {
 			"refund ledger",
 			paymentsRefundLedger(accounting.RefundLedger{
 				RefundReference: "REF-1",
-				Reservation:     &accounting.RefundLedgerReservation{Amount: "200.00", State: "active"},
-				SetOffs:         []accounting.RefundLedgerSetOff{{LiabilityReference: "LIA-1", TaxType: "paye", Amount: "75.00"}},
-				Payable:         &accounting.RefundLedgerPayable{Amount: "125.00", Interest: "1.50", State: "raised"},
+				Reservation: &accounting.RefundLedgerReservation{
+					Amount: "200.00", State: "active",
+					Credits: []accounting.RefundLedgerCredit{{
+						CreditReference: "CR-1", Amount: "200.00",
+						ReturnReference: "RET-1", Version: 1,
+					}},
+				},
+				SetOffs: []accounting.RefundLedgerSetOff{{LiabilityReference: "LIA-1", TaxType: "paye", Amount: "75.00"}},
+				Payable: &accounting.RefundLedgerPayable{Amount: "125.00", Interest: "1.50", State: "raised"},
 			}),
 			payments.RefundLedger{
 				RefundReference: "REF-1",
-				Reservation:     &payments.RefundLedgerReservation{Amount: "200.00", State: "active"},
-				SetOffs:         []payments.RefundLedgerSetOff{{LiabilityReference: "LIA-1", TaxType: "paye", Amount: "75.00"}},
-				Payable:         &payments.RefundLedgerPayable{Amount: "125.00", Interest: "1.50", State: "raised"},
+				Reservation: &payments.RefundLedgerReservation{
+					Amount: "200.00", State: "active",
+					Credits: []payments.RefundLedgerCredit{{
+						CreditReference: "CR-1", Amount: "200.00",
+						ReturnReference: "RET-1", Version: 1,
+					}},
+				},
+				SetOffs: []payments.RefundLedgerSetOff{{LiabilityReference: "LIA-1", TaxType: "paye", Amount: "75.00"}},
+				Payable: &payments.RefundLedgerPayable{Amount: "125.00", Interest: "1.50", State: "raised"},
 			},
 		},
 		{

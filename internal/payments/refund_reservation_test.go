@@ -46,7 +46,7 @@ func TestRefundAnswersRollBackOnMissingFactsAndIgnoreReplays(t *testing.T) {
 		}
 		return claim
 	}
-	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry))
+	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry, &stubFilingFacts{}))
 	first := open()
 	locked := reservationRefusal(first.Reference, string(domain.ReasonJournalLockActive))
 	if err := consumer.Consume(t.Context(), locked); !errors.Is(err, domain.ErrUnavailable) {
@@ -124,7 +124,7 @@ func TestWaitingRefundDoesNotReserveOnRefusedRelease(t *testing.T) {
 		t.Fatalf("held claim = %d %s", rec.Code, rec.Body)
 	}
 	ctx := t.Context()
-	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry))
+	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry, &stubFilingFacts{}))
 	appendInstructionInTx(ctx, t, svc.store, svc.clock.Now(), InstructionRequest{
 		Message: holdReleased, Reference: holdRef, Payload: buildContractInstruction(t, holdBody),
 	})

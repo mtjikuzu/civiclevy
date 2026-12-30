@@ -94,7 +94,7 @@ func TestRefundWithdrawalOfReservedClaimWaitsForCancellation(t *testing.T) {
 	ledger := refundLedger(svc.pack.Currency)
 	h := NewRefundClaimHandler(svc.store, svc.pack, svc.clock, registry, ledger)
 	claim := openRefundTestClaim(t, h, account.Reference)
-	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry))
+	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry, &stubFilingFacts{}))
 	confirmRefundTestReservation(t, consumer, claim)
 	rec := payoutHTTP(t, h, payoutOwner(), http.MethodPost, refundWithdrawalPath(claim.Reference), "")
 	var after RefundClaim
@@ -176,7 +176,7 @@ func TestRefundRejectionByCheckerAndWithdrawalGuards(t *testing.T) {
 	if outbox, instructions := refundCancellationCount(t, svc.store, claim.Reference); outbox != 1 || instructions != 1 {
 		t.Fatalf("reject cancellation outbox=%d instructions=%d", outbox, instructions)
 	}
-	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry))
+	consumer := NewAnswerConsumer(svc.store, svc.clock, RefundAnswerHandlers(ledger, svc.clock, svc.pack, registry, &stubFilingFacts{}))
 	confirmRefundTestReservation(t, consumer, claim)
 	assertCancellationPending(t, svc.store, claim.Reference, true)
 	consumeRefundCancellation(t, consumer, accountingcontract.ActionInstructionRefused, "cancel-refused", claim.Reference)

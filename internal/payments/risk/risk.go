@@ -7,10 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
+
+const ratioMissingFact = "missing"
 
 // Rule identifiers configured under payments.risk.rules.
 const (
@@ -39,6 +44,42 @@ type Rule struct {
 	MinimumLane string
 }
 
+// RatioLimit is one exact positive pack threshold compared against a money
+// ratio. Values are stored as rationals so comparisons never round.
+type RatioLimit struct {
+	text string
+	rat  *big.Rat
+}
+
+func parseRatioLimit(text string) (RatioLimit, error) {
+	value, err := domain.ParseDecimal(strings.TrimSpace(text), 9)
+	if err != nil || !value.IsPositive() {
+		return RatioLimit{}, errors.New("ratio limit must be a positive decimal")
+	}
+	rat, ok := new(big.Rat).SetString(value.String())
+	if !ok {
+		return RatioLimit{}, errors.New("ratio limit is not a number")
+	}
+	return RatioLimit{text: value.String(), rat: rat}, nil
+}
+
+// String returns the pack text of the limit, or "none" when unconfigured.
+func (l RatioLimit) String() string {
+	if l.text == "" {
+		return "none"
+	}
+	return l.text
+}
+
+// Exceeded reports whether value is strictly greater than base times this limit.
+func (l RatioLimit) Exceeded(value, base int64) bool {
+	if l.rat == nil {
+		return false
+	}
+	product := new(big.Rat).Mul(l.rat, new(big.Rat).SetInt64(base))
+	return new(big.Rat).SetInt64(value).Cmp(product) > 0
+}
+
 // Config is a parsed payments.risk pack policy in exact minor units.
 type Config struct {
 	AmberThreshold          int
@@ -48,6 +89,8 @@ type Config struct {
 	StructuringDays         int
 	StructuringBandMinor    int64
 	PayoutAccountChangeDays int
+	TurnoverShare           RatioLimit
+	InputVatMultiple        RatioLimit
 	TrustedTrader           map[string]int
 	Rules                   map[string]Rule
 }
@@ -59,13 +102,22 @@ type Claim struct {
 	AmountMinor int64
 }
 
+// ReturnFacts is the declared turnover and VAT of the return period a
+// refund's credit comes from. A nil metric is missing and never fires.
+type ReturnFacts struct {
+	DeclaredTurnoverMinor *int64
+	InputVATMinor         *int64
+	OutputVATMinor        *int64
+}
+
 // Facts are the explicit inputs each rule evaluates. Dates are YYYY-MM-DD
 // calendar days. Missing or malformed facts never trigger a rule.
 type Facts struct {
 	AssessedOn             string
 	FirstClaim             bool
 	RegisteredOn           string
-	RatioOutlier           bool
+	RefundMinor            int64
+	Return                 *ReturnFacts
 	Claims                 []Claim
 	PayoutAccountChangedOn string
 	SharedPayoutAccount    bool
@@ -129,6 +181,17 @@ func configFromPolicy(p *countrypack.Pack, policy countrypack.PaymentsRiskPolicy
 		PayoutAccountChangeDays: policy.PayoutAccountChangeDays,
 		TrustedTrader:           cloneTrustedTrader(p.Risk.Scoring.TrustedTrader),
 		Rules:                   make(map[string]Rule, len(policy.Rules)),
+	}
+	if _, configured := policy.Rules[RuleRatioOutlier]; configured {
+		share, err := parseRatioLimit(policy.RatioOutlier.TurnoverShare)
+		if err != nil {
+			return Config{}, fmt.Errorf("risk: parse payments.risk.ratioOutlier.turnoverShare: %w", err)
+		}
+		multiple, err := parseRatioLimit(policy.RatioOutlier.InputVatMultiple)
+		if err != nil {
+			return Config{}, fmt.Errorf("risk: parse payments.risk.ratioOutlier.inputVatMultiple: %w", err)
+		}
+		cfg.TurnoverShare, cfg.InputVatMultiple = share, multiple
 	}
 	for kind, rule := range policy.Rules {
 		cfg.Rules[kind] = Rule{Weight: rule.Weight, MinimumLane: rule.MinimumLane}
@@ -210,7 +273,7 @@ func evaluateRule(kind string, facts Facts, cfg Config) (bool, string) {
 	case RuleNewRegistration:
 		return ruleNewRegistration(facts, cfg)
 	case RuleRatioOutlier:
-		return ruleRatioOutlier(facts)
+		return ruleRatioOutlier(facts, cfg)
 	case RuleStructuring:
 		return ruleStructuring(facts, cfg)
 	case RulePayoutAccountChanged:
@@ -237,8 +300,35 @@ func ruleNewRegistration(facts Facts, cfg Config) (bool, string) {
 	return registered.After(cutoff), fact
 }
 
-func ruleRatioOutlier(facts Facts) (bool, string) {
-	return facts.RatioOutlier, fmt.Sprintf("ratio_outlier=%t", facts.RatioOutlier)
+func ruleRatioOutlier(facts Facts, cfg Config) (bool, string) {
+	fact := ratioOutlierFact(facts, cfg)
+	if facts.Return == nil || facts.RefundMinor <= 0 {
+		return false, fact
+	}
+	shareFired := facts.Return.DeclaredTurnoverMinor != nil &&
+		cfg.TurnoverShare.Exceeded(facts.RefundMinor, *facts.Return.DeclaredTurnoverMinor)
+	inputFired := facts.Return.InputVATMinor != nil && facts.Return.OutputVATMinor != nil &&
+		cfg.InputVatMultiple.Exceeded(*facts.Return.InputVATMinor, *facts.Return.OutputVATMinor)
+	return shareFired || inputFired, fact
+}
+
+func ratioOutlierFact(facts Facts, cfg Config) string {
+	turnover, input, output := ratioMissingFact, ratioMissingFact, ratioMissingFact
+	if facts.Return != nil {
+		turnover = formatOptionalMinor(facts.Return.DeclaredTurnoverMinor)
+		input = formatOptionalMinor(facts.Return.InputVATMinor)
+		output = formatOptionalMinor(facts.Return.OutputVATMinor)
+	}
+	return fmt.Sprintf("refund_minor=%d,turnover_minor=%s,share_limit=%s,"+
+		"input_vat_minor=%s,output_vat_minor=%s,multiple_limit=%s",
+		facts.RefundMinor, turnover, cfg.TurnoverShare, input, output, cfg.InputVatMultiple)
+}
+
+func formatOptionalMinor(value *int64) string {
+	if value == nil {
+		return ratioMissingFact
+	}
+	return strconv.FormatInt(*value, 10)
 }
 
 func ruleStructuring(facts Facts, cfg Config) (bool, string) {

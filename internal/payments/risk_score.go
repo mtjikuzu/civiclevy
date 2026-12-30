@@ -69,6 +69,21 @@ type refundRiskAssessment struct {
 	at          time.Time
 }
 
+type riskFactsUnavailableError struct {
+	err error
+}
+
+func (e riskFactsUnavailableError) Error() string {
+	return "refund risk facts unavailable: " + e.err.Error()
+}
+
+func (e riskFactsUnavailableError) Unwrap() error { return e.err }
+
+func isRiskFactsUnavailable(err error) bool {
+	var unavailable riskFactsUnavailableError
+	return errors.As(err, &unavailable)
+}
+
 func routeRefundRisk(lane string, amountMinor, automaticBandMinor int64) refundRiskRoute {
 	switch lane {
 	case risk.LaneGreen:
@@ -142,7 +157,79 @@ func (s refundClaims) refundRiskFacts(ctx context.Context, tx pgx.Tx, claim Refu
 		return risk.Facts{}, 0, err
 	}
 	facts.SharedPayoutAccount = shared
+	if riskRuleConfigured(s.pack, risk.RuleRatioOutlier) {
+		if err := s.fillReturnRiskFact(ctx, claim, amountMinor, &facts); err != nil {
+			return risk.Facts{}, 0, err
+		}
+	}
 	return facts, amountMinor, nil
+}
+
+func riskRuleConfigured(pack *countrypack.Pack, kind string) bool {
+	if pack == nil {
+		return false
+	}
+	_, configured := pack.Payments.Risk.Rules[kind]
+	return configured
+}
+
+func (s refundClaims) fillReturnRiskFact(ctx context.Context, claim RefundClaim,
+	amountMinor int64, facts *risk.Facts,
+) error {
+	facts.RefundMinor = amountMinor
+	if s.filing == nil || s.ledger == nil {
+		return riskFactsUnavailableError{err: domain.ErrUnavailable}
+	}
+	ledger, err := s.ledger.RefundLedger(ctx, claim.Reference)
+	if err != nil {
+		return riskFactsUnavailableError{err: fmt.Errorf("read refund credit returns: %w", err)}
+	}
+	result, err := s.filing.ReturnFacts(ctx, FilingReturnQuery{
+		Taxpayer: claim.TaxpayerReference,
+		TaxType:  claim.TaxType,
+		Returns:  refundCreditReturnVersions(ledger.Reservation),
+	})
+	if err != nil {
+		return riskFactsUnavailableError{err: fmt.Errorf("read filing return facts: %w", err)}
+	}
+	if !result.Found {
+		return nil
+	}
+	returnFacts := risk.ReturnFacts{}
+	if result.HasDeclaredTurnover {
+		value := result.DeclaredTurnoverMinor
+		returnFacts.DeclaredTurnoverMinor = &value
+	}
+	if result.HasInputVAT {
+		value := result.InputVATMinor
+		returnFacts.InputVATMinor = &value
+	}
+	if result.HasOutputVAT {
+		value := result.OutputVATMinor
+		returnFacts.OutputVATMinor = &value
+	}
+	facts.Return = &returnFacts
+	return nil
+}
+
+func refundCreditReturnVersions(reservation *RefundLedgerReservation) []ReturnVersionRef {
+	if reservation == nil {
+		return nil
+	}
+	versions := make([]ReturnVersionRef, 0, len(reservation.Credits))
+	seen := make(map[ReturnVersionRef]bool, len(reservation.Credits))
+	for _, credit := range reservation.Credits {
+		if credit.ReturnReference == "" || credit.Version < 1 {
+			continue
+		}
+		ref := ReturnVersionRef{ReturnReference: credit.ReturnReference, Version: credit.Version}
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		versions = append(versions, ref)
+	}
+	return versions
 }
 
 func (s refundClaims) fillRegistryRiskFact(ctx context.Context, claim RefundClaim,

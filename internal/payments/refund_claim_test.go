@@ -22,6 +22,26 @@ const (
 	refundTestAgent   = "refund-agent"
 )
 
+type stubFilingFacts struct {
+	outstanding    []OutstandingReturn
+	outstandingErr error
+	returnFacts    FilingReturnFacts
+	returnErr      error
+	returnQuery    FilingReturnQuery
+}
+
+func (f *stubFilingFacts) OutstandingReturns(context.Context, FilingQuery) ([]OutstandingReturn, error) {
+	return f.outstanding, f.outstandingErr
+}
+
+func (f *stubFilingFacts) ReturnFacts(_ context.Context, query FilingReturnQuery) (FilingReturnFacts, error) {
+	f.returnQuery = query
+	if f.returnErr != nil {
+		return FilingReturnFacts{}, f.returnErr
+	}
+	return f.returnFacts, nil
+}
+
 type refundTestLedger struct {
 	LedgerFacts
 	balance               RefundableBalance

@@ -70,9 +70,38 @@ func assertRefundLedgerActive(t *testing.T, got RefundLedger, err error, referen
 	t.Helper()
 	if err != nil || got.RefundReference != reference || got.Reservation == nil ||
 		got.Reservation.Amount != amount || got.Reservation.State != reservationActive ||
+		len(got.Reservation.Credits) != 1 || got.Reservation.Credits[0].Amount != amount ||
+		got.Reservation.Credits[0].ReturnReference == "" || got.Reservation.Credits[0].Version != 1 ||
 		len(got.SetOffs) != 0 || got.Payable != nil || !got.JournalLock.Held ||
 		got.JournalLock.Taxpayer != taxpayer || got.JournalLock.Request == "" {
 		t.Fatalf("refund ledger %s = %+v, %v", reference, got, err)
+	}
+}
+
+func TestRefundLedgerQueryNamesAssessmentCreditReturn(t *testing.T) {
+	t.Parallel()
+	f := newAssessmentFixture(t)
+	f.post(t, f.Handoff("RET-LEDGER", -50000))
+	ctx := t.Context()
+	account, accountID := accountByRegistration(t, f, f.Registration)
+	_, err := f.store.Exec(ctx, `INSERT INTO request
+		(kind,taxpayer_reference,office,payload,amount_minor,maker)
+		VALUES ('refund',$1,'A','{"refund_reference":"REF-LEDGER-RETURN"}',50000,$2)`,
+		f.Taxpayer, paymentcontract.Source)
+	mustNoError(t, err)
+	_, err = f.store.Exec(ctx, `INSERT INTO credit_reservation
+		(credit_id,purpose,reference,amount_minor,reserved_at)
+		SELECT c.id,'refund','REF-LEDGER-RETURN',b.granted_minor,$2
+		FROM credit c JOIN credit_balance b ON b.credit_id=c.id
+		WHERE c.origin='assessment' AND c.account_id=$1`, accountID, f.Clock.Now())
+	mustNoError(t, err)
+	got, err := (RefundLedgerQuery{Store: f.store, Pack: f.Pack}).
+		RefundLedger(ctx, "REF-LEDGER-RETURN")
+	if err != nil || got.Reservation == nil || len(got.Reservation.Credits) != 1 ||
+		got.Reservation.Credits[0].Amount != "500.00" ||
+		got.Reservation.Credits[0].ReturnReference != "RET-LEDGER" ||
+		got.Reservation.Credits[0].Version != 1 || account == "" {
+		t.Fatalf("assessment refund ledger = %+v, %v", got, err)
 	}
 }
 

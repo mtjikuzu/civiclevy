@@ -20,8 +20,9 @@ const (
 
 func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 	ledger paymentsmodule.LedgerFacts, registry paymentsmodule.RegistryFacts,
+	filing paymentsmodule.FilingFacts,
 ) map[string]paymentsmodule.InstructionAnswerHandler {
-	handlers := paymentsmodule.RefundAnswerHandlers(ledger, c, pack, registry)
+	handlers := paymentsmodule.RefundAnswerHandlers(ledger, c, pack, registry, filing)
 	for message, handler := range paymentsmodule.PlanAnswerHandlers(st, c) {
 		handlers[message] = handler
 	}
@@ -31,8 +32,10 @@ func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypa
 // paymentsInstructionDestination consumes Accounting's answers to Payments instructions.
 func paymentsInstructionDestination(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 	ledger paymentsmodule.LedgerFacts, registry paymentsmodule.RegistryFacts,
+	filing paymentsmodule.FilingFacts,
 ) delivery.Destination {
-	consumer := paymentsmodule.NewAnswerConsumer(st, c, paymentsInstructionHandlers(st, c, pack, ledger, registry))
+	consumer := paymentsmodule.NewAnswerConsumer(st, c,
+		paymentsInstructionHandlers(st, c, pack, ledger, registry, filing))
 	return delivery.Destination{
 		ID: paymentsInstructionDestinationID,
 		Subscriptions: []delivery.Subscription{
