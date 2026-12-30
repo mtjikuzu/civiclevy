@@ -244,6 +244,14 @@ func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor
 		return SuspensionCheck{}, err
 	}
 	detail := BalanceSummary(balance)
+	allowed, err := s.canRouteSuspensionBalance(ctx, decision, data.taxpayer.Reference)
+	if err != nil {
+		return SuspensionCheck{}, err
+	}
+	if !allowed {
+		detail[balanceReasonField] = DeregistrationReasonPayoutAccount
+		return SuspensionCheck{Kind: SuspensionCheckBalances, Outcome: SuspensionCheckFailed, Detail: detail}, nil
+	}
 	outcome := SuspensionCheckPassed
 	if decision.Route != "" {
 		if err := s.recordBalanceRouteTask(ctx, tx, c, decision, now); err != nil {
@@ -252,10 +260,10 @@ func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor
 		detail["route"] = decision.Route
 		detail["destination"] = decision.Destination
 		detail["action"] = decision.Action
-		if balance.Kind == BalanceKindDebit && balance.Unpaid {
-			if err := s.appendSuspensionDebitOwnerNotice(ctx, tx, actor, requestID, c, data, now); err != nil {
-				return SuspensionCheck{}, err
-			}
+	}
+	if balance.Kind == BalanceKindDebit && balance.Unpaid {
+		if err := s.appendSuspensionDebitOwnerNotice(ctx, tx, actor, requestID, c, data, now); err != nil {
+			return SuspensionCheck{}, err
 		}
 	}
 	if decision.Escalated {
@@ -268,6 +276,13 @@ func (s *Service) evaluateBalancesCheckFor(ctx context.Context, tx pgx.Tx, actor
 	return SuspensionCheck{
 		Kind: SuspensionCheckBalances, Outcome: outcome, Detail: detail,
 	}, nil
+}
+
+func (s *Service) canRouteSuspensionBalance(ctx context.Context, decision BalanceRouteDecision, taxpayer string) (bool, error) {
+	if decision.Route != SuspensionRouteRefund {
+		return true, nil
+	}
+	return s.hasVerifiedPayoutAccount(ctx, taxpayer)
 }
 
 // decideSuspensionBalanceRoute routes a balance using the pack enforcement

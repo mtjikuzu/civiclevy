@@ -25,7 +25,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	simaccounting "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
-	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
@@ -340,16 +339,14 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 		}
 		t.Cleanup(auditStore.Close)
 	}
-	var paymentsStore *store.Store
-	if environment[payments.ModeEnv] == payments.ModeSimulated {
-		paymentsStore, err = wiring.OpenPaymentsStore(t.Context(), dbURL)
-		if err != nil {
-			t.Fatalf("configure Payments store: %v", err)
-		}
-		t.Cleanup(paymentsStore.Close)
-		if err := paymentsStore.ApplyRuntimeGrants(t.Context()); err != nil {
-			t.Fatalf("apply Payments runtime grants: %v", err)
-		}
+	// Clearance reads Payments even when the simulated sender is disabled.
+	paymentsStore, err := wiring.OpenPaymentsStore(t.Context(), dbURL)
+	if err != nil {
+		t.Fatalf("configure Payments store: %v", err)
+	}
+	t.Cleanup(paymentsStore.Close)
+	if err := paymentsStore.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatalf("apply Payments runtime grants: %v", err)
 	}
 	st, err := store.New(t.Context(), dbURL)
 	if err != nil {

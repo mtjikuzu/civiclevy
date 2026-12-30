@@ -190,6 +190,7 @@ type Service struct {
 	openedPeriods        OpenedPeriodsPort
 	openCases            OpenCasesPort
 	balances             BalancePort
+	payoutAccounts       PayoutAccountPort
 	unpostedReturns      UnpostedReturnsPort
 	filingInstructions   FilingInstructionPort
 	deregistrationFiling DeregistrationFilingPort

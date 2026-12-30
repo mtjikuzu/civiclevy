@@ -47,6 +47,7 @@ func TestMoneyPathJourneyFilePayDeregisterFinalReturn(t *testing.T) {
 	vat := activateVAT(t, a, fx, testTokenApplicant1, testTokenCheckerA)
 	a.dispatchPass(t)
 	taxpayerRef := readJSONString(t, a.store, `SELECT reference FROM taxpayer WHERE tin = $1`, fx.TIN)
+	verifyClosurePayout(t, a, taxpayerRef)
 
 	// The return is filed and posted; on its due day the tax is a debt.
 	epFileReturn(t, a, testTokenApplicant1, vat.Reference, "mp-final")
@@ -137,6 +138,7 @@ func TestMoneyPathJourneyRefundHoldReleaseReservePay(t *testing.T) {
 	vat := activateVAT(t, a, fx, testTokenApplicant1, testTokenCheckerA)
 	a.dispatchPass(t)
 	taxpayerRef := readJSONString(t, a.store, `SELECT reference FROM taxpayer WHERE tin = $1`, fx.TIN)
+	verifyClosurePayout(t, a, taxpayerRef)
 
 	// A refund return is filed and posted; the ledger places Filing's
 	// verification hold on the credit it creates.

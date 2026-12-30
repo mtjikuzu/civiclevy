@@ -48,19 +48,19 @@ func (s *Service) checkParentPayoutAccount(ctx context.Context, tx pgx.Tx, data 
 	}
 	for _, reg := range regs {
 		if (reg.State == TypeRegistrationStateActive || reg.State == TypeRegistrationStateSuspended) && slices.Contains(s.pack.Taxes.RefundTypes, reg.Type) {
-			return requireVerifiedPayoutAccount(ctx, tx, data.taxpayer.Reference, data.partyInfo)
+			return s.requireVerifiedPayoutAccount(ctx, data.taxpayer.Reference, data.partyInfo)
 		}
 	}
 	return nil
 }
 
-func requireVerifiedPayoutAccount(ctx context.Context, tx pgx.Tx, taxpayer string, info partyRecord) error {
-	verified, err := hasVerifiedPayoutAccount(ctx, tx, taxpayer)
+func (s *Service) requireVerifiedPayoutAccount(ctx context.Context, taxpayer string, info partyRecord) error {
+	verified, err := s.hasVerifiedPayoutAccount(ctx, taxpayer)
 	if err != nil || verified {
 		return err
 	}
 	var issues issueList
-	issues.add(bankReferencePointer, DeregistrationReasonPayoutAccount, "A current bank account with verified ownership is required for refunds.")
+	issues.add(bankReferencePointer, DeregistrationReasonPayoutAccount, "A verified payout account in Payments is required for refunds.")
 	return refuse(info.Reference, info.Office, validationError(issues))
 }
 
@@ -682,7 +682,7 @@ func (s *Service) evaluateDeregistrationCreditTx(ctx context.Context, tx pgx.Tx,
 		detail["reason"] = reason
 		return detail, SuspensionCheckFailed, reason, nil
 	}
-	verified, err := hasVerifiedPayoutAccount(ctx, tx, statusReq.Taxpayer)
+	verified, err := s.hasVerifiedPayoutAccount(ctx, statusReq.Taxpayer)
 	if err != nil {
 		return nil, "", "", err
 	}

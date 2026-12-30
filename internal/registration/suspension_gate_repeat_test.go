@@ -54,6 +54,13 @@ func TestSuspensionBalancesGateStoresTheAnswerItRoutedFrom(t *testing.T) {
 	requireEqual(t, "manual outcome", failed.Outcome, SuspensionCheckFailed)
 
 	seedBalance(t, fx.s, fx.vat.Reference, creditBalance("25.00"))
+	fx.s.svc.payoutAccounts = testPayoutAccount(false)
+	blocked := e3bRecordBalancesGate(t, fx, c.Reference, SuspensionCheckPassed)
+	requireEqual(t, "missing payout", blocked.Outcome, SuspensionCheckFailed)
+	requireEqual(t, "payout reason", blocked.Detail[balanceReasonField], DeregistrationReasonPayoutAccount)
+	requireEqual(t, "blocked refund instructions", e3bTaskCount(t, fx, SuspensionTaskDestinationAccounting), int64(0))
+
+	fx.s.svc.payoutAccounts = testPayoutAccount(true)
 	routed := e3bRecordBalancesGate(t, fx, c.Reference, SuspensionCheckPassed)
 	requireEqual(t, "routed outcome", routed.Outcome, SuspensionCheckPassed)
 	requireEqual(t, "routed kind", routed.Detail["kind"], BalanceKindCredit)

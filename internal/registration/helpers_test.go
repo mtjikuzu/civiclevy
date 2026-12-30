@@ -280,6 +280,7 @@ func newTestServerAt(t *testing.T, pack *countrypack.Pack, c clock.Clock, opts .
 	ledger := newSeededLedger()
 	opts = append([]Option{
 		WithBalancePort(ledger),
+		WithPayoutAccountPort(testPayoutAccount(true)),
 		WithFilingSimulation(newFilingSimulation()),
 		WithSuspensionFilingPort(newSuspensionFilingAdapter()),
 		WithOpenedPeriodsPort(openedPeriods),

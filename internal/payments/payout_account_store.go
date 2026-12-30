@@ -7,8 +7,34 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
+
+// PayoutAccountQuery answers clearance checks without exposing account details.
+type PayoutAccountQuery struct {
+	Store *store.Store
+}
+
+// HasVerifiedPayoutAccount excludes an account being replaced during cooling.
+// The old account remains payable by explicit reference, but clearance has no
+// selected destination and must wait for the change to resolve.
+func (q PayoutAccountQuery) HasVerifiedPayoutAccount(ctx context.Context, taxpayer string) (bool, error) {
+	if q.Store == nil {
+		return false, domain.ErrUnavailable
+	}
+	var verified bool
+	err := q.Store.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM payments.payout_account a
+		WHERE a.taxpayer = $1 AND a.state = $2
+		  AND NOT EXISTS (
+		    SELECT FROM payments.payout_account replacement
+		    WHERE replacement.taxpayer = a.taxpayer AND replacement.replaces = a.reference
+		      AND replacement.state = $3
+		  )
+	)`, taxpayer, PayoutAccountStateVerified, PayoutAccountStateCoolingOff).Scan(&verified)
+	return verified, err
+}
 
 type storedPayoutAccount struct {
 	Reference                 string

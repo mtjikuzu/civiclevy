@@ -42,6 +42,7 @@ func TestNotYetDueJourneyDeregistrationWaitsAndSuspensionAndTransferShowIt(t *te
 	closing := registerAndApproveTaxpayer(t, a, registrationSetup{Applicant: testTokenApplicant1})
 	closing.VAT = activateVAT(t, a, closing, testTokenApplicant1, testTokenCheckerA)
 	party := a1sNewParty(t, a, closing, testTokenApplicant1)
+	verifyClosurePayout(t, a, party.taxpayerRef)
 	moving := a1sRegisterOrganisation(t, a)
 	a.dispatchPass(t)
 

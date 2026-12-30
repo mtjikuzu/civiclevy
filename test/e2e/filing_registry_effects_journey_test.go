@@ -373,6 +373,7 @@ func TestFilingJ10bDeregistrationAndReversalThroughHTTP(t *testing.T) {
 	t.Parallel()
 	a := startAppWithSteppedDelivery(t, newTestDatabase(t, "filingj10b").url)
 	fx := registerTaxpayerWithVAT(t, a, registrationSetup{})
+	verifyClosurePayout(t, a, fx.Application.TaxpayerRef)
 	a.dispatchPass(t)
 	c := newFilingClock(t, a)
 	c.toDay("2027-02-10")
