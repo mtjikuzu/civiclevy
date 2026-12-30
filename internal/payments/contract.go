@@ -10,18 +10,29 @@ import (
 
 // Payments publishes these CloudEvents identifiers and payload schema.
 const (
-	SourceName                 = "payments"
-	Source                     = paymentcontract.Source
-	ActionPaymentCleared       = paymentcontract.ActionPaymentCleared
-	PaymentClearedType         = paymentcontract.PaymentClearedType
-	SchemaPaymentCleared       = paymentcontract.SchemaPaymentCleared
-	PaymentReceiptedAction     = "payment_receipted"
-	PaymentReceiptedType       = paymentcontract.TypePrefix + PaymentReceiptedAction
-	SchemaPaymentReceipted     = "PaymentReceipted"
-	PayoutAccountChangedAction = "payout_account_changed"
-	PayoutAccountChangedType   = paymentcontract.TypePrefix + PayoutAccountChangedAction
-	SchemaPayoutAccountChanged = "PayoutAccountChanged"
+	SourceName                  = "payments"
+	Source                      = paymentcontract.Source
+	ActionPaymentCleared        = paymentcontract.ActionPaymentCleared
+	PaymentClearedType          = paymentcontract.PaymentClearedType
+	SchemaPaymentCleared        = paymentcontract.SchemaPaymentCleared
+	PayoutAccountRequiredAction = "payout_account_required"
+	PayoutAccountRequiredType   = paymentcontract.TypePrefix + PayoutAccountRequiredAction
+	SchemaPayoutAccountRequired = "PayoutAccountRequired"
+	PaymentReceiptedAction      = "payment_receipted"
+	PaymentReceiptedType        = paymentcontract.TypePrefix + PaymentReceiptedAction
+	SchemaPaymentReceipted      = "PaymentReceipted"
+	PayoutAccountChangedAction  = "payout_account_changed"
+	PayoutAccountChangedType    = paymentcontract.TypePrefix + PayoutAccountChangedAction
+	SchemaPayoutAccountChanged  = "PayoutAccountChanged"
 )
+
+// PayoutAccountRequired asks the owner to register a verified refund destination.
+type PayoutAccountRequired struct {
+	SchemaID          string `json:"schema_id"`
+	SchemaVersion     int    `json:"schema_version"`
+	AccountReference  string `json:"account_reference"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+}
 
 // PayoutAccountChanged pins the registry contact cutoff without exposing contact or bank details.
 type PayoutAccountChanged struct {

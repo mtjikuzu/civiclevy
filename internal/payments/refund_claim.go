@@ -23,6 +23,7 @@ const (
 	refundPendingApproval = "pending_approval"
 	refundApproved        = "approved"
 	refundRejected        = "rejected"
+	refundCarriedForward  = "carried_forward"
 )
 
 // RefundClaimRequest names the destination and the amount in pack currency.
@@ -150,7 +151,12 @@ func (c *RefundClaim) checkCredit(pack *countrypack.Pack, credit ReservableCredi
 		return c.aboveCeiling("amount_above_reservable_credit")
 	case amount > limits.net:
 		return c.aboveCeiling("amount_above_refundable_credit")
-	case amount <= limits.free:
+	}
+	return c.submitOrWait(credit, amount, limits.free)
+}
+
+func (c *RefundClaim) submitOrWait(credit ReservableCredit, amount, free int64) error {
+	if amount <= free {
 		c.State = refundSubmitted
 		return nil
 	}

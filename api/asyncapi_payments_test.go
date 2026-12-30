@@ -77,6 +77,7 @@ func assertPaymentsDocument(t *testing.T, spec map[string]any) {
 func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[string]any) {
 	t.Helper()
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaPayoutAccountChanged, reflect.TypeFor[paymentsmodule.PayoutAccountChanged](), nil, true)
+	assertSchema(t, paymentSpec, paymentsmodule.SchemaPayoutAccountRequired, reflect.TypeFor[paymentsmodule.PayoutAccountRequired](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaTouristClaimIssued, reflect.TypeFor[paymentsmodule.TouristClaimIssued](), nil, true)
 	assertSchema(t, paymentSpec, paymentsmodule.SchemaRefundAuditReferred, reflect.TypeFor[paymentsmodule.RefundAuditReferred](), nil, true)
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaRefundClaimDecided, paymentsmodule.RefundClaimDecided{})
@@ -100,6 +101,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 	t.Helper()
 	messages := []paymentMessage{
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountChangedAction, paymentsmodule.SchemaPayoutAccountChanged},
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountRequiredAction, paymentsmodule.SchemaPayoutAccountRequired},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimIssuedAction, paymentsmodule.SchemaTouristClaimIssued},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},

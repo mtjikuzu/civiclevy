@@ -22,7 +22,7 @@ const (
 // IsPaymentNoticeFamily identifies pack templates served by Payments events.
 func IsPaymentNoticeFamily(action string) bool {
 	switch action {
-	case countrypack.NoticePaymentReceipted, countrypack.NoticePayoutAccountChanged:
+	case countrypack.NoticePaymentReceipted, countrypack.NoticePayoutAccountChanged, countrypack.NoticePayoutAccountRequired:
 		return true
 	default:
 		return false
@@ -71,7 +71,10 @@ func (r *NoticeReceiver) paymentNoticeInput(event delivery.Event) (noticeInput, 
 	if _, ok := r.pack.Notices[action]; !ok {
 		return noticeInput{}, domain.ErrMalformedPayload
 	}
-	if action == countrypack.NoticePayoutAccountChanged {
+	switch action {
+	case countrypack.NoticePayoutAccountRequired:
+		return payoutRequiredNotice(event)
+	case countrypack.NoticePayoutAccountChanged:
 		return payoutChangeNotice(event)
 	}
 	return r.paymentReceiptedInput(event, action)
@@ -101,6 +104,24 @@ func (r *NoticeReceiver) paymentReceiptedInput(event delivery.Event, family stri
 			noticeFieldCurrency:         data.Currency,
 			"value_date":                data.ValueDate,
 		},
+	}, nil
+}
+
+func payoutRequiredNotice(event delivery.Event) (noticeInput, error) {
+	var data struct {
+		domain.PayloadSchema
+		Account  string `json:"account_reference"`
+		Taxpayer string `json:"taxpayer_reference"`
+	}
+	if json.Unmarshal(event.Data, &data) != nil ||
+		data.PayloadSchema != domain.VersionOne("PayoutAccountRequired") ||
+		data.Account != event.Subject || strings.TrimSpace(data.Taxpayer) == "" {
+		return noticeInput{}, domain.ErrMalformedPayload
+	}
+	return noticeInput{
+		id: event.ID, subject: event.Subject, eventType: event.Type, time: event.Time.UTC(),
+		family: countrypack.NoticePayoutAccountRequired, taxpayerReference: data.Taxpayer,
+		forcedChannel: portalChannel, fields: map[string]string{noticeReferenceField: data.Account},
 	}, nil
 }
 

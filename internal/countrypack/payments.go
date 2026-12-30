@@ -464,6 +464,16 @@ func (r RefundsPolicy) checkPauseReasons() error {
 	return nil
 }
 
+// HasAssessmentRefunds reports whether any tax type uses automatic refund intake.
+func (p *Pack) HasAssessmentRefunds() bool {
+	for _, policy := range p.Payments.Refunds.TaxTypes {
+		if policy.IntakeMode == RefundIntakeAssessment {
+			return true
+		}
+	}
+	return false
+}
+
 // RefundTaxPolicy returns the configured refund policy for taxType.
 func (p *Pack) RefundTaxPolicy(taxType string) (RefundTaxPolicy, bool) {
 	if p == nil {

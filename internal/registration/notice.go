@@ -197,13 +197,9 @@ func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFa
 	}
 	language := cmp.Or(stringValue(contact.Language), defaultLanguage)
 	preference := cmp.Or(stringValue(contact.CorrespondencePreference), stringValue(o.profile.CorrespondencePreference), stringValue(contact.Correspondence))
-	templates := family.Active(language, localDay(pack, input.time))
+	language, templates := input.templates(family, language, defaultLanguage, localDay(pack, input.time))
 	if input.family == countrypack.NoticePayoutAccountChanged {
 		preference = ""
-		if templates[channelEmail].Version == 0 || templates[channelSMS].Version == 0 {
-			language = defaultLanguage
-			templates = family.Active(language, localDay(pack, input.time))
-		}
 	}
 	if len(templates) == 0 {
 		return language, []renderedNotice{{reason: "no_template"}}
@@ -237,6 +233,21 @@ func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFa
 		return language, []renderedNotice{{reason: "no_recipient"}}
 	}
 	return language, notices
+}
+
+func (input noticeInput) templates(family countrypack.NoticeFamily, language, fallback, day string) (string, map[string]countrypack.NoticeTemplate) {
+	templates := family.Active(language, day)
+	switch input.family {
+	case countrypack.NoticePayoutAccountRequired:
+		if templates[portalChannel].Version == 0 {
+			return fallback, family.Active(fallback, day)
+		}
+	case countrypack.NoticePayoutAccountChanged:
+		if templates[channelEmail].Version == 0 || templates[channelSMS].Version == 0 {
+			return fallback, family.Active(fallback, day)
+		}
+	}
+	return language, templates
 }
 
 func forcedNotice(input noticeInput, family countrypack.NoticeFamily,

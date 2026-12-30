@@ -207,3 +207,33 @@ func TestPayoutChangeValidatesContactCutoffAndIgnoresCorrespondencePreference(t 
 		}
 	}
 }
+
+func TestPayoutRequestValidatesOwnerAndUsesPortalFallback(t *testing.T) {
+	t.Parallel()
+	event := delivery.Event{
+		ID: "required", Subject: "account", Source: PaymentNoticeSource,
+		Type: PaymentNoticeEventType(countrypack.NoticePayoutAccountRequired),
+		Time: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC),
+		Data: json.RawMessage(`{"schema_id":"PayoutAccountRequired","schema_version":1,
+			"taxpayer_reference":"taxpayer","account_reference":"account"}`),
+	}
+	input, err := payoutRequiredNotice(event)
+	if err != nil || input.taxpayerReference != "taxpayer" {
+		t.Fatalf("request input = %+v, %v", input, err)
+	}
+	owner := noticeOwner{owner: "owner", profile: party.Profile{Contact: &party.Contact{Language: stringPtr("fr")}}}
+	family := countrypack.NoticeFamily{Templates: []countrypack.NoticeTemplate{
+		{Language: "en", Channel: portalChannel, Version: 1, Body: "{reference}"},
+	}}
+	lang, notices := owner.renderNotice(input, family, "en", nil)
+	if lang != "en" || len(notices) != 1 || notices[0].recipient != owner.owner || notices[0].body != event.Subject {
+		t.Fatalf("language=%s notices=%v", lang, notices)
+	}
+	for field, value := range map[string]any{"schema_version": 2, "account_reference": "other", "taxpayer_reference": ""} {
+		bad := event
+		setPaymentNoticeField(t, &bad, field, value)
+		if _, err := payoutRequiredNotice(bad); !errors.Is(err, domain.ErrMalformedPayload) {
+			t.Errorf("invalid %s accepted: %v", field, err)
+		}
+	}
+}

@@ -13,9 +13,16 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
-func (s refundClaims) startRefundReservation(ctx context.Context, tx pgx.Tx, c *RefundClaim) error {
+func (s refundClaims) startRefundReservation(ctx context.Context, tx pgx.Tx, c *RefundClaim, jobRun string) error {
+	if c.State == refundCarriedForward {
+		return nil
+	}
 	if c.State == refundVerifying {
-		return s.waitForVerification(ctx, tx, c, c.CreatedAt, "")
+		change := verificationChange{job: jobRun}
+		if jobRun != "" {
+			change.actor = Source
+		}
+		return s.waitForVerification(ctx, tx, c, c.CreatedAt, change)
 	}
 	request := c.reservation()
 	_, err := AppendInstruction(ctx, tx, c.CreatedAt, InstructionRequest{
@@ -83,7 +90,8 @@ func (s refundClaims) answerReservation(ctx context.Context, tx pgx.Tx, a Instru
 		return err
 	}
 	if after.State == refundVerifying {
-		if err := s.waitForVerification(ctx, tx, &after, s.clock.Now(), a.EventID); err != nil {
+		change := verificationChange{actor: accountingActor, event: a.EventID}
+		if err := s.waitForVerification(ctx, tx, &after, s.clock.Now(), change); err != nil {
 			return err
 		}
 	}

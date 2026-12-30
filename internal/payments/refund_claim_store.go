@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -48,12 +49,7 @@ func listRefundClaimsByTaxpayer(ctx context.Context, db store.DBTX, taxpayer str
 const refundAlreadyOpenDetail = "The taxpayer already has an open refund claim."
 
 func ensureRefundClaimAvailable(ctx context.Context, tx pgx.Tx, taxpayer string) error {
-	var open bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM payments.refund_claim
-		WHERE taxpayer=$1 AND (state IN
-			('submitted','verifying','reserved','pending_approval','approved') OR cancellation_pending)
-	)`, taxpayer).Scan(&open)
+	open, err := hasOpenRefundClaim(ctx, tx, taxpayer)
 	if err != nil {
 		return err
 	}
@@ -63,19 +59,33 @@ func ensureRefundClaimAvailable(ctx context.Context, tx pgx.Tx, taxpayer string)
 	return nil
 }
 
-func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int64, scale int, edition string, actor domain.PrincipalID) error {
-	err := tx.QueryRow(ctx, `INSERT INTO payments.refund_claim
+// Keep automatic intake and the conflict target aligned with the open-claim index.
+const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','approved') OR cancellation_pending)`
+
+func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, error) {
+	var open bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM payments.refund_claim
+		WHERE taxpayer=$1 AND `+openRefundClaim+`)`, taxpayer).Scan(&open)
+	return open, err
+}
+
+func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int64,
+	pack *countrypack.Pack, actor domain.PrincipalID, intake string,
+) error {
+	const insert = `INSERT INTO payments.refund_claim
 		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
 		 fractional_digits,intake,state,credit_reference,requested_by,created_at,pack_version,refund_reference)
-		SELECT ref,$1,$2,$3,$4,$5,$6,$7,'claim',$8,NULLIF($9,''),$10,$11,$12,ref
-		FROM (SELECT 'RFC-' || nextval('payments.refund_claim_reference_seq') AS ref) AS claim
-		ON CONFLICT (taxpayer) WHERE state IN ('submitted','verifying','reserved','pending_approval','approved') DO NOTHING RETURNING reference`,
-		c.TaxpayerReference, c.AccountReference, c.TaxType, c.PayoutAccountReference, minor, c.Currency,
-		scale, c.State, c.CreditReference, actor, c.CreatedAt, edition).Scan(&c.Reference)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.NewConflict(domain.ReasonClaimAlreadyOpen, "/account", refundAlreadyOpenDetail)
+		SELECT ref,$1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,''),$11,$12,$13,ref
+		FROM (SELECT 'RFC-' || nextval('payments.refund_claim_reference_seq') AS ref) AS claim`
+	query := insert + ` ON CONFLICT (taxpayer) WHERE ` + openRefundClaim + `
+		DO NOTHING RETURNING reference`
+	if c.State == refundCarriedForward {
+		query = insert + ` ON CONFLICT (account_reference,amount_minor) WHERE state='carried_forward'
+			DO NOTHING RETURNING reference`
 	}
-	return err
+	return tx.QueryRow(ctx, query,
+		c.TaxpayerReference, c.AccountReference, c.TaxType, c.PayoutAccountReference, minor, c.Currency,
+		pack.FractionalDigits, intake, c.State, c.CreditReference, actor, c.CreatedAt, pack.Edition).Scan(&c.Reference)
 }
 
 const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,

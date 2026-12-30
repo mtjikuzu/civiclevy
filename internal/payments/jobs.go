@@ -52,6 +52,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobRefundClock, Trigger: TriggerDaily},
 		{Kind: JobLiabilityBackfill, Trigger: TriggerDaily},
 		{Kind: JobBulkTouristClaims, Trigger: TriggerDaily},
+		{Kind: JobAssessmentRefunds, Trigger: TriggerDaily},
 	}
 }
 
