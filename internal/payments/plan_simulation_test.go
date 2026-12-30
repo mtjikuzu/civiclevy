@@ -334,6 +334,27 @@ func TestPlanSimulationValidationProblems(t *testing.T) {
 	}
 }
 
+func TestPlanSimulationStandardThirtyMonthsRefusedAndHardshipAllowed(t *testing.T) {
+	t.Parallel()
+	f := newPlanFixture(t)
+	owner := planOwner()
+	standard := planSimHTTP(t, f.svc, &owner, http.MethodPost, planSimTestPath,
+		`{"track":"standard","instalments":30,"method":"annuity","down_payment":"0.00"}`)
+	assertPlanValidationProblem(t, standard, planSimInstalmentsPointer, planSimReasonTermTooLong)
+	hardship := planSimHTTP(t, f.svc, &owner, http.MethodPost, planSimTestPath,
+		`{"track":"hardship","instalments":30,"method":"annuity","down_payment":"0.00"}`)
+	if hardship.Code != http.StatusOK {
+		t.Fatalf("hardship simulation = %d %s", hardship.Code, hardship.Body)
+	}
+	var got PlanSimulation
+	if err := json.Unmarshal(hardship.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Track != countrypack.PlanTrackHardship || got.Instalments != 30 || len(got.Schedule) != 30 {
+		t.Fatalf("hardship simulation = %+v", got)
+	}
+}
+
 func TestPlanSimulationAuthorizesOwnerMandateAndStaff(t *testing.T) {
 	t.Parallel()
 	t.Run("mandated agent", func(t *testing.T) {

@@ -18,7 +18,7 @@ var planOwnerAccess = httproute.Access{
 	RequiresPrincipal: true, Description: planOwnerAccessDescription,
 }
 
-const planDecisionAccessDescription = "An officer holding the next banded-review role decides a plan awaiting approval. The maker receives 403 maker_is_approver and a caller outside the review role receives 403 role_not_in_band."
+const planDecisionAccessDescription = "An officer holding the next banded-review role decides a plan awaiting approval. The requester, including the officer who requested the plan, receives 403 maker_is_approver and a caller outside the review role receives 403 role_not_in_band."
 
 var planDecisionAccess = httproute.Access{
 	Roles: []string{}, Ownership: accessNone, Office: accessNone,

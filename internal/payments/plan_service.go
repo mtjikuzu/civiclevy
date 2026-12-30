@@ -96,7 +96,7 @@ func (s *PlanService) Create(ctx context.Context, actor auth.Principal,
 	if err := s.available(); err != nil {
 		return Plan{}, err
 	}
-	input, err := validatePlanRequest(s.pack, req)
+	values, err := validatePlanRequestFor(s.pack, req, isPaymentsOfficer(actor, s.pack))
 	if err != nil {
 		return Plan{}, err
 	}
@@ -105,11 +105,12 @@ func (s *PlanService) Create(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return Plan{}, err
 	}
-	simulation, err := s.sim.answer(ctx, input, facts, now)
+	simulation, err := s.sim.answer(ctx, values.input, facts, now)
 	if err != nil {
 		return Plan{}, err
 	}
-	record, err := buildPlanRecord(s.pack, actor, facts, simulation, now)
+	record, err := buildPlanRecord(s.pack, actor, facts, simulation, now,
+		values.acceptanceEvidenceSHA256)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -127,11 +128,14 @@ func (s *PlanService) Create(ctx context.Context, actor auth.Principal,
 		if err := insertPlanInstalments(ctx, tx, record.instalments); err != nil {
 			return err
 		}
+		changed := []string{planFieldState, planFieldAcceptance,
+			planFieldTermsSHA256, planFieldCover, planFieldSchedule}
+		if record.row.AcceptanceEvidenceSHA256 != "" {
+			changed = append(changed, planFieldAcceptanceEvidence)
+		}
 		return s.writeHistory(ctx, tx, planHistoryChange{
 			action: planAction{actor: actor, requestID: requestID, at: now},
-			after:  view, event: planActionRequested,
-			changedFields: []string{planFieldState, planFieldAcceptance,
-				planFieldTermsSHA256, planFieldCover, planFieldSchedule},
+			after:  view, event: planActionRequested, changedFields: changed,
 		})
 	})
 	if err != nil {
@@ -141,7 +145,7 @@ func (s *PlanService) Create(ctx context.Context, actor auth.Principal,
 }
 
 func buildPlanRecord(pack *countrypack.Pack, actor auth.Principal, facts PlanFacts,
-	simulation PlanSimulation, now time.Time,
+	simulation PlanSimulation, now time.Time, acceptanceEvidenceSHA256 string,
 ) (planRecord, error) {
 	scale := pack.FractionalDigits
 	arrearsMinor, err := planMoneyMinor(simulation.Arrears, scale)
@@ -175,7 +179,8 @@ func buildPlanRecord(pack *countrypack.Pack, actor auth.Principal, facts PlanFac
 		TaxType: facts.TaxType, Currency: simulation.Currency, FractionalDigits: scale,
 		Track: simulation.Track, TermMonths: simulation.Instalments, Method: simulation.Method,
 		ArrearsMinor: arrearsMinor, DownPaymentMinor: downMinor, NotYetDueMinor: notYetMinor,
-		AcceptedTerms: true, State: PlanStateDraft, Maker: actor.ID,
+		AcceptedTerms: true, AcceptanceEvidenceSHA256: acceptanceEvidenceSHA256,
+		State: PlanStateDraft, Maker: actor.ID,
 		PackVersion: pack.Edition, Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	record := planRecord{row: row, covers: covers, instalments: instalments}
@@ -357,7 +362,7 @@ func (s *PlanService) submitInTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return Plan{}, err
 	}
-	if inside {
+	if inside && !planRequiresReview(row.Track, row.AcceptanceEvidenceSHA256) {
 		return s.approveInBand(ctx, tx, record, before, action)
 	}
 	return s.submitForReview(ctx, tx, record, before, action)

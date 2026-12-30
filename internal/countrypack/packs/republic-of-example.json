@@ -430,7 +430,7 @@
       "arrearsRange": { "min": "1000.00", "max": "50000.00" },
       "tracks": {
         "standard": { "maxTermMonths": 12 },
-        "hardship": { "maxTermMonths": 24 }
+        "hardship": { "maxTermMonths": 36 }
       },
       "methods": [ "annuity", "equal_principal" ],
       "downPaymentShare": "0.00",

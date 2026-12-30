@@ -7797,7 +7797,7 @@ paths:
       operationId: post_api_v1_taxpayer_accounts_account_plans
       tags: [Payments]
       summary: Save a plan simulation as a draft request
-      description: Saves an eligible simulation as a draft plan. The plan pins the schedule, the covered past-due liabilities and amounts oldest due day first, and the down payment with each covered liability's share. The request must accept the terms shown and stores their digest. A missing or false acceptance answers 422 terms_not_accepted at /accepted_terms; a pack-invalid field answers its simulation validation reason; an active plan answers 409 plan_already_active, and the other simulation eligibility conflicts apply unchanged.
+      description: Saves an eligible simulation as a draft plan. The plan pins the schedule, the covered past-due liabilities and amounts oldest due day first, the down payment with each covered liability's share, and the digest of the terms shown. A taxpayer self-service request must accept the terms shown; a missing or false acceptance answers 422 terms_not_accepted at /accepted_terms. A Payments officer requesting on behalf of a taxpayer must supply the SHA-256 digest of the taxpayer's acceptance evidence, which is recorded on the plan; a missing or malformed digest answers 422 evidence_required at /acceptance_evidence_sha256. A pack-invalid field answers its simulation validation reason; an active plan answers 409 plan_already_active, and the other simulation eligibility conflicts apply unchanged.
       parameters:
         - { name: account, in: path, required: true, schema: { type: string }, example: 'ACC-1' }
       x-access-policy:
@@ -7869,7 +7869,7 @@ paths:
       operationId: get_api_v1_plans_plan
       tags: [Payments]
       summary: Read one plan
-      description: Returns one plan with its pinned covered liabilities, down payment shares, schedule, acceptance digest and state. The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may read the plan; another applicant receives 404. The protected read is audited.
+      description: Returns one plan with its pinned covered liabilities, down payment shares, schedule, acceptance digest, acceptance evidence digest when an officer requested it, and state. The taxpayer owner, an applicant with a current mandate for the taxpayer, or Payments staff may read the plan; another applicant receives 404. The protected read is audited.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -7926,7 +7926,7 @@ paths:
       operationId: post_api_v1_plans_plan_submission
       tags: [Payments]
       summary: Submit a draft plan
-      description: Submits a draft plan. Inside the pack's self-service band the system approves the plan, marks it approved by the system with no officer deciding, and publishes plan_approved with the full schedule as the contract; when nothing is due upfront it moves straight to activating and sends plan_activated. Outside the band the plan moves to pending_approval under a pinned banded review. A plan not in draft answers 409 invalid_state; an account plan already active answers 409 plan_already_active.
+      description: Submits a draft plan. Inside the pack's self-service band the system approves the plan, marks it approved by the system with no officer deciding, and publishes plan_approved with the full schedule as the contract; when nothing is due upfront it moves straight to activating and sends plan_activated. Outside the band, on the hardship track whatever the amount, and for a plan requested by an officer with acceptance evidence, the plan moves to pending_approval under a pinned banded review. A plan not in draft answers 409 invalid_state; an account plan already active answers 409 plan_already_active.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -7993,7 +7993,7 @@ paths:
       operationId: post_api_v1_plans_plan_decision
       tags: [Payments]
       summary: Decide a plan awaiting banded review
-      description: Approves or rejects a plan awaiting banded review. The officer must hold the next role pinned by the review band, the maker receives 403 maker_is_approver, and a caller outside the role receives 403 role_not_in_band. Approval publishes plan_approved with the full schedule as the contract and, when nothing is due upfront, moves the plan to activating and sends plan_activated; a rejection requires a reason at /reason and publishes plan_rejected with that reason.
+      description: Approves or rejects a plan awaiting banded review. The officer must hold the next role pinned by the review band, the officer or taxpayer who requested the plan receives 403 maker_is_approver, and a caller outside the role receives 403 role_not_in_band. Approval publishes plan_approved with the full schedule as the contract and, when nothing is due upfront, moves the plan to activating and sends plan_activated; a rejection requires a reason at /reason and publishes plan_rejected with that reason.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -8002,7 +8002,7 @@ paths:
         office: none
         separation_of_duties: true
         requires_principal: true
-        description: An officer holding the next banded-review role decides a plan awaiting approval. The maker receives 403 maker_is_approver and a caller outside the review role receives 403 role_not_in_band.
+        description: An officer holding the next banded-review role decides a plan awaiting approval. The requester, including the officer who requested the plan, receives 403 maker_is_approver and a caller outside the review role receives 403 role_not_in_band.
       requestBody:
         required: true
         content:
@@ -19038,14 +19038,15 @@ components:
         updated_at: { type: string, format: date-time }
     PlanRequest:
       type: object
-      required: [track, instalments, method, down_payment, accepted_terms]
+      required: [track, instalments, method, down_payment]
       additionalProperties: false
       properties:
         track: { type: string, description: Repayment track configured by the active pack. }
         instalments: { type: integer, minimum: 1, description: Number of monthly instalments in the term. }
         method: { type: string, description: Repayment method configured by the active pack. }
         down_payment: { type: string, description: Non-negative down payment at the pack scale. }
-        accepted_terms: { type: boolean, description: True when the taxpayer accepted the terms shown. }
+        accepted_terms: { type: boolean, description: True when the taxpayer accepted the terms shown; required for a self-service request. }
+        acceptance_evidence_sha256: { type: string, description: SHA-256 digest of the evidence of the taxpayer's acceptance; required for an officer request and recorded on the plan. }
     PlanSubmissionRequest:
       type: object
       additionalProperties: false
@@ -19083,6 +19084,7 @@ components:
         down_payment: { type: string }
         not_yet_due: { type: string }
         accepted_terms: { type: boolean }
+        acceptance_evidence_sha256: { type: string, description: Digest of the evidence of the taxpayer's acceptance when an officer requested the plan. }
         terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
         state: { type: string, enum: [draft, pending_approval, approved, activating, active, rejected, withdrawn] }
         maker: { type: string }

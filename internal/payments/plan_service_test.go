@@ -236,6 +236,84 @@ func TestPlanRequestOutsideBandGoesToBandedReview(t *testing.T) {
 	}
 }
 
+func TestPlanHardshipRequestAlwaysGoesToReview(t *testing.T) {
+	t.Parallel()
+	f := newPlanServiceFixture(t, "5000.00")
+	h := NewPlanHandler(f.svc)
+	owner := planOwner()
+	rec := planServiceHTTP(t, h, owner, http.MethodPost, PlansPath,
+		`{"track":"hardship","instalments":30,"method":"annuity","down_payment":"0.00","accepted_terms":true}`)
+	draft := decodePlanResponse(t, rec, http.StatusCreated)
+	if draft.Track != countrypack.PlanTrackHardship || draft.Instalments != 30 ||
+		draft.State != PlanStateDraft {
+		t.Fatalf("hardship draft = %+v", draft)
+	}
+	pending := submitPlanThroughHTTP(t, h, owner, draft.Reference)
+	if pending.State != PlanStatePendingApproval || pending.ApprovedBySystem ||
+		pending.DecidedBy != "" {
+		t.Fatalf("hardship submitted = %+v", pending)
+	}
+	if planOutboxCount(t, f.st, PlanApprovedType, draft.Reference) != 0 {
+		t.Fatal("hardship plan was approved without review")
+	}
+	var state string
+	err := f.st.QueryRow(t.Context(), `SELECT state FROM payments.approval
+		WHERE target_kind=$1 AND target_reference=$2`, planApprovalKind, draft.Reference).Scan(&state)
+	if err != nil || state != ApprovalOpen {
+		t.Fatalf("hardship review = %q, %v", state, err)
+	}
+}
+
+func TestPlanOfficerRequestRequiresEvidenceAndCannotApprove(t *testing.T) {
+	t.Parallel()
+	f := newPlanServiceFixture(t, "5000.00")
+	h := NewPlanHandler(f.svc)
+	officer := planOfficer()
+	missing := planServiceHTTP(t, h, officer, http.MethodPost, PlansPath,
+		`{"track":"standard","instalments":10,"method":"annuity","down_payment":"0.00"}`)
+	assertPlanProblem(t, missing, http.StatusUnprocessableEntity,
+		planAcceptanceEvidencePointer, planReasonEvidenceRequired)
+	malformed := planServiceHTTP(t, h, officer, http.MethodPost, PlansPath,
+		`{"track":"standard","instalments":10,"method":"annuity","down_payment":"0.00",`+
+			`"acceptance_evidence_sha256":"bad"}`)
+	assertPlanProblem(t, malformed, http.StatusUnprocessableEntity,
+		planAcceptanceEvidencePointer, planReasonEvidenceRequired)
+	if count := planRowCount(t, f.st, "payments.plan"); count != 0 {
+		t.Fatalf("refused officer requests wrote %d plans", count)
+	}
+	evidence := strings.Repeat("A", 64)
+	body := `{"track":"standard","instalments":10,"method":"annuity","down_payment":"0.00",` +
+		`"acceptance_evidence_sha256":"` + evidence + `"}`
+	rec := planServiceHTTP(t, h, officer, http.MethodPost, PlansPath, body)
+	draft := decodePlanResponse(t, rec, http.StatusCreated)
+	if draft.AcceptanceEvidenceSHA256 != strings.ToLower(evidence) ||
+		draft.Maker != officer.ID || !draft.AcceptedTerms {
+		t.Fatalf("officer draft = %+v", draft)
+	}
+	pending := submitPlanThroughHTTP(t, h, officer, draft.Reference)
+	if pending.State != PlanStatePendingApproval || pending.ApprovedBySystem {
+		t.Fatalf("officer submission = %+v", pending)
+	}
+	decisionPath := "/api/v1/plans/" + draft.Reference + "/decision"
+	maker := planServiceHTTP(t, h, officer, http.MethodPost, decisionPath,
+		`{"decision":"approve"}`)
+	assertPlanProblem(t, maker, http.StatusForbidden, planMakerPointer,
+		string(domain.ReasonMakerIsApprover))
+	approvedRec := planServiceHTTP(t, h, planSupervisor(), http.MethodPost, decisionPath,
+		`{"decision":"approve"}`)
+	approved := decodePlanResponse(t, approvedRec, http.StatusOK)
+	if approved.State != PlanStateActivating || approved.DecidedBy != "supervisor-1" ||
+		approved.AcceptanceEvidenceSHA256 != strings.ToLower(evidence) {
+		t.Fatalf("approved officer plan = %+v", approved)
+	}
+	readRec := planServiceHTTP(t, h, officer, http.MethodGet,
+		"/api/v1/plans/"+draft.Reference, "")
+	read := decodePlanResponse(t, readRec, http.StatusOK)
+	if read.AcceptanceEvidenceSHA256 != strings.ToLower(evidence) {
+		t.Fatalf("read officer plan = %+v", read)
+	}
+}
+
 func TestPlanReviewApprovalChecksMakerAndBandRole(t *testing.T) {
 	t.Parallel()
 	f := newPlanServiceFixture(t, "50000.00")

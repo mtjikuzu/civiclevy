@@ -2002,32 +2002,40 @@ A competing confirmation returns `409 payout_account_cooling_off`.
 ## Plan requests
 
 Use `POST /api/v1/taxpayer-accounts/{account}/plans` to save an eligible
-simulation as a `draft` plan. The request repeats the simulation inputs and
-must set `accepted_terms` to true; otherwise the answer is `422`
-`terms_not_accepted` at `/accepted_terms`. The plan pins the schedule, the
-covered liabilities and their amounts with the oldest due day first, the down
-payment and each covered liability's share of it, and the SHA-256 digest of
-the terms shown. A plan is refused with `409` `plan_already_active` when the
-account already has an active plan, or with the simulation's validation and
-eligibility reasons.
+simulation as a `draft` plan. The request repeats the simulation inputs. A
+taxpayer self-service request must set `accepted_terms` to true; otherwise the
+answer is `422` `terms_not_accepted` at `/accepted_terms`. A Payments officer
+requesting a plan for a taxpayer must instead send the SHA-256 digest of the
+evidence of the taxpayer's acceptance in `acceptance_evidence_sha256`; a
+missing or malformed digest answers `422` `evidence_required` at
+`/acceptance_evidence_sha256`. The plan records that digest and marks the
+terms accepted. The plan pins the schedule, the covered liabilities and their
+amounts with the oldest due day first, the down payment and each covered
+liability's share of it, and the SHA-256 digest of the terms shown. A plan is
+refused with `409` `plan_already_active` when the account already has an
+active plan, or with the simulation's validation and eligibility reasons.
 
 `GET /api/v1/plans/{plan}` returns one plan with its pinned cover, down
-payment shares and schedule to the owner, a mandated applicant or Payments
-staff; another applicant receives `404`.
+payment shares, schedule and any acceptance evidence digest to the owner, a
+mandated applicant or Payments staff; another applicant receives `404`.
 
 `POST /api/v1/plans/{plan}/submission` submits a draft. Inside the pack's
-self-service arrears and term band the system approves the plan itself,
-records it as approved by the system with no officer deciding, and publishes
-`plan_approved` with the full schedule as the contract. Outside the band the
-plan moves to `pending_approval` under a pinned banded review.
+self-service arrears and term band the system approves a taxpayer's standard
+request itself, records it as approved by the system with no officer deciding,
+and publishes `plan_approved` with the full schedule as the contract. Outside
+the band, on the `hardship` track whatever the amount, and for an officer
+request recorded with acceptance evidence, the plan moves to
+`pending_approval` under a pinned banded review. The `hardship` track uses the
+pack's longer term while the `standard` track keeps its shorter limit.
 
 `POST /api/v1/plans/{plan}/decision` approves or rejects a plan awaiting
 review. The officer must hold the next role pinned by the review band; the
-maker receives `403` `maker_is_approver` and another caller outside the role
-receives `403` `role_not_in_band`. Approval publishes `plan_approved`, while a
-rejection requires a reason at `/reason` and publishes `plan_rejected` with
-that reason. `POST /api/v1/plans/{plan}/withdrawal` cancels a draft or a plan
-awaiting review and closes any open review.
+requester, including the officer who requested the plan, receives `403`
+`maker_is_approver` and another caller outside the role receives `403`
+`role_not_in_band`. Approval publishes `plan_approved`, while a rejection
+requires a reason at `/reason` and publishes `plan_rejected` with that reason.
+`POST /api/v1/plans/{plan}/withdrawal` cancels a draft or a plan awaiting
+review and closes any open review.
 
 When approval leaves nothing to pay upfront the plan moves straight to
 `activating` and sends the pinned covered amounts and schedule to the ledger
