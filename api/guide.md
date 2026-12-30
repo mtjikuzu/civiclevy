@@ -488,6 +488,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `family_not_switched`
 - `payment_reference_conflict`
 - `payment_already_cleared`
+- `receipt_not_ready`
 - `backfill_incomplete`
 - `journal_lock_active`
 - `statement_already_loaded`
@@ -929,6 +930,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-parity-checks/{day}` | `get_api_v1_payment_parity_checks_day` |
 | GET | `/api/v1/payments/{payment}` | `get_api_v1_payments_payment` |
 | POST | `/api/v1/payments/{payment}/cancellation` | `post_api_v1_payments_payment_cancellation` |
+| GET | `/api/v1/payment-receipts/{receipt}` | `get_api_v1_payment_receipts_receipt` |
+| GET | `/api/v1/payment-receipts/{receipt}/verification` | `get_api_v1_payment_receipts_receipt_verification` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | GET | `/api/v1/payment-references/{reference}` | `get_api_v1_payment_references_reference` |
 | POST | `/api/v1/tills` | `post_api_v1_tills` |
@@ -2552,6 +2555,26 @@ references for matching totals. A check can therefore be `different` even
 when the difference is zero. The job raises an alert for a new or changed
 discrepancy and rechecks its references on subsequent runs. It leaves both
 sources unchanged.
+
+## Payment receipts
+
+Once the ledger has answered every part of a payment, Payments issues one
+signed receipt with its number, payment reference number, channel, value day,
+amount and allocation by liability. A payment held in suspense gets a receipt
+that says it is unallocated and names no taxpayer account. The receipt row
+never changes. `GET /api/v1/payment-receipts/{receipt}` accepts a payment
+reference or the issued receipt number and returns the receipt, or its PDF
+document with `Accept: application/pdf`. A payment whose parts are still
+pending answers `409` with `receipt_not_ready`, an unknown reference answers
+`404`, and Payments staff roles may read it.
+
+`GET /api/v1/payment-receipts/{receipt}/verification` is an anonymous,
+rate-limited check of a receipt number or payment reference. It confirms the
+receipt number, the amount, the value day and that the document digest matches,
+and answers the payment's current state. A payment later reversed by a verified
+problem verifies as genuine and `reversed` with the day of the reversal. An
+altered stored receipt or invalid proof answers `valid` false with no receipt
+facts. Unknown references answer `404` and the public lookup's limits apply.
 
 ## Cashier sessions
 

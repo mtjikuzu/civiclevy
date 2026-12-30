@@ -19,15 +19,26 @@ const (
 	paymentsLedgerOutcomeDestinationID = "payments-ledger-outcomes"
 )
 
-func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypack.Pack,
-	ledger paymentsmodule.LedgerFacts, registry paymentsmodule.RegistryFacts,
-	filing paymentsmodule.FilingFacts, enrichment paymentsmodule.Enrichment,
-) map[string]paymentsmodule.InstructionAnswerHandler {
-	handlers := paymentsmodule.RefundAnswerHandlersWithEnrichment(ledger, c, pack, registry, filing, enrichment)
-	for message, handler := range paymentsmodule.PlanAnswerHandlers(st, c) {
+type paymentsInstructionDeps struct {
+	store      *store.Store
+	clock      clock.Clock
+	pack       *countrypack.Pack
+	ledger     paymentsmodule.LedgerFacts
+	registry   paymentsmodule.RegistryFacts
+	filing     paymentsmodule.FilingFacts
+	enrichment paymentsmodule.Enrichment
+	signer     paymentsmodule.PaymentReceiptSigner
+	taxpayers  paymentsmodule.PaymentReceiptTaxpayers
+}
+
+func paymentsInstructionHandlers(deps paymentsInstructionDeps) map[string]paymentsmodule.InstructionAnswerHandler {
+	handlers := paymentsmodule.RefundAnswerHandlersWithEnrichment(
+		deps.ledger, deps.clock, deps.pack, deps.registry, deps.filing, deps.enrichment)
+	for message, handler := range paymentsmodule.PlanAnswerHandlers(deps.store, deps.clock) {
 		handlers[message] = handler
 	}
-	for message, handler := range paymentsmodule.PaymentAnswerHandlers(c) {
+	for message, handler := range paymentsmodule.PaymentAnswerHandlers(
+		deps.clock, deps.pack, deps.signer, deps.taxpayers) {
 		handlers[message] = handler
 	}
 	return handlers
@@ -36,9 +47,10 @@ func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypa
 // paymentsLedgerOutcomeDestination consumes the ledger's outcome events for
 // cleared payment parts.
 func paymentsLedgerOutcomeDestination(st *store.Store, pack *countrypack.Pack,
-	c clock.Clock,
+	c clock.Clock, signer paymentsmodule.PaymentReceiptSigner,
+	taxpayers paymentsmodule.PaymentReceiptTaxpayers,
 ) delivery.Destination {
-	consumer := paymentsmodule.NewPaymentOutcomeConsumer(st, pack, c)
+	consumer := paymentsmodule.NewPaymentOutcomeConsumer(st, pack, c, signer, taxpayers)
 	return delivery.Destination{
 		ID: paymentsLedgerOutcomeDestinationID,
 		Subscriptions: []delivery.Subscription{
@@ -67,12 +79,8 @@ func paymentsLedgerOutcomeDestination(st *store.Store, pack *countrypack.Pack,
 }
 
 // paymentsInstructionDestination consumes Accounting's answers to Payments instructions.
-func paymentsInstructionDestination(st *store.Store, c clock.Clock, pack *countrypack.Pack,
-	ledger paymentsmodule.LedgerFacts, registry paymentsmodule.RegistryFacts,
-	filing paymentsmodule.FilingFacts, enrichment paymentsmodule.Enrichment,
-) delivery.Destination {
-	consumer := paymentsmodule.NewAnswerConsumer(st, c,
-		paymentsInstructionHandlers(st, c, pack, ledger, registry, filing, enrichment))
+func paymentsInstructionDestination(deps paymentsInstructionDeps) delivery.Destination {
+	consumer := paymentsmodule.NewAnswerConsumer(deps.store, deps.clock, paymentsInstructionHandlers(deps))
 	return delivery.Destination{
 		ID: paymentsInstructionDestinationID,
 		Subscriptions: []delivery.Subscription{

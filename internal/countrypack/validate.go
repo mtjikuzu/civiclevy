@@ -1033,6 +1033,27 @@ func checkCredentialLinksAndTypes(c CredentialPolicy) error {
 	if err := checkCredentialTypes(c.DeregistrationTypes, "credential.deregistrationTypes"); err != nil {
 		return err
 	}
+	if err := checkReceiptCredentialFamilies(c); err != nil {
+		return err
+	}
+	// Version 4-M fits 62 bytes in byte mode. Allow for the serial separator
+	// and the 16 hexadecimal digits appended to each configured prefix.
+	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.RefundSerialPrefix),
+		len(c.DeregistrationSerialPrefix), len(c.FactOfFilingReceiptSerialPrefix),
+		len(c.FilingReceiptSerialPrefix), len(c.PaymentReceiptSerialPrefix))
+	if len(c.VerificationBaseURL())+longest+17 > 62 {
+		return invalid("credential.statusListURL", "verification link exceeds QR capacity")
+	}
+	if !editionPattern.MatchString(c.RefundSerialPrefix) {
+		return invalid("credential.refundSerialPrefix", reasonSerialPrefix)
+	}
+	if err := checkCredentialTypes(c.RefundTypes, "credential.refundTypes"); err != nil {
+		return err
+	}
+	return checkCredentialTypes(c.NoticeTypes, "credential.noticeTypes")
+}
+
+func checkReceiptCredentialFamilies(c CredentialPolicy) error {
 	if !editionPattern.MatchString(c.FactOfFilingReceiptSerialPrefix) {
 		return invalid("credential.factOfFilingReceiptSerialPrefix", reasonSerialPrefix)
 	}
@@ -1045,20 +1066,10 @@ func checkCredentialLinksAndTypes(c CredentialPolicy) error {
 	if err := checkCredentialTypes(c.FilingReceiptTypes, "credential.filingReceiptTypes"); err != nil {
 		return err
 	}
-	// Version 4-M fits 62 bytes in byte mode. Allow for the serial separator
-	// and the 16 hexadecimal digits appended to each configured prefix.
-	longest := max(len(c.RegistrationSerialPrefix), len(c.TaxTypeSerialPrefix), len(c.NoticeSerialPrefix), len(c.RefundSerialPrefix),
-		len(c.DeregistrationSerialPrefix), len(c.FactOfFilingReceiptSerialPrefix), len(c.FilingReceiptSerialPrefix))
-	if len(c.VerificationBaseURL())+longest+17 > 62 {
-		return invalid("credential.statusListURL", "verification link exceeds QR capacity")
+	if !editionPattern.MatchString(c.PaymentReceiptSerialPrefix) {
+		return invalid("credential.paymentReceiptSerialPrefix", reasonSerialPrefix)
 	}
-	if !editionPattern.MatchString(c.RefundSerialPrefix) {
-		return invalid("credential.refundSerialPrefix", reasonSerialPrefix)
-	}
-	if err := checkCredentialTypes(c.RefundTypes, "credential.refundTypes"); err != nil {
-		return err
-	}
-	return checkCredentialTypes(c.NoticeTypes, "credential.noticeTypes")
+	return checkCredentialTypes(c.PaymentReceiptTypes, "credential.paymentReceiptTypes")
 }
 
 func checkCredentialTypes(types []string, setting string) error {

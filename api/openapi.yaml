@@ -83,6 +83,7 @@ info:
     - `mode_sunset`
     - `payment_reference_conflict`
     - `payment_already_cleared`
+    - `receipt_not_ready`
     - `till_already_open`
     - `cashier_has_open_till`
     - `till_not_open`
@@ -9703,6 +9704,118 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-receipts/{receipt}:
+    parameters:
+      - name: receipt
+        in: path
+        required: true
+        description: Payment reference or the issued payment receipt number.
+        schema: { type: string }
+        example: payment-example-1
+    get:
+      operationId: get_api_v1_payment_receipts_receipt
+      tags: [Payments]
+      summary: Read one payment receipt and its document
+      description: Returns the signed payment receipt issued once the ledger answered every payment part, or the PDF document with Accept application/pdf. A payment reference or issued receipt number identifies it. A payment whose ledger answer is incomplete answers 409 receipt_not_ready; an unknown reference answers 404 not_found. Payments staff roles may read it and other authenticated callers receive 403 role_missing.
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff roles read a payment receipt and its document.
+      responses:
+        '200':
+          description: Payment receipt or its PDF document
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentReceipt' }
+              example:
+                number: payment-receipt-000001
+                payment_reference: payment-example-1
+                reference_number: RF61EXV00018
+                channel: bank_transfer
+                value_date: '2026-12-15'
+                amount: '125.25'
+                currency: example
+                allocated: true
+                allocations:
+                  - { liability_reference: LIAB-1, component: TAXLB, amount: '125.25' }
+                state: cleared
+                serial: CLPAYRECEIPT-0123456789ABCDEF
+                document_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                issued_at: '2026-12-15T12:05:00Z'
+                credential: header.payload.signature
+            application/pdf:
+              schema: { type: string, format: binary }
+              example: '%PDF-1.7'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payment-receipts/{receipt}/verification:
+    parameters:
+      - name: receipt
+        in: path
+        required: true
+        description: Receipt number printed on the receipt, or its payment reference.
+        schema: { type: string }
+        example: payment-receipt-000001
+      - name: document_sha256
+        in: query
+        required: false
+        description: Lowercase hexadecimal SHA-256 of the receipt document being checked.
+        schema: { type: string, pattern: '^[0-9a-f]{64}$' }
+        example: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+    get:
+      operationId: get_api_v1_payment_receipts_receipt_verification
+      tags: [Payments]
+      summary: Verify a payment receipt in public
+      description: Anonymous, rate-limited check that confirms the receipt signature, the receipt number, the amount, the value date and the document digest, and answers the payment's current state. A reversed payment verifies as genuine and reversed with the day of the reversal. An altered stored receipt or invalid proof answers valid false with no facts. Unknown references answer 404 and the public lookup's per-client and overall limits apply.
+      security: []
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: false
+        description: Anonymous public payment receipt verification under the pack's public lookup rate limits; returns only the signed receipt facts and the payment's current state.
+      responses:
+        '200':
+          description: Verification result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentReceiptVerification' }
+              example:
+                valid: true
+                signature_valid: true
+                status: valid
+                state: cleared
+                number: payment-receipt-000001
+                payment_reference: payment-example-1
+                reference_number: RF61EXV00018
+                channel: bank_transfer
+                value_date: '2026-12-15'
+                amount: '125.25'
+                currency: example
+                allocated: true
+                allocations:
+                  - { liability_reference: LIAB-1, component: TAXLB, amount: '125.25' }
+                document_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429':
+          description: Client or overall limit reached.
+          headers:
+            Retry-After:
+              description: Seconds until another verification may be attempted.
+              schema: { type: integer }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payment-orders:
     post:
       operationId: post_api_v1_payment_orders
@@ -21106,7 +21219,7 @@ components:
       properties:
         reference: { type: string, description: 'Stable reference of the recorded payment, also the base of its evidence part references.' }
         payment_reference: { type: string, description: 'Payment reference number of the order the payment settles, empty when it matches no order.' }
-        state: { type: string, enum: [received, cleared, cancelled] }
+        state: { type: string, enum: [received, cleared, cancelled, reversed] }
         channel: { type: string, description: Payment channel that received the money. }
         bank_account: { type: string, description: Bank account that settles the payment. }
         value_on: { type: string, format: date, description: Bank value day of the payment. }
@@ -21161,6 +21274,56 @@ components:
         sunset_day: { type: string, format: date, description: Begins the first day the channel is no longer in effect. }
         replaces: { type: string, description: Code of the channel this replacement follows. }
         state: { type: string, enum: [in_effect, not_yet_in_effect, ended] }
+    PaymentReceipt:
+      type: object
+      required: [number, payment_reference, reference_number, channel, value_date, amount, currency, allocated, allocations, state, serial, document_sha256, issued_at, credential]
+      properties:
+        number: { type: string, description: Issued receipt number printed on the receipt and used for verification. }
+        payment_reference: { type: string, description: Reference of the recorded payment the receipt covers. }
+        reference_number: { type: string, description: 'Payment reference number of the order the payment settles, empty when it matches no order.' }
+        channel: { type: string, description: Payment channel that received the money. }
+        value_date: { type: string, format: date, description: Bank value day of the payment. }
+        amount: { type: string, description: Amount at the pack scale. }
+        currency: { type: string }
+        allocated: { type: boolean, description: 'False when the money is held in suspense and the receipt says it is unallocated.' }
+        allocations:
+          type: array
+          description: Allocation by liability the ledger recorded, empty when the payment is unallocated.
+          items: { $ref: '#/components/schemas/PaymentReceiptAllocation' }
+        state: { type: string, enum: [cleared, reversed], description: 'Current state of the payment the receipt covers.' }
+        reversed_on: { type: string, format: date, description: 'Local day a verified problem reversed the payment.' }
+        serial: { type: string, description: Credential serial of the signed receipt. }
+        document_sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 digest of the signed receipt document. }
+        issued_at: { type: string, format: date-time }
+        credential: { type: string, description: Compact JOSE proof of the receipt facts. }
+    PaymentReceiptAllocation:
+      type: object
+      required: [liability_reference, component, amount]
+      properties:
+        liability_reference: { type: string }
+        component: { type: string }
+        amount: { type: string, description: Amount at the pack scale. }
+    PaymentReceiptVerification:
+      type: object
+      required: [valid, signature_valid]
+      properties:
+        valid: { type: boolean, description: True when the signature and stored receipt facts match. }
+        signature_valid: { type: boolean, description: True when the receipt proof verifies. }
+        status: { type: string, enum: [valid, reversed], description: 'valid for a standing payment, reversed once a verified problem reversed it.' }
+        state: { type: string, enum: [cleared, reversed], description: 'Current state of the payment the receipt covers.' }
+        reversed_on: { type: string, format: date, description: 'Local day of the reversal when the payment is reversed.' }
+        number: { type: string }
+        payment_reference: { type: string }
+        reference_number: { type: string }
+        channel: { type: string }
+        value_date: { type: string, format: date }
+        amount: { type: string }
+        currency: { type: string }
+        allocated: { type: boolean }
+        allocations:
+          type: array
+          items: { $ref: '#/components/schemas/PaymentReceiptAllocation' }
+        document_sha256: { type: string }
     PayPaymentOrderRequest:
       type: object
       required: [channel, bank_account, value_date]
@@ -21329,6 +21492,7 @@ components:
         - mode_sunset
         - payment_reference_conflict
         - payment_already_cleared
+        - receipt_not_ready
         - till_already_open
         - cashier_has_open_till
         - till_not_open

@@ -91,7 +91,7 @@ func receiptLines(doc ReceiptDocument, reference, serial, title, link string) []
 		{"P", "Filed at: " + subject.FiledAt, 14, 490},
 		{"P", "Filed on: " + subject.FiledOn, 14, 465},
 		{"P", "Digest: " + subject.Digest, 10, 440},
-		{"H2", "Verify this document", 19, 381},
+		{"H2", verifyDocumentHeading, 19, 381},
 		{"P", "Scan the QR code or open the link to check this filing receipt.", 12, 352},
 		{pdfLinkTag, link, 10, 316},
 	}

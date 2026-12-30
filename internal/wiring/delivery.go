@@ -142,7 +142,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 	if err != nil {
 		return nil, fmt.Errorf("configure accounting receiver: %w", err)
 	}
-	if err := registerModuleDestinations(registry, st, c, pack, moduleStores); err != nil {
+	if err := registerModuleDestinations(registry, st, c, pack, moduleStores, signer); err != nil {
 		return nil, err
 	}
 	credentialConsumer := registration.NewCredentialConsumer(st, c, signer, pack)
@@ -202,6 +202,7 @@ func buildEventDeliveryWithModules(st *store.Store, moduleStores deliveryModuleS
 
 func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 	c clock.Clock, pack *countrypack.Pack, moduleStores deliveryModuleStores,
+	signer *credential.Signer,
 ) error {
 	if moduleStores.accounting != nil {
 		if err := registry.Register(accountingRegistrationView(moduleStores.accounting, moduleStores.registrations, pack)); err != nil {
@@ -214,7 +215,7 @@ func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 		}
 	}
 	if moduleStores.payments != nil {
-		if err := registerPaymentsDestinations(registry, moduleStores, c, pack); err != nil {
+		if err := registerPaymentsDestinations(registry, moduleStores, c, pack, signer); err != nil {
 			return err
 		}
 	}
@@ -222,7 +223,7 @@ func registerModuleDestinations(registry *delivery.Registry, st *store.Store,
 }
 
 func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deliveryModuleStores,
-	c clock.Clock, pack *countrypack.Pack,
+	c clock.Clock, pack *countrypack.Pack, signer *credential.Signer,
 ) error {
 	if err := registry.Register(paymentsLiabilityFactDestination(moduleStores.payments, pack, c)); err != nil {
 		return fmt.Errorf("configure Payments liability facts: %w", err)
@@ -234,15 +235,21 @@ func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deli
 		}
 	}
 	ledger := NewLedgerFacts(moduleStores.accounting, pack)
-	if err := registry.Register(paymentsLedgerOutcomeDestination(moduleStores.payments, pack, c)); err != nil {
+	receiptSigner := PaymentReceiptSigner(signer)
+	receiptTaxpayers := PaymentReceiptTaxpayers(paymentsRegistry)
+	if err := registry.Register(paymentsLedgerOutcomeDestination(
+		moduleStores.payments, pack, c, receiptSigner, receiptTaxpayers)); err != nil {
 		return fmt.Errorf("configure Payments ledger outcomes: %w", err)
 	}
 	if err := registry.Register(refundFlagDestination(moduleStores.payments, pack, c, ledger)); err != nil {
 		return fmt.Errorf("configure Payments refund flags: %w", err)
 	}
 	filingFacts := NewFilingFacts(moduleStores.filing)
-	if err := registry.Register(paymentsInstructionDestination(moduleStores.payments, c, pack,
-		ledger, paymentsRegistry, filingFacts, moduleStores.enrichment)); err != nil {
+	if err := registry.Register(paymentsInstructionDestination(paymentsInstructionDeps{
+		store: moduleStores.payments, clock: c, pack: pack, ledger: ledger,
+		registry: paymentsRegistry, filing: filingFacts, enrichment: moduleStores.enrichment,
+		signer: receiptSigner, taxpayers: receiptTaxpayers,
+	})); err != nil {
 		return fmt.Errorf("configure Payments instructions: %w", err)
 	}
 	if err := registry.Register(paymentsRefundAuditDestination(moduleStores.payments, c, pack)); err != nil {

@@ -88,7 +88,7 @@ func TestParityTenPartsLessOneReversal(t *testing.T) {
 	}
 	event := outcomeEvent(PaymentReversedAction, part, fmt.Sprintf(`{"schema_id":"PaymentReversed","schema_version":1,
 		"payment_reference":%q,"journal_reference":"journal-example"}`, part))
-	consumer := NewPaymentOutcomeConsumer(job.Store, job.Pack, job.Clock)
+	consumer := NewPaymentOutcomeConsumer(job.Store, job.Pack, job.Clock, nil, nil)
 	consumeOutcome(t, consumer, event)
 	consumeOutcome(t, consumer, event)
 	ledger.totals.Received = ReceiptTotal{Count: 10, Sum: "1252.50"}

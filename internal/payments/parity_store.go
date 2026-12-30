@@ -10,14 +10,15 @@ import (
 func nextLocalDay(ctx context.Context, tx pgx.Tx, first time.Time, today string) (time.Time, error) {
 	var day time.Time
 	err := tx.QueryRow(ctx, `SELECT least($2::text::date,
-		(SELECT min(value_on) FROM payments.payment WHERE state='cleared' AND value_on >= $1::date),
+		(SELECT min(value_on) FROM payments.payment
+		 WHERE state IN ('cleared','reversed') AND value_on >= $1::date),
 		(SELECT min(day) FROM payments.parity_check WHERE day >= $1::date))`, first, today).Scan(&day)
 	return day, err
 }
 
 const parityPartSource = ` FROM payments.payment p
 	JOIN payments.payment_part_outcome o ON o.payment_reference=p.reference
-	WHERE p.state='cleared' AND p.value_on=$1::text::date`
+	WHERE p.state IN ('cleared','reversed') AND p.value_on=$1::text::date`
 
 func loadParityParts(ctx context.Context, tx pgx.Tx, day string) (map[string]parityParts, error) {
 	rows, err := tx.Query(ctx, `SELECT p.bank_account,count(*), count(o.reversal_journal),

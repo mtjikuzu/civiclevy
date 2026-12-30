@@ -82,7 +82,7 @@ func TestParityEvidenceKeepsKindsAndSortsEachSide(t *testing.T) {
 func TestParityRejectsMalformedReversals(t *testing.T) {
 	t.Parallel()
 	pack, c := paymentTestPack(t)
-	consumer := NewPaymentOutcomeConsumer(&Store{}, pack, c)
+	consumer := NewPaymentOutcomeConsumer(&Store{}, pack, c, nil, nil)
 	for _, raw := range []string{"{", "{}", `{"schema_id":"PaymentReversed","schema_version":1,"payment_reference":"another","journal_reference":"example"}`} {
 		event := outcomeEvent(PaymentReversedAction, "part", raw)
 		if err := consumer.Consume(t.Context(), event); !errors.Is(err, domain.ErrMalformedPayload) {

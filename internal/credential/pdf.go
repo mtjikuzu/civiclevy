@@ -57,7 +57,10 @@ type certificateLine struct {
 	size, y   int
 }
 
-const pdfLinkTag = "Link"
+const (
+	pdfLinkTag            = "Link"
+	verifyDocumentHeading = "Verify this document"
+)
 
 func certificateLines(doc Document, serial, link, title string) []certificateLine {
 	subject := doc.CredentialSubject
@@ -103,7 +106,7 @@ func certificateLines(doc Document, serial, link, title string) []certificateLin
 		}
 	}
 	return append(lines,
-		certificateLine{"H2", "Verify this document", 19, 381},
+		certificateLine{"H2", verifyDocumentHeading, 19, 381},
 		certificateLine{"P", "Scan the QR code or open the link to check the signature and current status.", 12, 352},
 		certificateLine{pdfLinkTag, link, 12, 316})
 }
