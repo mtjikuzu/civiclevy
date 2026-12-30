@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	approvalTestRefundKind = "refund_claim"
+	approvalTestRefundKind = "refund"
 	approvalTestTarget     = "RC-1"
 	approvalTestMaker      = "maker"
 	approvalTestSnapshot   = "60000.00"

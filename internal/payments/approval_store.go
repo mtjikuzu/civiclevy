@@ -35,6 +35,26 @@ func loadApprovalForUpdate(ctx context.Context, tx pgx.Tx, id int64) (Approval, 
 		approvalTable+` WHERE id = $1 FOR UPDATE`, id))
 }
 
+func lockApprovalByTarget(ctx context.Context, tx pgx.Tx, kind, target string) (Approval, pinnedApproval, error) {
+	return scanApproval(tx.QueryRow(ctx, `SELECT `+approvalColumns+` FROM `+
+		approvalTable+` WHERE target_kind = $1 AND target_reference = $2 FOR UPDATE`, kind, target))
+}
+
+func loadApprovalByTarget(ctx context.Context, db store.DBTX, kind, target string) (Approval, pinnedApproval, error) {
+	return scanApproval(db.QueryRow(ctx, `SELECT `+approvalColumns+` FROM `+
+		approvalTable+` WHERE target_kind = $1 AND target_reference = $2`, kind, target))
+}
+
+func reopenApproval(ctx context.Context, tx pgx.Tx, id int64, maker domain.PrincipalID) error {
+	tag, err := tx.Exec(ctx, `UPDATE `+approvalTable+`
+		SET state = $2, closed_at = NULL, maker = $3
+		WHERE id = $1 AND state = $4`, id, ApprovalOpen, maker, ApprovalClosed)
+	if err == nil && tag.RowsAffected() != 1 {
+		return approvalClosed()
+	}
+	return err
+}
+
 func scanApproval(row pgx.Row) (Approval, pinnedApproval, error) {
 	var review Approval
 	var raw []byte

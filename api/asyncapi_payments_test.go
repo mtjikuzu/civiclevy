@@ -100,12 +100,12 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 	messages := []paymentMessage{
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PayoutAccountChangedAction, paymentsmodule.SchemaPayoutAccountChanged},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.TouristClaimIssuedAction, paymentsmodule.SchemaTouristClaimIssued},
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentcontract.ActionPaymentCleared, paymentcontract.SchemaPaymentCleared},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PaymentOrderIssuedAction, paymentsmodule.SchemaPaymentOrderIssued},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundAuditReferredAction, paymentsmodule.SchemaRefundAuditReferred},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanApprovedAction, paymentsmodule.SchemaPlanApproved},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanRejectedAction, paymentsmodule.SchemaPlanRejected},
-		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "instructions", "receive", accountingcontract.Source, accountingcontract.ActionInstructionRefused, accountingcontract.SchemaInstructionRefused},
 	}
 	schemas := paymentcontract.Schemas()

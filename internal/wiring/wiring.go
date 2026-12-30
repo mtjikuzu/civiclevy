@@ -394,6 +394,8 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 		server.WithRoute(paymentsmodule.RefundRiskScorePath, refunds),
 		server.WithRoute(paymentsmodule.TaxpayerRefundClaimsPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimWithdrawalPath, refunds),
+		server.WithRoute(paymentsmodule.RefundClaimRecommendationPath, refunds),
+		server.WithRoute(paymentsmodule.RefundClaimDecisionPath, refunds),
 	}
 }
 

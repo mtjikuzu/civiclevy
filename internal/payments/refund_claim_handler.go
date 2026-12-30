@@ -2,12 +2,16 @@ package payments
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/approval"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -67,6 +71,10 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 	mux.Handle(TaxpayerRefundClaimsPath, s.guard(http.MethodGet, listAccess, s.list), httproute.GET(listAccess))
 	mux.Handle(RefundRiskScorePath, s.guardRiskScore(s.getRiskScore), httproute.GET(refundRiskScoreAccess))
 	mux.Handle(RefundClaimWithdrawalPath, s.guardWithdrawal(withdrawalAccess, s.withdraw), httproute.POST(withdrawalAccess))
+	mux.Handle(RefundClaimRecommendationPath, s.commandGuard(http.MethodPost, s.handleRecommend),
+		httproute.POST(refundRecommendationAccess(pack)))
+	mux.Handle(RefundClaimDecisionPath, s.commandGuard(http.MethodPost, s.handleDecision),
+		httproute.POST(refundDecisionAccess(pack)))
 	return mux
 }
 
@@ -89,6 +97,52 @@ func (s refundClaims) guardRiskScore(next refundEndpoint) http.HandlerFunc {
 			next(w, r, actor)
 		}
 	}
+}
+
+func refundRecommendationAccess(pack *countrypack.Pack) httproute.Access {
+	roles := []string{RoleRefundOfficer}
+	if pack != nil && len(pack.Permissions[PermissionMakeRefundDecision]) > 0 {
+		roles = append([]string(nil), pack.Permissions[PermissionMakeRefundDecision]...)
+	}
+	return httproute.Access{
+		Roles: roles, Ownership: accessNone, Office: accessNone, RequiresPrincipal: true,
+		Description: "A refund officer records a recommendation on a reserved or verifying claim and opens its banded approval review.",
+	}
+}
+
+func refundDecisionAccess(pack *countrypack.Pack) httproute.Access {
+	return httproute.Access{
+		Roles: refundApprovalRoles(pack), Ownership: accessNone, Office: accessNone,
+		SeparationOfDuty: true, RequiresPrincipal: true,
+		Description: "An officer whose role satisfies the current level of the pinned refund approval chain decides the claim. The maker receives 403 maker_is_approver.",
+	}
+}
+
+func refundApprovalRoles(pack *countrypack.Pack) []string {
+	if pack == nil {
+		return nil
+	}
+	review, err := pack.PaymentsApproval(refundApprovalKind)
+	if err != nil {
+		return nil
+	}
+	var roles []string
+	add := func(levels []approval.Level) {
+		for _, level := range levels {
+			if !slices.Contains(roles, level.Role) {
+				roles = append(roles, level.Role)
+			}
+		}
+	}
+	if review.Schedule.Bands != nil {
+		for _, band := range review.Schedule.Bands {
+			add(band.Chain)
+		}
+	} else {
+		add(review.Schedule.Chain)
+	}
+	slices.Sort(roles)
+	return roles
 }
 
 type refundEndpoint func(http.ResponseWriter, *http.Request, auth.Principal)
@@ -128,6 +182,24 @@ func (s refundClaims) guardWith(method string, access httproute.Access,
 	}
 }
 
+func (s refundClaims) commandGuard(method string, next refundEndpoint) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		actor, _ := auth.PrincipalFrom(r.Context())
+		switch {
+		case r.Method != method:
+			w.Header().Set("Allow", method)
+			api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		case actor.ID == "":
+			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
+		case s.db == nil || s.clock == nil || s.pack == nil || s.writer == nil:
+			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
+		default:
+			next(w, r, actor)
+		}
+	}
+}
+
 func (s refundClaims) create(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
 	var req RefundClaimRequest
 	var body bytes.Buffer
@@ -160,7 +232,7 @@ func (s refundClaims) create(w http.ResponseWriter, r *http.Request, actor auth.
 }
 
 func (s refundClaims) get(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
-	claim, err := s.read(r.Context(), actor, r.PathValue("claim"))
+	claim, err := s.read(r.Context(), actor, r.PathValue(refundClaimPathParam))
 	if err != nil {
 		api.WriteErrorProblem(w, r, s.refuse(r.Context(), actor, true, err))
 		return
@@ -194,4 +266,52 @@ func (s refundClaims) withdraw(w http.ResponseWriter, r *http.Request, actor aut
 		}
 		writePayoutJSON(w, http.StatusOK, claim)
 	})).ServeHTTP(w, r)
+}
+
+func (s refundClaims) handleRecommend(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	var req RefundRecommendationRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	claim, err := s.recommend(r.Context(), actor, r.PathValue(refundClaimPathParam), req)
+	if err != nil {
+		writePayoutError(w, r, s.refuseDecision(r.Context(), actor,
+			r.PathValue(refundClaimPathParam), refundClaimRecommendedAction, err))
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, claim)
+}
+
+func (s refundClaims) handleDecision(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	var req RefundDecisionRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	claim, err := s.decide(r.Context(), actor, r.PathValue(refundClaimPathParam), req)
+	if err != nil {
+		writePayoutError(w, r, s.refuseDecision(r.Context(), actor,
+			r.PathValue(refundClaimPathParam), RefundClaimDecidedAction, err))
+		return
+	}
+	writePayoutJSON(w, http.StatusOK, claim)
+}
+
+func (s refundClaims) refuseDecision(ctx context.Context, actor auth.Principal,
+	target, purpose string, cause error,
+) error {
+	reason, err := refusalReason(cause)
+	if err != nil {
+		return err
+	}
+	event := refundEvent(ctx, actor)
+	event.Target, event.Reason, event.Purpose = target, reason, purpose
+	writeErr := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return s.writer.RecordActionFailed(ctx, tx, event)
+	})
+	if writeErr != nil {
+		return writeErr
+	}
+	return cause
 }

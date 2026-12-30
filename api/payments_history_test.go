@@ -102,6 +102,7 @@ func TestPaymentsRouteHistoryGuardNamesMissingRoute(t *testing.T) {
 func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[string]bool {
 	t.Helper()
 	changes := sync.OnceValue(func() bool { return observePayoutDisputeHistory(t) })
+	refundApproval := sync.OnceValue(func() bool { return observeRefundApprovalHistory(t) })
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                    cashOfficePaymentHistoryScenario,
 		"POST /api/v1/tourist-claims":                          observeTouristClaimHistory,
@@ -115,6 +116,8 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/agency-claims/{}/decision":               observeAgencyClaimDecisionHistory,
 		"POST /api/v1/taxpayer-accounts/{}/refund-claims":      observeRefundClaimHistory,
 		"POST /api/v1/refund-claims/{}/withdrawal":             observeRefundClaimWithdrawalHistory,
+		"POST /api/v1/refund-claims/{}/recommendation":         func(*testing.T) bool { return refundApproval() },
+		"POST /api/v1/refund-claims/{}/decision":               func(*testing.T) bool { return refundApproval() },
 		"POST /api/v1/payout-accounts/{}/dispute":              func(*testing.T) bool { return changes() },
 		"POST /api/v1/payout-accounts/{}/suspension-lift":      func(*testing.T) bool { return changes() },
 		"POST /api/v1/tills":                                   tillCreateHistoryScenario,
@@ -405,6 +408,37 @@ func observePayoutDisputeHistory(t *testing.T) bool {
 	return disputes == 1 && lifts == 1
 }
 
+func observeRefundApprovalHistory(t *testing.T) bool {
+	t.Helper()
+	env, payout := newRefundEnv(t)
+	postRefundAssessment(t, env, "FREE", -40000, refundDay, false)
+	claim := submitRefund(t, env, payout)
+	dispatchRefund(t, env)
+	recommend := payoutHistoryRequest(t, env, "refund-officer",
+		"/api/v1/refund-claims/"+claim.Reference+"/recommendation",
+		`{"rationale":"The credit is refundable."}`, http.StatusOK)
+	var view paymentsmodule.RefundClaim
+	if err := json.Unmarshal([]byte(recommend), &view); err != nil || view.State != "pending_approval" {
+		t.Fatalf("recommendation = %s", recommend)
+	}
+	decision := payoutHistoryRequest(t, env, "refund-approver",
+		"/api/v1/refund-claims/"+claim.Reference+"/decision",
+		`{"decision":"approve","rationale":"Amount checked."}`, http.StatusOK)
+	if err := json.Unmarshal([]byte(decision), &view); err != nil || view.State != "approved" {
+		t.Fatalf("decision = %s", decision)
+	}
+	var recommended, decided int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE action = 'refund_claim_recommended'),
+		count(*) FILTER (WHERE action = 'refund_claim_approved')
+		FROM history_record WHERE target_kind = 'refund_claim' AND target = $1`, claim.Reference).
+		Scan(&recommended, &decided)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return recommended == 1 && decided == 1
+}
+
 func observePayoutAccountThirdPartyApprovalHistory(t *testing.T) bool {
 	t.Helper()
 	env := newTestEnv(t, map[string]auth.Principal{
@@ -455,9 +489,12 @@ func payoutHistoryRequest(t *testing.T, env *testEnv, token, path, body string, 
 func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 	t.Helper()
 	env := newTestEnv(t, map[string]auth.Principal{
-		"owner":   {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
-		"maker":   {ID: "principal-maker", Roles: []auth.Role{"payments_officer"}},
-		"checker": {ID: "principal-checker", Roles: []auth.Role{"payments_officer"}},
+		"owner":           {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
+		"maker":           {ID: "principal-maker", Roles: []auth.Role{"payments_officer"}},
+		"checker":         {ID: "principal-checker", Roles: []auth.Role{"payments_officer"}},
+		"refund-officer":  {ID: "principal-refund-officer", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
+		"refund-approver": {ID: "principal-refund-approver", Roles: []auth.Role{paymentsmodule.RoleRefundApprover}},
+		"supervisor":      {ID: "principal-supervisor", Roles: []auth.Role{"supervisor"}},
 	})
 	seedPaymentTaxpayer(t, env)
 

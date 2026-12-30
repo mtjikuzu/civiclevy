@@ -169,6 +169,13 @@ func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string
 		if err != nil {
 			return err
 		}
+		if c.State == refundPendingApproval {
+			progress, err := s.approvalProgressFor(ctx, tx, c.Reference)
+			if err != nil {
+				return err
+			}
+			applyRefundApprovalProgress(&c, progress)
+		}
 		event := refundEvent(ctx, actor)
 		event.Target, event.Reason = ref, "refund_claim_read"
 		return s.writer.RecordRead(ctx, tx, event)
@@ -328,16 +335,24 @@ func (s refundClaims) recordClaimListRead(ctx context.Context, actor auth.Princi
 	})
 }
 
+func refusalReason(cause error) (string, error) {
+	if validation, ok := errors.AsType[*payoutValidationError](cause); ok {
+		return validation.Issues[0].Reason, nil
+	}
+	if refused, ok := errors.AsType[*domain.Error](cause); ok {
+		return string(refused.Reason()), nil
+	}
+	return "", cause
+}
+
 func (s refundClaims) refuse(ctx context.Context, actor auth.Principal, read bool, cause error) error {
 	event := refundEvent(ctx, actor)
-	if validation, ok := errors.AsType[*payoutValidationError](cause); ok {
-		event.Reason = validation.Issues[0].Reason
-	} else if refused, ok := errors.AsType[*domain.Error](cause); ok {
-		event.Reason = string(refused.Reason())
-	} else {
-		return cause
+	reason, err := refusalReason(cause)
+	if err != nil {
+		return err
 	}
-	err := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+	event.Reason = reason
+	err = s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if read {
 			return s.writer.RecordReadDenied(ctx, tx, event)
 		}

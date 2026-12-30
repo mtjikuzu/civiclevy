@@ -859,6 +859,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
 | POST | `/api/v1/refund-claims/{claim}/withdrawal` | `post_api_v1_refund_claims_claim_withdrawal` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/refund-claims` | `get_api_v1_taxpayers_taxpayer_reference_refund_claims` |
+| POST | `/api/v1/refund-claims/{claim}/recommendation` | `post_api_v1_refund_claims_claim_recommendation` |
+| POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/tourist-claims/{claim}/exit-checks` | `post_api_v1_tourist_claims_claim_exit_checks` |
@@ -1793,6 +1795,37 @@ The taxpayer owner, an agent with `request_refund` for the claim's tax type
 today, or a refund officer in the account's office may read the list.
 Another applicant or an officer of another office receives `404`. An
 insufficient mandate returns `403 mandate_action_missing` at `/mandate`.
+A refund officer sends `POST /api/v1/refund-claims/{claim}/recommendation`
+with a nonblank `rationale` to open approval for a `reserved` or `verifying`
+claim. The review pins the band of `payments.approvals.refund` that contains
+the claimed amount. The claim moves to `pending_approval` and its response
+names the first required `next_role` and the `remaining` approvals at that
+level. A blank rationale returns `422` with `rationale_required` at
+`/rationale`; a claim in another state returns `409` with `invalid_state`; a
+caller without the refund officer role returns `403` with `role_missing`.
+Recommending a claim again after it was returned for information reopens the
+same pinned review with the new officer as its maker.
+
+Send `POST /api/v1/refund-claims/{claim}/decision` with `decision` set to
+`approve`, `reject` or `return_for_information` and a nonblank `rationale`.
+Rationales are stored with each decision and are never edited. An unknown
+decision returns `422` with `decision_unknown` at `/decision`, and a blank
+rationale returns `422` with `rationale_required` at `/rationale`. Each
+decision in an approval round is taken by a principal who holds the current
+level's role and has not already decided on the claim. The maker receives
+`403` with `maker_is_approver`, another role receives `403` with
+`role_not_in_band`, and a second decision by the same principal returns
+`409` with `already_voted`.
+
+An `approve` counts towards the current level. When it satisfies the last
+level, the claim becomes `approved` and Payments places `refund_approved` in
+its outbox for the reserved amount. Otherwise the claim stays
+`pending_approval` and names the next required `next_role`. `reject` closes
+the review and moves the claim to `rejected`, cancelling an active
+reservation. `return_for_information` closes the review and returns the claim
+to `reserved`, or `verifying` while it names a held credit, so it may be
+recommended again. Each decision appends `refund_claim_decided` version 1 to
+the Payments outbox with the decision, rationale and resulting state.
 
 The claim read also reports the refund clock: `due_day`, `net_age_days` and
 every `pauses` row with its pack-configured `reason`, `opened_at` and optional

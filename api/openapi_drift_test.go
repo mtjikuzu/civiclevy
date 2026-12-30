@@ -531,6 +531,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_taxpayer_accounts_account_refund_claims", refundClaimReadOperation,
 		"get_api_v1_taxpayers_taxpayer_reference_refund_claims",
 		"post_api_v1_refund_claims_claim_withdrawal",
+		"post_api_v1_refund_claims_claim_recommendation", "post_api_v1_refund_claims_claim_decision",
 		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
@@ -878,6 +879,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PayoutAccountVerificationRequest":      {reflect.TypeOf(paymentsmodule.PayoutAccountVerificationRequest{}), []string{"method"}},
 		"CreateAgencyClaimRequest":              {reflect.TypeOf(paymentsmodule.CreateAgencyClaimRequest{}), []string{"agency", "taxpayer_reference", "amount_outstanding", "basis", "evidence_sha256"}},
 		"AgencyClaimDecisionRequest":            {reflect.TypeOf(paymentsmodule.AgencyClaimDecisionRequest{}), []string{"decision"}},
+		"RefundRecommendationRequest":           {reflect.TypeOf(paymentsmodule.RefundRecommendationRequest{}), []string{"rationale"}},
+		"RefundDecisionRequest":                 {reflect.TypeOf(paymentsmodule.RefundDecisionRequest{}), []string{"decision", "rationale"}},
 		"CreateTillRequest":                     {reflect.TypeOf(paymentsmodule.CreateTillRequest{}), nil},
 		"PrepareTillSessionRequest":             {reflect.TypeOf(paymentsmodule.PrepareTillSessionRequest{}), []string{"float"}},
 		"SuspendTillSessionRequest":             {reflect.TypeOf(paymentsmodule.SuspendTillSessionRequest{}), nil},
@@ -1189,6 +1192,13 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "AgencyClaimDecisionRequest", "decision", []string{
 		paymentsmodule.AgencyClaimDecisionApprove, paymentsmodule.AgencyClaimDecisionReject,
 		paymentsmodule.AgencyClaimDecisionWithdraw,
+	})
+	assertEnum(t, spec, "RefundDecisionRequest", "decision", []string{
+		paymentsmodule.RefundDecisionApprove, paymentsmodule.RefundDecisionReject,
+		paymentsmodule.RefundDecisionReturnForInformation,
+	})
+	assertEnum(t, spec, "RefundClaim", "state", []string{
+		"submitted", "verifying", "reserved", "refused", "pending_approval", "approved", "rejected",
 	})
 	assertEnum(t, spec, "PaymentOrder", "state", []string{
 		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,

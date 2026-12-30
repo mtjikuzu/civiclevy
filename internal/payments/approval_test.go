@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	approvalKind      = "refund_claim"
+	approvalKind      = "refund"
 	approvalFirstRole = "refund_approver"
 	approvalNextRole  = "supervisor"
 	approvalMakerID   = "maker"
