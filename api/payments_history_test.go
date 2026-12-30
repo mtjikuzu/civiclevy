@@ -111,6 +111,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/agency-claims":                           observeAgencyClaimRecordHistory,
 		"POST /api/v1/agency-claims/{}/decision":               observeAgencyClaimDecisionHistory,
 		"POST /api/v1/taxpayer-accounts/{}/refund-claims":      observeRefundClaimHistory,
+		"POST /api/v1/refund-claims/{}/withdrawal":             observeRefundClaimWithdrawalHistory,
 		"POST /api/v1/payout-accounts/{}/dispute":              func(*testing.T) bool { return changes() },
 		"POST /api/v1/payout-accounts/{}/suspension-lift":      func(*testing.T) bool { return changes() },
 		"POST /api/v1/tills":                                   tillCreateHistoryScenario,

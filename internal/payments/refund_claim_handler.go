@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
@@ -38,21 +39,34 @@ var refundRiskScoreAccess = httproute.Access{
 	Description: "Payments, refund and refund approver officers read a recorded refund risk score and every rule fact used.",
 }
 
-// NewRefundClaimHandler exposes refund intake and reads against current ledger facts.
+var refundClaimWithdrawalAccess = httproute.Access{
+	Roles: []string{string(auth.RoleApplicant), RoleRefundOfficer, RoleRefundApprover}, Ownership: accessOwnerOrStaff, Office: accessNone, RequiresPrincipal: true,
+	Description: "The taxpayer owner, an agent with request_refund for this tax type today, or a refund checker may withdraw or reject an unapproved claim.",
+}
+
+// NewRefundClaimHandler exposes refund intake, reads and closure before approval.
 func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, registry RegistryFacts, ledger LedgerFacts) http.Handler {
 	s := refundClaims{db: db, pack: pack, clock: c, registry: registry, ledger: ledger, writer: audit.NewWriter(c)}
 	access := refundClaimAccess
 	listAccess := refundClaimListAccess
+	withdrawalAccess := refundClaimWithdrawalAccess
 	if pack != nil {
 		roles := pack.Permissions[PermissionMakeRefundDecision]
 		access.Roles = append([]string{string(auth.RoleApplicant)}, roles...)
 		listAccess.Roles = append([]string{string(auth.RoleApplicant)}, roles...)
+		withdrawalAccess.Roles = append([]string{string(auth.RoleApplicant)}, roles...)
+		for _, role := range pack.Permissions[PermissionApproveRefund] {
+			if !slices.Contains(withdrawalAccess.Roles, role) {
+				withdrawalAccess.Roles = append(withdrawalAccess.Roles, role)
+			}
+		}
 	}
 	mux := httproute.NewMux()
-	mux.Handle(RefundClaimsPath, s.guard(http.MethodPost, s.create), httproute.POST(access))
-	mux.Handle(RefundClaimPath, s.guard(http.MethodGet, s.get), httproute.GET(access))
-	mux.Handle(TaxpayerRefundClaimsPath, s.guard(http.MethodGet, s.list), httproute.GET(listAccess))
+	mux.Handle(RefundClaimsPath, s.guard(http.MethodPost, access, s.create), httproute.POST(access))
+	mux.Handle(RefundClaimPath, s.guard(http.MethodGet, access, s.get), httproute.GET(access))
+	mux.Handle(TaxpayerRefundClaimsPath, s.guard(http.MethodGet, listAccess, s.list), httproute.GET(listAccess))
 	mux.Handle(RefundRiskScorePath, s.guardRiskScore(s.getRiskScore), httproute.GET(refundRiskScoreAccess))
+	mux.Handle(RefundClaimWithdrawalPath, s.guardWithdrawal(withdrawalAccess, s.withdraw), httproute.POST(withdrawalAccess))
 	return mux
 }
 
@@ -79,7 +93,21 @@ func (s refundClaims) guardRiskScore(next refundEndpoint) http.HandlerFunc {
 
 type refundEndpoint func(http.ResponseWriter, *http.Request, auth.Principal)
 
-func (s refundClaims) guard(method string, next refundEndpoint) http.HandlerFunc {
+func (s refundClaims) guard(method string, access httproute.Access, next refundEndpoint) http.HandlerFunc {
+	return s.guardWith(method, access, func(actor auth.Principal) bool {
+		return actor.HasRole(auth.RoleApplicant) || s.officer(actor)
+	}, next)
+}
+
+func (s refundClaims) guardWithdrawal(access httproute.Access, next refundEndpoint) http.HandlerFunc {
+	return s.guardWith(http.MethodPost, access, func(actor auth.Principal) bool {
+		return actor.HasRole(auth.RoleApplicant) || s.checker(actor)
+	}, next)
+}
+
+func (s refundClaims) guardWith(method string, access httproute.Access,
+	allowed func(auth.Principal) bool, next refundEndpoint,
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		actor, _ := auth.PrincipalFrom(r.Context())
@@ -91,8 +119,8 @@ func (s refundClaims) guard(method string, next refundEndpoint) http.HandlerFunc
 			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
 		case s.db == nil || s.clock == nil || s.pack == nil || s.registry == nil || s.ledger == nil:
 			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
-		case !actor.HasRole(auth.RoleApplicant) && !s.officer(actor):
-			err := domain.NewForbidden(domain.ReasonRoleMissing, "/roles", refundClaimAccess.Description)
+		case !allowed(actor):
+			err := domain.NewForbidden(domain.ReasonRoleMissing, "/roles", access.Description)
 			api.WriteErrorProblem(w, r, s.refuse(r.Context(), actor, method == http.MethodGet, err))
 		default:
 			next(w, r, actor)
@@ -155,4 +183,15 @@ func (s refundClaims) list(w http.ResponseWriter, r *http.Request, actor auth.Pr
 		return
 	}
 	writePayoutJSON(w, http.StatusOK, claims)
+}
+
+func (s refundClaims) withdraw(w http.ResponseWriter, r *http.Request, actor auth.Principal) {
+	idempotency.New(s.db).Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claim, err := s.withdrawClaim(r.Context(), actor, r.PathValue("claim"))
+		if err != nil {
+			writePayoutError(w, r, s.refuse(r.Context(), actor, false, err))
+			return
+		}
+		writePayoutJSON(w, http.StatusOK, claim)
+	})).ServeHTTP(w, r)
 }
