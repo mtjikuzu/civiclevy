@@ -22,9 +22,11 @@ const (
 	refundRefused         = "refused"
 	refundMandateDetail   = "No current mandate allows a refund request for this tax type."
 	refundPendingApproval = "pending_approval"
-	refundApproved        = "approved"
-	refundRejected        = "rejected"
-	refundCarriedForward  = "carried_forward"
+	// RefundClaimStateReducing awaits Accounting confirmation of a lower reservation.
+	RefundClaimStateReducing = "reducing"
+	refundApproved           = "approved"
+	refundRejected           = "rejected"
+	refundCarriedForward     = "carried_forward"
 )
 
 // RefundClaimRequest names the destination and the amount in pack currency.
@@ -64,6 +66,7 @@ type RefundClaim struct {
 	NetResidual   string                            `json:"net_residual,omitempty"`
 	VoucherNumber string                            `json:"voucher_number,omitempty"`
 
+	amountMinor         int64  `json:"-"`
 	fractionalDigits    int    `json:"-"`
 	residualMinor       *int64 `json:"-"`
 	cancellationPending bool   `json:"-"`

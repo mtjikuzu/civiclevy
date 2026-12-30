@@ -30,7 +30,7 @@ func (s refundClaims) answerApproval(ctx context.Context, tx pgx.Tx, a Instructi
 		return err
 	}
 	if a.Outcome == InstructionStateRefused {
-		return recordApprovalRefusal(ctx, tx, after, a.EventID)
+		return recordApprovalRefusal(ctx, tx, after, a)
 	}
 	if err := recordRefundSetOffs(ctx, tx, after, amounts); err != nil {
 		return err

@@ -1,5 +1,8 @@
 package domain
 
+// ReasonReducedAmountInvalid is a field validation reason (HTTP 422).
+const ReasonReducedAmountInvalid Code = "reduced_amount_invalid"
+
 // Stable machine reasons for 409 conflicts returned on the registry and party
 // HTTP surfaces. Each value names the rule that refused the request so a
 // client can react without parsing free text.

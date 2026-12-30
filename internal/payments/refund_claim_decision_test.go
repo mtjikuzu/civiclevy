@@ -94,13 +94,7 @@ func (rt *refundApprovalRuntime) reserve(t *testing.T, claim RefundClaim) Refund
 	if claim.State == refundVerifying {
 		return claim
 	}
-	event := answerTestEvent(RefundReservedAction, "reservation-"+claim.Reference, fmt.Sprintf(
-		`{"schema_id":"RefundReserved","schema_version":1,"refund_reference":%q,"account_reference":%q,"amount":%q}`,
-		claim.Reference, claim.AccountReference, claim.Amount))
-	event.Subject = claim.Reference
-	if err := rt.consumer.Consume(t.Context(), event); err != nil {
-		t.Fatalf("reserve claim: %v", err)
-	}
+	consumeRefundReply(t, rt, reservedTestEvent(claim, claim.Amount))
 	return rt.readClaim(t, refundOfficer("reader"), claim.Reference)
 }
 
@@ -263,7 +257,7 @@ func TestRefundDecisionRefusesUnknownDecisionAtPointer(t *testing.T) {
 	rt.recommend(t, refundOfficer("officer-1"), claim.Reference, refundRecommendationWhy)
 	rec := payoutHTTP(t, rt.handler, refundApprover("approver-1"), http.MethodPost,
 		refundApprovalRoute(claim.Reference, "decision"),
-		`{"decision":"reduce","rationale":"`+refundApprovalReason+`"}`)
+		`{"decision":"increase","rationale":"`+refundApprovalReason+`"}`)
 	if rec.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(rec.Body.String(), `"pointer":"/decision"`) ||
 		!strings.Contains(rec.Body.String(), refundReasonDecisionUnknown) {

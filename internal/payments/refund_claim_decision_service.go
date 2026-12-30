@@ -167,13 +167,14 @@ func (s refundClaims) decide(ctx context.Context, actor auth.Principal, referenc
 	if err := s.ready(); err != nil {
 		return RefundClaim{}, err
 	}
-	decision, rationale, err := validateRefundDecisionRequest(req)
+	var err error
+	req.Decision, req.Rationale, err = validateRefundDecisionRequest(req)
 	if err != nil {
 		return RefundClaim{}, err
 	}
 	var out RefundClaim
 	err = s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		result, err := s.decideTx(ctx, tx, actor, reference, decision, rationale)
+		result, err := s.decideTx(ctx, tx, actor, reference, req)
 		if err != nil {
 			return err
 		}
@@ -184,7 +185,7 @@ func (s refundClaims) decide(ctx context.Context, actor auth.Principal, referenc
 }
 
 func (s refundClaims) decideTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
-	reference, decision, rationale string,
+	reference string, req RefundDecisionRequest,
 ) (RefundClaim, error) {
 	claim, err := lockRefundClaim(ctx, tx, reference)
 	if err != nil {
@@ -208,12 +209,14 @@ func (s refundClaims) decideTx(ctx context.Context, tx pgx.Tx, actor auth.Princi
 	}
 	state, err := s.prepareDecision(ctx, tx, refundDecisionState{
 		claim: claim, approval: review, pin: pin,
-		actor: actor, decision: decision, rationale: rationale,
+		actor: actor, decision: req.Decision, rationale: req.Rationale,
 	})
 	if err != nil {
 		return RefundClaim{}, err
 	}
-	switch decision {
+	switch req.Decision {
+	case RefundDecisionReduce:
+		return s.reduceRefundClaim(ctx, tx, state, req.Amount)
 	case RefundDecisionApprove:
 		return s.approveRefundClaim(ctx, tx, state)
 	case RefundDecisionReject:
@@ -264,17 +267,24 @@ func (s refundClaims) approveRefundClaim(ctx context.Context, tx pgx.Tx,
 		return RefundClaim{}, approvalInvalidVotesError()
 	}
 	next := state.claim
-	action := refundClaimVotedAction
-	if nextProgress.Complete {
-		if err := closeApproval(ctx, tx, state.approval.ID, state.now); err != nil {
-			return RefundClaim{}, err
-		}
-		next.State, action = refundApproved, refundClaimApprovedAction
-		if err := appendRefundApprovedInstruction(ctx, tx, next, state.now); err != nil {
-			return RefundClaim{}, err
-		}
+	action, err := applyRefundVote(ctx, tx, &next, state.approval.ID, nextProgress, state.now)
+	if err != nil {
+		return RefundClaim{}, err
 	}
 	return s.finishDecision(ctx, tx, state, next, nextProgress, action)
+}
+
+func applyRefundVote(ctx context.Context, tx pgx.Tx, claim *RefundClaim, reviewID int64,
+	progress approval.Progress, at time.Time,
+) (string, error) {
+	if !progress.Complete {
+		return refundClaimVotedAction, nil
+	}
+	if err := closeApproval(ctx, tx, reviewID, at); err != nil {
+		return "", err
+	}
+	claim.State = refundApproved
+	return refundClaimApprovedAction, appendRefundApprovedInstruction(ctx, tx, *claim, at)
 }
 
 func (s refundClaims) rejectRefundClaim(ctx context.Context, tx pgx.Tx,
@@ -359,6 +369,7 @@ func (s refundClaims) finishDecision(ctx context.Context, tx pgx.Tx, state refun
 	next RefundClaim, progress approval.Progress, action string,
 ) (RefundClaim, error) {
 	next.Revision = state.claim.Revision + 1
+	next.RefusalReason = ""
 	if err := updateRefundClaim(ctx, tx, next); err != nil {
 		return RefundClaim{}, err
 	}
@@ -437,16 +448,18 @@ func refundDecisionInsertError(err error) error {
 
 func insertRefundDecision(ctx context.Context, tx pgx.Tx, record refundDecisionRecord) error {
 	_, err := tx.Exec(ctx, `INSERT INTO payments.refund_claim_decision
-		(claim_reference, approval_id, actor, role, decision, rationale, decided_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		(claim_reference, approval_id, actor, role, decision, rationale, decided_at, amount_minor, instruction_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8::bigint,0), NULLIF($9::bigint,0))`,
 		record.ClaimReference, record.ApprovalID, record.Actor, record.Role,
-		record.Decision, record.Rationale, record.DecidedAt)
+		record.Decision, record.Rationale, record.DecidedAt, record.AmountMinor, record.InstructionID)
 	return err
 }
 
+// Refused reductions remain in the audit trail but do not consume a vote.
 func loadRefundDecisions(ctx context.Context, tx pgx.Tx, approvalID int64) ([]refundClaimDecision, error) {
-	rows, err := tx.Query(ctx, `SELECT decision, actor, role
-		FROM payments.refund_claim_decision WHERE approval_id = $1 ORDER BY id`, approvalID)
+	rows, err := tx.Query(ctx, `SELECT d.decision, d.actor, d.role
+		FROM payments.refund_claim_decision d LEFT JOIN payments.instruction i ON i.id=d.instruction_id
+		WHERE d.approval_id=$1 AND (d.instruction_id IS NULL OR i.state='answered') ORDER BY d.id`, approvalID)
 	if err != nil {
 		return nil, err
 	}

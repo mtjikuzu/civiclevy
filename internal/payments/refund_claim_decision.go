@@ -19,6 +19,8 @@ const (
 
 	// RefundDecisionApprove counts as an approval at the current level.
 	RefundDecisionApprove = "approve"
+	// RefundDecisionReduce votes for a lower reservation once confirmed.
+	RefundDecisionReduce = "reduce"
 	// RefundDecisionReject ends the review and rejects the claim.
 	RefundDecisionReject = "reject"
 	// RefundDecisionReturnForInformation returns the claim to the recommender.
@@ -39,7 +41,7 @@ const (
 	refundDecisionMakerDetail      = "The maker cannot approve their own refund claim."
 	refundDecisionRoleDetail       = "The caller's role is not required by the current approval level."
 	refundDecisionRationaleDetail  = "Supply a rationale for the decision."
-	refundDecisionUnknownDetail    = "Choose approve, reject or return_for_information."
+	refundDecisionUnknownDetail    = "Choose approve, reduce, reject or return_for_information."
 	refundRecommendationDetail     = "Supply a rationale for the recommendation."
 	refundClaimRecommendedAction   = "refund_claim_recommended"
 	refundClaimApprovedAction      = "refund_claim_approved"
@@ -53,12 +55,13 @@ const (
 )
 
 var refundApproverDecisions = []string{
-	RefundDecisionApprove, RefundDecisionReject, RefundDecisionReturnForInformation,
+	RefundDecisionApprove, RefundDecisionReduce, RefundDecisionReject, RefundDecisionReturnForInformation,
 }
 
 // RefundDecisionRequest carries one approver decision and its rationale.
 type RefundDecisionRequest struct {
 	Decision  string `json:"decision"`
+	Amount    string `json:"amount,omitempty"`
 	Rationale string `json:"rationale"`
 }
 
@@ -81,6 +84,8 @@ type refundDecisionRecord struct {
 	Decision       string
 	Rationale      string
 	DecidedAt      time.Time
+	AmountMinor    int64
+	InstructionID  int64
 }
 
 func refundDecisionIssue(pointer, reason, detail string) api.FieldError {
@@ -94,6 +99,9 @@ func validateRefundDecisionRequest(req RefundDecisionRequest) (string, string, e
 	if !slices.Contains(refundApproverDecisions, decision) {
 		issues = append(issues, refundDecisionIssue(refundDecisionPointer,
 			refundReasonDecisionUnknown, refundDecisionUnknownDetail))
+	}
+	if decision != RefundDecisionReduce && req.Amount != "" {
+		issues = append(issues, refundDecisionIssue(refundAmountPointer, string(domain.ReasonReducedAmountInvalid), "Only a reduction accepts an amount."))
 	}
 	if rationale == "" {
 		issues = append(issues, refundDecisionIssue(refundRationalePointer,
@@ -126,7 +134,7 @@ func refundApprovalVotes(decisions []refundClaimDecision) []approval.Vote {
 		switch decision.Decision {
 		case refundDecisionRecommend, RefundDecisionReturnForInformation:
 			votes = nil
-		case RefundDecisionApprove:
+		case RefundDecisionApprove, RefundDecisionReduce:
 			votes = append(votes, approval.Vote{Signer: decision.Actor, Role: decision.Role})
 		}
 	}
@@ -164,6 +172,9 @@ func refundDecidedPayload(claim RefundClaim, decision, rationale string,
 		PayloadSchema:  domain.VersionOne(SchemaRefundClaimDecided),
 		ClaimReference: claim.Reference, TaxpayerReference: claim.TaxpayerReference,
 		RefundReference: claim.Reference, Decision: decision, Rationale: rationale, State: claim.State,
+	}
+	if decision == RefundDecisionReduce {
+		payload.Outcome = "reduced"
 	}
 	if claim.State == refundPendingApproval && !progress.Complete {
 		payload.NextRole, payload.Remaining = progress.NextRole, progress.Remaining

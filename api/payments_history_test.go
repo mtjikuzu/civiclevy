@@ -581,6 +581,7 @@ func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 		"checker":           {ID: "principal-checker", Roles: []auth.Role{"payments_officer"}},
 		"refund-officer":    {ID: "principal-refund-officer", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 		"refund-approver":   {ID: "principal-refund-approver", Roles: []auth.Role{paymentsmodule.RoleRefundApprover}},
+		"journal-maker":     {ID: "journal-maker", Roles: []auth.Role{"accounting_officer"}, Office: "A", Offices: []auth.Office{"A"}},
 		"supervisor":        {ID: "principal-supervisor", Roles: []auth.Role{"supervisor"}},
 		"refund-officer-2":  {ID: "principal-refund-officer-2", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 		"refund-officer-3":  {ID: "principal-refund-officer-3", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},

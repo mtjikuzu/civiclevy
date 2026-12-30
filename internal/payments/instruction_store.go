@@ -70,8 +70,8 @@ func lockAnsweredInstruction(ctx context.Context, tx pgx.Tx, answer InstructionA
 	key := answer.Reference
 	var err error
 	switch answer.Message {
-	case reservationRequested:
-		key, err = reservationInstructionKey(ctx, tx, answer)
+	case reservationRequested, reservationReduced:
+		answer.Message, key, err = refundReservationKey(ctx, tx, answer)
 	case instructionRefundApproved:
 		key, err = approvalInstructionKey(ctx, tx, answer.Reference, answer.EventID)
 	}

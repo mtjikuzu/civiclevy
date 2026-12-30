@@ -61,7 +61,7 @@ func ensureRefundClaimAvailable(ctx context.Context, tx pgx.Tx, taxpayer string)
 }
 
 // Keep automatic intake and the conflict target aligned with the open-claim index.
-const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','approved','awaiting_funding','offsetting') OR cancellation_pending)`
+const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','reducing','approved','awaiting_funding','offsetting') OR cancellation_pending)`
 
 func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, error) {
 	var open bool
@@ -73,6 +73,7 @@ func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, 
 func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int64,
 	pack *countrypack.Pack, actor domain.PrincipalID, intake string,
 ) error {
+	c.amountMinor = minor
 	const insert = `INSERT INTO payments.refund_claim
 		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
 		 fractional_digits,intake,state,credit_reference,requested_by,created_at,pack_version,refund_reference)
@@ -99,9 +100,8 @@ const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,
 
 func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	var c RefundClaim
-	var minor int64
 	err := row.Scan(&c.Reference, &c.TaxpayerReference,
-		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &minor, &c.Currency, &c.fractionalDigits, &c.State,
+		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &c.amountMinor, &c.Currency, &c.fractionalDigits, &c.State,
 		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest,
 		&c.ApprovedBySystem, &c.cancellationPending, &c.residualMinor, &c.VoucherNumber, &c.VerificationReference)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -113,7 +113,7 @@ func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	if c.VerificationReference != "" {
 		c.PauseReason = filingHold
 	}
-	amount, err := domain.NewMoney(c.Currency, c.fractionalDigits, minor)
+	amount, err := domain.NewMoney(c.Currency, c.fractionalDigits, c.amountMinor)
 	c.Amount = amount.String()
 	if c.residualMinor != nil && err == nil {
 		residual, err := domain.NewMoney(c.Currency, c.fractionalDigits, *c.residualMinor)

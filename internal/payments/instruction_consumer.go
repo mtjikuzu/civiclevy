@@ -21,6 +21,7 @@ const accountingActor = accountingcontract.Source
 
 // InstructionAnswer is one Accounting answer delivered to Payments.
 type InstructionAnswer struct {
+	instructionID                 int64
 	EventID                       string
 	Outcome                       string
 	Source                        string
@@ -78,9 +79,9 @@ func (c *AnswerConsumer) Consume(ctx context.Context, event delivery.Event) erro
 }
 
 func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer InstructionAnswer, now time.Time) error {
-	handler := c.handlers[answer.Message]
 	// A cumulative offset reply can answer several instructions atomically.
 	if answer.Standalone || len(answer.Offsets) > 0 {
+		handler := c.handlers[answer.Message]
 		if handler == nil {
 			return nil
 		}
@@ -90,6 +91,8 @@ func (c *AnswerConsumer) apply(ctx context.Context, tx pgx.Tx, answer Instructio
 	if err != nil || !found || record.State != InstructionStateSent {
 		return err
 	}
+	answer.Message, answer.instructionID = record.Message, record.ID
+	handler := c.handlers[answer.Message]
 	if err := recordInstructionAnswer(ctx, tx, record, answer, now); err != nil || handler == nil {
 		return err
 	}
