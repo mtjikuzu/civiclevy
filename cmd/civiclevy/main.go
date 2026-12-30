@@ -191,8 +191,12 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 		go accounting.RunRecalculations(ctx, stores.Accounting, pack, c, logger)
 	}
 	if stores.Payments != nil {
+		reportBuild := payments.ReportBuild{Store: stores.Payments, Pack: pack, Clock: c}
+		if stores.Accounting != nil {
+			reportBuild.Ledger = wiring.NewLedgerFacts(stores.Accounting, pack)
+		}
 		dailyJobs = append(dailyJobs,
-			payments.ReportBuild{Store: stores.Payments, Pack: pack, Clock: c},
+			reportBuild,
 			payments.TouristExpiry{Store: stores.Payments, Pack: pack, Clock: c},
 			services.AssessmentRefunds, services.RefundRiskScoring)
 		dailyJobs = append(dailyJobs,

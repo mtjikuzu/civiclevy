@@ -242,6 +242,63 @@ func TestPaymentsPlanFactsMapping(t *testing.T) {
 	}
 }
 
+func TestPaymentsArrearsReportMapping(t *testing.T) {
+	t.Parallel()
+	cutoff := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
+	to := 365
+	cases := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{
+			"arrears report",
+			paymentsArrearsReport(accounting.ArrearsReport{
+				ReportView: accounting.ReportView{
+					Currency: "example", Cutoff: cutoff, FlowMonth: "2026-03",
+					AgeBands: []accounting.ReportAgeBand{
+						{Code: "0-365", FromDays: 0, ToDays: &to},
+						{Code: "over-365", FromDays: 366},
+					},
+					Stock: []accounting.ReportStockRow{{
+						TaxType: "vat", AgeBand: "over-365",
+						Category: "collectable", Amount: "40000.00",
+					}},
+					Total: "40000.00",
+				},
+				Period: "2026-03", PeriodState: "closed",
+				RevenueByTreasuryCode: map[string]string{"11": "1000000.00"},
+			}),
+			payments.ArrearsReport{
+				Currency: "example", Cutoff: cutoff, Period: "2026-03",
+				PeriodState: "closed", Total: "40000.00",
+				AgeBands: []payments.ArrearsAgeBand{
+					{Code: "0-365", FromDays: 0, ToDays: &to},
+					{Code: "over-365", FromDays: 366},
+				},
+				Stock: []payments.ArrearsStockRow{{
+					TaxType: "vat", AgeBand: "over-365",
+					Category: "collectable", Amount: "40000.00",
+				}},
+				RevenueByTreasuryCode: map[string]string{"11": "1000000.00"},
+			},
+		},
+		{
+			"empty arrears report",
+			paymentsArrearsReport(accounting.ArrearsReport{}),
+			payments.ArrearsReport{
+				AgeBands: []payments.ArrearsAgeBand{},
+				Stock:    []payments.ArrearsStockRow{},
+			},
+		},
+	}
+	for _, tc := range cases {
+		if !reflect.DeepEqual(tc.got, tc.want) {
+			t.Errorf("%s = %#v, want %#v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
 func TestPaymentsLedgerFactsRefundableBalance(t *testing.T) {
 	t.Parallel()
 	fixture, ledger, service, facts := openPaymentsLedgerFacts(t)

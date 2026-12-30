@@ -43,6 +43,37 @@ type LedgerFacts interface {
 	// OpenLiabilities returns one page of open liabilities with the fields
 	// the liability settlement event carries.
 	OpenLiabilities(ctx context.Context, cursor string, limit int) (OpenLiabilityPage, error)
+	// ArrearsReport returns the latest complete arrears report with the
+	// revenue its reporting period closed with.
+	ArrearsReport(ctx context.Context) (ArrearsReport, error)
+}
+
+// ArrearsReport is the latest complete arrears report with the revenue of its
+// reporting period by treasury code.
+type ArrearsReport struct {
+	Currency              string            `json:"currency"`
+	Cutoff                time.Time         `json:"cutoff"`
+	Period                string            `json:"period"`
+	PeriodState           string            `json:"period_state"`
+	Total                 string            `json:"total"`
+	AgeBands              []ArrearsAgeBand  `json:"age_bands"`
+	Stock                 []ArrearsStockRow `json:"stock"`
+	RevenueByTreasuryCode map[string]string `json:"revenue_by_treasury_code,omitempty"`
+}
+
+// ArrearsAgeBand is one inclusive age band of the arrears report in days.
+type ArrearsAgeBand struct {
+	Code     string `json:"code"`
+	FromDays int    `json:"from_days"`
+	ToDays   *int   `json:"to_days,omitempty"`
+}
+
+// ArrearsStockRow is one category's arrears stock for a tax type and age band.
+type ArrearsStockRow struct {
+	TaxType  string `json:"tax_type"`
+	AgeBand  string `json:"age_band"`
+	Category string `json:"category"`
+	Amount   string `json:"amount"`
 }
 
 // OpenLiability is one open liability at its account revision.
