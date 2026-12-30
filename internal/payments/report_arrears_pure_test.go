@@ -95,7 +95,7 @@ func TestBuildArrearsAndPlansRowOptionalFigures(t *testing.T) {
 		},
 		{
 			name:    "no plans ended has no rates",
-			edit:    func(r *ArrearsReport) {},
+			edit:    func(*ArrearsReport) {},
 			out:     planOutcomes{Opened: 3},
 			revenue: reportRevenue,
 			ratio:   "0.15",
