@@ -61,11 +61,13 @@ type suspenseItem struct {
 	State             string     `json:"state"`
 	Revision          int        `json:"revision"`
 	AlertedAt         *time.Time `json:"alerted_at,omitempty"`
+	Reason            string     `json:"reason,omitempty"`
 }
 
 func readSuspense(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, key, after string) (any, error) {
 	const columns = `SELECT i.suspense_reference,r.receipt_reference,r.payment_reference,i.amount_minor,
-		e.currency,to_char(i.value_on,'YYYY-MM-DD'),coalesce(i.payer_text,''),i.state,i.revision,i.alerted_at
+		e.currency,to_char(i.value_on,'YYYY-MM-DD'),coalesce(i.payer_text,''),i.state,i.revision,i.alerted_at,
+		coalesce(e.reason,'')
 		FROM suspense_item i JOIN receipt r ON r.id=i.receipt_id JOIN ledger_entry e ON e.id=r.entry_id `
 	query := columns + `WHERE i.state='unallocated' AND ($1='' OR (i.value_on,i.id) >
 		 (SELECT value_on,id FROM suspense_item WHERE suspense_reference=$1))
@@ -83,7 +85,8 @@ func readSuspense(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack, key, a
 		var item suspenseItem
 		var minor int64
 		if err := row.Scan(&item.SuspenseReference, &item.ReceiptReference, &item.PaymentReference, &minor,
-			&item.Currency, &item.ValueOn, &item.PayerText, &item.State, &item.Revision, &item.AlertedAt); err != nil {
+			&item.Currency, &item.ValueOn, &item.PayerText, &item.State, &item.Revision, &item.AlertedAt,
+			&item.Reason); err != nil {
 			return item, err
 		}
 		money, err := domain.NewMoney(item.Currency, pack.FractionalDigits, minor)

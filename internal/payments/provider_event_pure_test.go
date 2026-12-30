@@ -231,7 +231,7 @@ func TestParseProviderCallbackCollectsBothIssues(t *testing.T) {
 	}
 }
 
-func TestCallbackChannelUsesActiveProviderChannels(t *testing.T) {
+func TestCallbackChannelResolutionAndChannelDates(t *testing.T) {
 	t.Parallel()
 	pack, _ := paymentTestPack(t)
 	const (
@@ -240,22 +240,70 @@ func TestCallbackChannelUsesActiveProviderChannels(t *testing.T) {
 		first  = "2026-01-01"
 		sunset = "2026-01-04"
 	)
-	for _, tc := range []struct {
+	type channelCase struct {
 		name, code, day, want string
-	}{
+	}
+	strict := []channelCase{
 		{"effective day", legacy, first, legacy},
 		{"sunset day", legacy, sunset, ""},
-		{"replacement", "", sunset, "mobile_money"},
-		{"other provider", paymentTestChannel, first, ""},
+		{"replacement on sunset day", "", sunset, "mobile_money"},
 		{"before effective day", "", "2025-12-31", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+		{"other provider", paymentTestChannel, first, ""},
+		{"unknown explicit code", "missing", first, ""},
+	}
+	intake := []channelCase{
+		{"explicit ended channel", legacy, sunset, legacy},
+		{"explicit channel before effective day", legacy, "2025-12-31", legacy},
+		{"replacement on sunset day", "", sunset, "mobile_money"},
+		{"fallback before effective day", "", "2025-12-31", legacy},
+		{"other provider", paymentTestChannel, first, ""},
+		{"unknown explicit code", "missing", first, ""},
+	}
+	for _, tc := range strict {
+		t.Run("strict "+tc.name, func(t *testing.T) {
 			t.Parallel()
 			ch, ok := callbackChannel(pack, mobile, tc.code, tc.day)
 			if ok != (tc.want != "") || ch.Code != tc.want {
 				t.Fatalf("channel = %q, found=%v, want %q", ch.Code, ok, tc.want)
 			}
 		})
+	}
+	for _, tc := range intake {
+		t.Run("intake "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			ch, ok := callbackIntakeChannel(pack, mobile, tc.code, tc.day)
+			if ok != (tc.want != "") || ch.Code != tc.want {
+				t.Fatalf("channel = %q, found=%v, want %q", ch.Code, ok, tc.want)
+			}
+		})
+	}
+	if _, ok := callbackChannel(nil, mobile, legacy, first); ok {
+		t.Fatal("nil pack matched a channel")
+	}
+	if _, ok := callbackIntakeChannel(nil, mobile, legacy, first); ok {
+		t.Fatal("nil pack matched an intake channel")
+	}
+}
+
+func TestCallbackPaymentOutOfEffectChannelStillRecords(t *testing.T) {
+	t.Parallel()
+	pack, c := paymentTestPack(t)
+	const card = "card"
+	for i := range pack.Payments.Channels {
+		if pack.Payments.Channels[i].Code == card {
+			pack.Payments.Channels[i].SunsetDay = "2026-12-01"
+		}
+	}
+	event := providerEvent{
+		Provider: paymentTestProvider, ReceivedAt: c.Now(),
+		parsedProviderCallback: parsedProviderCallback{
+			ProviderReference: paymentTestProvRef, AmountMinor: 100,
+		},
+	}
+	cmd, err := callbackPaymentCommand(pack, event)
+	if err != nil || !cmd.cleared || cmd.value.Channel != card ||
+		cmd.value.ValueOn != paymentTestDay || cmd.value.BankAccount == "" {
+		t.Fatalf("callback payment = %+v, err=%v", cmd, err)
 	}
 }
 

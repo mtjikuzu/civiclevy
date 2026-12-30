@@ -212,6 +212,62 @@ func TestPaymentChannelsConflictRules(t *testing.T) {
 	}
 }
 
+func TestPaymentChannelStateBoundaries(t *testing.T) {
+	t.Parallel()
+	channel := PaymentChannel{EffectiveDay: "2026-01-10", SunsetDay: "2026-01-20"}
+	cases := []struct {
+		name, day, want string
+	}{
+		{"before effective", "2026-01-09", PaymentChannelStateNotYetInEffect},
+		{"effective day", "2026-01-10", PaymentChannelStateInEffect},
+		{"day before sunset", "2026-01-19", PaymentChannelStateInEffect},
+		{"sunset day", "2026-01-20", PaymentChannelStateEnded},
+		{"after sunset", "2026-01-21", PaymentChannelStateEnded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := channel.State(tc.day); got != tc.want {
+				t.Fatalf("State(%s) = %q, want %q", tc.day, got, tc.want)
+			}
+		})
+	}
+	open := PaymentChannel{EffectiveDay: "2026-01-10"}
+	if got := open.State("2035-12-31"); got != PaymentChannelStateInEffect {
+		t.Fatalf("open-ended State = %q, want %q", got, PaymentChannelStateInEffect)
+	}
+}
+
+func TestPaymentChannelInEffect(t *testing.T) {
+	t.Parallel()
+	channel := PaymentChannel{Code: chAlpha, EffectiveDay: chDayStart, SunsetDay: "2026-01-31"}
+	configured := &Pack{Payments: PaymentsPolicy{Channels: []PaymentChannel{channel}}}
+	cases := []struct {
+		name string
+		pack *Pack
+		code string
+		day  string
+		want bool
+	}{
+		{"in effect", configured, chAlpha, "2026-01-15", true},
+		{"effective day", configured, chAlpha, chDayStart, true},
+		{"before effective", configured, chAlpha, "2025-12-31", false},
+		{"sunset day", configured, chAlpha, "2026-01-31", false},
+		{"unknown code", configured, chBeta, "2026-01-15", false},
+		{"no channels configured", &Pack{}, chAlpha, "2026-01-15", true},
+		{"nil pack", nil, chAlpha, "2026-01-15", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.pack.PaymentChannelInEffect(tc.code, tc.day); got != tc.want {
+				t.Fatalf("PaymentChannelInEffect(%s, %s) = %t, want %t",
+					tc.code, tc.day, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestChannelOverlapDaysCountsHalfOpenDays(t *testing.T) {
 	t.Parallel()
 	day := func(day int) time.Time { return time.Date(2026, time.January, day, 0, 0, 0, 0, time.UTC) }

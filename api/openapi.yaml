@@ -9203,6 +9203,48 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-channels:
+    get:
+      operationId: get_api_v1_payment_channels
+      tags: [Payments]
+      summary: List payment channels with dates and state
+      description: Returns the payment channels configured in the active country pack in pack order, each with its effective and sunset days and its state on the statutory day. A channel is in_effect from its effective day until the day before its sunset, ended from its sunset day, and not_yet_in_effect before its effective day. An omitted sunset day stays in effect through the pack edition.
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may read the configured payment channels with their effective and sunset days and state on the statutory day.
+      responses:
+        '200':
+          description: Configured payment channels in pack order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PaymentChannel' }
+              example:
+                - code: mobile_money_legacy
+                  kind: mobile_money
+                  provider: example_mobile
+                  bank_account: collections
+                  callback_clears: true
+                  settlement_days: 2
+                  effective_day: '2026-01-01'
+                  sunset_day: '2026-01-04'
+                  state: ended
+                - code: mobile_money
+                  kind: mobile_money
+                  provider: example_mobile
+                  bank_account: collections
+                  callback_clears: true
+                  effective_day: '2026-01-01'
+                  replaces: mobile_money_legacy
+                  state: in_effect
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payments/{payment}:
     get:
       operationId: get_api_v1_payments_payment
@@ -9710,7 +9752,7 @@ paths:
       operationId: post_api_v1_payment_providers_provider_callbacks
       tags: [Payments]
       summary: Receive a signed payment provider callback
-      description: Accepts a signed callback for a payment provider configured in the active country pack's payment channels. An unknown provider answers 404. The signature header carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body using the provider's deployment secret. A missing, malformed or mismatching signature answers 403 signature_invalid and stores nothing. A timestamp outside payments.callbackWindowMinutes of the service clock answers 403 callback_replayed. The whole JSON body is stored once per provider and provider_reference. A repeat with identical content returns the first receipt; the same reference with different content answers 409 payment_reference_conflict. The first delivery records a payment in the same transaction. The channel determines the clearing account and whether to send cleared evidence. If no active channel matches, the response is 409 channel_not_allowed. Missing or invalid payment references leave the payment untargeted.
+      description: Accepts a signed callback for a payment provider configured in the active country pack's payment channels. An unknown provider answers 404. The signature header carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body using the provider's deployment secret. A missing, malformed or mismatching signature answers 403 signature_invalid and stores nothing. A timestamp outside payments.callbackWindowMinutes of the service clock answers 403 callback_replayed. The whole JSON body is stored once per provider and provider_reference. A repeat with identical content returns the first receipt; the same reference with different content answers 409 payment_reference_conflict. The first delivery records a payment in the same transaction. The channel determines the clearing account and whether to send cleared evidence. A configured channel outside its dates is still recorded and its cleared evidence carries no target so the ledger holds the money in suspense. If no configured channel matches the provider and supplied code, the response is 409 channel_not_allowed. Missing or invalid payment references leave the payment untargeted.
       security: []
       parameters:
         - { name: provider, in: path, required: true, schema: { type: string }, example: example_bank }
@@ -18180,6 +18222,7 @@ components:
         state: {type: string, enum: [unallocated, clearance_pending, cleared]}
         revision: {type: integer, minimum: 1}
         alerted_at: {type: string, format: date-time}
+        reason: {type: string, description: 'Why the receipt is held in suspense, such as account_unknown, fx_rate_missing or channel_not_in_effect.'}
     SimulatedPaymentMessage:
       type: object
       additionalProperties: false
@@ -20509,7 +20552,7 @@ components:
       properties:
         provider_reference: { type: string, minLength: 1, description: 'Provider transaction reference, unique within the provider.' }
         amount: { type: string, description: Positive amount at the pack scale. }
-        channel: { type: string, minLength: 1, description: "Active channel code for this provider. Defaults to its first active channel in pack order." }
+        channel: { type: string, minLength: 1, description: 'A configured channel code for this provider. Defaults to its first channel in effect on the value day, or its first configured channel when none is in effect. A channel outside its dates is still recorded and its cleared evidence carries no target.' }
         payment_reference: { type: string, description: "Order reference. Only verified references can select an order." }
         payer_reference: { type: string, description: "Payer text. Defaults to the provider transaction reference." }
     ProviderCallbackReceipt:
@@ -20581,6 +20624,20 @@ components:
         liability_reference: { type: string }
         component: { type: string }
         amount: { type: string, description: Amount at the pack scale. }
+    PaymentChannel:
+      type: object
+      required: [code, kind, provider, bank_account, callback_clears, effective_day, state]
+      properties:
+        code: { type: string }
+        kind: { type: string }
+        provider: { type: string }
+        bank_account: { type: string }
+        callback_clears: { type: boolean }
+        settlement_days: { type: integer, minimum: 0, description: Number of local days a provider report may arrive after clearance for this settlement channel. }
+        effective_day: { type: string, format: date }
+        sunset_day: { type: string, format: date, description: Begins the first day the channel is no longer in effect. }
+        replaces: { type: string, description: Code of the channel this replacement follows. }
+        state: { type: string, enum: [in_effect, not_yet_in_effect, ended] }
     PayPaymentOrderRequest:
       type: object
       required: [channel, bank_account, value_date]

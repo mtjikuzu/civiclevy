@@ -115,6 +115,11 @@ func (s *PaymentService) sendClearedEvidence(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return nil, err
 	}
+	// A payment on a channel outside its dates is still recorded, but its
+	// evidence carries no target so the ledger holds the money in suspense.
+	if !s.pack.PaymentChannelInEffect(row.Channel, row.ValueOn) {
+		order = nil
+	}
 	parts, err := splitPaymentParts(row.AmountMinor, order)
 	if err != nil {
 		return nil, err

@@ -222,6 +222,15 @@ func TestNonTaxPaymentEvidence(t *testing.T) {
 	if _, err := nonTaxPaymentEvidence(&badPack, order, req); err == nil {
 		t.Fatal("invalid pack scale accepted")
 	}
+	for i := range pack.Payments.Channels {
+		if pack.Payments.Channels[i].Code == nonTaxTestChannel {
+			pack.Payments.Channels[i].SunsetDay = "2026-12-14"
+		}
+	}
+	untargeted, err := nonTaxPaymentEvidence(pack, order, req)
+	if err != nil || untargeted.Target != nil || untargeted.Subject() != order.Reference {
+		t.Fatalf("out-of-effect channel evidence = %+v, %v", untargeted, err)
+	}
 }
 
 func assertOrderEvidenceIssue(t *testing.T, pack *countrypack.Pack, order storedPaymentOrder,

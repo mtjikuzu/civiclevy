@@ -13,7 +13,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
-const paymentKind = "payment"
+const (
+	paymentKind              = "payment"
+	channelNotInEffectReason = "channel_not_in_effect"
+)
 
 type receiptPosting struct {
 	PaymentCleared
@@ -130,13 +133,17 @@ func (p journalPoster) receiptPart(ctx context.Context, tx pgx.Tx, r *receiptPos
 	// Unquoted settlements are held even if the registration is known.
 	// Never open a taxpayer account for such a receipt.
 	if v.reason == "" {
-		var err error
-		account, err = receiptAccount(ctx, tx, p.pack, r.Target)
-		if err != nil {
-			return part, earmark, err
-		}
-		if account.id == 0 {
-			v.reason = "account_unknown"
+		if r.Target == nil && !p.pack.PaymentChannelInEffect(r.Channel, r.ValueDate) {
+			v.reason = channelNotInEffectReason
+		} else {
+			var err error
+			account, err = receiptAccount(ctx, tx, p.pack, r.Target)
+			if err != nil {
+				return part, earmark, err
+			}
+			if account.id == 0 {
+				v.reason = "account_unknown"
+			}
 		}
 	}
 	if v.reason != "" {

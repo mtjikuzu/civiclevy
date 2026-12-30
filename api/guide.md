@@ -913,6 +913,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/plans/{plan}/withdrawal` | `post_api_v1_plans_plan_withdrawal` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
+| GET | `/api/v1/payment-channels` | `get_api_v1_payment_channels` |
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
 | POST | `/api/v1/payment-orders/{order}/payment` | `post_api_v1_payment_orders_order_payment` |
@@ -2408,6 +2409,16 @@ only `state`, `amount_rule`, `expected_amount` and the payer's masked
 public lookup's per-client and overall rolling limits apply; on `429` wait
 `Retry-After` seconds. Responses use `Cache-Control: no-store`.
 
+## Payment channels
+
+`GET /api/v1/payment-channels` lists the payment channels configured in the
+active country pack in pack order with their effective and sunset days, any
+settlement window and their state on the statutory day: `in_effect`,
+`not_yet_in_effect` or `ended`.
+A channel is in effect from its effective day until the day before its sunset
+day, and ended from its sunset day. A channel with no sunset day stays in
+effect through the pack edition.
+
 ## Recorded payments
 
 Payments records one payment as `received` under a single arrival identity:
@@ -2424,7 +2435,8 @@ payment that is only `received` publishes no evidence to the outbox.
 Clearing moves a payment to `cleared` once. It splits the amount across the
 matched order's lines, sends one `payment_cleared` per part with the bank value
 day, names the account for any overpayment, and sends one untargeted part when
-no order matches. Each part's evidence reference is the recorded payment
+no order matches or when the payment's channel was outside its dates on the
+value day. Each part's evidence reference is the recorded payment
 reference and its part number. Repeating a clearance sends nothing new and
 returns the cleared payment. An intake may also record a payment as cleared in
 one step. Each cleared part records the ledger outcome as it arrives:
@@ -2545,9 +2557,13 @@ same reference with different content, including another amount, answers `409`
 with `payment_reference_conflict`.
 
 The first delivery also records a payment with the local receipt day as its
-value date. The optional `channel` selects an active channel for this provider.
-If omitted, the first active channel in pack order applies. If none matches,
-the route returns `409` with `channel_not_allowed` and stores nothing.
+value date. The optional `channel` selects a configured channel for this
+provider. If omitted, the first channel in effect on the value day applies, or
+the provider's first configured channel when none is in effect. A channel that
+is not yet in effect or past its sunset is still recorded and its cleared
+evidence carries no target, so the ledger holds the money in suspense. If no
+configured channel matches the provider and supplied code, the route returns
+`409` with `channel_not_allowed` and stores nothing.
 The payment uses the channel's bank account and the supplied `payer_reference`,
 which defaults to `provider_reference`.
 
@@ -2555,7 +2571,8 @@ When `callbackClears` is true, the payment clears immediately and its evidence
 carries `provider_reference` as the bank entry reference. Otherwise it stays
 `received` until cleared. Only a verified `payment_reference` can identify an
 order. If the reference is missing, invalid or unknown, Accounting holds the
-cleared amount in suspense.
+cleared amount in suspense. A payment on a channel outside its dates is sent on
+without a target even when a verified reference names an order.
 
 ## Accounting report snapshots
 
@@ -4165,8 +4182,10 @@ if another officer repeats the command. An out-of-office reference returns 404.
 When cleared evidence identifies no account, Accounting debits the bank's cash
 account, credits suspense and publishes `payment_held_in_suspense` v1 with the
 payment and suspense references. The receipt and unallocated item retain the
-bank value date and any optional `payer_text`. Replaying the payment creates
-no second item.
+bank value date and any optional `payer_text`. Each item shows the reason the
+ledger held it, such as `account_unknown`, `fx_rate_missing` or
+`channel_not_in_effect` when an untargeted payment arrived on a channel outside
+its dates. Replaying the payment creates no second item.
 
 Officers with `read_account` and an assigned office can read the shared queue.
 `GET /api/v1/suspense-items` returns up to 100 unallocated items, oldest bank

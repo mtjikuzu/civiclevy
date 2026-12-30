@@ -159,10 +159,12 @@ func (j *BankLineMatching) matchCredit(ctx context.Context, tx pgx.Tx, cmd payme
 	if ref == "" {
 		return result, nil
 	}
-	if reason, err := j.checkBankOrder(ctx, tx, line, ref); err != nil || reason != "" {
-		return unmatchedLine(reason), err
-	}
 	pack := j.service.pack
+	if pack.PaymentChannelInEffect(countrypack.PaymentChannelBankTransfer, line.ValueOn) {
+		if reason, err := j.checkBankOrder(ctx, tx, line, ref); err != nil || reason != "" {
+			return unmatchedLine(reason), err
+		}
+	}
 	if issues := paymentValueDayIssues(line.ValueOn, countrypack.StatutoryDay(pack, cmd.now)); len(issues) > 0 {
 		return unmatchedLine(issues[0].Reason), nil
 	}
