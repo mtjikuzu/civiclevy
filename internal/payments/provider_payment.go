@@ -93,7 +93,18 @@ func callbackPaymentCommand(pack *countrypack.Pack, event providerEvent) (paymen
 // callbackChannel finds a provider channel in effect on day. Callbacks without
 // a channel code use the provider's first active channel in pack order.
 func callbackChannel(pack *countrypack.Pack, provider, code, day string) (countrypack.PaymentChannel, bool) {
-	return providerChannel(pack, provider, code, day, false)
+	if pack == nil {
+		return countrypack.PaymentChannel{}, false
+	}
+	for _, ch := range pack.Payments.Channels {
+		if ch.Provider != provider || (code != "" && ch.Code != code) {
+			continue
+		}
+		if ch.State(day) == countrypack.PaymentChannelStateInEffect {
+			return ch, true
+		}
+	}
+	return countrypack.PaymentChannel{}, false
 }
 
 // callbackIntakeChannel resolves the channel for a provider callback intake.
@@ -102,23 +113,16 @@ func callbackChannel(pack *countrypack.Pack, provider, code, day string) (countr
 // channel when none is in effect. The money is still recorded and its evidence
 // is held in suspense.
 func callbackIntakeChannel(pack *countrypack.Pack, provider, code, day string) (countrypack.PaymentChannel, bool) {
-	return providerChannel(pack, provider, code, day, true)
-}
-
-func providerChannel(pack *countrypack.Pack, provider, code, day string,
-	acceptInactive bool,
-) (countrypack.PaymentChannel, bool) {
 	if pack == nil {
 		return countrypack.PaymentChannel{}, false
 	}
 	var fallback countrypack.PaymentChannel
-	foundFallback := false
 	for _, ch := range pack.Payments.Channels {
 		if ch.Provider != provider {
 			continue
 		}
 		if code != "" {
-			if ch.Code == code && (acceptInactive || ch.State(day) == countrypack.PaymentChannelStateInEffect) {
+			if ch.Code == code {
 				return ch, true
 			}
 			continue
@@ -126,12 +130,9 @@ func providerChannel(pack *countrypack.Pack, provider, code, day string,
 		if ch.State(day) == countrypack.PaymentChannelStateInEffect {
 			return ch, true
 		}
-		if acceptInactive && !foundFallback {
-			fallback, foundFallback = ch, true
+		if fallback.Code == "" {
+			fallback = ch
 		}
 	}
-	if acceptInactive && code == "" && foundFallback {
-		return fallback, true
-	}
-	return countrypack.PaymentChannel{}, false
+	return fallback, code == "" && fallback.Code != ""
 }
