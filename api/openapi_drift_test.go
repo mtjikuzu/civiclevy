@@ -716,6 +716,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PayoutAccountLink":                 reflect.TypeOf(paymentsmodule.PayoutAccountLink{}),
+		"PaymentInitiation":                 reflect.TypeOf(paymentsmodule.PaymentInitiation{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
 		"PaymentReferenceLookup":            reflect.TypeOf(paymentsmodule.PaymentReferenceView{}),
 		"Payment":                           reflect.TypeOf(paymentsmodule.Payment{}),

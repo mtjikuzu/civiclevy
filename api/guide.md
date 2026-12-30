@@ -482,6 +482,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `batch_already_loaded`
 - `payment_reference_expired`
 - `order_closed`
+- `channel_not_in_effect`
 - `work_in_flight`
 - `family_already_real`
 - `family_not_switched`
@@ -922,6 +923,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-channels` | `get_api_v1_payment_channels` |
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
+| POST | `/api/v1/payment-orders/{order}/initiations` | `post_api_v1_payment_orders_order_initiations` |
 | POST | `/api/v1/payment-orders/{order}/payment` | `post_api_v1_payment_orders_order_payment` |
 | POST | `/api/v1/payment-orders/{order}/cancellation` | `post_api_v1_payment_orders_order_cancellation` |
 | GET | `/api/v1/payment-parity-checks/{day}` | `get_api_v1_payment_parity_checks_day` |
@@ -2434,6 +2436,24 @@ required`, a bad amount answers `422 amount_invalid`, and a bad advance period
 answers `422 invalid_date` or `422 period_invalid`. The route supports
 `Idempotency-Key`; a replay with the same key returns the first order without
 creating another.
+
+To pay by bank, send `POST /api/v1/payment-orders/{order}/initiations` with no
+body. Anyone with read access to the order may request the link. Payments
+uses the order's reference, currency and positive outstanding amount and the
+collection account of the first active `open_banking` channel in pack order.
+The response includes a `link`, a `qr_payload` to encode as a QR code and the
+`end_to_end_id` saved on the order. The local adapter encodes a test URI and
+moves no money. Reuse the same `Idempotency-Key` to retrieve the same link.
+An expired order returns `409 payment_reference_expired` at `/order`. A
+closed order or one without a payable amount today returns `409 order_closed`
+at `/state`. If no channel is active, expect `409 channel_not_in_effect` at
+`/channel`.
+
+An open banking callback can echo the `end_to_end_id` and supply an
+`entry_reference` if the bank uses a different reference from
+`provider_reference`. A statement can report the transfer ID as its entry
+reference. The two sources confirm one payment when they share either
+identifier on the same account. The first clearance sends the evidence.
 
 `POST /api/v1/payment-orders/{order}/payment` pays an issued non-tax order with
 a `channel`, `bank_account` and `value_date`. It sends cleared-payment evidence

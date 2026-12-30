@@ -29,8 +29,8 @@ func TestPaymentOrderRoutesWiring(t *testing.T) {
 	if routes := paymentOrderRoutes(new(store.Store), nil, pack, c, nil); routes != nil {
 		t.Fatalf("nil registry routes = %v", routes)
 	}
-	if routes := paymentOrderRoutes(new(store.Store), new(store.Store), pack, c, registry); len(routes) != 5 {
-		t.Fatalf("payment order routes = %d, want 5", len(routes))
+	if routes := paymentOrderRoutes(new(store.Store), new(store.Store), pack, c, registry); len(routes) != 6 {
+		t.Fatalf("payment order routes = %d, want 6", len(routes))
 	}
 }
 

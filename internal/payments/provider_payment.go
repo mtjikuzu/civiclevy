@@ -55,6 +55,9 @@ func (s *PaymentService) recordCallbackPayment(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	var payment Payment
+	if cmd.openBanking {
+		return s.recordOpenBanking(ctx, tx, cmd, event.EntryReference, event.EndToEndID, &payment)
+	}
 	return s.recordPaymentTx(ctx, tx, cmd, &payment)
 }
 
@@ -76,9 +79,10 @@ func callbackPaymentCommand(pack *countrypack.Pack, event providerEvent) (paymen
 		payer = event.ProviderReference
 	}
 	return paymentCommand{
-		actor:   auth.Principal{ID: Source},
-		now:     event.ReceivedAt,
-		cleared: channel.CallbackClears,
+		actor:       auth.Principal{ID: Source},
+		now:         event.ReceivedAt,
+		cleared:     channel.CallbackClears,
+		openBanking: channel.Kind == countrypack.PaymentChannelOpenBanking,
 		value: paymentValue{
 			Channel: channel.Code, BankAccount: channel.BankAccount, ValueOn: day,
 			PayerReference: payer, PaymentReference: reference, AmountMinor: event.AmountMinor,

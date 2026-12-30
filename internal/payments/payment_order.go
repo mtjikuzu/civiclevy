@@ -80,6 +80,7 @@ type PaymentOrder struct {
 	PeriodEnd             string             `json:"period_end,omitempty"`
 	ValidFrom             string             `json:"valid_from,omitempty"`
 	ValidUntil            string             `json:"valid_until,omitempty"`
+	EndToEndID            string             `json:"end_to_end_id,omitempty"`
 	Lines                 []PaymentOrderLine `json:"lines,omitempty"`
 	Revision              int                `json:"revision"`
 	CreatedAt             time.Time          `json:"created_at"`
@@ -130,6 +131,7 @@ type storedPaymentOrder struct {
 	PeriodEnd             string
 	ValidFrom             string
 	ValidUntil            string
+	EndToEndID            string
 	AccountRevision       int
 	Revision              int
 	CreatedAt             time.Time
@@ -158,7 +160,7 @@ const paymentOrderColumns = `reference, kind, state,
 	coalesce(to_char(period_end, 'YYYY-MM-DD'), ''),
 	coalesce(to_char(valid_from, 'YYYY-MM-DD'), ''),
 	coalesce(to_char(valid_until, 'YYYY-MM-DD'), ''),
-	account_revision, revision, created_at, updated_at`
+	account_revision, revision, created_at, updated_at, coalesce(end_to_end_id, '')`
 
 func sumOpenComponents(open map[string]string, scale int) (int64, error) {
 	var total int64
@@ -286,7 +288,7 @@ func scanPaymentOrder(scanner rowScanner) (storedPaymentOrder, error) {
 		&out.Currency, &out.AmountMinor, &out.OpenByComponent, &out.DueDate,
 		&out.PlanReference, &out.RevenueCode, &out.PayerText, &out.PeriodStart, &out.PeriodEnd,
 		&out.ValidFrom, &out.ValidUntil,
-		&out.AccountRevision, &out.Revision, &out.CreatedAt, &out.UpdatedAt,
+		&out.AccountRevision, &out.Revision, &out.CreatedAt, &out.UpdatedAt, &out.EndToEndID,
 	)
 	return out, err
 }
@@ -467,7 +469,7 @@ func (o storedPaymentOrder) view(scale int) (PaymentOrder, error) {
 		DueDate: o.DueDate, PlanReference: o.PlanReference,
 		RevenueCode: o.RevenueCode, PayerText: o.PayerText,
 		PeriodStart: o.PeriodStart, PeriodEnd: o.PeriodEnd,
-		ValidFrom: o.ValidFrom, ValidUntil: o.ValidUntil, Lines: lines,
+		ValidFrom: o.ValidFrom, ValidUntil: o.ValidUntil, EndToEndID: o.EndToEndID, Lines: lines,
 		Revision: o.Revision, CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt,
 	}, nil
 }

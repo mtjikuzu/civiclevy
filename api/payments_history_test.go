@@ -150,6 +150,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payment-sender-families/{}/takeover":               observeSenderFamilyTakeoverHistory,
 		"POST /api/v1/payment-sender-families/{}/adoptions":              observeSenderFamilyAdoptionHistory,
 		"POST /api/v1/payment-orders":                                    observePaymentOrderHistory,
+		"POST /api/v1/payment-orders/{}/initiations":                     observeInitiationHistory,
 		"POST /api/v1/payment-orders/{}/payment":                         observeNonTaxOrderPaymentHistory,
 		"POST /api/v1/payment-orders/{}/cancellation":                    observePaymentOrderCancellationHistory,
 		"POST /api/v1/payments/{}/cancellation":                          observePaymentCancellationHistory,
@@ -1668,7 +1669,7 @@ const (
 	orderCancellationBody  = `{"reason":"Cancelled for history."}`
 )
 
-func observePaymentOrderCancellationHistory(t *testing.T) bool {
+func ownerOrderFixture(t *testing.T) (*testEnv, string) {
 	t.Helper()
 	env := newTestEnv(t, map[string]auth.Principal{
 		orderCancellationToken: {ID: "principal-owner", Roles: []auth.Role{auth.RoleApplicant}},
@@ -1676,7 +1677,29 @@ func observePaymentOrderCancellationHistory(t *testing.T) bool {
 	seedPaymentTaxpayer(t, env)
 	seedCancellationRegistration(t, env)
 	seedCancellationLiability(t, env)
-	order := createCancellationOrder(t, env)
+	return env, createCancellationOrder(t, env)
+}
+
+func observeInitiationHistory(t *testing.T) bool {
+	t.Helper()
+	env, order := ownerOrderFixture(t)
+	rec := orderHistoryPostToken(t, env, orderCancellationToken,
+		"/api/v1/payment-orders/"+order+"/initiations", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initiation = %d %s", rec.Code, rec.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='payment_order' AND action='payment_order_initiated'
+		AND target=$1 AND actor='principal-owner' AND target_revision=2`, order).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
+}
+
+func observePaymentOrderCancellationHistory(t *testing.T) bool {
+	t.Helper()
+	env, order := ownerOrderFixture(t)
 	cancel := orderHistoryPostToken(t, env, orderCancellationToken,
 		"/api/v1/payment-orders/"+order+"/cancellation", orderCancellationBody)
 	if cancel.Code != http.StatusOK {
