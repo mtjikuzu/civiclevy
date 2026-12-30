@@ -236,6 +236,13 @@ func TestRedRefundPausesClockAndRefersAuditOnce(t *testing.T) {
 		WHERE claim_reference=$1 AND reason='audit_referral' AND closed_at IS NULL`, claim.Reference); got != 1 {
 		t.Fatalf("open audit pauses = %d, want 1", got)
 	}
+	rec := payoutHTTP(t, env.handler, payoutOwner(), http.MethodGet, "/api/v1/refund-claims/"+claim.Reference, "")
+	var viewed RefundClaim
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &viewed) != nil ||
+		len(viewed.Pauses) != 1 || viewed.Pauses[0].Reason != refundAuditReferralPause ||
+		viewed.Pauses[0].ClosedAt != nil {
+		t.Fatalf("paused claim read = %d %s", rec.Code, rec.Body)
+	}
 	if got := env.count(t, `SELECT count(*) FROM payments.outbox
 		WHERE event_type=$1 AND subject=$2 AND data->>'schema_id'='RefundAuditReferred'
 		  AND data->>'lane'='red' AND data->>'pack_version'=$3`,
