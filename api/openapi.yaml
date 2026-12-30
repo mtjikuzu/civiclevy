@@ -7926,7 +7926,7 @@ paths:
       operationId: post_api_v1_plans_plan_submission
       tags: [Payments]
       summary: Submit a draft plan
-      description: Submits a draft plan. Inside the pack's self-service band the system approves the plan, marks it approved by the system with no officer deciding, and publishes plan_approved with the full schedule as the contract. Outside the band the plan moves to pending_approval under a pinned banded review. A plan not in draft answers 409 invalid_state; an account plan already active answers 409 plan_already_active.
+      description: Submits a draft plan. Inside the pack's self-service band the system approves the plan, marks it approved by the system with no officer deciding, and publishes plan_approved with the full schedule as the contract; when nothing is due upfront it moves straight to activating and sends plan_activated. Outside the band the plan moves to pending_approval under a pinned banded review. A plan not in draft answers 409 invalid_state; an account plan already active answers 409 plan_already_active.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -7993,7 +7993,7 @@ paths:
       operationId: post_api_v1_plans_plan_decision
       tags: [Payments]
       summary: Decide a plan awaiting banded review
-      description: Approves or rejects a plan awaiting banded review. The officer must hold the next role pinned by the review band, the maker receives 403 maker_is_approver, and a caller outside the role receives 403 role_not_in_band. Approval publishes plan_approved with the full schedule as the contract; a rejection requires a reason at /reason and publishes plan_rejected with that reason.
+      description: Approves or rejects a plan awaiting banded review. The officer must hold the next role pinned by the review band, the maker receives 403 maker_is_approver, and a caller outside the role receives 403 role_not_in_band. Approval publishes plan_approved with the full schedule as the contract and, when nothing is due upfront, moves the plan to activating and sends plan_activated; a rejection requires a reason at /reason and publishes plan_rejected with that reason.
       parameters:
         - { name: plan, in: path, required: true, schema: { type: string }, example: plan-example1234 }
       x-access-policy:
@@ -19084,17 +19084,22 @@ components:
         not_yet_due: { type: string }
         accepted_terms: { type: boolean }
         terms_sha256: { type: string, description: Digest of the terms shown and pinned on the plan. }
-        state: { type: string, enum: [draft, pending_approval, approved, rejected, withdrawn] }
+        state: { type: string, enum: [draft, pending_approval, approved, activating, active, rejected, withdrawn] }
         maker: { type: string }
         approved_by_system: { type: boolean }
         decided_by: { type: string }
         rejection_reason: { type: string }
+        refusal_reason: { type: string, description: 'Reason the ledger refused to activate the plan, shown on the returned draft.' }
         covered_liabilities:
           type: array
           items: { $ref: '#/components/schemas/PlanCover' }
         schedule:
           type: array
           items: { $ref: '#/components/schemas/PlanInstalment' }
+        instalment_liability_references:
+          type: array
+          items: { type: string }
+          description: Liability references booked for the instalments in schedule order.
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

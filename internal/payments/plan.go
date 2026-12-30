@@ -31,6 +31,8 @@ const (
 	PlanStateDraft           = "draft"
 	PlanStatePendingApproval = "pending_approval"
 	PlanStateApproved        = "approved"
+	PlanStateActivating      = "activating"
+	PlanStateActive          = "active"
 	PlanStateRejected        = "rejected"
 	PlanStateWithdrawn       = "withdrawn"
 
@@ -43,6 +45,11 @@ const (
 	PlanRejectedAction = "plan_rejected"
 	PlanRejectedType   = paymentcontract.TypePrefix + PlanRejectedAction
 	SchemaPlanRejected = "PlanRejected"
+
+	PlanActivatedAction = "plan_activated"
+	SchemaPlanActivated = "PlanActivated"
+	PlanBookedAction    = "plan_booked"
+	SchemaPlanBooked    = "PlanBooked"
 
 	planApprovalKind    = "plan"
 	planTargetKind      = planApprovalKind
@@ -70,12 +77,15 @@ const (
 	planReasonRevision       = "Supply a non-negative revision."
 	planReasonDecision       = "Choose approve or reject."
 
-	planActionRequested = "plan_requested"
-	planActionSubmitted = "plan_submitted"
-	planActionApproved  = "plan_approved"
-	planActionRejected  = "plan_rejected"
-	planActionWithdrawn = "plan_withdrawn"
-	planActionVoted     = "plan_review_voted"
+	planActionRequested  = "plan_requested"
+	planActionSubmitted  = "plan_submitted"
+	planActionApproved   = "plan_approved"
+	planActionRejected   = "plan_rejected"
+	planActionWithdrawn  = "plan_withdrawn"
+	planActionVoted      = "plan_review_voted"
+	planActionActivating = "plan_activating"
+	planActionActivated  = PlanActivatedAction
+	planActionFailed     = "plan_activation_refused"
 )
 
 // Plan history field names.
@@ -85,6 +95,8 @@ const (
 	planFieldDecidedBy       = "decided_by"
 	planFieldApprovedSystem  = "approved_by_system"
 	planFieldRejectionReason = "rejection_reason"
+	planFieldRefusal         = "refusal_reason"
+	planFieldReferences      = "instalment_liability_references"
 	planFieldApproval        = "approval"
 	planFieldTermsSHA256     = "terms_sha256"
 	planFieldAcceptance      = "acceptance"
@@ -121,30 +133,32 @@ type PlanWithdrawalRequest struct {
 
 // Plan is a saved instalment plan with its pinned cover and schedule.
 type Plan struct {
-	Reference             string             `json:"reference"`
-	AccountReference      string             `json:"account_reference"`
-	RegistrationReference string             `json:"registration_reference"`
-	TaxpayerReference     string             `json:"taxpayer_reference"`
-	TaxType               string             `json:"tax_type"`
-	Currency              string             `json:"currency"`
-	Track                 string             `json:"track"`
-	Instalments           int                `json:"instalments"`
-	Method                string             `json:"method"`
-	Arrears               string             `json:"arrears"`
-	DownPayment           string             `json:"down_payment"`
-	NotYetDue             string             `json:"not_yet_due"`
-	AcceptedTerms         bool               `json:"accepted_terms"`
-	TermsSHA256           string             `json:"terms_sha256"`
-	State                 string             `json:"state"`
-	Maker                 domain.PrincipalID `json:"maker"`
-	ApprovedBySystem      bool               `json:"approved_by_system"`
-	DecidedBy             domain.PrincipalID `json:"decided_by,omitempty"`
-	RejectionReason       string             `json:"rejection_reason,omitempty"`
-	CoveredLiabilities    []PlanCover        `json:"covered_liabilities"`
-	Schedule              []PlanInstalment   `json:"schedule"`
-	Revision              int                `json:"revision"`
-	CreatedAt             time.Time          `json:"created_at"`
-	UpdatedAt             time.Time          `json:"updated_at"`
+	Reference                     string             `json:"reference"`
+	AccountReference              string             `json:"account_reference"`
+	RegistrationReference         string             `json:"registration_reference"`
+	TaxpayerReference             string             `json:"taxpayer_reference"`
+	TaxType                       string             `json:"tax_type"`
+	Currency                      string             `json:"currency"`
+	Track                         string             `json:"track"`
+	Instalments                   int                `json:"instalments"`
+	Method                        string             `json:"method"`
+	Arrears                       string             `json:"arrears"`
+	DownPayment                   string             `json:"down_payment"`
+	NotYetDue                     string             `json:"not_yet_due"`
+	AcceptedTerms                 bool               `json:"accepted_terms"`
+	TermsSHA256                   string             `json:"terms_sha256"`
+	State                         string             `json:"state"`
+	Maker                         domain.PrincipalID `json:"maker"`
+	ApprovedBySystem              bool               `json:"approved_by_system"`
+	DecidedBy                     domain.PrincipalID `json:"decided_by,omitempty"`
+	RejectionReason               string             `json:"rejection_reason,omitempty"`
+	RefusalReason                 string             `json:"refusal_reason,omitempty"`
+	CoveredLiabilities            []PlanCover        `json:"covered_liabilities"`
+	Schedule                      []PlanInstalment   `json:"schedule"`
+	InstalmentLiabilityReferences []string           `json:"instalment_liability_references,omitempty"`
+	Revision                      int                `json:"revision"`
+	CreatedAt                     time.Time          `json:"created_at"`
+	UpdatedAt                     time.Time          `json:"updated_at"`
 }
 
 // PlanCover is one pinned covered liability with its share of the down payment.
@@ -296,26 +310,32 @@ func planTermsDigest(terms planTerms) (string, error) {
 func planStateTransition(state, action string) (string, error) {
 	switch action {
 	case planActionSubmitted:
-		if state != PlanStateDraft {
-			return "", planInvalidState()
-		}
-		return PlanStatePendingApproval, nil
+		return planNextState(state, PlanStateDraft, PlanStatePendingApproval)
 	case planActionWithdrawn:
 		if state != PlanStateDraft && state != PlanStatePendingApproval {
 			return "", planInvalidState()
 		}
 		return PlanStateWithdrawn, nil
-	case planActionApproved, planActionRejected:
-		if state != PlanStatePendingApproval {
-			return "", planInvalidState()
-		}
-		if action == planActionRejected {
-			return PlanStateRejected, nil
-		}
-		return PlanStateApproved, nil
+	case planActionApproved:
+		return planNextState(state, PlanStatePendingApproval, PlanStateApproved)
+	case planActionRejected:
+		return planNextState(state, PlanStatePendingApproval, PlanStateRejected)
+	case planActionActivating:
+		return planNextState(state, PlanStateApproved, PlanStateActivating)
+	case planActionActivated:
+		return planNextState(state, PlanStateActivating, PlanStateActive)
+	case planActionFailed:
+		return planNextState(state, PlanStateActivating, PlanStateDraft)
 	default:
 		return "", planInvalidState()
 	}
+}
+
+func planNextState(state, from, to string) (string, error) {
+	if state != from {
+		return "", planInvalidState()
+	}
+	return to, nil
 }
 
 func planInvalidState() error {
@@ -350,6 +370,77 @@ func planRejectedPayload(plan Plan) PlanRejected {
 		Reference:     plan.Reference, AccountReference: plan.AccountReference,
 		TaxpayerReference: plan.TaxpayerReference, Reason: plan.RejectionReason,
 	}
+}
+
+// planActivatedPayload announces the pinned debts and instalment schedule to
+// the ledger when a plan starts activation.
+func planActivatedPayload(plan Plan) *paymentcontract.PlanActivated {
+	in := &paymentcontract.PlanActivated{
+		PlanReference: plan.Reference, AccountReference: plan.AccountReference,
+	}
+	*in.Marker() = domain.VersionOne(SchemaPlanActivated)
+	for _, cover := range plan.CoveredLiabilities {
+		in.CoveredLiabilities = append(in.CoveredLiabilities, paymentcontract.LiabilityAmount{
+			LiabilityReference: cover.LiabilityReference, Amount: cover.Amount,
+		})
+	}
+	for _, item := range plan.Schedule {
+		in.Instalments = append(in.Instalments, paymentcontract.Instalment{
+			Number: item.Number, DueDate: item.DueDate,
+			Capital: item.Capital, Interest: item.Interest,
+		})
+	}
+	return in
+}
+
+// planApplyActivationAnswer records the ledger's answer on a plan that is
+// activating. A plan outside that state is unchanged, so a repeated answer
+// cannot move it again.
+func planApplyActivationAnswer(plan Plan, answer InstructionAnswer) (Plan, bool, error) {
+	if plan.State != PlanStateActivating {
+		return plan, false, nil
+	}
+	if answer.Reference != plan.Reference {
+		return plan, false, domain.ErrConflict
+	}
+	switch answer.Outcome {
+	case InstructionStateAnswered:
+		if len(answer.InstalmentLiabilityReferences) != len(plan.Schedule) ||
+			!planLiabilityReferencesValid(answer.InstalmentLiabilityReferences) {
+			return plan, false, domain.ErrMalformedPayload
+		}
+		plan.State = PlanStateActive
+		plan.InstalmentLiabilityReferences = slices.Clone(answer.InstalmentLiabilityReferences)
+		plan.RefusalReason = ""
+	case InstructionStateRefused:
+		reason := strings.TrimSpace(answer.Reason)
+		if reason == "" {
+			return plan, false, domain.ErrMalformedPayload
+		}
+		plan.State = PlanStateDraft
+		plan.RefusalReason = reason
+		plan.ApprovedBySystem = false
+		plan.DecidedBy = ""
+		plan.RejectionReason = ""
+	default:
+		return plan, false, domain.ErrMalformedPayload
+	}
+	plan.Revision++
+	return plan, true, nil
+}
+
+func planLiabilityReferencesValid(references []string) bool {
+	if len(references) == 0 {
+		return false
+	}
+	seen := make(map[string]bool, len(references))
+	for _, reference := range references {
+		if strings.TrimSpace(reference) == "" || seen[reference] {
+			return false
+		}
+		seen[reference] = true
+	}
+	return true
 }
 
 func planDecisionIssue(req PlanDecisionRequest) error {

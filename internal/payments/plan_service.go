@@ -371,6 +371,7 @@ func (s *PlanService) approveInBand(ctx context.Context, tx pgx.Tx,
 	updated.row.ApprovedBySystem = true
 	updated.row.DecidedBy = ""
 	updated.row.RejectionReason = ""
+	updated.row.RefusalReason = ""
 	updated.row.Revision++
 	updated.row.UpdatedAt = action.at
 	return s.finishApproval(ctx, tx, updated, before, action, planActionApproved,
@@ -392,6 +393,7 @@ func (s *PlanService) submitForReview(ctx context.Context, tx pgx.Tx,
 	updated.row.ApprovedBySystem = false
 	updated.row.DecidedBy = ""
 	updated.row.RejectionReason = ""
+	updated.row.RefusalReason = ""
 	updated.row.ApprovalID = review.ID
 	updated.row.Revision++
 	updated.row.UpdatedAt = action.at
@@ -426,6 +428,44 @@ func (s *PlanService) finishApproval(ctx context.Context, tx pgx.Tx,
 	}
 	if err := s.writeHistory(ctx, tx, planHistoryChange{
 		action: action, before: before, after: view, event: event, changedFields: changed,
+	}); err != nil {
+		return Plan{}, err
+	}
+	if record.row.DownPaymentMinor != 0 {
+		return view, nil
+	}
+	return s.beginActivation(ctx, tx, record, view, action)
+}
+
+// beginActivation moves an approved plan with no down payment due into
+// activating and sends the pinned cover and schedule to the ledger at once.
+func (s *PlanService) beginActivation(ctx context.Context, tx pgx.Tx,
+	record planRecord, approved Plan, action planAction,
+) (Plan, error) {
+	if _, err := planStateTransition(record.row.State, planActionActivating); err != nil {
+		return Plan{}, err
+	}
+	updated := record
+	updated.row.State = PlanStateActivating
+	updated.row.RefusalReason = ""
+	updated.row.Revision++
+	updated.row.UpdatedAt = action.at
+	if err := updatePlanRow(ctx, tx, updated.row, record.row.Revision); err != nil {
+		return Plan{}, err
+	}
+	view, err := updated.view()
+	if err != nil {
+		return Plan{}, err
+	}
+	if _, err := AppendInstruction(ctx, tx, action.at, InstructionRequest{
+		Message: PlanActivatedAction, Reference: view.Reference,
+		Payload: planActivatedPayload(view),
+	}); err != nil {
+		return Plan{}, err
+	}
+	if err := s.writeHistory(ctx, tx, planHistoryChange{
+		action: action, before: approved, after: view, event: planActionActivating,
+		changedFields: []string{planFieldState, planFieldRevision},
 	}); err != nil {
 		return Plan{}, err
 	}
@@ -555,6 +595,7 @@ func (s *PlanService) approveReviewed(ctx context.Context, tx pgx.Tx,
 	updated.row.ApprovedBySystem = false
 	updated.row.DecidedBy = action.actor.ID
 	updated.row.RejectionReason = ""
+	updated.row.RefusalReason = ""
 	updated.row.Revision++
 	updated.row.UpdatedAt = action.at
 	return s.finishApproval(ctx, tx, updated, before, action, planActionApproved,
@@ -700,6 +741,7 @@ func (s *PlanService) withdrawInTx(ctx context.Context, tx pgx.Tx,
 	updated.row.ApprovedBySystem = false
 	updated.row.DecidedBy = ""
 	updated.row.RejectionReason = ""
+	updated.row.RefusalReason = ""
 	updated.row.Revision++
 	updated.row.UpdatedAt = action.at
 	if err := updatePlanRow(ctx, tx, updated.row, record.row.Revision); err != nil {

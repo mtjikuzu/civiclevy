@@ -155,7 +155,13 @@ func TestPlanStateTransitionsFollowAllowedMoves(t *testing.T) {
 		{PlanStatePendingApproval, planActionWithdrawn, PlanStateWithdrawn},
 		{PlanStatePendingApproval, planActionApproved, PlanStateApproved},
 		{PlanStatePendingApproval, planActionRejected, PlanStateRejected},
+		{PlanStateApproved, planActionActivating, PlanStateActivating},
 		{PlanStateApproved, planActionWithdrawn, ""},
+		{PlanStateActivating, planActionActivated, PlanStateActive},
+		{PlanStateActivating, planActionFailed, PlanStateDraft},
+		{PlanStateActivating, planActionWithdrawn, ""},
+		{PlanStateActive, planActionFailed, ""},
+		{PlanStateDraft, planActionActivated, ""},
 		{PlanStateRejected, planActionApproved, ""},
 		{PlanStateWithdrawn, planActionSubmitted, ""},
 		{PlanStateDraft, planActionApproved, ""},
@@ -230,6 +236,18 @@ func TestPlanPayloadsCarryVersionedContracts(t *testing.T) {
 	if rejected.SchemaID != SchemaPlanRejected || rejected.SchemaVersion != 1 ||
 		rejected.Reason != "Not eligible" || rejected.TaxpayerReference != "TP-1" {
 		t.Fatalf("rejected payload = %+v", rejected)
+	}
+	plan.CoveredLiabilities = []PlanCover{{LiabilityReference: "LI-1", Amount: "5000.00"}}
+	plan.Schedule = []PlanInstalment{{Number: 1, DueDate: "2027-01-01",
+		Capital: "1000.00", Interest: "10.00"}}
+	activated := planActivatedPayload(plan)
+	if activated.Marker() == nil || activated.SchemaID != SchemaPlanActivated ||
+		activated.SchemaVersion != 1 || activated.PlanReference != plan.Reference ||
+		activated.AccountReference != plan.AccountReference ||
+		len(activated.CoveredLiabilities) != 1 ||
+		activated.CoveredLiabilities[0].Amount != "5000.00" ||
+		len(activated.Instalments) != 1 || activated.Instalments[0].Capital != "1000.00" {
+		t.Fatalf("activated payload = %+v", activated)
 	}
 }
 

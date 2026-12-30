@@ -2029,6 +2029,14 @@ rejection requires a reason at `/reason` and publishes `plan_rejected` with
 that reason. `POST /api/v1/plans/{plan}/withdrawal` cancels a draft or a plan
 awaiting review and closes any open review.
 
+When approval leaves nothing to pay upfront the plan moves straight to
+`activating` and sends the pinned covered amounts and schedule to the ledger
+as `plan_activated`. The ledger answers `plan_booked` with one liability
+reference per instalment: the plan becomes `active` and keeps those
+references in schedule order. If the ledger refuses activation, the plan
+returns to `draft` with `refusal_reason` set so a new simulation can be drawn
+up. A plan with a down payment due stays `approved` for that step.
+
 ## Payment report snapshots
 
 Use `GET /api/v1/payment-reports/{kind}` to read a complete Payments report
