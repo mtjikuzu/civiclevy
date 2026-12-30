@@ -127,6 +127,10 @@ func (s refundClaims) withdrawClaim(ctx context.Context, actor auth.Principal,
 		if err := s.refresh(ctx, &after, now); err != nil {
 			return err
 		}
+		after, err = loadRefundClockView(ctx, tx, s.pack, after, now)
+		if err != nil {
+			return err
+		}
 		result = after
 		return nil
 	})

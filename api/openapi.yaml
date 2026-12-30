@@ -6886,6 +6886,9 @@ paths:
                 refundable_net_credit: '110.00'
                 state: withdrawn
                 created_at: '2026-12-15T12:00:00Z'
+                due_day: '2027-01-13'
+                net_age_days: 1
+                pauses: []
                 revision: 2
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
