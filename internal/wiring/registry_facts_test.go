@@ -122,6 +122,9 @@ type fakeRegistryFactsSource struct {
 	registrationDay   string
 	registrationErr   error
 	dayTaxpayer       string
+	taxpayerKind      string
+	taxpayerKindErr   error
+	kindTaxpayer      string
 	trustedTrader     string
 	trustedTraderErr  error
 	trustedTaxpayer   string
@@ -171,6 +174,13 @@ func (f *fakeRegistryFactsSource) TrustedTraderTierForService(_ context.Context,
 	return f.trustedTrader, f.trustedTraderErr
 }
 
+func (f *fakeRegistryFactsSource) TaxpayerKindForService(_ context.Context,
+	taxpayer string,
+) (string, error) {
+	f.kindTaxpayer = taxpayer
+	return f.taxpayerKind, f.taxpayerKindErr
+}
+
 func (f *fakeRegistryFactsSource) OpenClosureRefundRequestsForService(
 	_ context.Context,
 ) ([]registration.DeregistrationRefundRequest, error) {
@@ -195,6 +205,7 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 		vatStatus:       registration.VATStatusActive,
 		displayName:     "Ada L.",
 		registrationDay: "2024-03-01",
+		taxpayerKind:    "organisation",
 		trustedTrader:   testRegistryTier,
 		refunds:         []registration.DeregistrationRefundRequest{{CaseReference: "CASE-1", Registration: "REG-1", Reference: "REF-1", TaxType: "vat", Amount: "50.00"}},
 	}
@@ -239,6 +250,16 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 	}
 }
 
+func TestRegistryFactsAdapterTaxpayerKind(t *testing.T) {
+	t.Parallel()
+	source := &fakeRegistryFactsSource{taxpayerKind: "organisation"}
+	facts := NewRegistryFacts(source)
+	kind, err := facts.TaxpayerKind(t.Context(), "TP-1")
+	if err != nil || kind != "organisation" || source.kindTaxpayer != "TP-1" {
+		t.Fatalf("taxpayer kind = %q, %v; taxpayer %q", kind, err, source.kindTaxpayer)
+	}
+}
+
 type registryFactLookup struct {
 	name string
 	run  func(*RegistryFacts, context.Context) error
@@ -267,6 +288,10 @@ var registryFactLookups = []registryFactLookup{
 	}},
 	{"trusted trader tier", func(f *RegistryFacts, c context.Context) error {
 		_, err := f.TrustedTraderTier(c, "TP-1")
+		return err
+	}},
+	{"taxpayer kind", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.TaxpayerKind(c, "TP-1")
 		return err
 	}},
 	{"open closure refund requests", func(f *RegistryFacts, c context.Context) error {
@@ -301,7 +326,7 @@ func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
 	source := &fakeRegistryFactsSource{
 		snapshotErr: sentinel, scopeErr: sentinel, vatErr: sentinel,
 		displayErr: sentinel, registrationErr: sentinel, trustedTraderErr: sentinel,
-		refundsErr: sentinel,
+		taxpayerKindErr: sentinel, refundsErr: sentinel,
 	}
 	facts := NewRegistryFacts(source)
 	for _, lookup := range registryFactLookups {
@@ -317,6 +342,7 @@ func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
 		{"account scope", func() error { _, err := facts.AccountScope(ctx, "", "principal-1"); return err }},
 		{"registration day", func() error { _, err := facts.RegistrationDay(ctx, " "); return err }},
 		{"trusted trader tier", func() error { _, err := facts.TrustedTraderTier(ctx, " "); return err }},
+		{"taxpayer kind", func() error { _, err := facts.TaxpayerKind(ctx, " "); return err }},
 	} {
 		if err := tc.run(); err == nil || errors.Is(err, sentinel) {
 			t.Errorf("%s blank input = %v, want validation error", tc.name, err)

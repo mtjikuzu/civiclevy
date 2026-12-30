@@ -899,6 +899,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payout-accounts/{account}/suspension-lift` | `post_api_v1_payout_accounts_account_suspension_lift` |
 | POST | `/api/v1/payout-accounts/{account}/verification` | `post_api_v1_payout_accounts_account_verification` |
 | POST | `/api/v1/payout-accounts/{account}/third-party-approval` | `post_api_v1_payout_accounts_account_third_party_approval` |
+| POST | `/api/v1/payout-account-links` | `post_api_v1_payout_account_links` |
+| POST | `/api/v1/payout-account-links/{link}/approval` | `post_api_v1_payout_account_links_link_approval` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/payout-accounts` | `get_api_v1_taxpayers_taxpayer_reference_payout_accounts` |
 | POST | `/api/v1/taxpayer-accounts/{account}/plan-simulations` | `post_api_v1_taxpayer_accounts_account_plan_simulations` |
 | POST | `/api/v1/refund-operators` | `post_api_v1_refund_operators` |
@@ -2109,6 +2111,24 @@ full identifier is sealed at rest and kept in clear nowhere. Reading it in
 clear is a protected read and leaves an audit record. The owner, an agent
 whose mandate covers the taxpayer, or staff may read the masked account;
 another applicant receives `404`.
+
+### Share a payout account across taxpayers
+
+Payments counts the distinct live taxpayers whose payout accounts share a
+blind index. When the count exceeds the limit for the registering taxpayer's
+kind in `payments.payoutAccounts.sharedAccountLimits`, the new account starts
+`suspended` for review. Omitted limits default to one taxpayer, preserving
+single-owner behaviour. Every claim on an account whose shared count exceeds
+the limit fires `shared_payout_account` and enters the red risk lane.
+
+An officer with an active office records a sharing approval with
+`POST /api/v1/payout-account-links` naming an existing payout account and at
+least two distinct taxpayers, such as a joint or family account. The link is
+recorded as `pending`; a different payments officer approves it with
+`POST /api/v1/payout-account-links/{link}/approval`. Approved links leave the
+named taxpayers out of the shared count. The recording officer receives `403
+maker_is_approver` for approving their own link, a repeat approval answers
+`409 already_voted`, and another applicant cannot record or approve links.
 
 ### Verify a payout account
 

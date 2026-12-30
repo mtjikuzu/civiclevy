@@ -115,10 +115,14 @@ func (s *PayoutAccountService) Create(ctx context.Context, actor auth.Principal,
 		return PayoutAccount{}, err
 	}
 	holderIsTaxpayer := len(names) == 0 || holderNameMatches(holder, names)
+	kind, err := taxpayerKind(ctx, s.registry, taxpayer)
+	if err != nil {
+		return PayoutAccount{}, err
+	}
 	if !owner {
 		return s.createAsStaff(ctx, actor, requestID, createAsStaffInput{
 			taxpayer: taxpayer, holder: holder, identifier: identifier,
-			holderIsTaxpayer: holderIsTaxpayer, req: req,
+			kind: kind, holderIsTaxpayer: holderIsTaxpayer, req: req,
 		})
 	}
 	if !holderIsTaxpayer {
@@ -128,15 +132,40 @@ func (s *PayoutAccountService) Create(ctx context.Context, actor auth.Principal,
 	if err != nil {
 		return PayoutAccount{}, err
 	}
-	return s.insertAccount(ctx, actor, requestID, taxpayer, holder, identifier, stepUpRef)
+	return s.insertAccount(ctx, payoutAccountDraft{
+		actor: actor, requestID: requestID, taxpayer: taxpayer, holder: holder,
+		identifier: identifier, stepUpRef: stepUpRef, kind: kind,
+	})
+}
+
+func taxpayerKind(ctx context.Context, registry RegistryFacts, taxpayer string) (string, error) {
+	if registry == nil {
+		return "", nil
+	}
+	facts, ok := registry.(TaxpayerKindFacts)
+	if !ok {
+		return "", nil
+	}
+	return facts.TaxpayerKind(ctx, taxpayer)
 }
 
 type createAsStaffInput struct {
 	taxpayer         string
 	holder           string
 	identifier       string
+	kind             string
 	holderIsTaxpayer bool
 	req              CreatePayoutAccountRequest
+}
+
+type payoutAccountDraft struct {
+	actor      auth.Principal
+	requestID  string
+	taxpayer   string
+	holder     string
+	identifier string
+	stepUpRef  string
+	kind       string
 }
 
 func (s *PayoutAccountService) createAsStaff(ctx context.Context, actor auth.Principal,
@@ -202,36 +231,59 @@ func (s *PayoutAccountService) verifyStepUp(ctx context.Context, actor domain.Pr
 	return strings.TrimSpace(reference), nil
 }
 
-func (s *PayoutAccountService) insertAccount(ctx context.Context, actor auth.Principal,
-	requestID, taxpayer, holder, identifier, stepUpRef string,
+func (s *PayoutAccountService) insertAccount(ctx context.Context,
+	in payoutAccountDraft,
 ) (PayoutAccount, error) {
 	now := s.clock.Now().UTC()
 	row := storedPayoutAccount{
-		Reference: newPayoutAccountReference(), Taxpayer: taxpayer, HolderName: holder,
-		AccountIdentifierLastFour: payoutIdentifierLastFour(identifier),
-		AccountIdentifierLength:   utf8.RuneCountInString(identifier),
-		State:                     PayoutAccountStateUnverified, StepUpReference: stepUpRef,
-		PackVersion:             s.pack.Edition,
-		ThirdPartyApprovalState: ThirdPartyApprovalNotRequired,
-		Revision:                1, CreatedAt: now, UpdatedAt: now,
+		Reference: newPayoutAccountReference(), Taxpayer: in.taxpayer, HolderName: in.holder,
+		AccountIdentifierLastFour: payoutIdentifierLastFour(in.identifier),
+		AccountIdentifierLength:   utf8.RuneCountInString(in.identifier),
+		StepUpReference:           in.stepUpRef,
+		PackVersion:               s.pack.Edition,
+		ThirdPartyApprovalState:   ThirdPartyApprovalNotRequired,
+		Revision:                  1, CreatedAt: now, UpdatedAt: now,
 	}
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		key := store.ProfileKey(tx)
-		sealed, err := key.Seal([]byte(identifier))
+		sealed, err := key.Seal([]byte(in.identifier))
 		if err != nil {
 			return err
 		}
 		row.AccountIdentifierCipher = sealed
-		row.AccountIdentifierIndex = key.BlindIndex(payoutAccountIndexKind, identifier)
+		row.AccountIdentifierIndex = key.BlindIndex(payoutAccountIndexKind, in.identifier)
+		state, err := s.registeredPayoutAccountState(ctx, tx,
+			row.AccountIdentifierIndex, in.taxpayer, in.kind)
+		if err != nil {
+			return err
+		}
+		row.State = state
 		if err := insertPayoutAccount(ctx, tx, row); err != nil {
 			return err
 		}
-		return s.writeCreateHistory(ctx, tx, actor, requestID, row)
+		return s.writeCreateHistory(ctx, tx, in.actor, in.requestID, row)
 	})
 	if err != nil {
 		return PayoutAccount{}, err
 	}
 	return payoutAccountView(row), nil
+}
+
+func (s *PayoutAccountService) registeredPayoutAccountState(ctx context.Context, tx pgx.Tx,
+	index, taxpayer, kind string,
+) (string, error) {
+	if err := lockPayoutIndex(ctx, tx, index); err != nil {
+		return "", err
+	}
+	count, err := countSharedPayoutTaxpayers(ctx, tx, index, taxpayer)
+	if err != nil {
+		return "", err
+	}
+	limit := s.pack.Payments.PayoutAccounts.SharedAccountLimit(kind)
+	if count > limit {
+		return PayoutAccountStateSuspended, nil
+	}
+	return PayoutAccountStateUnverified, nil
 }
 
 func (s *PayoutAccountService) writeCreateHistory(ctx context.Context, tx pgx.Tx,

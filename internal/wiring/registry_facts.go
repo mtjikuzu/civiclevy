@@ -15,6 +15,7 @@ var _ payments.RegistryFacts = (*RegistryFacts)(nil)
 var _ payments.AccountHolderNamesFacts = (*RegistryFacts)(nil)
 var _ payments.RegistrationDayFacts = (*RegistryFacts)(nil)
 var _ payments.TrustedTraderFacts = (*RegistryFacts)(nil)
+var _ payments.TaxpayerKindFacts = (*RegistryFacts)(nil)
 
 type registryFactsService interface {
 	RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (registration.Snapshot, error)
@@ -185,6 +186,29 @@ func (f *RegistryFacts) RegistrationDay(ctx context.Context, taxpayer string) (s
 		return "", nil
 	}
 	return source.RegistrationDayForService(ctx, taxpayer)
+}
+
+type taxpayerKindSource interface {
+	TaxpayerKindForService(ctx context.Context, taxpayer string) (string, error)
+}
+
+// TaxpayerKind returns the taxpayer's party kind for shared payout account
+// limits.
+func (f *RegistryFacts) TaxpayerKind(ctx context.Context, taxpayer string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := registryFactsAvailable(f, "taxpayer kind"); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return "", errors.New("registry taxpayer kind: taxpayer reference is required")
+	}
+	source, ok := f.registry.(taxpayerKindSource)
+	if !ok {
+		return "", nil
+	}
+	return source.TaxpayerKindForService(ctx, taxpayer)
 }
 
 type trustedTraderTierSource interface {

@@ -27,6 +27,8 @@ func payoutAccountRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 		server.WithRoute(paymentsmodule.PayoutAccountSuspensionLiftPath, handler),
 		server.WithRoute(paymentsmodule.PayoutAccountVerificationPath, handler),
 		server.WithRoute(paymentsmodule.PayoutAccountThirdPartyApprovalPath, handler),
+		server.WithRoute(paymentsmodule.PayoutAccountLinksPath, handler),
+		server.WithRoute(paymentsmodule.PayoutAccountLinkApprovalPath, handler),
 		server.WithRoute(paymentsmodule.TaxpayerPayoutAccountsPath, handler),
 	}
 }

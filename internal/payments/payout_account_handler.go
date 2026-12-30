@@ -39,6 +39,18 @@ var payoutAccountThirdPartyApprovalAccess = httproute.Access{
 	Description: "Two different payments officers approve a third-party payout account recorded at a branch with a pack basis and evidence. The maker receives 403 maker_is_approver; a caller without the role receives 403 role_missing.",
 }
 
+var payoutAccountLinkRecordAccess = httproute.Access{
+	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
+	RequiresPrincipal: true,
+	Description:       "A payments officer with an active office records named taxpayers who may share one payout account blind index; a second payments officer approves the link. A caller without the role receives 403 role_missing.",
+}
+
+var payoutAccountLinkApprovalAccess = httproute.Access{
+	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
+	SeparationOfDuty: true, RequiresPrincipal: true,
+	Description: "A different payments officer approves a payout account link recorded by another officer. The recording maker receives 403 maker_is_approver; a caller without the role receives 403 role_missing.",
+}
+
 type payoutAccountHandler struct {
 	svc *PayoutAccountService
 }
@@ -59,6 +71,14 @@ func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 		thirdPartyAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
 	}
 	mux.Handle(PayoutAccountThirdPartyApprovalPath, h.handleThirdPartyApproval, httproute.POST(thirdPartyAccess))
+	linkRecordAccess := payoutAccountLinkRecordAccess
+	linkApprovalAccess := payoutAccountLinkApprovalAccess
+	if svc != nil && svc.pack != nil {
+		linkRecordAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
+		linkApprovalAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
+	}
+	mux.Handle(PayoutAccountLinksPath, h.handleRecordLink, httproute.POST(linkRecordAccess))
+	mux.Handle(PayoutAccountLinkApprovalPath, h.handleLinkApproval, httproute.POST(linkApprovalAccess))
 	disputeAccess := httproute.Access{Roles: []string{string(auth.RoleApplicant)}, Ownership: "owner", Office: accessNone, RequiresPrincipal: true}
 	disputeAccess.Description = "Only the taxpayer owner may dispute a cooling payout account."
 	liftAccess := verifyAccess
@@ -174,6 +194,40 @@ func (h payoutAccountHandler) handleThirdPartyApproval(w http.ResponseWriter, r 
 		return
 	}
 	writePayoutJSON(w, http.StatusOK, account)
+}
+
+func (h payoutAccountHandler) handleRecordLink(w http.ResponseWriter, r *http.Request) {
+	var req CreatePayoutAccountLinkRequest
+	actor, ok := decodePayoutPost(w, r, &req)
+	if !ok {
+		return
+	}
+	link, err := h.svc.RecordPayoutAccountLink(r.Context(), actor,
+		api.RequestID(r.Context()), req)
+	if err != nil {
+		writePayoutError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusCreated, link)
+}
+
+func (h payoutAccountHandler) handleLinkApproval(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := payoutAccountPrincipal(w, r)
+	if !ok {
+		return
+	}
+	link, err := h.svc.ApprovePayoutAccountLink(r.Context(), actor,
+		api.RequestID(r.Context()), r.PathValue("link"))
+	if err != nil {
+		writePayoutError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, link)
 }
 
 func (h payoutAccountHandler) handleList(w http.ResponseWriter, r *http.Request) {

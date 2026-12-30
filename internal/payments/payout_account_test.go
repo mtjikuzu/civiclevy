@@ -30,10 +30,12 @@ type payoutTestRegistry struct {
 	owner            domain.PrincipalID
 	mandates         []AccountMandate
 	names            []string
+	kind             string
 	registeredOn     string
 	trustedTrader    string
 	scopeErr         error
 	namesErr         error
+	kindErr          error
 	registrationErr  error
 	trustedTraderErr error
 }
@@ -50,6 +52,12 @@ func (r *payoutTestRegistry) RegistrationDay(context.Context, string) (string, e
 		return "", r.registrationErr
 	}
 	return r.registeredOn, nil
+}
+func (r *payoutTestRegistry) TaxpayerKind(context.Context, string) (string, error) {
+	if r.kindErr != nil {
+		return "", r.kindErr
+	}
+	return r.kind, nil
 }
 func (r *payoutTestRegistry) TrustedTraderTier(context.Context, string) (string, error) {
 	if r.trustedTraderErr != nil {
