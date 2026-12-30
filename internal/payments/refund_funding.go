@@ -33,7 +33,6 @@ const (
 	refundFundingClaimRequired  = "claim_required"
 	refundFundingClaimsRequired = "claims_required"
 	refundFundingClaimDuplicate = "claim_duplicated"
-	refundFundingClaimNotQueued = "claim_not_queued"
 	refundFundingInvalidAmount  = "invalid_amount"
 	refundFundingTotalMismatch  = "total_mismatch"
 
@@ -86,7 +85,7 @@ func refundFundingIssue(pointer, reason, detail string) api.FieldError {
 }
 
 func parseRefundFundingRequest(pack *countrypack.Pack, req RefundFundingRequest) (refundFundingInput, error) {
-	claims, issues := normalizeRefundFundingClaims(req.Claims)
+	claims, issues := normalizeClaimReferences(req.Claims)
 	input := refundFundingInput{claims: claims}
 	if total := strings.TrimSpace(req.Total); total != "" {
 		money, err := pack.Money(total)
@@ -103,7 +102,7 @@ func parseRefundFundingRequest(pack *countrypack.Pack, req RefundFundingRequest)
 	return input, nil
 }
 
-func normalizeRefundFundingClaims(raw []string) ([]string, []api.FieldError) {
+func normalizeClaimReferences(raw []string) ([]string, []api.FieldError) {
 	if len(raw) == 0 {
 		return nil, []api.FieldError{refundFundingIssue(refundFundingClaimsPointer,
 			refundFundingClaimsRequired, refundFundingClaimsRequiredDetail)}

@@ -878,6 +878,9 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
 | POST | `/api/v1/refund-fundings` | `post_api_v1_refund_fundings` |
 | GET | `/api/v1/refund-fundings` | `get_api_v1_refund_fundings` |
+| POST | `/api/v1/payout-batches` | `post_api_v1_payout_batches` |
+| GET | `/api/v1/payout-batches/{batch}` | `get_api_v1_payout_batches_batch` |
+| POST | `/api/v1/payout-batches/{batch}/withdrawal` | `post_api_v1_payout_batches_batch_withdrawal` |
 | POST | `/api/v1/refund-circuit-breakers` | `post_api_v1_refund_circuit_breakers` |
 | GET | `/api/v1/refund-circuit-breakers` | `get_api_v1_refund_circuit_breakers` |
 | POST | `/api/v1/refund-circuit-breakers/{breaker}/lift` | `post_api_v1_refund_circuit_breakers_breaker_lift` |
@@ -2068,6 +2071,37 @@ increases its revision. An unfunded claim still reads `awaiting_funding` with
 its age. `GET /api/v1/refund-fundings` lists recorded fundings in reverse
 recording order. A caller without the release payout role receives `403` with
 `role_missing`.
+
+### Payout batches
+
+A treasury officer with `release_payout` prepares a payout batch from
+`queued` claims with `POST /api/v1/payout-batches`. The body lists the claim
+references in `claims`. Each claim produces one `queued` instruction for its
+ledger residual payable, not the originally claimed amount, and the
+instruction's `end_to_end_id` is the claim reference. The batch records its
+total, currency, preparer and preparation instant, and every instruction
+carries its payout account reference and amount.
+
+A claim that is missing, not `queued`, or already in a live batch answers
+`422` with `claim_not_queued` at `/claims/{index}` using zero-based positions,
+and no batch is created. Blank references, repeated references and an empty
+list carry the same field validation as refund funding. A payout account that
+is not verified answers `409` with `payout_account_unverified`, and one still
+cooling off answers `409` with `payout_account_cooling_off`. A system-approved
+claim held by an active pause circuit breaker answers `409` with
+`breaker_active`. The database also refuses any instruction written for an
+account that is not verified.
+
+A claim may sit in one live batch at most. The officer who prepared a batch
+may withdraw a `prepared` batch with
+`POST /api/v1/payout-batches/{batch}/withdrawal`. The batch and its
+instructions move to `withdrawn`, and its claims remain `queued` so they can
+join a later batch. Another officer receives `403` with `owner_only`, and a
+batch that is not prepared answers `409` with `invalid_state`.
+
+`GET /api/v1/payout-batches/{batch}` returns one prepared or withdrawn batch
+with its instructions. A caller without the release payout role receives
+`403` with `role_missing`; an unknown batch receives `404`.
 
 ## Payout accounts
 

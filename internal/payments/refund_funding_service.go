@@ -96,7 +96,7 @@ func (s *RefundFundingService) Record(ctx context.Context, actor auth.Principal,
 func (s *RefundFundingService) recordTx(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 	requestID string, input refundFundingInput,
 ) (RefundFunding, error) {
-	claims, err := lockFundingClaims(ctx, tx, input.claims)
+	claims, err := lockRefundClaims(ctx, tx, input.claims)
 	if err != nil {
 		return RefundFunding{}, err
 	}
@@ -150,7 +150,7 @@ func orderedFundingClaims(refs []string, claims map[string]RefundClaim) ([]Refun
 		if !refundFundingClaimReady(claim) {
 			return nil, newFieldValidationError(refundFundingIssue(
 				fmt.Sprintf("%s/%d", refundFundingClaimsPointer, i),
-				refundFundingClaimNotQueued, refundFundingClaimNotQueuedDetail))
+				string(domain.ReasonClaimNotQueued), refundFundingClaimNotQueuedDetail))
 		}
 		ordered = append(ordered, claim)
 	}

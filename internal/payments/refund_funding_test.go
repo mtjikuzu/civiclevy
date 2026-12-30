@@ -370,11 +370,11 @@ func TestRefundFundingStoreErrorsPropagate(t *testing.T) {
 	sentinel := errors.New("funding store failed")
 	minor := int64(100)
 	claim := RefundClaim{Reference: fundingClaimA, residualMinor: &minor}
-	if _, err := lockFundingClaims(ctx, riskFailTx{queryRowErr: sentinel},
+	if _, err := lockRefundClaims(ctx, riskFailTx{queryRowErr: sentinel},
 		[]string{fundingClaimA}); !errors.Is(err, sentinel) {
 		t.Fatalf("lock claims = %v", err)
 	}
-	missing, err := lockFundingClaims(ctx, riskFailTx{queryRowErr: domain.ErrNotFound},
+	missing, err := lockRefundClaims(ctx, riskFailTx{queryRowErr: domain.ErrNotFound},
 		[]string{fundingClaimA})
 	if err != nil || missing[fundingClaimA].Reference != "" {
 		t.Fatalf("missing claim = %+v, %v", missing, err)

@@ -1,0 +1,517 @@
+package payments
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const (
+	payoutBatchTestClaimOne = "RFC-PB-ONE"
+	payoutBatchTestActor    = "treasury-test-1"
+	payoutBatchTestOther    = "treasury-test-2"
+	payoutBatchTestVoucher  = "VOUCHER-"
+	payoutBatchTestPackDate = "2026-12-15"
+)
+
+type payoutBatchTestEnv struct {
+	store   *Store
+	pack    *countrypack.Pack
+	clock   clock.Clock
+	account PayoutAccount
+	svc     *PayoutBatchService
+}
+
+type payoutBatchClaimSeed struct {
+	Reference     string
+	Taxpayer      string
+	Payout        string
+	AmountMinor   int64
+	ResidualMinor int64
+}
+
+func newPayoutBatchTestEnv(t *testing.T, verified bool) payoutBatchTestEnv {
+	t.Helper()
+	st, pack, c := payoutTestRuntime(t)
+	accounts := NewPayoutAccountService(PayoutAccountDeps{
+		Store: st, Pack: pack, Clock: c, Registry: payoutRegistry(),
+		StepUp: payoutTestStepUp{valid: payoutTestCode},
+	})
+	account := createPayoutTestAccount(t, accounts)
+	if verified {
+		verifyRefundDestination(t, accounts, account.Reference)
+	}
+	svc := NewPayoutBatchService(PayoutBatchDeps{Store: st, Pack: pack, Clock: c})
+	return payoutBatchTestEnv{store: st, pack: pack, clock: c, account: account, svc: svc}
+}
+
+func seedPayoutBatchQueuedClaim(t *testing.T, env payoutBatchTestEnv, seed payoutBatchClaimSeed) {
+	t.Helper()
+	_, err := env.store.Exec(t.Context(), `INSERT INTO payments.refund_claim
+		(reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,currency,
+		 fractional_digits,intake,state,refund_reference,requested_by,created_at,pack_version,
+		 net_residual_minor,voucher_number)
+		VALUES ($1,$2,'ACC-PB','vat',$3,$4,$5,$6,'claim','queued',$1,$7,$8,$9,$10,$11)`,
+		seed.Reference, seed.Taxpayer, seed.Payout, seed.AmountMinor,
+		env.pack.Currency, env.pack.FractionalDigits, fundingTestPayer,
+		env.clock.Now().UTC(), env.pack.Edition, seed.ResidualMinor,
+		payoutBatchTestVoucher+seed.Reference)
+	if err != nil {
+		t.Fatalf("insert queued claim %s: %v", seed.Reference, err)
+	}
+}
+
+func defaultPayoutBatchClaim(env payoutBatchTestEnv) payoutBatchClaimSeed {
+	return payoutBatchClaimSeed{
+		Reference: payoutBatchTestClaimOne, Taxpayer: env.account.TaxpayerReference,
+		Payout: env.account.Reference, AmountMinor: 2000000, ResidualMinor: 1250000,
+	}
+}
+
+func assertPreparedPayoutBatch(t *testing.T, env payoutBatchTestEnv,
+	batch PayoutBatch, claimRef, payoutRef string,
+) {
+	t.Helper()
+	if !strings.HasPrefix(batch.Reference, "PBT-") ||
+		batch.State != PayoutBatchStatePrepared || batch.Currency != env.pack.Currency ||
+		batch.Total != "12500.00" || batch.PreparedBy != payoutBatchTestActor ||
+		!batch.PreparedAt.Equal(env.clock.Now().UTC().Truncate(time.Microsecond)) ||
+		batch.Revision != 1 || len(batch.Instructions) != 1 {
+		t.Fatalf("prepared batch = %+v", batch)
+	}
+	item := batch.Instructions[0]
+	if item.LineNumber != 1 || item.ClaimReference != claimRef ||
+		item.PayoutAccountReference != payoutRef || item.EndToEndID != claimRef ||
+		item.Amount != "12500.00" || item.State != PayoutInstructionStateQueued {
+		t.Fatalf("prepared instruction = %+v", item)
+	}
+}
+
+func TestPayoutBatchPrepareUsesLedgerResidual(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, true)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	actor := fundingOfficer(payoutBatchTestActor)
+	batch, err := env.svc.Prepare(t.Context(), actor, "req-prepare",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertPreparedPayoutBatch(t, env, batch, payoutBatchTestClaimOne, env.account.Reference)
+	assertStoredPayoutInstruction(t, env, batch.Reference)
+	assertQueuedClaimUnchanged(t, env, payoutBatchTestClaimOne)
+	assertPayoutBatchHistoryCounts(t, env, payoutBatchPreparedAction, 1)
+	got, err := env.svc.Get(t.Context(), actor, batch.Reference)
+	if err != nil || got.Reference != batch.Reference ||
+		len(got.Instructions) != 1 || got.Instructions[0].Amount != "12500.00" {
+		t.Fatalf("read batch = %+v, err %v", got, err)
+	}
+}
+
+func assertStoredPayoutInstruction(t *testing.T, env payoutBatchTestEnv, batchRef string) {
+	t.Helper()
+	var amount int64
+	var account, endToEnd, state string
+	err := env.store.QueryRow(t.Context(), `SELECT amount_minor,payout_account_reference,
+		end_to_end_id,state FROM payments.payout_instruction WHERE batch_reference=$1 AND line_number=1`,
+		batchRef).Scan(&amount, &account, &endToEnd, &state)
+	if err != nil || amount != 1250000 || account != env.account.Reference ||
+		endToEnd != payoutBatchTestClaimOne || state != PayoutInstructionStateQueued {
+		t.Fatalf("stored instruction = %d %s %s %s, err %v", amount, account, endToEnd, state, err)
+	}
+}
+
+func assertQueuedClaimUnchanged(t *testing.T, env payoutBatchTestEnv, reference string) {
+	t.Helper()
+	var state string
+	var revision int
+	err := env.store.QueryRow(t.Context(), `SELECT state,revision FROM payments.refund_claim
+		WHERE reference=$1`, reference).Scan(&state, &revision)
+	if err != nil || state != RefundClaimStateQueued || revision != 1 {
+		t.Fatalf("claim state = %s revision = %d, err %v", state, revision, err)
+	}
+}
+
+func assertPayoutBatchHistoryCounts(t *testing.T, env payoutBatchTestEnv, action string, want int) {
+	t.Helper()
+	var rows int
+	err := env.store.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE action=$1`, action).Scan(&rows)
+	if err != nil || rows != want {
+		t.Fatalf("history %s = %d, want %d, err %v", action, rows, want, err)
+	}
+}
+
+func TestPayoutBatchRefusesCoolingOffAccountWithoutCreatingBatch(t *testing.T) {
+	t.Parallel()
+	svc, _, next := replacementAccounts(t)
+	env := payoutBatchTestEnv{
+		store: svc.store, pack: svc.pack, clock: svc.clock,
+		svc: NewPayoutBatchService(PayoutBatchDeps{
+			Store: svc.store, Pack: svc.pack, Clock: svc.clock,
+		}),
+	}
+	seedPayoutBatchQueuedClaim(t, env, payoutBatchClaimSeed{
+		Reference: payoutBatchTestClaimOne, Taxpayer: next.TaxpayerReference,
+		Payout: next.Reference, AmountMinor: 2000000, ResidualMinor: 1250000,
+	})
+	_, err := env.svc.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), "req-cooling",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if conflictReason(err) != domain.ReasonPayoutAccountCoolingOff {
+		t.Fatalf("cooling conflict = %v", err)
+	}
+	assertPayoutBatchRows(t, env.store, 0, 0)
+}
+
+func TestPayoutBatchRefusesUnverifiedAccountWithoutCreatingBatch(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, false)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	_, err := env.svc.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), "req-unverified",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if conflictReason(err) != domain.ReasonPayoutAccountUnverified {
+		t.Fatalf("unverified conflict = %v", err)
+	}
+	assertPayoutBatchRows(t, env.store, 0, 0)
+}
+
+func assertPayoutBatchRows(t *testing.T, st *Store, batches, instructions int) {
+	t.Helper()
+	var gotBatches, gotInstructions int
+	err := st.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM payments.payout_batch),
+		(SELECT count(*) FROM payments.payout_instruction)`).Scan(&gotBatches, &gotInstructions)
+	if err != nil || gotBatches != batches || gotInstructions != instructions {
+		t.Fatalf("batch rows = %d, instruction rows = %d, err %v",
+			gotBatches, gotInstructions, err)
+	}
+}
+
+func TestPayoutInstructionTriggerRefusesUnverifiedAccount(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, false)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	now := env.clock.Now().UTC()
+	var batchRef string
+	err := env.store.QueryRow(t.Context(), `INSERT INTO payments.payout_batch
+		(state,currency,fractional_digits,total_minor,prepared_by,prepared_at)
+		VALUES ('prepared',$1,$2,$3,$4,$5) RETURNING reference`,
+		env.pack.Currency, env.pack.FractionalDigits, int64(1250000),
+		payoutBatchTestActor, now).Scan(&batchRef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = env.store.Exec(t.Context(), `INSERT INTO payments.payout_instruction
+		(batch_reference,line_number,claim_reference,payout_account_reference,
+		 end_to_end_id,amount_minor,state,created_at)
+		VALUES ($1,1,$2,$3,$2,$4,'queued',$5)`,
+		batchRef, payoutBatchTestClaimOne, env.account.Reference, int64(1250000), now)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" ||
+		!strings.Contains(pgErr.Message, "verified payout account") {
+		t.Fatalf("trigger error = %v", err)
+	}
+	assertPayoutBatchRows(t, env.store, 1, 0)
+}
+
+func TestPayoutBatchRefusesClaimAlreadyInLiveBatch(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, true)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	actor := fundingOfficer(payoutBatchTestActor)
+	if _, err := env.svc.Prepare(t.Context(), actor, "req-one",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := env.svc.Prepare(t.Context(), actor, "req-two",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	var validation *fieldValidationError
+	if !errors.As(err, &validation) || len(validation.Issues) != 1 ||
+		validation.Issues[0].Pointer != "/claims/0" ||
+		validation.Issues[0].Reason != string(domain.ReasonClaimNotQueued) {
+		t.Fatalf("second batch error = %v", err)
+	}
+	assertPayoutBatchRows(t, env.store, 1, 1)
+}
+
+func TestPayoutBatchWithdrawalReleasesClaimForRebatch(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, true)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	actor := fundingOfficer(payoutBatchTestActor)
+	prepared, err := env.svc.Prepare(t.Context(), actor, "req-prepare",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withdrawn, err := env.svc.Withdraw(t.Context(), actor, "req-withdraw", prepared.Reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertWithdrawnPayoutBatch(t, env, withdrawn)
+	assertStoredPayoutBatchWithdrawn(t, env, prepared.Reference)
+	assertPayoutBatchHistoryCounts(t, env, payoutBatchWithdrawnAction, 1)
+	assertPayoutBatchHistoryCounts(t, env, payoutInstructionGoneAction, 1)
+	rebatched, err := env.svc.Prepare(t.Context(), actor, "req-rebatch",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if err != nil || rebatched.Reference == prepared.Reference ||
+		rebatched.Instructions[0].State != PayoutInstructionStateQueued {
+		t.Fatalf("rebatch = %+v, err %v", rebatched, err)
+	}
+	assertPayoutBatchRows(t, env.store, 2, 2)
+}
+
+func assertWithdrawnPayoutBatch(t *testing.T, env payoutBatchTestEnv, batch PayoutBatch) {
+	t.Helper()
+	if batch.State != PayoutBatchStateWithdrawn || batch.WithdrawnBy != payoutBatchTestActor ||
+		batch.WithdrawnAt == nil || !batch.WithdrawnAt.Equal(env.clock.Now().UTC().Truncate(time.Microsecond)) ||
+		batch.Revision != 2 || len(batch.Instructions) != 1 ||
+		batch.Instructions[0].State != PayoutInstructionStateWithdrawn {
+		t.Fatalf("withdrawn batch = %+v", batch)
+	}
+}
+
+func assertStoredPayoutBatchWithdrawn(t *testing.T, env payoutBatchTestEnv, batchRef string) {
+	t.Helper()
+	var state, instructionState string
+	err := env.store.QueryRow(t.Context(), `SELECT b.state,i.state
+		FROM payments.payout_batch b JOIN payments.payout_instruction i
+		  ON i.batch_reference=b.reference WHERE b.reference=$1`, batchRef).
+		Scan(&state, &instructionState)
+	if err != nil || state != PayoutBatchStateWithdrawn ||
+		instructionState != PayoutInstructionStateWithdrawn {
+		t.Fatalf("stored withdrawn batch = %s %s, err %v", state, instructionState, err)
+	}
+}
+
+func TestPayoutBatchWithdrawalRefusesOtherOfficerAndRepeatedWithdrawal(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, true)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	actor := fundingOfficer(payoutBatchTestActor)
+	batch, err := env.svc.Prepare(t.Context(), actor, "req-prepare",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := fundingOfficer(payoutBatchTestOther)
+	if _, err := env.svc.Withdraw(t.Context(), other, "req-other", batch.Reference); conflictReason(err) != domain.ReasonOwnerOnly {
+		t.Fatalf("other officer withdrawal = %v", err)
+	}
+	if _, err := env.svc.Withdraw(t.Context(), actor, "req-withdraw", batch.Reference); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.svc.Withdraw(t.Context(), actor, "req-again", batch.Reference); conflictReason(err) != domain.ReasonInvalidState {
+		t.Fatalf("repeated withdrawal = %v", err)
+	}
+	if _, err := env.svc.Get(t.Context(), actor, "PBT-MISSING"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing batch = %v", err)
+	}
+}
+
+func TestPayoutBatchPrepareRefusesClaimHeldByPauseBreaker(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, true)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	if _, err := env.store.Exec(t.Context(), `UPDATE payments.refund_claim
+		SET approved_by_system=true WHERE reference=$1`, payoutBatchTestClaimOne); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.store.Exec(t.Context(), `INSERT INTO payments.risk_score
+		(claim_reference,score,lane,rules,assessed_on,pack_version,created_at)
+		VALUES ($1,10,'green','[]'::jsonb,$2,$3,$4)`,
+		payoutBatchTestClaimOne, payoutBatchTestPackDate, env.pack.Edition,
+		env.clock.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	breakers := NewCircuitBreakerService(CircuitBreakerDeps{
+		Store: env.store, Pack: env.pack, Clock: env.clock,
+	})
+	commissioner := auth.Principal{ID: "commissioner-test",
+		Roles: []auth.Role{auth.RoleCommissioner}}
+	if _, err := breakers.Raise(t.Context(), commissioner, CircuitBreakerRequest{
+		Scope: CircuitBreakerScopeTaxType, Target: "vat", Kind: CircuitBreakerKindPause,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := env.svc.Prepare(t.Context(), fundingOfficer(payoutBatchTestActor), "req-held",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
+	fields, ok := api.ConflictFields(err)
+	if !ok || conflictReason(err) != domain.ReasonBreakerActive || len(fields) != 1 ||
+		!strings.Contains(fields[0].Detail, payoutBatchTestClaimOne) {
+		t.Fatalf("breaker refusal = %v", err)
+	}
+	assertPayoutBatchRows(t, env.store, 0, 0)
+}
+
+func TestPayoutBatchHandlerValidatesRequestsAndAccess(t *testing.T) {
+	t.Parallel()
+	env := newPayoutBatchTestEnv(t, true)
+	seedPayoutBatchQueuedClaim(t, env, defaultPayoutBatchClaim(env))
+	handler := NewPayoutBatchHandler(env.svc)
+	actor := fundingOfficer(payoutBatchTestActor)
+	created := payoutHTTP(t, handler, actor, http.MethodPost, PayoutBatchesPath,
+		`{"claims":["`+payoutBatchTestClaimOne+`"]}`)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("prepare = %d %s", created.Code, created.Body)
+	}
+	var batch PayoutBatch
+	if err := json.Unmarshal(created.Body.Bytes(), &batch); err != nil {
+		t.Fatal(err)
+	}
+	read := payoutHTTP(t, handler, actor, http.MethodGet,
+		PayoutBatchesPath+"/"+batch.Reference, "")
+	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), batch.Reference) {
+		t.Fatalf("read = %d %s", read.Code, read.Body)
+	}
+	closed := payoutHTTP(t, handler, actor, http.MethodPost,
+		PayoutBatchesPath+"/"+batch.Reference+"/withdrawal", "")
+	if closed.Code != http.StatusOK ||
+		!strings.Contains(closed.Body.String(), `"state":"withdrawn"`) {
+		t.Fatalf("withdraw = %d %s", closed.Code, closed.Body)
+	}
+	repeated := payoutHTTP(t, handler, actor, http.MethodPost,
+		PayoutBatchesPath+"/"+batch.Reference+"/withdrawal", "")
+	if repeated.Code != http.StatusConflict {
+		t.Fatalf("repeated withdraw = %d %s", repeated.Code, repeated.Body)
+	}
+	assertPayoutBatchHandlerProblems(t, handler, actor)
+	assertPayoutBatchHandlerGuard(t, handler, actor)
+}
+
+func assertPayoutBatchHandlerProblems(t *testing.T, handler http.Handler, actor auth.Principal) {
+	t.Helper()
+	for _, tc := range []struct {
+		name, body, reason string
+		status             int
+	}{
+		{"empty", `{}`, "claims_required", http.StatusUnprocessableEntity},
+		{"blank", `{"claims":[" "]}`, "claim_required", http.StatusUnprocessableEntity},
+		{"duplicate", `{"claims":["RFC-X","RFC-X"]}`, "claim_duplicated", http.StatusUnprocessableEntity},
+		{"malformed", "{", "invalid request body", http.StatusBadRequest},
+	} {
+		assertPayoutHTTPProblem(t, handler, actor, payoutHTTPProblemCase{
+			method: http.MethodPost, path: PayoutBatchesPath, body: tc.body,
+			status: tc.status, reason: tc.reason,
+		})
+	}
+	applicant := auth.Principal{ID: "applicant", Roles: []auth.Role{auth.RoleApplicant}}
+	assertPayoutHTTPProblem(t, handler, applicant, payoutHTTPProblemCase{
+		method: http.MethodPost, path: PayoutBatchesPath, body: `{"claims":["RFC-X"]}`,
+		status: http.StatusForbidden, reason: string(domain.ReasonRoleMissing),
+	})
+}
+
+func assertPayoutBatchHandlerGuard(t *testing.T, handler http.Handler, actor auth.Principal) {
+	t.Helper()
+	if rec := payoutHTTP(t, handler, auth.Principal{}, http.MethodGet,
+		PayoutBatchesPath+"/PBT-1", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous = %d %s", rec.Code, rec.Body)
+	}
+	rec := payoutHTTP(t, handler, actor, http.MethodPut, PayoutBatchesPath, "")
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+		t.Fatalf("method = %d %s allow=%q", rec.Code, rec.Body, rec.Header().Get("Allow"))
+	}
+	if rec := payoutHTTP(t, NewPayoutBatchHandler(nil), actor, http.MethodGet,
+		PayoutBatchesPath+"/PBT-1", ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unwired = %d %s", rec.Code, rec.Body)
+	}
+	if rec := payoutHTTP(t, handler, actor, http.MethodGet,
+		PayoutBatchesPath+"/missing", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown read = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestPayoutBatchServiceRequiresWiringAndRole(t *testing.T) {
+	t.Parallel()
+	svc := NewPayoutBatchService(PayoutBatchDeps{})
+	actor := fundingOfficer(payoutBatchTestActor)
+	if _, err := svc.Prepare(t.Context(), actor, "req",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("unwired prepare = %v", err)
+	}
+	if _, err := svc.Get(t.Context(), actor, "PBT-1"); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("unwired get = %v", err)
+	}
+	if _, err := svc.Withdraw(t.Context(), actor, "req", "PBT-1"); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("unwired withdraw = %v", err)
+	}
+	env := newPayoutBatchTestEnv(t, true)
+	if _, err := env.svc.Prepare(t.Context(), auth.Principal{}, "req",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("missing actor prepare = %v", err)
+	}
+	applicant := auth.Principal{ID: "applicant", Roles: []auth.Role{auth.RoleApplicant}}
+	if _, err := env.svc.Prepare(t.Context(), applicant, "req",
+		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}); conflictReason(err) != domain.ReasonRoleMissing {
+		t.Fatalf("applicant prepare = %v", err)
+	}
+	if _, err := env.svc.Get(t.Context(), applicant, "PBT-1"); conflictReason(err) != domain.ReasonRoleMissing {
+		t.Fatalf("applicant get = %v", err)
+	}
+	if _, err := env.svc.Withdraw(t.Context(), applicant, "req", "PBT-1"); conflictReason(err) != domain.ReasonRoleMissing {
+		t.Fatalf("applicant withdraw = %v", err)
+	}
+	if _, err := env.svc.Get(t.Context(), actor, " "); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("blank get = %v", err)
+	}
+	if _, err := env.svc.Withdraw(t.Context(), actor, "req", " "); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("blank withdraw = %v", err)
+	}
+	if !env.svc.permitted(actor) || svc.permitted(actor) {
+		t.Fatal("permission check disagreed with the pack")
+	}
+}
+
+func TestPayoutBatchStoreAndPrepareErrorsPropagate(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	sentinel := errors.New("payout batch store failed")
+	row := payoutBatchRowForTest()
+	instruction := payoutInstructionRowForTest()
+	if _, err := livePayoutBatchClaims(ctx, riskFailTx{queryErr: sentinel},
+		[]string{payoutBatchTestClaimOne}); !errors.Is(err, sentinel) {
+		t.Fatalf("live claims = %v", err)
+	}
+	if _, err := insertPayoutBatch(ctx, riskFailTx{queryRowErr: sentinel}, row); !errors.Is(err, sentinel) {
+		t.Fatalf("insert batch = %v", err)
+	}
+	if err := insertPayoutInstruction(ctx, riskFailTx{execErr: sentinel}, instruction); !errors.Is(err, sentinel) {
+		t.Fatalf("insert instruction = %v", err)
+	}
+	if _, err := loadPayoutBatch(ctx, riskFailTx{queryRowErr: sentinel}, row.Reference, false); !errors.Is(err, sentinel) {
+		t.Fatalf("load batch = %v", err)
+	}
+	if _, err := loadPayoutBatch(ctx, riskFailTx{queryRowErr: pgx.ErrNoRows}, row.Reference, true); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing batch = %v", err)
+	}
+	if _, err := listPayoutInstructions(ctx, riskFailTx{queryErr: sentinel}, row.Reference); !errors.Is(err, sentinel) {
+		t.Fatalf("list instructions = %v", err)
+	}
+	if err := updatePayoutBatchWithdrawn(ctx, riskFailTx{execErr: sentinel}, row, row.Revision); !errors.Is(err, sentinel) {
+		t.Fatalf("update batch = %v", err)
+	}
+	if err := updatePayoutBatchWithdrawn(ctx, riskFailTx{}, row, row.Revision); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("update batch conflict = %v", err)
+	}
+	if _, err := withdrawPayoutInstructions(ctx, riskFailTx{execErr: sentinel}, row.Reference); !errors.Is(err, sentinel) {
+		t.Fatalf("withdraw instructions = %v", err)
+	}
+	env := newPayoutBatchTestEnv(t, true)
+	if _, err := env.svc.prepareTx(ctx, riskFailTx{queryRowErr: sentinel},
+		fundingOfficer(payoutBatchTestActor), "req", []string{payoutBatchTestClaimOne}); !errors.Is(err, sentinel) {
+		t.Fatalf("prepare tx lock = %v", err)
+	}
+}

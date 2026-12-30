@@ -345,6 +345,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	registryFacts := NewRegistryFacts(regSvc)
 	opts = append(opts, refundClaimRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
 	opts = append(opts, circuitBreakerRoutes(config.paymentsStore, pack, c)...)
+	opts = append(opts, payoutBatchRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc), localPayeeVerifier())...)
@@ -433,6 +434,21 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 		server.WithRoute(paymentsmodule.RefundClaimVerificationOutcomePath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimLaneOverridePath, refunds),
 		server.WithRoute(paymentsmodule.EnrichmentAnswersPath, refunds),
+	}
+}
+
+func payoutBatchRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
+	if st == nil {
+		return nil
+	}
+	svc := paymentsmodule.NewPayoutBatchService(paymentsmodule.PayoutBatchDeps{
+		Store: st, Pack: pack, Clock: c,
+	})
+	handler := paymentsmodule.NewPayoutBatchHandler(svc)
+	return []server.Option{
+		server.WithRoute(paymentsmodule.PayoutBatchesPath, handler),
+		server.WithRoute(paymentsmodule.PayoutBatchPath, handler),
+		server.WithRoute(paymentsmodule.PayoutBatchWithdrawalPath, handler),
 	}
 }
 
