@@ -269,4 +269,39 @@ func assertAccountOrderDependencyRefusals(t *testing.T, st *Store, pack *country
 	if unowned.Code != http.StatusServiceUnavailable {
 		t.Fatalf("account order without registry = %d %s", unowned.Code, unowned.Body)
 	}
+	scopeBoom := orderTestRegistry(paymentOrderTestActor, nil)
+	scopeBoom.scopeErr = errors.New("account scope failed")
+	scopeFail := NewPaymentOrderHandler(st, pack, c, scopeBoom, WithPaymentOrderAccountFacts(facts))
+	scopeRec := postAccountOrder(t, scopeFail, accountOrderRef, owner, "")
+	if scopeRec.Code != http.StatusInternalServerError {
+		t.Fatalf("account order scope failure = %d %s", scopeRec.Code, scopeRec.Body)
+	}
+}
+
+func TestAccountOrderReferenceBadPackAndLoader(t *testing.T) {
+	t.Parallel()
+	st := openHistoryStore(t)
+	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
+	pack, err := testpack.Default(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := accountOrderFacts(pack)
+	registry := orderTestRegistry(paymentOrderTestActor, nil)
+	handler := NewPaymentOrderHandler(st, pack, c, registry, WithPaymentOrderAccountFacts(facts))
+	owner := auth.Principal{ID: paymentOrderTestActor, Roles: []auth.Role{auth.RoleApplicant}}
+	order := decodeAccountOrder(t, postAccountOrder(t, handler, accountOrderRef, owner, ""), pack)
+	badPack := *pack
+	badPack.FractionalDigits = -1
+	bad := NewPaymentOrderHandler(st, &badPack, c, registry, WithPaymentOrderAccountFacts(facts))
+	rec := postAccountOrder(t, bad, accountOrderRef, owner, "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("account order bad pack = %d %s", rec.Code, rec.Body)
+	}
+	assertAccountOrderStored(t, st, order, 1)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := loadAccountPaymentOrder(cancelled, st, order.AccountReference); err == nil {
+		t.Fatal("cancelled account loader succeeded")
+	}
 }

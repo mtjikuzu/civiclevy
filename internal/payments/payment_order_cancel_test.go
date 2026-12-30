@@ -266,6 +266,19 @@ func TestOwnerCancellationServiceErrors(t *testing.T) {
 		ownerApplicant(), ""); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("unavailable cancel = %d %s", rec.Code, rec.Body)
 	}
+	noRegistry := NewPaymentOrderHandler(st, pack, c, nil)
+	if rec := cancelOrderRequest(t, noRegistry, order.Reference, cancelReasonBody,
+		ownerApplicant(), ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("registryless cancel = %d %s", rec.Code, rec.Body)
+	}
+	badPack := *pack
+	badPack.FractionalDigits = -1
+	bad := NewPaymentOrderHandler(st, &badPack, c, orderTestRegistry(paymentOrderTestActor, nil))
+	if rec := cancelOrderRequest(t, bad, order.Reference, cancelReasonBody,
+		ownerApplicant(), ""); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("bad pack cancel = %d %s", rec.Code, rec.Body)
+	}
+	assertOrderStateAndRevision(t, st, order.Reference, PaymentOrderStateIssued, 1)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 		PaymentOrdersPath+"/"+order.Reference+"/cancellation", nil)
 	rec := httptest.NewRecorder()
