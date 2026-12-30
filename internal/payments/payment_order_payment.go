@@ -106,6 +106,12 @@ func nonTaxPaymentEvidence(pack *countrypack.Pack, order storedPaymentOrder,
 	if err != nil {
 		return paymentcontract.PaymentCleared{}, fmt.Errorf("render non-tax order amount: %w", err)
 	}
+	var target *paymentcontract.Target
+	if pack.PaymentChannelInEffect(req.Channel, req.ValueDate) {
+		target = &paymentcontract.Target{
+			Purpose: paymentcontract.PurposeNonTax, RevenueCode: order.RevenueCode,
+		}
+	}
 	message := paymentcontract.Message{
 		Message: ActionPaymentCleared,
 		Evidence: paymentcontract.Evidence{
@@ -113,9 +119,7 @@ func nonTaxPaymentEvidence(pack *countrypack.Pack, order storedPaymentOrder,
 			Currency: order.Currency, ValueDate: req.ValueDate,
 			Channel: req.Channel, BankAccount: req.BankAccount,
 			PayerText: order.PayerText,
-			Target: &paymentcontract.Target{
-				Purpose: paymentcontract.PurposeNonTax, RevenueCode: order.RevenueCode,
-			},
+			Target:    target,
 		},
 	}
 	payload, issues := paymentcontract.BuildPaymentCleared(message, pack.FractionalDigits)

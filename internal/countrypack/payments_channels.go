@@ -46,6 +46,42 @@ type PaymentChannel struct {
 	Replaces       string `json:"replaces,omitempty"`
 }
 
+// Payment channel states on a statutory day.
+const (
+	PaymentChannelStateInEffect       = "in_effect"
+	PaymentChannelStateNotYetInEffect = "not_yet_in_effect"
+	PaymentChannelStateEnded          = "ended"
+)
+
+// State reports the channel's state on day. EffectiveDay is the first included
+// day and SunsetDay the first excluded day; an omitted sunset runs through the
+// end of the pack edition.
+func (channel PaymentChannel) State(day string) string {
+	switch {
+	case channel.SunsetDay != "" && day >= channel.SunsetDay:
+		return PaymentChannelStateEnded
+	case day < channel.EffectiveDay:
+		return PaymentChannelStateNotYetInEffect
+	default:
+		return PaymentChannelStateInEffect
+	}
+}
+
+// PaymentChannelInEffect reports whether the configured channel code was in
+// effect on day. A pack that configures no channels places no date limits on
+// channels, and a code the pack does not configure is never in effect.
+func (p *Pack) PaymentChannelInEffect(code, day string) bool {
+	if p == nil || len(p.Payments.Channels) == 0 {
+		return true
+	}
+	for _, channel := range p.Payments.Channels {
+		if channel.Code == code {
+			return channel.State(day) == PaymentChannelStateInEffect
+		}
+	}
+	return false
+}
+
 type channelInterval struct {
 	from  time.Time
 	until time.Time
