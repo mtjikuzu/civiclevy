@@ -49,6 +49,15 @@ func outcomeAllocatedEventFixture() paymentAllocatedEvent {
 	}
 }
 
+type allocatedOutcomeCase struct {
+	name      string
+	existing  storedPaymentPartOutcome
+	event     paymentAllocatedEvent
+	wantState string
+	changed   bool
+	wantErr   bool
+}
+
 func TestApplyAllocatedPartOutcome(t *testing.T) {
 	t.Parallel()
 	at := outcomeTestTime().Add(time.Minute)
@@ -56,14 +65,7 @@ func TestApplyAllocatedPartOutcome(t *testing.T) {
 	held := base
 	held.State, held.SuspenseReference = PaymentPartStateHeld, outcomeTestSuspense
 	event := outcomeAllocatedEventFixture()
-	cases := []struct {
-		name      string
-		existing  storedPaymentPartOutcome
-		event     paymentAllocatedEvent
-		wantState string
-		changed   bool
-		wantErr   bool
-	}{
+	cases := []allocatedOutcomeCase{
 		{"pending to allocated", base, event, PaymentPartStateAllocated, true, false},
 		{"held to allocated keeps suspense", held, event, PaymentPartStateAllocated, true, false},
 		{"duplicate allocated", allocatedOutcomeFixture(base, event), event, PaymentPartStateAllocated, false, false},
@@ -75,21 +77,26 @@ func TestApplyAllocatedPartOutcome(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got, changed, err := applyAllocatedPartOutcome(tc.existing, tc.event, at)
-			if tc.wantErr {
-				if !errors.Is(err, domain.ErrMalformedPayload) || changed {
-					t.Fatalf("allocated error = %v changed=%t, want malformed", err, changed)
-				}
-				return
-			}
-			if err != nil || changed != tc.changed || got.State != tc.wantState {
-				t.Fatalf("allocated = %+v changed=%t err=%v; want state %s changed=%t",
-					got, changed, err, tc.wantState, tc.changed)
-			}
-			if tc.changed {
-				assertAllocatedOutcome(t, got, tc.existing)
-			}
+			assertAllocatedOutcomeCase(t, tc, at)
 		})
+	}
+}
+
+func assertAllocatedOutcomeCase(t *testing.T, tc allocatedOutcomeCase, at time.Time) {
+	t.Helper()
+	got, changed, err := applyAllocatedPartOutcome(tc.existing, tc.event, at)
+	if tc.wantErr {
+		if !errors.Is(err, domain.ErrMalformedPayload) || changed {
+			t.Fatalf("allocated error = %v changed=%t, want malformed", err, changed)
+		}
+		return
+	}
+	if err != nil || changed != tc.changed || got.State != tc.wantState {
+		t.Fatalf("allocated = %+v changed=%t err=%v; want state %s changed=%t",
+			got, changed, err, tc.wantState, tc.changed)
+	}
+	if tc.changed {
+		assertAllocatedOutcome(t, got, tc.existing)
 	}
 }
 
@@ -202,7 +209,25 @@ func assertHeldOutcome(t *testing.T, got storedPaymentPartOutcome,
 	}
 }
 
-func TestApplyClearedAndRefusedPartOutcome(t *testing.T) {
+type clearedOutcomeCase struct {
+	name     string
+	existing storedPaymentPartOutcome
+	event    suspenseClearedEvent
+	want     string
+	changed  bool
+	wantErr  bool
+}
+
+type refusedOutcomeCase struct {
+	name     string
+	existing storedPaymentPartOutcome
+	reason   string
+	want     string
+	changed  bool
+	wantErr  bool
+}
+
+func TestApplyClearedPartOutcome(t *testing.T) {
 	t.Parallel()
 	at := outcomeTestTime().Add(time.Minute)
 	held := pendingOutcomeFixture()
@@ -214,78 +239,89 @@ func TestApplyClearedAndRefusedPartOutcome(t *testing.T) {
 	cleared := held
 	cleared.State, cleared.AccountReference, cleared.JournalReference =
 		PaymentPartStateCleared, outcomeTestAccount, outcomeTestJournal
-	t.Run("cleared transitions", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name     string
-			existing storedPaymentPartOutcome
-			event    suspenseClearedEvent
-			want     string
-			changed  bool
-			wantErr  bool
-		}{
-			{"held to cleared", held, event, PaymentPartStateCleared, true, false},
-			{"duplicate cleared", cleared, event, PaymentPartStateCleared, false, false},
-			{"cleared conflict", cleared, mutatedClearedEvent(event, "ACC-2"), "", false, true},
-			{"allocated same", allocatedClearedFixture(held), event, PaymentPartStateAllocated, false, false},
-			{"allocated conflict", allocatedClearedFixture(held), mutatedClearedEvent(event, "ACC-2"), "", false, true},
-			{"pending cannot clear", pendingOutcomeFixture(), event, "", false, true},
-			{"pending suspense cannot clear", pendingSuspenseFixture(), event, "", false, true},
-			{"suspense mismatch", held, mutatedSuspenseCleared(event, "SUS-2"), "", false, true},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				got, changed, err := applyClearedPartOutcome(tc.existing, tc.event, at)
-				assertOutcomeChange(t, got, changed, err, tc.wantErr)
-				if tc.wantErr {
-					return
-				}
-				if changed != tc.changed || got.State != tc.want {
-					t.Fatalf("cleared = %+v changed=%t; want %s changed=%t", got, changed, tc.want, tc.changed)
-				}
-				if tc.changed && (got.AccountReference != outcomeTestAccount || got.JournalReference != outcomeTestJournal) {
-					t.Fatalf("cleared account/journal = %q/%q", got.AccountReference, got.JournalReference)
-				}
-			})
-		}
-	})
-	t.Run("refused transitions", func(t *testing.T) {
-		t.Parallel()
-		refused := pendingOutcomeFixture()
-		refused.State, refused.Reason = PaymentPartStateRefused, outcomeTestReason
-		cases := []struct {
-			name     string
-			existing storedPaymentPartOutcome
-			reason   string
-			want     string
-			changed  bool
-			wantErr  bool
-		}{
-			{"pending to refused", pendingOutcomeFixture(), outcomeTestReason, PaymentPartStateRefused, true, false},
-			{"duplicate refused", refused, outcomeTestReason, PaymentPartStateRefused, false, false},
-			{"refused other reason", refused, "other", "", false, true},
-			{"held cannot be refused", held, outcomeTestReason, "", false, true},
-			{"blank reason", pendingOutcomeFixture(), " ", "", false, true},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				got, changed, err := applyRefusedPartOutcome(tc.existing, tc.reason, at)
-				assertOutcomeChange(t, got, changed, err, tc.wantErr)
-				if tc.wantErr {
-					return
-				}
-				if changed != tc.changed || got.State != tc.want {
-					t.Fatalf("refused = %+v changed=%t; want %s changed=%t", got, changed, tc.want, tc.changed)
-				}
-				if tc.changed && (got.Reason != outcomeTestReason || got.AccountReference != "" ||
-					got.SuspenseReference != "" || got.Allocations != nil) {
-					t.Fatalf("refused outcome = %+v", got)
-				}
-			})
-		}
-	})
+	cases := []clearedOutcomeCase{
+		{"held to cleared", held, event, PaymentPartStateCleared, true, false},
+		{"duplicate cleared", cleared, event, PaymentPartStateCleared, false, false},
+		{"cleared conflict", cleared, mutatedClearedEvent(event, "ACC-2"), "", false, true},
+		{"allocated same", allocatedClearedFixture(held), event, PaymentPartStateAllocated, false, false},
+		{"allocated conflict", allocatedClearedFixture(held), mutatedClearedEvent(event, "ACC-2"), "", false, true},
+		{"pending cannot clear", pendingOutcomeFixture(), event, "", false, true},
+		{"pending suspense cannot clear", pendingSuspenseFixture(), event, "", false, true},
+		{"suspense mismatch", held, mutatedSuspenseCleared(event, "SUS-2"), "", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertClearedOutcomeCase(t, tc, at)
+		})
+	}
+}
+
+func assertClearedOutcomeCase(t *testing.T, tc clearedOutcomeCase, at time.Time) {
+	t.Helper()
+	got, changed, err := applyClearedPartOutcome(tc.existing, tc.event, at)
+	assertOutcomeChange(t, got, changed, err, tc.wantErr)
+	if tc.wantErr {
+		return
+	}
+	if changed != tc.changed || got.State != tc.want {
+		t.Fatalf("cleared = %+v changed=%t; want %s changed=%t", got, changed, tc.want, tc.changed)
+	}
+	if tc.changed {
+		assertClearedOutcomeFields(t, got)
+	}
+}
+
+func assertClearedOutcomeFields(t *testing.T, got storedPaymentPartOutcome) {
+	t.Helper()
+	if got.AccountReference != outcomeTestAccount || got.JournalReference != outcomeTestJournal {
+		t.Fatalf("cleared account/journal = %q/%q", got.AccountReference, got.JournalReference)
+	}
+}
+
+func TestApplyRefusedPartOutcome(t *testing.T) {
+	t.Parallel()
+	at := outcomeTestTime().Add(time.Minute)
+	held := pendingOutcomeFixture()
+	held.State, held.SuspenseReference = PaymentPartStateHeld, outcomeTestSuspense
+	refused := pendingOutcomeFixture()
+	refused.State, refused.Reason = PaymentPartStateRefused, outcomeTestReason
+	cases := []refusedOutcomeCase{
+		{"pending to refused", pendingOutcomeFixture(), outcomeTestReason, PaymentPartStateRefused, true, false},
+		{"duplicate refused", refused, outcomeTestReason, PaymentPartStateRefused, false, false},
+		{"refused other reason", refused, "other", "", false, true},
+		{"held cannot be refused", held, outcomeTestReason, "", false, true},
+		{"blank reason", pendingOutcomeFixture(), " ", "", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertRefusedOutcomeCase(t, tc, at)
+		})
+	}
+}
+
+func assertRefusedOutcomeCase(t *testing.T, tc refusedOutcomeCase, at time.Time) {
+	t.Helper()
+	got, changed, err := applyRefusedPartOutcome(tc.existing, tc.reason, at)
+	assertOutcomeChange(t, got, changed, err, tc.wantErr)
+	if tc.wantErr {
+		return
+	}
+	if changed != tc.changed || got.State != tc.want {
+		t.Fatalf("refused = %+v changed=%t; want %s changed=%t", got, changed, tc.want, tc.changed)
+	}
+	if tc.changed {
+		assertRefusedOutcomeFields(t, got)
+	}
+}
+
+func assertRefusedOutcomeFields(t *testing.T, got storedPaymentPartOutcome) {
+	t.Helper()
+	if got.Reason != outcomeTestReason || got.AccountReference != "" ||
+		got.SuspenseReference != "" || got.Allocations != nil {
+		t.Fatalf("refused outcome = %+v", got)
+	}
 }
 
 func pendingSuspenseFixture() storedPaymentPartOutcome {
