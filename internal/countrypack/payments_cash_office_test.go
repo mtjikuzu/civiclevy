@@ -32,26 +32,36 @@ func TestReferencePackDisablesCashOfficeAndKeepsGenericPolicy(t *testing.T) {
 	if policy.Enabled || pack.CashOfficeEnabled() {
 		t.Fatal("reference pack cash office is enabled")
 	}
-	for _, mode := range []string{coCash, coCheque, coCard} {
-		sunset, ok := pack.CashOfficeModeSunsetDay(mode)
-		if !ok || sunset != coSunsetEnd {
-			t.Errorf("cash office mode %q sunset = %q, %t; want %q, true", mode, sunset, ok, coSunsetEnd)
-		}
-	}
-	for _, reason := range policy.DishonourReasons {
-		if reason == "" || !pack.HasCashOfficeDishonourReason(reason) {
-			t.Errorf("dishonour reason %q missing from pack", reason)
-		}
-	}
-	if pack.HasCashOfficeDishonourReason("unknown") {
-		t.Fatal("unknown dishonour reason resolved")
-	}
+	assertCashOfficeModes(t, pack)
+	assertCashOfficeDishonourReasons(t, pack)
 	if policy.StrikeLimit != 3 || policy.StrikeWindowDays != 30 {
 		t.Fatalf("strike policy = %d/%d, want 3/30", policy.StrikeLimit, policy.StrikeWindowDays)
 	}
 	if pack.CashOfficeRecoveryCode() != "recovery" || pack.CashOfficeSurplusCode() != "surplus" {
 		t.Fatalf("cash office codes = %q/%q, want recovery/surplus",
 			pack.CashOfficeRecoveryCode(), pack.CashOfficeSurplusCode())
+	}
+}
+
+func assertCashOfficeModes(t *testing.T, pack *Pack) {
+	t.Helper()
+	for _, mode := range []string{coCash, coCheque, coCard} {
+		sunset, ok := pack.CashOfficeModeSunsetDay(mode)
+		if !ok || sunset != coSunsetEnd {
+			t.Errorf("cash office mode %q sunset = %q, %t; want %q, true", mode, sunset, ok, coSunsetEnd)
+		}
+	}
+}
+
+func assertCashOfficeDishonourReasons(t *testing.T, pack *Pack) {
+	t.Helper()
+	for _, reason := range pack.Payments.CashOffice.DishonourReasons {
+		if reason == "" || !pack.HasCashOfficeDishonourReason(reason) {
+			t.Errorf("dishonour reason %q missing from pack", reason)
+		}
+	}
+	if pack.HasCashOfficeDishonourReason("unknown") {
+		t.Fatal("unknown dishonour reason resolved")
 	}
 }
 
