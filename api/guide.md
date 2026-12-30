@@ -517,6 +517,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `information_outstanding`
 - `refund_hold_active`
 - `credit_not_posted`
+- `breaker_active`
 - `payout_account_unverified`
 - `payout_account_cooling_off`
 - `third_party_not_allowed`
@@ -873,6 +874,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
 | POST | `/api/v1/refund-fundings` | `post_api_v1_refund_fundings` |
 | GET | `/api/v1/refund-fundings` | `get_api_v1_refund_fundings` |
+| POST | `/api/v1/refund-circuit-breakers` | `post_api_v1_refund_circuit_breakers` |
+| GET | `/api/v1/refund-circuit-breakers` | `get_api_v1_refund_circuit_breakers` |
+| POST | `/api/v1/refund-circuit-breakers/{breaker}/lift` | `post_api_v1_refund_circuit_breakers_breaker_lift` |
+| POST | `/api/v1/refund-circuit-breakers/{breaker}/lift/decision` | `post_api_v1_refund_circuit_breakers_breaker_lift_decision` |
 | GET | `/api/v1/refund-verifications/{verification}` | `get_api_v1_refund_verifications_verification` |
 | POST | `/api/v1/refund-verifications/{verification}/decision` | `post_api_v1_refund_verifications_verification_decision` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
@@ -1817,6 +1822,40 @@ A payments, refund or refund approver officer reads the recorded score with
 `GET /api/v1/refund-claims/{claim}/risk-score`. The answer names the pack
 edition, assessment day, score, lane and every configured rule with its
 weight, whether it fired, any minimum lane and the fact used.
+
+A commissioner raises a circuit breaker for a tax type or a risk lane with
+`POST /api/v1/refund-circuit-breakers`. Send `scope` as `tax_type` or `lane`,
+`target` as the tax type or lane, and `kind` as `pause` or `tighten`. A
+`pause` breaker stops automatic approval for its scope, so a green claim that
+would have been approved by the system waits in `pending_approval` instead.
+A `tighten` breaker supplies an `automatic_band` lower than the pack automatic
+band and is used instead of the pack band. The active breakers are read in the
+same transaction that routes the claim. An unknown scope, target, kind or
+non-lower band returns `422`; raising a second active breaker for the same
+scope and target answers `409 invalid_state`. A caller without the
+`commissioner` role receives `403 role_missing`.
+
+`GET /api/v1/refund-circuit-breakers` lists every breaker in raise order.
+A pause breaker also holds a claim the system approved earlier: preparing or
+releasing a payout batch that includes such a claim answers `409` with
+`breaker_active` and the detail names the held claim. The hold stays until a
+claim officer approves the claim or the breaker is lifted, and a claim an
+officer approved is not held.
+
+To lift a breaker, a commissioner sends
+`POST /api/v1/refund-circuit-breakers/{breaker}/lift`. The breaker moves to
+`lift_requested` and awaits a different commissioner, who sends `decision`
+`approve` or `reject` to
+`POST /api/v1/refund-circuit-breakers/{breaker}/lift/decision`. The requesting
+commissioner receives `403 maker_is_approver`; approving moves the breaker to
+`lifted` and rejecting returns it to `active`. A breaker without a pending
+lift request answers `409 invalid_state`, and an unknown decision returns
+`422 decision_unknown` at `/decision`.
+
+The hourly `surge_watch` job counts refund claims opened in the hour before
+its cutoff for each tax type. When the count exceeds the pack baseline in
+`payments.surgeWatch.baselineClaims`, it records one `surge_alert_raised`
+history alert for that tax type and window. It never raises a breaker.
 
 Use `GET /api/v1/taxpayers/{taxpayer_reference}/refund-claims` to list a
 taxpayer's claims. Each item shows its `state`, the ledger `set_offs` with

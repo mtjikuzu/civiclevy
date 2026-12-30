@@ -104,6 +104,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	changes := sync.OnceValue(func() bool { return observePayoutDisputeHistory(t) })
 	refundApproval := sync.OnceValue(func() bool { return observeRefundApprovalHistory(t) })
 	refundDesk := sync.OnceValue(func() bool { return observeRefundDeskHistory(t) })
+	circuitBreaker := sync.OnceValue(func() bool { return observeCircuitBreakerHistory(t) })
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                              cashOfficePaymentHistoryScenario,
 		"POST /api/v1/tourist-claims":                                    observeTouristClaimHistory,
@@ -122,6 +123,9 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/refund-claims/{}/decision":                         func(*testing.T) bool { return refundApproval() },
 		"POST /api/v1/refund-claims/{}/verification-outcome":             func(*testing.T) bool { return refundDesk() },
 		"POST /api/v1/refund-claims/{}/lane-override":                    func(*testing.T) bool { return refundDesk() },
+		"POST /api/v1/refund-circuit-breakers":                           func(*testing.T) bool { return circuitBreaker() },
+		"POST /api/v1/refund-circuit-breakers/{}/lift":                   func(*testing.T) bool { return circuitBreaker() },
+		"POST /api/v1/refund-circuit-breakers/{}/lift/decision":          func(*testing.T) bool { return circuitBreaker() },
 		"POST /api/v1/refund-claims/{}/information-requests":             observeRefundInformationRequestHistory,
 		"POST /api/v1/refund-claims/{}/information-requests/{}/response": observeRefundInformationResponseHistory,
 		"POST /api/v1/refund-fundings":                                   observeRefundFundingHistory,
@@ -523,6 +527,33 @@ func observeRefundDeskHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return requested == 1 && agreed == 1 && outcome == 1
+}
+
+func observeCircuitBreakerHistory(t *testing.T) bool {
+	t.Helper()
+	env := newTestEnv(t, map[string]auth.Principal{
+		"commissioner-a": {ID: "principal-commissioner-a", Roles: []auth.Role{auth.RoleCommissioner}},
+		"commissioner-b": {ID: "principal-commissioner-b", Roles: []auth.Role{auth.RoleCommissioner}},
+	})
+	body := `{"scope":"tax_type","target":"vat","kind":"pause"}`
+	response := payoutHistoryRequest(t, env, "commissioner-a",
+		paymentsmodule.RefundCircuitBreakersPath, body, http.StatusCreated)
+	var created historyClaimReference
+	if err := json.Unmarshal([]byte(response), &created); err != nil || created.Reference == "" {
+		t.Fatalf("raise circuit breaker = %s, %v", response, err)
+	}
+	liftPath := strings.Replace(paymentsmodule.RefundCircuitBreakerLiftPath, "{breaker}", created.Reference, 1)
+	payoutHistoryRequest(t, env, "commissioner-a", liftPath, tillHistoryEmptyBody, http.StatusOK)
+	decisionPath := strings.Replace(paymentsmodule.RefundCircuitBreakerLiftDecisionPath, "{breaker}", created.Reference, 1)
+	payoutHistoryRequest(t, env, "commissioner-b", decisionPath, `{"decision":"approve"}`, http.StatusOK)
+	var raised, requested, lifted int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		count(*) FILTER (WHERE action = 'circuit_breaker_raised'),
+		count(*) FILTER (WHERE action = 'circuit_breaker_lift_requested'),
+		count(*) FILTER (WHERE action = 'circuit_breaker_lifted')
+		FROM history_record WHERE target_kind = 'circuit_breaker' AND target = $1`,
+		created.Reference).Scan(&raised, &requested, &lifted)
+	return err == nil && raised == 1 && requested == 1 && lifted == 1
 }
 
 func observePayoutAccountThirdPartyApprovalHistory(t *testing.T) bool {

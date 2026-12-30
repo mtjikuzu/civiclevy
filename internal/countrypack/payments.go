@@ -30,6 +30,8 @@ type PaymentsPolicy struct {
 	RevenueCodes map[string]string `json:"revenueCodes,omitempty"`
 	// Risk configures the payments.risk rule weights, thresholds and windows.
 	Risk PaymentsRiskPolicy `json:"risk"`
+	// SurgeWatch configures the hourly refund claim count baseline.
+	SurgeWatch SurgeWatchPolicy `json:"surgeWatch,omitempty"`
 	// CashOffice configures the optional counter cash office and its modes.
 	CashOffice CashOfficePolicy `json:"cashOffice"`
 	// Channels configures the payment channels available in the edition.
@@ -58,6 +60,20 @@ type PaymentsPolicy struct {
 	// CallbackWindowMinutes is how far a provider callback timestamp may differ
 	// from the service clock before it is refused.
 	CallbackWindowMinutes int `json:"callbackWindowMinutes,omitempty"`
+}
+
+// SurgeWatchPolicy names the hourly refund claim count baseline per tax type.
+// A zero baseline leaves surge alerts off.
+type SurgeWatchPolicy struct {
+	BaselineClaims int `json:"baselineClaims"`
+}
+
+// SurgeBaselineClaims returns the configured hourly claim baseline per tax type.
+func (p *Pack) SurgeBaselineClaims() int {
+	if p == nil {
+		return 0
+	}
+	return p.Payments.SurgeWatch.BaselineClaims
 }
 
 // MatchingPolicy configures how payment references are found in bank line text.
@@ -169,12 +185,19 @@ func (p *Pack) checkPayments() error {
 		p.checkPaymentReferences, p.checkPaymentOrders, p.checkMatching, p.checkPaymentsRisk,
 		p.checkPaymentsPlans, p.checkPaymentsApprovals, p.checkPaymentReports,
 		p.checkPaymentsCashOffice, p.checkPaymentChannels, p.checkPaymentsTouristRefunds,
-		p.checkPaymentRefunds, p.checkPayoutAccounts,
+		p.checkPaymentRefunds, p.checkPayoutAccounts, p.checkSurgeWatch,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func (p *Pack) checkSurgeWatch() error {
+	if p.Payments.SurgeWatch.BaselineClaims < 0 {
+		return invalid("payments.surgeWatch.baselineClaims", reasonImpossibleRange)
 	}
 	return nil
 }

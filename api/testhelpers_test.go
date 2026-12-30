@@ -146,6 +146,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 	refundClaims := paymentsmodule.NewRefundClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc), wiring.NewLedgerFacts(accountingStore, pack))
 	refundFundings := paymentsmodule.NewRefundFundingHandler(paymentsmodule.NewRefundFundingService(
 		paymentsmodule.RefundFundingDeps{Store: paymentsStore, Pack: pack, Clock: c}))
+	circuitBreakers := paymentsmodule.NewCircuitBreakerHandler(paymentsmodule.NewCircuitBreakerService(
+		paymentsmodule.CircuitBreakerDeps{Store: paymentsStore, Pack: pack, Clock: c}))
 	touristClaims := paymentsmodule.NewTouristClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	touristBatches := paymentsmodule.NewTouristClaimBatchHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	borderChecks := paymentsmodule.NewBorderCheckHandler(paymentsStore, pack, c)
@@ -261,6 +263,9 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.RefundVerificationDecisionPath, refundClaims),
 		server.WithRoute(paymentsmodule.RefundClaimVerificationOutcomePath, refundClaims),
 		server.WithRoute(paymentsmodule.RefundClaimLaneOverridePath, refundClaims),
+		server.WithRoute(paymentsmodule.RefundCircuitBreakersPath, circuitBreakers),
+		server.WithRoute(paymentsmodule.RefundCircuitBreakerLiftPath, circuitBreakers),
+		server.WithRoute(paymentsmodule.RefundCircuitBreakerLiftDecisionPath, circuitBreakers),
 		server.WithRoute(paymentsmodule.TouristClaimsPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimBatchesPath, touristBatches),

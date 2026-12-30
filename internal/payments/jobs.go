@@ -9,6 +9,7 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
@@ -101,6 +102,7 @@ func eventJobKind(eventType string) (string, bool) {
 type JobService struct {
 	worker *JobWorker
 	ledger LedgerFacts
+	pack   *countrypack.Pack
 }
 
 // NewJobService builds the registered Payments job runner on its bounded pool.
@@ -114,6 +116,9 @@ func NewJobService(ctx context.Context, db *Store, c clock.Clock) (*JobService, 
 
 // SetRefundLedger supplies the lookup used by the hourly hold resolver.
 func (s *JobService) SetRefundLedger(ledger LedgerFacts) { s.ledger = ledger }
+
+// SetPack supplies the pack whose surge baseline the hourly watch compares.
+func (s *JobService) SetPack(pack *countrypack.Pack) { s.pack = pack }
 
 // RunHourly starts one named hourly job for the given hour boundary.
 func (s *JobService) RunHourly(ctx context.Context, kind string, window time.Time) error {
@@ -143,6 +148,10 @@ func (s *JobService) runTrigger(ctx context.Context, kind string, cutoff time.Ti
 	if kind == JobRefundHoldResolution && s.ledger != nil {
 		claims := refundClaims{ledger: s.ledger, writer: audit.NewWriter(s.worker.clock)}
 		return s.worker.Run(ctx, kind, run.ID, claims.resolveHold)
+	}
+	if kind == JobSurgeWatch && s.pack != nil {
+		watch := surgeWatch{pack: s.pack, writer: audit.NewWriter(s.worker.clock)}
+		return s.worker.Run(ctx, kind, run.ID, watch.next)
 	}
 	return s.worker.Run(ctx, kind, run.ID, func(context.Context, pgx.Tx, JobRun) (string, error) {
 		return "", nil
