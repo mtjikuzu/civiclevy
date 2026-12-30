@@ -52,7 +52,7 @@ func insertProviderEvent(ctx context.Context, tx pgx.Tx, event providerEvent) (s
 		ON CONFLICT (provider, provider_reference) DO NOTHING
 		RETURNING `+providerEventColumns,
 		event.Provider, event.ProviderReference, event.AmountMinor, event.ContentSHA256,
-		string(event.Body), event.Signature, event.SignedAt.UTC(), event.ReceivedAt.UTC()))
+		string(event.CanonicalBody), event.Signature, event.SignedAt.UTC(), event.ReceivedAt.UTC()))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedProviderEvent{}, false, nil
 	}
@@ -73,38 +73,6 @@ func loadProviderEvent(ctx context.Context, tx pgx.Tx, provider, reference strin
 		return storedProviderEvent{}, fmt.Errorf("load provider event: %w", err)
 	}
 	return row, nil
-}
-
-func recordProviderEvent(ctx context.Context, st *Store, event providerEvent) (ProviderCallbackReceipt, error) {
-	if st == nil {
-		return ProviderCallbackReceipt{}, domain.ErrUnavailable
-	}
-	var receipt ProviderCallbackReceipt
-	err := st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		row, inserted, err := insertProviderEvent(ctx, tx, event)
-		if err != nil {
-			return err
-		}
-		if !inserted {
-			row, err = loadProviderEvent(ctx, tx, event.Provider, event.ProviderReference)
-			if err != nil {
-				return err
-			}
-			if row.ContentSHA256 != event.ContentSHA256 {
-				return domain.NewConflict(domain.ReasonPaymentReferenceConflict,
-					callbackReferencePointer,
-					"A callback with this provider reference was already received with different content.")
-			}
-		} else if err := writeProviderEventHistory(ctx, tx, row, event.ReceivedAt); err != nil {
-			return err
-		}
-		receipt = row.receipt()
-		return nil
-	})
-	if err != nil {
-		return ProviderCallbackReceipt{}, err
-	}
-	return receipt, nil
 }
 
 func writeProviderEventHistory(ctx context.Context, tx pgx.Tx, row storedProviderEvent, at time.Time) error {

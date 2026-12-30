@@ -127,6 +127,10 @@ func (s *PaymentService) sendClearedEvidence(ctx context.Context, tx pgx.Tx,
 			return fmt.Errorf("%w: cleared payment evidence: %v",
 				domain.ErrMalformedPayload, issues[0].Reason)
 		}
+		if row.Part.ProviderReference != "" {
+			payload.SchemaVersion = 2
+			payload.BankEntryReference = row.Part.ProviderReference
+		}
 		if _, err := AppendInstruction(ctx, tx, at, InstructionRequest{
 			Message: ActionPaymentCleared, Reference: payload.PaymentReference,
 			Payload: payload,

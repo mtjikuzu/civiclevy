@@ -9566,7 +9566,7 @@ paths:
       operationId: post_api_v1_payment_providers_provider_callbacks
       tags: [Payments]
       summary: Receive a signed payment provider callback
-      description: Accepts a signed callback for a payment provider configured in the active country pack's payment channels. An unknown provider answers 404. The signature header carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body using the provider's deployment secret. A missing, malformed or mismatching signature answers 403 signature_invalid and stores nothing. A timestamp outside payments.callbackWindowMinutes of the service clock answers 403 callback_replayed. The whole JSON body is stored once per provider and provider_reference. A repeat with identical content returns the first receipt; the same reference with different content answers 409 payment_reference_conflict. The route commits the event and does no other work.
+      description: Accepts a signed callback for a payment provider configured in the active country pack's payment channels. An unknown provider answers 404. The signature header carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body using the provider's deployment secret. A missing, malformed or mismatching signature answers 403 signature_invalid and stores nothing. A timestamp outside payments.callbackWindowMinutes of the service clock answers 403 callback_replayed. The whole JSON body is stored once per provider and provider_reference. A repeat with identical content returns the first receipt; the same reference with different content answers 409 payment_reference_conflict. The first delivery records a payment in the same transaction. The channel determines the clearing account and whether to send cleared evidence. If no active channel matches, the response is 409 channel_not_allowed. Missing or invalid payment references leave the payment untargeted.
       security: []
       parameters:
         - { name: provider, in: path, required: true, schema: { type: string }, example: example_bank }
@@ -20311,6 +20311,9 @@ components:
       properties:
         provider_reference: { type: string, minLength: 1, description: 'Provider transaction reference, unique within the provider.' }
         amount: { type: string, description: Positive amount at the pack scale. }
+        channel: { type: string, minLength: 1, description: "Active channel code for this provider. Defaults to its first active channel in pack order." }
+        payment_reference: { type: string, description: "Order reference. Only verified references can select an order." }
+        payer_reference: { type: string, description: "Payer text. Defaults to the provider transaction reference." }
     ProviderCallbackReceipt:
       type: object
       required: [provider, provider_reference, state, received_at]

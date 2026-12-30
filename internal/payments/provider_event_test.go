@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
@@ -173,6 +174,7 @@ func TestProviderCallbackRepeatsReturnFirstAnswerAndStoreWholeBody(t *testing.T)
 	if count := f.eventCount(t); count != 1 {
 		t.Fatalf("stored events after three deliveries = %d, want 1", count)
 	}
+	f.assertPayment(t, payments.PaymentStateCleared, 1)
 	var provider, reference, extra, amount, contentSHA, signature string
 	var amountMinor int64
 	var rawBody []byte
@@ -238,6 +240,12 @@ func TestProviderCallbackRejectsUnknownProviderAndInvalidRequests(t *testing.T) 
 			t.Fatalf("GET callback = %d Allow=%q", rec.Code, rec.Header().Get("Allow"))
 		}
 	})
+	t.Run("channel belongs to another provider", func(t *testing.T) {
+		t.Parallel()
+		body := strings.Replace(pcBody, "{", `{"channel":"card",`, 1)
+		rec := f.post(t, providerCallbackRequest(t, pcCallbackURL, body, f.now, pcSecret, ""))
+		assertCallbackProblem(t, rec, http.StatusConflict, "channel_not_allowed")
+	})
 	t.Run("malformed body", func(t *testing.T) {
 		t.Parallel()
 		rec := f.post(t, providerCallbackRequest(t, pcCallbackURL, `{"provider_reference":`, f.now, pcSecret, ""))
@@ -261,4 +269,50 @@ func TestProviderCallbackRejectsUnknownProviderAndInvalidRequests(t *testing.T) 
 	if count := f.eventCount(t); count != 0 {
 		t.Fatalf("stored events after invalid requests = %d, want 0", count)
 	}
+}
+
+func TestProviderCallbackReceiveOnlyChannelIgnoresClearedStatus(t *testing.T) {
+	t.Parallel()
+	f := newProviderCallbackFixture(t)
+	body := strings.Replace(pcBody, "{", `{"channel":"cheque",`, 1)
+	rec := f.post(t, providerCallbackRequest(t, pcCallbackURL, body, f.now, pcSecret, ""))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("callback = %d %s", rec.Code, rec.Body)
+	}
+	f.assertPayment(t, payments.PaymentStateReceived, 0)
+}
+
+func (f providerCallbackFixture) assertPayment(t *testing.T, state string, evidence int) {
+	t.Helper()
+	var total, matching, messages int
+	err := f.store.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE state=$1),
+		(SELECT count(*) FROM payments.outbox WHERE event_type=$2)
+		FROM payments.payment`, state, payments.PaymentClearedType).Scan(&total, &matching, &messages)
+	if err != nil || total != 1 || matching != 1 || messages != evidence {
+		t.Fatalf("payments=%d in %s=%d evidence=%d, want 1/1/%d, err=%v", total, state, matching, messages, evidence, err)
+	}
+}
+
+func TestCallbackPaymentConflictRollsBackProviderEvent(t *testing.T) {
+	t.Parallel()
+	f := newProviderCallbackFixture(t)
+	c := clock.NewFixedClock(f.now)
+	pack, err := testpack.Default(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := payments.NewPaymentService(payments.PaymentDeps{Store: f.store, Pack: pack, Clock: c})
+	_, err = svc.Record(t.Context(), auth.Principal{ID: payments.Source}, "prior", payments.RecordPaymentRequest{
+		Provider: pcProvider, ProviderReference: "TXN-1001", PayerReference: "TXN-1001",
+		Channel: "bank_transfer", BankAccount: "collections", ValueOn: "2026-12-15", Amount: "10.00",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := f.post(t, providerCallbackRequest(t, pcCallbackURL, pcBody, f.now, pcSecret, ""))
+	assertCallbackProblem(t, rec, http.StatusConflict, pcReasonRef)
+	if f.eventCount(t) != 0 {
+		t.Fatal("payment conflict left a provider event")
+	}
+	f.assertPayment(t, payments.PaymentStateReceived, 0)
 }

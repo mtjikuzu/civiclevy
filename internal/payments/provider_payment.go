@@ -1,0 +1,104 @@
+package payments
+
+import (
+	"context"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+func recordProviderEvent(ctx context.Context, s *PaymentService, event providerEvent) (ProviderCallbackReceipt, error) {
+	if err := s.available(); err != nil {
+		return ProviderCallbackReceipt{}, err
+	}
+	var receipt ProviderCallbackReceipt
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, inserted, err := insertProviderEvent(ctx, tx, event)
+		if err != nil {
+			return err
+		}
+		if !inserted {
+			row, err = loadProviderEvent(ctx, tx, event.Provider, event.ProviderReference)
+			if err != nil {
+				return err
+			}
+			if row.ContentSHA256 != event.ContentSHA256 {
+				return domain.NewConflict(domain.ReasonPaymentReferenceConflict,
+					callbackReferencePointer,
+					"A callback with this provider reference was already received with different content.")
+			}
+		} else if err := s.recordCallbackPayment(ctx, tx, event, row); err != nil {
+			return err
+		}
+		receipt = row.receipt()
+		return nil
+	})
+	if err != nil {
+		return ProviderCallbackReceipt{}, err
+	}
+	return receipt, nil
+}
+
+func (s *PaymentService) recordCallbackPayment(ctx context.Context, tx pgx.Tx,
+	event providerEvent, row storedProviderEvent,
+) error {
+	cmd, err := callbackPaymentCommand(s.pack, event)
+	if err != nil {
+		return err
+	}
+	cmd.requestID = api.RequestID(ctx)
+	if err := writeProviderEventHistory(ctx, tx, row, event.ReceivedAt); err != nil {
+		return err
+	}
+	var payment Payment
+	return s.recordPaymentTx(ctx, tx, cmd, &payment)
+}
+
+func callbackPaymentCommand(pack *countrypack.Pack, event providerEvent) (paymentCommand, error) {
+	day := countrypack.StatutoryDay(pack, event.ReceivedAt)
+	channel, ok := callbackChannel(pack, event.Provider, event.Channel, day)
+	if !ok {
+		return paymentCommand{}, domain.NewConflict(domain.ReasonChannelNotAllowed, paymentChannelPointer,
+			"No active payment channel matches this provider and channel.")
+	}
+	// Keep the original reference on the event. Only a verified reference
+	// can select an order, including when clearance happens later.
+	reference := event.PaymentReference
+	if !paymentReferenceValid(pack, reference) {
+		reference = ""
+	}
+	payer := event.PayerReference
+	if payer == "" {
+		payer = event.ProviderReference
+	}
+	return paymentCommand{
+		actor:   auth.Principal{ID: Source},
+		now:     event.ReceivedAt,
+		cleared: channel.CallbackClears,
+		value: paymentValue{
+			Channel: channel.Code, BankAccount: channel.BankAccount, ValueOn: day,
+			PayerReference: payer, PaymentReference: reference, AmountMinor: event.AmountMinor,
+			Currency: pack.Currency, FractionalDigits: pack.FractionalDigits, PackVersion: pack.Edition,
+			Identity: paymentIdentity{
+				Kind: paymentIdentityProvider, Provider: event.Provider, ProviderReference: event.ProviderReference,
+			},
+		},
+	}, nil
+}
+
+// Callbacks without a channel code use the provider's first active channel in pack order.
+func callbackChannel(pack *countrypack.Pack, provider, code, day string) (countrypack.PaymentChannel, bool) {
+	for _, ch := range pack.Payments.Channels {
+		if ch.Provider != provider || (code != "" && ch.Code != code) {
+			continue
+		}
+		if day >= ch.EffectiveDay && (ch.SunsetDay == "" || day < ch.SunsetDay) {
+			return ch, true
+		}
+	}
+	return countrypack.PaymentChannel{}, false
+}

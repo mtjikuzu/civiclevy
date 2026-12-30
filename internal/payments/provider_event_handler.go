@@ -22,9 +22,7 @@ var providerCallbackAccess = httproute.Access{
 }
 
 type providerCallbackHandler struct {
-	db      *Store
-	pack    *countrypack.Pack
-	clock   clock.Clock
+	service *PaymentService
 	secrets map[string]string
 }
 
@@ -36,7 +34,10 @@ func NewProviderCallbackHandler(db *Store, pack *countrypack.Pack, c clock.Clock
 	if c == nil {
 		c = clock.RealClock{}
 	}
-	h := providerCallbackHandler{db: db, pack: pack, clock: c, secrets: cloneProviderSecrets(secrets)}
+	h := providerCallbackHandler{
+		service: NewPaymentService(PaymentDeps{Store: db, Pack: pack, Clock: c}),
+		secrets: cloneProviderSecrets(secrets),
+	}
 	mux := httproute.NewMux()
 	mux.Handle(ProviderCallbacksPath, h.serve, httproute.POST(providerCallbackAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
@@ -67,15 +68,15 @@ func (h providerCallbackHandler) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider := r.PathValue("provider")
-	if h.pack == nil {
+	if h.service.pack == nil {
 		api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		return
 	}
-	if !h.pack.HasPaymentProvider(provider) {
+	if !h.service.pack.HasPaymentProvider(provider) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 		return
 	}
-	if h.db == nil {
+	if h.service.store == nil {
 		api.WriteErrorProblem(w, r, domain.ErrUnavailable)
 		return
 	}
@@ -89,16 +90,18 @@ func (h providerCallbackHandler) serve(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, err)
 		return
 	}
-	parsed, err := parseProviderCallback(body, h.pack)
+	parsed, err := parseProviderCallback(body, h.service.pack)
 	if err != nil {
 		writeProviderCallbackError(w, r, err)
 		return
 	}
-	receipt, err := recordProviderEvent(r.Context(), h.db, providerEvent{
-		Provider: provider, ProviderReference: parsed.ProviderReference,
-		AmountMinor: parsed.AmountMinor, ContentSHA256: callbackContentSHA256(parsed.CanonicalBody),
-		Body: parsed.CanonicalBody, Signature: r.Header.Get(CallbackSignatureHeader),
-		SignedAt: signedAt, ReceivedAt: h.clock.Now().UTC(),
+	receipt, err := recordProviderEvent(r.Context(), h.service, providerEvent{
+		parsedProviderCallback: parsed,
+		Provider:               provider,
+		ContentSHA256:          callbackContentSHA256(parsed.CanonicalBody),
+		Signature:              r.Header.Get(CallbackSignatureHeader),
+		SignedAt:               signedAt,
+		ReceivedAt:             h.service.clock.Now().UTC().Truncate(time.Microsecond),
 	})
 	if err != nil {
 		api.WriteErrorProblem(w, r, err)
@@ -118,8 +121,8 @@ func (h providerCallbackHandler) authenticate(provider string, r *http.Request, 
 		return time.Time{}, domain.NewForbidden(domain.ReasonSignatureInvalid, callbackSignaturePointer,
 			"The callback signature is missing or invalid.")
 	}
-	now := h.clock.Now().UTC()
-	if !callbackTimestampFresh(signedAt, now, h.pack.CallbackWindow()) {
+	now := h.service.clock.Now().UTC()
+	if !callbackTimestampFresh(signedAt, now, h.service.pack.CallbackWindow()) {
 		return time.Time{}, domain.NewForbidden(domain.ReasonCallbackReplayed, callbackTimestampPointer,
 			"The callback timestamp is outside the allowed window.")
 	}
