@@ -126,6 +126,52 @@ func TestComputeWorkingDays(t *testing.T) {
 	}
 }
 
+func TestComputeLateIntervals(t *testing.T) {
+	t.Parallel()
+	accepted := date(2026, time.March, 1)
+	first := closedPause(date(2026, time.March, 5), date(2026, time.March, 15))
+	second := closedPause(date(2026, time.April, 13), date(2026, time.April, 14))
+	tests := []struct {
+		name    string
+		asOf    time.Time
+		pauses  []Pause
+		limit   int
+		count   func(time.Time, time.Time) int
+		want    []Interval
+		wantDue time.Time
+	}{
+		{"five late days", date(2026, time.April, 15), []Pause{first}, 30, nil,
+			[]Interval{{date(2026, time.April, 11), date(2026, time.April, 15)}}, date(2026, time.April, 10)},
+		{"second pause splits runs", date(2026, time.April, 17), []Pause{first, second}, 30, nil,
+			[]Interval{
+				{date(2026, time.April, 11), date(2026, time.April, 12)},
+				{date(2026, time.April, 15), date(2026, time.April, 17)},
+			}, date(2026, time.April, 10)},
+		{"below limit", date(2026, time.March, 25), nil, 30, nil, nil, date(2026, time.March, 30)},
+		{"due day only", date(2026, time.April, 10), []Pause{first}, 30, nil, nil, date(2026, time.April, 10)},
+		{"working days split at weekend", date(2026, time.January, 19), nil, 5, workingCount,
+			[]Interval{
+				{date(2026, time.January, 12), date(2026, time.January, 16)},
+				{date(2026, time.January, 19), date(2026, time.January, 19)},
+			}, date(2026, time.January, 9)},
+		{"invalid limit has no late days", date(2026, time.March, 25), nil, 0, nil, nil, time.Time{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			acceptedAt := accepted
+			if tc.count != nil {
+				acceptedAt = date(2026, time.January, 5)
+			}
+			got := Compute(Input{AcceptedAt: acceptedAt, AsOf: tc.asOf, LimitDays: tc.limit,
+				Pauses: tc.pauses, Count: tc.count})
+			if !slices.Equal(got.Late, tc.want) || !got.DueDay.Equal(tc.wantDue) {
+				t.Fatalf("late = %v, due = %v; want %v, %v", got.Late, got.DueDay, tc.want, tc.wantDue)
+			}
+		})
+	}
+}
+
 func TestComputeNetAgeIsBoundedForAnyPauseSet(t *testing.T) {
 	t.Parallel()
 	for _, in := range boundedClockInputs() {

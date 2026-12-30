@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,12 +15,17 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
 const (
-	clockTestClaim  = "refund-test"
-	clockTestReason = "information_request"
+	clockTestClaim    = "refund-test"
+	clockTestReason   = "information_request"
+	interestDayFirst  = "2026-04-11"
+	interestDaySecond = "2026-04-12"
+	interestDayThird  = "2026-04-15"
+	interestDayLast   = "2026-04-17"
 )
 
 type mutableClock struct{ at time.Time }
@@ -35,7 +41,11 @@ type refundClockFixture struct {
 
 func newRefundClockFixture(t *testing.T) refundClockFixture {
 	t.Helper()
-	accepted := time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC)
+	return newRefundClockFixtureAt(t, time.Date(2026, time.January, 1, 12, 0, 0, 0, time.UTC), refundSubmitted)
+}
+
+func newRefundClockFixtureAt(t *testing.T, accepted time.Time, state string) refundClockFixture {
+	t.Helper()
 	st := openHistoryStore(t)
 	c := &mutableClock{at: accepted}
 	pack, err := testpack.Default(c)
@@ -55,9 +65,9 @@ func newRefundClockFixture(t *testing.T) refundClockFixture {
 	_, err = st.Exec(t.Context(), `INSERT INTO payments.refund_claim
 		(reference, taxpayer, account_reference, tax_type, payout_account_reference,
 		 amount_minor, currency, fractional_digits, intake, state, requested_by, created_at, pack_version)
-		VALUES ('refund-test', $1, $2, 'vat', 'payout-test', 1000, $3, $4, 'claim', 'submitted',
-		 'principal-owner', $5, 'test-edition')`,
-		payoutTestTaxpayer, refundTestAccount, pack.Currency, pack.FractionalDigits, accepted)
+		VALUES ('refund-test', $1, $2, 'vat', 'payout-test', 1000, $3, $4, 'claim', $5,
+		 'principal-owner', $6, 'test-edition')`,
+		payoutTestTaxpayer, refundTestAccount, pack.Currency, pack.FractionalDigits, state, accepted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,6 +424,192 @@ func TestRefundClockStoreWriteFailures(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("pause closed before opening accepted")
+	}
+}
+
+func (f refundClockFixture) openClosedPause(t *testing.T, opened, closed time.Time) {
+	t.Helper()
+	if _, err := f.service().OpenPause(t.Context(), OpenRefundClockPause{
+		ClaimReference: clockTestClaim, Reason: clockTestReason, OpenedAt: opened, ClosedAt: &closed,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f refundClockFixture) runInterestJob(t *testing.T) error {
+	t.Helper()
+	return RefundClock{Store: f.store, Pack: f.pack, Clock: f.clock}.RunDaily(t.Context(), "interest")
+}
+
+func readInterestInstructions(t *testing.T, st *Store) []*paymentcontract.RefundInterestDueV2 {
+	t.Helper()
+	rows, err := st.Query(t.Context(), `SELECT data FROM payments.outbox
+		WHERE event_type=$1 ORDER BY id`,
+		paymentcontract.TypePrefix+paymentcontract.RefundInterestAction)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []*paymentcontract.RefundInterestDueV2
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		in, err := paymentcontract.Read(paymentcontract.RefundInterestAction, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		due, ok := in.(*paymentcontract.RefundInterestDueV2)
+		if !ok {
+			t.Fatalf("interest instruction = %T", in)
+		}
+		out = append(out, due)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func assertInterestNotice(t *testing.T, st *Store, day string, days int) {
+	t.Helper()
+	var storedDay string
+	var storedDays int
+	var reference string
+	err := st.QueryRow(t.Context(), `SELECT n.notice_day::text, n.days, i.reference
+		FROM payments.refund_interest_notice n
+		JOIN payments.instruction i ON i.id = n.instruction_id
+		WHERE n.claim_reference=$1`, clockTestClaim).Scan(&storedDay, &storedDays, &reference)
+	if err != nil || storedDay != day || storedDays != days ||
+		reference != clockTestClaim+":"+day {
+		t.Fatalf("notice day=%q days=%d reference=%q err=%v", storedDay, storedDays, reference, err)
+	}
+}
+
+func TestRefundClockSendsLateIntervalForApprovedClaim(t *testing.T) {
+	t.Parallel()
+	f := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundInterestClaimState)
+	f.openClosedPause(t, time.Date(2026, time.March, 5, 8, 0, 0, 0, time.UTC),
+		time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC))
+	f.clock.Set(time.Date(2026, time.April, 15, 12, 0, 0, 0, time.UTC))
+	if err := f.runInterestJob(t); err != nil {
+		t.Fatal(err)
+	}
+	due := readInterestInstructions(t, f.store)
+	want := []paymentcontract.RefundInterestInterval{{From: interestDayFirst, To: interestDayThird}}
+	if len(due) != 1 || due[0].RefundReference != clockTestClaim || due[0].SchemaVersion != 2 ||
+		!slices.Equal(due[0].Intervals, want) {
+		t.Fatalf("interest instructions = %+v, want %+v", due, want)
+	}
+	assertInterestNotice(t, f.store, interestDayThird, 5)
+}
+
+func TestRefundClockSendsSplitIntervalsAfterSecondPause(t *testing.T) {
+	t.Parallel()
+	f := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundInterestClaimState)
+	f.openClosedPause(t, time.Date(2026, time.March, 5, 8, 0, 0, 0, time.UTC),
+		time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC))
+	f.openClosedPause(t, time.Date(2026, time.April, 13, 8, 0, 0, 0, time.UTC),
+		time.Date(2026, time.April, 14, 9, 0, 0, 0, time.UTC))
+	f.clock.Set(time.Date(2026, time.April, 17, 12, 0, 0, 0, time.UTC))
+	if err := f.runInterestJob(t); err != nil {
+		t.Fatal(err)
+	}
+	due := readInterestInstructions(t, f.store)
+	want := []paymentcontract.RefundInterestInterval{
+		{From: interestDayFirst, To: interestDaySecond},
+		{From: interestDayThird, To: interestDayLast},
+	}
+	if len(due) != 1 || !slices.Equal(due[0].Intervals, want) {
+		t.Fatalf("interest instructions = %+v, want %+v", due, want)
+	}
+	assertInterestNotice(t, f.store, interestDayLast, 5)
+}
+
+func TestRefundClockSendsNothingBeforeLimit(t *testing.T) {
+	t.Parallel()
+	f := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundInterestClaimState)
+	f.clock.Set(time.Date(2026, time.March, 25, 12, 0, 0, 0, time.UTC))
+	if err := f.runInterestJob(t); err != nil {
+		t.Fatal(err)
+	}
+	if due := readInterestInstructions(t, f.store); len(due) != 0 {
+		t.Fatalf("interest instructions before limit = %+v", due)
+	}
+	var notices int
+	if err := f.store.QueryRow(t.Context(), `SELECT count(*) FROM payments.refund_interest_notice`).Scan(&notices); err != nil {
+		t.Fatal(err)
+	}
+	if notices != 0 {
+		t.Fatalf("notices before limit = %d", notices)
+	}
+}
+
+func TestRefundClockSendsOncePerDay(t *testing.T) {
+	t.Parallel()
+	f := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundInterestClaimState)
+	f.clock.Set(time.Date(2026, time.April, 15, 9, 0, 0, 0, time.UTC))
+	if err := f.runInterestJob(t); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Set(time.Date(2026, time.April, 15, 17, 0, 0, 0, time.UTC))
+	if err := f.runInterestJob(t); err != nil {
+		t.Fatal(err)
+	}
+	if due := readInterestInstructions(t, f.store); len(due) != 1 {
+		t.Fatalf("interest instructions after second run = %+v", due)
+	}
+	var instructions, notices int
+	if err := f.store.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM payments.instruction WHERE message='refund_interest_due'),
+		(SELECT count(*) FROM payments.refund_interest_notice)`).Scan(&instructions, &notices); err != nil {
+		t.Fatal(err)
+	}
+	if instructions != 1 || notices != 1 {
+		t.Fatalf("instructions=%d notices=%d, want 1 and 1", instructions, notices)
+	}
+}
+
+func TestRefundClockCountsUnapprovedClaimButSendsOnlyAfterApproval(t *testing.T) {
+	t.Parallel()
+	f := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundReserved)
+	f.openClosedPause(t, time.Date(2026, time.March, 5, 8, 0, 0, 0, time.UTC),
+		time.Date(2026, time.March, 15, 9, 0, 0, 0, time.UTC))
+	f.clock.Set(time.Date(2026, time.April, 15, 12, 0, 0, 0, time.UTC))
+	if err := f.runInterestJob(t); err != nil {
+		t.Fatal(err)
+	}
+	if due := readInterestInstructions(t, f.store); len(due) != 0 {
+		t.Fatalf("interest sent before approval = %+v", due)
+	}
+	if _, err := f.store.Exec(t.Context(), `UPDATE payments.refund_claim
+		SET state=$2, revision=revision+1 WHERE reference=$1`, clockTestClaim, refundInterestClaimState); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.runInterestJob(t); err != nil {
+		t.Fatal(err)
+	}
+	due := readInterestInstructions(t, f.store)
+	want := []paymentcontract.RefundInterestInterval{{From: interestDayFirst, To: interestDayThird}}
+	if len(due) != 1 || !slices.Equal(due[0].Intervals, want) {
+		t.Fatalf("interest after approval = %+v, want %+v", due, want)
+	}
+}
+
+func TestRefundClockInterestFailsClosedOnInvalidPack(t *testing.T) {
+	t.Parallel()
+	f := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundInterestClaimState)
+	f.clock.Set(time.Date(2026, time.April, 15, 12, 0, 0, 0, time.UTC))
+	delete(f.pack.Payments.Refunds.TaxTypes, "vat")
+	if err := f.runInterestJob(t); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("missing policy error = %v", err)
+	}
+	bad := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundInterestClaimState)
+	bad.pack.Timezone = "Invalid/Zone"
+	bad.clock.Set(time.Date(2026, time.April, 15, 12, 0, 0, 0, time.UTC))
+	if err := bad.runInterestJob(t); err == nil {
+		t.Fatal("invalid timezone accepted")
 	}
 }
 
