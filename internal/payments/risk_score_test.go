@@ -258,7 +258,7 @@ func TestTrustedTraderTierLowersScoreAndReleasesGreenClaim(t *testing.T) {
 		t.Fatalf("risk score missing trusted trader reduction: %+v", score.Rules)
 	}
 	if got := env.count(t, `SELECT count(*) FROM payments.risk_score WHERE claim_reference=$1
-		AND score=25 AND lane='green' AND jsonb_array_length(rules)=6`, claim.Reference); got != 1 {
+		AND score=25 AND lane='green' AND jsonb_array_length(rules)=7`, claim.Reference); got != 1 {
 		t.Fatalf("stored trusted risk score = %d, want 1", got)
 	}
 }
