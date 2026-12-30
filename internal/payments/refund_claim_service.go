@@ -169,12 +169,8 @@ func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string
 		if err != nil {
 			return err
 		}
-		if c.State == refundPendingApproval {
-			progress, err := s.approvalProgressFor(ctx, tx, c.Reference)
-			if err != nil {
-				return err
-			}
-			applyRefundApprovalProgress(&c, progress)
+		if err := s.fillPendingApproval(ctx, tx, &c); err != nil {
+			return err
 		}
 		event := refundEvent(ctx, actor)
 		event.Target, event.Reason = ref, "refund_claim_read"
@@ -193,6 +189,18 @@ func (s refundClaims) refresh(ctx context.Context, c *RefundClaim, at time.Time)
 	}
 	_, err = c.limits(s.pack, credit)
 	return err
+}
+
+func (s refundClaims) fillPendingApproval(ctx context.Context, tx pgx.Tx, c *RefundClaim) error {
+	if c.State != refundPendingApproval {
+		return nil
+	}
+	progress, err := s.approvalProgressFor(ctx, tx, c.Reference)
+	if err != nil {
+		return err
+	}
+	applyRefundApprovalProgress(c, progress)
+	return nil
 }
 
 func refundEvent(ctx context.Context, actor auth.Principal) audit.Event {
