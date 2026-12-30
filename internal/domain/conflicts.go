@@ -233,6 +233,7 @@ const (
 	ReasonResidencyRuleFailed       Code = "residency_rule_failed"
 	ReasonOperatorLicenceExpired    Code = "operator_licence_expired"
 	ReasonOperatorBondExpired       Code = "operator_bond_expired"
+	ReasonBatchAlreadyLoaded        Code = "batch_already_loaded"
 	ReasonWorkInFlight              Code = "work_in_flight"
 	ReasonFamilyAlreadyReal         Code = "family_already_real"
 	ReasonFamilyNotSwitched         Code = "family_not_switched"
@@ -339,7 +340,7 @@ func AllConflictReasons() []Code {
 		ReasonWriteOffExtinguished, ReasonWriteOffAlreadyReinstated, ReasonModeSunset,
 		ReasonTillAlreadyOpen, ReasonCashierHasOpenTill,
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
-		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired,
+		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
 		ReasonPaymentReferenceConflict, ReasonBackfillIncomplete,
 	}

@@ -44,6 +44,17 @@ func writePaymentError(w http.ResponseWriter, r *http.Request, err error) {
 	api.WriteErrorProblem(w, r, err)
 }
 
+func paymentRefusalFields(err error) ([]api.FieldError, bool) {
+	if fields, ok := api.ConflictFields(err); ok {
+		return fields, true
+	}
+	var validation *fieldValidationError
+	if errors.As(err, &validation) {
+		return validation.Issues, true
+	}
+	return nil, false
+}
+
 func writePaymentJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

@@ -27,6 +27,14 @@ const (
 	touristInvoicesPointer = "/invoices"
 )
 
+// Field names shared by tourist claim requests, history and CSV columns.
+const (
+	fieldPlannedDeparture  = "planned_departure"
+	fieldPayoutMode        = "payout_mode"
+	fieldTravellerDocument = "traveller_document"
+	fieldInvoices          = "invoices"
+)
+
 // Tourist claim states across issue, the border check, inspection and expiry.
 const (
 	TouristClaimStateIssued             = "issued"

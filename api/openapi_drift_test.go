@@ -409,7 +409,8 @@ func assertAnonymousAccess(t *testing.T, item specOperation, statuses map[string
 }
 
 func expectedSuccessStatus(item specOperation) string {
-	if item.Method == "POST" && item.Path == "/api/v1/return-submission-batches" {
+	if item.Method == "POST" && (item.Path == "/api/v1/return-submission-batches" ||
+		item.Path == paymentsmodule.TouristClaimBatchesPath) {
 		return "202"
 	}
 	if item.Method == "POST" && (item.Path == "/api/v1/simulated-audit/messages" ||
@@ -520,6 +521,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	want := false
 	switch item.OpID {
 	case "post_api_v1_tourist_claims", "get_api_v1_tourist_claims_claim",
+		"post_api_v1_tourist_claim_batches", "get_api_v1_tourist_claim_batches_batch",
 		"post_api_v1_tourist_claims_claim_exit_checks", "post_api_v1_tourist_claims_claim_inspection",
 		"post_api_v1_taxpayer_accounts_account_refund_claims", refundClaimReadOperation,
 		"get_api_v1_taxpayers_taxpayer_reference_refund_claims",
@@ -694,6 +696,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundClaimSummary":                reflect.TypeOf(paymentsmodule.RefundClaimSummary{}),
 		"RefundClaim":                       reflect.TypeOf(paymentsmodule.RefundClaim{}),
 		"RefundClockPause":                  reflect.TypeOf(paymentsmodule.RefundClockPause{}),
+		"TouristClaimBatch":                 reflect.TypeOf(paymentsmodule.TouristClaimBatch{}),
+		"TouristClaimBatchRow":              reflect.TypeOf(paymentsmodule.TouristClaimBatchRow{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),
@@ -1196,6 +1200,14 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.TouristClaimStateIssued, paymentsmodule.TouristClaimStateAtBorder,
 		paymentsmodule.TouristClaimStateExitValidated, paymentsmodule.TouristClaimStateInspectionRequired,
 		paymentsmodule.TouristClaimStateRejectedBorder, paymentsmodule.TouristClaimStateExpired,
+	})
+	assertEnum(t, spec, "TouristClaimBatch", "state", []string{
+		paymentsmodule.TouristClaimBatchStateQueued, paymentsmodule.TouristClaimBatchStateRunning,
+		paymentsmodule.TouristClaimBatchStateComplete,
+	})
+	assertEnum(t, spec, "TouristClaimBatchRow", "outcome", []string{
+		paymentsmodule.TouristClaimBatchRowPending, paymentsmodule.TouristClaimBatchRowAccepted,
+		paymentsmodule.TouristClaimBatchRowRefused,
 	})
 	assertEnum(t, spec, "TouristInspectionRequest", "decision", []string{
 		paymentsmodule.InspectionDecisionPassed, paymentsmodule.InspectionDecisionRejected,

@@ -86,6 +86,7 @@ info:
     - `cashier_has_open_till`
     - `operator_licence_expired`
     - `operator_bond_expired`
+    - `batch_already_loaded`
     - `work_in_flight`
     - `family_already_real`
     - `family_not_switched`
@@ -7125,6 +7126,102 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/tourist-claim-batches:
+    post:
+      operationId: post_api_v1_tourist_claim_batches
+      tags: [Payments]
+      summary: Upload a tourist claim file for background validation
+      description: Upload a multipart request with a file part named file holding a JSON array of claim objects or a CSV file with one claim per row. Each row is validated like a single claim; valid rows become tourist claims and refused rows are reported by row with field pointers and reasons. The reply is 202 with a status link and Location header. The bulk_tourist_claims job validates queued rows. An expired operator licence answers 409 operator_licence_expired, an expired bond answers 409 operator_bond_expired, the same file uploaded again answers 409 batch_already_loaded at /file, and a missing or malformed file answers 422 file_malformed at /file.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+            examples:
+              json:
+                value:
+                  file: '[{"traveller_document":"TRAVEL-1234","planned_departure":"2026-12-20","payout_mode":"card","invoices":[{"seller_registration":"VAT-SHOP","invoice_number":"B12","invoice_day":"2026-12-10","spend":"120.00","vat":"10.00"}]}]'
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments officers, refund officers and refund operators may upload and read tourist claim batches.
+      responses:
+        '202':
+          description: Claim batch accepted for background validation
+          headers:
+            Location:
+              description: Status link for the accepted batch.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TouristClaimBatch' }
+              example:
+                reference: touristbatch-example
+                state: queued
+                total_rows: 1
+                processed_rows: 0
+                accepted_rows: 0
+                refused_rows: 0
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                status_link: /api/v1/tourist-claim-batches/touristbatch-example
+                rows:
+                  - {row: 1, outcome: pending}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/tourist-claim-batches/{batch}:
+    get:
+      operationId: get_api_v1_tourist_claim_batches_batch
+      tags: [Payments]
+      summary: Read a tourist claim batch and its row results
+      description: Returns the batch state, row counts and one entry per row with its outcome, resulting claim reference and, for a refused row, field pointers and reasons. An unknown batch answers 404 not_found.
+      parameters:
+        - {name: batch, in: path, required: true, schema: {type: string}, example: touristbatch-example}
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments officers, refund officers and refund operators may upload and read tourist claim batches.
+      responses:
+        '200':
+          description: Claim batch with its per-row outcomes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TouristClaimBatch' }
+              example:
+                reference: touristbatch-example
+                state: complete
+                total_rows: 2
+                processed_rows: 2
+                accepted_rows: 1
+                refused_rows: 1
+                revision: 3
+                created_at: '2026-12-15T12:00:00Z'
+                status_link: /api/v1/tourist-claim-batches/touristbatch-example
+                rows:
+                  - {row: 1, outcome: accepted, claim_reference: touristclaim-example}
+                  - {row: 2, outcome: refused, issues: [{pointer: /traveller_document, reason: passport_required, detail: "Supply the traveller's passport."}]}
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payout-accounts:
@@ -18534,6 +18631,30 @@ components:
         issued_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
         reason: {type: string, description: Why the border check or inspection rejected the claim.}
+    TouristClaimBatchRow:
+      type: object
+      additionalProperties: false
+      required: [row, outcome]
+      properties:
+        row: {type: integer, minimum: 1}
+        outcome: {type: string, enum: [pending, accepted, refused]}
+        claim_reference: {type: string, description: Issued claim reference when the row was accepted.}
+        issues: {type: array, items: {$ref: '#/components/schemas/FieldError'}}
+    TouristClaimBatch:
+      type: object
+      additionalProperties: false
+      required: [reference, state, total_rows, processed_rows, accepted_rows, refused_rows, revision, created_at, status_link, rows]
+      properties:
+        reference: {type: string, minLength: 1}
+        state: {type: string, enum: [queued, running, complete]}
+        total_rows: {type: integer, minimum: 1}
+        processed_rows: {type: integer, minimum: 0}
+        accepted_rows: {type: integer, minimum: 0}
+        refused_rows: {type: integer, minimum: 0}
+        revision: {type: integer, minimum: 1}
+        created_at: {type: string, format: date-time}
+        status_link: {type: string, minLength: 1}
+        rows: {type: array, items: {$ref: '#/components/schemas/TouristClaimBatchRow'}}
     CreatePayoutAccountRequest:
       type: object
       required: [taxpayer_reference, account_identifier, holder_name]
@@ -19124,6 +19245,7 @@ components:
         - cashier_has_open_till
         - operator_licence_expired
         - operator_bond_expired
+        - batch_already_loaded
         - work_in_flight
         - family_already_real
         - family_not_switched

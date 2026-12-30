@@ -477,6 +477,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `cashier_has_open_till`
 - `operator_licence_expired`
 - `operator_bond_expired`
+- `batch_already_loaded`
 - `work_in_flight`
 - `family_already_real`
 - `family_not_switched`
@@ -860,6 +861,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/tourist-claims/{claim}/exit-checks` | `post_api_v1_tourist_claims_claim_exit_checks` |
 | POST | `/api/v1/tourist-claims/{claim}/inspection` | `post_api_v1_tourist_claims_claim_inspection` |
+| POST | `/api/v1/tourist-claim-batches` | `post_api_v1_tourist_claim_batches` |
+| GET | `/api/v1/tourist-claim-batches/{batch}` | `get_api_v1_tourist_claim_batches_batch` |
 | POST | `/api/v1/agency-claims` | `post_api_v1_agency_claims` |
 | GET | `/api/v1/agency-claims/{agency_claim}` | `get_api_v1_agency_claims_agency_claim` |
 | POST | `/api/v1/agency-claims/{agency_claim}/decision` | `post_api_v1_agency_claims_agency_claim_decision` |
@@ -1672,6 +1675,25 @@ another caller receives `403 role_missing`.
 The claim moves from `issued` through `at_border` to its checked state. The
 daily `tourist_expiry` job moves claims whose purchases are past the exit
 window to `expired` while they still await their exit check or inspection.
+
+### Bulk claim files
+
+A licensed operator uploads a JSON or CSV file of claims with
+`POST /api/v1/tourist-claim-batches` as a multipart request with a `file` part.
+A JSON file is an array of claim objects shaped like a single claim body. A CSV
+file has a header row naming claim columns; one data row is one claim with one
+invoice, and an optional `invoices` column may instead hold a JSON array of
+invoices. The reply is `202` with a `Location` header and a status link. An
+expired operator licence or bond answers `409` with `operator_licence_expired`
+or `operator_bond_expired`, the same file uploaded twice answers `409` with
+`batch_already_loaded` at `/file` and creates nothing new, and a missing or
+malformed file answers `422` with `file_malformed` at `/file`.
+
+The `bulk_tourist_claims` job validates each row like a single claim, reports a
+refused row with its field pointers and reasons, and turns each valid row into
+a tourist claim. `GET /api/v1/tourist-claim-batches/{batch}` returns the batch
+state, row counts and one result per row with its outcome, claim reference or
+issues.
 
 ## Agency claims
 
