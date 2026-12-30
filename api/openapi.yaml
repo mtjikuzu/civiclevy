@@ -8648,7 +8648,7 @@ paths:
       operationId: post_api_v1_payment_orders
       tags: [Payments]
       summary: Compose a payment order
-      description: Compose an order of kind composed from open liability lines with an amount each, plan from a plan reference and amount, advance from an account and period, or non_tax from a pack revenue code, payer text and amount with no taxpayer. An unknown kind answers 422 order_kind_unknown at /kind, an unknown revenue code answers 422 revenue_code_unknown at /revenue_code, an unknown line liability answers 422 liability_unknown at /lines/0/liability_reference, a line amount outside the open liability answers 422 line_amount_invalid at /lines/0/amount, a liability that is not open answers 409 liability_not_open, and a plan that is not payable answers 409 plan_not_payable. The order gets its own payment reference and validity from the pack policy. Supports Idempotency-Key.
+      description: Compose an order of kind composed from open liability lines with an amount each, plan from a plan reference and amount, advance from an account and period, account from an account reference, or non_tax from a pack revenue code, payer text and amount with no taxpayer. One account order is issued per taxpayer account on first request, never expires and takes any amount. An unknown kind answers 422 order_kind_unknown at /kind, an unknown revenue code answers 422 revenue_code_unknown at /revenue_code, an unknown line liability answers 422 liability_unknown at /lines/0/liability_reference, a line amount outside the open liability answers 422 line_amount_invalid at /lines/0/amount, a liability that is not open answers 409 liability_not_open, and a plan that is not payable answers 409 plan_not_payable. The order gets its own payment reference and validity from the pack policy. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -8657,7 +8657,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan, advance or non-tax payment order. Unknown kinds, liabilities, revenue codes and line amounts return 422; a liability not open or a plan not payable returns 409.
+        description: The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan, advance, account or non-tax payment order. Unknown kinds, liabilities, revenue codes and line amounts return 422; an unknown account returns 404; a liability not open or a plan not payable returns 409.
       requestBody:
         required: true
         content:
@@ -8798,6 +8798,57 @@ paths:
                 revenue_code: fees
                 payer_text: Sample payer
                 valid_from: '2026-12-15'
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-orders/{order}/cancellation:
+    post:
+      operationId: post_api_v1_payment_orders_order_cancellation
+      tags: [Payments]
+      summary: Cancel a payment order
+      description: The taxpayer owner cancels one issued payment order with a reason. A caller without an applicant role receives 403 role_missing, an order owned by another taxpayer receives 403 owner_only, a closed order answers 409 order_closed at /state, and a missing or blank reason answers 422 reason_required at /reason. Supports Idempotency-Key.
+      parameters:
+        - { name: order, in: path, required: true, schema: { type: string }, example: RF61EXV00017 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant]
+        ownership: owner
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner may cancel one issued payment order. A caller without an applicant role receives 403 role_missing, an order owned by another taxpayer receives 403 owner_only, a closed order receives 409 order_closed at /state, and a missing or blank reason answers 422 reason_required at /reason.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CancelPaymentOrderRequest' }
+            example: { reason: Cancelled by the taxpayer }
+      responses:
+        '200':
+          description: Cancelled payment order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentOrder' }
+              example:
+                reference: RF61EXV00017
+                kind: composed
+                state: cancelled
+                liability_reference: ''
+                account_reference: ACC-1
+                registration_reference: REG-1
+                tax_type: vat
+                currency: example
+                amount: '50.00'
+                open_by_component: {}
+                due_date: '2026-12-15'
                 revision: 2
                 created_at: '2026-12-15T12:00:00Z'
                 updated_at: '2026-12-15T12:00:00Z'
@@ -19519,7 +19570,7 @@ components:
       properties:
         reference: { type: string, description: Payment reference number with a check digit. }
         kind: { type: string }
-        state: { type: string, enum: [issued, paid, cancelled] }
+        state: { type: string, enum: [issued, part_paid, paid, cancelled, expired] }
         liability_reference: { type: string }
         account_reference: { type: string }
         registration_reference: { type: string }
@@ -19559,14 +19610,14 @@ components:
       type: object
       required: [kind]
       properties:
-        kind: { type: string, description: 'Order kind composed, plan, advance or non_tax.' }
+        kind: { type: string, description: 'Order kind composed, plan, advance, account or non_tax.' }
         lines:
           type: array
           description: Open liability lines for a composed order.
           items: { $ref: '#/components/schemas/PaymentOrderLineInput' }
         plan_reference: { type: string, description: Plan reference for a plan order. }
         amount: { type: string, description: Plan or non-tax amount at the pack scale. }
-        account_reference: { type: string, description: Account reference for an advance order. }
+        account_reference: { type: string, description: Account reference for an advance or account order. }
         period_start: { type: string, format: date, description: First day of an advance period. }
         period_end: { type: string, format: date, description: Last day of an advance period. }
         revenue_code: { type: string, description: Pack revenue code for a non-tax order. }
@@ -19597,10 +19648,15 @@ components:
       type: object
       required: [state, amount_rule, expected_amount, payer_name]
       properties:
-        state: { type: string, enum: [issued, paid, cancelled] }
+        state: { type: string, enum: [issued, part_paid, paid, cancelled, expired] }
         amount_rule: { type: string, enum: [exact, partial_allowed, open] }
         expected_amount: { type: string, description: Expected amount at the pack scale. }
         payer_name: { type: string, description: Masked payer display name. }
+    CancelPaymentOrderRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, description: Reason the owner cancels the payment order. }
     Payment:
       type: object
       required: [reference, state, channel, bank_account, value_on, amount, currency, payer_reference, provider, provider_reference, entry_reference, revision, created_at, updated_at]

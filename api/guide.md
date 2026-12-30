@@ -897,6 +897,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
 | POST | `/api/v1/payment-orders/{order}/payment` | `post_api_v1_payment_orders_order_payment` |
+| POST | `/api/v1/payment-orders/{order}/cancellation` | `post_api_v1_payment_orders_order_cancellation` |
 | GET | `/api/v1/payments/{payment}` | `get_api_v1_payments_payment` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | GET | `/api/v1/payment-references/{reference}` | `get_api_v1_payment_references_reference` |
@@ -1615,7 +1616,7 @@ Only a `finished` run has a finish time.
 Use `GET /api/v1/payment-jobs/7` to inspect a Payments background job run.
 The reply gives the run kind (`surge_watch`, `refund_hold_resolution`,
 `bank_line_matching`, `report_build`, `instruction_answer_alert`,
-`tourist_expiry` or `liability_backfill`), its frozen cutoff, state, committed
+`tourist_expiry`, `order_expiry` or `liability_backfill`), its frozen cutoff, state, committed
 checkpoint, counts and timestamps. An unknown or invalid ID returns `404`.
 Payments staff roles may read progress; other authenticated callers receive
 `403` with `role_missing`. A claimed or running run of a kind prevents another
@@ -2156,15 +2157,19 @@ today, or Payments staff may read; an agent with no mandate on the account
 receives `404`, and an existing mandate without the required scope receives
 `403` with `mandate_action_missing`.
 `POST /api/v1/payment-orders` composes an order of kind `composed`, `plan`,
-`advance` or `non_tax`. A `composed` order carries `lines` that each name an open liability
+`advance`, `account` or `non_tax`. A `composed` order carries `lines` that each name an open liability
 and an amount at the pack scale; the order total is their sum. A `plan` order
 names a plan reference and amount, and an `advance` order names an account and
-a period from `period_start` to `period_end`. A `non_tax` order names a pack
+a period from `period_start` to `period_end`. An `account` order names an
+`account_reference` and is issued once per taxpayer account the first time it
+is asked for; it never expires and takes any amount. A `non_tax` order names a pack
 `revenue_code`, a `payer_text` and an `amount`, with no taxpayer, account or
 tax type; an unknown or missing revenue code answers `422 revenue_code_unknown`
 at `/revenue_code`. The order gets its own payment
 reference and a validity window from the pack's order policy; an order with
-zero validity days stays valid until it is closed. An unknown or missing kind
+zero validity days stays valid until it is closed. The daily `order_expiry` job
+moves a composed, plan or advance order past its validity day from `issued` or
+`part_paid` to `expired`; a standing liability order and an account order never expire. An unknown or missing kind
 answers `422 order_kind_unknown` at `/kind`. An unknown line liability answers
 `422 liability_unknown` at `/lines/0/liability_reference`, and a line amount
 that is malformed, non-positive or greater than the liability's open amount
@@ -2188,6 +2193,15 @@ an expired order answers `409 payment_reference_expired` at `/order`, and an
 unknown revenue code answers `422 revenue_code_unknown` at `/revenue_code`.
 Missing request fields and a malformed value date answer `422`. The route
 supports `Idempotency-Key`.
+
+`POST /api/v1/payment-orders/{order}/cancellation` lets the taxpayer owner
+cancel an issued order with a `reason`. Only the taxpayer owner may cancel; a
+caller without an applicant role receives `403` with `role_missing`, and an
+order owned by another taxpayer receives `403` with `owner_only`. A missing or
+blank reason answers `422 reason_required` at `/reason`, and an order that is
+not `issued` answers `409 order_closed` at `/state`. The order moves to
+`cancelled` and records `payment_order_cancelled` history. The route supports
+`Idempotency-Key`.
 
 `GET /api/v1/payment-references/{reference}` is an anonymous, rate-limited
 lookup of one payment reference. The reference check digits are verified before

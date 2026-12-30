@@ -43,6 +43,28 @@ func paymentsPlanInstalments(items []accounting.PlanInstalment) []paymentsmodule
 	return out
 }
 
+var _ paymentsmodule.PaymentOrderAccountFacts = paymentOrderAccountFacts{}
+
+type paymentOrderAccountFacts struct {
+	query accounting.AccountReferenceQuery
+}
+
+func (f paymentOrderAccountFacts) PaymentOrderAccount(ctx context.Context,
+	account string,
+) (paymentsmodule.PaymentOrderAccountFact, error) {
+	if err := ctx.Err(); err != nil {
+		return paymentsmodule.PaymentOrderAccountFact{}, err
+	}
+	item, err := f.query.AccountReference(ctx, account)
+	if err != nil {
+		return paymentsmodule.PaymentOrderAccountFact{}, err
+	}
+	return paymentsmodule.PaymentOrderAccountFact{
+		AccountReference: item.AccountReference, RegistrationReference: item.RegistrationReference,
+		TaxpayerReference: item.TaxpayerReference, TaxType: item.TaxType, Currency: item.Currency,
+	}, nil
+}
+
 func paymentOrderRoutes(st, accountingStore *store.Store,
 	pack *countrypack.Pack, c clock.Clock, registry paymentsmodule.RegistryFacts,
 ) []server.Option {
@@ -53,11 +75,14 @@ func paymentOrderRoutes(st, accountingStore *store.Store,
 	if accountingStore != nil {
 		options = append(options, paymentsmodule.WithPaymentOrderPlanFacts(
 			paymentOrderPlanFacts{query: accounting.PlanFactsQuery{Store: accountingStore, Pack: pack}}))
+		options = append(options, paymentsmodule.WithPaymentOrderAccountFacts(
+			paymentOrderAccountFacts{query: accounting.AccountReferenceQuery{Store: accountingStore}}))
 	}
 	handler := paymentsmodule.NewPaymentOrderHandler(st, pack, c, registry, options...)
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PaymentOrdersPath, handler),
 		server.WithRoute(paymentsmodule.PaymentOrderPaymentPath, handler),
+		server.WithRoute(paymentsmodule.PaymentOrderCancellationPath, handler),
 		server.WithRoute(paymentsmodule.PaymentOrderPath, handler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, handler),
 	}

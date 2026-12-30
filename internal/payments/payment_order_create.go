@@ -152,12 +152,13 @@ func normalizeCreatePaymentOrder(req CreatePaymentOrderRequest) CreatePaymentOrd
 
 func validatePaymentOrderKind(kind string) (string, []api.FieldError) {
 	switch kind {
-	case PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance, PaymentOrderKindNonTax:
+	case PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance,
+		PaymentOrderKindAccount, PaymentOrderKindNonTax:
 		return kind, nil
 	default:
 		return "", []api.FieldError{{
 			Pointer: orderKindPointer, Reason: reasonOrderKindUnknown,
-			Detail: "Choose composed, plan, advance or non_tax.",
+			Detail: "Choose composed, plan, advance, account or non_tax.",
 		}}
 	}
 }
