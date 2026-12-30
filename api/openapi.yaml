@@ -8440,6 +8440,46 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payments/{payment}:
+    get:
+      operationId: get_api_v1_payments_payment
+      tags: [Payments]
+      summary: Read one recorded payment
+      description: Returns one payment recorded as received with its channel, bank account, value day, amount, payer reference and arrival identity. Payments staff roles may read it; an unknown reference answers 404 with not_found and other authenticated callers receive 403 with role_missing.
+      parameters:
+        - { name: payment, in: path, required: true, schema: { type: string }, example: payment-example-1 }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff roles read a recorded payment and its arrival identity.
+      responses:
+        '200':
+          description: Recorded payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+              example:
+                reference: payment-example-1
+                state: received
+                channel: bank_transfer
+                bank_account: collections
+                value_on: '2026-12-15'
+                amount: '125.25'
+                currency: example
+                payer_reference: Example payer
+                provider: ''
+                provider_reference: ''
+                entry_reference: E-001
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-orders:
     post:
       operationId: post_api_v1_payment_orders
@@ -19263,6 +19303,24 @@ components:
         amount_rule: { type: string, enum: [exact, partial_allowed, open] }
         expected_amount: { type: string, description: Expected amount at the pack scale. }
         payer_name: { type: string, description: Masked payer display name. }
+    Payment:
+      type: object
+      required: [reference, state, channel, bank_account, value_on, amount, currency, payer_reference, provider, provider_reference, entry_reference, revision, created_at, updated_at]
+      properties:
+        reference: { type: string, description: Stable reference of the recorded payment. }
+        state: { type: string, enum: [received] }
+        channel: { type: string, description: Payment channel that received the money. }
+        bank_account: { type: string, description: Bank account that settles the payment. }
+        value_on: { type: string, format: date, description: Bank value day of the payment. }
+        amount: { type: string, description: Amount at the pack scale. }
+        currency: { type: string }
+        payer_reference: { type: string, description: Payer reference supplied with the payment. }
+        provider: { type: string, description: 'Provider of a provider arrival identity, empty for a bank entry identity.' }
+        provider_reference: { type: string, description: 'Provider reference of a provider arrival identity, empty for a bank entry identity.' }
+        entry_reference: { type: string, description: 'Entry reference of a bank arrival identity, empty for a provider identity.' }
+        revision: { type: integer, minimum: 1 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]

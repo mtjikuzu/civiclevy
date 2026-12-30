@@ -889,6 +889,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
+| GET | `/api/v1/payments/{payment}` | `get_api_v1_payments_payment` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | GET | `/api/v1/payment-references/{reference}` | `get_api_v1_payment_references_reference` |
 | POST | `/api/v1/tills` | `post_api_v1_tills` |
@@ -2094,6 +2095,21 @@ only `state`, `amount_rule`, `expected_amount` and the payer's masked
 `payer_name`; it never returns the account, a period or an identifier. The
 public lookup's per-client and overall rolling limits apply; on `429` wait
 `Retry-After` seconds. Responses use `Cache-Control: no-store`.
+
+## Recorded payments
+
+Payments records one payment as `received` under a single arrival identity:
+either a provider and its reference, or a bank account and its entry
+reference. The same identity with the same content returns the first payment;
+the same identity with different content answers `409 payment_reference_conflict`.
+A payment records its channel, bank account, value day, amount and payer
+reference. A malformed or non-positive amount answers `422 amount_invalid` at
+`/amount`, a malformed value day answers `422 invalid_date` at `/value_on`,
+and a value day after today answers `422 value_day_in_future` at `/value_on`.
+Recording a payment that is only `received` publishes no evidence to the
+outbox. `GET /api/v1/payments/{payment}` reads one payment; Payments staff
+roles may read it, an unknown reference answers `404` with `not_found`, and
+other authenticated callers receive `403` with `role_missing`.
 
 ## Cashier sessions
 
