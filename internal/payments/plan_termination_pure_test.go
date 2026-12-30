@@ -226,53 +226,59 @@ func TestPlanApplyUnwoundAnswerMarksTerminatedPlan(t *testing.T) {
 	t.Parallel()
 	base := Plan{Reference: "plan-1", State: PlanStateTerminating, Currency: "example", Revision: 3}
 	cases := []struct {
-		name      string
-		plan      Plan
-		answer    InstructionAnswer
-		state     string
-		changed   bool
-		conflict  bool
-		malformed bool
+		name        string
+		plan        Plan
+		answer      InstructionAnswer
+		wantState   string
+		wantChanged bool
 	}{
 		{"terminating", base, InstructionAnswer{Reference: "plan-1", AcceleratedAmount: "8000.00"},
-			PlanStateTerminated, true, false, false},
+			PlanStateTerminated, true},
 		{"active", Plan{Reference: "plan-1", State: PlanStateActive, Currency: "example"},
 			InstructionAnswer{Reference: "plan-1", AcceleratedAmount: "8000.00"},
-			PlanStateActive, false, false, false},
+			PlanStateActive, false},
 		{"already terminated", Plan{Reference: "plan-1", State: PlanStateTerminated, Currency: "example"},
 			InstructionAnswer{Reference: "plan-1", AcceleratedAmount: "8000.00"},
-			PlanStateTerminated, false, false, false},
-		{"other plan", base, InstructionAnswer{Reference: "plan-2", AcceleratedAmount: "8000.00"},
-			PlanStateTerminating, false, true, false},
-		{"missing amount", base, InstructionAnswer{Reference: "plan-1"},
-			PlanStateTerminating, false, false, true},
-		{"bad scale", base, InstructionAnswer{Reference: "plan-1", AcceleratedAmount: "8000.001"},
-			PlanStateTerminating, false, false, true},
-		{"missing currency", Plan{Reference: "plan-1", State: PlanStateTerminating, Revision: 3},
-			InstructionAnswer{Reference: "plan-1", AcceleratedAmount: "8000.00"},
-			PlanStateTerminating, false, false, true},
+			PlanStateTerminated, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, changed, err := planApplyUnwoundAnswer(tc.plan, tc.answer, 2)
-			if tc.conflict {
-				if !errors.Is(err, domain.ErrConflict) || changed {
-					t.Fatalf("changed=%t err=%v; want conflict", changed, err)
-				}
-				return
-			}
-			if tc.malformed {
-				if !errors.Is(err, domain.ErrMalformedPayload) || changed {
-					t.Fatalf("changed=%t err=%v; want malformed", changed, err)
-				}
-				return
-			}
-			if err != nil || changed != tc.changed || got.State != tc.state {
-				t.Fatalf("got=%+v changed=%t err=%v; want state %s", got, changed, err, tc.state)
+			if err != nil || changed != tc.wantChanged || got.State != tc.wantState {
+				t.Fatalf("got=%+v changed=%t err=%v; want state %s", got, changed, err, tc.wantState)
 			}
 			if changed && (got.AcceleratedAmount != "8000.00" || got.Revision != tc.plan.Revision+1) {
 				t.Fatalf("unwound plan = %+v", got)
+			}
+		})
+	}
+}
+
+func TestPlanApplyUnwoundAnswerRejectsConflictsAndMalformedAmounts(t *testing.T) {
+	t.Parallel()
+	base := Plan{Reference: "plan-1", State: PlanStateTerminating, Currency: "example", Revision: 3}
+	cases := []struct {
+		name   string
+		plan   Plan
+		answer InstructionAnswer
+		want   error
+	}{
+		{"other plan", base, InstructionAnswer{Reference: "plan-2", AcceleratedAmount: "8000.00"},
+			domain.ErrConflict},
+		{"missing amount", base, InstructionAnswer{Reference: "plan-1"}, domain.ErrMalformedPayload},
+		{"bad scale", base, InstructionAnswer{Reference: "plan-1", AcceleratedAmount: "8000.001"},
+			domain.ErrMalformedPayload},
+		{"missing currency", Plan{Reference: "plan-1", State: PlanStateTerminating, Revision: 3},
+			InstructionAnswer{Reference: "plan-1", AcceleratedAmount: "8000.00"},
+			domain.ErrMalformedPayload},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, changed, err := planApplyUnwoundAnswer(tc.plan, tc.answer, 2)
+			if !errors.Is(err, tc.want) || changed {
+				t.Fatalf("changed=%t err=%v; want %v", changed, err, tc.want)
 			}
 		})
 	}

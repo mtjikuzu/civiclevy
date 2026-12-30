@@ -319,7 +319,36 @@ func TestPlanDefaultApprovalCancelsWhenArrearsPaidBeforeInstruction(t *testing.T
 	}
 }
 
-func TestPlanTerminationHTTPProposalAndRejection(t *testing.T) {
+type terminationHTTPFixture struct {
+	f      *planServiceFixture
+	h      http.Handler
+	active Plan
+	term   PlanTermination
+	path   string
+}
+
+func newTerminationHTTPFixture(t *testing.T) terminationHTTPFixture {
+	t.Helper()
+	f := newPlanServiceFixture(t, "5000.00")
+	h := NewPlanHandler(f.svc)
+	active := activePlanThroughHTTP(t, f)
+	proposed := planServiceHTTP(t, h, planOfficer(), http.MethodPost,
+		"/api/v1/plans/"+active.Reference+"/terminations",
+		`{"reason":"Arrears remain unpaid after grace."}`)
+	term := decodeTerminationView(t, proposed, http.StatusCreated)
+	if term.State != PlanTerminationProposed || term.PlanReference != active.Reference ||
+		term.Maker != "payments-officer-1" || term.Reason != "Arrears remain unpaid after grace." {
+		t.Fatalf("proposed termination = %+v", term)
+	}
+	plan, err := f.svc.Get(t.Context(), planOwner(), "req", active.Reference)
+	if err != nil || plan.State != PlanStateTerminating {
+		t.Fatalf("plan after proposal = %+v, %v", plan, err)
+	}
+	path := strings.Replace(PlanTerminationDecisionPath, "{termination}", term.Reference, 1)
+	return terminationHTTPFixture{f: f, h: h, active: active, term: term, path: path}
+}
+
+func TestPlanTerminationHTTPProposalGuards(t *testing.T) {
 	t.Parallel()
 	f := newPlanServiceFixture(t, "5000.00")
 	h := NewPlanHandler(f.svc)
@@ -346,24 +375,16 @@ func TestPlanTerminationHTTPProposalAndRejection(t *testing.T) {
 		PlanTerminationDecisionRequest{Decision: PlanDecisionApprove}); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("empty termination decision = %v", err)
 	}
-	proposed := planServiceHTTP(t, h, planOfficer(), http.MethodPost,
-		"/api/v1/plans/"+active.Reference+"/terminations",
-		`{"reason":"Arrears remain unpaid after grace."}`)
-	term := decodeTerminationView(t, proposed, http.StatusCreated)
-	if term.State != PlanTerminationProposed || term.PlanReference != active.Reference ||
-		term.Maker != "payments-officer-1" || term.Reason != "Arrears remain unpaid after grace." {
-		t.Fatalf("proposed termination = %+v", term)
-	}
-	plan, err := f.svc.Get(t.Context(), planOwner(), "req", active.Reference)
-	if err != nil || plan.State != PlanStateTerminating {
-		t.Fatalf("plan after proposal = %+v, %v", plan, err)
-	}
-	path := strings.Replace(PlanTerminationDecisionPath, "{termination}", term.Reference, 1)
-	malformedDecision := planServiceHTTP(t, h, planSupervisor(), http.MethodPost, path, `{`)
+}
+
+func TestPlanTerminationHTTPDecisionGuards(t *testing.T) {
+	t.Parallel()
+	fx := newTerminationHTTPFixture(t)
+	malformedDecision := planServiceHTTP(t, fx.h, planSupervisor(), http.MethodPost, fx.path, `{`)
 	if malformedDecision.Code != http.StatusBadRequest {
 		t.Fatalf("malformed decision = %d %s", malformedDecision.Code, malformedDecision.Body)
 	}
-	unknown := planServiceHTTP(t, h, planSupervisor(), http.MethodPost,
+	unknown := planServiceHTTP(t, fx.h, planSupervisor(), http.MethodPost,
 		strings.Replace(PlanTerminationDecisionPath, "{termination}", "planterm-missing", 1),
 		`{"decision":"approve","revision":1}`)
 	if unknown.Code != http.StatusNotFound || planDecodeProblem(t, unknown).Status != http.StatusNotFound {
@@ -374,31 +395,36 @@ func TestPlanTerminationHTTPProposalAndRejection(t *testing.T) {
 		`{"decision":"maybe","revision":1}`,
 		`{"decision":"approve","revision":9}`,
 	} {
-		rec := planServiceHTTP(t, h, planSupervisor(), http.MethodPost, path, body)
+		rec := planServiceHTTP(t, fx.h, planSupervisor(), http.MethodPost, fx.path, body)
 		if rec.Code != http.StatusUnprocessableEntity && rec.Code != http.StatusConflict {
 			t.Fatalf("invalid decision %s = %d %s", body, rec.Code, rec.Body)
 		}
 	}
-	noReason := planServiceHTTP(t, h, planSupervisor(), http.MethodPost, path,
+	noReason := planServiceHTTP(t, fx.h, planSupervisor(), http.MethodPost, fx.path,
 		`{"decision":"reject","revision":1}`)
 	assertPlanProblem(t, noReason, http.StatusUnprocessableEntity, planReasonPointer, planReasonRequired)
 	otherOfficer := auth.Principal{ID: "payments-officer-2", Roles: []auth.Role{RolePaymentsOfficer},
 		Office: "A", Offices: []auth.Office{"A"}}
-	wrongReject := planServiceHTTP(t, h, otherOfficer, http.MethodPost, path,
+	wrongReject := planServiceHTTP(t, fx.h, otherOfficer, http.MethodPost, fx.path,
 		`{"decision":"reject","reason":"Not in the band.","revision":1}`)
 	assertPlanProblem(t, wrongReject, http.StatusForbidden, approvalRolesPointer,
 		string(domain.ReasonRoleNotInBand))
-	rejected := planServiceHTTP(t, h, planSupervisor(), http.MethodPost, path,
+}
+
+func TestPlanTerminationHTTPProposalRejection(t *testing.T) {
+	t.Parallel()
+	fx := newTerminationHTTPFixture(t)
+	rejected := planServiceHTTP(t, fx.h, planSupervisor(), http.MethodPost, fx.path,
 		`{"decision":"reject","reason":"Plan is affordable.","revision":1}`)
 	view := decodeTerminationView(t, rejected, http.StatusOK)
 	if view.State != PlanTerminationRejected || view.DecidedBy != "supervisor-1" || view.Revision != 2 {
 		t.Fatalf("rejected termination = %+v", view)
 	}
-	plan, err = f.svc.Get(t.Context(), planOwner(), "req", active.Reference)
+	plan, err := fx.f.svc.Get(t.Context(), planOwner(), "req", fx.active.Reference)
 	if err != nil || plan.State != PlanStateActive {
 		t.Fatalf("plan after rejection = %+v, %v", plan, err)
 	}
-	closed := planServiceHTTP(t, h, planSupervisor(), http.MethodPost, path,
+	closed := planServiceHTTP(t, fx.h, planSupervisor(), http.MethodPost, fx.path,
 		`{"decision":"reject","reason":"Again.","revision":2}`)
 	assertPlanProblem(t, closed, http.StatusConflict, planStatePointer,
 		string(domain.ReasonPlanNotActive))
