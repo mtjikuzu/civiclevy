@@ -36,6 +36,7 @@ func TestReferencePackSetsPaymentsRiskRules(t *testing.T) {
 	}
 	risk := pack.Payments.Risk
 	if risk.Thresholds.Amber != 40 || risk.Thresholds.Red != 70 ||
+		risk.AutomaticBand != "1000.00" ||
 		risk.NewRegistrationMonths != 6 || risk.StructuringDays != 30 ||
 		risk.StructuringBand != "10000.00" || risk.PayoutAccountChangeDays != 30 {
 		t.Fatalf("payments.risk = %+v", risk)
@@ -97,6 +98,12 @@ func TestPaymentsRiskRejectsInvalidConfiguration(t *testing.T) {
 		}},
 		{"payout account change days", paymentRiskSetting + ".payoutAccountChangeDays", "", func(m map[string]any) {
 			paymentsRisk(m)["payoutAccountChangeDays"] = 0
+		}},
+		{"automatic band zero", paymentRiskSetting + ".automaticBand", "", func(m map[string]any) {
+			paymentsRisk(m)["automaticBand"] = "0.00"
+		}},
+		{"automatic band malformed", paymentRiskSetting + ".automaticBand", "abc", func(m map[string]any) {
+			paymentsRisk(m)["automaticBand"] = "abc"
 		}},
 		{"no rules", paymentRiskRulesSetting, "", func(m map[string]any) {
 			paymentsRisk(m)["rules"] = map[string]any{}

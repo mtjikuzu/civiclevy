@@ -852,6 +852,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
 | POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
+| GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/refund-claims` | `get_api_v1_taxpayers_taxpayer_reference_refund_claims` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
@@ -1741,6 +1742,20 @@ Other ledger refusals close the claim as `refused` with a `refusal_reason`.
 A read of a claim blocked by a journal returns `409 journal_lock_active`.
 The problem detail names the blocking request if it was still open when
 Payments received the refusal.
+
+When the ledger confirms the reservation, Payments scores the claim against
+the pack's risk rules using earlier claims, the taxpayer's registration day,
+the payout account's age and the account identifier index. A green claim
+inside the pack automatic band becomes `approved` with `approved_by_system`
+true and sends `refund_approved` without an officer decision. A green claim
+outside the band becomes `pending_approval`. An amber claim becomes
+`verifying`. A red claim becomes `verifying`, pauses the claim clock with
+`audit_referral` and publishes `refund_audit_referred`.
+
+A payments, refund or refund approver officer reads the recorded score with
+`GET /api/v1/refund-claims/{claim}/risk-score`. The answer names the pack
+edition, assessment day, score, lane and every configured rule with its
+weight, whether it fired, any minimum lane and the fact used.
 
 Use `GET /api/v1/taxpayers/{taxpayer_reference}/refund-claims` to list a
 taxpayer's claims. Each item shows its `state`, the ledger `set_offs` with

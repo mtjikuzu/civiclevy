@@ -42,6 +42,7 @@ type Rule struct {
 type Config struct {
 	AmberThreshold          int
 	RedThreshold            int
+	AutomaticBandMinor      int64
 	NewRegistrationMonths   int
 	StructuringDays         int
 	StructuringBandMinor    int64
@@ -97,9 +98,17 @@ func configFromPolicy(p *countrypack.Pack, policy countrypack.PaymentsRiskPolicy
 	if err != nil {
 		return Config{}, fmt.Errorf("risk: parse payments.risk.structuringBand: %w", err)
 	}
+	var automaticBand int64
+	if policy.AutomaticBand != "" {
+		automaticBand, err = p.MoneyMinor(policy.AutomaticBand)
+		if err != nil {
+			return Config{}, fmt.Errorf("risk: parse payments.risk.automaticBand: %w", err)
+		}
+	}
 	cfg := Config{
 		AmberThreshold:          policy.Thresholds.Amber,
 		RedThreshold:            policy.Thresholds.Red,
+		AutomaticBandMinor:      automaticBand,
 		NewRegistrationMonths:   policy.NewRegistrationMonths,
 		StructuringDays:         policy.StructuringDays,
 		StructuringBandMinor:    band,

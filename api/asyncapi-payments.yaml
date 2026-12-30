@@ -23,6 +23,8 @@ x-catalogue:
     - '#/channels/payments/messages/payment_receipted'
   payment_order_issued:
     - '#/channels/payments/messages/payment_order_issued'
+  refund_audit_referred:
+    - '#/channels/payments/messages/refund_audit_referred'
   plan_approved:
     - '#/channels/payments/messages/plan_approved'
   plan_rejected:
@@ -119,6 +121,10 @@ channels:
         summary: Payments issued a standing order for an open liability. The subject is the payment reference.
         x-actions: [payment_order_issued]
         payload: {$ref: '#/components/schemas/PaymentOrderIssued'}
+      refund_audit_referred:
+        summary: Payments referred a red-lane refund claim for audit. The subject is the claim reference.
+        x-actions: [refund_audit_referred]
+        payload: {$ref: '#/components/schemas/RefundAuditReferred'}
       plan_approved:
         summary: Payments approved a plan and publishes its full schedule as the contract. The subject is the plan reference.
         x-actions: [plan_approved]
@@ -294,6 +300,7 @@ components:
             - {$ref: '#/components/schemas/TouristClaimIssued'}
             - {$ref: '#/components/schemas/PaymentReceipted'}
             - {$ref: '#/components/schemas/PaymentOrderIssued'}
+            - {$ref: '#/components/schemas/RefundAuditReferred'}
             - {$ref: '#/components/schemas/PayoutAccountChanged'}
             - {$ref: '#/components/schemas/PlanApproved'}
             - {$ref: '#/components/schemas/PlanRejected'}
@@ -702,6 +709,17 @@ components:
           type: object
           additionalProperties: {type: string}
         due_date: {type: string, format: date}
+    RefundAuditReferred:
+      type: object
+      description: A red-lane refund claim referred for audit, with its score and pack edition. The subject is the claim reference.
+      required: [schema_id, schema_version, refund_reference, score, lane, pack_version]
+      properties:
+        schema_id: {type: string, const: RefundAuditReferred}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        score: {type: integer, minimum: 0, maximum: 100}
+        lane: {type: string, enum: [green, amber, red]}
+        pack_version: {type: string, minLength: 1}
     PlanApproved:
       type: object
       description: An approved instalment plan with its pinned covered liabilities, down payment shares and full schedule as the contract.

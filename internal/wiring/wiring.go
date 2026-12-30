@@ -343,7 +343,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		deliveryModuleStores{
 			filing: config.filingStore, accounting: config.accountingStore,
 			enforcement: config.enforcementStore, payments: config.paymentsStore, audit: config.auditStore,
-			registrations: regSvc, handoffDouble: config.handoffDouble, paymentsJobs: paymentsJobs,
+			registrations: regSvc, paymentsRegistry: registryFacts,
+			handoffDouble: config.handoffDouble, paymentsJobs: paymentsJobs,
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
@@ -389,6 +390,7 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 	return []server.Option{
 		server.WithRoute(paymentsmodule.RefundClaimsPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimPath, refunds),
+		server.WithRoute(paymentsmodule.RefundRiskScorePath, refunds),
 		server.WithRoute(paymentsmodule.TaxpayerRefundClaimsPath, refunds),
 	}
 }

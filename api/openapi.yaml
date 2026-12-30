@@ -6809,6 +6809,47 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-claims/{claim}/risk-score:
+    get:
+      operationId: get_api_v1_refund_claims_claim_risk_score
+      tags: [Payments]
+      summary: Read the recorded risk score for a refund claim
+      description: Returns the score, lane, pack edition and every configured rule with its weight, whether it fired and the fact used. Only an officer with a Payments staff role may read it. A claim with no recorded score returns 404.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments, refund and refund approver officers read a recorded refund risk score and every rule fact used.
+      responses:
+        '200':
+          description: Recorded risk score with every rule explanation
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundRiskScore' }
+              example:
+                claim_reference: RFC-1
+                score: 25
+                lane: green
+                assessed_on: '2026-12-15'
+                pack_version: EXAMPLE-1
+                rules:
+                  - kind: first_claim
+                    fired: false
+                    weight: 20
+                    minimum_lane: amber
+                    fact: first_claim=false
+                  - kind: new_registration
+                    fired: true
+                    weight: 25
+                    fact: registered_on=2026-10-01,assessed_on=2026-12-15
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayers/{taxpayer_reference}/refund-claims:
     get:
       operationId: get_api_v1_taxpayers_taxpayer_reference_refund_claims
@@ -18331,7 +18372,8 @@ components:
         held_credit: {type: string, description: Part of reservable credit under a verification hold.}
         refundable_net_credit: {type: string, description: Net refundable amount across the taxpayer's accounts.}
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
-        state: {type: string, enum: [submitted, verifying, reserved, refused]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved]}
+        approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: Reason the ledger refused the reservation.}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}
         created_at: {type: string, format: date-time}
@@ -18366,7 +18408,7 @@ components:
         payout_account_reference: {type: string}
         amount: {type: string, description: Claimed amount.}
         currency: {type: string}
-        state: {type: string, enum: [submitted, verifying, reserved, refused]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved]}
         set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
         residual: {type: string, description: Claimed amount less the sum of set-offs.}
         interest: {type: string, description: Delay interest credited on the raised payable.}
@@ -18374,6 +18416,29 @@ components:
         age_days: {type: integer, minimum: 0, description: Whole statutory days since the claim was opened.}
         created_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
+    RefundRiskRule:
+      type: object
+      additionalProperties: false
+      required: [kind, fired, weight, fact]
+      properties:
+        kind: {type: string, minLength: 1, description: Configured risk rule identifier.}
+        fired: {type: boolean, description: Whether the rule contributed to the score.}
+        weight: {type: integer, minimum: 0, maximum: 100, description: Score points the rule contributes when it fires.}
+        minimum_lane: {type: string, enum: [green, amber, red], description: Lowest lane the rule enforces when it fires.}
+        fact: {type: string, description: The gathered fact the rule evaluated.}
+    RefundRiskScore:
+      type: object
+      additionalProperties: false
+      required: [claim_reference, score, lane, rules, assessed_on, pack_version]
+      properties:
+        claim_reference: {type: string, minLength: 1}
+        score: {type: integer, minimum: 0, maximum: 100}
+        lane: {type: string, enum: [green, amber, red]}
+        rules:
+          type: array
+          items: {$ref: '#/components/schemas/RefundRiskRule'}
+        assessed_on: {type: string, format: date, description: Statutory assessment day used by the date rules.}
+        pack_version: {type: string, minLength: 1, description: Pack edition that supplied the thresholds and rules.}
     TouristInvoice:
       type: object
       additionalProperties: false
