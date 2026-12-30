@@ -396,6 +396,13 @@ func TestRefundReturnForInformationReopensReviewAndKeepsVotesUnique(t *testing.T
 	if returned.State != refundReserved || returned.NextRole != "" {
 		t.Fatalf("returned = %+v", returned)
 	}
+	var returnedState string
+	err := rt.store.QueryRow(t.Context(), `SELECT data->>'state' FROM payments.outbox
+		WHERE event_type=$1 AND subject=$2 AND data->>'decision'='return_for_information'`,
+		paymentsEventType(RefundClaimDecidedAction), claim.Reference).Scan(&returnedState)
+	if err != nil || returnedState != refundReserved {
+		t.Fatalf("return event state = %q, %v", returnedState, err)
+	}
 	assertRefundApprovalClosed(t, rt, claim.Reference)
 	reopened := rt.recommend(t, refundOfficer("officer-2"), claim.Reference, "Evidence supplied.")
 	if reopened.State != refundPendingApproval || reopened.NextRole != RoleRefundApprover {
