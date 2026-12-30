@@ -1,0 +1,164 @@
+package payments
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// PaymentDeps are the dependencies for the payment service.
+type PaymentDeps struct {
+	Store  *Store
+	Pack   *countrypack.Pack
+	Clock  clock.Clock
+	Writer *audit.Writer
+}
+
+// PaymentService records payments for every intake and reads them back.
+type PaymentService struct {
+	store  *Store
+	pack   *countrypack.Pack
+	clock  clock.Clock
+	writer *audit.Writer
+}
+
+// NewPaymentService builds the payment service.
+func NewPaymentService(deps PaymentDeps) *PaymentService {
+	writer := deps.Writer
+	if writer == nil && deps.Clock != nil {
+		writer = audit.NewWriter(deps.Clock)
+	}
+	return &PaymentService{
+		store: deps.Store, pack: deps.Pack, clock: deps.Clock, writer: writer,
+	}
+}
+
+func (s *PaymentService) available() error {
+	if s == nil || s.store == nil || s.pack == nil || s.clock == nil || s.writer == nil {
+		return domain.ErrUnavailable
+	}
+	return nil
+}
+
+// Record stores one received payment under its arrival identity. Repeating
+// the same identity with the same content returns the first payment.
+func (s *PaymentService) Record(ctx context.Context, actor auth.Principal,
+	requestID string, req RecordPaymentRequest,
+) (Payment, error) {
+	if err := s.available(); err != nil {
+		return Payment{}, err
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	value, issues := paymentValueFor(s.pack, countrypack.StatutoryDay(s.pack, now), req)
+	if len(issues) > 0 {
+		return Payment{}, newFieldValidationError(issues...)
+	}
+	var result Payment
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockPaymentIdentity(ctx, tx, value.Identity.lockKey()); err != nil {
+			return err
+		}
+		existing, found, err := loadPaymentByIdentity(ctx, tx, value.Identity)
+		if err != nil {
+			return err
+		}
+		if found {
+			if !existing.matches(value) {
+				return domain.NewConflict(domain.ReasonPaymentReferenceConflict,
+					value.Identity.conflictPointer(), paymentConflictDetail)
+			}
+			result, err = paymentView(existing)
+			return err
+		}
+		return s.insertReceivedPayment(ctx, tx, actor, requestID, value, now, &result)
+	})
+	if err != nil {
+		return Payment{}, err
+	}
+	return result, nil
+}
+
+func (s *PaymentService) insertReceivedPayment(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID string, value paymentValue, now time.Time,
+	result *Payment,
+) error {
+	row := storedPayment{
+		Reference: newPaymentReference(), State: PaymentStateReceived,
+		Channel: value.Channel, BankAccount: value.BankAccount, ValueOn: value.ValueOn,
+		AmountMinor: value.AmountMinor, Currency: value.Currency,
+		FractionalDigits: value.FractionalDigits, PayerReference: value.PayerReference,
+		PackVersion: value.PackVersion, Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	part := paymentPartFor(row.Reference, value, now)
+	row.Part = part
+	if err := insertPayment(ctx, tx, row); err != nil {
+		return err
+	}
+	if err := insertPaymentPart(ctx, tx, part); err != nil {
+		return err
+	}
+	view, err := paymentView(row)
+	if err != nil {
+		return err
+	}
+	*result = view
+	return WriteHistory(ctx, tx, s.writer, HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: row.Reference, TargetKind: paymentTargetKind,
+			TargetRevision: row.Revision, Action: paymentReceivedAction,
+			Actor: actor.ID, Office: string(actor.Office), Outcome: audit.OutcomeSuccess,
+			NextState: row.State, ChangedFields: paymentChangedFields(value.Identity),
+			Purpose: paymentPurpose, BasisReference: value.PackVersion,
+			Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
+		},
+		After: view,
+	})
+}
+
+// Get returns one recorded payment to Payments staff and records the read.
+func (s *PaymentService) Get(ctx context.Context, actor auth.Principal,
+	requestID, reference string,
+) (Payment, error) {
+	if err := s.available(); err != nil {
+		return Payment{}, err
+	}
+	if !hasPaymentStaffRole(actor) {
+		return Payment{}, domain.NewForbidden(domain.ReasonRoleMissing,
+			"/roles", paymentRoleRequiredDetail)
+	}
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return Payment{}, domain.ErrNotFound
+	}
+	var view Payment
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, found, err := loadPaymentByReference(ctx, tx, reference)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return domain.ErrNotFound
+		}
+		view, err = paymentView(row)
+		if err != nil {
+			return err
+		}
+		return s.writer.RecordRead(ctx, tx, audit.Event{
+			Actor: actor.ID, Office: string(actor.Office),
+			Channel: channelForPaymentActor(actor), Purpose: audit.PurposeReadDetail,
+			Correlation: requestID, Target: reference, TargetKind: paymentTargetKind,
+		})
+	})
+	if err != nil {
+		return Payment{}, err
+	}
+	return view, nil
+}

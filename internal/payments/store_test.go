@@ -53,6 +53,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00060_refund_claim_withdrawal.sql",
 		"00061_tourist_claim_batch.sql",
 		"00062_refund_claim_approval.sql",
+		"00063_payment.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -88,8 +89,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 62 {
-			t.Fatalf("payments version = %d, want 62", version)
+		if version := schemaVersion(t, st); version != 63 {
+			t.Fatalf("payments version = %d, want 63", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -312,6 +313,14 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.refund_clock_pause", "INSERT", true},
 		{"payments.refund_clock_pause", "UPDATE", false},
 		{"payments.refund_clock_pause", "DELETE", false},
+		{"payments.payment", "SELECT", true},
+		{"payments.payment", "INSERT", true},
+		{"payments.payment", "UPDATE", false},
+		{"payments.payment", "DELETE", false},
+		{"payments.payment_part", "SELECT", true},
+		{"payments.payment_part", "INSERT", true},
+		{"payments.payment_part", "UPDATE", false},
+		{"payments.payment_part", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -433,8 +442,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 62 {
-		t.Fatalf("module version = %d, want 62", version)
+	if version := schemaVersion(t, module); version != 63 {
+		t.Fatalf("module version = %d, want 63", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

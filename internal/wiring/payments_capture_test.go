@@ -1,0 +1,28 @@
+package wiring
+
+import (
+	"testing"
+
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+func TestPaymentRoutesWiring(t *testing.T) {
+	t.Parallel()
+	c, pack := wiringPack(t)
+	if routes := paymentRoutes(nil, pack, c); routes != nil {
+		t.Fatalf("nil store routes = %v", routes)
+	}
+	if routes := paymentRoutes(new(store.Store), nil, c); routes != nil {
+		t.Fatalf("nil pack routes = %v", routes)
+	}
+	if routes := paymentRoutes(new(store.Store), pack, nil); routes != nil {
+		t.Fatalf("nil clock routes = %v", routes)
+	}
+	if routes := paymentRoutes(new(store.Store), pack, c); len(routes) != 1 {
+		t.Fatalf("payment routes = %d, want 1", len(routes))
+	}
+	if paymentsmodule.PaymentPath != "/api/v1/payments/{payment}" {
+		t.Fatalf("payment path = %q", paymentsmodule.PaymentPath)
+	}
+}

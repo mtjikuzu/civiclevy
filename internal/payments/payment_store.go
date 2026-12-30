@@ -1,0 +1,163 @@
+package payments
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/store"
+)
+
+type storedPayment struct {
+	Reference        string
+	State            string
+	Channel          string
+	BankAccount      string
+	ValueOn          string
+	AmountMinor      int64
+	Currency         string
+	FractionalDigits int
+	PayerReference   string
+	PackVersion      string
+	Revision         int
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Part             storedPaymentPart
+}
+
+type storedPaymentPart struct {
+	PaymentReference  string
+	PartNumber        int
+	Kind              string
+	Provider          string
+	ProviderReference string
+	BankAccount       string
+	EntryReference    string
+	CreatedAt         time.Time
+}
+
+const (
+	paymentColumns = `p.reference, p.state, p.channel, p.bank_account,
+		p.value_on::text, p.amount_minor, p.currency, p.fractional_digits,
+		p.payer_reference, p.pack_version, p.revision, p.created_at, p.updated_at`
+	paymentPartColumns = `pt.payment_reference, pt.part_number, pt.identity_kind,
+		coalesce(pt.provider, ''), coalesce(pt.provider_reference, ''),
+		coalesce(pt.bank_account, ''), coalesce(pt.entry_reference, ''),
+		pt.created_at`
+	paymentSelectFrom = `SELECT ` + paymentColumns + `, ` + paymentPartColumns + `
+		FROM payments.payment p
+		JOIN payments.payment_part pt ON pt.payment_reference = p.reference`
+	paymentByReferenceWhere = ` WHERE p.reference = $1`
+	paymentProviderWhere    = ` WHERE pt.identity_kind = $1 AND pt.provider = $2
+		AND pt.provider_reference = $3`
+	paymentBankWhere = ` WHERE pt.identity_kind = $1 AND pt.bank_account = $2
+		AND pt.entry_reference = $3`
+	paymentPartOrder = ` ORDER BY pt.part_number LIMIT 1`
+)
+
+func scanStoredPayment(scanner rowScanner) (storedPayment, error) {
+	var out storedPayment
+	err := scanner.Scan(
+		&out.Reference, &out.State, &out.Channel, &out.BankAccount,
+		&out.ValueOn, &out.AmountMinor, &out.Currency, &out.FractionalDigits,
+		&out.PayerReference, &out.PackVersion, &out.Revision,
+		&out.CreatedAt, &out.UpdatedAt,
+		&out.Part.PaymentReference, &out.Part.PartNumber, &out.Part.Kind,
+		&out.Part.Provider, &out.Part.ProviderReference, &out.Part.BankAccount,
+		&out.Part.EntryReference, &out.Part.CreatedAt,
+	)
+	out.CreatedAt = out.CreatedAt.UTC()
+	out.UpdatedAt = out.UpdatedAt.UTC()
+	out.Part.CreatedAt = out.Part.CreatedAt.UTC()
+	return out, err
+}
+
+func loadPaymentByReference(ctx context.Context, db store.DBTX,
+	reference string,
+) (storedPayment, bool, error) {
+	row, err := scanStoredPayment(db.QueryRow(ctx,
+		paymentSelectFrom+paymentByReferenceWhere+paymentPartOrder, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedPayment{}, false, nil
+	}
+	if err != nil {
+		return storedPayment{}, false, err
+	}
+	return row, true, nil
+}
+
+func loadPaymentByIdentity(ctx context.Context, db store.DBTX,
+	identity paymentIdentity,
+) (storedPayment, bool, error) {
+	clause := paymentBankWhere
+	first, second := identity.BankAccount, identity.EntryReference
+	if identity.Kind == paymentIdentityProvider {
+		clause = paymentProviderWhere
+		first, second = identity.Provider, identity.ProviderReference
+	}
+	row, err := scanStoredPayment(db.QueryRow(ctx,
+		paymentSelectFrom+clause+paymentPartOrder, identity.Kind, first, second))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedPayment{}, false, nil
+	}
+	if err != nil {
+		return storedPayment{}, false, err
+	}
+	return row, true, nil
+}
+
+func lockPaymentIdentity(ctx context.Context, tx pgx.Tx, key string) error {
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+		return fmt.Errorf("lock payment identity: %w", err)
+	}
+	return nil
+}
+
+func insertPayment(ctx context.Context, tx pgx.Tx, row storedPayment) error {
+	_, err := tx.Exec(ctx, `INSERT INTO payments.payment
+		(reference, state, channel, bank_account, value_on, amount_minor,
+		 currency, fractional_digits, payer_reference, pack_version,
+		 revision, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		row.Reference, row.State, row.Channel, row.BankAccount, row.ValueOn,
+		row.AmountMinor, row.Currency, row.FractionalDigits, row.PayerReference,
+		row.PackVersion, row.Revision, row.CreatedAt, row.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("insert payment %s: %w", row.Reference, err)
+	}
+	return nil
+}
+
+func insertPaymentPart(ctx context.Context, tx pgx.Tx, part storedPaymentPart) error {
+	_, err := tx.Exec(ctx, `INSERT INTO payments.payment_part
+		(payment_reference, part_number, identity_kind, provider,
+		 provider_reference, bank_account, entry_reference, created_at)
+		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''),
+		 NULLIF($6, ''), NULLIF($7, ''), $8)`,
+		part.PaymentReference, part.PartNumber, part.Kind, part.Provider,
+		part.ProviderReference, part.BankAccount, part.EntryReference, part.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("insert payment part %s/%d: %w",
+			part.PaymentReference, part.PartNumber, err)
+	}
+	return nil
+}
+
+func paymentPartFor(reference string, value paymentValue, at time.Time) storedPaymentPart {
+	part := storedPaymentPart{
+		PaymentReference: reference, PartNumber: 1, Kind: value.Identity.Kind,
+		CreatedAt: at,
+	}
+	if value.Identity.Kind == paymentIdentityProvider {
+		part.Provider = value.Identity.Provider
+		part.ProviderReference = value.Identity.ProviderReference
+	} else {
+		part.BankAccount = value.Identity.BankAccount
+		part.EntryReference = value.Identity.EntryReference
+	}
+	return part
+}
