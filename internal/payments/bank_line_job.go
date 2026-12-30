@@ -25,6 +25,7 @@ type BankLineMatching struct {
 	service *PaymentService
 	ledger  StatementReader
 	matcher *remittance.Matcher
+	reports map[string]countrypack.PaymentChannel
 }
 
 // ConfigureBankLines binds the statement query and compiles the pack patterns once.
@@ -36,8 +37,15 @@ func (s *JobService) ConfigureBankLines(pack *countrypack.Pack, ledger Statement
 	if err != nil {
 		return err
 	}
+	reports := make(map[string]countrypack.PaymentChannel)
+	for _, channel := range pack.Payments.Channels {
+		if channel.SettlementDays > 0 {
+			reports[channel.BankAccount] = channel
+		}
+	}
 	s.BankLines = &BankLineMatching{
-		worker: s.worker, ledger: ledger, matcher: matcher,
+		reports: reports,
+		worker:  s.worker, ledger: ledger, matcher: matcher,
 		service: NewPaymentService(PaymentDeps{Store: s.worker.db, Pack: pack, Clock: s.worker.clock}),
 	}
 	return nil
@@ -102,8 +110,9 @@ func (j *BankLineMatching) readPage(ctx context.Context, tx pgx.Tx, account stri
 func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, account string, line StatementLine) (string, error) {
 	key := strconv.FormatInt(line.ID, 10)
 	now := j.worker.clock.Now().UTC().Truncate(time.Microsecond)
-	ref, result := line.classify(j.matcher)
-	if ref != "" {
+	_, report := j.reports[account]
+	ref, result := line.classify(j.matcher, report)
+	if result.outcome == "" {
 		runID := strconv.FormatInt(run.ID, 10)
 		cmd := paymentCommand{
 			actor:     auth.Principal{ID: domain.PrincipalID(Source), Roles: []auth.Role{auth.RoleService}},
@@ -127,33 +136,42 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 func (j *BankLineMatching) clearCredit(ctx context.Context, tx pgx.Tx, cmd paymentCommand,
 	account string, line StatementLine, ref string,
 ) (bankLineResult, error) {
-	order, found, err := lockPaymentOrderByReference(ctx, tx, ref)
-	if err != nil {
-		return bankLineResult{}, err
-	}
-	if !found {
-		return unmatchedLine("order_not_found"), nil
-	}
 	pack := j.service.pack
-	if reason := bankOrderRefusal(pack, order, line); reason != "" {
-		return unmatchedLine(reason), nil
+	if channel, report := j.reports[account]; report {
+		cmd.settlement = true
+		cmd.value = settlementValue(pack, channel, line, ref)
+	} else {
+		if reason, err := j.checkBankOrder(ctx, tx, line, ref); err != nil || reason != "" {
+			return unmatchedLine(reason), err
+		}
+		cmd.value = paymentValue{
+			Channel: countrypack.PaymentChannelBankTransfer, BankAccount: account, ValueOn: line.ValueOn,
+			PaymentReference: ref, PayerReference: ref, Currency: pack.Currency, PackVersion: pack.Edition,
+			AmountMinor: line.AmountMinor, FractionalDigits: pack.FractionalDigits,
+			Identity: paymentIdentity{Kind: paymentIdentityBank, BankAccount: account, EntryReference: line.EntryReference},
+		}
 	}
 	if issues := paymentValueDayIssues(line.ValueOn, countrypack.StatutoryDay(pack, cmd.now)); len(issues) > 0 {
 		return unmatchedLine(issues[0].Reason), nil
 	}
-	cmd.value = paymentValue{
-		Channel: countrypack.PaymentChannelBankTransfer, BankAccount: account, ValueOn: line.ValueOn,
-		PaymentReference: ref, PayerReference: ref, Currency: pack.Currency, PackVersion: pack.Edition,
-		AmountMinor: line.AmountMinor, FractionalDigits: pack.FractionalDigits,
-		Identity: paymentIdentity{Kind: paymentIdentityBank, BankAccount: account, EntryReference: line.EntryReference},
-	}
 	var paid Payment
-	err = j.service.recordPaymentTx(ctx, tx, cmd, &paid)
+	err := j.service.recordPaymentTx(ctx, tx, cmd, &paid)
 	if conflict, ok := errors.AsType[domain.ConflictError](err); ok {
 		switch reason := conflict.Conflict().Reason; reason {
-		case domain.ReasonPaymentReferenceConflict, domain.ReasonInvalidState:
+		case domain.ReasonPaymentReferenceConflict, domain.ReasonInvalidState, domain.ReasonChannelNotAllowed:
 			return unmatchedLine(string(reason)), nil
 		}
 	}
 	return bankLineResult{outcome: "matched", payment: paid.Reference}, err
+}
+
+func (j *BankLineMatching) checkBankOrder(ctx context.Context, tx pgx.Tx, line StatementLine, ref string) (string, error) {
+	order, found, err := lockPaymentOrderByReference(ctx, tx, ref)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "order_not_found", nil
+	}
+	return bankOrderRefusal(j.service.pack, order, line), nil
 }

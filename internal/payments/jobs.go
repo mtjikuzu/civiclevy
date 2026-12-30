@@ -59,6 +59,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobPlanWatch, Trigger: TriggerDaily},
 		{Kind: JobBankLineMatching, Trigger: TriggerDaily},
 		{Kind: JobEnrichmentTimeout, Trigger: TriggerHourly},
+		{Kind: JobProviderSettlementWatch, Trigger: TriggerDaily},
 	}
 }
 

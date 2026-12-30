@@ -111,6 +111,12 @@ func TestPaymentChannelsRejectInvalidConfiguration(t *testing.T) {
 		{"unknown replacement", chSetting, func(m map[string]any) {
 			chList(m)[0].(map[string]any)["replaces"] = "missing"
 		}},
+		{"negative settlement days", chSetting, func(m map[string]any) {
+			chList(m)[0].(map[string]any)["settlementDays"] = -1
+		}},
+		{"shared clearing account", chSetting, func(m map[string]any) {
+			chList(m)[0].(map[string]any)["settlementDays"] = 1
+		}},
 		{"negative overlap days", chOverlapSetting, func(m map[string]any) {
 			chPayments(m)["channelReplacementOverlapDays"] = -1
 		}},
@@ -227,5 +233,18 @@ func TestChannelOverlapDaysCountsHalfOpenDays(t *testing.T) {
 				t.Fatalf("channelOverlapDays = %d, want %d", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestSettlementDaysEnableDedicatedProviderReports(t *testing.T) {
+	t.Parallel()
+	channel := chEntry(chAlpha, chKindMobile, chProviderA, chDayStart, "", "")
+	channel["settlementDays"] = 1
+	pack, err := loadMutated(t, chSet(channel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := pack.Payments.Channels[0].SettlementDays; got != 1 {
+		t.Fatalf("settlement days = %d, want 1", got)
 	}
 }

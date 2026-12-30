@@ -64,7 +64,7 @@ func insertPaymentReceiptedEvent(t *testing.T, st *store.Store, at time.Time) st
 	return event.ID
 }
 
-func paymentNoticeServices(t *testing.T) (*Services, *store.Store, *store.Store, *countrypack.Pack) {
+func paymentNoticeServices(t *testing.T, configure ...func(*countrypack.Pack)) (*Services, *store.Store, *store.Store, *countrypack.Pack) {
 	t.Helper()
 	ctx := t.Context()
 	base, registry, filing, accounting := openAccountingModuleStores(t)
@@ -77,6 +77,9 @@ func paymentNoticeServices(t *testing.T) (*Services, *store.Store, *store.Store,
 		t.Fatal(err)
 	}
 	c, pack := wiringPack(t)
+	for _, apply := range configure {
+		apply(pack)
+	}
 	seedAccountingOwner(t, registry, c.Now())
 	env := fullEnvironment(t)
 	services, err := BuildContext(ctx, registry, pack, c, func(key string) string { return env[key] },

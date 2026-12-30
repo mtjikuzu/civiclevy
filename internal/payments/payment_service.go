@@ -85,13 +85,22 @@ func (s *PaymentService) recordPaymentTx(ctx context.Context, tx pgx.Tx, cmd pay
 	if found {
 		return s.useExistingPayment(ctx, tx, cmd, existing, result)
 	}
+	// A report may confirm an older callback after sunset. Only new payments
+	// need a channel active on the booked value day.
+	if cmd.settlement {
+		v := cmd.value
+		if _, ok := callbackChannel(s.pack, v.Identity.Provider, v.Channel, v.ValueOn); !ok {
+			return domain.NewConflict(domain.ReasonChannelNotAllowed, paymentChannelPointer,
+				"Provider channel was not active on the value day.")
+		}
+	}
 	return s.insertPayment(ctx, tx, cmd, result)
 }
 
 func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
 	cmd paymentCommand, existing storedPayment, result *Payment,
 ) error {
-	if !existing.matches(cmd.value) {
+	if !cmd.matchesExisting(existing) {
 		return domain.NewConflict(domain.ReasonPaymentReferenceConflict,
 			cmd.value.Identity.conflictPointer(), paymentConflictDetail)
 	}
@@ -120,12 +129,13 @@ func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
 }
 
 type paymentCommand struct {
-	actor     auth.Principal
-	requestID string
-	jobRun    string
-	now       time.Time
-	value     paymentValue
-	cleared   bool
+	actor      auth.Principal
+	requestID  string
+	jobRun     string
+	now        time.Time
+	value      paymentValue
+	cleared    bool
+	settlement bool
 }
 
 func (s *PaymentService) insertPayment(ctx context.Context, tx pgx.Tx,

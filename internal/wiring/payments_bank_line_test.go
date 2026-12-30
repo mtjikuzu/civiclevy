@@ -45,20 +45,25 @@ func TestStatementCreditsClearOnceThroughDelivery(t *testing.T) {
 
 func uploadPaymentStatement(t *testing.T, handler http.Handler, want int) {
 	t.Helper()
+	const csv = "sequence_no,statement_on,opening_balance,closing_balance\n1,2026-12-15,0.00,1699.00\n" +
+		"entry_reference,value_on,amount,reference_text,reference\n" +
+		"SHORT,2026-12-13,500.00," + statementOrder + ",\n" +
+		"FULL,2026-12-14,1200.00,Transfer," + statementOrder + "\n" +
+		"FEE,2026-12-14,-1.00,Fee,\n"
+	uploadBankCSV(t, handler, "collections", csv, want)
+}
+
+func uploadBankCSV(t *testing.T, handler http.Handler, account, csv string, want int) {
+	t.Helper()
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
-	if err := form.WriteField("bank_account", "collections"); err != nil {
+	if err := form.WriteField("bank_account", account); err != nil {
 		t.Fatal(err)
 	}
 	file, err := form.CreateFormFile("file", "payments.csv")
 	if err != nil {
 		t.Fatal(err)
 	}
-	const csv = "sequence_no,statement_on,opening_balance,closing_balance\n1,2026-12-15,0.00,1699.00\n" +
-		"entry_reference,value_on,amount,reference_text,reference\n" +
-		"SHORT,2026-12-13,500.00," + statementOrder + ",\n" +
-		"FULL,2026-12-14,1200.00,Transfer," + statementOrder + "\n" +
-		"FEE,2026-12-14,-1.00,Fee,\n"
 	if _, err := file.Write([]byte(csv)); err != nil {
 		t.Fatal(err)
 	}

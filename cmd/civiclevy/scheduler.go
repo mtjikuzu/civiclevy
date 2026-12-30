@@ -122,6 +122,7 @@ func paymentsDailyJobs(st *store.Store, pack *countrypack.Pack, c clock.Clock) [
 		payments.RefundClock{Store: st, Pack: pack, Clock: c},
 		payments.OrderExpiry{Store: st, Pack: pack, Clock: c},
 		payments.PlanWatch{Store: st, Pack: pack, Clock: c},
+		payments.ProviderSettlementWatch{Store: st, Pack: pack, Clock: c},
 	}
 }
 
