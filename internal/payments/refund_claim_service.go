@@ -191,7 +191,7 @@ func (s refundClaims) read(ctx context.Context, actor auth.Principal, ref string
 		if err != nil {
 			return err
 		}
-		if err := s.fillPendingApproval(ctx, tx, &c); err != nil {
+		if err := s.fillClaimDetails(ctx, tx, &c); err != nil {
 			return err
 		}
 		event := refundEvent(ctx, actor)
@@ -213,7 +213,12 @@ func (s refundClaims) refresh(ctx context.Context, c *RefundClaim, at time.Time)
 	return err
 }
 
-func (s refundClaims) fillPendingApproval(ctx context.Context, tx pgx.Tx, c *RefundClaim) error {
+func (s refundClaims) fillClaimDetails(ctx context.Context, tx pgx.Tx, c *RefundClaim) error {
+	if c.VoucherNumber != "" {
+		lines, err := loadRefundSetOffs(ctx, tx, *c)
+		c.SetOffs = lines
+		return err
+	}
 	if c.State != refundPendingApproval {
 		return nil
 	}

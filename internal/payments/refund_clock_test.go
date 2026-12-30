@@ -644,3 +644,30 @@ func TestRefundClockJobRejectsBadPackAndActiveRun(t *testing.T) {
 		t.Fatal("daily job ran over active run")
 	}
 }
+
+func TestRefundClockTracksOnlyUnpaidResidualAfterSetOff(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		state    string
+		residual int
+		notices  int
+	}{
+		{RefundClaimStateAwaitingFunding, 500, 1},
+		{RefundClaimStateSettledBySetOff, 0, 0},
+	} {
+		f := newRefundClockFixtureAt(t, time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC), refundApproved)
+		_, err := f.store.Exec(t.Context(), `UPDATE payments.refund_claim
+			SET state=$2, net_residual_minor=$3, voucher_number='V-1', revision=revision+1
+			WHERE reference=$1`, clockTestClaim, tc.state, tc.residual)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.clock.Set(time.Date(2026, time.April, 15, 12, 0, 0, 0, time.UTC))
+		if err := f.runInterestJob(t); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(readInterestInstructions(t, f.store)); got != tc.notices {
+			t.Errorf("%s: got %d interest instructions, want %d", tc.state, got, tc.notices)
+		}
+	}
+}

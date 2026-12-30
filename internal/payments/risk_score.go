@@ -221,7 +221,7 @@ func (s refundClaims) applyRefundRiskRoute(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	if in.route.ApprovedBySystem {
-		if err := sendSystemRefundApproved(ctx, tx, next, in.at); err != nil {
+		if err := appendRefundApprovedInstruction(ctx, tx, next, in.at); err != nil {
 			return err
 		}
 	}
@@ -236,17 +236,6 @@ func (s refundClaims) applyRefundRiskRoute(ctx context.Context, tx pgx.Tx,
 		}
 	}
 	return s.writeRefundRiskRouteHistory(ctx, tx, in.claim, next, in)
-}
-
-func sendSystemRefundApproved(ctx context.Context, tx pgx.Tx, claim RefundClaim, at time.Time) error {
-	payload := &paymentcontract.RefundAmount{
-		Refund: paymentcontract.Refund{RefundReference: claim.Reference}, Amount: claim.Amount,
-	}
-	*payload.Marker() = domain.VersionOne("RefundApproved")
-	_, err := AppendInstruction(ctx, tx, at, InstructionRequest{
-		Message: "refund_approved", Reference: claim.Reference, Payload: payload,
-	})
-	return err
 }
 
 func recordRefundClockPause(ctx context.Context, tx pgx.Tx, claimReference, reason string, at time.Time) error {

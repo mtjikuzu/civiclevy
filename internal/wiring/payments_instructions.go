@@ -39,6 +39,10 @@ func paymentsInstructionDestination(st *store.Store, c clock.Clock, pack *countr
 			},
 			{
 				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.RefundReadyAction),
+			},
+			{
+				Source:    accountingcontract.SourceName,
 				EventType: accountingcontract.EventType(paymentsmodule.PlanBookedAction),
 			},
 			{

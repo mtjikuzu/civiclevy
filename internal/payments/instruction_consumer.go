@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 const accountingActor = accountingcontract.Source
@@ -30,6 +31,9 @@ type InstructionAnswer struct {
 	Amount                        string
 	Reason                        string
 	InstalmentLiabilityReferences []string
+	SetOffs                       []paymentcontract.LiabilityAmount
+	NetResidual                   string
+	VoucherNumber                 string
 }
 
 // InstructionAnswerHandler reacts to one answer inside the consumer's transaction.
@@ -125,6 +129,8 @@ func decodeInstructionAnswer(event delivery.Event) (InstructionAnswer, bool, err
 		action, _ = strings.CutPrefix(event.Type, accountingcontract.EventType(""))
 	}
 	switch action {
+	case RefundReadyAction:
+		return decodeRefundReady(event)
 	case RefundReservedAction:
 		return decodeRefundReserved(event)
 	case PlanBookedAction:

@@ -1844,6 +1844,15 @@ to `reserved`, or `verifying` while it names a held credit, so it may be
 recommended again. Each decision appends `refund_claim_decided` version 1 to
 the Payments outbox with the decision, rationale and resulting state.
 
+After Accounting replies with `refund_ready`, the claim shows its
+`voucher_number`, `net_residual` and any `set_offs` in ledger order. Each
+line identifies a liability and the amount cleared. Payments publishes
+`refund_set_off_notified` with the same breakdown. A zero residual closes
+the claim as `settled_by_set_off` without a payout. Otherwise the claim
+enters `awaiting_funding`. If Accounting refuses the approval, the claim
+returns to `pending_approval` with a `refusal_reason`. An officer can
+recommend it again to start a fresh review.
+
 The claim read also reports the refund clock: `due_day`, `net_age_days` and
 every `pauses` row with its `reason`, `opened_at` and optional
 `closed_at`. The clock starts on the day the claim is accepted. Net age is

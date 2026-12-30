@@ -8,6 +8,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 const (
@@ -58,9 +59,16 @@ type RefundClaim struct {
 	NetAgeDays             int                `json:"net_age_days"`
 	Pauses                 []RefundClockPause `json:"pauses"`
 	Revision               int                `json:"revision"`
-	cancellationPending    bool               `json:"-"`
-	heldReturn             string             `json:"-"`
-	heldVersion            int                `json:"-"`
+
+	SetOffs       []paymentcontract.LiabilityAmount `json:"set_offs,omitempty"`
+	NetResidual   string                            `json:"net_residual,omitempty"`
+	VoucherNumber string                            `json:"voucher_number,omitempty"`
+
+	fractionalDigits    int    `json:"-"`
+	residualMinor       *int64 `json:"-"`
+	cancellationPending bool   `json:"-"`
+	heldReturn          string `json:"-"`
+	heldVersion         int    `json:"-"`
 }
 
 func refundPayoutEligible(state string) error {

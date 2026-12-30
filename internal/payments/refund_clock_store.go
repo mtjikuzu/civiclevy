@@ -123,8 +123,8 @@ func lockNextInterestClaim(ctx context.Context, tx pgx.Tx, after string) (intere
 	var claim interestClaim
 	err := tx.QueryRow(ctx, `SELECT reference, tax_type, created_at
 		FROM `+refundInterestClaimTable+`
-		WHERE state = $2 AND reference > $1
-		ORDER BY reference LIMIT 1 FOR UPDATE`, after, refundInterestClaimState).
+		WHERE state IN ($2, $3) AND reference > $1
+		ORDER BY reference LIMIT 1 FOR UPDATE`, after, refundInterestClaimState, RefundClaimStateAwaitingFunding).
 		Scan(&claim.Reference, &claim.TaxType, &claim.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return interestClaim{}, false, nil

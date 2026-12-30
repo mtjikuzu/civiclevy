@@ -51,9 +51,9 @@ func reservationInstructionKey(ctx context.Context, tx pgx.Tx, answer Instructio
 func updateRefundClaim(ctx context.Context, tx pgx.Tx, c RefundClaim) error {
 	tag, err := tx.Exec(ctx, `UPDATE payments.refund_claim SET state=$2,credit_reference=NULLIF($3,''),
 		refusal_reason=NULLIF($4,''),journal_lock_request=NULLIF($5,''),approved_by_system=$6,
-		cancellation_pending=$7,revision=revision+1
+		cancellation_pending=$7,net_residual_minor=$9,voucher_number=NULLIF($10,''),revision=revision+1
 		WHERE reference=$1 AND revision=$8`, c.Reference, c.State, c.CreditReference,
-		c.RefusalReason, c.JournalLockRequest, c.ApprovedBySystem, c.cancellationPending, c.Revision-1)
+		c.RefusalReason, c.JournalLockRequest, c.ApprovedBySystem, c.cancellationPending, c.Revision-1, c.residualMinor, c.VoucherNumber)
 	if err == nil && tag.RowsAffected() != 1 {
 		return domain.ErrConflict
 	}

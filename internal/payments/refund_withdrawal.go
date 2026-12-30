@@ -89,7 +89,7 @@ func refundClosable(state string) bool {
 }
 
 func refundClosed(state string) bool {
-	return state == RefundClaimStateWithdrawn || state == RefundClaimStateRejected
+	return state == RefundClaimStateWithdrawn || state == RefundClaimStateRejected || state == RefundClaimStateSettledBySetOff
 }
 
 func invalidRefundState() error {
@@ -109,6 +109,7 @@ func (c RefundClaim) close(decision refundDecision) (RefundClaim, bool, error) {
 	}
 	sendCancellation := !c.waitForHeldCredit()
 	c.State = decision.state()
+	c.RefusalReason = ""
 	c.CreditReference = ""
 	c.cancellationPending = sendCancellation
 	c.Revision++

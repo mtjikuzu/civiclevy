@@ -54,9 +54,10 @@ func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.P
 ) map[string]InstructionAnswerHandler {
 	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry, writer: audit.NewWriter(c)}
 	return map[string]InstructionAnswerHandler{
-		reservationRequested:   s.answerReservation,
-		holdReleased:           s.answerRelease,
-		refundCancelledMessage: s.answerCancellation,
+		instructionRefundApproved: s.answerApproval,
+		reservationRequested:      s.answerReservation,
+		holdReleased:              s.answerRelease,
+		refundCancelledMessage:    s.answerCancellation,
 	}
 }
 
@@ -169,6 +170,12 @@ func (s refundClaims) saveClaimTransition(ctx context.Context, tx pgx.Tx, before
 	fields := []string{instructionStateField}
 	if before.CreditReference != after.CreditReference {
 		fields = append(fields, "credit_reference", "pause_reason", "verification_reference")
+	}
+	if after.VoucherNumber != "" {
+		fields = append(fields, "set_offs", "net_residual", "voucher_number")
+	}
+	if after.ApprovedBySystem != before.ApprovedBySystem {
+		fields = append(fields, refundApprovedBySystem)
 	}
 	if after.RefusalReason != "" {
 		fields = append(fields, "refusal_reason")

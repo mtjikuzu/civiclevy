@@ -68,12 +68,15 @@ func lockInstruction(ctx context.Context, tx pgx.Tx, source, message, reference 
 
 func lockAnsweredInstruction(ctx context.Context, tx pgx.Tx, answer InstructionAnswer) (instructionRecord, bool, error) {
 	key := answer.Reference
-	if answer.Message == reservationRequested {
-		var err error
+	var err error
+	switch answer.Message {
+	case reservationRequested:
 		key, err = reservationInstructionKey(ctx, tx, answer)
-		if err != nil {
-			return instructionRecord{}, false, err
-		}
+	case instructionRefundApproved:
+		key, err = approvalInstructionKey(ctx, tx, answer.Reference, answer.EventID)
+	}
+	if err != nil {
+		return instructionRecord{}, false, err
 	}
 	return lockInstruction(ctx, tx, answer.Source, answer.Message, key)
 }
