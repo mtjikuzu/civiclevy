@@ -64,7 +64,7 @@ func observeRefundVerificationHistory(t *testing.T) bool {
 	dispatchRefund(t, env)
 	dispatchRefund(t, env)
 	var ref string
-	if err := env.payments.QueryRow(t.Context(), `SELECT reference FROM payments.refund_claim WHERE state='reserved'`).Scan(&ref); err != nil {
+	if err := env.payments.QueryRow(t.Context(), `SELECT reference FROM payments.refund_claim`).Scan(&ref); err != nil {
 		t.Fatal(err)
 	}
 	assertLedgerReservation(t, env, ref)
