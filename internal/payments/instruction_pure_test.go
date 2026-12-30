@@ -152,7 +152,8 @@ func TestDecodeInstructionRefusedAnswer(t *testing.T) {
 	}
 	otherSource := answerTestEvent(accountingcontract.ActionInstructionRefused, "evt-3",
 		`{"schema_id":"InstructionRefused","schema_version":1,"source":"urn:civiclevy:filing","message":"refund_cancelled","reference":"REF-2","reason":"kind_unknown"}`)
-	if answer, keep, err := decodeInstructionAnswer(otherSource); err != nil || keep || answer != (InstructionAnswer{}) {
+	if answer, keep, err := decodeInstructionAnswer(otherSource); err != nil || keep ||
+		answer.Reference != "" || answer.Message != "" || len(answer.InstalmentLiabilityReferences) != 0 {
 		t.Fatalf("other source refusal = %+v keep=%t err=%v", answer, keep, err)
 	}
 }

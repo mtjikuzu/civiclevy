@@ -15,17 +15,31 @@ import (
 
 const paymentsInstructionDestinationID = "payments"
 
+func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypack.Pack,
+	ledger paymentsmodule.LedgerFacts, registry paymentsmodule.RegistryFacts,
+) map[string]paymentsmodule.InstructionAnswerHandler {
+	handlers := paymentsmodule.RefundAnswerHandlers(ledger, c, pack, registry)
+	for message, handler := range paymentsmodule.PlanAnswerHandlers(st, c) {
+		handlers[message] = handler
+	}
+	return handlers
+}
+
 // paymentsInstructionDestination consumes Accounting's answers to Payments instructions.
 func paymentsInstructionDestination(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 	ledger paymentsmodule.LedgerFacts, registry paymentsmodule.RegistryFacts,
 ) delivery.Destination {
-	consumer := paymentsmodule.NewAnswerConsumer(st, c, paymentsmodule.RefundAnswerHandlers(ledger, c, pack, registry))
+	consumer := paymentsmodule.NewAnswerConsumer(st, c, paymentsInstructionHandlers(st, c, pack, ledger, registry))
 	return delivery.Destination{
 		ID: paymentsInstructionDestinationID,
 		Subscriptions: []delivery.Subscription{
 			{
 				Source:    accountingcontract.SourceName,
 				EventType: accountingcontract.EventType(paymentsmodule.RefundReservedAction),
+			},
+			{
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.PlanBookedAction),
 			},
 			{
 				Source:    accountingcontract.SourceName,

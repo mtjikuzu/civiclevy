@@ -18,6 +18,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 type planServiceFixture struct {
@@ -165,12 +166,15 @@ func TestPlanRequestInsideBandApprovesBySystem(t *testing.T) {
 		t.Fatal("draft published plan_approved")
 	}
 	approved := submitPlanThroughHTTP(t, h, owner, draft.Reference)
-	if approved.State != PlanStateApproved || !approved.ApprovedBySystem ||
-		approved.DecidedBy != "" || approved.Revision != 2 {
+	if approved.State != PlanStateActivating || !approved.ApprovedBySystem ||
+		approved.DecidedBy != "" || approved.Revision != 3 {
 		t.Fatalf("approved = %+v", approved)
 	}
 	if planOutboxCount(t, f.st, PlanApprovedType, draft.Reference) != 1 {
 		t.Fatal("approval did not publish plan_approved")
+	}
+	if planOutboxCount(t, f.st, paymentcontract.TypePrefix+PlanActivatedAction, draft.Reference) != 1 {
+		t.Fatal("approval did not send plan_activated")
 	}
 	if count := planRowCount(t, f.st, "payments.approval"); count != 0 {
 		t.Fatalf("self-service approval opened %d review rows", count)
@@ -251,8 +255,8 @@ func TestPlanReviewApprovalChecksMakerAndBandRole(t *testing.T) {
 	approved := planServiceHTTP(t, h, planSupervisor(), http.MethodPost, decisionPath,
 		`{"decision":"approve","reason":"Within policy."}`)
 	view := decodePlanResponse(t, approved, http.StatusOK)
-	if view.State != PlanStateApproved || view.ApprovedBySystem ||
-		view.DecidedBy != "supervisor-1" || view.Revision != 3 {
+	if view.State != PlanStateActivating || view.ApprovedBySystem ||
+		view.DecidedBy != "supervisor-1" || view.Revision != 4 {
 		t.Fatalf("approved plan = %+v", view)
 	}
 	if planOutboxCount(t, f.st, PlanApprovedType, draft.Reference) != 1 {
@@ -291,7 +295,7 @@ func TestPlanReviewMultiLevelWaitsForNextVote(t *testing.T) {
 	second := planServiceHTTP(t, h, planCommissioner(), http.MethodPost, decisionPath,
 		`{"decision":"approve"}`)
 	final := decodePlanResponse(t, second, http.StatusOK)
-	if final.State != PlanStateApproved || final.DecidedBy != "commissioner-1" {
+	if final.State != PlanStateActivating || final.DecidedBy != "commissioner-1" {
 		t.Fatalf("final vote = %+v", final)
 	}
 }
@@ -327,8 +331,8 @@ func TestApprovedPlanReadMatchesSavedSimulation(t *testing.T) {
 		read.CoveredLiabilities[0].DownPayment != "0.00" {
 		t.Fatalf("read cover = %+v", read.CoveredLiabilities)
 	}
-	if approved.State != PlanStateApproved || !approved.ApprovedBySystem {
-		t.Fatalf("plan not approved = %+v", approved)
+	if approved.State != PlanStateActivating || !approved.ApprovedBySystem {
+		t.Fatalf("plan not activating = %+v", approved)
 	}
 	f.registry.scope = AccountScope{Owner: "someone-else"}
 	other := planServiceHTTP(t, h, planOwner(), http.MethodGet,
@@ -444,6 +448,11 @@ func TestPlanPinsDownPaymentSharesAndFinancedSchedule(t *testing.T) {
 	if capital != 375000 || draft.Arrears != "5000.00" || draft.DownPayment != "1250.00" {
 		t.Fatalf("financed capital = %d, arrears %s, down %s", capital, draft.Arrears, draft.DownPayment)
 	}
+	approved := submitPlanThroughHTTP(t, h, planOwner(), draft.Reference)
+	if approved.State != PlanStateApproved || approved.Revision != 2 ||
+		planOutboxCount(t, f.st, paymentcontract.TypePrefix+PlanActivatedAction, draft.Reference) != 0 {
+		t.Fatalf("plan with down payment = %+v", approved)
+	}
 }
 
 func TestPlanUpdateRevisionConflict(t *testing.T) {
@@ -479,7 +488,7 @@ func TestPlanDraftWithdrawalAndWithdrawApprovedRefused(t *testing.T) {
 	}
 	second := createPlanThroughHTTP(t, h, owner, planCreateBody(10, true))
 	approved := submitPlanThroughHTTP(t, h, owner, second.Reference)
-	if approved.State != PlanStateApproved {
+	if approved.State != PlanStateActivating || approved.RefusalReason != "" {
 		t.Fatalf("second plan = %+v", approved)
 	}
 	refused := planServiceHTTP(t, h, owner, http.MethodPost,

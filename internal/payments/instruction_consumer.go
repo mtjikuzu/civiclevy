@@ -20,15 +20,16 @@ const accountingActor = accountingcontract.Source
 
 // InstructionAnswer is one Accounting answer delivered to Payments.
 type InstructionAnswer struct {
-	EventID          string
-	Outcome          string
-	Source           string
-	Message          string
-	Reference        string
-	LedgerReference  string
-	AccountReference string
-	Amount           string
-	Reason           string
+	EventID                       string
+	Outcome                       string
+	Source                        string
+	Message                       string
+	Reference                     string
+	LedgerReference               string
+	AccountReference              string
+	Amount                        string
+	Reason                        string
+	InstalmentLiabilityReferences []string
 }
 
 // InstructionAnswerHandler reacts to one answer inside the consumer's transaction.
@@ -126,6 +127,8 @@ func decodeInstructionAnswer(event delivery.Event) (InstructionAnswer, bool, err
 	switch action {
 	case RefundReservedAction:
 		return decodeRefundReserved(event)
+	case PlanBookedAction:
+		return decodePlanBooked(event)
 	case accountingcontract.ActionInstructionApplied:
 		return decodeAppliedAnswer(event)
 	case accountingcontract.ActionInstructionRefused:
