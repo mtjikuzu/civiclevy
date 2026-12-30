@@ -14,6 +14,7 @@ import (
 var _ payments.RegistryFacts = (*RegistryFacts)(nil)
 var _ payments.AccountHolderNamesFacts = (*RegistryFacts)(nil)
 var _ payments.RegistrationDayFacts = (*RegistryFacts)(nil)
+var _ payments.TrustedTraderFacts = (*RegistryFacts)(nil)
 
 type registryFactsService interface {
 	RegistrationSnapshotForService(ctx context.Context, requestID, ref string) (registration.Snapshot, error)
@@ -76,6 +77,7 @@ func paymentsRegistrationFacts(snap registration.Snapshot) payments.Registration
 		Eligibility:           snap.Eligibility,
 		Date:                  snap.Date,
 		Cutoff:                snap.Cutoff,
+		TrustedTraderTier:     snap.TrustedTraderTier,
 	}
 	if snap.DatedFacts == nil {
 		return out
@@ -183,6 +185,29 @@ func (f *RegistryFacts) RegistrationDay(ctx context.Context, taxpayer string) (s
 		return "", nil
 	}
 	return source.RegistrationDayForService(ctx, taxpayer)
+}
+
+type trustedTraderTierSource interface {
+	TrustedTraderTierForService(ctx context.Context, taxpayer string) (string, error)
+}
+
+// TrustedTraderTier returns the taxpayer's trusted-trader tier for risk
+// scoring.
+func (f *RegistryFacts) TrustedTraderTier(ctx context.Context, taxpayer string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := registryFactsAvailable(f, "trusted trader tier"); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return "", errors.New("registry trusted trader tier: taxpayer reference is required")
+	}
+	source, ok := f.registry.(trustedTraderTierSource)
+	if !ok {
+		return "", nil
+	}
+	return source.TrustedTraderTierForService(ctx, taxpayer)
 }
 
 // SellerVATStatus returns a seller's VAT status by VAT registration number.

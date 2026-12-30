@@ -1,5 +1,11 @@
 package countrypack
 
+import (
+	"math/big"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
 const (
 	settingPaymentsRisk = "payments.risk"
 )
@@ -10,7 +16,10 @@ type PaymentsRiskPolicy struct {
 	Thresholds PaymentsRiskThresholds `json:"thresholds"`
 	// AutomaticBand is the largest claim eligible for automatic approval in
 	// the green lane. Empty disables automatic approval.
-	AutomaticBand           string                      `json:"automaticBand,omitempty"`
+	AutomaticBand string `json:"automaticBand,omitempty"`
+	// AuditSampleRate is the fraction of paid green claims selected for audit
+	// sampling. Empty disables sampling.
+	AuditSampleRate         string                      `json:"auditSampleRate,omitempty"`
 	NewRegistrationMonths   int                         `json:"newRegistrationMonths"`
 	StructuringDays         int                         `json:"structuringDays"`
 	StructuringBand         string                      `json:"structuringBand"`
@@ -47,27 +56,17 @@ var paymentsRiskLanes = map[string]bool{
 
 func (p *Pack) checkPaymentsRisk() error {
 	r := p.Payments.Risk
-	if r.Thresholds.Amber < 1 || r.Thresholds.Red <= r.Thresholds.Amber || r.Thresholds.Red > 100 {
-		return invalid(settingPaymentsRisk+".thresholds", reasonImpossibleRange)
+	if err := checkPaymentsRiskThresholds(r.Thresholds); err != nil {
+		return err
 	}
-	if r.NewRegistrationMonths < 1 {
-		return invalid(settingPaymentsRisk+".newRegistrationMonths", reasonImpossibleRange)
+	if err := p.checkPaymentsRiskBands(r); err != nil {
+		return err
 	}
-	if r.StructuringDays < 1 {
-		return invalid(settingPaymentsRisk+".structuringDays", reasonImpossibleRange)
+	if err := checkPaymentsRiskWindows(r); err != nil {
+		return err
 	}
-	band, err := p.MoneyMinor(r.StructuringBand)
-	if err != nil || band <= 0 {
-		return invalid(settingPaymentsRisk+".structuringBand", reasonInvalidThreshold)
-	}
-	if r.AutomaticBand != "" {
-		automatic, err := p.MoneyMinor(r.AutomaticBand)
-		if err != nil || automatic <= 0 {
-			return invalid(settingPaymentsRisk+".automaticBand", reasonInvalidThreshold)
-		}
-	}
-	if r.PayoutAccountChangeDays < 1 {
-		return invalid(settingPaymentsRisk+".payoutAccountChangeDays", reasonImpossibleRange)
+	if err := checkAuditSampleRate(r.AuditSampleRate); err != nil {
+		return err
 	}
 	if len(r.Rules) == 0 {
 		return invalid(settingPaymentsRisk+".rules", reasonMissingCode)
@@ -76,6 +75,55 @@ func (p *Pack) checkPaymentsRisk() error {
 		if err := checkPaymentsRiskRule(kind, rule); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func checkPaymentsRiskThresholds(t PaymentsRiskThresholds) error {
+	if t.Amber < 1 || t.Red <= t.Amber || t.Red > 100 {
+		return invalid(settingPaymentsRisk+".thresholds", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func (p *Pack) checkPaymentsRiskBands(r PaymentsRiskPolicy) error {
+	band, err := p.MoneyMinor(r.StructuringBand)
+	if err != nil || band <= 0 {
+		return invalid(settingPaymentsRisk+".structuringBand", reasonInvalidThreshold)
+	}
+	if r.AutomaticBand == "" {
+		return nil
+	}
+	automatic, err := p.MoneyMinor(r.AutomaticBand)
+	if err != nil || automatic <= 0 {
+		return invalid(settingPaymentsRisk+".automaticBand", reasonInvalidThreshold)
+	}
+	return nil
+}
+
+func checkPaymentsRiskWindows(r PaymentsRiskPolicy) error {
+	if r.NewRegistrationMonths < 1 {
+		return invalid(settingPaymentsRisk+".newRegistrationMonths", reasonImpossibleRange)
+	}
+	if r.StructuringDays < 1 {
+		return invalid(settingPaymentsRisk+".structuringDays", reasonImpossibleRange)
+	}
+	if r.PayoutAccountChangeDays < 1 {
+		return invalid(settingPaymentsRisk+".payoutAccountChangeDays", reasonImpossibleRange)
+	}
+	return nil
+}
+
+func checkAuditSampleRate(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	if _, err := domain.ParseDecimal(raw, maxRateFractionDigits); err != nil {
+		return invalid(settingPaymentsRisk+".auditSampleRate", reasonImpossibleRange)
+	}
+	rate, ok := new(big.Rat).SetString(raw)
+	if !ok || rate.Sign() < 0 || rate.Cmp(big.NewRat(1, 1)) > 0 {
+		return invalid(settingPaymentsRisk+".auditSampleRate", reasonImpossibleRange)
 	}
 	return nil
 }

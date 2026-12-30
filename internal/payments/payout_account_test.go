@@ -27,13 +27,15 @@ const (
 )
 
 type payoutTestRegistry struct {
-	owner           domain.PrincipalID
-	mandates        []AccountMandate
-	names           []string
-	registeredOn    string
-	scopeErr        error
-	namesErr        error
-	registrationErr error
+	owner            domain.PrincipalID
+	mandates         []AccountMandate
+	names            []string
+	registeredOn     string
+	trustedTrader    string
+	scopeErr         error
+	namesErr         error
+	registrationErr  error
+	trustedTraderErr error
 }
 
 type payoutRegistryNoNames struct {
@@ -48,6 +50,12 @@ func (r *payoutTestRegistry) RegistrationDay(context.Context, string) (string, e
 		return "", r.registrationErr
 	}
 	return r.registeredOn, nil
+}
+func (r *payoutTestRegistry) TrustedTraderTier(context.Context, string) (string, error) {
+	if r.trustedTraderErr != nil {
+		return "", r.trustedTraderErr
+	}
+	return r.trustedTrader, nil
 }
 func (r *payoutTestRegistry) AccountScope(context.Context, string, domain.PrincipalID) (AccountScope, error) {
 	if r.scopeErr != nil {

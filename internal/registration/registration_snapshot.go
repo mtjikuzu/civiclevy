@@ -32,6 +32,7 @@ type Snapshot struct {
 	OwnerPrincipal        string    `json:"owner_principal,omitempty"`
 	FiscalYearEnd         string    `json:"fiscal_year_end,omitempty"`
 	PartyReference        string    `json:"party_reference,omitempty"`
+	TrustedTraderTier     string    `json:"trusted_trader_tier,omitempty"`
 	*DatedFacts
 }
 
@@ -51,7 +52,16 @@ func (s *Service) RegistrationSnapshotForService(ctx context.Context, requestID,
 
 func (s *Service) serviceSnapshot(ctx context.Context, requestID, ref, day, recorded string) (Snapshot, error) {
 	actor := auth.Principal{ID: domain.PrincipalID("principal-service"), Roles: []auth.Role{auth.RoleService}}
-	return s.registrationSnapshot(ctx, actor, requestID, ref, day, recorded, false)
+	snap, err := s.registrationSnapshot(ctx, actor, requestID, ref, day, recorded, false)
+	if err != nil || snap.DatedFacts == nil {
+		return snap, err
+	}
+	tier, err := trustedTraderTier(ctx, s.store, snap.TaxpayerReference)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snap.TrustedTraderTier = tier
+	return snap, nil
 }
 
 // RegistrationSnapshotsForService pages the same audited V1 query as a

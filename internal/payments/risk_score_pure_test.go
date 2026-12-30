@@ -13,6 +13,8 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
+const testTrustedTraderTier = "tier_2"
+
 type noRegistrationDayRegistry struct{ RegistryFacts }
 
 func TestRefundRiskFactsReadsOptionalRegistrationDay(t *testing.T) {
@@ -33,6 +35,27 @@ func TestRefundRiskFactsReadsOptionalRegistrationDay(t *testing.T) {
 	failing := &payoutTestRegistry{registrationErr: sentinel}
 	if err := (refundClaims{registry: failing}).fillRegistryRiskFact(context.Background(), claim, &facts); !errors.Is(err, sentinel) {
 		t.Fatalf("registration day error = %v, want source error", err)
+	}
+}
+
+func TestRefundRiskFactsReadsOptionalTrustedTraderTier(t *testing.T) {
+	t.Parallel()
+	claim := RefundClaim{TaxpayerReference: payoutTestTaxpayer}
+	var facts risk.Facts
+	if err := (refundClaims{registry: noRegistrationDayRegistry{}}).fillRegistryRiskFact(
+		context.Background(), claim, &facts); err != nil || facts.TrustedTraderTier != "" {
+		t.Fatalf("registry without trusted trader port = %q, %v", facts.TrustedTraderTier, err)
+	}
+	tiered := &payoutTestRegistry{trustedTrader: testTrustedTraderTier}
+	if err := (refundClaims{registry: tiered}).fillRegistryRiskFact(
+		context.Background(), claim, &facts); err != nil || facts.TrustedTraderTier != testTrustedTraderTier {
+		t.Fatalf("trusted trader fact = %q, %v", facts.TrustedTraderTier, err)
+	}
+	sentinel := errors.New("trusted trader lookup failed")
+	failing := &payoutTestRegistry{trustedTraderErr: sentinel}
+	if err := (refundClaims{registry: failing}).fillRegistryRiskFact(
+		context.Background(), claim, &facts); !errors.Is(err, sentinel) {
+		t.Fatalf("trusted trader error = %v, want source error", err)
 	}
 }
 

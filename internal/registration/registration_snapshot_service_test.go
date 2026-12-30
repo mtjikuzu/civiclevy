@@ -15,6 +15,12 @@ func TestRegistrationSnapshotForServiceReadsAnyRegistrationAndAudits(t *testing.
 	app := approveIndividual(t, s)
 	verifiedTurnoverProof(t, s, app.Reference)
 	vat := f0oActivateTypes(t, s, app.Taxpayer.TIN, "vat")["vat"]
+	if _, err := s.store.Exec(t.Context(), `INSERT INTO customs_party_change
+		(taxpayer, version, payload, actor, request_id, instrument, pack_version, received_at, trusted_weight)
+		VALUES ($1, 1, '{"aeo_tier":"tier_2"}', 'actor-1', 'request-1', 'instrument-1', $2, $3, -20)`,
+		app.Taxpayer.Reference, s.pack.Edition, fixedInstant); err != nil {
+		t.Fatalf("seed trusted trader decision: %v", err)
+	}
 
 	snap, err := s.svc.RegistrationSnapshotForService(t.Context(), "filing-view-service", vat.Reference)
 	if err != nil {
@@ -24,6 +30,7 @@ func TestRegistrationSnapshotForServiceReadsAnyRegistrationAndAudits(t *testing.
 		snap.TaxpayerReference != app.TaxpayerRef || snap.TIN != app.Taxpayer.TIN ||
 		snap.Office != "A" || snap.OwnerPrincipal != "principal-owner" ||
 		snap.PartyReference != app.Party || snap.DatedFacts == nil ||
+		snap.TrustedTraderTier != "tier_2" ||
 		snap.Type != "vat" || snap.Frequency != "monthly" ||
 		snap.State != TypeRegistrationStateActive ||
 		snap.EffectiveStart == "" || snap.DetailsVersion < 1 {

@@ -19334,7 +19334,7 @@ components:
       properties:
         kind: {type: string, minLength: 1, description: Configured risk rule identifier.}
         fired: {type: boolean, description: Whether the rule contributed to the score.}
-        weight: {type: integer, minimum: 0, maximum: 100, description: Score points the rule contributes when it fires.}
+        weight: {type: integer, minimum: -100, maximum: 100, description: Score points the rule adds when it fires; a negative weight is a trusted-trader reduction.}
         minimum_lane: {type: string, enum: [green, amber, red], description: Lowest lane the rule enforces when it fires.}
         fact: {type: string, description: The gathered fact the rule evaluated.}
     RefundRiskScore:

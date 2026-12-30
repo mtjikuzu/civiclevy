@@ -401,6 +401,7 @@
         "red": 70
       },
       "automaticBand": "1000.00",
+      "auditSampleRate": "0.03",
       "newRegistrationMonths": 6,
       "structuringDays": 30,
       "structuringBand": "10000.00",

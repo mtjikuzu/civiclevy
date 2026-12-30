@@ -17,6 +17,7 @@ const (
 	testStructuringOnB = "2026-06-12"
 	testFutureOn       = "2027-01-01"
 	testBadDate        = "not-a-date"
+	testTierTwo        = "tier_2"
 )
 
 func testClock() clock.Clock {
@@ -106,6 +107,90 @@ func TestJP17FirstClaimMinimumLaneLiftsScore(t *testing.T) {
 		t.Fatalf("score = %d lane = %q, want 20 amber", got.Score, got.Lane)
 	}
 	assertFiredRule(t, got, RuleFirstClaim, 20, LaneAmber)
+}
+
+func TestJP31TrustedTraderTierLowersScore(t *testing.T) {
+	t.Parallel()
+	cfg := referenceConfig(t)
+	base := Facts{
+		AssessedOn:   testAssessedOn,
+		FirstClaim:   true,
+		RegisteredOn: testTwoMonthsAgo,
+	}
+	got := Score(cfg, base)
+	if got.Score != 45 {
+		t.Fatalf("base score = %d, want 45", got.Score)
+	}
+	reduced := Score(cfg, Facts{
+		AssessedOn: testAssessedOn, FirstClaim: true,
+		RegisteredOn: testTwoMonthsAgo, TrustedTraderTier: testTierTwo,
+	})
+	if reduced.Score != 25 {
+		t.Fatalf("trusted trader score = %d, want 25", reduced.Score)
+	}
+	rule := ruleResult(t, reduced, RuleTrustedTrader)
+	if !rule.Fired || rule.Weight != -20 || rule.Fact != "trusted_trader_tier="+testTierTwo {
+		t.Fatalf("trusted trader rule = %+v", rule)
+	}
+	// A lower score keeps a fired rule's minimum lane.
+	if reduced.Lane != LaneAmber {
+		t.Fatalf("trusted trader lane = %q, want amber from first_claim", reduced.Lane)
+	}
+	for _, tier := range []string{"", "none", "unknown"} {
+		plain := Score(cfg, Facts{
+			AssessedOn: testAssessedOn, FirstClaim: true,
+			RegisteredOn: testTwoMonthsAgo, TrustedTraderTier: tier,
+		})
+		if plain.Score != 45 {
+			t.Fatalf("tier %q score = %d, want 45", tier, plain.Score)
+		}
+		if hasRule(plain, RuleTrustedTrader) {
+			t.Fatalf("tier %q listed a trusted trader rule: %+v", tier, plain.Rules)
+		}
+	}
+}
+
+func TestFromPackHandlesMissingTrustedTraderTable(t *testing.T) {
+	t.Parallel()
+	pack, err := testpack.Default(testClock())
+	if err != nil {
+		t.Fatalf("testpack.Default: %v", err)
+	}
+	pack.Risk.Scoring.TrustedTrader = nil
+	cfg, err := FromPack(pack)
+	if err != nil || cfg.TrustedTrader != nil {
+		t.Fatalf("config without trusted trader table = %+v, %v", cfg.TrustedTrader, err)
+	}
+}
+
+func TestTrustedTraderReductionStopsAtZero(t *testing.T) {
+	t.Parallel()
+	cfg := baseConfig()
+	cfg.TrustedTrader = map[string]int{testTierTwo: -20}
+	got := Score(cfg, Facts{TrustedTraderTier: testTierTwo})
+	if got.Score != 0 {
+		t.Fatalf("score below zero = %d, want 0", got.Score)
+	}
+	rule := ruleResult(t, got, RuleTrustedTrader)
+	if !rule.Fired || rule.Weight != -20 {
+		t.Fatalf("clamped trusted trader rule = %+v", rule)
+	}
+	if plain := Score(baseConfig(), Facts{TrustedTraderTier: testTierTwo}); plain.Score != 0 ||
+		hasRule(plain, RuleTrustedTrader) {
+		t.Fatalf("config without tiers = %+v", plain)
+	}
+	if len(baseConfig().TrustedTrader) != 0 {
+		t.Fatal("base config must not carry trusted trader tiers")
+	}
+}
+
+func hasRule(got Result, kind string) bool {
+	for _, rule := range got.Rules {
+		if rule.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func TestJP17StructuringFiresAboveBand(t *testing.T) {
