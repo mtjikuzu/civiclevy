@@ -160,6 +160,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payment-orders/{}/cancellation":                    observePaymentOrderCancellationHistory,
 		"POST /api/v1/payments/{}/cancellation":                          observePaymentCancellationHistory,
 		"POST /api/v1/payments/{}/problem-reports":                       observePaymentProblemReportHistory,
+		"POST /api/v1/payment-receipts/{}/copies":                        observePaymentReceiptCopyHistory,
 		"POST /api/v1/taxpayer-accounts/{}/plans":                        observePlanRequestHistory,
 		"POST /api/v1/plans/{}/submission":                               observePlanSubmissionHistory,
 		"POST /api/v1/plans/{}/decision":                                 observePlanDecisionHistory,
@@ -1909,6 +1910,47 @@ func orderHistoryPostToken(t *testing.T, env *testEnv, token, path, body string,
 	rec := httptest.NewRecorder()
 	env.server.ServeHTTP(rec, req)
 	return rec
+}
+
+func observePaymentReceiptCopyHistory(t *testing.T) bool {
+	t.Helper()
+	const token = "payments-copy-officer"
+	const receipt = "payment-receipt-history-1"
+	env := newTestEnv(t, map[string]auth.Principal{
+		token: {
+			ID: "principal-payments-copy", Roles: []auth.Role{"payments_officer"},
+			Office: "A", Offices: []auth.Office{"A"},
+		},
+	})
+	svc := paymentsmodule.NewPaymentService(paymentsmodule.PaymentDeps{
+		Store: env.payments, Pack: env.pack, Clock: env.clock,
+	})
+	payment, err := svc.Record(t.Context(), auth.Principal{
+		ID: "principal-payments-copy-intake", Roles: []auth.Role{auth.RoleService}, Office: "A",
+	}, "payment-copy-history", paymentsmodule.RecordPaymentRequest{
+		Channel: "bank_transfer", BankAccount: "collections", ValueOn: "2026-12-15",
+		Amount: "125.25", PayerReference: "History payer", EntryReference: "E-COPY",
+	})
+	if err != nil {
+		t.Fatalf("record payment: %v", err)
+	}
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.receipt
+		(number, payment, reference_number, channel, value_on, amount_minor, currency,
+		 fractional_digits, allocated, allocations, serial, credential, digest, issued_at)
+		VALUES ($1, $2, '', 'bank_transfer', '2026-12-15', 12525, 'example', 2,
+		 false, '[]'::jsonb, 'SERIAL-HISTORY', 'credential-history', repeat('a', 64),
+		 '2026-12-15T12:00:00Z')`, receipt, payment.Reference); err != nil {
+		t.Fatalf("insert receipt: %v", err)
+	}
+	path := strings.Replace(paymentsmodule.PaymentReceiptCopiesPath, "{receipt}", receipt, 1)
+	payoutHistoryRequest(t, env, token, path, `{"reason":"taxpayer_request"}`, http.StatusOK)
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment_receipt' AND target = $1 AND action = 'payment_receipt_copy_issued'`,
+		receipt).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }
 
 func observePaymentCancellationHistory(t *testing.T) bool {

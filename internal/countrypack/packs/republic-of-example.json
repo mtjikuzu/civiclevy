@@ -341,6 +341,12 @@
       "recovery": "4100",
       "surplus": "4100"
     },
+    "receiptCopyReasons": [
+      "taxpayer_request",
+      "office_error",
+      "legal_requirement",
+      "record_keeping"
+    ],
     "references": {
       "kind": "iso11649",
       "prefix": "EX",

@@ -28,6 +28,8 @@ type PaymentsPolicy struct {
 	Approvals map[string]ApprovalSchedule `json:"approvals,omitempty"`
 	// RevenueCodes maps non-tax revenue codes to active general-ledger revenue leaves.
 	RevenueCodes map[string]string `json:"revenueCodes,omitempty"`
+	// ReceiptCopyReasons lists the reason codes accepted when issuing a receipt copy.
+	ReceiptCopyReasons []string `json:"receiptCopyReasons,omitempty"`
 	// Risk configures the payments.risk rule weights, thresholds and windows.
 	Risk PaymentsRiskPolicy `json:"risk"`
 	// SurgeWatch configures the hourly refund claim count baseline.
@@ -297,6 +299,7 @@ func (p *Pack) checkPayments() error {
 		p.checkPaymentsPlans, p.checkPaymentsApprovals, p.checkPaymentReports,
 		p.checkPaymentsCashOffice, p.checkPaymentChannels, p.checkPaymentsTouristRefunds,
 		p.checkPaymentRefunds, p.checkPayoutAccounts, p.checkPayouts, p.checkSurgeWatch,
+		p.checkReceiptCopyReasons,
 	}
 	for _, check := range checks {
 		if err := check(); err != nil {
@@ -311,6 +314,26 @@ func (p *Pack) checkSurgeWatch() error {
 		return invalid("payments.surgeWatch.baselineClaims", reasonImpossibleRange)
 	}
 	return nil
+}
+
+func (p *Pack) checkReceiptCopyReasons() error {
+	const setting = "payments.receiptCopyReasons"
+	seen := make(map[string]bool, len(p.Payments.ReceiptCopyReasons))
+	for _, code := range p.Payments.ReceiptCopyReasons {
+		if !lowerCodePattern.MatchString(code) {
+			return invalid(setting, "invalid receipt copy reason")
+		}
+		if seen[code] {
+			return invalid(setting, reasonDuplicateCode)
+		}
+		seen[code] = true
+	}
+	return nil
+}
+
+// HasReceiptCopyReason reports whether code may justify issuing a receipt copy.
+func (p *Pack) HasReceiptCopyReason(code string) bool {
+	return p != nil && slices.Contains(p.Payments.ReceiptCopyReasons, code)
 }
 
 func (p *Pack) checkPayoutAccounts() error {

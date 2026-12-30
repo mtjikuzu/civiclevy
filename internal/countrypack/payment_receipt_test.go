@@ -19,6 +19,54 @@ func TestPackDeclaresPaymentReceiptCredentialFamily(t *testing.T) {
 	}
 }
 
+func TestPackDeclaresReceiptCopyReasons(t *testing.T) {
+	t.Parallel()
+	pack, err := Default(testClock())
+	if err != nil {
+		t.Fatalf("load pack: %v", err)
+	}
+	if !pack.HasReceiptCopyReason("taxpayer_request") || !pack.HasReceiptCopyReason("office_error") ||
+		pack.HasReceiptCopyReason("unknown_reason") {
+		t.Fatalf("receipt copy reasons = %v", pack.Payments.ReceiptCopyReasons)
+	}
+	var nilPack *Pack
+	if nilPack.HasReceiptCopyReason("taxpayer_request") {
+		t.Fatal("nil pack accepted a receipt copy reason")
+	}
+	absent, err := loadMutated(t, func(m map[string]any) {
+		delete(obj(m, "payments"), "receiptCopyReasons")
+	})
+	if err != nil || absent.HasReceiptCopyReason("taxpayer_request") {
+		t.Fatalf("absent receipt copy reasons = %v, %v", absent, err)
+	}
+}
+
+func TestReceiptCopyReasonValidationRules(t *testing.T) {
+	t.Parallel()
+	cases := []validationCase{
+		{name: "invalid code", setting: "payments.receiptCopyReasons", notValue: "Taxpayer Request",
+			mutate: func(m map[string]any) {
+				set(obj(m, "payments"), "receiptCopyReasons", []any{"Taxpayer Request"})
+			}},
+		{name: "duplicate code", setting: "payments.receiptCopyReasons",
+			mutate: func(m map[string]any) {
+				set(obj(m, "payments"), "receiptCopyReasons", []any{"taxpayer_request", "taxpayer_request"})
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadMutated(t, tc.mutate)
+			if err == nil || !strings.Contains(err.Error(), tc.setting) {
+				t.Fatalf("load error = %v, want setting %q", err, tc.setting)
+			}
+			if tc.notValue != "" && strings.Contains(err.Error(), tc.notValue) {
+				t.Fatalf("error %q exposes value %q", err, tc.notValue)
+			}
+		})
+	}
+}
+
 func TestCredentialPolicyValidationRulesForPaymentReceipts(t *testing.T) {
 	t.Parallel()
 	cases := []validationCase{
