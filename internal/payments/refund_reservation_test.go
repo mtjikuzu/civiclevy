@@ -102,7 +102,9 @@ func assertReservationResumed(t *testing.T, svc *PayoutAccountService, consumer 
 		}
 	}
 	entries := instructionHistoryEntries(ctx, t, svc.store, claim.Reference)
-	if len(entries) != 5 || entries[3].NextState != refundReserved || entries[4].NextState != refundApproved {
+	if len(entries) != 7 || entries[1].Action != refundClockPauseOpenedAction || entries[2].NextState != refundVerifying ||
+		entries[3].Action != refundClockPauseClosedAction || entries[4].NextState != refundSubmitted ||
+		entries[5].NextState != refundReserved || entries[6].NextState != refundApproved {
 		t.Fatalf("claim history = %+v", entries)
 	}
 }

@@ -100,6 +100,7 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 	mux.Handle(RefundClaimInformationRequestResponsePath,
 		s.guard(http.MethodPost, responseAccess, s.submitInformationResponse),
 		httproute.POST(responseAccess))
+	s.verificationRoutes(mux)
 	return mux
 }
 

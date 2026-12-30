@@ -17,7 +17,6 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
-	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // Approval states. A review accepts votes only while open and closes when the
@@ -120,10 +119,16 @@ func (s *ApprovalService) Open(ctx context.Context, target OpenReview) (Approval
 	if err := s.ready(); err != nil {
 		return Approval{}, err
 	}
-	return s.openTx(ctx, s.db, target, s.clock.Now().UTC())
+	var review Approval
+	err := s.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var err error
+		review, err = s.openTx(ctx, tx, target, s.clock.Now().UTC())
+		return err
+	})
+	return review, err
 }
 
-func (s *ApprovalService) openTx(ctx context.Context, db store.DBTX,
+func (s *ApprovalService) openTx(ctx context.Context, db pgx.Tx,
 	target OpenReview, at time.Time,
 ) (Approval, error) {
 	if err := s.ready(); err != nil {
@@ -136,6 +141,9 @@ func (s *ApprovalService) openTx(ctx context.Context, db store.DBTX,
 	raw, err := json.Marshal(pin)
 	if err != nil {
 		return Approval{}, fmt.Errorf("approval schedule: %w", err)
+	}
+	if err := guardRefundDecision(ctx, db, target.TargetKind, target.TargetReference); err != nil {
+		return Approval{}, err
 	}
 	review, err := insertApproval(ctx, db, target, raw, at)
 	if err != nil {

@@ -120,6 +120,13 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 		if err != nil {
 			return err
 		}
+		pending, err := unconfirmedCredits(ctx, tx, credit.Credits)
+		if err != nil {
+			return err
+		}
+		if err := credit.includeUnconfirmed(s.pack, pending); err != nil {
+			return err
+		}
 		minor, err := c.evaluate(s.pack, credit)
 		if err != nil {
 			return err
@@ -130,14 +137,14 @@ func (s refundClaims) open(ctx context.Context, actor auth.Principal, c RefundCl
 	if err != nil {
 		return c, err
 	}
-	return refundClockView(s.pack, c, []RefundClockPause{}, c.CreatedAt)
+	return refundClockView(s.pack, c, c.Pauses, c.CreatedAt)
 }
 
 func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal, c *RefundClaim, minor int64) error {
 	if err := insertRefundClaim(ctx, tx, c, minor, s.pack.FractionalDigits, s.pack.Edition, actor.ID); err != nil {
 		return err
 	}
-	if err := startRefundReservation(ctx, tx, *c); err != nil {
+	if err := s.startRefundReservation(ctx, tx, c); err != nil {
 		return err
 	}
 	return WriteHistory(ctx, tx, s.writer, HistoryChange{
@@ -354,7 +361,10 @@ func refusalReason(cause error) (string, error) {
 }
 
 func (s refundClaims) refuse(ctx context.Context, actor auth.Principal, read bool, cause error) error {
-	event := refundEvent(ctx, actor)
+	return s.refuseEvent(ctx, refundEvent(ctx, actor), read, cause)
+}
+
+func (s refundClaims) refuseEvent(ctx context.Context, event audit.Event, read bool, cause error) error {
 	reason, err := refusalReason(cause)
 	if err != nil {
 		return err
@@ -365,6 +375,9 @@ func (s refundClaims) refuse(ctx context.Context, actor auth.Principal, read boo
 			return s.writer.RecordReadDenied(ctx, tx, event)
 		}
 		event.Purpose = refundClaimOpened
+		if event.TargetKind == verificationKind {
+			event.Purpose = PermissionMakeRefundDecision
+		}
 		return s.writer.RecordActionFailed(ctx, tx, event)
 	})
 	if err != nil {

@@ -64,6 +64,7 @@ func (c RefundClaim) transitionReservation(a InstructionAnswer, credit Reservabl
 	switch {
 	case c.releaseConfirmed(a):
 		c.CreditReference, c.State = "", refundSubmitted
+		c.VerificationReference, c.PauseReason = "", ""
 	case c.State != refundSubmitted || a.Message != reservationRequested || a.Reference != c.Reference:
 		return RefundClaim{}, domain.ErrConflict
 	case a.Outcome == InstructionStateAnswered:

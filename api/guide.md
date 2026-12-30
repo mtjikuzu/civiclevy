@@ -514,6 +514,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `invoice_already_claimed`
 - `claim_already_open`
 - `information_outstanding`
+- `refund_hold_active`
+- `credit_not_posted`
 - `payout_account_unverified`
 - `payout_account_cooling_off`
 - `third_party_not_allowed`
@@ -864,6 +866,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/taxpayers/{taxpayer_reference}/refund-claims` | `get_api_v1_taxpayers_taxpayer_reference_refund_claims` |
 | POST | `/api/v1/refund-claims/{claim}/recommendation` | `post_api_v1_refund_claims_claim_recommendation` |
 | POST | `/api/v1/refund-claims/{claim}/decision` | `post_api_v1_refund_claims_claim_decision` |
+| GET | `/api/v1/refund-verifications/{verification}` | `get_api_v1_refund_verifications_verification` |
+| POST | `/api/v1/refund-verifications/{verification}/decision` | `post_api_v1_refund_verifications_verification_decision` |
 | POST | `/api/v1/tourist-claims` | `post_api_v1_tourist_claims` |
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/tourist-claims/{claim}/exit-checks` | `post_api_v1_tourist_claims_claim_exit_checks` |
@@ -1835,13 +1839,13 @@ recommended again. Each decision appends `refund_claim_decided` version 1 to
 the Payments outbox with the decision, rationale and resulting state.
 
 The claim read also reports the refund clock: `due_day`, `net_age_days` and
-every `pauses` row with its pack-configured `reason`, `opened_at` and optional
+every `pauses` row with its `reason`, `opened_at` and optional
 `closed_at`. The clock starts on the day the claim is accepted. Net age is
 the elapsed days in the pack's calendar or working-day count less paused days,
 never below zero and never above the elapsed days. The due day is the day the
 net age reaches the pack limit. A pause opens once per claim and reason; a
 second request while it is open leaves the existing pause. The daily
-`refund_clock` job closes open pauses when the pack's claimant answer window
+`refund_clock` job closes claimant response pauses when the pack's claimant answer window
 has ended.
 
 `POST /api/v1/refund-claims/{claim}/withdrawal` closes a claim before
@@ -1873,6 +1877,35 @@ after the pack's answer window leaves the pause closed at that window's end.
 A missing or malformed digest returns `422` with `evidence_required` at
 `/evidence_sha256`. An already answered request returns `409` with
 `invalid_state`.
+
+### Refund verification
+
+A claim covered by free credit proceeds immediately. When a claim needs
+held credit, its clock pauses with `pause_reason` set to `filing_hold`.
+A decision on the waiting claim conflicts with the hold (`409 refund_hold_active`).
+
+A refund officer can use the claim’s `verification_reference` with
+`GET /api/v1/refund-verifications/{verification}`. A filing flag may open
+a verification even before a claim exists. If its state is `awaiting_credit`,
+the hourly lookup checks the return version for a posting. A release at
+this point returns `409 credit_not_posted`.
+
+To propose an outcome, send the current revision to
+`POST /api/v1/refund-verifications/{verification}/decision`.
+
+```json
+{"revision":1,"decision":"release","evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+```
+
+Both `release` and `decline` require a digest. A missing or malformed digest
+returns `422 evidence_required` at `/evidence_sha256`. A second refund officer
+checks the evidence and sends `{"revision":2,"decision":"approve"}` using
+the new revision. The maker receives `403 maker_is_approver`.
+
+An approved release enters `releasing`. Only the ledger’s confirmation
+closes the pause and sends the reservation. An approved decline closes
+the claim as `refused` with reason `verification_declined`. No cancellation
+is needed because the ledger has no reservation to undo.
 
 ## Payout accounts
 

@@ -117,7 +117,11 @@ func prepareBuild(ctx context.Context, config buildOptions, pack *countrypack.Pa
 	if err := prepareModuleStores(ctx, config, pack, c); err != nil {
 		return nil, err
 	}
-	return buildPaymentsJobs(ctx, config.paymentsStore, c)
+	jobs, err := buildPaymentsJobs(ctx, config.paymentsStore, c)
+	if jobs != nil {
+		jobs.SetRefundLedger(NewLedgerFacts(config.accountingStore, pack))
+	}
+	return jobs, err
 }
 
 func prepareAccounting(ctx context.Context, config buildOptions, pack *countrypack.Pack, c clock.Clock) error {
@@ -399,6 +403,8 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 		server.WithRoute(paymentsmodule.RefundClaimDecisionPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimInformationRequestsPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimInformationRequestResponsePath, refunds),
+		server.WithRoute(paymentsmodule.RefundVerificationPath, refunds),
+		server.WithRoute(paymentsmodule.RefundVerificationDecisionPath, refunds),
 	}
 }
 
