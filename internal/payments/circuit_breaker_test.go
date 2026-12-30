@@ -57,8 +57,8 @@ func TestPauseBreakerKeepsGreenVATClaimPendingApproval(t *testing.T) {
 	raiseBreaker(t, svc, breakerActor("commissioner-a"), CircuitBreakerRequest{
 		Scope: CircuitBreakerScopeTaxType, Target: "vat", Kind: CircuitBreakerKindPause,
 	})
-	env.seedEarlierClaim(t, "RFC-EARLIER", env.svc.clock.Now().Add(-48*time.Hour))
-	claim := env.openClaim(t, "200.00")
+	env.seedEarlierClaim(t, "RFC-EARLIER-P5F", env.svc.clock.Now().Add(-48*time.Hour))
+	claim := env.openClaim(t)
 	env.confirmReservation(t, claim)
 
 	state, approved := env.claimState(t, claim.Reference)
@@ -84,8 +84,8 @@ func TestPauseBreakerLeavesOtherTaxTypeAutoApproved(t *testing.T) {
 	raiseBreaker(t, svc, breakerActor("commissioner-a"), CircuitBreakerRequest{
 		Scope: CircuitBreakerScopeTaxType, Target: "vat", Kind: CircuitBreakerKindPause,
 	})
-	env.seedEarlierClaim(t, "RFC-EARLIER", env.svc.clock.Now().Add(-48*time.Hour))
-	claim := env.openClaim(t, "200.00")
+	env.seedEarlierClaim(t, "RFC-EARLIER-P5F", env.svc.clock.Now().Add(-48*time.Hour))
+	claim := env.openClaim(t)
 	env.confirmReservation(t, claim)
 
 	state, approved := env.claimState(t, claim.Reference)
@@ -106,8 +106,8 @@ func TestTightenBreakerLowersAutomaticBand(t *testing.T) {
 		Scope: CircuitBreakerScopeTaxType, Target: "vat",
 		Kind: CircuitBreakerKindTighten, AutomaticBand: "100.00",
 	})
-	env.seedEarlierClaim(t, "RFC-EARLIER", env.svc.clock.Now().Add(-48*time.Hour))
-	claim := env.openClaim(t, "200.00")
+	env.seedEarlierClaim(t, "RFC-EARLIER-P5F", env.svc.clock.Now().Add(-48*time.Hour))
+	claim := env.openClaim(t)
 	env.confirmReservation(t, claim)
 
 	state, approved := env.claimState(t, claim.Reference)
@@ -118,8 +118,8 @@ func TestTightenBreakerLowersAutomaticBand(t *testing.T) {
 
 func approvedSystemClaim(t *testing.T, env *riskClaimEnv) RefundClaim {
 	t.Helper()
-	env.seedEarlierClaim(t, "RFC-EARLIER", env.svc.clock.Now().Add(-48*time.Hour))
-	claim := env.openClaim(t, "200.00")
+	env.seedEarlierClaim(t, "RFC-EARLIER-P5F", env.svc.clock.Now().Add(-48*time.Hour))
+	claim := env.openClaim(t)
 	env.confirmReservation(t, claim)
 	state, approved := env.claimState(t, claim.Reference)
 	if state != refundApproved || !approved {
