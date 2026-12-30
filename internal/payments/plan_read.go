@@ -55,26 +55,11 @@ func (s *PlanService) ListByTaxpayer(ctx context.Context, actor auth.Principal,
 	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	visible, err := s.visiblePlans(ctx, actor, taxpayer, rows, now)
 	if err != nil {
-		if auditErr := s.recordPlanListDenied(ctx, actor, requestID, taxpayer, err); auditErr != nil {
-			return nil, auditErr
-		}
-		return nil, err
+		return nil, s.planListRefusal(ctx, actor, requestID, taxpayer, err)
 	}
 	out := make([]PlanSummary, 0, len(visible))
 	for _, row := range visible {
-		record, err := loadPlanRecord(ctx, s.store, row)
-		if err != nil {
-			return nil, err
-		}
-		view, err := record.view()
-		if err != nil {
-			return nil, err
-		}
-		facts, err := s.sim.ledger.PlanInstalments(ctx, row.Reference)
-		if err != nil {
-			return nil, planLedgerReadError(err)
-		}
-		summary, err := buildPlanSummary(view, facts, s.pack)
+		summary, err := s.planSummaryFor(ctx, row)
 		if err != nil {
 			return nil, err
 		}
@@ -84,6 +69,31 @@ func (s *PlanService) ListByTaxpayer(ctx context.Context, actor auth.Principal,
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *PlanService) planListRefusal(ctx context.Context, actor auth.Principal,
+	requestID, taxpayer string, cause error,
+) error {
+	if auditErr := s.recordPlanListDenied(ctx, actor, requestID, taxpayer, cause); auditErr != nil {
+		return auditErr
+	}
+	return cause
+}
+
+func (s *PlanService) planSummaryFor(ctx context.Context, row storedPlan) (PlanSummary, error) {
+	record, err := loadPlanRecord(ctx, s.store, row)
+	if err != nil {
+		return PlanSummary{}, err
+	}
+	view, err := record.view()
+	if err != nil {
+		return PlanSummary{}, err
+	}
+	facts, err := s.sim.ledger.PlanInstalments(ctx, row.Reference)
+	if err != nil {
+		return PlanSummary{}, planLedgerReadError(err)
+	}
+	return buildPlanSummary(view, facts, s.pack)
 }
 
 func (s *PlanService) visiblePlans(ctx context.Context, actor auth.Principal,
@@ -158,40 +168,24 @@ func planLedgerReadError(err error) error {
 func buildPlanSummary(plan Plan, facts []PlanInstalmentFact,
 	pack *countrypack.Pack,
 ) (PlanSummary, error) {
-	if pack == nil || plan.Currency != pack.Currency || pack.FractionalDigits < 0 {
+	if !planSummaryPackMatches(plan, pack) {
 		return PlanSummary{}, domain.ErrUnavailable
 	}
-	byNumber := make(map[int]PlanInstalmentFact, len(facts))
-	for _, fact := range facts {
-		if fact.Number > 0 {
-			byNumber[fact.Number] = fact
-		}
-	}
+	byNumber := planFactsByNumber(facts)
 	schedule := make([]PlanInstalment, len(plan.Schedule))
 	var settledMinor int64
 	nextDue := ""
 	for index, item := range plan.Schedule {
-		entry := item
-		entry.LiabilityReference = ""
-		entry.State = planInstalmentScheduled
-		if fact, ok := byNumber[item.Number]; ok {
-			if !planInstalmentStateKnown(fact.State) {
-				return PlanSummary{}, domain.ErrUnavailable
-			}
-			entry.State = fact.State
-			entry.LiabilityReference = fact.LiabilityReference
-			if strings.TrimSpace(fact.DueDate) != "" {
-				entry.DueDate = fact.DueDate
-			}
-			if fact.State == planInstalmentSettled {
-				_, minor, err := domain.ParseMoneyInput(fact.Amount, pack.FractionalDigits)
-				if err != nil || minor < 0 || minor > math.MaxInt64-settledMinor {
-					return PlanSummary{}, domain.ErrUnavailable
-				}
-				settledMinor += minor
-			}
+		fact, ok := byNumber[item.Number]
+		entry, minor, err := planSummaryInstalment(item, fact, ok, pack)
+		if err != nil {
+			return PlanSummary{}, err
 		}
-		if entry.State != planInstalmentSettled && entry.State != planInstalmentUnwound && nextDue == "" {
+		settledMinor, err = planSettledTotal(settledMinor, minor)
+		if err != nil {
+			return PlanSummary{}, err
+		}
+		if planSummaryHasNextDue(entry) && nextDue == "" {
 			nextDue = entry.DueDate
 		}
 		schedule[index] = entry
@@ -202,6 +196,58 @@ func buildPlanSummary(plan Plan, facts []PlanInstalmentFact,
 	}
 	plan.Schedule = schedule
 	return PlanSummary{Plan: plan, Settled: settled.String(), NextDueDay: nextDue}, nil
+}
+
+func planSummaryPackMatches(plan Plan, pack *countrypack.Pack) bool {
+	return pack != nil && plan.Currency == pack.Currency && pack.FractionalDigits >= 0
+}
+
+func planFactsByNumber(facts []PlanInstalmentFact) map[int]PlanInstalmentFact {
+	byNumber := make(map[int]PlanInstalmentFact, len(facts))
+	for _, fact := range facts {
+		if fact.Number > 0 {
+			byNumber[fact.Number] = fact
+		}
+	}
+	return byNumber
+}
+
+func planSummaryInstalment(item PlanInstalment, fact PlanInstalmentFact,
+	hasFact bool, pack *countrypack.Pack,
+) (PlanInstalment, int64, error) {
+	entry := item
+	entry.LiabilityReference = ""
+	entry.State = planInstalmentScheduled
+	if !hasFact {
+		return entry, 0, nil
+	}
+	if !planInstalmentStateKnown(fact.State) {
+		return PlanInstalment{}, 0, domain.ErrUnavailable
+	}
+	entry.State = fact.State
+	entry.LiabilityReference = fact.LiabilityReference
+	if strings.TrimSpace(fact.DueDate) != "" {
+		entry.DueDate = fact.DueDate
+	}
+	if fact.State != planInstalmentSettled {
+		return entry, 0, nil
+	}
+	_, minor, err := domain.ParseMoneyInput(fact.Amount, pack.FractionalDigits)
+	if err != nil || minor < 0 {
+		return PlanInstalment{}, 0, domain.ErrUnavailable
+	}
+	return entry, minor, nil
+}
+
+func planSettledTotal(total, minor int64) (int64, error) {
+	if minor > math.MaxInt64-total {
+		return 0, domain.ErrUnavailable
+	}
+	return total + minor, nil
+}
+
+func planSummaryHasNextDue(entry PlanInstalment) bool {
+	return entry.State != planInstalmentSettled && entry.State != planInstalmentUnwound
 }
 
 func planInstalmentStateKnown(state string) bool {
