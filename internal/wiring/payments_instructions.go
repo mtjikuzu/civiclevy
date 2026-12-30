@@ -94,6 +94,10 @@ func paymentsInstructionDestination(st *store.Store, c clock.Clock, pack *countr
 			},
 			{
 				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(paymentsmodule.PlanUnwoundAction),
+			},
+			{
+				Source:    accountingcontract.SourceName,
 				EventType: accountingcontract.EventType(accountingcontract.ActionInstructionApplied),
 			},
 			{

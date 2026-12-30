@@ -617,6 +617,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `arrears_above_plan_ceiling`
 - `returns_outstanding`
 - `plan_already_active`
+- `plan_not_active`
 - `prior_default`
 - `pass_state_refused`
 - `compulsory_registration_state_refused`
@@ -914,6 +915,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/plans/{plan}/submission` | `post_api_v1_plans_plan_submission` |
 | POST | `/api/v1/plans/{plan}/decision` | `post_api_v1_plans_plan_decision` |
 | POST | `/api/v1/plans/{plan}/withdrawal` | `post_api_v1_plans_plan_withdrawal` |
+| POST | `/api/v1/plans/{plan}/terminations` | `post_api_v1_plans_plan_terminations` |
+| POST | `/api/v1/plan-terminations/{termination}/decision` | `post_api_v1_plan_terminations_termination_decision` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
 | GET | `/api/v1/payment-channels` | `get_api_v1_payment_channels` |
@@ -2322,6 +2325,25 @@ its due day the plan moves from `active` to `in_grace` and publishes
 `plan_in_grace`; settling the overdue instalments inside the pack's grace days
 returns the plan to `active`. Re-running the job for the same day sends each
 reminder or warning once.
+
+When grace expires with an instalment still unsettled, the job moves the plan
+to `terminating`, opens a termination and publishes `plan_defaulted`. When the
+pack's default action is `terminate`, Payments sends `plan_terminated` with the
+pack's termination penalty at once; when it is `propose`, a two-role review
+decides first. An officer may also propose a termination for an active or
+in-grace plan with `POST /api/v1/plans/{plan}/terminations`, which opens the
+same review; a plan outside those states answers `409 plan_not_active` and a
+caller outside the Payments officer roles receives `403 role_missing`.
+`POST /api/v1/plan-terminations/{termination}/decision` approves or rejects the
+proposal; the proposer receives `403 maker_is_approver` and another officer
+outside the next pinned role receives `403 role_not_in_band`. Final approval
+sends `plan_terminated` with the pack's penalty. Rejecting the proposal, or
+settling the arrears before the instruction is sent, returns the plan to
+`active`.
+
+When Accounting unwinds the plan and publishes `plan_unwound`, the plan becomes
+`terminated` and records the accelerated amount. No clearance message is sent
+to the registry.
 
 When the ledger reports the last instalment settled through `plan_settled`, an
 active or in-grace plan becomes `completed` and Payments publishes

@@ -53,6 +53,7 @@ func PlanAnswerHandlers(store *Store, c clock.Clock) map[string]InstructionAnswe
 	return map[string]InstructionAnswerHandler{
 		PlanActivatedAction: answers.answerActivation,
 		PlanSettledAction:   answers.answerCompletion,
+		PlanUnwoundAction:   answers.answerUnwound,
 	}
 }
 

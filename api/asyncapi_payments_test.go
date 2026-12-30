@@ -92,6 +92,7 @@ func assertPaymentStaticSchemas(t *testing.T, paymentSpec, accountingSpec map[st
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPlanInstalmentReminder, paymentsmodule.PlanInstalmentReminder{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPlanInGrace, paymentsmodule.PlanInGrace{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPlanReduced, paymentsmodule.PlanReduced{})
+	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaPlanDefaulted, paymentsmodule.PlanDefaulted{})
 	assertPaymentSchema(t, paymentSpec, paymentsmodule.SchemaRefundClaimDecided, paymentsmodule.RefundClaimDecided{})
 	assertSchema(t, paymentSpec, accounting.SchemaInstructionRefused, reflect.TypeFor[accounting.InstructionRefused](), nil, true)
 	assertSchema(t, paymentSpec, "PaymentAllocation", reflect.TypeFor[accounting.PaymentAllocation](), nil, true)
@@ -121,6 +122,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanInstalmentReminderAction, paymentsmodule.SchemaPlanInstalmentReminder},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanInGraceAction, paymentsmodule.SchemaPlanInGrace},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanReducedAction, paymentsmodule.SchemaPlanReduced},
+		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.PlanDefaultedAction, paymentsmodule.SchemaPlanDefaulted},
 		{paymentsCatalogue, "payments", "send", paymentcontract.Source, paymentsmodule.RefundClaimDecidedAction, paymentsmodule.SchemaRefundClaimDecided},
 		{paymentsCatalogue, "instructions", "receive", accountingcontract.Source, accountingcontract.ActionInstructionRefused, accountingcontract.SchemaInstructionRefused},
 	}
@@ -153,6 +155,7 @@ func paymentCatalogueMessages(t *testing.T, paymentSpec, accountingSpec, httpSpe
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanInstalmentReminder)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanInGrace)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanReduced)
+	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaPlanDefaulted)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundClaimDecided)
 	assertPaymentVariant(t, contractObject(t, paymentSpec, "#/components/schemas/Event/properties/data"), paymentsmodule.SchemaRefundSetOffNotified)
 	for _, action := range []string{disputecontract.Placed, disputecontract.Lifted} {

@@ -29,6 +29,7 @@ type planWatchInstalment struct {
 type planWatchDecision struct {
 	NextState string
 	Warning   *planWatchInstalment
+	Overdue   *planWatchInstalment
 	Reminders []planWatchInstalment
 }
 
@@ -43,7 +44,7 @@ type PlanWatch struct {
 // Name identifies the job in the scheduler and Payments job history.
 func (PlanWatch) Name() string { return JobPlanWatch }
 
-// RunDaily watches every active or in-grace plan at the current local day.
+// RunDaily watches every active, in-grace or terminating plan at the current local day.
 func (j PlanWatch) RunDaily(ctx context.Context, _ string) error {
 	if j.Store == nil || j.Pack == nil || j.Clock == nil {
 		return domain.ErrUnavailable
@@ -80,13 +81,19 @@ func (j PlanWatch) watchNext(ctx context.Context, tx pgx.Tx, run JobRun) (string
 	if err != nil {
 		return "", err
 	}
+	if row.State == PlanStateTerminating {
+		if err := j.watchTerminating(ctx, tx, row, before, instalments, day, run); err != nil {
+			return "", err
+		}
+		return before.Reference, nil
+	}
 	policy := j.Pack.Payments.Plans
 	decision, err := decidePlanWatch(before.State, instalments, day,
 		policy.GraceDays, policy.ReminderDays)
 	if err != nil {
 		return "", err
 	}
-	if err := j.applyPlanWatchDecision(ctx, tx, row, before, decision, run); err != nil {
+	if err := j.applyPlanWatchDecision(ctx, tx, row, before, instalments, decision, run); err != nil {
 		return "", err
 	}
 	return before.Reference, nil
@@ -94,7 +101,7 @@ func (j PlanWatch) watchNext(ctx context.Context, tx pgx.Tx, run JobRun) (string
 
 func lockNextWatchPlan(ctx context.Context, tx pgx.Tx, after string) (storedPlan, bool, error) {
 	row, err := scanPlan(tx.QueryRow(ctx, `SELECT `+planColumns+` FROM `+planTable+`
-		WHERE state IN ('active', 'in_grace') AND reference > $1
+		WHERE state IN ('active', 'in_grace', 'terminating') AND reference > $1
 		ORDER BY reference LIMIT 1 FOR UPDATE`, after))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return storedPlan{}, false, nil
@@ -166,7 +173,7 @@ func decidePlanWatch(state string, items []planWatchInstalment, day string,
 	if graceDays < 0 || reminderDays < 1 {
 		return planWatchDecision{}, fmt.Errorf("plan watch policy days invalid")
 	}
-	next, warning, err := planWatchState(state, items, day, graceDays)
+	decision, err := planWatchState(state, items, day, graceDays)
 	if err != nil {
 		return planWatchDecision{}, err
 	}
@@ -174,28 +181,79 @@ func decidePlanWatch(state string, items []planWatchInstalment, day string,
 	if err != nil {
 		return planWatchDecision{}, err
 	}
-	return planWatchDecision{NextState: next, Warning: warning, Reminders: reminders}, nil
+	decision.Reminders = reminders
+	return decision, nil
 }
 
 func planWatchState(state string, items []planWatchInstalment, day string,
 	graceDays int,
-) (string, *planWatchInstalment, error) {
+) (planWatchDecision, error) {
 	switch state {
 	case PlanStateActive:
 		overdue, found, err := firstOverdueUnsettled(items, day)
 		if err != nil || !found {
-			return state, nil, err
+			return planWatchDecision{NextState: state}, err
 		}
-		return PlanStateInGrace, &overdue, nil
+		return planWatchDecision{NextState: PlanStateInGrace, Warning: &overdue}, nil
 	case PlanStateInGrace:
-		cleared, err := planGraceCleared(items, day, graceDays)
-		if err != nil || !cleared {
-			return state, nil, err
+		return planInGraceWatchState(items, day, graceDays)
+	case PlanStateTerminating:
+		paid, err := planTerminationArrearsClear(items, day)
+		if err != nil {
+			return planWatchDecision{}, err
 		}
-		return PlanStateActive, nil, nil
+		if paid {
+			return planWatchDecision{NextState: PlanStateActive}, nil
+		}
+		return planWatchDecision{NextState: state}, nil
 	default:
-		return state, nil, nil
+		return planWatchDecision{NextState: state}, nil
 	}
+}
+
+func planInGraceWatchState(items []planWatchInstalment, day string,
+	graceDays int,
+) (planWatchDecision, error) {
+	cleared, err := planGraceCleared(items, day, graceDays)
+	if err != nil {
+		return planWatchDecision{}, err
+	}
+	if cleared {
+		return planWatchDecision{NextState: PlanStateActive}, nil
+	}
+	expired, overdue, err := planGraceExpired(items, day, graceDays)
+	if err != nil {
+		return planWatchDecision{}, err
+	}
+	if expired {
+		return planWatchDecision{NextState: PlanStateTerminating, Overdue: &overdue}, nil
+	}
+	return planWatchDecision{NextState: PlanStateInGrace}, nil
+}
+
+func planGraceExpired(items []planWatchInstalment, day string,
+	graceDays int,
+) (bool, planWatchInstalment, error) {
+	if _, err := planWatchDay(day); err != nil {
+		return false, planWatchInstalment{}, err
+	}
+	for _, item := range items {
+		before, err := planWatchDueBefore(item.DueDate, day)
+		if err != nil {
+			return false, planWatchInstalment{}, err
+		}
+		if !before || item.Settled {
+			continue
+		}
+		deadline, err := planAddDays(item.DueDate, graceDays)
+		if err != nil {
+			return false, planWatchInstalment{}, err
+		}
+		if day > deadline {
+			return true, item, nil
+		}
+	}
+	return false, planWatchInstalment{}, nil
 }
 
 func firstOverdueUnsettled(items []planWatchInstalment, day string,
@@ -287,24 +345,13 @@ func planAddDays(day string, days int) (string, error) {
 }
 
 func (j PlanWatch) applyPlanWatchDecision(ctx context.Context, tx pgx.Tx, row storedPlan,
-	before Plan, decision planWatchDecision, run JobRun,
+	before Plan, items []planWatchInstalment, decision planWatchDecision, run JobRun,
 ) error {
 	plan := before
 	if decision.NextState != before.State {
-		now := j.Clock.Now().UTC()
-		plan = before
-		plan.State = decision.NextState
-		plan.Revision++
-		plan.UpdatedAt = now
-		updated := planUpdatedRow(row, plan, now)
-		if err := updatePlanRow(ctx, tx, updated, before.Revision); err != nil {
-			return err
-		}
-		action := planActionGraceCleared
-		if plan.State == PlanStateInGrace {
-			action = planActionInGrace
-		}
-		if err := j.writePlanWatchHistory(ctx, tx, before, plan, action, run); err != nil {
+		var err error
+		plan, err = j.moveWatchedPlan(ctx, tx, row, before, decision.NextState, run)
+		if err != nil {
 			return err
 		}
 		if decision.Warning != nil {
@@ -313,8 +360,52 @@ func (j PlanWatch) applyPlanWatchDecision(ctx context.Context, tx pgx.Tx, row st
 				return err
 			}
 		}
+		if plan.State == PlanStateTerminating {
+			if decision.Overdue == nil {
+				return fmt.Errorf("plan default without overdue instalment")
+			}
+			return j.openDefaultTermination(ctx, tx, plan, *decision.Overdue, items,
+				row.FractionalDigits, run)
+		}
 	}
 	return j.sendPlanReminders(ctx, tx, plan, decision.Reminders, row.FractionalDigits, run.Cutoff)
+}
+
+func (j PlanWatch) moveWatchedPlan(ctx context.Context, tx pgx.Tx, row storedPlan,
+	before Plan, next string, run JobRun,
+) (Plan, error) {
+	action := planWatchTransitionAction(before.State, next)
+	if _, err := planStateTransition(before.State, action); err != nil {
+		return Plan{}, err
+	}
+	now := j.Clock.Now().UTC()
+	plan := before
+	plan.State = next
+	plan.Revision++
+	plan.UpdatedAt = now
+	updated := planUpdatedRow(row, plan, now)
+	if err := updatePlanRow(ctx, tx, updated, before.Revision); err != nil {
+		return Plan{}, err
+	}
+	if err := j.writePlanWatchHistory(ctx, tx, before, plan, action, run); err != nil {
+		return Plan{}, err
+	}
+	return plan, nil
+}
+
+func planWatchTransitionAction(from, to string) string {
+	switch {
+	case from == PlanStateActive && to == PlanStateInGrace:
+		return planActionInGrace
+	case from == PlanStateInGrace && to == PlanStateActive:
+		return planActionGraceCleared
+	case from == PlanStateTerminating && to == PlanStateActive:
+		return planActionTerminationCancelled
+	case to == PlanStateTerminating:
+		return planActionTerminating
+	default:
+		return ""
+	}
 }
 
 func (j PlanWatch) writePlanWatchHistory(ctx context.Context, tx pgx.Tx,

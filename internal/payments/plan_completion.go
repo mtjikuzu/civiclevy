@@ -41,6 +41,34 @@ func decodePlanSettled(event delivery.Event) (InstructionAnswer, bool, error) {
 	}, true, nil
 }
 
+func decodePlanUnwound(event delivery.Event) (InstructionAnswer, bool, error) {
+	var payload struct {
+		domain.PayloadSchema
+		PlanReference     string `json:"plan_reference"`
+		JournalReference  string `json:"journal_reference"`
+		AcceleratedAmount string `json:"accelerated_amount"`
+	}
+	if err := json.Unmarshal(event.Data, &payload); err != nil {
+		return InstructionAnswer{}, false, fmt.Errorf("%w: decode plan_unwound: %w",
+			domain.ErrMalformedPayload, err)
+	}
+	if err := checkAnswerSchema(payload.SchemaID, payload.SchemaVersion, SchemaPlanUnwound); err != nil {
+		return InstructionAnswer{}, false, err
+	}
+	if strings.TrimSpace(payload.PlanReference) == "" ||
+		payload.PlanReference != event.Subject ||
+		strings.TrimSpace(payload.JournalReference) == "" ||
+		strings.TrimSpace(payload.AcceleratedAmount) == "" {
+		return InstructionAnswer{}, false, domain.ErrMalformedPayload
+	}
+	return InstructionAnswer{
+		EventID: event.ID, Source: Source, Message: PlanUnwoundAction,
+		Outcome: InstructionStateAnswered, Reference: payload.PlanReference,
+		LedgerReference:   payload.JournalReference,
+		AcceleratedAmount: payload.AcceleratedAmount, Standalone: true,
+	}, true, nil
+}
+
 // PlanApplySettlementAnswer marks an active or in-grace plan completed when
 // the ledger reports its last instalment settled. Any other state stays as
 // it is so a redelivered settlement cannot move the plan again.
