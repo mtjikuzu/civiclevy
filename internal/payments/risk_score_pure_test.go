@@ -3,6 +3,8 @@ package payments
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,4 +115,85 @@ func TestRouteRefundRiskLanes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRiskFactsUnavailableErrorAndRatioLimitZeroValue(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("source unavailable")
+	err := riskFactsUnavailableError{err: cause}
+	if !strings.Contains(err.Error(), cause.Error()) || !errors.Is(err, cause) ||
+		!isRiskFactsUnavailable(err) {
+		t.Fatalf("risk facts error = %v", err)
+	}
+	var zero risk.RatioLimit
+	if zero.String() != "none" || zero.Exceeded(100, 0) {
+		t.Fatalf("zero ratio limit = %s exceeded=%t", zero.String(), zero.Exceeded(100, 0))
+	}
+}
+
+func TestRefundCreditReturnVersionsKeepsDistinctAssessmentReturns(t *testing.T) {
+	t.Parallel()
+	if got := refundCreditReturnVersions(nil); len(got) != 0 {
+		t.Fatalf("nil reservation returns = %+v", got)
+	}
+	reservation := &RefundLedgerReservation{Credits: []RefundLedgerCredit{
+		{CreditReference: "CR-1"},
+		{CreditReference: "CR-2", ReturnReference: "RET-1", Version: 1},
+		{CreditReference: "CR-3", ReturnReference: "RET-1", Version: 1},
+		{CreditReference: "CR-4", ReturnReference: "RET-1", Version: 2},
+		{CreditReference: "CR-5", ReturnReference: "RET-2", Version: 0},
+	}}
+	want := []ReturnVersionRef{
+		{ReturnReference: "RET-1", Version: 1},
+		{ReturnReference: "RET-1", Version: 2},
+	}
+	if got := refundCreditReturnVersions(reservation); !reflect.DeepEqual(got, want) {
+		t.Fatalf("credit return versions = %+v, want %+v", got, want)
+	}
+}
+
+func TestFillReturnRiskFactMapsAndRejectsMissingFacts(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	claim := RefundClaim{Reference: "RFC-1", TaxpayerReference: "TP-1", TaxType: "vat"}
+	if err := (refundClaims{}).fillReturnRiskFact(ctx, claim, 100, &risk.Facts{}); !isRiskFactsUnavailable(err) {
+		t.Fatalf("missing filing facts error = %v", err)
+	}
+	ledger := refundLedger("USD")
+	ledger.refundLedgerErr = errors.New("ledger unavailable")
+	if err := (refundClaims{ledger: ledger, filing: &stubFilingFacts{}}).fillReturnRiskFact(
+		ctx, claim, 100, &risk.Facts{}); !isRiskFactsUnavailable(err) {
+		t.Fatalf("ledger error = %v", err)
+	}
+	ledger = refundLedger("USD")
+	var facts risk.Facts
+	if err := (refundClaims{ledger: ledger, filing: &stubFilingFacts{}}).fillReturnRiskFact(
+		ctx, claim, 100, &facts); err != nil || facts.Return != nil || facts.RefundMinor != 100 {
+		t.Fatalf("no return facts = %+v, %v", facts, err)
+	}
+	ledger.refundLedger = RefundLedger{Reservation: &RefundLedgerReservation{Credits: []RefundLedgerCredit{
+		{ReturnReference: "RET-1", Version: 1},
+	}}}
+	filing := &stubFilingFacts{returnFacts: FilingReturnFacts{
+		Found: true, HasDeclaredTurnover: true, DeclaredTurnoverMinor: 300,
+		HasInputVAT: true, InputVATMinor: 20, HasOutputVAT: true, OutputVATMinor: 10,
+	}}
+	if err := (refundClaims{ledger: ledger, filing: filing}).fillReturnRiskFact(
+		ctx, claim, 400, &facts); err != nil || facts.Return == nil ||
+		*facts.Return.DeclaredTurnoverMinor != 300 || *facts.Return.InputVATMinor != 20 ||
+		*facts.Return.OutputVATMinor != 10 {
+		t.Fatalf("mapped return facts = %+v, %v", facts.Return, err)
+	}
+	if !riskRuleConfigured(testpackMust(t), risk.RuleRatioOutlier) || riskRuleConfigured(nil, risk.RuleRatioOutlier) {
+		t.Fatal("risk rule configured check failed")
+	}
+}
+
+func testpackMust(t *testing.T) *countrypack.Pack {
+	t.Helper()
+	pack, err := testpack.Default(clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pack
 }

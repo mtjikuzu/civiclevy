@@ -51,9 +51,10 @@ func parkWaitingRefund(ctx context.Context, tx pgx.Tx, request *InstructionReque
 // RefundAnswerHandlers binds claim transitions to the transaction that
 // records each Accounting reply and appends any parked instruction.
 func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.Pack,
-	registry RegistryFacts,
+	registry RegistryFacts, filing FilingFacts,
 ) map[string]InstructionAnswerHandler {
-	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry, writer: audit.NewWriter(c)}
+	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry,
+		filing: filing, writer: audit.NewWriter(c)}
 	return map[string]InstructionAnswerHandler{
 		instructionRefundApproved:                s.answerApproval,
 		paymentcontract.RefundAgencyOffsetAction: s.answerAgencyOffset,
@@ -102,9 +103,19 @@ func (s refundClaims) answerReservation(ctx context.Context, tx pgx.Tx, a Instru
 	if err := s.saveAnswer(ctx, tx, a, before, after); err != nil {
 		return err
 	}
-	if after.State == refundReserved {
-		at := s.clock.Now().UTC().Truncate(time.Microsecond)
-		return s.assessReserved(ctx, tx, after, a.EventID, at)
+	return s.finishReservation(ctx, tx, a, after)
+}
+
+func (s refundClaims) finishReservation(ctx context.Context, tx pgx.Tx,
+	answer InstructionAnswer, claim RefundClaim,
+) error {
+	if claim.State != refundReserved {
+		return nil
+	}
+	at := s.clock.Now().UTC().Truncate(time.Microsecond)
+	err := s.assessReserved(ctx, tx, claim, answer.EventID, at)
+	if err != nil && !isRiskFactsUnavailable(err) {
+		return err
 	}
 	return nil
 }

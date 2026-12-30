@@ -11,14 +11,19 @@ import (
 
 var _ payments.FilingFacts = (*FilingFacts)(nil)
 
-// FilingFacts adapts Filing's published obligations for Payments.
+// FilingFacts adapts Filing's published obligations and return facts for
+// Payments.
 type FilingFacts struct {
-	query *filing.OutstandingReturnsQuery
+	query   *filing.OutstandingReturnsQuery
+	returns *filing.ReturnFactsQuery
 }
 
 // NewFilingFacts builds the filing facts adapter from Filing's runtime store.
 func NewFilingFacts(st *store.Store) *FilingFacts {
-	return &FilingFacts{query: &filing.OutstandingReturnsQuery{Store: st}}
+	return &FilingFacts{
+		query:   &filing.OutstandingReturnsQuery{Store: st},
+		returns: &filing.ReturnFactsQuery{Store: st},
+	}
 }
 
 // OutstandingReturns lists the obligations due on or before query.Through that
@@ -45,4 +50,44 @@ func paymentsOutstandingReturns(items []filing.OutstandingReturn) []payments.Out
 		out = append(out, payments.OutstandingReturn(item))
 	}
 	return out
+}
+
+// ReturnFacts returns the declared turnover and VAT of every distinct return
+// version in query.Returns, summed in minor units. A missing form field is
+// reported as absent instead of zero.
+func (f *FilingFacts) ReturnFacts(ctx context.Context,
+	query payments.FilingReturnQuery,
+) (payments.FilingReturnFacts, error) {
+	if err := ctx.Err(); err != nil {
+		return payments.FilingReturnFacts{}, err
+	}
+	if f == nil || f.returns == nil {
+		return payments.FilingReturnFacts{}, errors.New("filing facts returns unavailable")
+	}
+	var out payments.FilingReturnFacts
+	seen := make(map[payments.ReturnVersionRef]bool, len(query.Returns))
+	for _, ref := range query.Returns {
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		facts, err := f.returns.ReturnVersionFacts(ctx, query.Taxpayer, query.TaxType,
+			ref.ReturnReference, ref.Version)
+		if err != nil {
+			return payments.FilingReturnFacts{}, err
+		}
+		out.Found = true
+		addReturnMinor(&out.DeclaredTurnoverMinor, &out.HasDeclaredTurnover, facts.DeclaredTurnoverMinor)
+		addReturnMinor(&out.InputVATMinor, &out.HasInputVAT, facts.InputVATMinor)
+		addReturnMinor(&out.OutputVATMinor, &out.HasOutputVAT, facts.OutputVATMinor)
+	}
+	return out, nil
+}
+
+func addReturnMinor(total *int64, present *bool, value *int64) {
+	if value == nil {
+		return
+	}
+	*total += *value
+	*present = true
 }

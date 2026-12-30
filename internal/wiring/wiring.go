@@ -81,6 +81,9 @@ type Services struct {
 	PaymentsJobs *paymentsmodule.JobService
 	// AssessmentRefunds runs the daily assessment intake against the ledger.
 	AssessmentRefunds paymentsmodule.AssessmentRefunds
+	// RefundRiskScoring retries scoring for reserved claims whose filing facts
+	// were unavailable at reservation.
+	RefundRiskScoring paymentsmodule.RefundRiskScoring
 	// PaymentsStore is the Payments module's schema store when supplied.
 	PaymentsStore *store.Store
 }
@@ -389,6 +392,11 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		PaymentsStore:       config.paymentsStore,
 		AssessmentRefunds: paymentsmodule.AssessmentRefunds{
 			Store: config.paymentsStore, Pack: pack, Clock: c, Ledger: NewLedgerFacts(config.accountingStore, pack),
+		},
+		RefundRiskScoring: paymentsmodule.RefundRiskScoring{
+			Store: config.paymentsStore, Pack: pack, Clock: c,
+			Ledger: NewLedgerFacts(config.accountingStore, pack), Registry: registryFacts,
+			Filing: NewFilingFacts(config.filingStore),
 		},
 	}, nil
 }

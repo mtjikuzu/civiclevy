@@ -151,10 +151,21 @@ type RefundLedger struct {
 	Payable         *RefundLedgerPayable     `json:"payable,omitempty"`
 }
 
-// RefundLedgerReservation is the credit reserved for a refund reference.
+// RefundLedgerReservation is the credit reserved for a refund reference and
+// the reserved credit lots behind it.
 type RefundLedgerReservation struct {
-	Amount string `json:"amount"`
-	State  string `json:"state"`
+	Amount  string               `json:"amount"`
+	State   string               `json:"state"`
+	Credits []RefundLedgerCredit `json:"credits,omitempty"`
+}
+
+// RefundLedgerCredit is one credit lot reserved for a refund reference. An
+// assessment credit names the return version it was posted from.
+type RefundLedgerCredit struct {
+	CreditReference string `json:"credit_reference"`
+	Amount          string `json:"amount"`
+	ReturnReference string `json:"return_reference,omitempty"`
+	Version         int    `json:"version,omitempty"`
 }
 
 // RefundLedgerSetOff is one liability the refund's set-off cleared and the

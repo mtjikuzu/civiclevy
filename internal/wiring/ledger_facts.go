@@ -207,6 +207,12 @@ func paymentsRefundLedger(ledger accounting.RefundLedger) payments.RefundLedger 
 		out.Reservation = &payments.RefundLedgerReservation{
 			Amount: ledger.Reservation.Amount, State: ledger.Reservation.State,
 		}
+		for _, credit := range ledger.Reservation.Credits {
+			out.Reservation.Credits = append(out.Reservation.Credits, payments.RefundLedgerCredit{
+				CreditReference: credit.CreditReference, Amount: credit.Amount,
+				ReturnReference: credit.ReturnReference, Version: credit.Version,
+			})
+		}
 	}
 	for _, setOff := range ledger.SetOffs {
 		out.SetOffs = append(out.SetOffs, payments.RefundLedgerSetOff{

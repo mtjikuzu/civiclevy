@@ -23,6 +23,7 @@ type refundClaims struct {
 	clock    clock.Clock
 	registry RegistryFacts
 	ledger   LedgerFacts
+	filing   FilingFacts
 	writer   *audit.Writer
 }
 
