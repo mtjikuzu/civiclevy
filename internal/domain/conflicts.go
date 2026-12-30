@@ -229,6 +229,7 @@ const (
 	ReasonWriteOffAlreadyReinstated Code = "write_off_already_reinstated"
 	ReasonModeSunset                Code = "mode_sunset"
 	ReasonPaymentReferenceConflict  Code = "payment_reference_conflict"
+	ReasonPaymentAlreadyCleared     Code = "payment_already_cleared"
 	ReasonTillAlreadyOpen           Code = "till_already_open"
 	ReasonCashierHasOpenTill        Code = "cashier_has_open_till"
 	ReasonDepartureOutsideWindow    Code = "departure_outside_window"
@@ -350,7 +351,7 @@ func AllConflictReasons() []Code {
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
-		ReasonPaymentReferenceConflict, ReasonBackfillIncomplete,
+		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonBackfillIncomplete,
 		ReasonPaymentReferenceExpired, ReasonOrderClosed,
 	}
 }

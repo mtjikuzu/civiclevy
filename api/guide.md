@@ -484,6 +484,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `family_already_real`
 - `family_not_switched`
 - `payment_reference_conflict`
+- `payment_already_cleared`
 - `backfill_incomplete`
 - `journal_lock_active`
 - `statement_already_loaded`
@@ -2220,14 +2221,22 @@ Payments records one payment as `received` under a single arrival identity:
 either a provider and its reference, or a bank account and its entry
 reference. The same identity with the same content returns the first payment;
 the same identity with different content answers `409 payment_reference_conflict`.
-A payment records its channel, bank account, value day, amount and payer
-reference. A malformed or non-positive amount answers `422 amount_invalid` at
-`/amount`, a malformed value day answers `422 invalid_date` at `/value_on`,
-and a value day after today answers `422 value_day_in_future` at `/value_on`.
-Recording a payment that is only `received` publishes no evidence to the
-outbox. `GET /api/v1/payments/{payment}` reads one payment; Payments staff
-roles may read it, an unknown reference answers `404` with `not_found`, and
-other authenticated callers receive `403` with `role_missing`.
+A payment records its channel, bank account, value day, amount, payer
+reference and optional payment reference number for the order it settles. A
+malformed or non-positive amount answers `422 amount_invalid` at `/amount`, a
+malformed value day answers `422 invalid_date` at `/value_on`, and a value day
+after today answers `422 value_day_in_future` at `/value_on`. Recording a
+payment that is only `received` publishes no evidence to the outbox.
+
+Clearing moves a payment to `cleared` once. It splits the amount across the
+matched order's lines, sends one `payment_cleared` per part with the bank value
+day, names the account for any overpayment, and sends one untargeted part when
+no order matches. Each part's evidence reference is the recorded payment
+reference and its part number. Repeating a clearance sends nothing new and
+returns the cleared payment. An intake may also record a payment as cleared in
+one step. `GET /api/v1/payments/{payment}` reads one payment; Payments staff roles may
+read it, an unknown reference answers `404` with `not_found`, and other
+authenticated callers receive `403` with `role_missing`.
 
 ## Cashier sessions
 

@@ -14,10 +14,12 @@ import (
 const (
 	PaymentPath          = "/api/v1/payments/{payment}"
 	PaymentStateReceived = "received"
+	PaymentStateCleared  = "cleared"
 
 	paymentTargetKind      = "payment"
 	paymentPurpose         = "payment"
 	paymentReceivedAction  = "payment_received"
+	paymentClearedAction   = "payment_cleared"
 	paymentReferencePrefix = "payment-"
 
 	paymentIdentityProvider = "provider"
@@ -56,14 +58,17 @@ type RecordPaymentRequest struct {
 	ValueOn           string `json:"value_on"`
 	Amount            string `json:"amount"`
 	PayerReference    string `json:"payer_reference"`
+	PaymentReference  string `json:"payment_reference,omitempty"`
 	Provider          string `json:"provider,omitempty"`
 	ProviderReference string `json:"provider_reference,omitempty"`
 	EntryReference    string `json:"entry_reference,omitempty"`
+	Cleared           bool   `json:"cleared,omitempty"`
 }
 
 // Payment is one recorded payment and the arrival identity it carries.
 type Payment struct {
 	Reference         string    `json:"reference"`
+	PaymentReference  string    `json:"payment_reference"`
 	State             string    `json:"state"`
 	Channel           string    `json:"channel"`
 	BankAccount       string    `json:"bank_account"`
@@ -106,6 +111,7 @@ type paymentValue struct {
 	BankAccount      string
 	ValueOn          string
 	PayerReference   string
+	PaymentReference string
 	Currency         string
 	PackVersion      string
 	AmountMinor      int64
@@ -119,6 +125,7 @@ func normalizeRecordPayment(req RecordPaymentRequest) RecordPaymentRequest {
 	req.ValueOn = strings.TrimSpace(req.ValueOn)
 	req.Amount = strings.TrimSpace(req.Amount)
 	req.PayerReference = strings.TrimSpace(req.PayerReference)
+	req.PaymentReference = strings.TrimSpace(req.PaymentReference)
 	req.Provider = strings.TrimSpace(req.Provider)
 	req.ProviderReference = strings.TrimSpace(req.ProviderReference)
 	req.EntryReference = strings.TrimSpace(req.EntryReference)
@@ -140,8 +147,8 @@ func paymentValueFor(pack *countrypack.Pack, today string, req RecordPaymentRequ
 	}
 	return paymentValue{
 		Channel: req.Channel, BankAccount: req.BankAccount, ValueOn: req.ValueOn,
-		PayerReference: req.PayerReference, Currency: pack.Currency,
-		PackVersion: pack.Edition, AmountMinor: amountMinor,
+		PayerReference: req.PayerReference, PaymentReference: req.PaymentReference,
+		Currency: pack.Currency, PackVersion: pack.Edition, AmountMinor: amountMinor,
 		FractionalDigits: pack.FractionalDigits, Identity: identity,
 	}, nil
 }
@@ -252,7 +259,8 @@ func paymentView(row storedPayment) (Payment, error) {
 		return Payment{}, err
 	}
 	return Payment{
-		Reference: row.Reference, State: row.State, Channel: row.Channel,
+		Reference: row.Reference, PaymentReference: row.PaymentReference,
+		State: row.State, Channel: row.Channel,
 		BankAccount: row.BankAccount, ValueOn: row.ValueOn, Amount: money.String(),
 		Currency: row.Currency, PayerReference: row.PayerReference,
 		Provider: row.Part.Provider, ProviderReference: row.Part.ProviderReference,
@@ -268,6 +276,7 @@ func (row storedPayment) matches(value paymentValue) bool {
 		row.AmountMinor == value.AmountMinor &&
 		row.Currency == value.Currency &&
 		row.PayerReference == value.PayerReference &&
+		row.PaymentReference == value.PaymentReference &&
 		row.Part.matches(value.Identity)
 }
 
@@ -286,7 +295,7 @@ func (part storedPaymentPart) matches(identity paymentIdentity) bool {
 func paymentChangedFields(identity paymentIdentity) []string {
 	fields := []string{
 		paymentFieldState, "channel", "bank_account", paymentFieldValueOn,
-		paymentFieldAmount, "payer_reference",
+		paymentFieldAmount, "payer_reference", "payment_reference",
 	}
 	if identity.Kind == paymentIdentityProvider {
 		return append(fields, "provider", "provider_reference")

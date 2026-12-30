@@ -61,6 +61,9 @@ func (s *PaymentService) Record(ctx context.Context, actor auth.Principal,
 	if len(issues) > 0 {
 		return Payment{}, newFieldValidationError(issues...)
 	}
+	cmd := paymentCommand{
+		actor: actor, requestID: requestID, now: now, value: value, cleared: req.Cleared,
+	}
 	var result Payment
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if err := lockPaymentIdentity(ctx, tx, value.Identity.lockKey()); err != nil {
@@ -71,14 +74,9 @@ func (s *PaymentService) Record(ctx context.Context, actor auth.Principal,
 			return err
 		}
 		if found {
-			if !existing.matches(value) {
-				return domain.NewConflict(domain.ReasonPaymentReferenceConflict,
-					value.Identity.conflictPointer(), paymentConflictDetail)
-			}
-			result, err = paymentView(existing)
-			return err
+			return s.useExistingPayment(ctx, tx, cmd, existing, &result)
 		}
-		return s.insertReceivedPayment(ctx, tx, actor, requestID, value, now, &result)
+		return s.insertPayment(ctx, tx, cmd, &result)
 	})
 	if err != nil {
 		return Payment{}, err
@@ -86,24 +84,74 @@ func (s *PaymentService) Record(ctx context.Context, actor auth.Principal,
 	return result, nil
 }
 
-func (s *PaymentService) insertReceivedPayment(ctx context.Context, tx pgx.Tx,
-	actor auth.Principal, requestID string, value paymentValue, now time.Time,
-	result *Payment,
+func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
+	cmd paymentCommand, existing storedPayment, result *Payment,
 ) error {
-	row := storedPayment{
-		Reference: newPaymentReference(), State: PaymentStateReceived,
-		Channel: value.Channel, BankAccount: value.BankAccount, ValueOn: value.ValueOn,
-		AmountMinor: value.AmountMinor, Currency: value.Currency,
-		FractionalDigits: value.FractionalDigits, PayerReference: value.PayerReference,
-		PackVersion: value.PackVersion, Revision: 1, CreatedAt: now, UpdatedAt: now,
+	if !existing.matches(cmd.value) {
+		return domain.NewConflict(domain.ReasonPaymentReferenceConflict,
+			cmd.value.Identity.conflictPointer(), paymentConflictDetail)
 	}
-	part := paymentPartFor(row.Reference, value, now)
+	if cmd.cleared && existing.State != PaymentStateCleared {
+		locked, found, err := lockPaymentByReference(ctx, tx, existing.Reference)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return domain.ErrNotFound
+		}
+		view, err := s.clearPaymentTx(ctx, tx, locked,
+			clearCommand{actor: cmd.actor, requestID: cmd.requestID, now: cmd.now})
+		if err != nil {
+			return err
+		}
+		*result = view
+		return nil
+	}
+	view, err := paymentView(existing)
+	if err != nil {
+		return err
+	}
+	*result = view
+	return nil
+}
+
+type paymentCommand struct {
+	actor     auth.Principal
+	requestID string
+	now       time.Time
+	value     paymentValue
+	cleared   bool
+}
+
+func (s *PaymentService) insertPayment(ctx context.Context, tx pgx.Tx,
+	cmd paymentCommand, result *Payment,
+) error {
+	state := PaymentStateReceived
+	action := paymentReceivedAction
+	if cmd.cleared {
+		state = PaymentStateCleared
+		action = paymentClearedAction
+	}
+	row := storedPayment{
+		Reference: newPaymentReference(), PaymentReference: cmd.value.PaymentReference,
+		State: state, Channel: cmd.value.Channel, BankAccount: cmd.value.BankAccount,
+		ValueOn: cmd.value.ValueOn, AmountMinor: cmd.value.AmountMinor,
+		Currency: cmd.value.Currency, FractionalDigits: cmd.value.FractionalDigits,
+		PayerReference: cmd.value.PayerReference, PackVersion: cmd.value.PackVersion,
+		Revision: 1, CreatedAt: cmd.now, UpdatedAt: cmd.now,
+	}
+	part := paymentPartFor(row.Reference, cmd.value, cmd.now)
 	row.Part = part
 	if err := insertPayment(ctx, tx, row); err != nil {
 		return err
 	}
 	if err := insertPaymentPart(ctx, tx, part); err != nil {
 		return err
+	}
+	if cmd.cleared {
+		if err := s.sendClearedEvidence(ctx, tx, row, cmd.now); err != nil {
+			return err
+		}
 	}
 	view, err := paymentView(row)
 	if err != nil {
@@ -113,11 +161,11 @@ func (s *PaymentService) insertReceivedPayment(ctx context.Context, tx pgx.Tx,
 	return WriteHistory(ctx, tx, s.writer, HistoryChange{
 		Record: audit.HistoryRecord{
 			Target: row.Reference, TargetKind: paymentTargetKind,
-			TargetRevision: row.Revision, Action: paymentReceivedAction,
-			Actor: actor.ID, Office: string(actor.Office), Outcome: audit.OutcomeSuccess,
-			NextState: row.State, ChangedFields: paymentChangedFields(value.Identity),
-			Purpose: paymentPurpose, BasisReference: value.PackVersion,
-			Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
+			TargetRevision: row.Revision, Action: action,
+			Actor: cmd.actor.ID, Office: string(cmd.actor.Office), Outcome: audit.OutcomeSuccess,
+			NextState: row.State, ChangedFields: paymentChangedFields(cmd.value.Identity),
+			Purpose: paymentPurpose, BasisReference: cmd.value.PackVersion,
+			Channel: channelForPaymentActor(cmd.actor), CorrelationReference: cmd.requestID,
 		},
 		After: view,
 	})

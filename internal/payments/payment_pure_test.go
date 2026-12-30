@@ -143,10 +143,12 @@ func TestPaymentIdentityHelpers(t *testing.T) {
 		provider.conflictPointer() != paymentProviderRefPointer {
 		t.Fatalf("conflict pointers = %q / %q", bank.conflictPointer(), provider.conflictPointer())
 	}
-	if fields := paymentChangedFields(provider); len(fields) != 8 || fields[6] != "provider" {
+	if fields := paymentChangedFields(provider); len(fields) != 9 || fields[6] != "payment_reference" ||
+		fields[7] != "provider" {
 		t.Fatalf("provider fields = %v", fields)
 	}
-	if fields := paymentChangedFields(bank); len(fields) != 7 || fields[6] != "entry_reference" {
+	if fields := paymentChangedFields(bank); len(fields) != 8 || fields[6] != "payment_reference" ||
+		fields[7] != "entry_reference" {
 		t.Fatalf("bank fields = %v", fields)
 	}
 	if ref := newPaymentReference(); !strings.HasPrefix(ref, paymentReferencePrefix) ||
@@ -194,6 +196,7 @@ func assertPaymentMismatch(t *testing.T, row storedPayment, value paymentValue) 
 		func(r *storedPayment) { r.AmountMinor++ },
 		func(r *storedPayment) { r.Currency = paymentTestOther },
 		func(r *storedPayment) { r.PayerReference = paymentTestOther },
+		func(r *storedPayment) { r.PaymentReference = paymentTestOther },
 		func(r *storedPayment) { r.Part.Provider = paymentTestOther },
 		func(r *storedPayment) { r.Part.ProviderReference = paymentTestOther },
 		func(r *storedPayment) { r.Part.Kind = paymentIdentityBank },

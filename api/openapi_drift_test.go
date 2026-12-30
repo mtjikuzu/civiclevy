@@ -1228,7 +1228,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.RefundClaimStateWithdrawn, paymentsmodule.RefundClaimStateRejected,
 		paymentsmodule.RefundClaimStateSettledBySetOff, paymentsmodule.RefundClaimStateAwaitingFunding,
 	})
-	assertEnum(t, spec, "Payment", "state", []string{paymentsmodule.PaymentStateReceived})
+	assertEnum(t, spec, "Payment", "state", []string{paymentsmodule.PaymentStateReceived, paymentsmodule.PaymentStateCleared})
 	assertEnum(t, spec, tillSessionSchema, "state", []string{
 		string(paymentsmodule.TillSessionStatePrepared), string(paymentsmodule.TillSessionStateOpen),
 		string(paymentsmodule.TillSessionStateSuspended),
