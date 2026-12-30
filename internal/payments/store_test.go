@@ -85,6 +85,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00100_payment_initiation.sql",
 		"00101_payment_receipt.sql",
 		"00102_unmatched_bank_line.sql",
+		"00103_payment_problem_report.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -120,8 +121,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 102 {
-			t.Fatalf("payments version = %d, want 102", version)
+		if version := schemaVersion(t, st); version != 103 {
+			t.Fatalf("payments version = %d, want 103", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -403,6 +404,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.receipt", "INSERT", true},
 		{"payments.receipt", "UPDATE", false},
 		{"payments.receipt", "DELETE", false},
+		{"payments.payment_problem_report", "SELECT", true},
+		{"payments.payment_problem_report", "INSERT", true},
+		{"payments.payment_problem_report", "UPDATE", true},
+		{"payments.payment_problem_report", "DELETE", false},
 		{"payments.refund_interest_notice", "SELECT", true},
 		{"payments.refund_interest_notice", "INSERT", true},
 		{"payments.refund_interest_notice", "UPDATE", false},
@@ -570,8 +575,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 102 {
-		t.Fatalf("module version = %d, want 102", version)
+	if version := schemaVersion(t, module); version != 103 {
+		t.Fatalf("module version = %d, want 103", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

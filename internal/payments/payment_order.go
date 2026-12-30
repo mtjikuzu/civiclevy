@@ -35,6 +35,7 @@ const (
 	PaymentOrderIssuedAction      = "payment_order_issued"
 	PaymentOrderCancelledAction   = "payment_order_cancelled"
 	PaymentOrderExpiredAction     = "payment_order_expired"
+	paymentOrderReopenedAction    = "payment_order_reopened"
 	PaymentOrderIssuedType        = paymentcontract.TypePrefix + PaymentOrderIssuedAction
 	SchemaPaymentOrderIssued      = "PaymentOrderIssued"
 	paymentOrderNumberPadding     = "%05d"

@@ -635,14 +635,20 @@ type PaymentOutcomeConsumer struct {
 	clock     clock.Clock
 	signer    PaymentReceiptSigner
 	taxpayers PaymentReceiptTaxpayers
+	writer    *audit.Writer
 }
 
 // NewPaymentOutcomeConsumer builds a consumer over the Payments store.
 func NewPaymentOutcomeConsumer(db *Store, pack *countrypack.Pack, c clock.Clock,
 	signer PaymentReceiptSigner, taxpayers PaymentReceiptTaxpayers,
 ) *PaymentOutcomeConsumer {
+	var writer *audit.Writer
+	if c != nil {
+		writer = audit.NewWriter(c)
+	}
 	return &PaymentOutcomeConsumer{
 		db: db, pack: pack, clock: c, signer: signer, taxpayers: taxpayers,
+		writer: writer,
 	}
 }
 
@@ -658,13 +664,15 @@ func (c *PaymentOutcomeConsumer) Consume(ctx context.Context, event delivery.Eve
 	now := c.clock.Now().UTC()
 	switch action {
 	case PaymentReversedAction:
-		return c.consumeReversed(ctx, event, now)
+		return c.consumePaymentReversed(ctx, event, now)
 	case PaymentAllocatedAction:
 		return c.consumeAllocated(ctx, event, now)
 	case PaymentHeldInSuspenseAction:
 		return c.consumeHeld(ctx, event, now)
 	case SuspenseClearedAction:
 		return c.consumeSuspenseCleared(ctx, event, now)
+	case paymentProblemClosedAction:
+		return c.consumeProblemClosed(ctx, event, now)
 	default:
 		return malformed("unsupported ledger outcome %q", event.Type)
 	}
@@ -718,7 +726,7 @@ func (c *PaymentOutcomeConsumer) consumeSuspenseCleared(ctx context.Context,
 	})
 }
 
-func (c *PaymentOutcomeConsumer) consumeReversed(ctx context.Context,
+func (c *PaymentOutcomeConsumer) consumePaymentReversed(ctx context.Context,
 	event delivery.Event, now time.Time,
 ) error {
 	data, err := decodePaymentReversed(event)
@@ -730,14 +738,7 @@ func (c *PaymentOutcomeConsumer) consumeReversed(ctx context.Context,
 		at = now
 	}
 	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `UPDATE payments.payment_part_outcome
-			SET reversal_journal=$2, updated_at=$3, revision=revision+1
-			WHERE reference=$1 AND reversal_journal IS NULL`,
-			data.PaymentReference, data.JournalReference, now)
-		if err != nil {
-			return err
-		}
-		return c.applyReversedOutcome(ctx, tx, event.ID, data, at)
+		return c.applyPaymentReversed(ctx, tx, event.ID, data, at)
 	})
 }
 
@@ -830,53 +831,6 @@ func (c *PaymentOutcomeConsumer) applySuspenseClearedOutcome(ctx context.Context
 		}
 	}
 	return c.issueReceipt(ctx, tx, existing.PaymentReference, at)
-}
-
-func (c *PaymentOutcomeConsumer) applyReversedOutcome(ctx context.Context, tx pgx.Tx,
-	eventID string, data paymentReversedEvent, at time.Time,
-) error {
-	existing, found, err := lockPartOutcomeByReference(ctx, tx, data.PaymentReference)
-	if err != nil {
-		return err
-	}
-	paymentReference := data.PaymentReference
-	if found {
-		paymentReference = existing.PaymentReference
-	}
-	row, found, err := lockPaymentByReference(ctx, tx, paymentReference)
-	if err != nil || !found {
-		return err
-	}
-	if row.State == PaymentStateReversed {
-		return nil
-	}
-	if row.State != PaymentStateCleared {
-		return malformed("payment %s is not cleared and cannot be reversed", row.Reference)
-	}
-	before, err := paymentView(row)
-	if err != nil {
-		return err
-	}
-	reversedOn := countrypack.StatutoryDay(c.pack, at)
-	if err := markPaymentReversed(ctx, tx, row, reversedOn, at); err != nil {
-		return err
-	}
-	after := before
-	after.State = PaymentStateReversed
-	after.Revision = row.Revision + 1
-	after.UpdatedAt = at.UTC()
-	return WriteHistory(ctx, tx, audit.NewWriter(clock.NewFixedClock(at)), HistoryChange{
-		Record: audit.HistoryRecord{
-			Target: row.Reference, TargetKind: paymentTargetKind,
-			TargetRevision: row.Revision, PreviousRevision: row.Revision - 1,
-			Action: paymentReceiptReversedAction, Actor: domain.PrincipalID(Source),
-			Channel: audit.ChannelService, PreviousState: before.State,
-			NextState: after.State, ChangedFields: []string{paymentFieldState, paymentReceiptReversedField},
-			Purpose: paymentPurpose, BasisReference: row.PackVersion,
-			CorrelationReference: eventID,
-		},
-		Before: before, After: after,
-	})
 }
 
 func markPaymentReversed(ctx context.Context, tx pgx.Tx, row storedPayment, reversedOn string,

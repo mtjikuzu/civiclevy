@@ -56,15 +56,17 @@ func (q BankStatementLinesQuery) validate(account string, afterLineID int64) err
 // BookedLine is a signed statement entry. Batch marks a total whose children
 // carry the individual transfers.
 type BookedLine struct {
-	ID                int64
-	Kind              string
-	EntryReference    string
-	ValueOn           string
-	AmountMinor       int64
-	ReferenceText     string
-	CreditorReference string
-	Returned          bool
-	Batch             bool
+	ID                     int64
+	Kind                   string
+	EntryReference         string
+	ValueOn                string
+	AmountMinor            int64
+	ReferenceText          string
+	CreditorReference      string
+	ReturnReasonCode       string
+	OriginalEntryReference string
+	Returned               bool
+	Batch                  bool
 }
 
 // BookedLines reads a bounded page of final statement entries in line id order.
@@ -99,7 +101,8 @@ func (q BankStatementLinesQuery) reportPage(ctx context.Context, account string,
 			ORDER BY id LIMIT 100
 		)
 		SELECT r.id, r.kind, l.entry_reference, r.value_on, r.amount_minor,
-			l.reference_text, l.creditor_reference,
+			l.reference_text, l.creditor_reference, l.return_reason_code,
+			l.original_entry_reference,
 			length(l.return_reason_code || l.original_entry_reference || l.original_end_to_end_reference) > 0,
 			EXISTS (SELECT FROM bank_statement_line child WHERE child.parent_line_id = l.id)
 		FROM reports r JOIN bank_statement_line l ON l.id = r.line_id

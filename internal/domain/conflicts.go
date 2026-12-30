@@ -243,6 +243,7 @@ const (
 	ReasonPaymentReferenceConflict  Code = "payment_reference_conflict"
 	ReasonPaymentAlreadyCleared     Code = "payment_already_cleared"
 	ReasonReceiptNotReady           Code = "receipt_not_ready"
+	ReasonPaymentNotCleared         Code = "payment_not_cleared"
 	ReasonTillAlreadyOpen           Code = "till_already_open"
 	ReasonCashierHasOpenTill        Code = "cashier_has_open_till"
 	ReasonTillNotOpen               Code = "till_not_open"
@@ -369,7 +370,8 @@ func AllConflictReasons() []Code {
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
-		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonReceiptNotReady, ReasonBackfillIncomplete,
+		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonReceiptNotReady,
+		ReasonPaymentNotCleared, ReasonBackfillIncomplete,
 		ReasonPaymentReferenceExpired, ReasonOrderClosed, ReasonChannelNotInEffect,
 	}
 }

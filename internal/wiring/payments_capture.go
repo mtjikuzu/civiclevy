@@ -36,5 +36,6 @@ func paymentRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 		server.WithRoute(paymentsmodule.PaymentChannelsPath, channels),
 		server.WithRoute(paymentsmodule.PaymentReceiptPath, receiptHandler),
 		server.WithPublicRoute(paymentsmodule.PaymentReceiptVerificationPath, receiptHandler),
+		server.WithRoute(paymentsmodule.PaymentProblemReportPath, handler),
 	}
 }

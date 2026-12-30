@@ -24,6 +24,9 @@ const (
 	PayoutAccountChangedAction  = "payout_account_changed"
 	PayoutAccountChangedType    = paymentcontract.TypePrefix + PayoutAccountChangedAction
 	SchemaPayoutAccountChanged  = "PayoutAccountChanged"
+	PaymentReturnNotifiedAction = "payment_return_notified"
+	PaymentReturnNotifiedType   = paymentcontract.TypePrefix + PaymentReturnNotifiedAction
+	SchemaPaymentReturnNotified = "PaymentReturnNotified"
 )
 
 // PayoutAccountRequired asks the owner to register a verified refund destination.
@@ -59,6 +62,19 @@ type PaymentReceipted struct {
 
 // Subject orders receipt notices by receipt reference.
 func (p PaymentReceipted) Subject() string { return p.ReceiptReference }
+
+// PaymentReturnNotified announces that every part of a cleared payment was
+// reversed after its returned entry and problem reports were verified.
+type PaymentReturnNotified struct {
+	SchemaID         string `json:"schema_id"`
+	SchemaVersion    int    `json:"schema_version"`
+	PaymentReference string `json:"payment_reference"`
+	Class            string `json:"class"`
+	SourceParty      string `json:"source_party"`
+}
+
+// Subject orders return notices by payment reference.
+func (p PaymentReturnNotified) Subject() string { return p.PaymentReference }
 
 // Target identifies an account or gives more specific allocation instructions.
 type Target = paymentcontract.Target

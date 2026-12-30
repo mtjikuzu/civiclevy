@@ -10,15 +10,17 @@ import (
 
 // StatementLine carries a reported entry and its remittance details.
 type StatementLine struct {
-	ID                int64
-	Kind              string
-	EntryReference    string
-	ValueOn           string
-	AmountMinor       int64
-	ReferenceText     string
-	CreditorReference string
-	Returned          bool
-	Batch             bool
+	ID                     int64
+	Kind                   string
+	EntryReference         string
+	ValueOn                string
+	AmountMinor            int64
+	ReferenceText          string
+	CreditorReference      string
+	ReturnReasonCode       string
+	OriginalEntryReference string
+	Returned               bool
+	Batch                  bool
 }
 
 const (

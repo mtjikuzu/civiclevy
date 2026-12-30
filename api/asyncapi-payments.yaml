@@ -23,6 +23,8 @@ x-catalogue:
     - '#/channels/payments/messages/payout_account_required'
   payment_receipted:
     - '#/channels/payments/messages/payment_receipted'
+  payment_return_notified:
+    - '#/channels/payments/messages/payment_return_notified'
   payment_order_issued:
     - '#/channels/payments/messages/payment_order_issued'
   refund_audit_referred:
@@ -141,6 +143,10 @@ channels:
         x-notice-family: payment_receipted
         x-notice-fields: [receipt_reference]
         payload: {$ref: '#/components/schemas/PaymentReceipted'}
+      payment_return_notified:
+        summary: Payments reversed a cleared payment after its returned entry and every part was reversed. The subject is the recorded payment reference.
+        x-actions: [payment_return_notified]
+        payload: {$ref: '#/components/schemas/PaymentReturnNotified'}
       payment_order_issued:
         summary: Payments issued a standing order for an open liability. The subject is the payment reference.
         x-actions: [payment_order_issued]
@@ -355,6 +361,7 @@ components:
             - {$ref: '#/components/schemas/PaymentCleared'}
             - {$ref: '#/components/schemas/TouristClaimIssued'}
             - {$ref: '#/components/schemas/PaymentReceipted'}
+            - {$ref: '#/components/schemas/PaymentReturnNotified'}
             - {$ref: '#/components/schemas/PaymentOrderIssued'}
             - {$ref: '#/components/schemas/RefundAuditReferred'}
             - {$ref: '#/components/schemas/RefundAuditSampled'}
@@ -764,6 +771,16 @@ components:
         amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive decimal string at the pack scale.}
         currency: {type: string, minLength: 1}
         value_date: {type: string, format: date}
+    PaymentReturnNotified:
+      type: object
+      description: A cleared payment whose returned entry was reported and whose every cleared part the ledger reversed. The subject is the recorded payment reference.
+      required: [schema_id, schema_version, payment_reference, class, source_party]
+      properties:
+        schema_id: {type: string, const: PaymentReturnNotified}
+        schema_version: {type: integer, const: 1}
+        payment_reference: {type: string, minLength: 1}
+        class: {type: string, enum: [dishonoured, unclaimed, written_back, fraudulent]}
+        source_party: {type: string, enum: [authority, taxpayer]}
     PaymentOrderIssued:
       type: object
       description: A standing payment order issued for an open liability, with its open amount by component and due date.

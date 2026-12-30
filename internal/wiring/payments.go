@@ -58,6 +58,7 @@ var paymentsOutboxActions = map[string]struct{}{
 	paymentsmodule.PlanInGraceAction:            {},
 	paymentsmodule.PlanReducedAction:            {},
 	paymentsmodule.PlanDefaultedAction:          {},
+	paymentsmodule.PaymentReturnNotifiedAction:  {},
 }
 
 func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {

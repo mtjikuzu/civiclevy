@@ -956,6 +956,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PayPaymentOrderRequest":                {reflect.TypeOf(paymentsmodule.PayPaymentOrderRequest{}), []string{"channel", "bank_account", "value_date"}},
 		"CancelPaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CancelPaymentOrderRequest{}), []string{"reason"}},
 		"PaymentCancellationRequest":            {reflect.TypeOf(paymentsmodule.PaymentCancellationRequest{}), []string{"reason"}},
+		"PaymentProblemReportRequest":           {reflect.TypeOf(paymentsmodule.PaymentProblemReportRequest{}), []string{"class", "source_party"}},
 		"PlanRequest":                           {reflect.TypeOf(paymentsmodule.PlanRequest{}), []string{"track", "instalments", "method", "down_payment"}},
 		"PlanSubmissionRequest":                 {reflect.TypeOf(paymentsmodule.PlanSubmissionRequest{}), nil},
 		"PlanDecisionRequest":                   {reflect.TypeOf(paymentsmodule.PlanDecisionRequest{}), []string{"decision"}},
@@ -1317,7 +1318,8 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, "Payment", "state", []string{
 		paymentsmodule.PaymentStateReceived, paymentsmodule.PaymentStateCleared,
-		paymentsmodule.PaymentStateCancelled, paymentsmodule.PaymentStateReversed,
+		paymentsmodule.PaymentStateCancelled, paymentsmodule.PaymentStateReturnReported,
+		paymentsmodule.PaymentStateReversed,
 	})
 	assertEnum(t, spec, "PaymentChannel", "state", []string{
 		countrypack.PaymentChannelStateInEffect,

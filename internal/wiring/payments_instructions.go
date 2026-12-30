@@ -70,6 +70,10 @@ func paymentsLedgerOutcomeDestination(st *store.Store, pack *countrypack.Pack,
 				Source:    accountingcontract.SourceName,
 				EventType: accountingcontract.EventType(paymentsmodule.PaymentReversedAction),
 			},
+			{
+				Source:    accountingcontract.SourceName,
+				EventType: accountingcontract.EventType(accountingcontract.ActionPaymentProblemClosed),
+			},
 		},
 		Grant: auth.Principal{Fields: []string{"*"}},
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {
