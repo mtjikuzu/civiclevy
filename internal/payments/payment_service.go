@@ -66,22 +66,26 @@ func (s *PaymentService) Record(ctx context.Context, actor auth.Principal,
 	}
 	var result Payment
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockPaymentIdentity(ctx, tx, value.Identity.lockKey()); err != nil {
-			return err
-		}
-		existing, found, err := loadPaymentByIdentity(ctx, tx, value.Identity)
-		if err != nil {
-			return err
-		}
-		if found {
-			return s.useExistingPayment(ctx, tx, cmd, existing, &result)
-		}
-		return s.insertPayment(ctx, tx, cmd, &result)
+		return s.recordPaymentTx(ctx, tx, cmd, &result)
 	})
 	if err != nil {
 		return Payment{}, err
 	}
 	return result, nil
+}
+
+func (s *PaymentService) recordPaymentTx(ctx context.Context, tx pgx.Tx, cmd paymentCommand, result *Payment) error {
+	if err := lockPaymentIdentity(ctx, tx, cmd.value.Identity.lockKey()); err != nil {
+		return err
+	}
+	existing, found, err := loadPaymentByIdentity(ctx, tx, cmd.value.Identity)
+	if err != nil {
+		return err
+	}
+	if found {
+		return s.useExistingPayment(ctx, tx, cmd, existing, result)
+	}
+	return s.insertPayment(ctx, tx, cmd, result)
 }
 
 func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
@@ -100,7 +104,7 @@ func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
 			return domain.ErrNotFound
 		}
 		view, err := s.clearPaymentTx(ctx, tx, locked,
-			clearCommand{actor: cmd.actor, requestID: cmd.requestID, now: cmd.now})
+			clearCommand{actor: cmd.actor, requestID: cmd.requestID, now: cmd.now, jobRun: cmd.jobRun})
 		if err != nil {
 			return err
 		}
@@ -118,6 +122,7 @@ func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
 type paymentCommand struct {
 	actor     auth.Principal
 	requestID string
+	jobRun    string
 	now       time.Time
 	value     paymentValue
 	cleared   bool
@@ -167,7 +172,7 @@ func (s *PaymentService) insertPayment(ctx context.Context, tx pgx.Tx,
 			Purpose: paymentPurpose, BasisReference: cmd.value.PackVersion,
 			Channel: channelForPaymentActor(cmd.actor), CorrelationReference: cmd.requestID,
 		},
-		After: view,
+		After: view, JobRun: cmd.jobRun,
 	})
 }
 

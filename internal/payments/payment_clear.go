@@ -25,6 +25,7 @@ type paymentClearPart struct {
 type clearCommand struct {
 	actor     auth.Principal
 	requestID string
+	jobRun    string
 	now       time.Time
 }
 
@@ -66,6 +67,10 @@ func (s *PaymentService) clearPaymentTx(ctx context.Context, tx pgx.Tx,
 	if row.State == PaymentStateCleared {
 		return paymentView(row)
 	}
+	if row.State == PaymentStateCancelled {
+		return Payment{}, domain.NewConflict(domain.ReasonInvalidState, paymentStatePointer,
+			"A cancelled payment cannot be cleared.")
+	}
 	before, err := paymentView(row)
 	if err != nil {
 		return Payment{}, err
@@ -93,7 +98,7 @@ func (s *PaymentService) clearPaymentTx(ctx context.Context, tx pgx.Tx,
 			Purpose: paymentPurpose, BasisReference: row.PackVersion,
 			Channel: channelForPaymentActor(cmd.actor), CorrelationReference: cmd.requestID,
 		},
-		Before: before, After: after,
+		Before: before, After: after, JobRun: cmd.jobRun,
 	})
 	if err != nil {
 		return Payment{}, err

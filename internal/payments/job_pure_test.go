@@ -2,6 +2,7 @@ package payments
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -71,8 +72,8 @@ func TestJobRunTransitionsRejectInvalidStates(t *testing.T) {
 func TestRegisteredPaymentsJobsAndTriggers(t *testing.T) {
 	t.Parallel()
 	registrations := Registrations()
-	if len(registrations) != 14 {
-		t.Fatalf("registrations = %+v, want 14", registrations)
+	if len(registrations) != 15 {
+		t.Fatalf("registrations = %+v, want 15", registrations)
 	}
 	assertRegistration(t, registrations[0], JobSurgeWatch, TriggerHourly, "")
 	assertRegistration(t, registrations[1], JobRefundHoldResolution, TriggerHourly, "")
@@ -88,15 +89,15 @@ func TestRegisteredPaymentsJobsAndTriggers(t *testing.T) {
 	assertRegistration(t, registrations[11], JobRefundRiskScoring, TriggerDaily, "")
 	assertRegistration(t, registrations[12], JobOrderExpiry, TriggerDaily, "")
 	assertRegistration(t, registrations[13], JobPlanWatch, TriggerDaily, "")
+	assertRegistration(t, registrations[14], JobBankLineMatching, TriggerDaily, "")
 	if got := HourlyJobKinds(); len(got) != 2 || got[0] != JobSurgeWatch || got[1] != JobRefundHoldResolution {
 		t.Fatalf("hourly kinds = %v", got)
 	}
-	if got := DailyJobKinds(); len(got) != 11 || got[0] != JobReportBuild || got[1] != JobInstructionAnswerAlert ||
-		got[2] != JobPayoutAccountCooling || got[3] != JobTouristExpiry ||
-		got[4] != JobRefundClock || got[5] != JobLiabilityBackfill || got[6] != JobBulkTouristClaims ||
-		got[7] != JobAssessmentRefunds || got[8] != JobRefundRiskScoring ||
-		got[9] != JobOrderExpiry || got[10] != JobPlanWatch {
-		t.Fatalf("daily kinds = %v", got)
+	daily := []string{JobReportBuild, JobInstructionAnswerAlert, JobPayoutAccountCooling,
+		JobTouristExpiry, JobRefundClock, JobLiabilityBackfill, JobBulkTouristClaims,
+		JobAssessmentRefunds, JobRefundRiskScoring, JobOrderExpiry, JobPlanWatch, JobBankLineMatching}
+	if got := DailyJobKinds(); !slices.Equal(got, daily) {
+		t.Fatalf("daily kinds = %v, want %v", got, daily)
 	}
 	if !isHourlyKind(JobSurgeWatch) || isHourlyKind(JobBankLineMatching) {
 		t.Fatal("hourly kind classification is wrong")

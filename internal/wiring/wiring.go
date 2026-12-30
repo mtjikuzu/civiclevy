@@ -125,7 +125,13 @@ func prepareBuild(ctx context.Context, config buildOptions, pack *countrypack.Pa
 	jobs, err := buildPaymentsJobs(ctx, config.paymentsStore, c)
 	if jobs != nil {
 		jobs.SetPack(pack)
-		jobs.SetRefundLedger(NewLedgerFacts(config.accountingStore, pack))
+		facts := NewLedgerFacts(config.accountingStore, pack)
+		jobs.SetRefundLedger(facts)
+		if config.accountingStore != nil && len(pack.Payments.Matching.Patterns) > 0 {
+			if err := jobs.ConfigureBankLines(pack, facts); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return jobs, err
 }

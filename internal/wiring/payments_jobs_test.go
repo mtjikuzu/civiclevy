@@ -64,8 +64,8 @@ func insertBankStatementLoadedEvent(t *testing.T, st *store.Store, at time.Time)
 	}
 }
 
-func TestPaymentsJobEventStartsBankLineMatchingOnce(t *testing.T) {
-	t.Parallel()
+func paymentJobServices(t *testing.T) (*Services, *store.Store) {
+	t.Helper()
 	ctx := t.Context()
 	base, registry, filing, accounting := openAccountingModuleStores(t)
 	paymentsStore, err := OpenPaymentsStore(ctx, base)
@@ -87,7 +87,15 @@ func TestPaymentsJobEventStartsBankLineMatchingOnce(t *testing.T) {
 	if services.PaymentsJobs == nil {
 		t.Fatal("Payments jobs were not registered in wiring")
 	}
-	insertBankStatementLoadedEvent(t, accounting, c.Now())
+	return services, accounting
+}
+
+func TestPaymentsJobEventStartsBankLineMatchingOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	services, accounting := paymentJobServices(t)
+	paymentsStore := services.PaymentsStore
+	insertBankStatementLoadedEvent(t, accounting, services.Clock.Now())
 	if _, err := services.Dispatcher.DispatchDue(ctx); err != nil {
 		t.Fatalf("dispatch bank statement event: %v", err)
 	}

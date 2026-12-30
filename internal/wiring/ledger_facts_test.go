@@ -54,6 +54,9 @@ func TestLedgerFactsRefundQueriesRejectUnavailableInput(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	facts := NewLedgerFacts(nil, nil)
+	if _, err := facts.BookedLines(ctx, "collections", 0); !errors.Is(err, accounting.ErrBalanceUnavailable) {
+		t.Fatalf("booked lines without store = %v", err)
+	}
 	if _, err := facts.ReservableCredit(ctx, "ACC-1"); !errors.Is(err, accounting.ErrBalanceUnavailable) {
 		t.Fatalf("reservable credit without store = %v", err)
 	}

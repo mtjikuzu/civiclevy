@@ -57,6 +57,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobRefundRiskScoring, Trigger: TriggerDaily},
 		{Kind: JobOrderExpiry, Trigger: TriggerDaily},
 		{Kind: JobPlanWatch, Trigger: TriggerDaily},
+		{Kind: JobBankLineMatching, Trigger: TriggerDaily},
 	}
 }
 
@@ -101,9 +102,10 @@ func eventJobKind(eventType string) (string, bool) {
 // JobService runs the registered Payments jobs. Job bodies are added by the
 // job items that own them; registration runs them to completion without work.
 type JobService struct {
-	worker *JobWorker
-	ledger LedgerFacts
-	pack   *countrypack.Pack
+	worker    *JobWorker
+	ledger    LedgerFacts
+	pack      *countrypack.Pack
+	BankLines *BankLineMatching
 }
 
 // NewJobService builds the registered Payments job runner on its bounded pool.
@@ -134,6 +136,9 @@ func (s *JobService) RunEvent(ctx context.Context, eventType string, at time.Tim
 	kind, ok := eventJobKind(eventType)
 	if !ok {
 		return fmt.Errorf("payments: no job for event %q", eventType)
+	}
+	if s != nil && kind == JobBankLineMatching && s.BankLines != nil {
+		return s.BankLines.run(ctx, at)
 	}
 	return s.runTrigger(ctx, kind, at)
 }
