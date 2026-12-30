@@ -46,6 +46,7 @@ func LockRefundDestination(ctx context.Context, tx pgx.Tx, taxpayer, account str
 
 type payoutTransition struct {
 	state, replaces, until string
+	providerCheck          bool
 }
 
 func replacementTransition(pack *countrypack.Pack, at time.Time, previous string) payoutTransition {

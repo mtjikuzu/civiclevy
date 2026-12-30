@@ -19,23 +19,25 @@ import (
 
 // PayoutAccountDeps are the dependencies for the payout account service.
 type PayoutAccountDeps struct {
-	Store    *Store
-	Pack     *countrypack.Pack
-	Clock    clock.Clock
-	Registry RegistryFacts
-	StepUp   StepUp
-	Writer   *audit.Writer
+	Store         *Store
+	Pack          *countrypack.Pack
+	Clock         clock.Clock
+	Registry      RegistryFacts
+	StepUp        StepUp
+	PayeeVerifier PayeeVerifier
+	Writer        *audit.Writer
 }
 
 // PayoutAccountService registers, verifies and reads taxpayer payout accounts.
 type PayoutAccountService struct {
-	store    *Store
-	pack     *countrypack.Pack
-	clock    clock.Clock
-	registry RegistryFacts
-	stepUp   StepUp
-	writer   *audit.Writer
-	approval *ApprovalService
+	store         *Store
+	pack          *countrypack.Pack
+	clock         clock.Clock
+	registry      RegistryFacts
+	stepUp        StepUp
+	payeeVerifier PayeeVerifier
+	writer        *audit.Writer
+	approval      *ApprovalService
 }
 
 // NewPayoutAccountService builds the payout account service.
@@ -46,7 +48,8 @@ func NewPayoutAccountService(deps PayoutAccountDeps) *PayoutAccountService {
 	}
 	return &PayoutAccountService{
 		store: deps.Store, pack: deps.Pack, clock: deps.Clock,
-		registry: deps.Registry, stepUp: deps.StepUp, writer: writer,
+		registry: deps.Registry, stepUp: deps.StepUp,
+		payeeVerifier: deps.PayeeVerifier, writer: writer,
 		approval: NewApprovalService(deps.Store, deps.Pack, deps.Clock),
 	}
 }

@@ -22,7 +22,7 @@ const (
 func (s *PayoutAccountService) changePayoutState(ctx context.Context, tx pgx.Tx, row storedPayoutAccount,
 	cmd payoutMutation, next payoutTransition, action string, fields []string,
 ) (PayoutAccount, error) {
-	if !payoutAccountMove(row.State, next.state) {
+	if !next.providerCheck && !payoutAccountMove(row.State, next.state) {
 		return PayoutAccount{}, payoutAccountStateConflict()
 	}
 	after, err := updatePayoutAccountState(ctx, tx, row, next, cmd.at)

@@ -56,6 +56,9 @@ func (s *PayoutAccountService) Verify(ctx context.Context, actor auth.Principal,
 func (s *PayoutAccountService) applyVerification(ctx context.Context, tx pgx.Tx,
 	row storedPayoutAccount, cmd payoutVerification,
 ) (PayoutAccount, error) {
+	if cmd.letter.Method == payoutVerificationMethodProvider {
+		return s.applyProviderCheck(ctx, tx, row, cmd)
+	}
 	next, err := cmd.letter.transition(row.State)
 	if err != nil {
 		return PayoutAccount{}, err

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/registration"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
@@ -61,19 +62,37 @@ func TestPayoutAccountRoutesWiring(t *testing.T) {
 	c := clock.NewFixedClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 	registry := NewRegistryFacts(&fakeRegistryFactsSource{})
 	stepUp := registration.NewOneTimeStepUpVerifier(nil)
-	if routes := payoutAccountRoutes(nil, nil, c, registry, stepUp); routes != nil {
+	verifier := localPayeeVerifier()
+	if routes := payoutAccountRoutes(nil, nil, c, registry, stepUp, verifier); routes != nil {
 		t.Fatalf("nil store routes = %v", routes)
 	}
-	if routes := payoutAccountRoutes(new(store.Store), nil, c, registry, stepUp); len(routes) != 7 {
+	if routes := payoutAccountRoutes(new(store.Store), nil, c, registry, stepUp, verifier); len(routes) != 7 {
 		t.Fatalf("payout routes = %d, want 7", len(routes))
 	}
-	if routes := payoutAccountRoutes(new(store.Store), nil, nil, registry, stepUp); routes != nil {
+	if routes := payoutAccountRoutes(new(store.Store), nil, nil, registry, stepUp, verifier); routes != nil {
 		t.Fatalf("nil clock routes = %v", routes)
 	}
-	if routes := payoutAccountRoutes(new(store.Store), nil, c, nil, stepUp); routes != nil {
+	if routes := payoutAccountRoutes(new(store.Store), nil, c, nil, stepUp, verifier); routes != nil {
 		t.Fatalf("nil registry routes = %v", routes)
 	}
-	if routes := payoutAccountRoutes(new(store.Store), nil, c, registry, nil); routes != nil {
+	if routes := payoutAccountRoutes(new(store.Store), nil, c, registry, nil, verifier); routes != nil {
 		t.Fatalf("nil step-up routes = %v", routes)
+	}
+	if routes := payoutAccountRoutes(new(store.Store), nil, c, registry, stepUp, nil); routes != nil {
+		t.Fatalf("nil payee verifier routes = %v", routes)
+	}
+}
+
+func TestLocalPayeeVerifierWiring(t *testing.T) {
+	t.Parallel()
+	verifier := localPayeeVerifier()
+	if verifier == nil {
+		t.Fatal("local payee verifier is nil")
+	}
+	match, err := verifier.VerifyPayee(t.Context(), paymentsmodule.PayeeCheck{
+		HolderName: "Ada Lovelace", TaxpayerNumber: "TAX-0001", AccountIdentifier: "PAYOUT000001",
+	})
+	if err != nil || match != paymentsmodule.PayeeMatchNone {
+		t.Fatalf("unseeded local verifier = %q, %v", match, err)
 	}
 }

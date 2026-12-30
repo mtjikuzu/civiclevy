@@ -119,6 +119,7 @@ info:
     - `payout_account_unverified`
     - `payout_account_cooling_off`
     - `third_party_not_allowed`
+    - `verification_attempts_exhausted`
     - `one_time_code_invalid`
     - `tier_route_missing`
     - `tier_route_mismatch`
@@ -133,7 +134,6 @@ info:
     - `maintenance_request_open`
     - `bank_confirmation_required`
     - `account_reference_sequence_exhausted`
-    - `verification_attempts_exhausted`
     - `account_suspended`
     - `closure_already_pending`
     - `confirmation_required`
@@ -7073,17 +7073,22 @@ paths:
     post:
       operationId: post_api_v1_payout_accounts_account_verification
       tags: [Payments]
-      summary: Record or confirm a payout account bank letter
+      summary: Verify a payout account
       description: |
-        To record a letter, send bank_letter and its SHA-256 digest without a decision.
+        To record a bank letter, send method bank_letter and its SHA-256 digest without a decision.
         An unverified or rejected account becomes verifying. A second payments officer
         sends the same digest and a decision of verified or rejected.
+        To check with the payee provider, send method provider_check without a decision.
+        An exact match verifies the account, a close match leaves the account verifying
+        until an officer sends decision verified or rejected with method provider_check,
+        and no match rejects the account. Every answered provider check counts one attempt;
+        an unavailable provider answers 503 and counts no attempt.
         A verified replacement enters cooling_off for the configured period.
         A competing replacement returns 409 payout_account_cooling_off.
-        A different digest returns 409 evidence_conflict. Recording another letter
+        A different digest returns 409 evidence_conflict. Recording another check
         after the pack limit returns 409 verification_attempts_exhausted.
         An unsupported method returns 422 method_not_allowed at /method.
-        A missing or malformed digest returns 422 evidence_required at /evidence_sha256.
+        A missing or malformed letter digest returns 422 evidence_required at /evidence_sha256.
       parameters:
         - { name: account, in: path, required: true, schema: { type: string }, example: payout-example1234 }
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -7093,7 +7098,7 @@ paths:
         office: none
         separation_of_duties: true
         requires_principal: true
-        description: A payments officer records a bank letter and a different payments officer confirms it. The maker receives 403 maker_is_approver. A caller without the role receives 403 role_missing.
+        description: A payments officer records a bank letter and a different payments officer confirms it, or starts and decides a provider check. A caller without the role receives 403 role_missing.
       requestBody:
         required: true
         content:
@@ -7127,6 +7132,7 @@ paths:
         '413': { $ref: '#/components/responses/TooLarge' }
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payout-accounts/{account}/third-party-approval:
     post:
       operationId: post_api_v1_payout_accounts_account_third_party_approval
@@ -17955,12 +17961,12 @@ components:
         evidence_sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the third-party evidence. }
     PayoutAccountVerificationRequest:
       type: object
-      required: [method, evidence_sha256]
+      required: [method]
       additionalProperties: false
       properties:
-        method: { type: string, enum: [bank_letter] }
-        evidence_sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the same bank letter for both steps. }
-        decision: { type: string, enum: [verified, rejected], description: Confirming officer's decision for a recorded letter. }
+        method: { type: string, enum: [bank_letter, provider_check] }
+        evidence_sha256: { type: string, pattern: '^[0-9a-fA-F]{64}$', description: SHA-256 digest of the same bank letter for both steps. Required for bank_letter and omitted for provider_check. }
+        decision: { type: string, enum: [verified, rejected], description: Confirming officer's decision for a recorded letter or a close provider match. }
     PayoutAccount:
       type: object
       required: [reference, account_reference, taxpayer_reference, account_identifier, account_identifier_last_four, holder_name, state, revision, created_at, updated_at]
@@ -18466,6 +18472,7 @@ components:
         - payout_account_unverified
         - payout_account_cooling_off
         - third_party_not_allowed
+        - verification_attempts_exhausted
         - one_time_code_invalid
         - tier_route_missing
         - tier_route_mismatch
@@ -18480,7 +18487,6 @@ components:
         - maintenance_request_open
         - bank_confirmation_required
         - account_reference_sequence_exhausted
-        - verification_attempts_exhausted
         - account_suspended
         - closure_already_pending
         - confirmation_required

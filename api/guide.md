@@ -511,6 +511,7 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `payout_account_unverified`
 - `payout_account_cooling_off`
 - `third_party_not_allowed`
+- `verification_attempts_exhausted`
 - `one_time_code_invalid`
 - `tier_route_missing`
 - `tier_route_mismatch`
@@ -525,7 +526,6 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `maintenance_request_open`
 - `bank_confirmation_required`
 - `account_reference_sequence_exhausted`
-- `verification_attempts_exhausted`
 - `account_suspended`
 - `closure_already_pending`
 - `confirmation_required`
@@ -1776,12 +1776,13 @@ clear is a protected read and leaves an audit record. The owner, an agent
 whose mandate covers the taxpayer, or staff may read the masked account;
 another applicant receives `404`.
 
-### Verify a bank letter
+### Verify a payout account
 
 Both officers use `POST /api/v1/payout-accounts/{account}/verification`.
-The first officer sends `method` set to `bank_letter` and the letter's SHA-256
-digest in `evidence_sha256` (64 hexadecimal digits). Omit `decision` to start
-an attempt. An `unverified` or `rejected` account becomes `verifying`.
+To verify a bank letter, the first officer sends `method` set to `bank_letter`
+and the letter's SHA-256 digest in `evidence_sha256` (64 hexadecimal digits).
+Omit `decision` to start an attempt. An `unverified` or `rejected` account
+becomes `verifying`.
 
 A different officer sends the same method and digest with `decision` set to
 `verified` or `rejected`. Each successful call returns the masked account
@@ -1794,8 +1795,16 @@ receive `403 role_missing`. An unsupported method returns
 `422 method_not_allowed` at `/method`. A missing or malformed digest returns
 `422 evidence_required` at `/evidence_sha256`.
 
-Only recording a letter consumes an attempt. The reference pack allows
-three attempts per account. A further attempt after the
+To check the account with the payee provider, send `method` set to
+`provider_check` without `decision` or `evidence_sha256`. An `exact` match
+moves the account to `verified`, a `close` match leaves it `verifying` for
+an officer to decide, and no match moves it to `rejected`. The check row
+records the provider outcome. An officer decides a pending close match by
+sending the same method with `decision` set to `verified` or `rejected`. If
+the provider is unavailable the answer is `503` and no attempt is counted.
+
+Only an answered check consumes an attempt. The reference pack allows three
+attempts per account. A further attempt after the
 `payments.payoutAccounts.verificationAttempts` limit returns
 `409 verification_attempts_exhausted`. A third-party account needs both
 officer approvals before it may be verified.

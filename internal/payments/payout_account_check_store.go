@@ -17,6 +17,19 @@ type pendingPayoutCheck struct {
 	maker     domain.PrincipalID
 	digest    string
 	revision  int
+	method    string
+	outcome   string
+}
+
+type providerCheckRow struct {
+	Account     string
+	Attempt     int
+	Match       PayeeMatch
+	State       string
+	Maker       string
+	Checker     string
+	RecordedAt  time.Time
+	ConfirmedAt *time.Time
 }
 
 func newPayoutAccountCheckReference() string {
@@ -66,12 +79,26 @@ func insertPayoutAccountCheck(ctx context.Context, tx pgx.Tx, account string, at
 	return err
 }
 
+func insertProviderPayoutCheck(ctx context.Context, tx pgx.Tx, row providerCheckRow) error {
+	_, err := tx.Exec(ctx, `INSERT INTO payments.payout_account_check
+		(reference, account, attempt, method, outcome, state, maker, checker,
+		 recorded_at, confirmed_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		newPayoutAccountCheckReference(), row.Account, row.Attempt,
+		payoutVerificationMethodProvider, string(row.Match), row.State,
+		row.Maker, row.Checker, row.RecordedAt, row.ConfirmedAt)
+	return err
+}
+
 func lockPendingPayoutCheck(ctx context.Context, tx pgx.Tx, account string) (pendingPayoutCheck, error) {
 	var check pendingPayoutCheck
 	err := tx.QueryRow(ctx,
-		`SELECT reference, maker, evidence_sha256, revision FROM payments.payout_account_check
+		`SELECT reference, maker, COALESCE(evidence_sha256, ''), revision, method,
+		        COALESCE(outcome, '')
+		 FROM payments.payout_account_check
 		 WHERE account = $1 AND state = 'pending' FOR UPDATE`, account).
-		Scan(&check.reference, &check.maker, &check.digest, &check.revision)
+		Scan(&check.reference, &check.maker, &check.digest, &check.revision,
+			&check.method, &check.outcome)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return check, payoutAccountStateConflict()
 	}

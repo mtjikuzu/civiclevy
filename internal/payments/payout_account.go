@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -65,6 +66,11 @@ const (
 	payoutBasisPointer                = "/basis"
 	payoutAccountStateField           = "state"
 	reasonBasisRequired               = "basis_required"
+
+	payoutVerificationMethodBankLetter = "bank_letter"
+	payoutVerificationMethodProvider   = "provider_check"
+	payoutProviderIdentity             = "payee_verifier"
+	payoutCheckStatePending            = "pending"
 )
 
 var payoutAccountTransitions = map[string][]string{
@@ -128,6 +134,53 @@ func (req PayoutAccountVerificationRequest) transition(state string) (string, er
 func payoutAccountStateConflict() error {
 	return domain.NewConflict(domain.ReasonInvalidState, "/state",
 		"This action is unavailable in the account's current state.")
+}
+
+func payoutDecisionValidation() error {
+	return newPayoutValidationError(api.FieldError{
+		Pointer: "/decision", Reason: string(domain.CodeInvalid),
+		Detail: "Omit the decision to start a check. Choose verified or rejected to decide a pending check.",
+	})
+}
+
+// providerTransition validates a provider method request against the account
+// state. An empty decision starts a check; verified or rejected decides a
+// pending close match.
+func (req PayoutAccountVerificationRequest) providerTransition(state string) (string, error) {
+	if req.Decision == "" {
+		if state != PayoutAccountStateUnverified && state != PayoutAccountStateRejected {
+			return "", payoutAccountStateConflict()
+		}
+		return "", nil
+	}
+	if state != PayoutAccountStateVerifying {
+		if state == PayoutAccountStateUnverified || state == PayoutAccountStateRejected {
+			return "", payoutDecisionValidation()
+		}
+		return "", payoutAccountStateConflict()
+	}
+	if !payoutAccountMove(state, req.Decision) {
+		return "", payoutDecisionValidation()
+	}
+	return req.Decision, nil
+}
+
+// providerCheckStates maps a provider action to the next account and check
+// states. Only an unverified or rejected account starts a new check.
+func providerCheckStates(from string, action PayeeCheckAction) (string, string, error) {
+	if from != PayoutAccountStateUnverified && from != PayoutAccountStateRejected {
+		return "", "", payoutAccountStateConflict()
+	}
+	switch action {
+	case PayeeActionVerify:
+		return PayoutAccountStateVerified, PayoutAccountStateVerified, nil
+	case PayeeActionReview:
+		return PayoutAccountStateVerifying, payoutCheckStatePending, nil
+	case PayeeActionReject:
+		return PayoutAccountStateRejected, PayoutAccountStateRejected, nil
+	default:
+		return "", "", fmt.Errorf("%w: %q", ErrPayeeVerifierMalformed, action)
+	}
 }
 
 // StepUp is the Payments port for verifying a step-up proof.

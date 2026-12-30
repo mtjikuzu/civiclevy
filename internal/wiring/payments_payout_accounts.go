@@ -10,12 +10,14 @@ import (
 
 func payoutAccountRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 	registry paymentsmodule.RegistryFacts, stepUp paymentsmodule.StepUp,
+	payeeVerifier paymentsmodule.PayeeVerifier,
 ) []server.Option {
-	if st == nil || c == nil || registry == nil || stepUp == nil {
+	if st == nil || c == nil || registry == nil || stepUp == nil || payeeVerifier == nil {
 		return nil
 	}
 	service := paymentsmodule.NewPayoutAccountService(paymentsmodule.PayoutAccountDeps{
 		Store: st, Pack: pack, Clock: c, Registry: registry, StepUp: stepUp,
+		PayeeVerifier: payeeVerifier,
 	})
 	handler := paymentsmodule.NewPayoutAccountHandler(service)
 	return []server.Option{

@@ -3,6 +3,8 @@ package payments
 import (
 	"strings"
 	"testing"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 )
 
 const (
@@ -90,5 +92,111 @@ func TestNewPayoutAccountCheckReference(t *testing.T) {
 	}
 	if newPayoutAccountCheckReference() == first {
 		t.Fatalf("check references repeated = %q", first)
+	}
+}
+
+func TestProviderVerificationTransition(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		state    string
+		decision string
+		want     string
+	}{
+		{"start unverified", PayoutAccountStateUnverified, "", ""},
+		{"start rejected", PayoutAccountStateRejected, "", ""},
+		{"decide verified", PayoutAccountStateVerifying, PayoutAccountStateVerified, PayoutAccountStateVerified},
+		{"decide rejected", PayoutAccountStateVerifying, PayoutAccountStateRejected, PayoutAccountStateRejected},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := PayoutAccountVerificationRequest{Method: payoutVerificationMethodProvider, Decision: tc.decision}
+			got, err := req.providerTransition(tc.state)
+			if err != nil || got != tc.want {
+				t.Fatalf("transition = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestProviderVerificationTransitionConflicts(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		state    string
+		decision string
+	}{
+		{"start verifying", PayoutAccountStateVerifying, ""},
+		{"start verified", PayoutAccountStateVerified, ""},
+		{"start failed", PayoutAccountStateFailed, ""},
+		{"decide verified account", PayoutAccountStateVerified, PayoutAccountStateVerified},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := PayoutAccountVerificationRequest{Method: payoutVerificationMethodProvider, Decision: tc.decision}
+			_, err := req.providerTransition(tc.state)
+			if reason := conflictReason(err); reason != domain.ReasonInvalidState {
+				t.Fatalf("conflict = %v (%q), want %q", err, reason, domain.ReasonInvalidState)
+			}
+		})
+	}
+}
+
+func TestProviderVerificationTransitionValidation(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		state    string
+		decision string
+	}{
+		{"decide verifying", PayoutAccountStateVerifying, PayoutAccountStateVerifying},
+		{"decide unknown", PayoutAccountStateVerifying, "unknown"},
+		{"decide unverified", PayoutAccountStateUnverified, PayoutAccountStateVerified},
+		{"decide rejected account", PayoutAccountStateRejected, PayoutAccountStateRejected},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := PayoutAccountVerificationRequest{Method: payoutVerificationMethodProvider, Decision: tc.decision}
+			_, err := req.providerTransition(tc.state)
+			assertPayoutRefusal(t, err, "validation", "/decision", "invalid", "")
+		})
+	}
+}
+
+func TestProviderCheckStates(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		from    string
+		action  PayeeCheckAction
+		account string
+		check   string
+		wantErr bool
+	}{
+		{"exact", PayoutAccountStateUnverified, PayeeActionVerify, PayoutAccountStateVerified, PayoutAccountStateVerified, false},
+		{"close", PayoutAccountStateUnverified, PayeeActionReview, PayoutAccountStateVerifying, payoutCheckStatePending, false},
+		{"none", PayoutAccountStateRejected, PayeeActionReject, PayoutAccountStateRejected, PayoutAccountStateRejected, false},
+		{"verifying refuses", PayoutAccountStateVerifying, PayeeActionVerify, "", "", true},
+		{"verified refuses", PayoutAccountStateVerified, PayeeActionReview, "", "", true},
+		{"failed refuses", PayoutAccountStateFailed, PayeeActionReject, "", "", true},
+		{"unknown action", PayoutAccountStateUnverified, PayeeCheckAction("other"), "", "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			account, check, err := providerCheckStates(tc.from, tc.action)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("states = %q/%q, want error", account, check)
+				}
+				return
+			}
+			if err != nil || account != tc.account || check != tc.check {
+				t.Fatalf("states = %q/%q, %v; want %q/%q", account, check, err, tc.account, tc.check)
+			}
+		})
 	}
 }

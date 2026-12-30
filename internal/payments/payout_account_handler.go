@@ -30,7 +30,7 @@ var payoutAccountReadAccess = httproute.Access{
 var payoutAccountVerifyAccess = httproute.Access{
 	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
 	SeparationOfDuty: true, RequiresPrincipal: true,
-	Description: "A payments officer records a bank letter and a different payments officer confirms it. The maker receives 403 maker_is_approver. A caller without the role receives 403 role_missing.",
+	Description: "A payments officer records a bank letter and a different payments officer confirms it, or starts and decides a provider check. A caller without the role receives 403 role_missing.",
 }
 
 var payoutAccountThirdPartyApprovalAccess = httproute.Access{
