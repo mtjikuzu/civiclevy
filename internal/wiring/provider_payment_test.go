@@ -23,7 +23,7 @@ func TestProviderCallbackPostsReceiptOnClearingAccount(t *testing.T) {
 	svc, registry, ledger, pack := paymentNoticeServices(t)
 	handler := server.New(svc.Clock, registry, nil, auth.NewSyntheticResolver(DemoPrincipals()), Routes(pack, svc)...)
 	order := createNonTaxOrderOverHTTP(t, handler)
-	postBankCallback(t, handler, svc, order.Reference)
+	postBankCallback(t, handler, svc, callbackEntry, order.Reference)
 	ref := clearedCallbackPart(t, svc, order.Reference)
 	drainPaymentAnswers(t, svc.Dispatcher)
 	assertNonTaxReceipt(t, ledger, ref)
@@ -39,7 +39,7 @@ func TestProviderCallbackBadCheckDigitsPostToSuspense(t *testing.T) {
 	svc, registry, ledger, pack := paymentNoticeServices(t)
 	handler := server.New(svc.Clock, registry, nil, auth.NewSyntheticResolver(DemoPrincipals()), Routes(pack, svc)...)
 	order := createNonTaxOrderOverHTTP(t, handler)
-	postBankCallback(t, handler, svc, "RF00"+order.Reference[4:])
+	postBankCallback(t, handler, svc, callbackEntry, "RF00"+order.Reference[4:])
 	ref := clearedCallbackPart(t, svc, "")
 	if countRows(t, svc.PaymentsStore, `SELECT count(*) FROM payments.outbox
 		WHERE data->>'payment_reference'=$1 AND NOT (data ? 'target')`, ref) != 1 {
@@ -52,9 +52,9 @@ func TestProviderCallbackBadCheckDigitsPostToSuspense(t *testing.T) {
 	}
 }
 
-func postBankCallback(t *testing.T, handler http.Handler, svc *Services, reference string) {
+func postBankCallback(t *testing.T, handler http.Handler, svc *Services, entry, reference string) {
 	t.Helper()
-	body := fmt.Sprintf(`{"provider_reference":%q,"amount":"50.00","payment_reference":%q}`, callbackEntry, reference)
+	body := fmt.Sprintf(`{"provider_reference":%q,"amount":"50.00","payment_reference":%q}`, entry, reference)
 	timestamp := strconv.FormatInt(svc.Clock.Now().Unix(), 10)
 	mac := hmac.New(sha256.New, []byte("wiring-callback-key"))
 	mac.Write([]byte(timestamp + "." + body))

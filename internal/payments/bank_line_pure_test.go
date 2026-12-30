@@ -1,6 +1,7 @@
 package payments
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -78,10 +79,60 @@ func TestStatementLineClassification(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ref, result := tc.line.classify(matcher)
+			ref, result := tc.line.classify(matcher, false)
 			if ref != tc.reference || result.outcome != tc.outcome || (result.outcome == bankUnmatched && result.reason == "") {
 				t.Fatalf("reference = %q, result = %+v", ref, result)
 			}
 		})
+	}
+}
+
+func TestSettlementMatchesProviderCreditAcrossBookingDays(t *testing.T) {
+	t.Parallel()
+	pack, c := paymentTestPack(t)
+	channel := pack.Payments.Channels[0]
+	line := StatementLine{EntryReference: paymentTestProvRef, ValueOn: prefToday, AmountMinor: 75}
+	cmd := paymentCommand{settlement: true, value: settlementValue(pack, channel, line, "")}
+	callback := storedPayment{
+		Channel: channel.Code, BankAccount: channel.BankAccount, Currency: pack.Currency,
+		FractionalDigits: pack.FractionalDigits, AmountMinor: line.AmountMinor, ValueOn: prefYesterday,
+		PaymentReference: prefValidRef, PayerReference: paymentTestPayer,
+		Part: paymentPartFor("prior", cmd.value, c.Now()),
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*storedPayment)
+		want   bool
+	}{
+		{"different date and remittance", func(*storedPayment) {}, true},
+		{"different account", func(p *storedPayment) { p.BankAccount = paymentTestOther }, false},
+		{"different channel", func(p *storedPayment) { p.Channel = paymentTestOther }, false},
+		{"different provider", func(p *storedPayment) { p.Part.Provider = paymentTestOther }, false},
+		{"different reference", func(p *storedPayment) { p.Part.ProviderReference = paymentTestOther }, false},
+		{"different amount", func(p *storedPayment) { p.AmountMinor++ }, false},
+		{"different currency", func(p *storedPayment) { p.Currency = paymentTestOther }, false},
+		{"different scale", func(p *storedPayment) { p.FractionalDigits++ }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			row := callback
+			tc.change(&row)
+			if got := cmd.matchesExisting(row); got != tc.want {
+				t.Fatalf("settlement match = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestProviderSettlementWatchDisabledByDefault(t *testing.T) {
+	t.Parallel()
+	pack, c := paymentTestPack(t)
+	watch := ProviderSettlementWatch{Pack: pack, Clock: c}
+	if err := watch.RunDaily(t.Context(), "missing"); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("missing store = %v", err)
+	}
+	watch.Store = &Store{}
+	if watch.Name() != JobProviderSettlementWatch || watch.RunDaily(t.Context(), "disabled") != nil {
+		t.Fatal("disabled watch should not access the database")
 	}
 }

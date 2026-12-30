@@ -33,8 +33,9 @@ func unmatchedLine(reason string) bankLineResult {
 	return bankLineResult{outcome: bankUnmatched, reason: reason}
 }
 
-// classify only forwards individual credits with a single verified reference.
-func (line StatementLine) classify(matcher *remittance.Matcher) (string, bankLineResult) {
+// Provider reports identify individual credits by entry reference. The
+// remittance may still supply an order, but only when it is unambiguous.
+func (line StatementLine) classify(matcher *remittance.Matcher, report bool) (string, bankLineResult) {
 	switch {
 	case line.AmountMinor < 0 && line.Returned:
 		return "", bankLineResult{outcome: "return"}
@@ -46,11 +47,13 @@ func (line StatementLine) classify(matcher *remittance.Matcher) (string, bankLin
 		return "", unmatchedLine("batch_total")
 	}
 	refs := matcher.Read(line.CreditorReference, line.ReferenceText)
-	switch len(refs) {
-	case 0:
-		return "", unmatchedLine(reasonPaymentReferenceInvalid)
-	case 1:
+	switch {
+	case len(refs) == 1:
 		return refs[0].Value, bankLineResult{}
+	case report:
+		return "", bankLineResult{}
+	case len(refs) == 0:
+		return "", unmatchedLine(reasonPaymentReferenceInvalid)
 	default:
 		return "", unmatchedLine("ambiguous_reference")
 	}
@@ -73,4 +76,26 @@ func bankOrderRefusal(pack *countrypack.Pack, order storedPaymentOrder, line Sta
 		return ""
 	}
 	return bankAmountNotAllowed
+}
+
+func settlementValue(pack *countrypack.Pack, channel countrypack.PaymentChannel, line StatementLine, ref string) paymentValue {
+	return paymentValue{
+		Channel: channel.Code, BankAccount: channel.BankAccount, ValueOn: line.ValueOn,
+		PaymentReference: ref, PayerReference: line.EntryReference, Currency: pack.Currency,
+		PackVersion: pack.Edition, AmountMinor: line.AmountMinor, FractionalDigits: pack.FractionalDigits,
+		Identity: paymentIdentity{
+			Kind: paymentIdentityProvider, Provider: channel.Provider, ProviderReference: line.EntryReference,
+		},
+	}
+}
+
+// A booked credit confirms a callback even when the bank's value day or
+// remittance differs. Preserve the original payment and its order allocation.
+func (cmd paymentCommand) matchesExisting(row storedPayment) bool {
+	if !cmd.settlement {
+		return row.matches(cmd.value)
+	}
+	return row.Part.matches(cmd.value.Identity) && row.Channel == cmd.value.Channel &&
+		row.BankAccount == cmd.value.BankAccount && row.AmountMinor == cmd.value.AmountMinor &&
+		row.Currency == cmd.value.Currency && row.FractionalDigits == cmd.value.FractionalDigits
 }

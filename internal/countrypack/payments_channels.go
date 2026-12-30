@@ -38,6 +38,9 @@ type PaymentChannel struct {
 	Provider       string `json:"provider"`
 	BankAccount    string `json:"bankAccount"`
 	CallbackClears bool   `json:"callbackClears"`
+	// Positive SettlementDays reserves this account for provider reports and
+	// sets the number of local days allowed after clearance.
+	SettlementDays int    `json:"settlementDays,omitempty"`
 	EffectiveDay   string `json:"effectiveDay"`
 	SunsetDay      string `json:"sunsetDay,omitempty"`
 	Replaces       string `json:"replaces,omitempty"`
@@ -101,6 +104,9 @@ func (p *Pack) validatePaymentChannel(channel PaymentChannel, seen map[string]bo
 	if !p.hasBankAccount(channel.BankAccount) {
 		return invalid(settingPaymentChannels, "unknown settlement bank account")
 	}
+	if channel.SettlementDays < 0 {
+		return invalid(settingPaymentChannels, "negative settlement days")
+	}
 	if !validDay(channel.EffectiveDay) {
 		return invalid(settingPaymentChannels, "invalid effective day")
 	}
@@ -148,6 +154,9 @@ func (p *Pack) checkChannelConflicts(channels []PaymentChannel) error {
 }
 
 func (p *Pack) checkChannelPair(a, b PaymentChannel, aInterval, bInterval channelInterval) error {
+	if a.BankAccount == b.BankAccount && (a.SettlementDays > 0 || b.SettlementDays > 0) {
+		return invalid(settingPaymentChannels, "provider reports require a dedicated bank account")
+	}
 	if a.Kind != b.Kind || a.Provider != b.Provider {
 		return nil
 	}

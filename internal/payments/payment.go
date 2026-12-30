@@ -26,6 +26,7 @@ const (
 
 	paymentIdentityProvider = "provider"
 	paymentIdentityBank     = "bank_account"
+	paymentFieldBankAccount = paymentIdentityBank
 	paymentFieldValueOn     = "value_on"
 	paymentFieldState       = fieldState
 	paymentFieldAmount      = paymentOrderFieldAmount
@@ -301,7 +302,7 @@ func (part storedPaymentPart) matches(identity paymentIdentity) bool {
 
 func paymentChangedFields(identity paymentIdentity) []string {
 	fields := []string{
-		paymentFieldState, "channel", "bank_account", paymentFieldValueOn,
+		paymentFieldState, "channel", paymentFieldBankAccount, paymentFieldValueOn,
 		paymentFieldAmount, "payer_reference", "payment_reference",
 	}
 	if identity.Kind == paymentIdentityProvider {

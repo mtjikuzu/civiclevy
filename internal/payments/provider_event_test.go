@@ -15,6 +15,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store/storetest"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
@@ -31,6 +32,7 @@ const (
 )
 
 type providerCallbackFixture struct {
+	pack    *countrypack.Pack
 	store   *payments.Store
 	handler http.Handler
 	now     time.Time
@@ -54,7 +56,7 @@ func newProviderCallbackFixture(t *testing.T) providerCallbackFixture {
 	}
 	pack.Payments.CallbackWindowMinutes = 5
 	handler := payments.NewProviderCallbackHandler(st, pack, c, map[string]string{pcProvider: pcSecret})
-	return providerCallbackFixture{store: st, handler: handler, now: now}
+	return providerCallbackFixture{store: st, handler: handler, now: now, pack: pack}
 }
 
 func providerCallbackHMAC(secret, timestamp, body string) string {

@@ -23,21 +23,22 @@ const (
 
 // Registered Payments background job kinds.
 const (
-	JobSurgeWatch             = "surge_watch"
-	JobRefundHoldResolution   = "refund_hold_resolution"
-	JobBankLineMatching       = "bank_line_matching"
-	JobReportBuild            = "report_build"
-	JobInstructionAnswerAlert = "instruction_answer_alert"
-	JobPayoutAccountCooling   = "payout_account_cooling"
-	JobTouristExpiry          = "tourist_expiry"
-	JobRefundClock            = "refund_clock"
-	JobLiabilityBackfill      = "liability_backfill"
-	JobBulkTouristClaims      = "bulk_tourist_claims"
-	JobAssessmentRefunds      = "assessment_refunds"
-	JobRefundRiskScoring      = "refund_risk_scoring"
-	JobOrderExpiry            = "order_expiry"
-	JobPlanWatch              = "plan_watch"
-	JobEnrichmentTimeout      = "enrichment_timeout"
+	JobSurgeWatch              = "surge_watch"
+	JobRefundHoldResolution    = "refund_hold_resolution"
+	JobBankLineMatching        = "bank_line_matching"
+	JobReportBuild             = "report_build"
+	JobInstructionAnswerAlert  = "instruction_answer_alert"
+	JobPayoutAccountCooling    = "payout_account_cooling"
+	JobTouristExpiry           = "tourist_expiry"
+	JobRefundClock             = "refund_clock"
+	JobLiabilityBackfill       = "liability_backfill"
+	JobBulkTouristClaims       = "bulk_tourist_claims"
+	JobAssessmentRefunds       = "assessment_refunds"
+	JobRefundRiskScoring       = "refund_risk_scoring"
+	JobOrderExpiry             = "order_expiry"
+	JobPlanWatch               = "plan_watch"
+	JobEnrichmentTimeout       = "enrichment_timeout"
+	JobProviderSettlementWatch = "provider_settlement_watch"
 )
 
 // JobRun is one durable Payments background job attempt. Its lease lives in
