@@ -102,6 +102,7 @@ func (s refundClaims) recommendTx(ctx context.Context, tx pgx.Tx, actor auth.Pri
 	}
 	next := claim
 	next.State, next.Revision = refundPendingApproval, claim.Revision+1
+	next.RefusalReason = ""
 	if err := updateRefundClaim(ctx, tx, next); err != nil {
 		return RefundClaim{}, err
 	}
@@ -400,8 +401,12 @@ func appendRefundApprovedInstruction(ctx context.Context, tx pgx.Tx, claim Refun
 		Refund: paymentcontract.Refund{RefundReference: claim.Reference}, Amount: claim.Amount,
 	}
 	*payload.Marker() = domain.VersionOne(schemaRefundApprovedID)
-	_, err := AppendInstruction(ctx, tx, at, InstructionRequest{
-		Message: instructionRefundApproved, Reference: claim.Reference, Payload: payload,
+	key, err := approvalInstructionKey(ctx, tx, claim.Reference, "")
+	if err != nil {
+		return err
+	}
+	_, err = AppendInstruction(ctx, tx, at, InstructionRequest{
+		Message: instructionRefundApproved, Reference: key, Payload: payload,
 	})
 	return err
 }

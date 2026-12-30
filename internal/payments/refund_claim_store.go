@@ -60,7 +60,7 @@ func ensureRefundClaimAvailable(ctx context.Context, tx pgx.Tx, taxpayer string)
 }
 
 // Keep automatic intake and the conflict target aligned with the open-claim index.
-const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','approved') OR cancellation_pending)`
+const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','approved','awaiting_funding') OR cancellation_pending)`
 
 func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, error) {
 	var open bool
@@ -91,6 +91,7 @@ func insertRefundClaim(ctx context.Context, tx pgx.Tx, c *RefundClaim, minor int
 const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,payout_account_reference,amount_minor,
 	currency,fractional_digits,state,COALESCE(credit_reference,''),created_at,revision,
 	COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system,cancellation_pending,
+	net_residual_minor,COALESCE(voucher_number,''),
 	COALESCE((SELECT v.reference FROM payments.refund_verification v
 	WHERE v.claim_reference=c.reference AND v.state NOT IN ('released','declined')),'')
 	FROM payments.refund_claim c WHERE c.reference=$1`
@@ -98,11 +99,10 @@ const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,
 func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	var c RefundClaim
 	var minor int64
-	var scale int
 	err := row.Scan(&c.Reference, &c.TaxpayerReference,
-		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &minor, &c.Currency, &scale, &c.State,
+		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &minor, &c.Currency, &c.fractionalDigits, &c.State,
 		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest,
-		&c.ApprovedBySystem, &c.cancellationPending, &c.VerificationReference)
+		&c.ApprovedBySystem, &c.cancellationPending, &c.residualMinor, &c.VoucherNumber, &c.VerificationReference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefundClaim{}, domain.ErrNotFound
 	}
@@ -112,8 +112,15 @@ func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	if c.VerificationReference != "" {
 		c.PauseReason = filingHold
 	}
-	amount, err := domain.NewMoney(c.Currency, scale, minor)
+	amount, err := domain.NewMoney(c.Currency, c.fractionalDigits, minor)
 	c.Amount = amount.String()
+	if c.residualMinor != nil && err == nil {
+		residual, err := domain.NewMoney(c.Currency, c.fractionalDigits, *c.residualMinor)
+		if err != nil {
+			return RefundClaim{}, err
+		}
+		c.NetResidual = residual.String()
+	}
 	c.CreatedAt = c.CreatedAt.UTC()
 	return c, err
 }

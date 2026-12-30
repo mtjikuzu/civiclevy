@@ -33,6 +33,8 @@ x-catalogue:
     - '#/channels/payments/messages/plan_rejected'
   refund_claim_decided:
     - '#/channels/payments/messages/refund_claim_decided'
+  refund_set_off_notified:
+    - '#/channels/payments/messages/refund_set_off_notified'
   refund_reservation_requested:
     - '#/channels/payment_instructions/messages/refund_reservation_requested'
   refund_reservation_reduced:
@@ -147,6 +149,10 @@ channels:
         summary: Payments recorded an approver decision or information request on a refund claim or closed it before approval. The subject is the claim reference.
         x-actions: [refund_claim_decided]
         payload: {$ref: '#/components/schemas/RefundClaimDecided'}
+      refund_set_off_notified:
+        summary: Payments recorded the debts cleared by Accounting and the amount left to fund.
+        x-actions: [refund_set_off_notified]
+        payload: {$ref: '#/components/schemas/RefundSetOffNotified'}
   payment_instructions:
     address: payments.instructions
     x-source: urn:civiclevy:payments
@@ -320,6 +326,7 @@ components:
             - {$ref: '#/components/schemas/PlanRejected'}
             - {$ref: '#/components/schemas/RefundClaimDecided'}
             - {$ref: '#/components/schemas/PayoutAccountRequired'}
+            - {$ref: '#/components/schemas/RefundSetOffNotified'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
@@ -790,6 +797,19 @@ components:
         account_reference: {type: string, minLength: 1}
         taxpayer_reference: {type: string, minLength: 1}
         reason: {type: string, minLength: 1}
+    RefundSetOffNotified:
+      type: object
+      description: The subject is the claim reference. Each debt appears once in ledger order. With no debts, set_offs is empty.
+      required: [schema_id, schema_version, claim_reference, taxpayer_reference, refund_reference, set_offs, net_residual, voucher_number]
+      properties:
+        schema_id: {type: string, const: RefundSetOffNotified}
+        schema_version: {type: integer, const: 1}
+        claim_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        refund_reference: {type: string, minLength: 1}
+        set_offs: {type: array, items: {$ref: '#/components/schemas/LiabilityAmount'}}
+        net_residual: {$ref: '#/components/schemas/InstructionAmount'}
+        voucher_number: {type: string, minLength: 1}
     RefundClaimDecided:
       type: object
       description: A refund claim decision, information request or pre-approval closure, with the claim and taxpayer references. The subject is the claim reference.

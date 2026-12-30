@@ -1,0 +1,52 @@
+package payments
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+func (s refundClaims) answerApproval(ctx context.Context, tx pgx.Tx, a InstructionAnswer) error {
+	before, err := lockRefundClaim(ctx, tx, a.Reference)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	after, amounts, err := before.transitionSetOff(s.pack, a)
+	if err != nil {
+		return err
+	}
+	if err := s.saveAnswer(ctx, tx, a, before, after); err != nil {
+		return err
+	}
+	if a.Outcome == InstructionStateRefused {
+		return recordApprovalRefusal(ctx, tx, after, a.EventID)
+	}
+	if err := recordRefundSetOffs(ctx, tx, after, amounts); err != nil {
+		return err
+	}
+	return notifyRefundSetOff(ctx, tx, after, s.clock.Now().UTC())
+}
+
+func notifyRefundSetOff(ctx context.Context, tx pgx.Tx, claim RefundClaim, at time.Time) error {
+	data, err := json.Marshal(RefundSetOffNotified{
+		PayloadSchema:  domain.VersionOne(SchemaRefundSetOffNotified),
+		ClaimReference: claim.Reference, TaxpayerReference: claim.TaxpayerReference,
+		RefundReference: claim.Reference, SetOffs: claim.SetOffs,
+		NetResidual: claim.NetResidual, VoucherNumber: claim.VoucherNumber,
+	})
+	if err != nil {
+		return err
+	}
+	return appendPaymentEvent(ctx, tx, Event{
+		ID:   RefundSetOffNotifiedAction + ":" + claim.Reference,
+		Type: RefundSetOffNotifiedType, Subject: claim.Reference, Time: at, Data: data,
+	}, claim.Revision)
+}

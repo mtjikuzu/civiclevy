@@ -7023,7 +7023,7 @@ paths:
                   payout_account_reference: payout-example
                   amount: '110.00'
                   currency: example
-                  state: submitted
+                  state: awaiting_funding
                   set_offs:
                     - {liability_reference: LIAB-EXAMPLE, tax_type: paye, amount: '10.00'}
                   residual: '100.00'
@@ -18969,9 +18969,20 @@ components:
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
         verification_reference: {type: string, description: Verification that pauses the claim.}
         pause_reason: {type: string, enum: [filing_hold]}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, settled_by_set_off, awaiting_funding]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
-        refusal_reason: {type: string, description: Reason the claim or its reservation was refused.}
+        refusal_reason: {type: string, description: 'Reason for refusing the claim, reservation or approval.'}
+        net_residual: {type: string, description: Amount left after Accounting applied the set-offs.}
+        voucher_number: {type: string, description: Voucher assigned by Accounting on approval.}
+        set_offs:
+          type: array
+          description: Debts cleared by the ledger in allocation order. Omitted when there are no set-offs.
+          items:
+            type: object
+            required: [liability_reference, amount]
+            properties:
+              liability_reference: {type: string}
+              amount: {type: string}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}
         next_role: {type: string, description: Role required at the current approval level while the claim is pending_approval.}
         remaining: {type: integer, minimum: 1, description: Distinct approvals still required at the current level.}
@@ -19007,7 +19018,7 @@ components:
         payout_account_reference: {type: string}
         amount: {type: string, description: Claimed amount.}
         currency: {type: string}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, approved, withdrawn, rejected, carried_forward, settled_by_set_off, awaiting_funding]}
         set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
         residual: {type: string, description: Claimed amount less the sum of set-offs.}
         interest: {type: string, description: Delay interest credited on the raised payable.}
