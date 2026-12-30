@@ -151,15 +151,20 @@ func (s refundClaims) fillRegistryRiskFact(ctx context.Context, claim RefundClai
 	if s.registry == nil {
 		return nil
 	}
-	dayFacts, ok := s.registry.(RegistrationDayFacts)
-	if !ok {
-		return nil
+	if dayFacts, ok := s.registry.(RegistrationDayFacts); ok {
+		registeredOn, err := dayFacts.RegistrationDay(ctx, claim.TaxpayerReference)
+		if err != nil {
+			return err
+		}
+		facts.RegisteredOn = registeredOn
 	}
-	registeredOn, err := dayFacts.RegistrationDay(ctx, claim.TaxpayerReference)
-	if err != nil {
-		return err
+	if tierFacts, ok := s.registry.(TrustedTraderFacts); ok {
+		tier, err := tierFacts.TrustedTraderTier(ctx, claim.TaxpayerReference)
+		if err != nil {
+			return err
+		}
+		facts.TrustedTraderTier = tier
 	}
-	facts.RegisteredOn = registeredOn
 	return nil
 }
 

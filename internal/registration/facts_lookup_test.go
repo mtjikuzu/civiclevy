@@ -86,6 +86,40 @@ func TestPayerDisplayNameForServiceMasksBusinessName(t *testing.T) {
 	}
 }
 
+func TestTrustedTraderTierForServiceReadsLatestDecision(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	approved := approveIndividual(t, s)
+	taxpayer := approved.Taxpayer.Reference
+	tier, err := s.svc.TrustedTraderTierForService(t.Context(), taxpayer)
+	if err != nil || tier != "" {
+		t.Fatalf("tier without customs decision = %q, %v; want empty", tier, err)
+	}
+	insertTrustedChange := func(version int, payload string, weight any) {
+		t.Helper()
+		_, err := s.store.Exec(t.Context(), `INSERT INTO customs_party_change
+			(taxpayer, version, payload, actor, request_id, instrument, pack_version, received_at, trusted_weight)
+			VALUES ($1, $2, $3::jsonb, 'actor-1', 'request-1', 'instrument-1', $4, $5, $6)`,
+			taxpayer, version, payload, s.pack.Edition, fixedInstant, weight)
+		if err != nil {
+			t.Fatalf("insert customs change version %d: %v", version, err)
+		}
+	}
+	insertTrustedChange(1, `{"aeo_tier":"tier_1"}`, -10)
+	insertTrustedChange(2, `{"aeo_tier":"tier_2"}`, -20)
+	insertTrustedChange(3, `{"trader_id":"000000001"}`, nil)
+	tier, err = s.svc.TrustedTraderTierForService(t.Context(), taxpayer)
+	if err != nil || tier != "tier_2" {
+		t.Fatalf("latest trusted trader tier = %q, %v; want tier_2", tier, err)
+	}
+	if unknown, err := s.svc.TrustedTraderTierForService(t.Context(), "taxpayer-unknown"); err != nil || unknown != "" {
+		t.Fatalf("unknown taxpayer tier = %q, %v; want empty", unknown, err)
+	}
+	if _, err := s.svc.TrustedTraderTierForService(t.Context(), " "); err == nil {
+		t.Fatal("blank taxpayer succeeded")
+	}
+}
+
 func TestRegistrationDayForService(t *testing.T) {
 	t.Parallel()
 	s := newTestServer(t)
@@ -215,6 +249,10 @@ func TestRegistryFactLookupsRejectUnavailableInput(t *testing.T) {
 		}},
 		{"registration day", func(svc *Service, c context.Context) error {
 			_, err := svc.RegistrationDayForService(c, "TP-1")
+			return err
+		}},
+		{"trusted trader tier", func(svc *Service, c context.Context) error {
+			_, err := svc.TrustedTraderTierForService(c, "TP-1")
 			return err
 		}},
 		{"open closure refund requests", func(svc *Service, c context.Context) error {

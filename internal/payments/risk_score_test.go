@@ -217,6 +217,41 @@ func assertRiskScoreAccess(t *testing.T, env *riskClaimEnv, reference string) {
 	}
 }
 
+func TestTrustedTraderTierLowersScoreAndReleasesGreenClaim(t *testing.T) {
+	t.Parallel()
+	env := newRiskClaimEnv(t, nil)
+	env.registry.registeredOn = "2026-10-01"
+	env.registry.trustedTrader = testTrustedTraderTier
+	env.seedEarlierClaim(t, "RFC-EARLIER", env.svc.clock.Now().Add(-48*time.Hour))
+	claim := env.openClaim(t)
+	env.confirmReservation(t, claim)
+
+	state, approved := env.claimState(t, claim.Reference)
+	if state != refundApproved || !approved {
+		t.Fatalf("trusted green claim state = %q approved_by_system=%t, want approved true", state, approved)
+	}
+	score := env.readRiskScore(t, claim.Reference)
+	if score.Score != 25 || score.Lane != "green" {
+		t.Fatalf("trusted risk score = %+v, want 25 green", score)
+	}
+	found := false
+	for _, rule := range score.Rules {
+		if rule.Kind == "trusted_trader" {
+			found = true
+			if !rule.Fired || rule.Weight != -20 || rule.Fact != "trusted_trader_tier="+testTrustedTraderTier {
+				t.Fatalf("trusted trader rule = %+v", rule)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("risk score missing trusted trader reduction: %+v", score.Rules)
+	}
+	if got := env.count(t, `SELECT count(*) FROM payments.risk_score WHERE claim_reference=$1
+		AND score=25 AND lane='green' AND jsonb_array_length(rules)=6`, claim.Reference); got != 1 {
+		t.Fatalf("stored trusted risk score = %d, want 1", got)
+	}
+}
+
 func TestRedRefundPausesClockAndRefersAuditOnce(t *testing.T) {
 	t.Parallel()
 	env := newRiskClaimEnv(t, nil)

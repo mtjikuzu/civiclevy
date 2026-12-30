@@ -27,6 +27,8 @@ x-catalogue:
     - '#/channels/payments/messages/payment_order_issued'
   refund_audit_referred:
     - '#/channels/payments/messages/refund_audit_referred'
+  refund_audit_sampled:
+    - '#/channels/payments/messages/refund_audit_sampled'
   plan_approved:
     - '#/channels/payments/messages/plan_approved'
   plan_rejected:
@@ -139,6 +141,10 @@ channels:
         summary: Payments referred a red-lane refund claim for audit. The subject is the claim reference.
         x-actions: [refund_audit_referred]
         payload: {$ref: '#/components/schemas/RefundAuditReferred'}
+      refund_audit_sampled:
+        summary: Payments selected a paid green refund claim for audit sampling. The subject is the claim reference.
+        x-actions: [refund_audit_sampled]
+        payload: {$ref: '#/components/schemas/RefundAuditSampled'}
       plan_approved:
         summary: Payments approved a plan and publishes its full schedule as the contract. The subject is the plan reference.
         x-actions: [plan_approved]
@@ -327,6 +333,7 @@ components:
             - {$ref: '#/components/schemas/PaymentReceipted'}
             - {$ref: '#/components/schemas/PaymentOrderIssued'}
             - {$ref: '#/components/schemas/RefundAuditReferred'}
+            - {$ref: '#/components/schemas/RefundAuditSampled'}
             - {$ref: '#/components/schemas/PayoutAccountChanged'}
             - {$ref: '#/components/schemas/PlanApproved'}
             - {$ref: '#/components/schemas/PlanRejected'}
@@ -753,6 +760,17 @@ components:
       required: [schema_id, schema_version, refund_reference, score, lane, pack_version]
       properties:
         schema_id: {type: string, const: RefundAuditReferred}
+        schema_version: {type: integer, const: 1}
+        refund_reference: {type: string, minLength: 1}
+        score: {type: integer, minimum: 0, maximum: 100}
+        lane: {type: string, enum: [green, amber, red]}
+        pack_version: {type: string, minLength: 1}
+    RefundAuditSampled:
+      type: object
+      description: A paid green refund claim selected for audit sampling, with its score and pack edition. The subject is the claim reference.
+      required: [schema_id, schema_version, refund_reference, score, lane, pack_version]
+      properties:
+        schema_id: {type: string, const: RefundAuditSampled}
         schema_version: {type: integer, const: 1}
         refund_reference: {type: string, minLength: 1}
         score: {type: integer, minimum: 0, maximum: 100}

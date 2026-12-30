@@ -1796,12 +1796,16 @@ Payments received the refusal.
 
 When the ledger confirms the reservation, Payments scores the claim against
 the pack's risk rules using earlier claims, the taxpayer's registration day,
-the payout account's age and the account identifier index. A green claim
-inside the pack automatic band becomes `approved` with `approved_by_system`
-true and sends `refund_approved` without an officer decision. A green claim
-outside the band becomes `pending_approval`. An amber claim becomes
-`verifying`. A red claim becomes `verifying`, pauses the claim clock with
-`audit_referral` and publishes `refund_audit_referred`.
+the trusted-trader tier, the payout account's age and the account identifier
+index. A configured trusted-trader tier lowers the score by its pack weight
+and is listed as a `trusted_trader` rule. A green claim inside the pack
+automatic band becomes `approved` with `approved_by_system` true and sends
+`refund_approved` without an officer decision. A green claim outside the band
+becomes `pending_approval`. An amber claim becomes `verifying`. A red claim
+becomes `verifying`, pauses the claim clock with `audit_referral` and
+publishes `refund_audit_referred`. After a green claim is paid, Payments
+selects it for audit at the pack's sample rate by a deterministic hash of the
+claim reference and publishes `refund_audit_sampled`.
 
 A payments, refund or refund approver officer reads the recorded score with
 `GET /api/v1/refund-claims/{claim}/risk-score`. The answer names the pack

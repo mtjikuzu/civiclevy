@@ -240,6 +240,9 @@ func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deli
 		ledger, paymentsRegistry)); err != nil {
 		return fmt.Errorf("configure Payments instructions: %w", err)
 	}
+	if err := registry.Register(paymentsRefundAuditDestination(moduleStores.payments, c, pack)); err != nil {
+		return fmt.Errorf("configure Payments refund audit: %w", err)
+	}
 	return nil
 }
 

@@ -20,6 +20,7 @@ const (
 	RuleStructuring          = "structuring"
 	RulePayoutAccountChanged = "payout_account_changed"
 	RuleSharedPayoutAccount  = "shared_payout_account"
+	RuleTrustedTrader        = "trusted_trader"
 )
 
 // Risk lanes in increasing severity.
@@ -47,6 +48,7 @@ type Config struct {
 	StructuringDays         int
 	StructuringBandMinor    int64
 	PayoutAccountChangeDays int
+	TrustedTrader           map[string]int
 	Rules                   map[string]Rule
 }
 
@@ -67,6 +69,7 @@ type Facts struct {
 	Claims                 []Claim
 	PayoutAccountChangedOn string
 	SharedPayoutAccount    bool
+	TrustedTraderTier      string
 }
 
 // RuleResult explains one configured rule's outcome.
@@ -83,6 +86,17 @@ type Result struct {
 	Score int          `json:"score"`
 	Lane  string       `json:"lane"`
 	Rules []RuleResult `json:"rules"`
+}
+
+func cloneTrustedTrader(source map[string]int) map[string]int {
+	if source == nil {
+		return nil
+	}
+	out := make(map[string]int, len(source))
+	for tier, weight := range source {
+		out[tier] = weight
+	}
+	return out
 }
 
 // FromPack converts a validated pack's payments.risk policy into a Config.
@@ -113,6 +127,7 @@ func configFromPolicy(p *countrypack.Pack, policy countrypack.PaymentsRiskPolicy
 		StructuringDays:         policy.StructuringDays,
 		StructuringBandMinor:    band,
 		PayoutAccountChangeDays: policy.PayoutAccountChangeDays,
+		TrustedTrader:           cloneTrustedTrader(p.Risk.Scoring.TrustedTrader),
 		Rules:                   make(map[string]Rule, len(policy.Rules)),
 	}
 	for kind, rule := range policy.Rules {
@@ -148,7 +163,8 @@ func Score(cfg Config, facts Facts) Result {
 		}
 	}
 	result.Score = total
-	lane := scoreLane(total, cfg)
+	applyTrustedTrader(&result, cfg, facts)
+	lane := scoreLane(result.Score, cfg)
 	for _, rule := range result.Rules {
 		if rule.Fired {
 			lane = higherLane(lane, rule.MinimumLane)
@@ -156,6 +172,24 @@ func Score(cfg Config, facts Facts) Result {
 	}
 	result.Lane = lane
 	return result
+}
+
+func applyTrustedTrader(result *Result, cfg Config, facts Facts) {
+	if facts.TrustedTraderTier == "" {
+		return
+	}
+	weight, ok := cfg.TrustedTrader[facts.TrustedTraderTier]
+	if !ok || weight >= 0 {
+		return
+	}
+	result.Score += weight
+	if result.Score < 0 {
+		result.Score = 0
+	}
+	result.Rules = append(result.Rules, RuleResult{
+		Kind: RuleTrustedTrader, Fired: true, Weight: weight,
+		Fact: fmt.Sprintf("trusted_trader_tier=%s", facts.TrustedTraderTier),
+	})
 }
 
 func orderedRuleKinds() [6]string {

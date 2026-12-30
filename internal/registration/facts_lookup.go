@@ -11,6 +11,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/protected"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // Seller VAT statuses returned by SellerVATStatusForService.
@@ -115,6 +116,38 @@ func holderNames(values ...string) []string {
 		out = append(out, trimmed)
 	}
 	return out
+}
+
+// TrustedTraderTierForService returns the taxpayer's latest trusted-trader
+// tier from a recorded customs decision. A taxpayer with no recorded decision
+// has no tier.
+func (s *Service) TrustedTraderTierForService(ctx context.Context, taxpayer string) (string, error) {
+	if s == nil || s.store == nil {
+		return "", errors.New("trusted trader tier: registry store unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(taxpayer) == "" {
+		return "", errors.New("trusted trader tier: taxpayer reference is required")
+	}
+	return trustedTraderTier(ctx, s.store, taxpayer)
+}
+
+func trustedTraderTier(ctx context.Context, db store.DBTX, taxpayer string) (string, error) {
+	var tier string
+	err := db.QueryRow(ctx,
+		`SELECT COALESCE(payload->>'aeo_tier', '')
+		 FROM customs_party_change
+		 WHERE taxpayer = $1 AND trusted_weight IS NOT NULL
+		 ORDER BY version DESC LIMIT 1`, taxpayer).Scan(&tier)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read trusted trader tier for %s: %w", taxpayer, err)
+	}
+	return tier, nil
 }
 
 // RegistrationDayForService returns the taxpayer's registration day in

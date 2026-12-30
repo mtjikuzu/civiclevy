@@ -13,7 +13,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-const paymentsInstructionDestinationID = "payments"
+const (
+	paymentsInstructionDestinationID = "payments"
+	paymentsRefundAuditDestinationID = "payments-refund-audit"
+)
 
 func paymentsInstructionHandlers(st *store.Store, c clock.Clock, pack *countrypack.Pack,
 	ledger paymentsmodule.LedgerFacts, registry paymentsmodule.RegistryFacts,
@@ -61,6 +64,25 @@ func paymentsInstructionDestination(st *store.Store, c clock.Clock, pack *countr
 		Grant: auth.Principal{Fields: []string{"*"}},
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {
 			return consumer.Consume(ctx, event)
+		}),
+	}
+}
+
+// paymentsRefundAuditDestination samples released green refund claims once
+// Accounting confirms the refund is paid.
+func paymentsRefundAuditDestination(st *store.Store, c clock.Clock,
+	pack *countrypack.Pack,
+) delivery.Destination {
+	audit := paymentsmodule.NewPaidRefundAudit(st, pack, c)
+	return delivery.Destination{
+		ID: paymentsRefundAuditDestinationID,
+		Subscriptions: []delivery.Subscription{{
+			Source:    accountingcontract.SourceName,
+			EventType: accountingcontract.EventType(paymentsmodule.RefundSettledAction),
+		}},
+		Grant: auth.Principal{Fields: []string{"*"}},
+		EventSender: delivery.EventSenderFunc(func(ctx context.Context, _ string, event delivery.Event) error {
+			return audit.Consume(ctx, event)
 		}),
 	}
 }

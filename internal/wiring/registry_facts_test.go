@@ -101,6 +101,8 @@ func TestPaymentsRegistryFactMapping(t *testing.T) {
 	}
 }
 
+const testRegistryTier = "tier_2"
+
 type fakeRegistryFactsSource struct {
 	snapshot          registration.Snapshot
 	snapshotErr       error
@@ -120,6 +122,9 @@ type fakeRegistryFactsSource struct {
 	registrationDay   string
 	registrationErr   error
 	dayTaxpayer       string
+	trustedTrader     string
+	trustedTraderErr  error
+	trustedTaxpayer   string
 	refunds           []registration.DeregistrationRefundRequest
 	refundsErr        error
 }
@@ -159,6 +164,13 @@ func (f *fakeRegistryFactsSource) RegistrationDayForService(_ context.Context,
 	return f.registrationDay, f.registrationErr
 }
 
+func (f *fakeRegistryFactsSource) TrustedTraderTierForService(_ context.Context,
+	taxpayer string,
+) (string, error) {
+	f.trustedTaxpayer = taxpayer
+	return f.trustedTrader, f.trustedTraderErr
+}
+
 func (f *fakeRegistryFactsSource) OpenClosureRefundRequestsForService(
 	_ context.Context,
 ) ([]registration.DeregistrationRefundRequest, error) {
@@ -172,7 +184,7 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 		snapshot: registration.Snapshot{
 			RegistrationReference: "REG-1", TaxpayerReference: "TP-1", TIN: "000000012",
 			Office: "A", Segment: "small", Eligibility: "eligible",
-			Date: "2026-02-16", Cutoff: cutoff,
+			Date: "2026-02-16", Cutoff: cutoff, TrustedTraderTier: testRegistryTier,
 			DatedFacts: &registration.DatedFacts{
 				Type: "vat", State: "active", ParentState: "active",
 				Revision: 2, EffectiveStart: "2026-01-01",
@@ -183,6 +195,7 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 		vatStatus:       registration.VATStatusActive,
 		displayName:     "Ada L.",
 		registrationDay: "2024-03-01",
+		trustedTrader:   testRegistryTier,
 		refunds:         []registration.DeregistrationRefundRequest{{CaseReference: "CASE-1", Registration: "REG-1", Reference: "REF-1", TaxType: "vat", Amount: "50.00"}},
 	}
 	facts := NewRegistryFacts(source)
@@ -190,7 +203,7 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 	reg, err := facts.Registration(t.Context(), "REG-1")
 	if err != nil || reg.RegistrationReference != "REG-1" || reg.Office != "A" ||
 		reg.Segment != "small" || reg.TaxType != "vat" || reg.State != "active" ||
-		reg.Revision != 2 || !reg.Cutoff.Equal(cutoff) ||
+		reg.Revision != 2 || !reg.Cutoff.Equal(cutoff) || reg.TrustedTraderTier != testRegistryTier ||
 		source.snapshotRequestID != "payments-facts:REG-1" || source.snapshotReference != "REG-1" {
 		t.Fatalf("registration facts = %+v, %v; request %q/%q", reg, err,
 			source.snapshotRequestID, source.snapshotReference)
@@ -212,6 +225,10 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 	day, err := facts.RegistrationDay(t.Context(), "TP-1")
 	if err != nil || day != "2024-03-01" || source.dayTaxpayer != "TP-1" {
 		t.Fatalf("registration day = %q, %v; taxpayer %q", day, err, source.dayTaxpayer)
+	}
+	tier, err := facts.TrustedTraderTier(t.Context(), "TP-1")
+	if err != nil || tier != testRegistryTier || source.trustedTaxpayer != "TP-1" {
+		t.Fatalf("trusted trader tier = %q, %v; taxpayer %q", tier, err, source.trustedTaxpayer)
 	}
 	refunds, err := facts.OpenClosureRefundRequests(t.Context())
 	if err != nil || !reflect.DeepEqual(refunds, []payments.ClosureRefundRequest{{
@@ -248,6 +265,10 @@ var registryFactLookups = []registryFactLookup{
 		_, err := f.RegistrationDay(c, "TP-1")
 		return err
 	}},
+	{"trusted trader tier", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.TrustedTraderTier(c, "TP-1")
+		return err
+	}},
 	{"open closure refund requests", func(f *RegistryFacts, c context.Context) error {
 		_, err := f.OpenClosureRefundRequests(c)
 		return err
@@ -279,7 +300,8 @@ func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
 	sentinel := errors.New("registry source failed")
 	source := &fakeRegistryFactsSource{
 		snapshotErr: sentinel, scopeErr: sentinel, vatErr: sentinel,
-		displayErr: sentinel, registrationErr: sentinel, refundsErr: sentinel,
+		displayErr: sentinel, registrationErr: sentinel, trustedTraderErr: sentinel,
+		refundsErr: sentinel,
 	}
 	facts := NewRegistryFacts(source)
 	for _, lookup := range registryFactLookups {
@@ -294,6 +316,7 @@ func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
 		{"registration", func() error { _, err := facts.Registration(ctx, ""); return err }},
 		{"account scope", func() error { _, err := facts.AccountScope(ctx, "", "principal-1"); return err }},
 		{"registration day", func() error { _, err := facts.RegistrationDay(ctx, " "); return err }},
+		{"trusted trader tier", func() error { _, err := facts.TrustedTraderTier(ctx, " "); return err }},
 	} {
 		if err := tc.run(); err == nil || errors.Is(err, sentinel) {
 			t.Errorf("%s blank input = %v, want validation error", tc.name, err)

@@ -38,6 +38,12 @@ type RegistrationDayFacts interface {
 	RegistrationDay(ctx context.Context, taxpayer string) (string, error)
 }
 
+// TrustedTraderFacts is the optional registry port Payments uses to read a
+// taxpayer's trusted-trader tier for risk scoring.
+type TrustedTraderFacts interface {
+	TrustedTraderTier(ctx context.Context, taxpayer string) (string, error)
+}
+
 // RegistrationFacts is one registration's service snapshot as Payments needs
 // it: its taxpayer and tax type, the office and segment that scope its records,
 // and its dated state.
@@ -61,6 +67,7 @@ type RegistrationFacts struct {
 	Revision              int       `json:"revision,omitempty"`
 	Date                  string    `json:"date,omitempty"`
 	Cutoff                time.Time `json:"cutoff,omitempty"`
+	TrustedTraderTier     string    `json:"trusted_trader_tier,omitempty"`
 }
 
 // AccountScope is the registry's current ownership and one actor's mandates

@@ -14,6 +14,8 @@ const (
 	paymentRiskFirstWeightSetting = paymentRiskRulesSetting + "." + paymentRiskFirstClaim + ".weight"
 	paymentRiskAmber              = "amber"
 	paymentRiskRed                = "red"
+	paymentRiskAuditRateKey       = "auditSampleRate"
+	paymentRiskAuditRateSetting   = paymentRiskSetting + "." + paymentRiskAuditRateKey
 )
 
 func paymentsRisk(m map[string]any) map[string]any {
@@ -36,7 +38,7 @@ func TestReferencePackSetsPaymentsRiskRules(t *testing.T) {
 	}
 	risk := pack.Payments.Risk
 	if risk.Thresholds.Amber != 40 || risk.Thresholds.Red != 70 ||
-		risk.AutomaticBand != "1000.00" ||
+		risk.AutomaticBand != "1000.00" || risk.AuditSampleRate != "0.03" ||
 		risk.NewRegistrationMonths != 6 || risk.StructuringDays != 30 ||
 		risk.StructuringBand != "10000.00" || risk.PayoutAccountChangeDays != 30 {
 		t.Fatalf("payments.risk = %+v", risk)
@@ -105,6 +107,18 @@ func TestPaymentsRiskRejectsInvalidConfiguration(t *testing.T) {
 		{"automatic band malformed", paymentRiskSetting + ".automaticBand", "abc", func(m map[string]any) {
 			paymentsRisk(m)["automaticBand"] = "abc"
 		}},
+		{"audit sample rate above one", paymentRiskAuditRateSetting, "1.5", func(m map[string]any) {
+			paymentsRisk(m)[paymentRiskAuditRateKey] = "1.5"
+		}},
+		{"audit sample rate negative", paymentRiskAuditRateSetting, "-0.01", func(m map[string]any) {
+			paymentsRisk(m)[paymentRiskAuditRateKey] = "-0.01"
+		}},
+		{"audit sample rate malformed", paymentRiskAuditRateSetting, "abc", func(m map[string]any) {
+			paymentsRisk(m)[paymentRiskAuditRateKey] = "abc"
+		}},
+		{"audit sample rate precision", paymentRiskAuditRateSetting, "0.0000000001", func(m map[string]any) {
+			paymentsRisk(m)[paymentRiskAuditRateKey] = "0.0000000001"
+		}},
 		{"no rules", paymentRiskRulesSetting, "", func(m map[string]any) {
 			paymentsRisk(m)["rules"] = map[string]any{}
 		}},
@@ -135,8 +149,21 @@ func TestPaymentsRiskAcceptsRatioOutlierAndGreenMinimum(t *testing.T) {
 	_, err := loadMutated(t, func(m map[string]any) {
 		paymentsRiskRules(m)["ratio_outlier"] = map[string]any{paymentRiskWeightKey: 40}
 		paymentsRiskFirstClaimRule(m)["minimumLane"] = "green"
+		paymentsRisk(m)[paymentRiskAuditRateKey] = "1"
 	})
 	if err != nil {
 		t.Fatalf("valid payments.risk mutation = %v", err)
+	}
+	_, err = loadMutated(t, func(m map[string]any) {
+		delete(paymentsRisk(m), paymentRiskAuditRateKey)
+	})
+	if err != nil {
+		t.Fatalf("omitted audit sample rate = %v", err)
+	}
+	_, err = loadMutated(t, func(m map[string]any) {
+		delete(paymentsRisk(m), "automaticBand")
+	})
+	if err != nil {
+		t.Fatalf("omitted automatic band = %v", err)
 	}
 }
