@@ -132,7 +132,7 @@ func lockPaymentByIdentity(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return storedPayment{}, false, err
 	}
-	if err := attachPaymentOutcomes(ctx, db, &row); err != nil {
+	if err := attachPaymentOutcomes(ctx, tx, &row); err != nil {
 		return storedPayment{}, false, err
 	}
 	return row, true, nil
