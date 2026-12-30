@@ -364,6 +364,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 			enforcement: config.enforcementStore, payments: config.paymentsStore, audit: config.auditStore,
 			registrations: regSvc, paymentsRegistry: registryFacts,
 			handoffDouble: config.handoffDouble, paymentsJobs: paymentsJobs,
+			enrichment: localEnrichment(),
 		}, c, getenv, logger,
 		snapshotReader,
 		func(clock.Clock) (*countrypack.Pack, error) { return pack, nil })
@@ -431,6 +432,7 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 		server.WithRoute(paymentsmodule.RefundVerificationDecisionPath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimVerificationOutcomePath, refunds),
 		server.WithRoute(paymentsmodule.RefundClaimLaneOverridePath, refunds),
+		server.WithRoute(paymentsmodule.EnrichmentAnswersPath, refunds),
 	}
 }
 

@@ -95,7 +95,11 @@ const refundClaimSelect = `SELECT reference,taxpayer,account_reference,tax_type,
 	COALESCE(refusal_reason,''),COALESCE(journal_lock_request,''),approved_by_system,cancellation_pending,
 	net_residual_minor,COALESCE(voucher_number,''),
 	COALESCE((SELECT v.reference FROM payments.refund_verification v
-	WHERE v.claim_reference=c.reference AND v.state NOT IN ('released','declined')),'')
+	WHERE v.claim_reference=c.reference AND v.state NOT IN ('released','declined')),''),
+	COALESCE((SELECT e.reference FROM payments.enrichment_request e
+	WHERE e.claim_reference=c.reference ORDER BY e.id DESC LIMIT 1),''),
+	COALESCE((SELECT e.answer FROM payments.enrichment_request e
+	WHERE e.claim_reference=c.reference ORDER BY e.id DESC LIMIT 1),'')
 	FROM payments.refund_claim c WHERE c.reference=$1`
 
 func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
@@ -103,7 +107,8 @@ func scanRefundClaim(row pgx.Row) (RefundClaim, error) {
 	err := row.Scan(&c.Reference, &c.TaxpayerReference,
 		&c.AccountReference, &c.TaxType, &c.PayoutAccountReference, &c.amountMinor, &c.Currency, &c.fractionalDigits, &c.State,
 		&c.CreditReference, &c.CreatedAt, &c.Revision, &c.RefusalReason, &c.JournalLockRequest,
-		&c.ApprovedBySystem, &c.cancellationPending, &c.residualMinor, &c.VoucherNumber, &c.VerificationReference)
+		&c.ApprovedBySystem, &c.cancellationPending, &c.residualMinor, &c.VoucherNumber, &c.VerificationReference,
+		&c.EnrichmentReference, &c.EnrichmentAnswer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefundClaim{}, domain.ErrNotFound
 	}

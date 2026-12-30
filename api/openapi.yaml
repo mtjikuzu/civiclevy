@@ -6909,6 +6909,53 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/enrichment-answers/{request}:
+    post:
+      operationId: post_api_v1_enrichment_answers_request
+      tags: [Payments]
+      summary: Record the enrichment provider's answer to one request
+      description: A service principal posts match or mismatch for an enrichment request. A mismatch moves a waiting green claim to verifying, records the answer and moves its risk lane to amber. A repeated answer returns the stored request without moving the claim again; a different answer or an expired request answers 409 invalid_state. An unknown answer answers 422 answer_invalid at /answer and an unknown request answers 404.
+      parameters:
+        - {name: request, in: path, required: true, schema: {type: string}, example: ENR-1}
+      x-access-policy:
+        roles: [service]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Only a service principal reports the enrichment provider's answer to a request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnrichmentAnswerRequest' }
+            example: {answer: mismatch}
+      responses:
+        '200':
+          description: Enrichment request with its recorded answer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrichmentRequest' }
+              example:
+                reference: ENR-1
+                claim_reference: RFC-1
+                tax_type: vat
+                state: answered
+                answer: mismatch
+                timeout_action: hold
+                requested_at: '2026-12-15T12:00:00Z'
+                deadline_at: '2026-12-16T12:00:00Z'
+                resolved_at: '2026-12-15T13:00:00Z'
+                revision: 2
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/refund-claims/{claim}/withdrawal:
     post:
       operationId: post_api_v1_refund_claims_claim_withdrawal
@@ -19478,6 +19525,27 @@ components:
       required: [rationale]
       properties:
         rationale: {type: string, description: Why the refund officer recommends the claim.}
+    EnrichmentAnswerRequest:
+      type: object
+      additionalProperties: false
+      required: [answer]
+      properties:
+        answer: {type: string, enum: [match, mismatch], description: Provider answer for the enrichment request.}
+    EnrichmentRequest:
+      type: object
+      additionalProperties: false
+      required: [reference, claim_reference, tax_type, state, timeout_action, requested_at, deadline_at, revision]
+      properties:
+        reference: {type: string, minLength: 1}
+        claim_reference: {type: string}
+        tax_type: {type: string}
+        state: {type: string, enum: [sent, answered, expired]}
+        answer: {type: string, enum: [match, mismatch]}
+        timeout_action: {type: string, enum: [release, hold]}
+        requested_at: {type: string, format: date-time}
+        deadline_at: {type: string, format: date-time}
+        resolved_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1}
     RefundDecisionRequest:
       type: object
       additionalProperties: false
@@ -19608,6 +19676,8 @@ components:
         refusal_reason: {type: string, description: 'Reason for refusing the claim, reservation or approval.'}
         net_residual: {type: string, description: Amount left after Accounting applied the set-offs.}
         voucher_number: {type: string, description: Voucher assigned by Accounting on approval.}
+        enrichment_reference: {type: string, description: Enrichment request sent for the claim.}
+        enrichment_answer: {type: string, enum: [match, mismatch], description: Provider answer received for the claim's enrichment request.}
         set_offs:
           type: array
           description: Debts cleared by the ledger in allocation order. Omitted when there are no set-offs.

@@ -75,6 +75,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00084_counter_payment.sql",
 		"00085_bank_line.sql",
 		"00087_payment_part_outcome.sql",
+		"00088_enrichment_request.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -110,8 +111,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 87 {
-			t.Fatalf("payments version = %d, want 87", version)
+		if version := schemaVersion(t, st); version != 88 {
+			t.Fatalf("payments version = %d, want 88", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -393,6 +394,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.circuit_breaker", "INSERT", true},
 		{"payments.circuit_breaker", "UPDATE", false},
 		{"payments.circuit_breaker", "DELETE", false},
+		{"payments.enrichment_request", "SELECT", true},
+		{"payments.enrichment_request", "INSERT", true},
+		{"payments.enrichment_request", "UPDATE", false},
+		{"payments.enrichment_request", "DELETE", false},
 		{"payments.goose_db_version", "SELECT", true},
 		{"payments.goose_db_version", "INSERT", false},
 	} {
@@ -433,6 +438,13 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.refund_information_request", "responded_by", true},
 		{"payments.refund_information_request", "description", false},
 		{"payments.refund_information_request", "request_number", false},
+		{"payments.enrichment_request", "state", true},
+		{"payments.enrichment_request", "answer", true},
+		{"payments.enrichment_request", "resolved_at", true},
+		{"payments.enrichment_request", "revision", true},
+		{"payments.enrichment_request", "claim_reference", false},
+		{"payments.enrichment_request", "timeout_action", false},
+		{"payments.risk_score", "lane", true},
 	} {
 		if got := queryBool(t, admin,
 			`SELECT has_column_privilege($1, $2, $3, 'UPDATE')`,
@@ -520,8 +532,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 87 {
-		t.Fatalf("module version = %d, want 87", version)
+	if version := schemaVersion(t, module); version != 88 {
+		t.Fatalf("module version = %d, want 88", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

@@ -548,6 +548,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_refund_circuit_breakers", "get_api_v1_refund_circuit_breakers",
 		"post_api_v1_refund_circuit_breakers_breaker_lift",
 		"post_api_v1_refund_circuit_breakers_breaker_lift_decision",
+		"post_api_v1_enrichment_answers_request",
 		"post_api_v1_registrations_light", "post_api_v1_parties_drafts_id_evidence",
 		"getPublicValidity", "get_api_v1_filing_receipts_reference_verification",
 		"reviewEvidence", "downloadEvidence", "get_api_v1_register_statistics",
@@ -726,6 +727,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundClaim":                       reflect.TypeOf(paymentsmodule.RefundClaim{}),
 		"RefundFunding":                     reflect.TypeOf(paymentsmodule.RefundFunding{}),
 		"CircuitBreaker":                    reflect.TypeOf(paymentsmodule.CircuitBreaker{}),
+		"EnrichmentRequest":                 reflect.TypeOf(paymentsmodule.EnrichmentRequest{}),
 		"RefundInformationRequest":          reflect.TypeOf(paymentsmodule.RefundInformationRequest{}),
 		"RefundLaneOverride":                reflect.TypeOf(paymentsmodule.RefundLaneOverride{}),
 		"RefundClockPause":                  reflect.TypeOf(paymentsmodule.RefundClockPause{}),
@@ -914,6 +916,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"RefundInformationRequestResponse":      {reflect.TypeOf(paymentsmodule.RefundInformationRequestResponse{}), []string{"evidence_sha256"}},
 		"RefundVerificationOutcomeRequest":      {reflect.TypeOf(paymentsmodule.RefundVerificationOutcomeRequest{}), []string{"recommendation", "evidence_sha256"}},
 		"RefundLaneOverrideRequest":             {reflect.TypeOf(paymentsmodule.RefundLaneOverrideRequest{}), []string{"lane", "rationale"}},
+		"EnrichmentAnswerRequest":               {reflect.TypeOf(paymentsmodule.EnrichmentAnswerRequest{}), []string{"answer"}},
 		"CreateTillRequest":                     {reflect.TypeOf(paymentsmodule.CreateTillRequest{}), nil},
 		"PrepareTillSessionRequest":             {reflect.TypeOf(paymentsmodule.PrepareTillSessionRequest{}), []string{"float"}},
 		"SuspendTillSessionRequest":             {reflect.TypeOf(paymentsmodule.SuspendTillSessionRequest{}), nil},
@@ -1246,6 +1249,16 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, "RefundLaneOverride", "state", []string{
 		paymentsmodule.RefundLaneOverridePending, paymentsmodule.RefundLaneOverrideConfirmed,
+	})
+	assertEnum(t, spec, "EnrichmentRequest", "state", []string{
+		paymentsmodule.EnrichmentStateSent, paymentsmodule.EnrichmentStateAnswered,
+		paymentsmodule.EnrichmentStateExpired,
+	})
+	assertEnum(t, spec, "EnrichmentRequest", "answer", []string{
+		paymentsmodule.EnrichmentAnswerMatch, paymentsmodule.EnrichmentAnswerMismatch,
+	})
+	assertEnum(t, spec, "EnrichmentRequest", "timeout_action", []string{
+		paymentsmodule.EnrichmentTimeoutRelease, paymentsmodule.EnrichmentTimeoutHold,
 	})
 	assertEnum(t, spec, "PaymentOrder", "state", []string{
 		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePartPaid,

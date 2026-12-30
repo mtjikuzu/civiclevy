@@ -157,7 +157,24 @@ type RefundsPolicy struct {
 	PauseReasons           []string                   `json:"pauseReasons"`
 	InformationRequestDays int                        `json:"informationRequestDays"`
 	AgencyOffsets          AgencyOffsetsPolicy        `json:"agencyOffsets"`
+	Enrichment             EnrichmentPolicy           `json:"enrichment,omitempty"`
 }
+
+// Enrichment timeout actions accepted by the pack.
+const (
+	EnrichmentTimeoutRelease = "release"
+	EnrichmentTimeoutHold    = "hold"
+)
+
+// EnrichmentPolicy lists the refundable tax types whose green claims wait for
+// an outside answer, the hours they wait and what happens when none arrives.
+type EnrichmentPolicy struct {
+	TaxTypes    []string `json:"taxTypes,omitempty"`
+	AnswerHours int      `json:"answerHours,omitempty"`
+	OnTimeout   string   `json:"onTimeout,omitempty"`
+}
+
+const settingEnrichment = paymentsRefundsSetting + ".enrichment"
 
 const settingAgencyOffsets = paymentsRefundsSetting + ".agencyOffsets"
 
@@ -327,7 +344,8 @@ func (p *Pack) checkPaymentRefunds() error {
 	refunds := p.Payments.Refunds
 	configured := len(refunds.TaxTypes) > 0 || len(refunds.PauseReasons) > 0 ||
 		refunds.InformationRequestDays > 0 || refunds.AgencyOffsets.Enabled ||
-		len(refunds.AgencyOffsets.AgencyOrder) > 0
+		len(refunds.AgencyOffsets.AgencyOrder) > 0 || len(refunds.Enrichment.TaxTypes) > 0 ||
+		refunds.Enrichment.AnswerHours > 0 || refunds.Enrichment.OnTimeout != ""
 	if !configured && len(p.Taxes.RefundTypes) == 0 {
 		return nil
 	}
@@ -340,7 +358,47 @@ func (p *Pack) checkPaymentRefunds() error {
 	if refunds.InformationRequestDays < 1 {
 		return invalid(paymentsRefundsSetting+".informationRequestDays", reasonImpossibleRange)
 	}
-	return p.checkRefundAgencyOffsets()
+	if err := p.checkRefundAgencyOffsets(); err != nil {
+		return err
+	}
+	return refunds.checkEnrichment(p)
+}
+
+func (r RefundsPolicy) checkEnrichment(p *Pack) error {
+	enrichment := r.Enrichment
+	if len(enrichment.TaxTypes) == 0 {
+		if enrichment.AnswerHours == 0 && enrichment.OnTimeout == "" {
+			return nil
+		}
+		return invalid(settingEnrichment, "enrichment requires tax types")
+	}
+	if enrichment.AnswerHours < 1 || int64(enrichment.AnswerHours) > math.MaxInt64/int64(time.Hour) {
+		return invalid(settingEnrichment+".answerHours", reasonImpossibleRange)
+	}
+	if enrichment.OnTimeout != EnrichmentTimeoutRelease && enrichment.OnTimeout != EnrichmentTimeoutHold {
+		return invalid(settingEnrichment+".onTimeout", "unknown timeout action")
+	}
+	seen := make(map[string]bool, len(enrichment.TaxTypes))
+	for _, taxType := range enrichment.TaxTypes {
+		if _, ok := p.RefundTaxPolicy(taxType); !ok {
+			return invalid(settingEnrichment+".taxTypes", "unknown refundable tax type")
+		}
+		if seen[taxType] {
+			return invalid(settingEnrichment+".taxTypes", reasonDuplicateCode)
+		}
+		seen[taxType] = true
+	}
+	return nil
+}
+
+// RefundEnrichment returns the enrichment policy when the pack lists taxType.
+func (p *Pack) RefundEnrichment(taxType string) (EnrichmentPolicy, bool) {
+	if p == nil || !slices.Contains(p.Payments.Refunds.Enrichment.TaxTypes, taxType) {
+		return EnrichmentPolicy{}, false
+	}
+	policy := p.Payments.Refunds.Enrichment
+	policy.TaxTypes = slices.Clone(policy.TaxTypes)
+	return policy, true
 }
 
 // UnmarshalJSON accepts the agency order under its canonical key and the two

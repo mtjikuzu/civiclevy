@@ -867,6 +867,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
+| POST | `/api/v1/enrichment-answers/{request}` | `post_api_v1_enrichment_answers_request` |
 | POST | `/api/v1/refund-claims/{claim}/withdrawal` | `post_api_v1_refund_claims_claim_withdrawal` |
 | POST | `/api/v1/refund-claims/{claim}/information-requests` | `post_api_v1_refund_claims_claim_information_requests` |
 | POST | `/api/v1/refund-claims/{claim}/information-requests/{number}/response` | `post_api_v1_refund_claims_claim_information_requests_number_response` |
@@ -1859,6 +1860,19 @@ The hourly `surge_watch` job counts refund claims opened in the hour before
 its cutoff for each tax type. When the count exceeds the pack baseline in
 `payments.surgeWatch.baselineClaims`, it records one `surge_alert_raised`
 history alert for that tax type and window. It never raises a breaker.
+
+A green claim on a refundable tax type the pack lists for enrichment waits in
+`reserved` while Payments sends a check through its Enrichment port. The
+provider's answer arrives at `POST /api/v1/enrichment-answers/{request}` as a
+service principal with `answer` set to `match` or `mismatch`. A match releases
+the green route; a mismatch moves the claim to `verifying` and its risk lane
+to `amber`, and the claim read shows `enrichment_reference` and
+`enrichment_answer`. Repeating the same answer returns the stored request
+without moving the claim again; a different answer or an expired request
+returns `409 invalid_state`; an unknown answer returns `422 answer_invalid` at
+`/answer`; and an unknown request returns `404`. When the pack's answer hours
+pass without an answer, the hourly job applies the pack timeout action,
+releasing the green route or holding the claim in `verifying`.
 
 Use `GET /api/v1/taxpayers/{taxpayer_reference}/refund-claims` to list a
 taxpayer's claims. Each item shows its `state`, the ledger `set_offs` with

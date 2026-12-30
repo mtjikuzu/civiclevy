@@ -347,6 +347,44 @@ func TestAssessmentRefundsNeedAPayoutNotice(t *testing.T) {
 	assertNamedFailure(t, err, "notices."+NoticePayoutAccountRequired, "")
 }
 
+func setRefundEnrichment(m map[string]any, value map[string]any) {
+	obj(obj(m, "payments"), "refunds")["enrichment"] = value
+}
+
+func TestRefundEnrichmentPolicy(t *testing.T) {
+	t.Parallel()
+	pack, err := loadMutated(t, func(m map[string]any) {
+		setRefundEnrichment(m, map[string]any{
+			"taxTypes": []any{"vat"}, "answerHours": 24, "onTimeout": EnrichmentTimeoutRelease,
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, ok := pack.RefundEnrichment("vat")
+	if !ok || policy.AnswerHours != 24 || policy.OnTimeout != EnrichmentTimeoutRelease {
+		t.Fatalf("enrichment policy = %+v, %t", policy, ok)
+	}
+	policy.TaxTypes[0] = "changed"
+	if again, _ := pack.RefundEnrichment("vat"); again.TaxTypes[0] != "vat" {
+		t.Fatalf("RefundEnrichment returned shared tax types: %v", again.TaxTypes)
+	}
+	if _, ok := pack.RefundEnrichment("paye"); ok {
+		t.Fatal("unlisted tax type resolved enrichment policy")
+	}
+	var missing *Pack
+	if _, ok := missing.RefundEnrichment("vat"); ok {
+		t.Fatal("nil pack resolved enrichment policy")
+	}
+	if _, err := loadMutated(t, func(m map[string]any) {
+		setRefundEnrichment(m, map[string]any{
+			"taxTypes": []any{"vat"}, "answerHours": 1, "onTimeout": EnrichmentTimeoutHold,
+		})
+	}); err != nil {
+		t.Fatalf("hold timeout = %v", err)
+	}
+}
+
 func TestRefundPolicyAbsentWithNoRefundTypesLoads(t *testing.T) {
 	t.Parallel()
 	if _, err := loadMutated(t, func(m map[string]any) {
@@ -411,6 +449,24 @@ func TestRefundPolicyRefusesInvalidSettings(t *testing.T) {
 		{"zero information request days", func(m map[string]any) {
 			obj(obj(m, "payments"), "refunds")["informationRequestDays"] = 0
 		}, "payments.refunds.informationRequestDays"},
+		{"enrichment without tax types", func(m map[string]any) {
+			setRefundEnrichment(m, map[string]any{"answerHours": 24, "onTimeout": EnrichmentTimeoutHold})
+		}, "payments.refunds.enrichment"},
+		{"enrichment zero answer hours", func(m map[string]any) {
+			setRefundEnrichment(m, map[string]any{"taxTypes": []any{"vat"}, "answerHours": 0, "onTimeout": EnrichmentTimeoutHold})
+		}, "payments.refunds.enrichment.answerHours"},
+		{"enrichment impossible answer hours", func(m map[string]any) {
+			setRefundEnrichment(m, map[string]any{"taxTypes": []any{"vat"}, "answerHours": 1 << 60, "onTimeout": EnrichmentTimeoutHold})
+		}, "payments.refunds.enrichment.answerHours"},
+		{"enrichment unknown timeout", func(m map[string]any) {
+			setRefundEnrichment(m, map[string]any{"taxTypes": []any{"vat"}, "answerHours": 24, "onTimeout": "wait"})
+		}, "payments.refunds.enrichment.onTimeout"},
+		{"enrichment unknown tax type", func(m map[string]any) {
+			setRefundEnrichment(m, map[string]any{"taxTypes": []any{"income_tax"}, "answerHours": 24, "onTimeout": EnrichmentTimeoutHold})
+		}, "payments.refunds.enrichment.taxTypes"},
+		{"enrichment duplicate tax type", func(m map[string]any) {
+			setRefundEnrichment(m, map[string]any{"taxTypes": []any{"vat", "vat"}, "answerHours": 24, "onTimeout": EnrichmentTimeoutHold})
+		}, "payments.refunds.enrichment.taxTypes"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

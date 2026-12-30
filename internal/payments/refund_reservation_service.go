@@ -53,8 +53,18 @@ func parkWaitingRefund(ctx context.Context, tx pgx.Tx, request *InstructionReque
 func RefundAnswerHandlers(ledger LedgerFacts, c clock.Clock, pack *countrypack.Pack,
 	registry RegistryFacts, filing FilingFacts,
 ) map[string]InstructionAnswerHandler {
+	return RefundAnswerHandlersWithEnrichment(ledger, c, pack, registry, filing, nil)
+}
+
+// RefundAnswerHandlersWithEnrichment binds claim transitions to the
+// transaction that records each Accounting reply, sending enrichment checks
+// through the supplied provider port.
+func RefundAnswerHandlersWithEnrichment(ledger LedgerFacts, c clock.Clock,
+	pack *countrypack.Pack, registry RegistryFacts, filing FilingFacts,
+	enrichment Enrichment,
+) map[string]InstructionAnswerHandler {
 	s := refundClaims{ledger: ledger, clock: c, pack: pack, registry: registry,
-		filing: filing, writer: audit.NewWriter(c)}
+		filing: filing, writer: audit.NewWriter(c), enrichment: enrichment}
 	return map[string]InstructionAnswerHandler{
 		instructionRefundApproved:                s.answerApproval,
 		paymentcontract.RefundAgencyOffsetAction: s.answerAgencyOffset,
