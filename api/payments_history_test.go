@@ -124,6 +124,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/refund-claims/{}/lane-override":                    func(*testing.T) bool { return refundDesk() },
 		"POST /api/v1/refund-claims/{}/information-requests":             observeRefundInformationRequestHistory,
 		"POST /api/v1/refund-claims/{}/information-requests/{}/response": observeRefundInformationResponseHistory,
+		"POST /api/v1/refund-fundings":                                   observeRefundFundingHistory,
 		"POST /api/v1/payout-accounts/{}/dispute":                        func(*testing.T) bool { return changes() },
 		"POST /api/v1/payout-accounts/{}/suspension-lift":                func(*testing.T) bool { return changes() },
 		"POST /api/v1/tills":                                             tillCreateHistoryScenario,

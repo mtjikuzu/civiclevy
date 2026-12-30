@@ -144,6 +144,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		StepUp: registration.NewOneTimeStepUpVerifier(regSvc), Writer: writer,
 	})
 	refundClaims := paymentsmodule.NewRefundClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc), wiring.NewLedgerFacts(accountingStore, pack))
+	refundFundings := paymentsmodule.NewRefundFundingHandler(paymentsmodule.NewRefundFundingService(
+		paymentsmodule.RefundFundingDeps{Store: paymentsStore, Pack: pack, Clock: c}))
 	touristClaims := paymentsmodule.NewTouristClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	touristBatches := paymentsmodule.NewTouristClaimBatchHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	borderChecks := paymentsmodule.NewBorderCheckHandler(paymentsStore, pack, c)
@@ -247,6 +249,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.JobsPath+"/", paymentJobHandler),
 		server.WithRoute(paymentsmodule.RefundClaimsPath, refundClaims),
 		server.WithRoute(paymentsmodule.RefundClaimPath, refundClaims),
+		server.WithRoute(paymentsmodule.RefundFundingsPath, refundFundings),
 		server.WithRoute(paymentsmodule.RefundRiskScorePath, refundClaims),
 		server.WithRoute(paymentsmodule.TaxpayerRefundClaimsPath, refundClaims),
 		server.WithRoute(paymentsmodule.RefundClaimWithdrawalPath, refundClaims),

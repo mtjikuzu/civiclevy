@@ -69,6 +69,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00077_plan_completion.sql",
 		"00078_agency_offset.sql",
 		"00079_refund_reduction.sql",
+		"00080_refund_funding.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -104,8 +105,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 79 {
-			t.Fatalf("payments version = %d, want 79", version)
+		if version := schemaVersion(t, st); version != 80 {
+			t.Fatalf("payments version = %d, want 80", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -300,6 +301,14 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.refund_set_off", "INSERT", true},
 		{"payments.refund_set_off", "UPDATE", false},
 		{"payments.refund_set_off", "DELETE", false},
+		{"payments.refund_funding", "SELECT", true},
+		{"payments.refund_funding", "INSERT", true},
+		{"payments.refund_funding", "UPDATE", false},
+		{"payments.refund_funding", "DELETE", false},
+		{"payments.refund_funding_claim", "SELECT", true},
+		{"payments.refund_funding_claim", "INSERT", true},
+		{"payments.refund_funding_claim", "UPDATE", false},
+		{"payments.refund_funding_claim", "DELETE", false},
 		{"payments.refund_reservation", "SELECT", true},
 		{"payments.refund_reservation", "INSERT", true},
 		{"payments.refund_reservation", "UPDATE", false},
@@ -478,8 +487,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 79 {
-		t.Fatalf("module version = %d, want 79", version)
+	if version := schemaVersion(t, module); version != 80 {
+		t.Fatalf("module version = %d, want 80", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

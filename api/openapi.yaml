@@ -7311,6 +7311,77 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-fundings:
+    post:
+      operationId: post_api_v1_refund_fundings
+      tags: [Payments]
+      summary: Record funds available for refund claims awaiting funding
+      description: A treasury officer with release_payout records that funds are available for the listed awaiting_funding claims and moves each to queued. The officer must not be the maker or an approver of any claim in the list, which answers 403 approver_is_funder. A claim that is missing or not awaiting funding answers 422 claim_not_queued at /claims/{index}; an optional total that differs from the sum of the claims' net residuals answers 422 total_mismatch at /total. Blank references, repeated references and an empty list answer 422 at the referenced claim field.
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout records that funds are available for awaiting-funding claims and lists recorded fundings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundFundingRequest' }
+            example: {claims: [RFC-1, RFC-2], total: '350.00'}
+      responses:
+        '201':
+          description: Funding recorded and each claim moved to queued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundFunding' }
+              example:
+                reference: FND-1
+                total: '350.00'
+                currency: example
+                claims: [RFC-1, RFC-2]
+                recorded_by: principal-treasury-officer
+                recorded_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+    get:
+      operationId: get_api_v1_refund_fundings
+      tags: [Payments]
+      summary: List recorded refund fundings
+      description: A treasury officer with release_payout lists recorded fundings with their claim references and total in reverse recording order.
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout records that funds are available for awaiting-funding claims and lists recorded fundings.
+      responses:
+        '200':
+          description: Recorded refund fundings
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/RefundFunding' }
+              example:
+                - reference: FND-1
+                  total: '350.00'
+                  currency: example
+                  claims: [RFC-1, RFC-2]
+                  recorded_by: principal-treasury-officer
+                  recorded_at: '2026-12-15T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/refund-verifications/{verification}:
     get:
       operationId: get_api_v1_refund_verifications_verification
@@ -19279,7 +19350,7 @@ components:
         credit_reference: {type: string, description: Held credit the claim is waiting for.}
         verification_reference: {type: string, description: Verification that pauses the claim.}
         pause_reason: {type: string, enum: [filing_hold]}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued]}
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: 'Reason for refusing the claim, reservation or approval.'}
         net_residual: {type: string, description: Amount left after Accounting applied the set-offs.}
@@ -19303,6 +19374,31 @@ components:
           type: array
           items: {$ref: '#/components/schemas/RefundClockPause'}
         revision: {type: integer, minimum: 1}
+    RefundFundingRequest:
+      type: object
+      additionalProperties: false
+      required: [claims]
+      properties:
+        claims:
+          type: array
+          minItems: 1
+          items: {type: string, minLength: 1}
+          description: References of refund claims awaiting funding.
+        total: {type: string, description: Optional total; when given it must equal the sum of the claims' net residuals.}
+    RefundFunding:
+      type: object
+      additionalProperties: false
+      required: [reference, total, currency, claims, recorded_by, recorded_at]
+      properties:
+        reference: {type: string}
+        total: {type: string, description: Sum of the funded claims' net residuals.}
+        currency: {type: string}
+        claims:
+          type: array
+          items: {type: string}
+          description: Funded claim references in the order given.
+        recorded_by: {type: string}
+        recorded_at: {type: string, format: date-time}
     RefundClaimSetOff:
       type: object
       required: [liability_reference, tax_type, amount]
@@ -19328,7 +19424,7 @@ components:
         payout_account_reference: {type: string}
         amount: {type: string, description: Claimed amount.}
         currency: {type: string}
-        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding]}
+        state: {type: string, enum: [submitted, verifying, reserved, refused, pending_approval, reducing, approved, withdrawn, rejected, carried_forward, offsetting, settled_by_set_off, awaiting_funding, queued]}
         set_offs: {type: array, items: {$ref: '#/components/schemas/RefundClaimSetOff'}}
         residual: {type: string, description: Claimed amount less the sum of set-offs.}
         interest: {type: string, description: Delay interest credited on the raised payable.}
@@ -20371,6 +20467,7 @@ components:
         - role_missing
         - owner_only
         - maker_is_approver
+        - approver_is_funder
         - role_not_in_band
         - approval_level_missing
         - simulated_sender_disabled

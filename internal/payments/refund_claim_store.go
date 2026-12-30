@@ -61,7 +61,7 @@ func ensureRefundClaimAvailable(ctx context.Context, tx pgx.Tx, taxpayer string)
 }
 
 // Keep automatic intake and the conflict target aligned with the open-claim index.
-const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','reducing','approved','awaiting_funding','offsetting') OR cancellation_pending)`
+const openRefundClaim = `(state IN ('submitted','verifying','reserved','pending_approval','reducing','approved','awaiting_funding','offsetting','queued') OR cancellation_pending)`
 
 func hasOpenRefundClaim(ctx context.Context, tx pgx.Tx, taxpayer string) (bool, error) {
 	var open bool
