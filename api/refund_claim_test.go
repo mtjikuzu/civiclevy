@@ -134,7 +134,7 @@ func observeRefundClaimWithdrawalHistory(t *testing.T) bool {
 	if json.Unmarshal([]byte(body), &claim) != nil || claim.Reference == "" {
 		t.Fatalf("claim = %s", body)
 	}
-	withdrawRefundClaim(t, env, "owner", claim.Reference, http.StatusOK)
+	withdrawRefundClaim(t, env, claim.Reference, http.StatusOK)
 	var count int
 	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
 		WHERE target_kind='refund_claim' AND target=$1 AND action='refund_claim_withdrawn'`,

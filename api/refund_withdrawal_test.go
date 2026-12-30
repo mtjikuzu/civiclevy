@@ -11,9 +11,9 @@ import (
 
 const refundWithdrawalOwner = "owner"
 
-func withdrawRefundClaim(t *testing.T, env *testEnv, token, ref string, status int) string {
+func withdrawRefundClaim(t *testing.T, env *testEnv, ref string, status int) string {
 	t.Helper()
-	return payoutHistoryRequest(t, env, token, "/api/v1/refund-claims/"+ref+"/withdrawal", "{}", status)
+	return payoutHistoryRequest(t, env, refundWithdrawalOwner, "/api/v1/refund-claims/"+ref+"/withdrawal", "{}", status)
 }
 
 func TestRefundWithdrawalReleasesReservationAfterLedgerAnswer(t *testing.T) {
@@ -27,7 +27,7 @@ func TestRefundWithdrawalReleasesReservationAfterLedgerAnswer(t *testing.T) {
 		"/api/v1/refund-claims/"+claim.Reference, "", 200)), &reserved); err != nil || reserved.State != "reserved" {
 		t.Fatalf("reserved claim = %+v, %v", reserved, err)
 	}
-	withdrawn := withdrawRefundClaim(t, env, refundWithdrawalOwner, claim.Reference, http.StatusOK)
+	withdrawn := withdrawRefundClaim(t, env, claim.Reference, http.StatusOK)
 	if !strings.Contains(withdrawn, `"state":"withdrawn"`) {
 		t.Fatalf("withdrawn = %s", withdrawn)
 	}
@@ -93,7 +93,7 @@ func TestRefundWithdrawalOfVerifyingClaimIsImmediate(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &claim); err != nil || claim.State != "verifying" {
 		t.Fatalf("verifying claim = %s", body)
 	}
-	withdrawn := withdrawRefundClaim(t, env, refundWithdrawalOwner, claim.Reference, http.StatusOK)
+	withdrawn := withdrawRefundClaim(t, env, claim.Reference, http.StatusOK)
 	if !strings.Contains(withdrawn, `"state":"withdrawn"`) {
 		t.Fatalf("withdrawn = %s", withdrawn)
 	}
@@ -129,7 +129,7 @@ func TestRefundWithdrawalRefusesClosedClaim(t *testing.T) {
 		SET state='refused', refusal_reason='refund_hold_active' WHERE reference=$1`, claim.Reference); err != nil {
 		t.Fatal(err)
 	}
-	body := withdrawRefundClaim(t, env, refundWithdrawalOwner, claim.Reference, http.StatusConflict)
+	body := withdrawRefundClaim(t, env, claim.Reference, http.StatusConflict)
 	if !strings.Contains(body, "invalid_state") {
 		t.Fatalf("closed claim withdrawal = %s", body)
 	}
