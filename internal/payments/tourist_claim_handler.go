@@ -120,7 +120,7 @@ func (h touristClaimHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 	input, issues, err := validateTouristClaim(h.pack, req)
 	if err == nil && len(issues) == 0 {
-		issues, err = h.checkSellers(r.Context(), input.Invoices)
+		issues, err = checkSellerRegistrations(r.Context(), h.registry, input.Invoices)
 	}
 	if err != nil || len(issues) > 0 {
 		h.refuse(w, r, err, issues)
@@ -135,13 +135,15 @@ func (h touristClaimHandler) create(w http.ResponseWriter, r *http.Request) {
 	writePaymentJSON(w, http.StatusCreated, claim)
 }
 
-func (h touristClaimHandler) checkSellers(ctx context.Context, lines []TouristInvoice) ([]api.FieldError, error) {
+func checkSellerRegistrations(ctx context.Context, registry RegistryFacts,
+	lines []TouristInvoice,
+) ([]api.FieldError, error) {
 	checked := make(map[string]VATStatus)
 	var issues []api.FieldError
 	for i, line := range lines {
 		seller := line.SellerRegistration
 		if _, ok := checked[seller]; !ok {
-			status, err := h.registry.SellerVATStatus(ctx, seller)
+			status, err := registry.SellerVATStatus(ctx, seller)
 			if err != nil {
 				return nil, err
 			}

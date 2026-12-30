@@ -1,12 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -103,6 +105,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                    cashOfficePaymentHistoryScenario,
 		"POST /api/v1/tourist-claims":                          observeTouristClaimHistory,
+		"POST /api/v1/tourist-claim-batches":                   observeTouristClaimBatchHistory,
 		"POST /api/v1/tourist-claims/{}/exit-checks":           observeTouristExitCheckHistory,
 		"POST /api/v1/tourist-claims/{}/inspection":            observeTouristInspectionHistory,
 		"POST /api/v1/payout-accounts":                         observePayoutAccountRegistrationHistory,
@@ -803,6 +806,69 @@ func observeTouristExitCheckHistory(t *testing.T) bool {
 	}
 	countTouristClaimHistory(t, env, `action IN ('tourist_claim_at_border','tourist_claim_exit_checked')`, claim)
 	return true
+}
+
+func observeTouristClaimBatchHistory(t *testing.T) bool {
+	t.Helper()
+	const token = "claim-batch-history"
+	env := newTestEnv(t, map[string]auth.Principal{
+		token: {ID: token, Roles: []auth.Role{"refund_operator"}},
+	})
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "claims.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte(`[{"traveller_document":""}]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/tourist-claim-batches", &body)
+	req.Header.Set(auth.SyntheticPrincipalHeader, token)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("claim batch upload = %d; body=%s", rec.Code, rec.Body)
+	}
+	var batch paymentsmodule.TouristClaimBatch
+	if err := json.Unmarshal(rec.Body.Bytes(), &batch); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'tourist_claim_batch' AND action = 'tourist_claim_batch_loaded'`).
+		Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	waitTouristClaimBatchStatus(t, env, token, batch.Reference)
+	return count == 1
+}
+
+func waitTouristClaimBatchStatus(t *testing.T, env *testEnv, token, reference string) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	for {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+			"/api/v1/tourist-claim-batches/"+reference, nil)
+		req.Header.Set(auth.SyntheticPrincipalHeader, token)
+		rec := httptest.NewRecorder()
+		env.server.ServeHTTP(rec, req)
+		var batch paymentsmodule.TouristClaimBatch
+		if rec.Code == http.StatusOK && json.Unmarshal(rec.Body.Bytes(), &batch) == nil &&
+			batch.State == paymentsmodule.TouristClaimBatchStateComplete {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("claim batch %s did not complete", reference)
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 func observeTouristInspectionHistory(t *testing.T) bool {

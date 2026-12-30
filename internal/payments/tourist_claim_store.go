@@ -13,24 +13,33 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
+type touristClaimIssuer struct {
+	pack   *countrypack.Pack
+	clock  clock.Clock
+	writer *audit.Writer
+}
+
+type touristClaimIssueMeta struct {
+	actor       domain.PrincipalID
+	office      string
+	channel     string
+	correlation string
+	jobRun      string
+}
+
 func (h touristClaimHandler) issue(ctx context.Context, input claimInput) (TouristClaim, error) {
-	claim := TouristClaim{
-		Reference: "touristclaim-" + strings.ToLower(rand.Text()), State: TouristClaimStateIssued, Revision: 1,
-		PlannedDeparture: input.PlannedDeparture, PayoutMode: input.PayoutMode, Invoices: input.Invoices,
-		Currency: h.pack.Currency, VerificationCode: rand.Text(), IssuedAt: h.clock.Now().UTC().Truncate(time.Microsecond),
-	}
+	var claim TouristClaim
+	issuer := touristClaimIssuer{pack: h.pack, clock: h.clock, writer: h.writer}
 	err := h.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if err := h.insertClaim(ctx, tx, claim, input.TravellerDocument); err != nil {
-			return err
-		}
-		if err := insertTouristInvoices(ctx, tx, claim, input.amounts); err != nil {
-			return err
-		}
-		return h.recordIssue(ctx, tx, claim)
+		var err error
+		claim, err = issueTouristClaim(ctx, tx, issuer, input, touristClaimIssueMeta{})
+		return err
 	})
 	if err != nil {
 		return TouristClaim{}, err
@@ -38,7 +47,28 @@ func (h touristClaimHandler) issue(ctx context.Context, input claimInput) (Touri
 	return claim, nil
 }
 
-func (h touristClaimHandler) insertClaim(ctx context.Context, tx pgx.Tx, claim TouristClaim, document string) error {
+func issueTouristClaim(ctx context.Context, tx pgx.Tx, issuer touristClaimIssuer,
+	input claimInput, meta touristClaimIssueMeta,
+) (TouristClaim, error) {
+	claim := TouristClaim{
+		Reference: "touristclaim-" + strings.ToLower(rand.Text()), State: TouristClaimStateIssued, Revision: 1,
+		PlannedDeparture: input.PlannedDeparture, PayoutMode: input.PayoutMode, Invoices: input.Invoices,
+		Currency: issuer.pack.Currency, VerificationCode: rand.Text(),
+		IssuedAt: issuer.clock.Now().UTC().Truncate(time.Microsecond),
+	}
+	if err := issuer.insertClaim(ctx, tx, claim, input.TravellerDocument); err != nil {
+		return TouristClaim{}, err
+	}
+	if err := insertTouristInvoices(ctx, tx, claim, input.amounts); err != nil {
+		return TouristClaim{}, err
+	}
+	if err := issuer.recordIssue(ctx, tx, claim, meta); err != nil {
+		return TouristClaim{}, err
+	}
+	return claim, nil
+}
+
+func (h touristClaimIssuer) insertClaim(ctx context.Context, tx pgx.Tx, claim TouristClaim, document string) error {
 	key := store.ProfileKey(tx)
 	cipher, err := key.Seal([]byte(document))
 	if err != nil {
@@ -82,7 +112,9 @@ func insertTouristInvoices(ctx context.Context, tx pgx.Tx, claim TouristClaim, a
 	return nil
 }
 
-func (h touristClaimHandler) recordIssue(ctx context.Context, tx pgx.Tx, claim TouristClaim) error {
+func (h touristClaimIssuer) recordIssue(ctx context.Context, tx pgx.Tx, claim TouristClaim,
+	meta touristClaimIssueMeta,
+) error {
 	notice := TouristClaimIssued{SchemaID: SchemaTouristClaimIssued, SchemaVersion: 1, ClaimReference: claim.Reference,
 		PlannedDeparture: claim.PlannedDeparture, PayoutMode: claim.PayoutMode, InvoiceCount: len(claim.Invoices)}
 	data, err := json.Marshal(notice)
@@ -94,13 +126,13 @@ func (h touristClaimHandler) recordIssue(ctx context.Context, tx pgx.Tx, claim T
 		return err
 	}
 	claim.VerificationCode = ""
-	return WriteHistory(ctx, tx, h.writer, HistoryChange{
-		Record: audit.HistoryRecord{
-			Target: claim.Reference, TargetKind: touristClaimKind, TargetRevision: claim.Revision,
-			Action: TouristClaimIssuedAction, NextState: claim.State, BasisReference: h.pack.Edition,
-			ChangedFields: []string{"state", "traveller_document", "planned_departure", "payout_mode", "invoices"},
-		}, After: claim,
-	})
+	record := audit.HistoryRecord{
+		Target: claim.Reference, TargetKind: touristClaimKind, TargetRevision: claim.Revision,
+		Action: TouristClaimIssuedAction, NextState: claim.State, BasisReference: h.pack.Edition,
+		ChangedFields: []string{fieldState, fieldTravellerDocument, fieldPlannedDeparture, fieldPayoutMode, fieldInvoices},
+		Actor:         meta.actor, Office: meta.office, Channel: meta.channel, CorrelationReference: meta.correlation,
+	}
+	return WriteHistory(ctx, tx, h.writer, HistoryChange{Record: record, After: claim, JobRun: meta.jobRun})
 }
 
 func (h touristClaimHandler) read(ctx context.Context, event audit.Event) (TouristClaim, error) {

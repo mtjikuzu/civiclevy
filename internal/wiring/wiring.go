@@ -402,11 +402,14 @@ func touristClaimRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock, 
 	}
 	claims := paymentsmodule.NewTouristClaimHandler(st, pack, c, facts)
 	border := paymentsmodule.NewBorderCheckHandler(st, pack, c)
+	batches := paymentsmodule.NewTouristClaimBatchHandler(st, pack, c, facts)
 	return []server.Option{
 		server.WithRoute(paymentsmodule.TouristClaimsPath, claims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, claims),
 		server.WithRoute(paymentsmodule.TouristClaimExitChecksPath, border),
 		server.WithRoute(paymentsmodule.TouristClaimInspectionPath, border),
+		server.WithRoute(paymentsmodule.TouristClaimBatchesPath, batches),
+		server.WithRoute(paymentsmodule.TouristClaimBatchPath, batches),
 	}
 }
 

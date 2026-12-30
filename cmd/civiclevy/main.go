@@ -193,6 +193,12 @@ func wireStoreServices(ctx context.Context, stores *wiring.Stores, pack *country
 			payments.TouristExpiry{Store: stores.Payments, Pack: pack, Clock: c})
 		dailyJobs = append(dailyJobs,
 			paymentsBackfillDailyJobs(stores.Payments, stores.Accounting, pack, c)...)
+		if services.Registration != nil {
+			dailyJobs = append(dailyJobs, payments.BulkTouristClaims{
+				Store: stores.Payments, Pack: pack, Clock: c,
+				Registry: wiring.NewRegistryFacts(services.Registration),
+			})
+		}
 	}
 	startDailyScheduler(ctx, regSvc, pack, c, logger, dailyJobs...)
 	startHourlyScheduler(ctx, c, logger, paymentsHourlyJobs(services.PaymentsJobs)...)
