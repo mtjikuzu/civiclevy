@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/filing"
 	"github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -73,6 +74,9 @@ func (f *FilingFacts) ReturnFacts(ctx context.Context,
 		seen[ref] = true
 		facts, err := f.returns.ReturnVersionFacts(ctx, query.Taxpayer, query.TaxType,
 			ref.ReturnReference, ref.Version)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return payments.FilingReturnFacts{}, err
 		}

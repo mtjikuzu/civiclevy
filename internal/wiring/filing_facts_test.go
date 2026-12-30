@@ -137,6 +137,13 @@ func TestFilingFactsReturnFactsSumsDistinctVersions(t *testing.T) {
 	if err != nil || none.Found {
 		t.Fatalf("return facts without versions = %+v, %v", none, err)
 	}
+	missing, err := facts.ReturnFacts(t.Context(), payments.FilingReturnQuery{
+		Taxpayer: f2oTaxpayer, TaxType: f2oTaxType,
+		Returns: []payments.ReturnVersionRef{{ReturnReference: "return-missing", Version: 1}},
+	})
+	if err != nil || missing.Found {
+		t.Fatalf("return facts without filed return = %+v, %v", missing, err)
+	}
 }
 
 func TestFilingFactsReturnFactsRejectsUnavailableInput(t *testing.T) {

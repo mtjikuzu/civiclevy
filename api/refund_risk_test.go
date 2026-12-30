@@ -47,7 +47,7 @@ func TestRefundRiskScoreRoutesGreenClaimToSystemApproval(t *testing.T) {
 		"/api/v1/refund-claims/"+claim.Reference+"/risk-score", "", http.StatusOK)
 	var score payments.RefundRiskScore
 	if err := json.Unmarshal([]byte(body), &score); err != nil || score.Lane != "green" ||
-		score.PackVersion != env.pack.Edition || len(score.Rules) != 5 {
+		score.PackVersion != env.pack.Edition || len(score.Rules) != 6 {
 		t.Fatalf("risk score = %+v, %v; body %s", score, err, body)
 	}
 	foundRegistered := false
