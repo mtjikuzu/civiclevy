@@ -453,14 +453,16 @@ func TestFromPackReadsPolicyAndRejectsBadInput(t *testing.T) {
 	}
 }
 
+type ratioRuleCase struct {
+	name      string
+	facts     Facts
+	wantFired bool
+	wantFact  []string
+}
+
 func TestJP17RatioOutlierFiresOnTurnoverOrVatRatio(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name      string
-		facts     Facts
-		wantFired bool
-		wantFact  []string
-	}{
+	cases := []ratioRuleCase{
 		{
 			"refund above share of turnover", ratioFacts(900_000, 1_000_000, 0, 0), true,
 			[]string{"refund_minor=900000", "turnover_minor=1000000", "share_limit=0.50"},
@@ -493,19 +495,24 @@ func TestJP17RatioOutlierFiresOnTurnoverOrVatRatio(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := Score(cfg, tc.facts)
-			rule := ruleResult(t, got, RuleRatioOutlier)
-			if rule.Fired != tc.wantFired {
-				t.Fatalf("ratio rule = %+v, want fired=%v", rule, tc.wantFired)
-			}
-			for _, fragment := range tc.wantFact {
-				if !strings.Contains(rule.Fact, fragment) {
-					t.Fatalf("ratio fact %q missing %q", rule.Fact, fragment)
-				}
-			}
-			if tc.wantFired && (got.Score != 40 || got.Lane != LaneAmber) {
-				t.Fatalf("ratio score = %d lane = %q, want 40 amber", got.Score, got.Lane)
-			}
+			assertRatioRuleCase(t, cfg, tc)
 		})
+	}
+}
+
+func assertRatioRuleCase(t *testing.T, cfg Config, tc ratioRuleCase) {
+	t.Helper()
+	got := Score(cfg, tc.facts)
+	rule := ruleResult(t, got, RuleRatioOutlier)
+	if rule.Fired != tc.wantFired {
+		t.Fatalf("ratio rule = %+v, want fired=%v", rule, tc.wantFired)
+	}
+	for _, fragment := range tc.wantFact {
+		if !strings.Contains(rule.Fact, fragment) {
+			t.Fatalf("ratio fact %q missing %q", rule.Fact, fragment)
+		}
+	}
+	if tc.wantFired && (got.Score != 40 || got.Lane != LaneAmber) {
+		t.Fatalf("ratio score = %d lane = %q, want 40 amber", got.Score, got.Lane)
 	}
 }
