@@ -6947,6 +6947,110 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-claims/{claim}/recommendation:
+    post:
+      operationId: post_api_v1_refund_claims_claim_recommendation
+      tags: [Payments]
+      summary: Recommend a reserved refund claim for banded approval
+      description: A refund officer records a recommendation that opens the payments.approvals.refund review with the claim amount's band. A reserved or verifying claim moves to pending_approval; a risk-routed pending_approval claim opens the review without changing state. The answer names the first required role. A blank rationale answers 422 rationale_required at /rationale. A claim in another state answers 409 invalid_state and a caller without a refund officer role receives 403 role_missing.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+      x-access-policy:
+        roles: [refund_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A refund officer records a recommendation on a reserved or verifying claim and opens its banded approval review.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundRecommendationRequest' }
+            example: {rationale: 'Credit and payout account are verified.'}
+      responses:
+        '200':
+          description: Claim awaiting its first approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundClaim' }
+              example:
+                reference: RFC-1
+                account_reference: ACC-EXAMPLE
+                taxpayer_reference: TP-EXAMPLE
+                tax_type: vat
+                payout_account_reference: payout-example
+                amount: '110.00'
+                currency: example
+                reservable_credit: '150.00'
+                held_credit: '0.00'
+                refundable_net_credit: '110.00'
+                state: pending_approval
+                next_role: refund_approver
+                remaining: 1
+                created_at: '2026-12-15T12:00:00Z'
+                revision: 3
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/refund-claims/{claim}/decision:
+    post:
+      operationId: post_api_v1_refund_claims_claim_decision
+      tags: [Payments]
+      summary: Decide a pending refund claim approval
+      description: Records one approver decision with a rationale that is stored and never edited. approve counts at the current band level and moves the claim to approved when the last level completes, placing refund_approved in the outbox for the reserved amount. reject moves the claim to rejected, and return_for_information closes the review and returns the claim to reserved or verifying. A blank rationale answers 422 rationale_required at /rationale; an unknown decision answers 422 decision_unknown at /decision. The maker receives 403 maker_is_approver, a caller outside the current level role receives 403 role_not_in_band, and a caller who already decided receives 409 already_voted.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+      x-access-policy:
+        roles: [refund_approver, supervisor]
+        ownership: none
+        office: none
+        separation_of_duties: true
+        requires_principal: true
+        description: An officer whose role satisfies the current level of the pinned refund approval chain decides the claim. The maker receives 403 maker_is_approver.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefundDecisionRequest' }
+            example: {decision: approve, rationale: 'Amount and destination checked.'}
+      responses:
+        '200':
+          description: Claim after the recorded decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RefundClaim' }
+              example:
+                reference: RFC-1
+                account_reference: ACC-EXAMPLE
+                taxpayer_reference: TP-EXAMPLE
+                tax_type: vat
+                payout_account_reference: payout-example
+                amount: '110.00'
+                currency: example
+                reservable_credit: '150.00'
+                held_credit: '0.00'
+                refundable_net_credit: '110.00'
+                state: pending_approval
+                next_role: supervisor
+                remaining: 1
+                created_at: '2026-12-15T12:00:00Z'
+                revision: 4
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/tourist-claims:
     post:
       operationId: post_api_v1_tourist_claims
@@ -18548,6 +18652,19 @@ components:
         reason: {type: string, minLength: 1, description: Pack-configured reason the refund clock paused.}
         opened_at: {type: string, format: date-time}
         closed_at: {type: string, format: date-time, description: Set once when the pause cause ends.}
+    RefundRecommendationRequest:
+      type: object
+      additionalProperties: false
+      required: [rationale]
+      properties:
+        rationale: {type: string, description: Why the refund officer recommends the claim.}
+    RefundDecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, rationale]
+      properties:
+        decision: {type: string, enum: [approve, reject, return_for_information]}
+        rationale: {type: string, description: Stored with the decision and never edited.}
     RefundClaim:
       type: object
       additionalProperties: false
@@ -18568,6 +18685,8 @@ components:
         approved_by_system: {type: boolean, description: True when the green lane automatically approved the claim inside the pack automatic band.}
         refusal_reason: {type: string, description: Reason the ledger refused the reservation.}
         journal_lock_request: {type: string, description: Accounting request holding the taxpayer lock.}
+        next_role: {type: string, description: Role required at the current approval level while the claim is pending_approval.}
+        remaining: {type: integer, minimum: 1, description: Distinct approvals still required at the current level.}
         created_at: {type: string, format: date-time}
         due_day: {type: string, format: date, description: Day on which the net age reaches the pack limit.}
         net_age_days: {type: integer, minimum: 0, description: 'Elapsed days less paused days, bounded by zero and elapsed days.'}

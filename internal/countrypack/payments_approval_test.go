@@ -9,7 +9,7 @@ import (
 )
 
 const paymentsApprovalSchedule = `{
-  "refund_claim": {"bands": [
+  "refund": {"bands": [
     {"from": "0", "until": "50000.00", "chain": [{"role": "refund_approver", "minimum": 1}]},
     {"from": "50000.00", "chain": [
       {"role": "refund_approver", "minimum": 1},
@@ -31,7 +31,7 @@ func TestPaymentsApprovalSelectsBandAndRequiresNextLevel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	review, err := p.PaymentsApproval("refund_claim")
+	review, err := p.PaymentsApproval("refund")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestReferencePackConfiguresPaymentsApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	review, err := p.PaymentsApproval("refund_claim")
+	review, err := p.PaymentsApproval("refund")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +84,14 @@ func TestPaymentsApprovalsAreOptionalAndValidated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.PaymentsApproval("refund_claim"); err == nil {
+	if _, err := p.PaymentsApproval("refund"); err == nil {
 		t.Fatal("unconfigured payments approval kind accepted")
 	}
 	for name, raw := range map[string]string{
-		"unknown role": `{"refund_claim":{"chain":[{"role":"unknown","minimum":1}]}}`,
+		"unknown role": `{"refund":{"chain":[{"role":"unknown","minimum":1}]}}`,
 		"blank kind":   `{" ":{"chain":[{"role":"refund_approver","minimum":1}]}}`,
-		"empty":        `{"refund_claim":{}}`,
-		"bad band":     `{"refund_claim":{"bands":[{"from":"-1","chain":[{"role":"refund_approver","minimum":1}]}]}}`,
+		"empty":        `{"refund":{}}`,
+		"bad band":     `{"refund":{"bands":[{"from":"-1","chain":[{"role":"refund_approver","minimum":1}]}]}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -22,6 +22,7 @@ const (
 	refundMandateDetail   = "No current mandate allows a refund request for this tax type."
 	refundPendingApproval = "pending_approval"
 	refundApproved        = "approved"
+	refundRejected        = "rejected"
 )
 
 // RefundClaimRequest names the destination and the amount in pack currency.
@@ -47,6 +48,8 @@ type RefundClaim struct {
 	ApprovedBySystem       bool               `json:"approved_by_system,omitempty"`
 	RefusalReason          string             `json:"refusal_reason,omitempty"`
 	JournalLockRequest     string             `json:"journal_lock_request,omitempty"`
+	NextRole               string             `json:"next_role,omitempty"`
+	Remaining              int                `json:"remaining,omitempty"`
 	CreatedAt              time.Time          `json:"created_at"`
 	DueDay                 string             `json:"due_day"`
 	NetAgeDays             int                `json:"net_age_days"`

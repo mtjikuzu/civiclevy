@@ -302,7 +302,7 @@
     "instructionAnswerMinutes": 60,
     "callbackWindowMinutes": 5,
     "approvals": {
-      "refund_claim": {
+      "refund": {
         "bands": [
           { "from": "0", "until": "50000.00", "chain": [ { "role": "refund_approver", "minimum": 1 } ] },
           { "from": "50000.00", "chain": [ { "role": "refund_approver", "minimum": 1 }, { "role": "supervisor", "minimum": 1 } ] }

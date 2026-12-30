@@ -136,7 +136,7 @@ channels:
         x-actions: [plan_rejected]
         payload: {$ref: '#/components/schemas/PlanRejected'}
       refund_claim_decided:
-        summary: Payments closed a refund claim before approval. The subject is the claim reference.
+        summary: Payments recorded an approver decision on a refund claim or closed it before approval. The subject is the claim reference.
         x-actions: [refund_claim_decided]
         payload: {$ref: '#/components/schemas/RefundClaimDecided'}
   payment_instructions:
@@ -373,15 +373,6 @@ components:
         schema_id: {type: string, const: RefundHoldReleased}
         schema_version: {type: integer, const: 1}
         credit_reference: {type: string, minLength: 1}
-    RefundClaimDecided:
-      type: object
-      required: [schema_id, schema_version, claim_reference, taxpayer_reference, state]
-      properties:
-        schema_id: {type: string, const: RefundClaimDecided}
-        schema_version: {type: integer, const: 1}
-        claim_reference: {type: string, minLength: 1}
-        taxpayer_reference: {type: string, minLength: 1}
-        state: {type: string, enum: [withdrawn, rejected]}
     RefundCancelled:
       type: object
       required: [schema_id, schema_version, refund_reference]
@@ -782,6 +773,21 @@ components:
         account_reference: {type: string, minLength: 1}
         taxpayer_reference: {type: string, minLength: 1}
         reason: {type: string, minLength: 1}
+    RefundClaimDecided:
+      type: object
+      description: A refund claim decision or pre-approval closure, with the claim and taxpayer references. The subject is the claim reference.
+      required: [schema_id, schema_version, claim_reference, taxpayer_reference, state]
+      properties:
+        schema_id: {type: string, const: RefundClaimDecided}
+        schema_version: {type: integer, const: 1}
+        claim_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        refund_reference: {type: string, minLength: 1}
+        decision: {type: string, enum: [approve, reject, return_for_information]}
+        rationale: {type: string, minLength: 1}
+        state: {type: string, enum: [withdrawn, rejected, pending_approval, approved, verifying, reserved]}
+        next_role: {type: string, minLength: 1}
+        remaining: {type: integer, minimum: 1}
     PaymentCleared:
       type: object
       description: Cleared payment evidence. Version 2 adds an optional bank entry reference that posting stores on the receipt's cash line. Both versions share this component. A non_tax target with a revenue code posts a non-tax receipt against the general ledger only.
