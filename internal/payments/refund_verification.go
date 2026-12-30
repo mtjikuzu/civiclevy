@@ -12,6 +12,7 @@ import (
 const (
 	verificationKind          = "refund_verification"
 	verificationDecisionField = "decision"
+	verificationEvidenceField = "evidence_sha256"
 	awaitingCredit            = "awaiting_credit"
 	verificationOpen          = "open"
 	verificationPending       = "pending_approval"

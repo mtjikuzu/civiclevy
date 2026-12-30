@@ -134,7 +134,7 @@ func unconfirmedCredits(ctx context.Context, tx pgx.Tx, credits []ReservableCred
 // Hold the claim row through the approval write, including when a reservation
 // refusal has put a previously submitted claim under verification.
 func guardRefundDecision(ctx context.Context, tx pgx.Tx, kind, ref string) error {
-	if kind != refundClaimKind {
+	if kind != refundClaimKind && kind != refundApprovalKind {
 		return nil
 	}
 	var claim RefundClaim

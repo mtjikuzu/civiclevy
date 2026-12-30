@@ -125,7 +125,7 @@ func TestFlaggedClaimWaitsForAppliedRelease(t *testing.T) {
 	if path != verificationRoute+claim.VerificationReference {
 		t.Fatal("duplicate verification")
 	}
-	_, err := f.approval.Open(t.Context(), OpenReview{TargetKind: refundClaimKind, TargetReference: claim.Reference, Maker: payoutMakerID, Amount: claim.Amount})
+	_, err := f.approval.Open(t.Context(), OpenReview{TargetKind: refundApprovalKind, TargetReference: claim.Reference, Maker: payoutMakerID, Amount: claim.Amount})
 	if api.Status(err) != http.StatusConflict || conflictReason(err) != domain.ReasonRefundHoldActive {
 		t.Fatalf("claim decision = %v", err)
 	}

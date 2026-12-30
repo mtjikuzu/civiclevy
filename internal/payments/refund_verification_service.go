@@ -169,7 +169,7 @@ func (s refundClaims) review(ctx context.Context, actor auth.Principal, ref stri
 		if err := s.applyDecision(ctx, tx, &v, actor); err != nil {
 			return err
 		}
-		fields := []string{instructionStateField, "maker", verificationDecisionField, "evidence_sha256"}
+		fields := []string{instructionStateField, "maker", verificationDecisionField, verificationEvidenceField}
 		if v.ApprovedBy != "" {
 			fields = []string{instructionStateField, "approved_by"}
 		}
