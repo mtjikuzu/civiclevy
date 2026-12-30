@@ -58,6 +58,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobOrderExpiry, Trigger: TriggerDaily},
 		{Kind: JobPlanWatch, Trigger: TriggerDaily},
 		{Kind: JobBankLineMatching, Trigger: TriggerDaily},
+		{Kind: JobEnrichmentTimeout, Trigger: TriggerHourly},
 	}
 }
 
@@ -120,7 +121,8 @@ func NewJobService(ctx context.Context, db *Store, c clock.Clock) (*JobService, 
 // SetRefundLedger supplies the lookup used by the hourly hold resolver.
 func (s *JobService) SetRefundLedger(ledger LedgerFacts) { s.ledger = ledger }
 
-// SetPack supplies the pack whose surge baseline the hourly watch compares.
+// SetPack supplies the active pack used by the hourly surge watch and
+// enrichment timeout jobs.
 func (s *JobService) SetPack(pack *countrypack.Pack) { s.pack = pack }
 
 // RunHourly starts one named hourly job for the given hour boundary.
@@ -147,6 +149,9 @@ func (s *JobService) runTrigger(ctx context.Context, kind string, cutoff time.Ti
 	if s == nil || s.worker == nil {
 		return domain.ErrUnavailable
 	}
+	if kind == JobEnrichmentTimeout && s.pack == nil {
+		return domain.ErrUnavailable
+	}
 	run, err := s.worker.Start(ctx, kind, cutoff)
 	if err != nil {
 		return err
@@ -158,6 +163,11 @@ func (s *JobService) runTrigger(ctx context.Context, kind string, cutoff time.Ti
 	if kind == JobSurgeWatch && s.pack != nil {
 		watch := surgeWatch{pack: s.pack, writer: audit.NewWriter(s.worker.clock)}
 		return s.worker.Run(ctx, kind, run.ID, watch.next)
+	}
+	if kind == JobEnrichmentTimeout {
+		claims := refundClaims{db: s.worker.db, pack: s.pack, clock: s.worker.clock,
+			writer: audit.NewWriter(s.worker.clock)}
+		return s.worker.Run(ctx, kind, run.ID, claims.expireEnrichment)
 	}
 	return s.worker.Run(ctx, kind, run.ID, func(context.Context, pgx.Tx, JobRun) (string, error) {
 		return "", nil

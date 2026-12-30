@@ -107,6 +107,7 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 	mux.Handle(RefundClaimLaneOverridePath,
 		s.commandGuard(s.handleLaneOverride),
 		httproute.POST(refundLaneOverrideAccess(pack)))
+	s.enrichmentAnswerRoutes(mux)
 	return mux
 }
 

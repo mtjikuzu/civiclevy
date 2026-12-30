@@ -72,8 +72,8 @@ func TestJobRunTransitionsRejectInvalidStates(t *testing.T) {
 func TestRegisteredPaymentsJobsAndTriggers(t *testing.T) {
 	t.Parallel()
 	registrations := Registrations()
-	if len(registrations) != 15 {
-		t.Fatalf("registrations = %+v, want 15", registrations)
+	if len(registrations) != 16 {
+		t.Fatalf("registrations = %+v, want 16", registrations)
 	}
 	assertRegistration(t, registrations[0], JobSurgeWatch, TriggerHourly, "")
 	assertRegistration(t, registrations[1], JobRefundHoldResolution, TriggerHourly, "")
@@ -90,7 +90,9 @@ func TestRegisteredPaymentsJobsAndTriggers(t *testing.T) {
 	assertRegistration(t, registrations[12], JobOrderExpiry, TriggerDaily, "")
 	assertRegistration(t, registrations[13], JobPlanWatch, TriggerDaily, "")
 	assertRegistration(t, registrations[14], JobBankLineMatching, TriggerDaily, "")
-	if got := HourlyJobKinds(); len(got) != 2 || got[0] != JobSurgeWatch || got[1] != JobRefundHoldResolution {
+	assertRegistration(t, registrations[15], JobEnrichmentTimeout, TriggerHourly, "")
+	if got := HourlyJobKinds(); len(got) != 3 || got[0] != JobSurgeWatch ||
+		got[1] != JobRefundHoldResolution || got[2] != JobEnrichmentTimeout {
 		t.Fatalf("hourly kinds = %v", got)
 	}
 	daily := []string{JobReportBuild, JobInstructionAnswerAlert, JobPayoutAccountCooling,
@@ -126,6 +128,9 @@ func TestJobServiceRejectsBadTriggersWithoutWorker(t *testing.T) {
 	}
 	if err := (&JobService{}).RunHourly(ctx, "other", at); err == nil {
 		t.Fatal("unknown hourly kind accepted")
+	}
+	if err := (&JobService{worker: &JobWorker{}}).RunHourly(ctx, JobEnrichmentTimeout, at); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("enrichment timeout without pack = %v, want unavailable", err)
 	}
 	if err := (&JobService{}).RunEvent(ctx, BankStatementLoadedEventType, at); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("event without worker = %v", err)

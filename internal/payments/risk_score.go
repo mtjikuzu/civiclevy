@@ -67,6 +67,8 @@ type refundRiskAssessment struct {
 	result      risk.Result
 	correlation string
 	at          time.Time
+	extraFields []string
+	metadata    map[string]any
 }
 
 type riskFactsUnavailableError struct {
@@ -117,6 +119,9 @@ func (s refundClaims) assessReserved(ctx context.Context, tx pgx.Tx, claim Refun
 	result := risk.Score(cfg, facts)
 	if err := storeRefundRiskScore(ctx, tx, claim.Reference, result, facts.AssessedOn, s.pack.Edition, at); err != nil {
 		return err
+	}
+	if _, configured := s.pack.RefundEnrichment(claim.TaxType); result.Lane == risk.LaneGreen && configured {
+		return s.startEnrichment(ctx, tx, claim, correlation, at)
 	}
 	effect, err := loadActiveBreakerEffect(ctx, tx, s.pack, claim.TaxType, result.Lane, cfg.AutomaticBandMinor)
 	if err != nil {
@@ -365,6 +370,7 @@ func (s refundClaims) writeRefundRiskRouteHistory(ctx context.Context, tx pgx.Tx
 	before, after RefundClaim, in refundRiskAssessment,
 ) error {
 	fields := []string{instructionStateField, refundRiskScoreField, refundRiskLaneField}
+	fields = append(fields, in.extraFields...)
 	if before.ApprovedBySystem != after.ApprovedBySystem {
 		fields = append(fields, refundApprovedBySystem)
 	}
@@ -384,7 +390,7 @@ func (s refundClaims) writeRefundRiskRouteHistory(ctx context.Context, tx pgx.Tx
 			Action:            refundClaimKind + "_" + after.State,
 			Actor:             domain.PrincipalID(Source), Channel: audit.ChannelService,
 			CorrelationReference: in.correlation, BasisReference: s.pack.Edition,
-			ChangedFields: fields, Reason: reason,
+			ChangedFields: fields, Reason: reason, Metadata: in.metadata,
 		},
 		Before: before, After: after,
 	})

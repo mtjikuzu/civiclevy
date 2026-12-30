@@ -62,9 +62,11 @@ type RefundClaim struct {
 	Pauses                 []RefundClockPause `json:"pauses"`
 	Revision               int                `json:"revision"`
 
-	SetOffs       []paymentcontract.LiabilityAmount `json:"set_offs,omitempty"`
-	NetResidual   string                            `json:"net_residual,omitempty"`
-	VoucherNumber string                            `json:"voucher_number,omitempty"`
+	SetOffs             []paymentcontract.LiabilityAmount `json:"set_offs,omitempty"`
+	NetResidual         string                            `json:"net_residual,omitempty"`
+	VoucherNumber       string                            `json:"voucher_number,omitempty"`
+	EnrichmentReference string                            `json:"enrichment_reference,omitempty"`
+	EnrichmentAnswer    string                            `json:"enrichment_answer,omitempty"`
 
 	amountMinor         int64  `json:"-"`
 	fractionalDigits    int    `json:"-"`

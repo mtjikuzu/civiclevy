@@ -18,13 +18,14 @@ import (
 )
 
 type refundClaims struct {
-	db       *Store
-	pack     *countrypack.Pack
-	clock    clock.Clock
-	registry RegistryFacts
-	ledger   LedgerFacts
-	filing   FilingFacts
-	writer   *audit.Writer
+	db         *Store
+	pack       *countrypack.Pack
+	clock      clock.Clock
+	registry   RegistryFacts
+	ledger     LedgerFacts
+	filing     FilingFacts
+	writer     *audit.Writer
+	enrichment Enrichment
 }
 
 func (s refundClaims) officer(actor auth.Principal) bool {

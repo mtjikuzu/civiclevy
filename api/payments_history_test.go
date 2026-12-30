@@ -150,6 +150,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/plans/{}/decision":                                 observePlanDecisionHistory,
 		"POST /api/v1/plans/{}/withdrawal":                               observePlanWithdrawalHistory,
 		"POST /api/v1/payment-providers/{}/callbacks":                    providerCallbackHistoryScenario,
+		"POST /api/v1/enrichment-answers/{}":                             observeEnrichmentAnswerHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -589,6 +590,30 @@ func observeRefundDeskHistory(t *testing.T) bool {
 	return requested == 1 && agreed == 1 && outcome == 1
 }
 
+func observeEnrichmentAnswerHistory(t *testing.T) bool {
+	t.Helper()
+	env, payout := newRefundEnv(t)
+	postRefundAssessment(t, env, "FREE", -40000, refundDay, false)
+	claim := submitRefund(t, env, payout)
+	const reference = "ENR-HISTORY-1"
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.enrichment_request
+		(reference, claim_reference, tax_type, state, timeout_action, requested_at, deadline_at, pack_version)
+		VALUES ($1, $2, 'vat', 'sent', 'hold', $3, $4, $5)`,
+		reference, claim.Reference, env.clock.Now(), env.clock.Now().Add(time.Hour),
+		env.pack.Edition); err != nil {
+		t.Fatalf("seed enrichment request: %v", err)
+	}
+	payoutHistoryRequest(t, env, "service", "/api/v1/enrichment-answers/"+reference,
+		`{"answer":"mismatch"}`, http.StatusOK)
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='enrichment_request' AND target=$1 AND action='enrichment_request_answered'`,
+		reference).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
+}
+
 func observeCircuitBreakerHistory(t *testing.T) bool {
 	t.Helper()
 	env := newTestEnv(t, map[string]auth.Principal{
@@ -665,7 +690,14 @@ func payoutHistoryRequest(t *testing.T, env *testEnv, token, path, body string, 
 
 func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 	t.Helper()
-	env := newTestEnv(t, map[string]auth.Principal{
+	env := newTestEnv(t, payoutHistoryTokens())
+	seedPaymentTaxpayer(t, env)
+
+	return env, createPayoutForHistory(t, env, "PAYOUT000001")
+}
+
+func payoutHistoryTokens() map[string]auth.Principal {
+	return map[string]auth.Principal{
 		verificationMaker:   {ID: verificationMaker, Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 		verificationChecker: {ID: verificationChecker, Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 		"owner":             {ID: domain.PrincipalID("principal-owner"), Roles: []auth.Role{auth.RoleApplicant}},
@@ -677,10 +709,8 @@ func registerPayoutForHistory(t *testing.T) (*testEnv, string) {
 		"supervisor":        {ID: "principal-supervisor", Roles: []auth.Role{"supervisor"}},
 		"refund-officer-2":  {ID: "principal-refund-officer-2", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 		"refund-officer-3":  {ID: "principal-refund-officer-3", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
-	})
-	seedPaymentTaxpayer(t, env)
-
-	return env, createPayoutForHistory(t, env, "PAYOUT000001")
+		"service":           {ID: "principal-service", Roles: []auth.Role{auth.RoleService}, Office: "A", Offices: []auth.Office{"A"}},
+	}
 }
 
 func createPayoutForHistory(t *testing.T, env *testEnv, identifier string) string {

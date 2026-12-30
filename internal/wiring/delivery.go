@@ -103,6 +103,7 @@ type deliveryModuleStores struct {
 
 	handoffDouble delivery.EventSender
 	paymentsJobs  *paymentsmodule.JobService
+	enrichment    paymentsmodule.Enrichment
 }
 
 func buildEventDeliveryWithFilingReader(st, filingStore *store.Store, c clock.Clock,
@@ -241,7 +242,7 @@ func registerPaymentsDestinations(registry *delivery.Registry, moduleStores deli
 	}
 	filingFacts := NewFilingFacts(moduleStores.filing)
 	if err := registry.Register(paymentsInstructionDestination(moduleStores.payments, c, pack,
-		ledger, paymentsRegistry, filingFacts)); err != nil {
+		ledger, paymentsRegistry, filingFacts, moduleStores.enrichment)); err != nil {
 		return fmt.Errorf("configure Payments instructions: %w", err)
 	}
 	if err := registry.Register(paymentsRefundAuditDestination(moduleStores.payments, c, pack)); err != nil {

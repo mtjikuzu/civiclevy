@@ -266,6 +266,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.RefundCircuitBreakersPath, circuitBreakers),
 		server.WithRoute(paymentsmodule.RefundCircuitBreakerLiftPath, circuitBreakers),
 		server.WithRoute(paymentsmodule.RefundCircuitBreakerLiftDecisionPath, circuitBreakers),
+		server.WithRoute(paymentsmodule.EnrichmentAnswersPath, refundClaims),
 		server.WithRoute(paymentsmodule.TouristClaimsPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimBatchesPath, touristBatches),
