@@ -70,8 +70,13 @@ const riskClaimTestAmount = "200.00"
 
 func (e *riskClaimEnv) openClaim(t *testing.T) RefundClaim {
 	t.Helper()
+	return e.openClaimAmount(t, riskClaimTestAmount)
+}
+
+func (e *riskClaimEnv) openClaimAmount(t *testing.T, amount string) RefundClaim {
+	t.Helper()
 	rec := payoutHTTP(t, e.handler, payoutOwner(), http.MethodPost, refundTestPath,
-		fmt.Sprintf(`{"amount":%q,"payout_account_reference":%q}`, riskClaimTestAmount, e.account.Reference))
+		fmt.Sprintf(`{"amount":%q,"payout_account_reference":%q}`, amount, e.account.Reference))
 	var claim RefundClaim
 	if rec.Code != http.StatusCreated || json.Unmarshal(rec.Body.Bytes(), &claim) != nil ||
 		claim.State != refundSubmitted {
@@ -344,7 +349,7 @@ func TestJP17RatioOutlierUsesCreditReturnFigures(t *testing.T) {
 	env := newRiskClaimEnv(t, nil)
 	env.ledger.balance.RefundableNetCredit = "9000.00"
 	env.ledger.credit.Reservable, env.ledger.credit.Free = "9000.00", "9000.00"
-	claim := env.openClaim(t, "9000.00")
+	claim := env.openClaimAmount(t, "9000.00")
 	env.seedCreditReturn(t, claim, "RET-RATIO")
 	env.filing.returnFacts = FilingReturnFacts{
 		Found: true, HasDeclaredTurnover: true, DeclaredTurnoverMinor: 1_000_000,
@@ -387,7 +392,7 @@ func TestJP17RiskScoringWaitsForFilingAndRetriesReservedClaim(t *testing.T) {
 	t.Parallel()
 	env := newRiskClaimEnv(t, nil)
 	env.filing.returnErr = errors.New("filing unavailable")
-	claim := env.openClaim(t, "200.00")
+	claim := env.openClaim(t)
 	env.seedCreditReturn(t, claim, "RET-RETRY")
 	env.confirmReservation(t, claim)
 
