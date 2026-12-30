@@ -85,12 +85,12 @@ func reconcileAgencyOffsets(pack *countrypack.Pack, c RefundClaim, plan []agency
 	if pack == nil || c.residualMinor == nil || c.Currency != pack.Currency || c.fractionalDigits != pack.FractionalDigits {
 		return RefundClaim{}, nil, domain.ErrUnavailable
 	}
-	if len(a.Offsets) > len(plan) {
-		return RefundClaim{}, nil, domain.ErrMalformedPayload
-	}
 	notice := make([]AgencyOffset, len(a.Offsets))
 	remaining := *c.residualMinor
 	for i, item := range a.Offsets {
+		if i >= len(plan) {
+			return RefundClaim{}, nil, domain.ErrMalformedPayload
+		}
 		line := plan[i]
 		amount, err := pack.Money(item.Amount)
 		if err != nil || amount.MinorUnits() != line.minor || item.AgencyClaimReference != line.key || item.AgencyCode != line.agency {
