@@ -173,6 +173,8 @@ const (
 	ReasonRuleMissing                      Code = "rule_missing"
 	ReasonExtensionAlreadyOpen             Code = "extension_already_open"
 	ReasonLiabilitySettled                 Code = "liability_settled"
+	ReasonLiabilityNotOpen                 Code = "liability_not_open"
+	ReasonPlanNotPayable                   Code = "plan_not_payable"
 	ReasonExtensionLimitReached            Code = "extension_limit_reached"
 	ReasonHandoffNotRefused                Code = "handoff_not_refused"
 	ReasonExtensionAlreadyPending          Code = "extension_already_pending"
@@ -309,7 +311,8 @@ func AllConflictReasons() []Code {
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
 		ReasonVerificationAttemptsExhausted, ReasonAccountSuspended,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
-		ReasonExtensionAlreadyOpen, ReasonLiabilitySettled, ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
+		ReasonExtensionAlreadyOpen, ReasonLiabilitySettled, ReasonLiabilityNotOpen, ReasonPlanNotPayable,
+		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,
 		ReasonRequestAlreadyOpen, ReasonRequestChanged, ReasonChannelNotAllowed,
 		ReasonBatchNotComplete,
 		ReasonDraftMissing, ReasonDraftNotValid, ReasonElectronicFilingRequired,

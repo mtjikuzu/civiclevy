@@ -627,6 +627,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `return_already_exists`
 - `extension_already_open`
 - `liability_settled`
+- `liability_not_open`
+- `plan_not_payable`
 - `liability_under_hold`
 - `write_off_extinguished`
 - `write_off_already_reinstated`
@@ -866,6 +868,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/refund-operators/{operator}` | `get_api_v1_refund_operators_operator` |
 | GET | `/api/v1/payment-reports/{kind}` | `get_api_v1_payment_reports_kind` |
 | GET | `/api/v1/payment-instructions` | `get_api_v1_payment_instructions` |
+| POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
 | POST | `/api/v1/tills` | `post_api_v1_tills` |
@@ -1905,6 +1908,24 @@ with `not_found`. The owner, an agent with `read_account` for the tax type
 today, or Payments staff may read; an agent with no mandate on the account
 receives `404`, and an existing mandate without the required scope receives
 `403` with `mandate_action_missing`.
+`POST /api/v1/payment-orders` composes an order of kind `composed`, `plan` or
+`advance`. A `composed` order carries `lines` that each name an open liability
+and an amount at the pack scale; the order total is their sum. A `plan` order
+names a plan reference and amount, and an `advance` order names an account and
+a period from `period_start` to `period_end`. The order gets its own payment
+reference and a validity window from the pack's order policy; an order with
+zero validity days stays valid until it is closed. An unknown or missing kind
+answers `422 order_kind_unknown` at `/kind`. An unknown line liability answers
+`422 liability_unknown` at `/lines/0/liability_reference`, and a line amount
+that is malformed, non-positive or greater than the liability's open amount
+answers `422 line_amount_invalid` at `/lines/0/amount`. A liability that is
+not open answers `409 liability_not_open`, and a plan with no open instalment
+answers `409 plan_not_payable`. A missing plan or account answers `422
+required`, a bad amount answers `422 amount_invalid`, and a bad advance period
+answers `422 invalid_date` or `422 period_invalid`. The route supports
+`Idempotency-Key`; a replay with the same key returns the first order without
+creating another.
+
 ## Cashier sessions
 
 A till supervisor creates a till with `POST /api/v1/tills` and prepares a

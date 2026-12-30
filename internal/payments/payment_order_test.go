@@ -361,7 +361,7 @@ func assertPaymentOrderReaderErrors(ctx context.Context, t *testing.T, st *Store
 	staffHandler := orderTestHandler(t, st, &badPack, c, orderTestRegistry(paymentOrderOtherOwner, nil))
 	paymentJobResponse(ctx, t, staffHandler, http.MethodGet,
 		paymentOrderURLPrefix+reference, RolePaymentsOfficer, http.StatusInternalServerError)
-	reader := paymentOrderReader{db: st, pack: pack, clock: c,
+	reader := paymentOrderHandler{db: st, pack: pack, clock: c,
 		registry: orderTestRegistry(paymentOrderTestActor, nil)}
 	applicant := auth.Principal{ID: paymentOrderTestActor, Roles: []auth.Role{auth.RoleApplicant}}
 	if _, err := reader.get(ctx, applicant, orderBlank); !errors.Is(err, domain.ErrNotFound) {
@@ -370,7 +370,7 @@ func assertPaymentOrderReaderErrors(ctx context.Context, t *testing.T, st *Store
 	if _, err := reader.list(ctx, applicant, orderBlank); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("blank account list = %v", err)
 	}
-	var nilReader paymentOrderReader
+	var nilReader paymentOrderHandler
 	if _, err := nilReader.list(ctx, applicant, liabilityTestAccount); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("unavailable account list = %v", err)
 	}
@@ -378,7 +378,7 @@ func assertPaymentOrderReaderErrors(ctx context.Context, t *testing.T, st *Store
 	if _, err := reader.list(ctx, maker, liabilityTestAccount); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("role-missing account list = %v", err)
 	}
-	badReader := paymentOrderReader{db: st, pack: &badPack, clock: c,
+	badReader := paymentOrderHandler{db: st, pack: &badPack, clock: c,
 		registry: orderTestRegistry(paymentOrderTestActor, nil)}
 	staff := auth.Principal{ID: paymentOrderTestActor, Roles: []auth.Role{RolePaymentsOfficer}}
 	if _, err := badReader.list(ctx, staff, liabilityTestAccount); err == nil {

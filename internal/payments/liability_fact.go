@@ -21,12 +21,20 @@ const (
 	LiabilitySettlementChangedEventType = "io.civiclevy.accounting." + LiabilitySettlementChangedAction
 )
 
+const (
+	liabilitySettlementOpen        = "open"
+	liabilitySettlementPartSettled = "part_settled"
+	liabilitySettlementSettled     = "settled"
+	liabilitySettlementVoid        = "void"
+)
+
 var (
 	liabilityOrigins = map[string]struct{}{
 		"return": {}, "deemed": {}, "plan": {}, "plan_acceleration": {}, "penalty": {}, "fee": {},
 	}
 	liabilitySettlements = map[string]struct{}{
-		"open": {}, "part_settled": {}, "settled": {}, "void": {},
+		liabilitySettlementOpen: {}, liabilitySettlementPartSettled: {},
+		liabilitySettlementSettled: {}, liabilitySettlementVoid: {},
 	}
 )
 

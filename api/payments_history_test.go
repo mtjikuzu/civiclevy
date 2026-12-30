@@ -112,6 +112,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/refund-operators":                        observeRefundOperatorRegistrationHistory,
 		"POST /api/v1/payment-sender-families/{}/takeover":     observeSenderFamilyTakeoverHistory,
 		"POST /api/v1/payment-sender-families/{}/adoptions":    observeSenderFamilyAdoptionHistory,
+		"POST /api/v1/payment-orders":                          observePaymentOrderHistory,
 	}
 	writes := make(map[string]bool, len(routes))
 	for _, route := range routes {
@@ -825,4 +826,44 @@ func observeTouristClaimHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return count == 1
+}
+
+const paymentOrderHistoryBody = `{"kind":"composed","lines":[{"liability_reference":"LIAB-HISTORY","amount":"125.00"}]}`
+
+func observePaymentOrderHistory(t *testing.T) bool {
+	t.Helper()
+	tokens := map[string]auth.Principal{
+		"order-officer": {ID: "order-officer", Roles: []auth.Role{"payments_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+	}
+	env := newTestEnv(t, tokens)
+	_, err := env.payments.Exec(t.Context(), `INSERT INTO payments.liability_fact
+		(liability_reference,account_reference,registration_reference,tax_type,currency,
+		 origin,period_start,period_end,due_date,settlement,open_by_component,revision)
+		VALUES ('LIAB-HISTORY','ACC-1','REG-1','vat',$1,'return','2026-01-01','2026-03-31',
+		 '2026-04-24','open','{"TAXLB":"125.00"}'::jsonb,1)`, env.pack.Currency)
+	if err != nil {
+		t.Fatalf("seed liability fact: %v", err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/payment-orders", strings.NewReader(paymentOrderHistoryBody))
+	req.Header.Set(auth.SyntheticPrincipalHeader, "order-officer")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("compose payment order = %d %s", rec.Code, rec.Body)
+	}
+	var order struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &order); err != nil || order.Reference == "" {
+		t.Fatalf("decode payment order = %s, %v", rec.Body, err)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment_order' AND action = 'payment_order_issued' AND target = $1`,
+		order.Reference).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
 }

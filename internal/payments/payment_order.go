@@ -20,6 +20,9 @@ import (
 // Payment order kinds, states and published event identifiers.
 const (
 	PaymentOrderKindLiability = countrypack.OrderKindLiability
+	PaymentOrderKindComposed  = countrypack.OrderKindComposed
+	PaymentOrderKindPlan      = countrypack.OrderKindPlan
+	PaymentOrderKindAdvance   = countrypack.OrderKindAdvance
 
 	PaymentOrderStateIssued    = "issued"
 	PaymentOrderStatePaid      = "paid"
@@ -32,22 +35,39 @@ const (
 	paymentOrderIssuedEventPrefix = "payment-order-issued:"
 )
 
-// PaymentOrder is one standing order for an open liability.
+// PaymentOrder is one payment order for a liability, several liabilities, a
+// plan or an advance period.
 type PaymentOrder struct {
-	Reference             string            `json:"reference"`
-	Kind                  string            `json:"kind"`
-	State                 string            `json:"state"`
-	LiabilityReference    string            `json:"liability_reference"`
-	AccountReference      string            `json:"account_reference"`
-	RegistrationReference string            `json:"registration_reference"`
-	TaxType               string            `json:"tax_type"`
-	Currency              string            `json:"currency"`
-	Amount                string            `json:"amount"`
-	OpenByComponent       map[string]string `json:"open_by_component"`
-	DueDate               string            `json:"due_date"`
-	Revision              int               `json:"revision"`
-	CreatedAt             time.Time         `json:"created_at"`
-	UpdatedAt             time.Time         `json:"updated_at"`
+	Reference             string             `json:"reference"`
+	Kind                  string             `json:"kind"`
+	State                 string             `json:"state"`
+	LiabilityReference    string             `json:"liability_reference"`
+	AccountReference      string             `json:"account_reference"`
+	RegistrationReference string             `json:"registration_reference"`
+	TaxType               string             `json:"tax_type"`
+	Currency              string             `json:"currency"`
+	Amount                string             `json:"amount"`
+	OpenByComponent       map[string]string  `json:"open_by_component"`
+	DueDate               string             `json:"due_date"`
+	PlanReference         string             `json:"plan_reference,omitempty"`
+	PeriodStart           string             `json:"period_start,omitempty"`
+	PeriodEnd             string             `json:"period_end,omitempty"`
+	ValidFrom             string             `json:"valid_from,omitempty"`
+	ValidUntil            string             `json:"valid_until,omitempty"`
+	Lines                 []PaymentOrderLine `json:"lines,omitempty"`
+	Revision              int                `json:"revision"`
+	CreatedAt             time.Time          `json:"created_at"`
+	UpdatedAt             time.Time          `json:"updated_at"`
+}
+
+// PaymentOrderLine is one liability and amount taken into a composed order.
+type PaymentOrderLine struct {
+	LiabilityReference    string `json:"liability_reference"`
+	AccountReference      string `json:"account_reference"`
+	RegistrationReference string `json:"registration_reference"`
+	TaxType               string `json:"tax_type"`
+	Amount                string `json:"amount"`
+	DueDate               string `json:"due_date"`
 }
 
 // PaymentOrderIssued announces one payment order issued for an open liability.
@@ -77,15 +97,39 @@ type storedPaymentOrder struct {
 	AmountMinor           int64
 	OpenByComponent       []byte
 	DueDate               string
+	PlanReference         string
+	PeriodStart           string
+	PeriodEnd             string
+	ValidFrom             string
+	ValidUntil            string
 	AccountRevision       int
 	Revision              int
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
+	Lines                 []storedPaymentOrderLine
 }
 
-const paymentOrderColumns = `reference, kind, state, liability_reference, account_reference,
-	registration_reference, tax_type, currency, amount_minor, open_by_component,
-	due_date::text, account_revision, revision, created_at, updated_at`
+type storedPaymentOrderLine struct {
+	OrderReference        string
+	LineNumber            int
+	LiabilityReference    string
+	AccountReference      string
+	RegistrationReference string
+	TaxType               string
+	Currency              string
+	AmountMinor           int64
+	DueDate               string
+}
+
+const paymentOrderColumns = `reference, kind, state,
+	coalesce(liability_reference, ''), coalesce(account_reference, ''),
+	coalesce(registration_reference, ''), coalesce(tax_type, ''), currency,
+	amount_minor, open_by_component, due_date::text, coalesce(plan_reference, ''),
+	coalesce(to_char(period_start, 'YYYY-MM-DD'), ''),
+	coalesce(to_char(period_end, 'YYYY-MM-DD'), ''),
+	coalesce(to_char(valid_from, 'YYYY-MM-DD'), ''),
+	coalesce(to_char(valid_until, 'YYYY-MM-DD'), ''),
+	account_revision, revision, created_at, updated_at`
 
 func sumOpenComponents(open map[string]string, scale int) (int64, error) {
 	var total int64
@@ -104,11 +148,11 @@ func sumOpenComponents(open map[string]string, scale int) (int64, error) {
 
 func paymentOrderStateForSettlement(settlement string) (string, error) {
 	switch settlement {
-	case "open", "part_settled":
+	case liabilitySettlementOpen, liabilitySettlementPartSettled:
 		return PaymentOrderStateIssued, nil
-	case "settled":
+	case liabilitySettlementSettled:
 		return PaymentOrderStatePaid, nil
-	case "void":
+	case liabilitySettlementVoid:
 		return PaymentOrderStateCancelled, nil
 	default:
 		return "", malformed("unknown liability settlement %q", settlement)
@@ -205,6 +249,8 @@ func scanPaymentOrder(scanner rowScanner) (storedPaymentOrder, error) {
 		&out.Reference, &out.Kind, &out.State, &out.LiabilityReference,
 		&out.AccountReference, &out.RegistrationReference, &out.TaxType,
 		&out.Currency, &out.AmountMinor, &out.OpenByComponent, &out.DueDate,
+		&out.PlanReference, &out.PeriodStart, &out.PeriodEnd,
+		&out.ValidFrom, &out.ValidUntil,
 		&out.AccountRevision, &out.Revision, &out.CreatedAt, &out.UpdatedAt,
 	)
 	return out, err
@@ -254,14 +300,19 @@ func insertPaymentOrder(ctx context.Context, tx pgx.Tx, row storedPaymentOrder) 
 	_, err := tx.Exec(ctx, `INSERT INTO `+paymentOrderTable+`
 		(reference, kind, state, liability_reference, account_reference,
 		 registration_reference, tax_type, currency, amount_minor,
-		 open_by_component, due_date, account_revision, revision, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::date, $12, $13, $14, $15)`,
+		 open_by_component, due_date, plan_reference, period_start, period_end,
+		 valid_from, valid_until, account_revision, revision, created_at, updated_at)
+		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, ''),
+		 NULLIF($7, ''), $8, $9, $10::jsonb, $11::date, NULLIF($12, ''),
+		 NULLIF($13, '')::date, NULLIF($14, '')::date, NULLIF($15, '')::date,
+		 NULLIF($16, '')::date, $17, $18, $19, $20)`,
 		row.Reference, row.Kind, row.State, row.LiabilityReference, row.AccountReference,
 		row.RegistrationReference, row.TaxType, row.Currency, row.AmountMinor,
-		string(row.OpenByComponent), row.DueDate, row.AccountRevision, row.Revision,
+		string(row.OpenByComponent), row.DueDate, row.PlanReference, row.PeriodStart,
+		row.PeriodEnd, row.ValidFrom, row.ValidUntil, row.AccountRevision, row.Revision,
 		row.CreatedAt, row.UpdatedAt)
 	if err != nil {
-		return fmt.Errorf("insert payment order %s: %w", row.LiabilityReference, err)
+		return fmt.Errorf("insert payment order %s: %w", row.Reference, err)
 	}
 	return nil
 }
@@ -336,18 +387,44 @@ func (o storedPaymentOrder) view(scale int) (PaymentOrder, error) {
 	}
 	var open map[string]string
 	if err := json.Unmarshal(o.OpenByComponent, &open); err != nil {
-		return PaymentOrder{}, fmt.Errorf("decode payment order open amounts %s: %w", o.LiabilityReference, err)
+		return PaymentOrder{}, fmt.Errorf("decode payment order open amounts %s: %w", o.Reference, err)
 	}
 	if open == nil {
 		open = map[string]string{}
+	}
+	lines, err := o.lineViews(scale)
+	if err != nil {
+		return PaymentOrder{}, err
 	}
 	return PaymentOrder{
 		Reference: o.Reference, Kind: o.Kind, State: o.State,
 		LiabilityReference: o.LiabilityReference, AccountReference: o.AccountReference,
 		RegistrationReference: o.RegistrationReference, TaxType: o.TaxType,
 		Currency: o.Currency, Amount: money.String(), OpenByComponent: open,
-		DueDate: o.DueDate, Revision: o.Revision, CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt,
+		DueDate: o.DueDate, PlanReference: o.PlanReference,
+		PeriodStart: o.PeriodStart, PeriodEnd: o.PeriodEnd,
+		ValidFrom: o.ValidFrom, ValidUntil: o.ValidUntil, Lines: lines,
+		Revision: o.Revision, CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt,
 	}, nil
+}
+
+func (o storedPaymentOrder) lineViews(scale int) ([]PaymentOrderLine, error) {
+	if len(o.Lines) == 0 {
+		return nil, nil
+	}
+	lines := make([]PaymentOrderLine, len(o.Lines))
+	for i, line := range o.Lines {
+		money, err := domain.NewMoney(line.Currency, scale, line.AmountMinor)
+		if err != nil {
+			return nil, err
+		}
+		lines[i] = PaymentOrderLine{
+			LiabilityReference: line.LiabilityReference,
+			AccountReference:   line.AccountReference, RegistrationReference: line.RegistrationReference,
+			TaxType: line.TaxType, Amount: money.String(), DueDate: line.DueDate,
+		}
+	}
+	return lines, nil
 }
 
 func paymentOrderIssuedPayload(order PaymentOrder) PaymentOrderIssued {

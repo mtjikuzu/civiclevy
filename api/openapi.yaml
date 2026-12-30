@@ -235,6 +235,8 @@ info:
     - `return_already_exists`
     - `extension_already_open`
     - `liability_settled`
+    - `liability_not_open`
+    - `plan_not_payable`
     - `liability_under_hold`
     - `write_off_extinguished`
     - `write_off_already_reinstated`
@@ -7755,6 +7757,74 @@ paths:
         '422': { $ref: '#/components/responses/Validation' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-orders:
+    post:
+      operationId: post_api_v1_payment_orders
+      tags: [Payments]
+      summary: Compose a payment order
+      description: Compose an order of kind composed from open liability lines with an amount each, plan from a plan reference and amount, or advance from an account and period. An unknown kind answers 422 order_kind_unknown at /kind, an unknown line liability answers 422 liability_unknown at /lines/0/liability_reference, a line amount outside the open liability answers 422 line_amount_invalid at /lines/0/amount, a liability that is not open answers 409 liability_not_open, and a plan that is not payable answers 409 plan_not_payable. The order gets its own payment reference and validity from the pack policy. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [applicant, payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: owner_or_staff_scoped
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan or advance payment order. Unknown kinds, liabilities and line amounts return 422; a liability not open or a plan not payable returns 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePaymentOrderRequest' }
+            example:
+              kind: composed
+              lines:
+                - { liability_reference: LIAB-1, amount: '700.00' }
+                - { liability_reference: LIAB-2, amount: '300.00' }
+      responses:
+        '201':
+          description: Composed payment order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentOrder' }
+              example:
+                reference: RF61EXV00018
+                kind: composed
+                state: issued
+                liability_reference: ''
+                account_reference: ACC-1
+                registration_reference: REG-1
+                tax_type: vat
+                currency: example
+                amount: '1000.00'
+                open_by_component: {}
+                due_date: '2026-04-24'
+                valid_from: '2026-12-15'
+                valid_until: '2026-12-29'
+                lines:
+                  - liability_reference: LIAB-1
+                    account_reference: ACC-1
+                    registration_reference: REG-1
+                    tax_type: vat
+                    amount: '700.00'
+                    due_date: '2026-04-24'
+                  - liability_reference: LIAB-2
+                    account_reference: ACC-2
+                    registration_reference: REG-2
+                    tax_type: income_tax
+                    amount: '300.00'
+                    due_date: '2026-05-01'
+                revision: 1
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-orders/{order}:
     get:
@@ -18163,9 +18233,48 @@ components:
           description: Open amount at the pack scale keyed by component.
           additionalProperties: { type: string }
         due_date: { type: string, format: date }
+        plan_reference: { type: string, description: Plan reference for a plan order. }
+        period_start: { type: string, format: date, description: First day covered by an advance order. }
+        period_end: { type: string, format: date, description: Last day covered by an advance order. }
+        valid_from: { type: string, format: date, description: First statutory day the order is valid. }
+        valid_until: { type: string, format: date, description: Last statutory day the order is valid when the pack sets a validity period. }
+        lines:
+          type: array
+          description: Liability lines of a composed order.
+          items: { $ref: '#/components/schemas/PaymentOrderLine' }
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PaymentOrderLine:
+      type: object
+      required: [liability_reference, account_reference, registration_reference, tax_type, amount, due_date]
+      properties:
+        liability_reference: { type: string }
+        account_reference: { type: string }
+        registration_reference: { type: string }
+        tax_type: { type: string }
+        amount: { type: string, description: Line amount at the pack scale. }
+        due_date: { type: string, format: date }
+    CreatePaymentOrderRequest:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, description: 'Order kind composed, plan or advance.' }
+        lines:
+          type: array
+          description: Open liability lines for a composed order.
+          items: { $ref: '#/components/schemas/PaymentOrderLineInput' }
+        plan_reference: { type: string, description: Plan reference for a plan order. }
+        amount: { type: string, description: Plan amount at the pack scale. }
+        account_reference: { type: string, description: Account reference for an advance order. }
+        period_start: { type: string, format: date, description: First day of an advance period. }
+        period_end: { type: string, format: date, description: Last day of an advance period. }
+    PaymentOrderLineInput:
+      type: object
+      required: [liability_reference, amount]
+      properties:
+        liability_reference: { type: string }
+        amount: { type: string, description: Amount at the pack scale within the open liability. }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]
@@ -18473,6 +18582,8 @@ components:
         - return_already_exists
         - extension_already_open
         - liability_settled
+        - liability_not_open
+        - plan_not_payable
         - liability_under_hold
         - write_off_extinguished
         - write_off_already_reinstated

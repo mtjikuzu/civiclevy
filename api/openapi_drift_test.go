@@ -397,6 +397,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/parties/drafts/{id}/evidence" ||
 		item.Path == paymentsmodule.TouristClaimsPath ||
 		item.Path == paymentsmodule.RefundClaimsPath ||
+		item.Path == paymentsmodule.PaymentOrdersPath ||
 		item.Path == "/api/v1/payout-accounts" ||
 		item.Path == "/api/v1/refund-operators" ||
 		item.Path == "/api/v1/payment-sender-families/{family}/adoptions" ||
@@ -651,6 +652,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
 		"TouristClaim":                      reflect.TypeOf(paymentsmodule.TouristClaim{}),
+		"PaymentOrderLine":                  reflect.TypeOf(paymentsmodule.PaymentOrderLine{}),
 		"AccountingImport":                  reflect.TypeOf(accounting.ImportProgress{}),
 		"AccountingReport":                  reflect.TypeOf(accounting.ReportView{}),
 		"AccountingReportAgeBand":           reflect.TypeOf(accounting.ReportAgeBand{}),
@@ -832,6 +834,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TouristInspectionRequest":              {reflect.TypeOf(paymentsmodule.TouristInspectionRequest{}), []string{"decision"}},
 		"CreateRefundOperatorRequest":           {reflect.TypeOf(paymentsmodule.CreateRefundOperatorRequest{}), []string{"principal", "licence_number", "licence_valid_until", "bond_amount", "bond_expires_on", "commission"}},
 		"PaymentSenderFamilyAdoptionRequest":    {reflect.TypeOf(paymentsmodule.SenderFamilyAdoptionRequest{}), []string{"reference"}},
+		"CreatePaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CreatePaymentOrderRequest{}), []string{"kind"}},
+		"PaymentOrderLineInput":                 {reflect.TypeOf(paymentsmodule.PaymentOrderLineInput{}), []string{"liability_reference", "amount"}},
 		"StatementIssueRequest":                 {reflect.TypeOf(accounting.StatementIssueRequest{}), []string{"from", "to", "channel"}},
 		"ReviseDraftRequest":                    {reviseReqType, []string{"revision"}},
 		"LightRequest":                          {reflect.TypeOf(registration.LightRequest{}), []string{"kind", "profile", "pass_reason"}},
