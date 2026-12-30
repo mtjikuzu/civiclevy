@@ -218,6 +218,9 @@ func applyLiabilityFactTx(ctx context.Context, tx pgx.Tx, pack *countrypack.Pack
 	if err != nil || !applied {
 		return err
 	}
+	if err := syncPlanInstalmentSettlement(ctx, tx, pack, fact, at); err != nil {
+		return err
+	}
 	return syncPaymentOrder(ctx, tx, pack, fact, at)
 }
 

@@ -56,6 +56,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobAssessmentRefunds, Trigger: TriggerDaily},
 		{Kind: JobRefundRiskScoring, Trigger: TriggerDaily},
 		{Kind: JobOrderExpiry, Trigger: TriggerDaily},
+		{Kind: JobPlanWatch, Trigger: TriggerDaily},
 	}
 }
 

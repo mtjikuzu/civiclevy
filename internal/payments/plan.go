@@ -60,6 +60,13 @@ const (
 	PlanSettledAction   = "plan_settled"
 	SchemaPlanSettled   = "PlanSettled"
 
+	PlanInstalmentReminderAction = "plan_instalment_reminder"
+	PlanInstalmentReminderType   = paymentcontract.TypePrefix + PlanInstalmentReminderAction
+	SchemaPlanInstalmentReminder = "PlanInstalmentReminder"
+	PlanInGraceAction            = "plan_in_grace"
+	PlanInGraceType              = paymentcontract.TypePrefix + PlanInGraceAction
+	SchemaPlanInGrace            = "PlanInGrace"
+
 	planApprovalKind    = "plan"
 	planTargetKind      = planApprovalKind
 	planPurpose         = "plan_request"
@@ -89,16 +96,18 @@ const (
 	planReasonDecision            = "Choose approve or reject."
 	planEvidenceDetail            = "Supply the 64-digit hexadecimal SHA-256 hash of the taxpayer's acceptance evidence."
 
-	planActionRequested  = "plan_requested"
-	planActionSubmitted  = "plan_submitted"
-	planActionApproved   = "plan_approved"
-	planActionRejected   = "plan_rejected"
-	planActionWithdrawn  = "plan_withdrawn"
-	planActionVoted      = "plan_review_voted"
-	planActionActivating = "plan_activating"
-	planActionActivated  = PlanActivatedAction
-	planActionFailed     = "plan_activation_refused"
-	planActionCompleted  = PlanCompletedAction
+	planActionRequested    = "plan_requested"
+	planActionSubmitted    = "plan_submitted"
+	planActionApproved     = "plan_approved"
+	planActionRejected     = "plan_rejected"
+	planActionWithdrawn    = "plan_withdrawn"
+	planActionVoted        = "plan_review_voted"
+	planActionActivating   = "plan_activating"
+	planActionActivated    = PlanActivatedAction
+	planActionFailed       = "plan_activation_refused"
+	planActionCompleted    = PlanCompletedAction
+	planActionInGrace      = PlanInGraceAction
+	planActionGraceCleared = "plan_grace_cleared"
 )
 
 // Plan history field names.
@@ -237,6 +246,31 @@ type PlanCompleted struct {
 	Currency              string `json:"currency"`
 }
 
+// PlanInstalmentReminder announces an upcoming unsettled instalment.
+type PlanInstalmentReminder struct {
+	domain.PayloadSchema
+	Reference         string `json:"reference"`
+	AccountReference  string `json:"account_reference"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+	Currency          string `json:"currency"`
+	InstalmentNumber  int    `json:"instalment_number"`
+	DueDate           string `json:"due_date"`
+	Amount            string `json:"amount"`
+}
+
+// PlanInGrace warns that a plan has an unsettled instalment past its due day.
+type PlanInGrace struct {
+	domain.PayloadSchema
+	Reference         string `json:"reference"`
+	AccountReference  string `json:"account_reference"`
+	TaxpayerReference string `json:"taxpayer_reference"`
+	Currency          string `json:"currency"`
+	InstalmentNumber  int    `json:"instalment_number"`
+	DueDate           string `json:"due_date"`
+	Amount            string `json:"amount"`
+	GraceUntil        string `json:"grace_until"`
+}
+
 type validatedPlanRequest struct {
 	input                    planSimulationInput
 	acceptanceEvidenceSHA256 string
@@ -370,25 +404,32 @@ func planTermsDigest(terms planTerms) (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+type planTransition struct {
+	from string
+	to   string
+}
+
+var planSimpleTransitions = map[string]planTransition{
+	planActionSubmitted:    {PlanStateDraft, PlanStatePendingApproval},
+	planActionApproved:     {PlanStatePendingApproval, PlanStateApproved},
+	planActionRejected:     {PlanStatePendingApproval, PlanStateRejected},
+	planActionActivating:   {PlanStateApproved, PlanStateActivating},
+	planActionActivated:    {PlanStateActivating, PlanStateActive},
+	planActionFailed:       {PlanStateActivating, PlanStateDraft},
+	planActionInGrace:      {PlanStateActive, PlanStateInGrace},
+	planActionGraceCleared: {PlanStateInGrace, PlanStateActive},
+}
+
 func planStateTransition(state, action string) (string, error) {
+	if transition, ok := planSimpleTransitions[action]; ok {
+		return planNextState(state, transition.from, transition.to)
+	}
 	switch action {
-	case planActionSubmitted:
-		return planNextState(state, PlanStateDraft, PlanStatePendingApproval)
 	case planActionWithdrawn:
 		if state != PlanStateDraft && state != PlanStatePendingApproval {
 			return "", planInvalidState()
 		}
 		return PlanStateWithdrawn, nil
-	case planActionApproved:
-		return planNextState(state, PlanStatePendingApproval, PlanStateApproved)
-	case planActionRejected:
-		return planNextState(state, PlanStatePendingApproval, PlanStateRejected)
-	case planActionActivating:
-		return planNextState(state, PlanStateApproved, PlanStateActivating)
-	case planActionActivated:
-		return planNextState(state, PlanStateActivating, PlanStateActive)
-	case planActionFailed:
-		return planNextState(state, PlanStateActivating, PlanStateDraft)
 	case planActionCompleted:
 		if state != PlanStateActive && state != PlanStateInGrace {
 			return "", planInvalidState()

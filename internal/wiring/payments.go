@@ -43,25 +43,32 @@ func paymentsOutboxSource(st *store.Store) delivery.Source {
 	}
 }
 
+var paymentsOutboxActions = map[string]struct{}{
+	paymentsmodule.ActionPaymentCleared:         {},
+	paymentsmodule.PaymentReceiptedAction:       {},
+	paymentsmodule.TouristClaimIssuedAction:     {},
+	paymentsmodule.PaymentOrderIssuedAction:     {},
+	paymentsmodule.PayoutAccountChangedAction:   {},
+	paymentsmodule.RefundSetOffNotifiedAction:   {},
+	paymentsmodule.RefundClaimDecidedAction:     {},
+	paymentsmodule.RefundAuditSampledAction:     {},
+	paymentsmodule.PayoutAccountRequiredAction:  {},
+	paymentsmodule.PlanCompletedAction:          {},
+	paymentsmodule.PlanInstalmentReminderAction: {},
+	paymentsmodule.PlanInGraceAction:            {},
+}
+
 func decodePaymentEnvelope(raw []byte) (delivery.Event, error) {
 	event, err := decodeSenderEnvelope(raw, paymentcontract.TypePrefix)
 	if err != nil {
 		return delivery.Event{}, err
 	}
 	_, instruction := paymentcontract.Instructions()[event.Action]
+	_, knownOutbox := paymentsOutboxActions[event.Action]
 	switch {
 	case instruction && event.Source != paymentsmodule.Source:
 		event.PayloadError = accounting.ErrSourceNotAuthorised
-	case !instruction && event.Action != paymentsmodule.ActionPaymentCleared &&
-		event.Action != paymentsmodule.PaymentReceiptedAction &&
-		event.Action != paymentsmodule.TouristClaimIssuedAction &&
-		event.Action != paymentsmodule.PaymentOrderIssuedAction &&
-		event.Action != paymentsmodule.PayoutAccountChangedAction &&
-		event.Action != paymentsmodule.RefundSetOffNotifiedAction &&
-		event.Action != paymentsmodule.RefundClaimDecidedAction &&
-		event.Action != paymentsmodule.RefundAuditSampledAction &&
-		event.Action != paymentsmodule.PayoutAccountRequiredAction &&
-		event.Action != paymentsmodule.PlanCompletedAction:
+	case !instruction && !knownOutbox:
 		event.PayloadError = domain.ErrMalformedPayload
 	}
 	return event, nil
