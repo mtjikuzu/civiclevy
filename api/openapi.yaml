@@ -87,6 +87,8 @@ info:
     - `operator_licence_expired`
     - `operator_bond_expired`
     - `batch_already_loaded`
+    - `payment_reference_expired`
+    - `order_closed`
     - `work_in_flight`
     - `family_already_real`
     - `family_not_switched`
@@ -8486,6 +8488,53 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-references/{reference}:
+    parameters:
+      - name: reference
+        in: path
+        required: true
+        description: Payment reference number to look up.
+        schema: { type: string }
+        example: RF61EXV00017
+    get:
+      operationId: get_api_v1_payment_references_reference
+      tags: [Payments]
+      summary: Look up a payment reference in public
+      description: Anonymous, rate-limited lookup of one payment reference. The reference check digits are verified before any order is read; a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. An unknown valid reference answers 404. An expired order answers 409 payment_reference_expired and a closed order answers 409 order_closed. The reply carries only the order state, its amount rule, the expected amount and the payer's masked name. The public lookup's per-client and overall rolling limits apply; on 429 wait Retry-After seconds.
+      security: []
+      x-access-policy:
+        roles: []
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: false
+        description: Anonymous public payment reference lookup under the pack's public lookup rate limits; returns only state, amount rule, expected amount and masked payer name.
+      responses:
+        '200':
+          description: Payment reference projection
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentReferenceLookup' }
+              examples:
+                example: { $ref: '#/components/examples/PaymentReferenceLookupExample' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The order is expired (payment_reference_expired) or closed (order_closed).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '429':
+          description: Client or overall lookup limit reached.
+          headers:
+            Retry-After:
+              description: Seconds until another lookup may be attempted.
+              schema: { type: integer }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payment-sender-families:
     get:
       operationId: get_api_v1_payment_sender_families
@@ -19087,6 +19136,14 @@ components:
         provider_reference: { type: string }
         state: { type: string, enum: [recorded] }
         received_at: { type: string, format: date-time }
+    PaymentReferenceLookup:
+      type: object
+      required: [state, amount_rule, expected_amount, payer_name]
+      properties:
+        state: { type: string, enum: [issued, paid, cancelled] }
+        amount_rule: { type: string, enum: [exact, partial_allowed, open] }
+        expected_amount: { type: string, description: Expected amount at the pack scale. }
+        payer_name: { type: string, description: Masked payer display name. }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]
@@ -19246,6 +19303,8 @@ components:
         - operator_licence_expired
         - operator_bond_expired
         - batch_already_loaded
+        - payment_reference_expired
+        - order_closed
         - work_in_flight
         - family_already_real
         - family_not_switched
@@ -25951,6 +26010,12 @@ components:
         digest: abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd
         filed_at: '2027-01-05T09:00:00Z'
         filed_on: '2027-01-05'
+    PaymentReferenceLookupExample:
+      value:
+        state: issued
+        amount_rule: exact
+        expected_amount: '1000.00'
+        payer_name: Example P.
     ReturnVersionListExample:
       value:
         - return: return-example-1

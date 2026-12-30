@@ -478,6 +478,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `operator_licence_expired`
 - `operator_bond_expired`
 - `batch_already_loaded`
+- `payment_reference_expired`
+- `order_closed`
 - `work_in_flight`
 - `family_already_real`
 - `family_not_switched`
@@ -886,6 +888,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payment-orders` | `post_api_v1_payment_orders` |
 | GET | `/api/v1/payment-orders/{order}` | `get_api_v1_payment_orders_order` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
+| GET | `/api/v1/payment-references/{reference}` | `get_api_v1_payment_references_reference` |
 | POST | `/api/v1/tills` | `post_api_v1_tills` |
 | POST | `/api/v1/tills/{till}/sessions` | `post_api_v1_tills_till_sessions` |
 | POST | `/api/v1/till-sessions/{session}/opening` | `post_api_v1_till_sessions_session_opening` |
@@ -2045,6 +2048,17 @@ required`, a bad amount answers `422 amount_invalid`, and a bad advance period
 answers `422 invalid_date` or `422 period_invalid`. The route supports
 `Idempotency-Key`; a replay with the same key returns the first order without
 creating another.
+
+`GET /api/v1/payment-references/{reference}` is an anonymous, rate-limited
+lookup of one payment reference. The reference check digits are verified before
+any order is read; a malformed or wrong-check-digit reference answers `422
+payment_reference_invalid` at `/reference`. An unknown valid reference answers
+`404`. An order whose validity ended answers `409 payment_reference_expired`,
+and an order that is not `issued` answers `409 order_closed`. The reply carries
+only `state`, `amount_rule`, `expected_amount` and the payer's masked
+`payer_name`; it never returns the account, a period or an identifier. The
+public lookup's per-client and overall rolling limits apply; on `429` wait
+`Retry-After` seconds. Responses use `Cache-Control: no-store`.
 
 ## Cashier sessions
 
