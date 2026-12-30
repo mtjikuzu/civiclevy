@@ -8485,7 +8485,7 @@ paths:
       operationId: post_api_v1_payment_orders
       tags: [Payments]
       summary: Compose a payment order
-      description: Compose an order of kind composed from open liability lines with an amount each, plan from a plan reference and amount, or advance from an account and period. An unknown kind answers 422 order_kind_unknown at /kind, an unknown line liability answers 422 liability_unknown at /lines/0/liability_reference, a line amount outside the open liability answers 422 line_amount_invalid at /lines/0/amount, a liability that is not open answers 409 liability_not_open, and a plan that is not payable answers 409 plan_not_payable. The order gets its own payment reference and validity from the pack policy. Supports Idempotency-Key.
+      description: Compose an order of kind composed from open liability lines with an amount each, plan from a plan reference and amount, advance from an account and period, or non_tax from a pack revenue code, payer text and amount with no taxpayer. An unknown kind answers 422 order_kind_unknown at /kind, an unknown revenue code answers 422 revenue_code_unknown at /revenue_code, an unknown line liability answers 422 liability_unknown at /lines/0/liability_reference, a line amount outside the open liability answers 422 line_amount_invalid at /lines/0/amount, a liability that is not open answers 409 liability_not_open, and a plan that is not payable answers 409 plan_not_payable. The order gets its own payment reference and validity from the pack policy. Supports Idempotency-Key.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
@@ -8494,7 +8494,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan or advance payment order. Unknown kinds, liabilities and line amounts return 422; a liability not open or a plan not payable returns 409.
+        description: The taxpayer owner, an agent with read_account for every tax type in the order today, or Payments staff may compose a composed, plan, advance or non-tax payment order. Unknown kinds, liabilities, revenue codes and line amounts return 422; a liability not open or a plan not payable returns 409.
       requestBody:
         required: true
         content:
@@ -8588,6 +8588,63 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/payment-orders/{order}/payment:
+    post:
+      operationId: post_api_v1_payment_orders_order_payment
+      tags: [Payments]
+      summary: Pay a non-tax payment order
+      description: Pays an issued non-tax order and sends cleared-payment evidence with the non_tax purpose and the order's revenue code for Accounting to post as a general-ledger receipt with no taxpayer account. A caller without a Payments staff role receives 403 role_missing, an order that is not non-tax receives 409 not_allowed at /kind, a closed order receives 409 order_closed at /state, an expired order receives 409 payment_reference_expired at /order, an unknown revenue code answers 422 revenue_code_unknown at /revenue_code, and a missing channel or bank account or an invalid value date answers 422. Supports Idempotency-Key.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - { name: order, in: path, required: true, schema: { type: string }, example: RF61EXV00017 }
+      x-access-policy:
+        roles: [payments_officer, refund_officer, refund_approver, cashier, till_supervisor, customs_officer, refund_operator]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: Payments staff may pay an issued non-tax order and send its cleared evidence. A caller without a staff role receives 403 role_missing, an order that is not non-tax receives 409 not_allowed, a closed order receives 409 order_closed, an expired order receives 409 payment_reference_expired, an unknown revenue code answers 422 revenue_code_unknown at /revenue_code, and a missing channel or bank account or an invalid value date answers 422.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayPaymentOrderRequest' }
+            example:
+              channel: bank_transfer
+              bank_account: collections
+              value_date: '2026-12-15'
+      responses:
+        '200':
+          description: Paid non-tax payment order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentOrder' }
+              example:
+                reference: RF61EXV00017
+                kind: non_tax
+                state: paid
+                liability_reference: ''
+                account_reference: ''
+                registration_reference: ''
+                tax_type: ''
+                currency: example
+                amount: '50.00'
+                open_by_component: {}
+                due_date: '2026-12-15'
+                revenue_code: fees
+                payer_text: Sample payer
+                valid_from: '2026-12-15'
+                revision: 2
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
         '500': { $ref: '#/components/responses/Internal' }
   /api/v1/taxpayer-accounts/{account}/payment-orders:
     get:
@@ -19238,6 +19295,8 @@ components:
           additionalProperties: { type: string }
         due_date: { type: string, format: date }
         plan_reference: { type: string, description: Plan reference for a plan order. }
+        revenue_code: { type: string, description: Pack revenue code of a non-tax order. }
+        payer_text: { type: string, description: Payer text recorded on a non-tax order. }
         period_start: { type: string, format: date, description: First day covered by an advance order. }
         period_end: { type: string, format: date, description: Last day covered by an advance order. }
         valid_from: { type: string, format: date, description: First statutory day the order is valid. }
@@ -19263,16 +19322,18 @@ components:
       type: object
       required: [kind]
       properties:
-        kind: { type: string, description: 'Order kind composed, plan or advance.' }
+        kind: { type: string, description: 'Order kind composed, plan, advance or non_tax.' }
         lines:
           type: array
           description: Open liability lines for a composed order.
           items: { $ref: '#/components/schemas/PaymentOrderLineInput' }
         plan_reference: { type: string, description: Plan reference for a plan order. }
-        amount: { type: string, description: Plan amount at the pack scale. }
+        amount: { type: string, description: Plan or non-tax amount at the pack scale. }
         account_reference: { type: string, description: Account reference for an advance order. }
         period_start: { type: string, format: date, description: First day of an advance period. }
         period_end: { type: string, format: date, description: Last day of an advance period. }
+        revenue_code: { type: string, description: Pack revenue code for a non-tax order. }
+        payer_text: { type: string, description: Payer text for a non-tax order. }
     PaymentOrderLineInput:
       type: object
       required: [liability_reference, amount]
@@ -19321,6 +19382,13 @@ components:
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    PayPaymentOrderRequest:
+      type: object
+      required: [channel, bank_account, value_date]
+      properties:
+        channel: { type: string, minLength: 1, description: Payment channel that received the money. }
+        bank_account: { type: string, minLength: 1, description: Settlement bank account credited by the payment. }
+        value_date: { type: string, format: date, description: Bank value date of the payment. }
     AccountingReport:
       type: object
       required: [kind, currency, cutoff, flow_month, age_bands, stock, flow, total]

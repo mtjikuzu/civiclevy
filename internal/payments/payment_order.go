@@ -23,6 +23,7 @@ const (
 	PaymentOrderKindComposed  = countrypack.OrderKindComposed
 	PaymentOrderKindPlan      = countrypack.OrderKindPlan
 	PaymentOrderKindAdvance   = countrypack.OrderKindAdvance
+	PaymentOrderKindNonTax    = countrypack.OrderKindNonTax
 
 	PaymentOrderStateIssued    = "issued"
 	PaymentOrderStatePaid      = "paid"
@@ -36,7 +37,7 @@ const (
 )
 
 // PaymentOrder is one payment order for a liability, several liabilities, a
-// plan or an advance period.
+// plan, an advance period or non-tax revenue.
 type PaymentOrder struct {
 	Reference             string             `json:"reference"`
 	Kind                  string             `json:"kind"`
@@ -50,6 +51,8 @@ type PaymentOrder struct {
 	OpenByComponent       map[string]string  `json:"open_by_component"`
 	DueDate               string             `json:"due_date"`
 	PlanReference         string             `json:"plan_reference,omitempty"`
+	RevenueCode           string             `json:"revenue_code,omitempty"`
+	PayerText             string             `json:"payer_text,omitempty"`
 	PeriodStart           string             `json:"period_start,omitempty"`
 	PeriodEnd             string             `json:"period_end,omitempty"`
 	ValidFrom             string             `json:"valid_from,omitempty"`
@@ -98,6 +101,8 @@ type storedPaymentOrder struct {
 	OpenByComponent       []byte
 	DueDate               string
 	PlanReference         string
+	RevenueCode           string
+	PayerText             string
 	PeriodStart           string
 	PeriodEnd             string
 	ValidFrom             string
@@ -125,6 +130,7 @@ const paymentOrderColumns = `reference, kind, state,
 	coalesce(liability_reference, ''), coalesce(account_reference, ''),
 	coalesce(registration_reference, ''), coalesce(tax_type, ''), currency,
 	amount_minor, open_by_component, due_date::text, coalesce(plan_reference, ''),
+	coalesce(revenue_code, ''), coalesce(payer_text, ''),
 	coalesce(to_char(period_start, 'YYYY-MM-DD'), ''),
 	coalesce(to_char(period_end, 'YYYY-MM-DD'), ''),
 	coalesce(to_char(valid_from, 'YYYY-MM-DD'), ''),
@@ -243,7 +249,7 @@ func scanPaymentOrder(scanner rowScanner) (storedPaymentOrder, error) {
 		&out.Reference, &out.Kind, &out.State, &out.LiabilityReference,
 		&out.AccountReference, &out.RegistrationReference, &out.TaxType,
 		&out.Currency, &out.AmountMinor, &out.OpenByComponent, &out.DueDate,
-		&out.PlanReference, &out.PeriodStart, &out.PeriodEnd,
+		&out.PlanReference, &out.RevenueCode, &out.PayerText, &out.PeriodStart, &out.PeriodEnd,
 		&out.ValidFrom, &out.ValidUntil,
 		&out.AccountRevision, &out.Revision, &out.CreatedAt, &out.UpdatedAt,
 	)
@@ -254,6 +260,19 @@ func loadPaymentOrderByReference(ctx context.Context, db store.DBTX, reference s
 ) (storedPaymentOrder, bool, error) {
 	row, err := scanPaymentOrder(db.QueryRow(ctx,
 		`SELECT `+paymentOrderColumns+` FROM `+paymentOrderTable+` WHERE reference = $1`, reference))
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return storedPaymentOrder{}, false, nil
+		}
+		return storedPaymentOrder{}, false, err
+	}
+	return row, true, nil
+}
+
+func lockPaymentOrderByReference(ctx context.Context, tx pgx.Tx, reference string,
+) (storedPaymentOrder, bool, error) {
+	row, err := scanPaymentOrder(tx.QueryRow(ctx,
+		`SELECT `+paymentOrderColumns+` FROM `+paymentOrderTable+` WHERE reference = $1 FOR UPDATE`, reference))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return storedPaymentOrder{}, false, nil
@@ -294,19 +313,34 @@ func insertPaymentOrder(ctx context.Context, tx pgx.Tx, row storedPaymentOrder) 
 	_, err := tx.Exec(ctx, `INSERT INTO `+paymentOrderTable+`
 		(reference, kind, state, liability_reference, account_reference,
 		 registration_reference, tax_type, currency, amount_minor,
-		 open_by_component, due_date, plan_reference, period_start, period_end,
-		 valid_from, valid_until, account_revision, revision, created_at, updated_at)
+		 open_by_component, due_date, plan_reference, revenue_code, payer_text,
+		 period_start, period_end, valid_from, valid_until, account_revision,
+		 revision, created_at, updated_at)
 		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), NULLIF($6, ''),
 		 NULLIF($7, ''), $8, $9, $10::jsonb, $11::date, NULLIF($12, ''),
-		 NULLIF($13, '')::date, NULLIF($14, '')::date, NULLIF($15, '')::date,
-		 NULLIF($16, '')::date, $17, $18, $19, $20)`,
+		 NULLIF($13, ''), NULLIF($14, ''), NULLIF($15, '')::date, NULLIF($16, '')::date,
+		 NULLIF($17, '')::date, NULLIF($18, '')::date, $19, $20, $21, $22)`,
 		row.Reference, row.Kind, row.State, row.LiabilityReference, row.AccountReference,
 		row.RegistrationReference, row.TaxType, row.Currency, row.AmountMinor,
-		string(row.OpenByComponent), row.DueDate, row.PlanReference, row.PeriodStart,
-		row.PeriodEnd, row.ValidFrom, row.ValidUntil, row.AccountRevision, row.Revision,
-		row.CreatedAt, row.UpdatedAt)
+		string(row.OpenByComponent), row.DueDate, row.PlanReference, row.RevenueCode, row.PayerText,
+		row.PeriodStart, row.PeriodEnd, row.ValidFrom, row.ValidUntil, row.AccountRevision,
+		row.Revision, row.CreatedAt, row.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("insert payment order %s: %w", row.Reference, err)
+	}
+	return nil
+}
+
+func updatePaymentOrderPaid(ctx context.Context, tx pgx.Tx, row storedPaymentOrder) error {
+	tag, err := tx.Exec(ctx, `UPDATE `+paymentOrderTable+`
+		SET state = $2, revision = $3, updated_at = $4
+		WHERE reference = $1 AND revision = $5`,
+		row.Reference, row.State, row.Revision, row.UpdatedAt, row.Revision-1)
+	if err != nil {
+		return fmt.Errorf("update payment order %s: %w", row.Reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("update payment order %s: revision conflict", row.Reference)
 	}
 	return nil
 }
@@ -396,6 +430,7 @@ func (o storedPaymentOrder) view(scale int) (PaymentOrder, error) {
 		RegistrationReference: o.RegistrationReference, TaxType: o.TaxType,
 		Currency: o.Currency, Amount: money.String(), OpenByComponent: open,
 		DueDate: o.DueDate, PlanReference: o.PlanReference,
+		RevenueCode: o.RevenueCode, PayerText: o.PayerText,
 		PeriodStart: o.PeriodStart, PeriodEnd: o.PeriodEnd,
 		ValidFrom: o.ValidFrom, ValidUntil: o.ValidUntil, Lines: lines,
 		Revision: o.Revision, CreatedAt: o.CreatedAt, UpdatedAt: o.UpdatedAt,

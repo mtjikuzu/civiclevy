@@ -38,7 +38,7 @@ func TestNormalizeCreatePaymentOrder(t *testing.T) {
 
 func TestValidatePaymentOrderKind(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance} {
+	for _, kind := range []string{PaymentOrderKindComposed, PaymentOrderKindPlan, PaymentOrderKindAdvance, PaymentOrderKindNonTax} {
 		got, issues := validatePaymentOrderKind(kind)
 		if got != kind || len(issues) != 0 {
 			t.Fatalf("kind %q = %q, %+v", kind, got, issues)

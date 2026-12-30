@@ -129,6 +129,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payment-sender-families/{}/takeover":     observeSenderFamilyTakeoverHistory,
 		"POST /api/v1/payment-sender-families/{}/adoptions":    observeSenderFamilyAdoptionHistory,
 		"POST /api/v1/payment-orders":                          observePaymentOrderHistory,
+		"POST /api/v1/payment-orders/{}/payment":               observeNonTaxOrderPaymentHistory,
 		"POST /api/v1/taxpayer-accounts/{}/plans":              observePlanRequestHistory,
 		"POST /api/v1/plans/{}/submission":                     observePlanSubmissionHistory,
 		"POST /api/v1/plans/{}/decision":                       observePlanDecisionHistory,
@@ -1206,4 +1207,45 @@ func observePaymentOrderHistory(t *testing.T) bool {
 		t.Fatal(err)
 	}
 	return rows == 1
+}
+
+func observeNonTaxOrderPaymentHistory(t *testing.T) bool {
+	t.Helper()
+	tokens := map[string]auth.Principal{
+		"order-officer": {ID: "order-officer", Roles: []auth.Role{"payments_officer"}, Office: "A", Offices: []auth.Office{"A"}},
+	}
+	env := newTestEnv(t, tokens)
+	rec := orderHistoryPost(t, env, "/api/v1/payment-orders",
+		`{"kind":"non_tax","revenue_code":"fees","payer_text":"History payer","amount":"50.00"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create non-tax order = %d %s", rec.Code, rec.Body)
+	}
+	var order struct {
+		Reference string `json:"reference"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &order); err != nil || order.Reference == "" {
+		t.Fatalf("decode non-tax order = %s, %v", rec.Body, err)
+	}
+	pay := orderHistoryPost(t, env, "/api/v1/payment-orders/"+order.Reference+"/payment",
+		`{"channel":"bank_transfer","bank_account":"collections","value_date":"2026-12-15"}`)
+	if pay.Code != http.StatusOK {
+		t.Fatalf("pay non-tax order = %d %s", pay.Code, pay.Body)
+	}
+	var rows int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind = 'payment_order' AND action = 'payment_order_paid' AND target = $1`,
+		order.Reference).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows == 1
+}
+
+func orderHistoryPost(t *testing.T, env *testEnv, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set(auth.SyntheticPrincipalHeader, "order-officer")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	return rec
 }

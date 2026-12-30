@@ -36,6 +36,7 @@ func TestReferencePackConfiguresPaymentReferencesAndOrders(t *testing.T) {
 		OrderKindPlan:      {AmountRule: AmountRulePartialAllowed, ValidityDays: 0},
 		OrderKindAdvance:   {AmountRule: AmountRuleOpen, ValidityDays: 0},
 		OrderKindAccount:   {AmountRule: AmountRuleOpen, ValidityDays: 0},
+		OrderKindNonTax:    {AmountRule: AmountRuleExact, ValidityDays: 0},
 	}
 	for kind, want := range orders {
 		got, ok := p.PaymentOrder(kind)

@@ -144,9 +144,33 @@ func (h paymentOrderHandler) createOrder(ctx context.Context, actor auth.Princip
 		return h.createComposedOrder(ctx, actor, requestID, req, now)
 	case PaymentOrderKindPlan:
 		return h.createPlanOrder(ctx, actor, requestID, req, now)
+	case PaymentOrderKindNonTax:
+		return h.createNonTaxOrder(ctx, actor, requestID, req, now)
 	default:
 		return h.createAdvanceOrder(ctx, actor, requestID, req, now)
 	}
+}
+
+func (h paymentOrderHandler) createNonTaxOrder(ctx context.Context, actor auth.Principal,
+	requestID string, req CreatePaymentOrderRequest, now time.Time,
+) (PaymentOrder, error) {
+	input, issues := validateNonTaxOrderRequest(h.pack, req)
+	if len(issues) > 0 {
+		return PaymentOrder{}, newPaymentOrderValidationError(issues...)
+	}
+	validFrom, validUntil, err := orderValidity(h.pack, PaymentOrderKindNonTax, now)
+	if err != nil {
+		return PaymentOrder{}, err
+	}
+	row := storedPaymentOrder{
+		Kind: PaymentOrderKindNonTax, State: PaymentOrderStateIssued,
+		Currency: h.pack.Currency, AmountMinor: input.AmountMinor,
+		OpenByComponent: []byte("{}"), DueDate: validFrom,
+		RevenueCode: input.RevenueCode, PayerText: input.PayerText,
+		ValidFrom: validFrom, ValidUntil: validUntil,
+		AccountRevision: 0, Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}
+	return h.persistOrder(ctx, actor, requestID, "", row, nil)
 }
 
 func (h paymentOrderHandler) createComposedOrder(ctx context.Context, actor auth.Principal,
@@ -388,6 +412,12 @@ func paymentOrderChangedFields(row storedPaymentOrder, lines []orderLinePlan) []
 	}
 	if row.PeriodStart != "" {
 		fields = append(fields, "period_start", "period_end")
+	}
+	if row.RevenueCode != "" {
+		fields = append(fields, "revenue_code")
+	}
+	if row.PayerText != "" {
+		fields = append(fields, "payer_text")
 	}
 	return fields
 }
