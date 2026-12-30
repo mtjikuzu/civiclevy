@@ -85,7 +85,7 @@ func (s settlementScan) next(ctx context.Context, tx pgx.Tx, run JobRun) (string
 	}
 	runID := strconv.FormatInt(run.ID, 10)
 	alert := map[string]any{
-		"provider": provider, callbackReferenceKey: reference, "bank_account": account,
+		"provider": provider, callbackReferenceKey: reference, paymentFieldBankAccount: account,
 		"cleared_at": cleared.UTC(), "settlement_days": days,
 	}
 	err = WriteHistory(ctx, tx, s.writer, HistoryChange{

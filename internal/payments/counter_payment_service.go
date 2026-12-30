@@ -203,7 +203,7 @@ func (s *CounterPaymentService) writeReceivedHistory(ctx context.Context, tx pgx
 
 func counterPaymentChangedFields() []string {
 	return []string{
-		paymentFieldState, "channel", "bank_account", paymentFieldValueOn,
+		paymentFieldState, "channel", paymentFieldBankAccount, paymentFieldValueOn,
 		paymentFieldAmount, "payer_reference", "payment_reference",
 	}
 }
