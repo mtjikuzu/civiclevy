@@ -61,3 +61,15 @@ func paymentOrderRoutes(st, accountingStore *store.Store,
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, handler),
 	}
 }
+
+func paymentReferenceRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	registry paymentsmodule.RegistryFacts,
+) []server.Option {
+	if st == nil || pack == nil || c == nil || registry == nil {
+		return nil
+	}
+	return []server.Option{
+		server.WithPublicRoute(paymentsmodule.PaymentReferencePath,
+			paymentsmodule.NewPaymentReferenceHandler(st, pack, c, registry)),
+	}
+}

@@ -381,6 +381,8 @@ func commonErrorStatuses(item specOperation) []string {
 		return []string{"404", "429", "500", "503"}
 	case providerCallbackOperation:
 		return []string{"403", "404", "409", "422", "500"}
+	case paymentReferenceOperation:
+		return []string{"404", "409", "422", "429", "500", "503"}
 	default:
 		return []string{"401", "403", "500"}
 	}
@@ -395,6 +397,8 @@ func assertCommonAccessStatuses(t *testing.T, item specOperation, statuses map[s
 		assertAnonymousAccess(t, item, statuses, true, "public verification must allow anonymous access")
 	case providerCallbackOperation:
 		assertAnonymousAccess(t, item, statuses, false, "provider callbacks must allow anonymous signed access")
+	case paymentReferenceOperation:
+		assertAnonymousAccess(t, item, statuses, true, "public payment reference lookup must allow anonymous access")
 	}
 }
 
@@ -472,6 +476,7 @@ const (
 	refundClaimReadOperation       = "get_api_v1_refund_claims_claim"
 	statementVerificationOperation = "get_api_v1_statement_issues_issue_verification"
 	providerCallbackOperation      = "post_api_v1_payment_providers_provider_callbacks"
+	paymentReferenceOperation      = "get_api_v1_payment_references_reference"
 	financialStatementsOperation   = "get_api_v1_fiscal_years_year_financial_statements"
 	trialBalanceOperation          = "get_api_v1_accounting_periods_period_trial_balance"
 	executionOperation             = "get_api_v1_budget_execution"
@@ -491,7 +496,7 @@ func assertRequestBodyStatuses(t *testing.T, item specOperation, statuses map[st
 	// Reports can require current totals, approval or closed books.
 	// Verification requires a credential. A refund read reports journal locks.
 	readConflicts := []string{trialBalanceOperation, executionOperation, financialStatementsOperation,
-		statementVerificationOperation, refundClaimReadOperation}
+		statementVerificationOperation, refundClaimReadOperation, paymentReferenceOperation}
 	if slices.Contains(readConflicts, item.OpID) {
 		if !statuses["409"] {
 			t.Errorf("%s must document its read conflict", item.OpID)
@@ -562,6 +567,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		executionOperation,
 		"post_api_v1_revenue_budgets", "get_api_v1_revenue_budgets_budget",
 		"post_api_v1_payout_accounts_account_verification",
+		paymentReferenceOperation,
 		"post_api_v1_liabilities_liability_penalties",
 		"post_api_v1_accounting_requests_request_decision", "post_api_v1_ledger_vouchers",
 		"post_api_v1_cash_lines_line_bank_reference",
@@ -686,6 +692,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"PaymentInstruction":                reflect.TypeOf(paymentsmodule.Instruction{}),
 		"PayoutAccount":                     reflect.TypeOf(paymentsmodule.PayoutAccount{}),
 		"PaymentOrder":                      reflect.TypeOf(paymentsmodule.PaymentOrder{}),
+		"PaymentReferenceLookup":            reflect.TypeOf(paymentsmodule.PaymentReferenceView{}),
 		"TouristClaim":                      reflect.TypeOf(paymentsmodule.TouristClaim{}),
 		"PaymentOrderLine":                  reflect.TypeOf(paymentsmodule.PaymentOrderLine{}),
 		"Plan":                              reflect.TypeOf(paymentsmodule.Plan{}),
@@ -1186,6 +1193,13 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	assertEnum(t, spec, "PaymentOrder", "state", []string{
 		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,
 		paymentsmodule.PaymentOrderStateCancelled,
+	})
+	assertEnum(t, spec, "PaymentReferenceLookup", "state", []string{
+		paymentsmodule.PaymentOrderStateIssued, paymentsmodule.PaymentOrderStatePaid,
+		paymentsmodule.PaymentOrderStateCancelled,
+	})
+	assertEnum(t, spec, "PaymentReferenceLookup", "amount_rule", []string{
+		countrypack.AmountRuleExact, countrypack.AmountRulePartialAllowed, countrypack.AmountRuleOpen,
 	})
 	assertEnum(t, spec, "RefundClaim", "state", []string{
 		"submitted", "verifying", "reserved", "refused", "pending_approval", "approved",

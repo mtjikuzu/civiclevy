@@ -172,13 +172,7 @@ func buildPaymentOrderReference(pack *countrypack.Pack, taxType string, number i
 		return "", fmt.Errorf("payment order reference: invalid number %d", number)
 	}
 	refs := pack.Payments.References
-	kind := refs.Kind
-	if kind == "" {
-		kind = refs.SchemeKind
-	}
-	if kind == "" {
-		kind = refs.Scheme
-	}
+	kind := paymentReferenceSchemeKind(pack)
 	hints := refs.TaxTypeHints
 	if hints == nil {
 		hints = refs.Hints

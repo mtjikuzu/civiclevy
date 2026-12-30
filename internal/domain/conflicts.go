@@ -259,6 +259,10 @@ const (
 	ReasonCallbackReplayed        Code = "callback_replayed"
 	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 	ReasonOperatorCannotValidate  Code = "operator_cannot_validate"
+
+	// Public payment reference lookup.
+	ReasonPaymentReferenceExpired Code = "payment_reference_expired"
+	ReasonOrderClosed             Code = "order_closed"
 )
 
 // ConflictInfo is the structured rule attached to a conflict error and
@@ -343,6 +347,7 @@ func AllConflictReasons() []Code {
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
 		ReasonPaymentReferenceConflict, ReasonBackfillIncomplete,
+		ReasonPaymentReferenceExpired, ReasonOrderClosed,
 	}
 }
 

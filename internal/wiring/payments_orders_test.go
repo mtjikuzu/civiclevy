@@ -31,6 +31,27 @@ func TestPaymentOrderRoutesWiring(t *testing.T) {
 	}
 }
 
+func TestPaymentReferenceRoutesWiring(t *testing.T) {
+	t.Parallel()
+	c, pack := wiringPack(t)
+	registry := NewRegistryFacts(&fakeRegistryFactsSource{})
+	if routes := paymentReferenceRoutes(nil, pack, c, registry); routes != nil {
+		t.Fatalf("nil store routes = %v", routes)
+	}
+	if routes := paymentReferenceRoutes(new(store.Store), nil, c, registry); routes != nil {
+		t.Fatalf("nil pack routes = %v", routes)
+	}
+	if routes := paymentReferenceRoutes(new(store.Store), pack, nil, registry); routes != nil {
+		t.Fatalf("nil clock routes = %v", routes)
+	}
+	if routes := paymentReferenceRoutes(new(store.Store), pack, c, nil); routes != nil {
+		t.Fatalf("nil registry routes = %v", routes)
+	}
+	if routes := paymentReferenceRoutes(new(store.Store), pack, c, registry); len(routes) != 1 {
+		t.Fatalf("payment reference routes = %d, want 1", len(routes))
+	}
+}
+
 func TestPaymentsEnvelopeAcceptsPaymentOrderIssued(t *testing.T) {
 	t.Parallel()
 	raw := []byte(`{"specversion":"1.0","id":"event-1","source":"urn:civiclevy:payments",
