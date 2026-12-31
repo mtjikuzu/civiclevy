@@ -123,6 +123,9 @@ func TestSenderFamilyUnavailableService(t *testing.T) {
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	c := clock.NewFixedClock(now)
 	noLedger := NewSenderFamilyService(SenderFamilyDeps{Store: &Store{}, Clock: c})
+	if _, err := noLedger.List(ctx); !errors.Is(err, domain.ErrUnavailable) {
+		t.Fatalf("list without ledger = %v", err)
+	}
 	if _, err := noLedger.Takeover(ctx, auth.Principal{}, "req", "refund"); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("takeover without ledger = %v", err)
 	}

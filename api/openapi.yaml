@@ -22248,6 +22248,16 @@ components:
         state: { type: string, enum: [simulated, real] }
         switched_at: { type: string, format: date-time }
         revision: { type: integer, minimum: 1 }
+        work_in_flight:
+          type: array
+          description: Ledger work still open for this family.
+          items:
+            type: object
+            required: [source, kind, reference]
+            properties:
+              source: { type: string }
+              kind: { type: string, enum: [refund, plan, problem] }
+              reference: { type: string }
     PaymentSenderFamilyAdoptionRequest:
       type: object
       additionalProperties: false

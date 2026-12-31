@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,46 @@ func TestSenderFamilyListAndGuards(t *testing.T) {
 	notFound := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath+"/other", "", RolePaymentsOfficer)
 	if notFound.Code != http.StatusNotFound {
 		t.Fatalf("unknown family path = %d", notFound.Code)
+	}
+}
+
+func TestSenderFamilyListAttachesLedgerWorkInFlight(t *testing.T) {
+	t.Parallel()
+	ledger := &senderFamilyLedgerStub{items: []WorkInFlightItem{
+		{Source: Source, Kind: "problem", Reference: "PP-1"},
+		{Source: Source, Kind: "refund", Reference: "REF-1"},
+		{Source: Source, Kind: "plan", Reference: "PLAN-1"},
+	}}
+	handler, _, _ := newSenderFamilyHandlerForTest(t, ledger)
+	rec := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath, "", RolePaymentsOfficer)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list with work in flight = %d %s", rec.Code, rec.Body)
+	}
+	var families []SenderFamily
+	if err := json.Unmarshal(rec.Body.Bytes(), &families); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{
+		"clearing": {"PP-1"}, "refund": {"REF-1"}, "plan": {"PLAN-1"}, "tourist_refund": nil,
+	}
+	for _, family := range families {
+		got := make([]string, 0, len(family.WorkInFlight))
+		for _, item := range family.WorkInFlight {
+			got = append(got, item.Reference)
+		}
+		if !slices.Equal(got, want[family.Family]) {
+			t.Fatalf("family %s work in flight = %v, want %v", family.Family, got, want[family.Family])
+		}
+	}
+}
+
+func TestSenderFamilyListPropagatesLedgerFailure(t *testing.T) {
+	t.Parallel()
+	ledger := &senderFamilyLedgerStub{err: errors.New("ledger unavailable")}
+	handler, _, _ := newSenderFamilyHandlerForTest(t, ledger)
+	rec := senderFamilyRequest(t, handler, http.MethodGet, SenderFamiliesPath, "", RolePaymentsOfficer)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("list with failed ledger = %d %s", rec.Code, rec.Body)
 	}
 }
 

@@ -57,8 +57,8 @@ The real Payments module takes the source over one message family at a time as e
 There are four families: `clearing` (cleared payment evidence and problem
 reports), `refund` (refund instructions), `plan` (plan instructions) and
 `tourist_refund` (tourist refund payouts). Each family starts `simulated` and
-moves to `real` once. `GET /api/v1/payment-sender-families` lists the families
-and their state.
+moves to `real` once. `GET /api/v1/payment-sender-families` lists the families,
+their state and the ledger work still open for each family.
 
 The steps for one family are:
 

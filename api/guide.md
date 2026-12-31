@@ -3060,9 +3060,10 @@ slip for the day without a bank receipt answers `409` with
 
 Use `GET /api/v1/payment-sender-families` to list the four message families
 (`clearing`, `refund`, `plan`, `tourist_refund`) with their state `simulated`
-or `real`. The simulated Payments intake locks the family row while it appends
-a message. A message of a `real` family answers `403` with `family_switched`
-and nothing is appended.
+or `real`. Each family also carries `work_in_flight`, the ledger work the
+published query reports for that family. The simulated Payments intake locks
+the family row while it appends a message. A message of a `real` family
+answers `403` with `family_switched` and nothing is appended.
 
 `POST /api/v1/payment-sender-families/{family}/takeover` switches a family
 from `simulated` to `real`. It answers `409` with `work_in_flight` and lists
