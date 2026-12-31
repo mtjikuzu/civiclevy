@@ -37,7 +37,7 @@ func FamilyForAction(action string) (string, bool) {
 
 var actionFamilies = map[string]string{
 	ActionPaymentCleared:           FamilyClearing,
-	"payment_problem_reported":     FamilyClearing,
+	ActionPaymentProblemReported:   FamilyClearing,
 	"refund_reservation_requested": FamilyRefund,
 	"refund_reservation_reduced":   FamilyRefund,
 	"refund_hold_released":         FamilyRefund,

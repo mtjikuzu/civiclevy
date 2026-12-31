@@ -27,6 +27,10 @@ func Schemas() SchemaSet {
 		1: {Schema: RefundInterestSchema, New: func() Instruction { return &RefundInterestDue{} }},
 		2: {Schema: RefundInterestSchema, New: func() Instruction { return &RefundInterestDueV2{} }},
 	}
+	schemas[ActionPaymentProblemReported] = map[int]Definition{
+		1: {Schema: SchemaPaymentProblemReported, New: func() Instruction { return &PaymentProblemReported{} }},
+		2: {Schema: SchemaPaymentProblemReported, New: func() Instruction { return &PaymentProblemReported{} }},
+	}
 	return schemas
 }
 

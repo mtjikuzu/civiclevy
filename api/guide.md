@@ -4639,7 +4639,7 @@ all amounts and ISO calendar dates for instalments.
 | `refund_disbursed` | `refund_reference`, `amount`, `bank_account` |
 | `refund_agency_offset` | `refund_reference`, `agency_code`, `agency_claim_reference`, `amount` |
 | `refund_interest_due` | `refund_reference`, `days_of_delay` |
-| `payment_problem_reported` | `payment_reference`, `class`, `source_party` |
+| `payment_problem_reported` | `payment_reference`, `class`, `source_party`, and `statement_line_reference` on version 2 |
 | `tourist_refund_paid` | `claim_reference`, `amount`, `bank_account` |
 | `verification_deposit_paid` | `deposit_reference`, `amount`, `bank_account` |
 | `plan_activated` | `plan_reference`, `account_reference`, `covered_liabilities`, `instalments` |
@@ -4708,7 +4708,12 @@ returns 409 with `receipt_already_reversed`.
 
 The response gives the `problem_reference` and revision. A Payments report
 uses the original `payment_reference` to find the receipt. Repeated delivery
-of the same class and source party for that payment opens one report.
+of the same class and source party for that payment opens one report. A
+version 2 report names a bank statement line. When the pack enables bank
+return verification, a matching return line on the receipt's bank account
+with a return reason and the receipt's amount, or the total of receipts
+sharing its bank entry reference, verifies the report by the system and
+reverses the receipt at once. Otherwise the report waits for a second officer.
 
 Read the report with `GET /api/v1/problem-payments/PP-7`. A different officer
 can post `{"revision":1,"decision":"verify"}` to

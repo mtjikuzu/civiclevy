@@ -13,8 +13,18 @@ func TestReferencePackBankReconciliationPolicy(t *testing.T) {
 	}
 	policy := p.Accounting.BankReconciliation
 	if policy.DateToleranceDays != 3 || policy.AmountTolerance.String() != "0.01" ||
-		policy.Frequency != "weekly" {
+		policy.Frequency != "weekly" || !policy.BankReturnVerifies {
 		t.Fatalf("bank reconciliation policy = %+v", policy)
+	}
+}
+
+func TestBankReturnVerificationDefaultsOffWithoutKey(t *testing.T) {
+	t.Parallel()
+	p, err := loadMutated(t, func(m map[string]any) {
+		delete(obj(obj(m, "accounting"), "bankReconciliation"), "bankReturnVerifies")
+	})
+	if err != nil || p.Accounting.BankReconciliation.BankReturnVerifies {
+		t.Fatalf("missing switch = %+v, %v", p, err)
 	}
 }
 
