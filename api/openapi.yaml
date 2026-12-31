@@ -9190,7 +9190,7 @@ paths:
       operationId: post_api_v1_payout_accounts_account_suspension_lift
       tags: [Payments]
       summary: Lift a payout account suspension
-      description: Restart cooling for a suspended replacement. The previous account must still be verified.
+      description: Restart cooling for a suspended replacement when the previous account is still verified, or return a suspended account without a verified predecessor to verified.
       parameters:
         - { name: account, in: path, required: true, schema: { type: string }, example: payout-example1234 }
         - $ref: '#/components/parameters/IdempotencyKey'

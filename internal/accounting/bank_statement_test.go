@@ -266,6 +266,12 @@ func TestBankStatementLoadsStructuredReferenceAndReturnDetails(t *testing.T) {
 			t.Fatalf("read line %d = %+v, want %+v", i, line, want[i])
 		}
 	}
+	booked, err := (BankStatementLinesQuery{Store: f.store, Pack: f.pack}).
+		BookedLines(t.Context(), "collections", 0)
+	if err != nil || len(booked) != 2 || booked[1].OriginalEntryReference != "EXAMPLE-ORIG-ENTRY" ||
+		booked[1].OriginalEndToEndReference != "EXAMPLE-ORIG-E2E" {
+		t.Fatalf("booked lines = %+v, err %v", booked, err)
+	}
 }
 
 func TestBankStatementLoadsCSVReferenceColumn(t *testing.T) {

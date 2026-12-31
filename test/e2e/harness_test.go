@@ -22,6 +22,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	simaccounting "github.com/mtjikuzu/civiclevy/internal/simulated/accounting"
 	simaudit "github.com/mtjikuzu/civiclevy/internal/simulated/audit"
@@ -35,6 +36,8 @@ const (
 	accountingFixtureDir        = "CIVICLEVY_ACCOUNTING_DIR"
 	testTokenApplicant1         = "applicant-1"
 	testTokenApplicant2         = "applicant-2"
+	testTokenApplicant3         = "applicant-3"
+	testTokenApplicant4         = "applicant-4"
 	testTokenMakerA             = "maker-a"
 	testTokenMakerA2            = "maker-a2"
 	testTokenMakerB             = "maker-b"
@@ -478,6 +481,12 @@ func startAppWithClock(t *testing.T, dbURL string, adjust func(*countrypack.Pack
 // uses a dedicated dual-role principal for this decision.
 func journeyPrincipals() map[string]auth.Principal {
 	principals := wiring.DemoPrincipals()
+	for _, token := range []string{testTokenApplicant3, testTokenApplicant4} {
+		principals[token] = auth.Principal{
+			ID:    domain.PrincipalID("principal-" + token),
+			Roles: []auth.Role{auth.RoleApplicant},
+		}
+	}
 	for token, principal := range paymentsCastPrincipals() {
 		principals[token] = principal
 	}

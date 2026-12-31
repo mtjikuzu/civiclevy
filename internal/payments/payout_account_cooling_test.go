@@ -92,6 +92,39 @@ func assertClearancePayout(t *testing.T, query PayoutAccountQuery, taxpayer stri
 	}
 }
 
+func TestSuspensionLiftRestoresDirectlySuspendedAccount(t *testing.T) {
+	t.Parallel()
+	st, pack, _ := payoutTestRuntime(t)
+	svc := NewPayoutAccountService(PayoutAccountDeps{
+		Store: st, Pack: pack, Clock: coolingClock(1), Registry: payoutRegistry(),
+		StepUp: payoutTestStepUp{valid: payoutTestCode},
+	})
+	account := createPayoutTestAccount(t, svc)
+	for _, step := range []struct{ officer, decision string }{
+		{payoutMakerID, ""}, {payoutCheckerID, PayoutAccountStateVerified},
+	} {
+		if _, err := svc.Verify(t.Context(), payoutOfficer(step.officer), "verify",
+			account.Reference, payoutVerificationRequest(step.decision)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.Exec(t.Context(), `UPDATE payments.payout_account
+		SET state = $2, revision = revision + 1 WHERE reference = $1`,
+		account.Reference, PayoutAccountStateSuspended); err != nil {
+		t.Fatal(err)
+	}
+	h := NewPayoutAccountHandler(svc)
+	rec := payoutHTTP(t, h, payoutOfficer(payoutCheckerID), http.MethodPost,
+		PayoutAccountsPath+"/"+account.Reference+"/suspension-lift", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("lift direct suspension = %d %s", rec.Code, rec.Body)
+	}
+	var lifted PayoutAccount
+	if err := json.Unmarshal(rec.Body.Bytes(), &lifted); err != nil || lifted.State != PayoutAccountStateVerified {
+		t.Fatalf("lifted account = %+v, %v", lifted, err)
+	}
+}
+
 func TestPayoutAccountQueryRequiresStore(t *testing.T) {
 	t.Parallel()
 	if ok, err := (PayoutAccountQuery{}).HasVerifiedPayoutAccount(t.Context(), payoutTestTaxpayer); err == nil || ok {
