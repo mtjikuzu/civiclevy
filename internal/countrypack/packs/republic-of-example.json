@@ -764,7 +764,8 @@
     },
     "payment_receipted": {
       "templates": [
-        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment receipt {receipt_reference}."}
+        {"channel": "email", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment receipt {receipt_reference}."},
+        {"channel": "sms", "language": "en", "version": 1, "effectiveFrom": "2026-01-01", "body": "Payment receipt {receipt_reference} for {amount} {currency}, reference {payment_reference}. Verify: {verification_url}"}
       ]
     },
     "statement_issued": {

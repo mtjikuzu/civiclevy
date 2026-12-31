@@ -138,10 +138,10 @@ channels:
         x-notice-fields: [reference]
         payload: {$ref: '#/components/schemas/PayoutAccountRequired'}
       payment_receipted:
-        summary: Payments issued a receipt to a taxpayer. The subject is the receipt reference.
+        summary: Payments issued a receipt. The subject is the receipt reference.
         x-actions: [payment_receipted]
         x-notice-family: payment_receipted
-        x-notice-fields: [receipt_reference]
+        x-notice-fields: [receipt_reference, payment_reference, verification_url, amount, currency]
         payload: {$ref: '#/components/schemas/PaymentReceipted'}
       payment_return_notified:
         summary: Payments reversed a cleared payment after its returned entry and every part was reversed. The subject is the recorded payment reference.
@@ -758,7 +758,7 @@ components:
         taxpayer_reference: {type: string, minLength: 1}
     PaymentReceipted:
       type: object
-      description: A payment receipt issued to a taxpayer and delivered through an owner notice.
+      description: A payment receipt issued and delivered through an owner notice. A mobile money receipt also carries a sealed paying number for its SMS notice.
       required: [schema_id, schema_version, receipt_reference, taxpayer_reference]
       properties:
         schema_id: {type: string, const: PaymentReceipted}
@@ -771,6 +771,8 @@ components:
         amount: {type: string, pattern: '^[0-9]{1,14}(\.[0-9]{1,9})?$', description: Positive decimal string at the pack scale.}
         currency: {type: string, minLength: 1}
         value_date: {type: string, format: date}
+        verification_url: {type: string, minLength: 1}
+        recipient_cipher: {type: string, minLength: 1, description: Sealed paying number for an SMS receipt notice.}
     PaymentReturnNotified:
       type: object
       description: A cleared payment whose returned entry was reported and whose every cleared part the ledger reversed. The subject is the recorded payment reference.

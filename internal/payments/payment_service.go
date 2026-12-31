@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
 // PaymentDeps are the dependencies for the payment service.
@@ -125,6 +127,17 @@ func (s *PaymentService) useExistingPayment(ctx context.Context, tx pgx.Tx,
 	return nil
 }
 
+func sealPaymentPayerNumber(tx pgx.Tx, payerNumber string) ([]byte, error) {
+	if payerNumber == "" {
+		return nil, nil
+	}
+	sealed, err := store.ProfileKey(tx).Seal([]byte(payerNumber))
+	if err != nil {
+		return nil, fmt.Errorf("seal payment payer number: %w", err)
+	}
+	return sealed, nil
+}
+
 type paymentCommand struct {
 	actor       auth.Principal
 	requestID   string
@@ -145,13 +158,17 @@ func (s *PaymentService) insertPayment(ctx context.Context, tx pgx.Tx,
 		state = PaymentStateCleared
 		action = paymentClearedAction
 	}
+	payerNumberCipher, err := sealPaymentPayerNumber(tx, cmd.value.PayerNumber)
+	if err != nil {
+		return err
+	}
 	row := storedPayment{
 		Reference: newPaymentReference(), PaymentReference: cmd.value.PaymentReference,
 		State: state, Channel: cmd.value.Channel, BankAccount: cmd.value.BankAccount,
 		ValueOn: cmd.value.ValueOn, AmountMinor: cmd.value.AmountMinor,
 		Currency: cmd.value.Currency, FractionalDigits: cmd.value.FractionalDigits,
-		PayerReference: cmd.value.PayerReference, PackVersion: cmd.value.PackVersion,
-		Revision: 1, CreatedAt: cmd.now, UpdatedAt: cmd.now,
+		PayerReference: cmd.value.PayerReference, PayerNumberCipher: payerNumberCipher,
+		PackVersion: cmd.value.PackVersion, Revision: 1, CreatedAt: cmd.now, UpdatedAt: cmd.now,
 	}
 	part := paymentPartFor(row.Reference, cmd.value, cmd.now)
 	row.Part = part
