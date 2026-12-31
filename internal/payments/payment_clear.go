@@ -136,9 +136,9 @@ func (s *PaymentService) sendClearedEvidence(ctx context.Context, tx pgx.Tx,
 			return nil, fmt.Errorf("%w: cleared payment evidence: %v",
 				domain.ErrMalformedPayload, issues[0].Reason)
 		}
-		if row.Part.ProviderReference != "" {
+		if entryReference := clearedEvidenceBankReference(row.Part); entryReference != "" {
 			payload.SchemaVersion = 2
-			payload.BankEntryReference = row.Part.ProviderReference
+			payload.BankEntryReference = entryReference
 		}
 		outcome := pendingPartOutcome(row.Reference, part, at)
 		if err := insertPendingPartOutcome(ctx, tx, outcome); err != nil {
@@ -177,6 +177,13 @@ func clearedMessageForPart(row storedPayment, part paymentClearPart, valueOn str
 
 func partEvidenceReference(reference string, partNumber int) string {
 	return fmt.Sprintf("%s-%d", reference, partNumber)
+}
+
+func clearedEvidenceBankReference(part storedPaymentPart) string {
+	if reference := strings.TrimSpace(part.ProviderReference); reference != "" {
+		return reference
+	}
+	return strings.TrimSpace(part.EntryReference)
 }
 
 func loadPaymentOrderForClear(ctx context.Context, db store.DBTX,
