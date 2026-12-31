@@ -539,6 +539,15 @@ func (r *jp5Run) assertReplays(first, third jp5Cleared) {
 
 func (r *jp5Run) assertLedger(first, second, split jp5Cleared) {
 	r.t.Helper()
+	r.assertFirstReceiptOnce(first)
+	r.assertReopenedLiability()
+	r.assertPenaltyJournal(first)
+	r.assertEvidenceHistory(first)
+	r.assertOtherReceiptsReversed(second, split)
+}
+
+func (r *jp5Run) assertFirstReceiptOnce(first jp5Cleared) {
+	r.t.Helper()
 	receipt := jp5ReceiptDetail(r.t, r.a, first.receipts[0].ReceiptReference)
 	if receipt.State != jp5ProblemStateReversed || receipt.Revision != 2 || len(receipt.Allocations) == 0 {
 		r.t.Fatalf("first ledger receipt = %+v, want reversed once", receipt)
@@ -546,25 +555,38 @@ func (r *jp5Run) assertLedger(first, second, split jp5Cleared) {
 	if got := jp5ReversalCount(r.t, r.a, first.receipts[0].ReceiptReference); got != 1 {
 		r.t.Fatalf("payment reversal entries = %d, want 1", got)
 	}
+}
+
+func (r *jp5Run) assertReopenedLiability() {
+	r.t.Helper()
 	liability := jp5ReadLiability(r.t, r.a, r.liabilities[jp5ReturnFirst])
 	if liability.Settlement != "open" || liability.Open != jp5FullAmount {
 		r.t.Fatalf("reopened liability = %+v, want open %s", liability, jp5FullAmount)
 	}
+}
+
+func (r *jp5Run) assertPenaltyJournal(first jp5Cleared) {
+	r.t.Helper()
 	partRef := first.payment.Parts[0].Reference
-	journalRef := jp5AccountingOutboxField(r.t, r.a, accountingcontract.EventType(paymentsmodule.PaymentReversedAction), partRef, "journal_reference")
+	eventType := accountingcontract.EventType(paymentsmodule.PaymentReversedAction)
+	journalRef := jp5AccountingOutboxField(r.t, r.a, eventType, partRef, "journal_reference")
 	if journalRef == "" {
 		r.t.Fatal("payment_reversed event has no journal reference")
 	}
-	if got := jp5AccountingOutboxField(r.t, r.a, accountingcontract.EventType(paymentsmodule.PaymentReversedAction), partRef, "penalty_amount"); got != jp5PenaltyAmount {
+	if got := jp5AccountingOutboxField(r.t, r.a, eventType, partRef, "penalty_amount"); got != jp5PenaltyAmount {
 		r.t.Fatalf("payment_reversed penalty = %q, want %s", got, jp5PenaltyAmount)
 	}
-	if got := jp5AccountingOutboxCount(r.t, r.a, accountingcontract.EventType(paymentsmodule.PaymentReversedAction), partRef); got != 1 {
+	if got := jp5AccountingOutboxCount(r.t, r.a, eventType, partRef); got != 1 {
 		r.t.Fatalf("payment_reversed events = %d, want 1", got)
 	}
 	journal := jp5ReadJournal(r.t, r.a, journalRef)
 	if got := jp5JournalPenaltyEntries(journal, first.receipts[0].ReceiptReference); got != 1 {
 		r.t.Fatalf("dishonour penalty entries in %s = %d, want 1", journalRef, got)
 	}
+}
+
+func (r *jp5Run) assertEvidenceHistory(first jp5Cleared) {
+	r.t.Helper()
 	history, err := audit.ReadHistory(r.t.Context(), r.a.accountingStore, first.problem.ProblemReference)
 	if err != nil {
 		r.t.Fatalf("read problem history: %v", err)
@@ -579,6 +601,10 @@ func (r *jp5Run) assertLedger(first, second, split jp5Cleared) {
 				first.returnLine, entry)
 		}
 	}
+}
+
+func (r *jp5Run) assertOtherReceiptsReversed(second, split jp5Cleared) {
+	r.t.Helper()
 	if got := jp5ReceiptState(r.t, r.a, second.receipts[0].ReceiptReference); got != jp5ProblemStateReversed {
 		r.t.Fatalf("second receipt state = %s, want reversed", got)
 	}

@@ -274,26 +274,35 @@ func TestPaymentOrderFactApplication(t *testing.T) {
 	if err != nil || !changed || paid.State != PaymentOrderStatePaid || paid.AmountMinor != 0 {
 		t.Fatalf("part-paid to paid update = %+v, %t, %v", paid, changed, err)
 	}
-	reopenedFact := settled
-	reopenedFact.Revision = 4
-	reopenedFact.Settlement = orderSettlementOpen
-	reopenedFact.OpenByComponent = map[string]string{liabilityTestComponent: "1200.00"}
-	reopened, applied, err := reopenedOrderFromSettlementFact(paid, reopenedFact, 120000, at)
+}
+
+func TestReopenedOrderFromSettlementFact(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	fact := orderTestFact()
+	fact.Revision = 4
+	fact.Settlement = orderSettlementOpen
+	fact.OpenByComponent = map[string]string{liabilityTestComponent: "1200.00"}
+	paid := storedPaymentOrder{Reference: orderTestReference, State: PaymentOrderStatePaid,
+		AccountRevision: 3, Revision: 3}
+	reopened, applied, err := reopenedOrderFromSettlementFact(paid, fact, 120000, at)
 	if err != nil || !applied || reopened.State != PaymentOrderStateIssued ||
 		reopened.AmountMinor != 120000 || reopened.AccountRevision != 4 || reopened.Revision != 4 {
 		t.Fatalf("reopened paid order = %+v, %t, %v", reopened, applied, err)
 	}
-	staleReopen, applied, err := reopenedOrderFromSettlementFact(reopened, reopenedFact, 120000, at)
-	if err != nil || applied || !reflect.DeepEqual(staleReopen, reopened) {
-		t.Fatalf("stale reopened order = %+v, %t, %v", staleReopen, applied, err)
+	stale, applied, err := reopenedOrderFromSettlementFact(reopened, fact, 120000, at)
+	if err != nil || applied || !reflect.DeepEqual(stale, reopened) {
+		t.Fatalf("stale reopened order = %+v, %t, %v", stale, applied, err)
 	}
-	settledReopen, applied, err := reopenedOrderFromSettlementFact(paid, settled, 0, at)
-	if err != nil || applied || !reflect.DeepEqual(settledReopen, paid) {
-		t.Fatalf("settled fact reopened order = %+v, %t, %v", settledReopen, applied, err)
+	settled := fact
+	settled.Settlement = orderSettlementSettled
+	settledResult, applied, err := reopenedOrderFromSettlementFact(paid, settled, 0, at)
+	if err != nil || applied || !reflect.DeepEqual(settledResult, paid) {
+		t.Fatalf("settled fact reopened order = %+v, %t, %v", settledResult, applied, err)
 	}
-	badFact := reopenedFact
-	badFact.Settlement = "closed"
-	if _, _, err := reopenedOrderFromSettlementFact(paid, badFact, 1, at); !errors.Is(err, domain.ErrMalformedPayload) {
+	bad := fact
+	bad.Settlement = "closed"
+	if _, _, err := reopenedOrderFromSettlementFact(paid, bad, 1, at); !errors.Is(err, domain.ErrMalformedPayload) {
 		t.Fatalf("unknown reopened settlement = %v", err)
 	}
 }
