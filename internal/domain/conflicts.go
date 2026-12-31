@@ -256,6 +256,8 @@ const (
 	ReasonCashierHasOpenTill        Code = "cashier_has_open_till"
 	ReasonTillNotOpen               Code = "till_not_open"
 	ReasonChequeBlocked             Code = "cheque_blocked"
+	ReasonTillNotReconciled         Code = "till_not_reconciled"
+	ReasonDepositReceiptMissing     Code = "deposit_receipt_missing"
 	ReasonDepartureOutsideWindow    Code = "departure_outside_window"
 	ReasonInspectionPending         Code = "inspection_pending"
 	ReasonResidencyRuleFailed       Code = "residency_rule_failed"
@@ -288,6 +290,7 @@ const (
 	ReasonCallbackReplayed        Code = "callback_replayed"
 	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 	ReasonOperatorCannotValidate  Code = "operator_cannot_validate"
+	ReasonPreparerIsApprover      Code = "preparer_is_approver"
 
 	// Payment reference lookup and bank initiation.
 	ReasonChannelNotInEffect      Code = "channel_not_in_effect"
@@ -375,6 +378,7 @@ func AllConflictReasons() []Code {
 		ReasonWriteOffExtinguished, ReasonWriteOffAlreadyReinstated, ReasonModeSunset,
 		ReasonTillAlreadyOpen, ReasonCashierHasOpenTill,
 		ReasonTillNotOpen, ReasonChequeBlocked,
+		ReasonTillNotReconciled, ReasonDepositReceiptMissing,
 		ReasonDepartureOutsideWindow, ReasonInspectionPending, ReasonResidencyRuleFailed,
 		ReasonOperatorLicenceExpired, ReasonOperatorBondExpired, ReasonBatchAlreadyLoaded,
 		ReasonWorkInFlight, ReasonFamilyAlreadyReal, ReasonFamilyNotSwitched,
@@ -392,5 +396,6 @@ func AllForbiddenReasons() []Code {
 		ReasonFamilySwitched, ReasonMakerIsApprover, ReasonApproverIsFunder, ReasonRoleNotInBand,
 		ReasonApprovalLevelMissing, ReasonOwnerOnly,
 		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate,
+		ReasonPreparerIsApprover,
 		ReasonSignatureInvalid, ReasonCallbackReplayed}
 }

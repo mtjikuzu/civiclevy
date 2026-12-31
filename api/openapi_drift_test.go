@@ -161,11 +161,17 @@ func assertPackGatedOperationsMatchInventory(t *testing.T, ops map[string]specOp
 		}))
 	agencyClaims := paymentsmodule.NewAgencyClaimHandler(
 		paymentsmodule.NewAgencyClaimService(paymentsmodule.AgencyClaimDeps{Pack: pack, Clock: c}))
+	depositSlips := paymentsmodule.NewDepositSlipHandler(
+		paymentsmodule.NewDepositSlipService(paymentsmodule.DepositSlipDeps{Pack: pack, Clock: c}))
 	logger := slog.New(slog.DiscardHandler)
 	resolver := auth.NewSyntheticResolver(wiring.DemoPrincipals())
 	inventory := server.New(c, nil, logger, resolver,
 		server.WithRoute(paymentsmodule.CashOfficePaymentsPath, cashOffice),
 		server.WithRoute(paymentsmodule.CounterPaymentsPath, counterPayments),
+		server.WithRoute(paymentsmodule.DepositSlipsPath, depositSlips),
+		server.WithRoute(paymentsmodule.DepositSlipDecisionPath, depositSlips),
+		server.WithRoute(paymentsmodule.DepositSlipBankReceiptPath, depositSlips),
+		server.WithRoute(paymentsmodule.CashOfficeDayClosePath, depositSlips),
 		server.WithRoute(paymentsmodule.AgencyClaimsPath, agencyClaims),
 		server.WithRoute(paymentsmodule.AgencyClaimPath, agencyClaims),
 		server.WithRoute(paymentsmodule.AgencyClaimDecisionPath, agencyClaims)).Inventory()
@@ -428,6 +434,7 @@ func expectedSuccessStatus(item specOperation) string {
 		item.Path == "/api/v1/simulated-payments/messages" ||
 		item.Path == "/api/v1/cash-office/payments" ||
 		item.Path == paymentsmodule.CounterPaymentsPath ||
+		item.Path == paymentsmodule.DepositSlipsPath ||
 		item.Path == "/api/v1/agency-claims" ||
 		item.Path == "/api/v1/tills" ||
 		item.Path == "/api/v1/tills/{till}/sessions" ||
@@ -715,6 +722,8 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"AgencyClaim":                       reflect.TypeOf(paymentsmodule.AgencyClaim{}),
 		"Till":                              reflect.TypeOf(paymentsmodule.Till{}),
 		tillSessionSchema:                   reflect.TypeOf(paymentsmodule.TillSession{}),
+		"DepositSlip":                       reflect.TypeOf(paymentsmodule.DepositSlip{}),
+		"CashOfficeDay":                     reflect.TypeOf(paymentsmodule.CashOfficeDay{}),
 		"RefundOperator":                    reflect.TypeOf(paymentsmodule.RefundOperator{}),
 		"RefundRiskScore":                   reflect.TypeOf(paymentsmodule.RefundRiskScore{}),
 		"RefundRiskRule":                    reflect.TypeOf(paymentsrisk.RuleResult{}),
@@ -949,6 +958,10 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"TillSessionTransitionRequest":          {reflect.TypeOf(paymentsmodule.TillSessionTransitionRequest{}), nil},
 		"CloseTillSessionRequest":               {reflect.TypeOf(paymentsmodule.CloseTillSessionRequest{}), []string{"counted_cash"}},
 		"ReconcileTillSessionRequest":           {reflect.TypeOf(paymentsmodule.ReconcileTillSessionRequest{}), nil},
+		"CreateDepositSlipRequest":              {reflect.TypeOf(paymentsmodule.CreateDepositSlipRequest{}), []string{"day", "mode"}},
+		"DepositSlipDecisionRequest":            {reflect.TypeOf(paymentsmodule.DepositSlipDecisionRequest{}), []string{"decision"}},
+		"DepositSlipBankReceiptRequest":         {reflect.TypeOf(paymentsmodule.DepositSlipBankReceiptRequest{}), []string{"bank_receipt"}},
+		"CloseCashOfficeDayRequest":             {reflect.TypeOf(paymentsmodule.CloseCashOfficeDayRequest{}), nil},
 		"TouristExitCheckRequest":               {reflect.TypeOf(paymentsmodule.TouristExitCheckRequest{}), []string{"verification_code", "residency_rule"}},
 		"TouristInspectionRequest":              {reflect.TypeOf(paymentsmodule.TouristInspectionRequest{}), []string{"decision"}},
 		"CreateRefundOperatorRequest":           {reflect.TypeOf(paymentsmodule.CreateRefundOperatorRequest{}), []string{"principal", "licence_number", "licence_valid_until", "bond_amount", "bond_expires_on", "commission"}},
@@ -1344,6 +1357,14 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		string(paymentsmodule.TillSessionStateReconciled),
 	})
 	assertEnum(t, spec, tillSessionSchema, "suspension_cause", []string{"manual", "logout", "forced"})
+	assertEnum(t, spec, "DepositSlip", "state", []string{
+		paymentsmodule.DepositSlipStatePrepared, paymentsmodule.DepositSlipStateApproved,
+		paymentsmodule.DepositSlipStateRejected, paymentsmodule.DepositSlipStateReceipted,
+	})
+	assertEnum(t, spec, "DepositSlipDecisionRequest", "decision", []string{
+		paymentsmodule.DepositSlipDecisionApprove, paymentsmodule.DepositSlipDecisionReject,
+	})
+	assertEnum(t, spec, "CashOfficeDay", "state", []string{paymentsmodule.CashOfficeDayStateClosed})
 	assertEnum(t, spec, "TouristClaim", "state", []string{
 		paymentsmodule.TouristClaimStateIssued, paymentsmodule.TouristClaimStateAtBorder,
 		paymentsmodule.TouristClaimStateExitValidated, paymentsmodule.TouristClaimStateInspectionRequired,

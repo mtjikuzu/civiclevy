@@ -477,6 +477,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `cashier_has_open_till`
 - `till_not_open`
 - `cheque_blocked`
+- `till_not_reconciled`
+- `deposit_receipt_missing`
 - `operator_licence_expired`
 - `operator_bond_expired`
 - `batch_already_loaded`
@@ -714,6 +716,7 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `separation_of_duties`
 - `supervisor_is_cashier`
 - `operator_cannot_validate`
+- `preparer_is_approver`
 - `signature_invalid`
 - `callback_replayed`
 
@@ -949,6 +952,10 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/till-sessions/{session}/close` | `post_api_v1_till_sessions_session_close` |
 | POST | `/api/v1/till-sessions/{session}/reconciliation` | `post_api_v1_till_sessions_session_reconciliation` |
 | GET | `/api/v1/till-sessions/{session}` | `get_api_v1_till_sessions_session` |
+| POST | `/api/v1/deposit-slips` | `post_api_v1_deposit_slips` |
+| POST | `/api/v1/deposit-slips/{slip}/decision` | `post_api_v1_deposit_slips_slip_decision` |
+| POST | `/api/v1/deposit-slips/{slip}/bank-receipt` | `post_api_v1_deposit_slips_slip_bank_receipt` |
+| POST | `/api/v1/cash-offices/{office}/days/{day}/close` | `post_api_v1_cash_offices_office_days_day_close` |
 | GET | `/api/v1/payment-sender-families` | `get_api_v1_payment_sender_families` |
 | POST | `/api/v1/payment-sender-families/{family}/adoptions` | `post_api_v1_payment_sender_families_family_adoptions` |
 | POST | `/api/v1/payment-sender-families/{family}/takeover` | `post_api_v1_payment_sender_families_family_takeover` |
@@ -2762,6 +2769,41 @@ job finds the bank line presenting it. Until then the cheque's payment stays
 `received` and the ledger holds no receipt for it. Clearing the cheque clears
 its payment and sends the cleared-payment evidence with the bank line's value
 day.
+
+## Deposit slips and office day close
+
+These routes are optional and mounted only when the active country pack sets
+`payments.cashOffice.enabled` to true. When the pack leaves it disabled, each
+route answers `404`.
+
+A till supervisor groups reconciled counter takings by day, office and mode
+with `POST /api/v1/deposit-slips`. The body carries `day` and `mode`, and an
+optional `office` that defaults to the caller's office. A blank or malformed
+day answers `422` at `/day`, an unknown mode answers `422` with `mode_unknown`
+at `/mode`, and an office outside the caller's scope answers `403` with
+`office_scope`. A day, office and mode with no reconciled takings answers `409`
+with `invalid_state` at `/day`, and an existing active slip for the same
+grouping answers the same conflict. The slip carries a number, the grouped
+amount, the payment references and state `prepared`.
+
+A second till supervisor approves or rejects a prepared slip with
+`POST /api/v1/deposit-slips/{slip}/decision`. The preparer receives `403` with
+`preparer_is_approver`, an unknown decision answers `422` with `invalid` at
+`/decision`, and a slip that is not prepared answers `409` with `invalid_state`
+at `/state`.
+
+A till supervisor captures the bank's deposit receipt against an approved slip
+with `POST /api/v1/deposit-slips/{slip}/bank-receipt`, sending `bank_receipt`.
+A blank receipt answers `422` with `required` at `/bank_receipt` and a slip that
+is not approved answers `409` with `invalid_state` at `/state`. The slip moves
+to `receipted`.
+
+A till supervisor closes an office day with
+`POST /api/v1/cash-offices/{office}/days/{day}/close`. A session for the day
+that is not reconciled answers `409` with `till_not_reconciled`, and an active
+slip for the day without a bank receipt answers `409` with
+`deposit_receipt_missing`. A day that is already closed answers `409` with
+`invalid_state` at `/day`. A closed day reports its session and slip counts.
 
 ## Payment sender families
 

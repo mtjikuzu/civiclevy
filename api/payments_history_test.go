@@ -108,6 +108,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 	refundApproval := onceHistoryScenario(observeRefundApprovalHistory)
 	refundDesk := onceHistoryScenario(observeRefundDeskHistory)
 	circuitBreaker := onceHistoryScenario(observeCircuitBreakerHistory)
+	depositSlip := onceHistoryScenario(observeDepositSlipHistory)
 	scenarios := map[string]func(*testing.T) bool{
 		"POST /api/v1/cash-office/payments":                              cashOfficePaymentHistoryScenario,
 		"POST /api/v1/counter-payments":                                  observeCounterPaymentHistory,
@@ -146,6 +147,10 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/till-sessions/{}/resumption":                       tillResumeHistoryScenario,
 		"POST /api/v1/till-sessions/{}/close":                            tillCloseHistoryScenario,
 		"POST /api/v1/till-sessions/{}/reconciliation":                   tillReconcileHistoryScenario,
+		"POST /api/v1/deposit-slips":                                     depositSlip,
+		"POST /api/v1/deposit-slips/{}/decision":                         depositSlip,
+		"POST /api/v1/deposit-slips/{}/bank-receipt":                     depositSlip,
+		"POST /api/v1/cash-offices/{}/days/{}/close":                     depositSlip,
 		"POST /api/v1/refund-operators":                                  observeRefundOperatorRegistrationHistory,
 		"POST /api/v1/payment-sender-families/{}/takeover":               observeSenderFamilyTakeoverHistory,
 		"POST /api/v1/payment-sender-families/{}/adoptions":              observeSenderFamilyAdoptionHistory,
@@ -454,6 +459,91 @@ func tillHistoryClosedSession(t *testing.T, env *testEnv, session string) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("close session = %d %s", rec.Code, rec.Body)
 	}
+}
+
+func observeDepositSlipHistory(t *testing.T) bool {
+	t.Helper()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	pack, err := testpack.Default(clock.NewFixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.CashOffice.Enabled = true
+	const approverToken = "till-history-approver"
+	env := newTestEnvWithPack(t, map[string]auth.Principal{
+		tillHistorySupervisorToken: {
+			ID:     "principal-till-history-supervisor",
+			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleTillSupervisor)},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+		approverToken: {
+			ID:     "principal-till-history-approver",
+			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleTillSupervisor)},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+		tillHistoryCashierToken: {
+			ID:     "principal-till-history-cashier",
+			Roles:  []auth.Role{auth.Role(paymentsmodule.RoleCashier)},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+	}, pack)
+	till := tillHistoryCreateTill(t, env)
+	session := tillHistoryPrepareSession(t, env, till)
+	tillHistorySessionAction(t, env, paymentsmodule.TillSessionOpeningPath, session)
+	reference, err := payref.Build(pack.Payments.References.Kind,
+		pack.Payments.References.Prefix, "V", "00002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf(`{"session":%q,"mode":"cash","amount":"100.00","reference":%q}`,
+		session, reference)
+	rec := tillHistoryCall(t, env, tillHistoryCashierToken,
+		paymentsmodule.CounterPaymentsPath, body)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("counter payment = %d %s", rec.Code, rec.Body)
+	}
+	rec = tillHistoryCall(t, env, tillHistoryCashierToken,
+		tillHistoryRoute(paymentsmodule.TillSessionClosePath, "session", session),
+		`{"counted_cash":"350.00"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("close session = %d %s", rec.Code, rec.Body)
+	}
+	rec = tillHistoryCall(t, env, tillHistorySupervisorToken,
+		tillHistoryRoute(paymentsmodule.TillSessionReconciliationPath, "session", session),
+		tillHistoryEmptyBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reconcile session = %d %s", rec.Code, rec.Body)
+	}
+	rec = tillHistoryCall(t, env, tillHistorySupervisorToken,
+		paymentsmodule.DepositSlipsPath, `{"day":"2026-12-15","mode":"cash"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create deposit slip = %d %s", rec.Code, rec.Body)
+	}
+	var slip paymentsmodule.DepositSlip
+	if err := json.Unmarshal(rec.Body.Bytes(), &slip); err != nil {
+		t.Fatal(err)
+	}
+	rec = tillHistoryCall(t, env, approverToken,
+		tillHistoryRoute(paymentsmodule.DepositSlipDecisionPath, "slip", slip.Reference),
+		`{"decision":"approve"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approve deposit slip = %d %s", rec.Code, rec.Body)
+	}
+	rec = tillHistoryCall(t, env, tillHistorySupervisorToken,
+		tillHistoryRoute(paymentsmodule.DepositSlipBankReceiptPath, "slip", slip.Reference),
+		`{"bank_receipt":"BANK-RECEIPT-001"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("receipt deposit slip = %d %s", rec.Code, rec.Body)
+	}
+	rec = tillHistoryCall(t, env, tillHistorySupervisorToken,
+		"/api/v1/cash-offices/A/days/2026-12-15/close", tillHistoryEmptyBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("close office day = %d %s", rec.Code, rec.Body)
+	}
+	return tillHistoryCount(t, env, "deposit_slip", "deposit_slip_prepared") == 1 &&
+		tillHistoryCount(t, env, "deposit_slip", "deposit_slip_approved") == 1 &&
+		tillHistoryCount(t, env, "deposit_slip", "deposit_slip_receipted") == 1 &&
+		tillHistoryCount(t, env, "cash_office_day", "cash_office_day_closed") == 1
 }
 
 func observePayoutAccountRegistrationHistory(t *testing.T) bool {

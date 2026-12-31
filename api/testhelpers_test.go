@@ -423,6 +423,10 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute("/api/v1/", regHandler),
 	}
 	if pack.CashOfficeEnabled() {
+		depositSlips := paymentsmodule.NewDepositSlipHandler(
+			paymentsmodule.NewDepositSlipService(paymentsmodule.DepositSlipDeps{
+				Store: paymentsStore, Pack: pack, Clock: c,
+			}))
 		options = append(options,
 			server.WithRoute(paymentsmodule.CashOfficePaymentsPath,
 				paymentsmodule.NewCashOfficeHandler(paymentsStore, pack, c)),
@@ -430,7 +434,11 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 				paymentsmodule.NewCounterPaymentHandler(
 					paymentsmodule.NewCounterPaymentService(paymentsmodule.CounterPaymentDeps{
 						Store: paymentsStore, Pack: pack, Clock: c,
-					}))))
+					}))),
+			server.WithRoute(paymentsmodule.DepositSlipsPath, depositSlips),
+			server.WithRoute(paymentsmodule.DepositSlipDecisionPath, depositSlips),
+			server.WithRoute(paymentsmodule.DepositSlipBankReceiptPath, depositSlips),
+			server.WithRoute(paymentsmodule.CashOfficeDayClosePath, depositSlips))
 	}
 	if pack.AgencyOffsetsEnabled() {
 		agencyClaims := paymentsmodule.NewAgencyClaimHandler(
