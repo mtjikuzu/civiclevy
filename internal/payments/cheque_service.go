@@ -2,7 +2,10 @@ package payments
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -11,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
 // ChequeDeps are the dependencies for the cheque register service.
@@ -41,7 +45,7 @@ func NewChequeService(deps ChequeDeps) *ChequeService {
 }
 
 func (s *ChequeService) available() error {
-	if s == nil || s.store == nil || s.clock == nil || s.writer == nil {
+	if s == nil || s.store == nil || s.pack == nil || s.clock == nil || s.writer == nil {
 		return domain.ErrUnavailable
 	}
 	return nil
@@ -57,7 +61,7 @@ func (s *ChequeService) Get(ctx context.Context, actor auth.Principal,
 	}
 	if !hasPaymentStaffRole(actor) {
 		return Cheque{}, domain.NewForbidden(domain.ReasonRoleMissing,
-			"/roles", paymentRoleRequiredDetail)
+			chequeRolesPointer, paymentRoleRequiredDetail)
 	}
 	reference = strings.TrimSpace(reference)
 	if reference == "" {
@@ -95,7 +99,7 @@ func (s *ChequeService) List(ctx context.Context, actor auth.Principal,
 	}
 	if !hasPaymentStaffRole(actor) {
 		return nil, domain.NewForbidden(domain.ReasonRoleMissing,
-			"/roles", paymentRoleRequiredDetail)
+			chequeRolesPointer, paymentRoleRequiredDetail)
 	}
 	var cheques []Cheque
 	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
@@ -114,6 +118,169 @@ func (s *ChequeService) List(ctx context.Context, actor auth.Principal,
 		return nil, err
 	}
 	return cheques, nil
+}
+
+type chequeDishonourCommand struct {
+	actor       auth.Principal
+	requestID   string
+	now         time.Time
+	day         string
+	reason      string
+	packVersion string
+}
+
+// Dishonour records a bank return for one cheque with a pack reason code. A
+// cleared cheque is reported to the ledger as a dishonoured payment; a cheque
+// that has not cleared sends no ledger report.
+func (s *ChequeService) Dishonour(ctx context.Context, actor auth.Principal,
+	requestID, reference string, req ChequeDishonourRequest,
+) (Cheque, error) {
+	cmd, reference, err := s.dishonourCommand(actor, requestID, reference, req)
+	if err != nil {
+		return Cheque{}, err
+	}
+	var view Cheque
+	err = s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, found, err := lockChequeByReference(ctx, tx, reference)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return domain.ErrNotFound
+		}
+		view, err = s.dishonourTx(ctx, tx, cmd, row)
+		return err
+	})
+	if err != nil {
+		return Cheque{}, err
+	}
+	return view, nil
+}
+
+func (s *ChequeService) dishonourCommand(actor auth.Principal, requestID, reference string,
+	req ChequeDishonourRequest,
+) (chequeDishonourCommand, string, error) {
+	if err := s.available(); err != nil {
+		return chequeDishonourCommand{}, "", err
+	}
+	if !hasManagePaymentsRole(actor, s.pack) {
+		return chequeDishonourCommand{}, "", domain.NewForbidden(domain.ReasonRoleMissing,
+			chequeRolesPointer, paymentProblemRoleDetail)
+	}
+	req = normalizeChequeDishonourRequest(req)
+	if issues := chequeDishonourIssues(s.pack, req); len(issues) > 0 {
+		return chequeDishonourCommand{}, "", newFieldValidationError(issues...)
+	}
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return chequeDishonourCommand{}, "", domain.ErrNotFound
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	return chequeDishonourCommand{
+		actor: actor, requestID: requestID, now: now,
+		day:    countrypack.StatutoryDay(s.pack, now),
+		reason: req.Reason, packVersion: s.pack.Edition,
+	}, reference, nil
+}
+
+func dishonouredCheque(row storedCheque, reason string, at time.Time) storedCheque {
+	row.State = string(ChequeStateDishonoured)
+	row.DishonourReason = reason
+	row.Revision++
+	row.UpdatedAt = at
+	return row
+}
+
+func (s *ChequeService) dishonourTx(ctx context.Context, tx pgx.Tx,
+	cmd chequeDishonourCommand, row storedCheque,
+) (Cheque, error) {
+	action, err := ChequeState(row.State).Transition(ChequeStateDishonoured)
+	if err != nil {
+		return Cheque{}, err
+	}
+	after := dishonouredCheque(row, cmd.reason, cmd.now)
+	if err := updateDishonouredCheque(ctx, tx, after, row.Revision); err != nil {
+		return Cheque{}, err
+	}
+	if err := writeDishonourHistory(ctx, tx, s.writer, cmd, row, after, action); err != nil {
+		return Cheque{}, err
+	}
+	if err := recordChequeStrike(ctx, tx, row.Payment, cmd.day, cmd.now); err != nil {
+		return Cheque{}, err
+	}
+	if err := s.reportClearedChequeDishonour(ctx, tx, cmd, row); err != nil {
+		return Cheque{}, err
+	}
+	loaded, found, err := loadChequeView(ctx, tx, row.Reference)
+	if err != nil {
+		return Cheque{}, err
+	}
+	if !found {
+		return Cheque{}, domain.ErrNotFound
+	}
+	if err := publishChequeDishonoured(ctx, tx, loaded, cmd.now); err != nil {
+		return Cheque{}, err
+	}
+	return loaded, nil
+}
+
+func (s *ChequeService) reportClearedChequeDishonour(ctx context.Context, tx pgx.Tx,
+	cmd chequeDishonourCommand, row storedCheque,
+) error {
+	if ChequeState(row.State) != ChequeStateCleared {
+		return nil
+	}
+	payment, found, err := lockPaymentByReference(ctx, tx, row.Payment)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return domain.ErrNotFound
+	}
+	if payment.State != PaymentStateCleared {
+		return nil
+	}
+	_, err = reportPaymentProblemTx(ctx, tx, s.writer, problemReportCommand{
+		actor: cmd.actor, requestID: cmd.requestID, now: cmd.now,
+		problem: paymentcontract.Problem{
+			Class: PaymentProblemClassDishonoured, SourceParty: PaymentProblemSourceTaxpayer,
+		},
+	}, payment)
+	return err
+}
+
+func writeDishonourHistory(ctx context.Context, tx pgx.Tx, writer *audit.Writer,
+	cmd chequeDishonourCommand, before, after storedCheque, action string,
+) error {
+	return WriteHistory(ctx, tx, writer, HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: after.Reference, TargetKind: chequeTargetKind,
+			TargetRevision: after.Revision, PreviousRevision: before.Revision,
+			Action: action, Actor: cmd.actor.ID, Office: string(cmd.actor.Office),
+			Outcome: audit.OutcomeSuccess, PreviousState: before.State, NextState: after.State,
+			ChangedFields: []string{fieldState, fieldReason}, Purpose: chequePurpose,
+			BasisReference: cmd.packVersion, Reason: cmd.reason,
+			Channel: channelForPaymentActor(cmd.actor), CorrelationReference: cmd.requestID,
+		},
+		Before: before, After: after,
+	})
+}
+
+func publishChequeDishonoured(ctx context.Context, tx pgx.Tx, cheque Cheque, at time.Time) error {
+	payload := ChequeDishonoured{
+		SchemaID: SchemaChequeDishonoured, SchemaVersion: 1,
+		ChequeReference: cheque.Reference, PaymentReference: cheque.PaymentReference,
+		Reason: cheque.Reason,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("encode cheque dishonoured event: %w", err)
+	}
+	return appendPaymentEvent(ctx, tx, Event{
+		ID:   chequeDishonouredEventPrefix + cheque.Reference,
+		Type: ChequeDishonouredType, Subject: cheque.Reference,
+		Time: at.UTC(), Data: data,
+	}, 0)
 }
 
 // recordDepositedChequeTx registers one cheque as received and joins it to

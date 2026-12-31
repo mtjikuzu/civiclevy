@@ -18,7 +18,7 @@ const (
 
 	chequeColumns = `c.reference, c.payment, c.drawer, c.drawer_bank,
 		c.cheque_number, c.kind, to_char(c.maturity_day, 'YYYY-MM-DD'),
-		c.state, c.revision, c.created_at, c.updated_at`
+		c.state, coalesce(c.dishonour_reason, ''), c.revision, c.created_at, c.updated_at`
 
 	chequeViewColumns = chequeColumns + `, coalesce(p.payment_reference, ''),
 		p.amount_minor, p.currency, p.fractional_digits`
@@ -36,6 +36,7 @@ type chequeViewRow struct {
 	Kind             string
 	MaturityDay      string
 	State            string
+	DishonourReason  string
 	Revision         int
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
@@ -48,8 +49,8 @@ type chequeViewRow struct {
 func scanStoredCheque(scanner rowScanner) (storedCheque, error) {
 	var out storedCheque
 	err := scanner.Scan(&out.Reference, &out.Payment, &out.Drawer, &out.DrawerBank,
-		&out.ChequeNumber, &out.Kind, &out.MaturityDay, &out.State, &out.Revision,
-		&out.CreatedAt, &out.UpdatedAt)
+		&out.ChequeNumber, &out.Kind, &out.MaturityDay, &out.State,
+		&out.DishonourReason, &out.Revision, &out.CreatedAt, &out.UpdatedAt)
 	out.CreatedAt = out.CreatedAt.UTC()
 	out.UpdatedAt = out.UpdatedAt.UTC()
 	return out, err
@@ -58,9 +59,9 @@ func scanStoredCheque(scanner rowScanner) (storedCheque, error) {
 func scanChequeViewRow(scanner rowScanner) (chequeViewRow, error) {
 	var out chequeViewRow
 	err := scanner.Scan(&out.Reference, &out.Payment, &out.Drawer, &out.DrawerBank,
-		&out.ChequeNumber, &out.Kind, &out.MaturityDay, &out.State, &out.Revision,
-		&out.CreatedAt, &out.UpdatedAt, &out.PaymentReference, &out.AmountMinor,
-		&out.Currency, &out.FractionalDigits)
+		&out.ChequeNumber, &out.Kind, &out.MaturityDay, &out.State,
+		&out.DishonourReason, &out.Revision, &out.CreatedAt, &out.UpdatedAt,
+		&out.PaymentReference, &out.AmountMinor, &out.Currency, &out.FractionalDigits)
 	out.CreatedAt = out.CreatedAt.UTC()
 	out.UpdatedAt = out.UpdatedAt.UTC()
 	return out, err
@@ -121,6 +122,58 @@ func insertChequeRow(ctx context.Context, tx pgx.Tx, row storedCheque) error {
 	}
 	if err != nil {
 		return fmt.Errorf("insert cheque %s: %w", row.Reference, err)
+	}
+	return nil
+}
+
+func lockChequeByReference(ctx context.Context, tx pgx.Tx,
+	reference string,
+) (storedCheque, bool, error) {
+	row, err := scanStoredCheque(tx.QueryRow(ctx,
+		`SELECT `+chequeColumns+` FROM payments.cheque c
+		 WHERE c.reference = $1 FOR UPDATE`, reference))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return storedCheque{}, false, nil
+	}
+	if err != nil {
+		return storedCheque{}, false, err
+	}
+	return row, true, nil
+}
+
+func updateDishonouredCheque(ctx context.Context, tx pgx.Tx,
+	row storedCheque, expectedRevision int,
+) error {
+	tag, err := tx.Exec(ctx, `UPDATE payments.cheque
+		SET state = $2, dishonour_reason = $3, revision = revision + 1, updated_at = $4
+		WHERE reference = $1 AND revision = $5`,
+		row.Reference, row.State, row.DishonourReason, row.UpdatedAt, expectedRevision)
+	if err != nil {
+		return fmt.Errorf("dishonour cheque %s: %w", row.Reference, err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func recordChequeStrike(ctx context.Context, tx pgx.Tx, payment, day string,
+	at time.Time,
+) error {
+	var cashier, session string
+	err := tx.QueryRow(ctx, `SELECT cashier, session FROM payments.counter_payment
+		WHERE payment = $1`, payment).Scan(&cashier, &session)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load counter payment %s for cheque strike: %w", payment, err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO payments.cheque_strike
+		(payment, cashier, session, struck_on, recorded_at)
+		VALUES ($1, $2, $3, $4::date, $5)
+		ON CONFLICT (payment) DO NOTHING`, payment, cashier, session, day, at); err != nil {
+		return fmt.Errorf("record cheque strike %s: %w", payment, err)
 	}
 	return nil
 }

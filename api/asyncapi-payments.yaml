@@ -25,6 +25,8 @@ x-catalogue:
     - '#/channels/payments/messages/payment_receipted'
   payment_return_notified:
     - '#/channels/payments/messages/payment_return_notified'
+  cheque_dishonoured:
+    - '#/channels/payments/messages/cheque_dishonoured'
   payment_order_issued:
     - '#/channels/payments/messages/payment_order_issued'
   refund_audit_referred:
@@ -147,6 +149,10 @@ channels:
         summary: Payments reversed a cleared payment after its returned entry and every part was reversed. The subject is the recorded payment reference.
         x-actions: [payment_return_notified]
         payload: {$ref: '#/components/schemas/PaymentReturnNotified'}
+      cheque_dishonoured:
+        summary: A bank returned a cheque unpaid with a pack reason code. The subject is the cheque reference.
+        x-actions: [cheque_dishonoured]
+        payload: {$ref: '#/components/schemas/ChequeDishonoured'}
       payment_order_issued:
         summary: Payments issued a standing order for an open liability. The subject is the payment reference.
         x-actions: [payment_order_issued]
@@ -362,6 +368,7 @@ components:
             - {$ref: '#/components/schemas/TouristClaimIssued'}
             - {$ref: '#/components/schemas/PaymentReceipted'}
             - {$ref: '#/components/schemas/PaymentReturnNotified'}
+            - {$ref: '#/components/schemas/ChequeDishonoured'}
             - {$ref: '#/components/schemas/PaymentOrderIssued'}
             - {$ref: '#/components/schemas/RefundAuditReferred'}
             - {$ref: '#/components/schemas/RefundAuditSampled'}
@@ -785,6 +792,16 @@ components:
         payment_reference: {type: string, minLength: 1}
         class: {type: string, enum: [dishonoured, unclaimed, written_back, fraudulent]}
         source_party: {type: string, enum: [authority, taxpayer]}
+    ChequeDishonoured:
+      type: object
+      description: A cheque returned unpaid by the bank with a reason code configured by the pack. The subject is the cheque reference.
+      required: [schema_id, schema_version, cheque_reference, payment_reference, reason]
+      properties:
+        schema_id: {type: string, const: ChequeDishonoured}
+        schema_version: {type: integer, const: 1}
+        cheque_reference: {type: string, minLength: 1}
+        payment_reference: {type: string, minLength: 1}
+        reason: {type: string, minLength: 1}
     PaymentOrderIssued:
       type: object
       description: A standing payment order issued for an open liability, with its open amount by component and due date.

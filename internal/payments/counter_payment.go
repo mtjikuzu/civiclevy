@@ -26,7 +26,7 @@ const (
 	counterPaymentModeSunsetMsg      = "The cash office mode is past its sunset day."
 	counterPaymentAmountInvalidMsg   = "Supply a positive amount at the pack scale."
 	counterPaymentTillNotOpenMsg     = "The till session is not open."
-	counterPaymentChequeBlockedMsg   = "The cashier has reached the cheque strike limit."
+	counterPaymentChequeBlockedMsg   = "The cheque dishonour limit was reached."
 )
 
 // CounterPaymentRequest records a counter payment at an open till session.

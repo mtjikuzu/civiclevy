@@ -17,14 +17,21 @@ import (
 )
 
 const (
-	chequeNoRoleToken    = "cheque-applicant"
-	apiChequeAmount      = "500.00"
-	apiChequeDrawer      = "Example drawer"
-	apiChequeDrawerBank  = "example_bank"
-	apiChequeNumber      = "000123"
-	apiChequeKind        = "crossed"
-	apiChequeMaturityDay = "2026-12-20"
+	chequeNoRoleToken      = "cheque-applicant"
+	chequeOfficerToken     = "cheque-payments-officer"
+	apiChequeAmount        = "500.00"
+	apiChequeDrawer        = "Example drawer"
+	apiChequeDrawerBank    = "example_bank"
+	apiChequeNumber        = "000123"
+	apiChequeKind          = "crossed"
+	apiChequeReason        = "insufficient_funds"
+	apiChequeDishonourBody = `{"reason":"insufficient_funds"}`
+	apiChequeMaturityDay   = "2026-12-20"
 )
+
+func chequePathFor(template, reference string) string {
+	return strings.Replace(template, "{cheque}", reference, 1)
+}
 
 func chequeTokens() map[string]auth.Principal {
 	return map[string]auth.Principal{
@@ -41,6 +48,11 @@ func chequeTokens() map[string]auth.Principal {
 		chequeNoRoleToken: {
 			ID:     "principal-cheque-applicant",
 			Roles:  []auth.Role{auth.RoleApplicant},
+			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
+		},
+		chequeOfficerToken: {
+			ID:     "principal-cheque-payments-officer",
+			Roles:  []auth.Role{paymentsmodule.RolePaymentsOfficer},
 			Office: tillHistoryOffice, Offices: []auth.Office{tillHistoryOffice},
 		},
 	}
@@ -116,7 +128,7 @@ func assertChequeRegisterReads(t *testing.T, env *testEnv, payment, reference st
 		t.Fatalf("listed cheque = %+v", cheque)
 	}
 	one := tillHistoryGet(t, env, tillHistoryCashierToken,
-		strings.Replace(paymentsmodule.ChequePath, "{cheque}", cheque.Reference, 1))
+		chequePathFor(paymentsmodule.ChequePath, cheque.Reference))
 	if one.Code != http.StatusOK {
 		t.Fatalf("cheque read = %d %s", one.Code, one.Body)
 	}
@@ -145,7 +157,7 @@ func assertChequeLedgerEmpty(t *testing.T, env *testEnv, reference string) {
 func assertChequeReadRefusals(t *testing.T, env *testEnv) {
 	t.Helper()
 	missing := tillHistoryGet(t, env, tillHistoryCashierToken,
-		strings.Replace(paymentsmodule.ChequePath, "{cheque}", "cheque-missing", 1))
+		chequePathFor(paymentsmodule.ChequePath, "cheque-missing"))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("unknown cheque = %d %s, want 404", missing.Code, missing.Body)
 	}
@@ -162,4 +174,92 @@ func tillHistoryGet(t *testing.T, env *testEnv, token, path string) *httptest.Re
 	rec := httptest.NewRecorder()
 	env.server.ServeHTTP(rec, req)
 	return rec
+}
+
+func TestDepositedChequeDishonourPublishesEventWithoutLedgerMessage(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	pack, err := testpack.Default(clock.NewFixedClock(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pack.Payments.CashOffice.Enabled = true
+	env := newTestEnvWithPack(t, chequeTokens(), pack)
+	session := openChequeTillSession(t, env)
+	reference := chequePaymentReference(t, pack)
+	payment := postChequeCounterPayment(t, env, session, reference)
+	var chequeRef string
+	if err := env.payments.QueryRow(t.Context(), `SELECT reference FROM payments.cheque
+		WHERE payment = $1`, payment.Reference).Scan(&chequeRef); err != nil {
+		t.Fatal(err)
+	}
+	path := chequePathFor(paymentsmodule.ChequeDishonourPath, chequeRef)
+	assertChequeDishonourRefusals(t, env, path)
+	rec := tillHistoryCall(t, env, chequeOfficerToken, path, apiChequeDishonourBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("dishonour = %d %s", rec.Code, rec.Body)
+	}
+	var view paymentsmodule.Cheque
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil ||
+		view.State != string(paymentsmodule.ChequeStateDishonoured) ||
+		view.Reason != apiChequeReason || view.Revision != 3 {
+		t.Fatalf("dishonoured cheque = %s, %v", rec.Body, err)
+	}
+	read := tillHistoryGet(t, env, chequeOfficerToken,
+		chequePathFor(paymentsmodule.ChequePath, chequeRef))
+	if read.Code != http.StatusOK || !strings.Contains(read.Body.String(), `"state":"dishonoured"`) ||
+		!strings.Contains(read.Body.String(), `"reason":"`+apiChequeReason+`"`) {
+		t.Fatalf("read dishonoured cheque = %d %s", read.Code, read.Body)
+	}
+	assertDishonourEventOnly(t, env, chequeRef)
+	repeat := tillHistoryCall(t, env, chequeOfficerToken, path, apiChequeDishonourBody)
+	if repeat.Code != http.StatusConflict || !strings.Contains(repeat.Body.String(), "invalid_state") {
+		t.Fatalf("repeat dishonour = %d %s", repeat.Code, repeat.Body)
+	}
+}
+
+func assertChequeDishonourRefusals(t *testing.T, env *testEnv, path string) {
+	t.Helper()
+	unknown := tillHistoryCall(t, env, chequeOfficerToken, path, `{"reason":"not_a_reason"}`)
+	if unknown.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(unknown.Body.String(), "dishonour_reason_unknown") ||
+		!strings.Contains(unknown.Body.String(), `"pointer":"/reason"`) {
+		t.Fatalf("unknown reason = %d %s", unknown.Code, unknown.Body)
+	}
+	blank := tillHistoryCall(t, env, chequeOfficerToken, path, `{"reason":" "}`)
+	if blank.Code != http.StatusUnprocessableEntity ||
+		!strings.Contains(blank.Body.String(), "dishonour_reason_unknown") {
+		t.Fatalf("blank reason = %d %s", blank.Code, blank.Body)
+	}
+	refused := tillHistoryCall(t, env, chequeNoRoleToken, path, apiChequeDishonourBody)
+	if refused.Code != http.StatusForbidden || !strings.Contains(refused.Body.String(), "role_missing") {
+		t.Fatalf("non-officer dishonour = %d %s", refused.Code, refused.Body)
+	}
+	missingPath := chequePathFor(paymentsmodule.ChequeDishonourPath, "cheque-missing")
+	missing := tillHistoryCall(t, env, chequeOfficerToken, missingPath, apiChequeDishonourBody)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing cheque = %d %s", missing.Code, missing.Body)
+	}
+}
+
+func assertDishonourEventOnly(t *testing.T, env *testEnv, chequeRef string) {
+	t.Helper()
+	var events, instructions, reported, problemReports int
+	err := env.payments.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM payments.outbox WHERE event_type = $1 AND subject = $2),
+		(SELECT count(*) FROM payments.instruction),
+		(SELECT count(*) FROM payments.outbox WHERE event_type = $3),
+		(SELECT count(*) FROM payments.payment_problem_report)`,
+		paymentsmodule.ChequeDishonouredType, chequeRef,
+		"io.civiclevy.payments.payment_problem_reported").
+		Scan(&events, &instructions, &reported, &problemReports)
+	if err != nil || events != 1 || instructions != 0 || reported != 0 || problemReports != 0 {
+		t.Fatalf("events=%d instructions=%d reported=%d problems=%d, %v",
+			events, instructions, reported, problemReports, err)
+	}
+	var receipts int
+	if err := env.ledger.QueryRow(t.Context(),
+		`SELECT count(*) FROM accounting.receipt`).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("ledger receipts = %d, %v; want 0", receipts, err)
+	}
 }

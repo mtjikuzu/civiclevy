@@ -699,7 +699,7 @@ func runProblemTx(t *testing.T, st *Store, svc *PaymentService, reference string
 			return errors.New("cleared payment missing")
 		}
 		mutate(&row)
-		_, err = svc.reportPaymentProblemTx(ctx, tx, command, row)
+		_, err = reportPaymentProblemTx(ctx, tx, svc.writer, command, row)
 		return err
 	})
 }

@@ -6559,7 +6559,7 @@ paths:
       operationId: post_api_v1_counter_payments
       tags: [Payments]
       summary: Record a counter payment at an open till session
-      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A cashier records a received payment at an open till session by cash, card or cheque against a payment reference number. A missing session reference answers 422 required at /session, an unknown session answers 404, and a session that is not open answers 409 till_not_open at /session. A mode at or past its sunset day answers 409 mode_sunset at /mode, a cashier at the pack cheque strike limit answers 409 cheque_blocked at /mode, an unknown mode answers 422 mode_unknown at /mode, a malformed or non-positive amount answers 422 invalid_amount at /amount, and a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. A cheque payment may also supply drawer, drawer_bank, cheque_number, kind and maturity_day; when any are supplied, the cheque joins the counter payment's deposit slip as deposited. A malformed cheque number answers 422 cheque_number_invalid at /cheque_number, a duplicate drawer bank and cheque number answers 409 payment_reference_conflict at /cheque_number, missing cheque fields answer 422 required at their pointer and a malformed maturity day answers 422 invalid_date at /maturity_day. A cash payment raises the session's expected cash and the payment publishes no cleared evidence.
+      description: Mounted only when the country pack enables payments.cashOffice; when disabled the route is not mounted and every request answers 404. A cashier records a received payment at an open till session by cash, card or cheque against a payment reference number. A missing session reference answers 422 required at /session, an unknown session answers 404, and a session that is not open answers 409 till_not_open at /session. A mode at or past its sunset day answers 409 mode_sunset at /mode, a personal cheque from a drawer at the pack cheque dishonour limit inside the window answers 409 cheque_blocked at /mode while a bank cheque is still accepted, an unknown mode answers 422 mode_unknown at /mode, a malformed or non-positive amount answers 422 invalid_amount at /amount, and a malformed or wrong-check-digit reference answers 422 payment_reference_invalid at /reference. A cheque payment may also supply drawer, drawer_bank, cheque_number, kind and maturity_day; when any are supplied, the cheque joins the counter payment's deposit slip as deposited. A malformed cheque number answers 422 cheque_number_invalid at /cheque_number, a duplicate drawer bank and cheque number answers 409 payment_reference_conflict at /cheque_number, missing cheque fields answer 422 required at their pointer and a malformed maturity day answers 422 invalid_date at /maturity_day. A cash payment raises the session's expected cash and the payment publishes no cleared evidence.
       x-pack-feature: payments.cashOffice
       x-access-policy:
         roles: [cashier]
@@ -6875,6 +6875,57 @@ paths:
                 closed_by: principal-till-supervisor
                 closed_at: '2026-12-15T12:15:00Z'
                 revision: 1
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /api/v1/cheques/{cheque}/dishonour:
+    post:
+      operationId: post_api_v1_cheques_cheque_dishonour
+      tags: [Payments]
+      summary: Record a bank return for a cheque
+      description: Records a bank return that moves a deposited or cleared cheque to dishonoured with a reason code configured by the active country pack and publishes cheque_dishonoured. A cleared cheque is reported to the ledger as a dishonoured payment; a deposited cheque sends no ledger report. A caller without manage_payments receives 403 role_missing, an unknown reference answers 404 not_found, an unknown or blank reason answers 422 dishonour_reason_unknown at /reason, and a cheque that cannot move to dishonoured answers 409 invalid_state at /state.
+      parameters:
+        - { name: cheque, in: path, required: true, schema: { type: string }, example: cheque-example1234 }
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: An officer whose role grants manage_payments records a bank return against a cheque.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChequeDishonourRequest' }
+            example: { reason: insufficient_funds }
+      responses:
+        '200':
+          description: Dishonoured cheque
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Cheque' }
+              example:
+                reference: cheque-example1234
+                payment: payment-example1234
+                payment_reference: RF61EXV00017
+                amount: '500.00'
+                currency: example
+                drawer: Example drawer
+                drawer_bank: example_bank
+                cheque_number: '000123'
+                kind: crossed
+                maturity_day: '2026-12-20'
+                state: dishonoured
+                reason: insufficient_funds
+                revision: 3
+                created_at: '2026-12-15T12:00:00Z'
+                updated_at: '2026-12-15T12:00:00Z'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -21189,6 +21240,12 @@ components:
         cheque_number: { type: string, description: Cheque number unique within its drawer bank. }
         kind: { type: string, description: Cheque kind. }
         maturity_day: { type: string, format: date, description: Cheque maturity day. }
+    ChequeDishonourRequest:
+      type: object
+      required: [reason]
+      additionalProperties: false
+      properties:
+        reason: { type: string, description: Dishonour reason code configured by the active country pack. }
     Cheque:
       type: object
       required: [reference, payment, payment_reference, amount, currency, drawer, drawer_bank, cheque_number, kind, maturity_day, state, revision, created_at, updated_at]
@@ -21204,7 +21261,8 @@ components:
         cheque_number: { type: string, description: Cheque number unique within its drawer bank. }
         kind: { type: string, description: Cheque kind. }
         maturity_day: { type: string, format: date, description: Cheque maturity day. }
-        state: { type: string, enum: [received, deposited, cleared] }
+        state: { type: string, enum: [received, deposited, cleared, dishonoured] }
+        reason: { type: string, description: Pack dishonour reason code after a bank return. }
         revision: { type: integer, minimum: 1 }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }

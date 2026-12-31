@@ -81,3 +81,12 @@ func countChequeStrikes(ctx context.Context, db store.DBTX, cashier, since strin
 		WHERE cashier = $1 AND struck_on >= $2::date`, cashier, since).Scan(&count)
 	return count, err
 }
+
+func countDrawerDishonours(ctx context.Context, db store.DBTX, drawer, since string) (int, error) {
+	var count int
+	err := db.QueryRow(ctx, `SELECT count(*) FROM payments.cheque c
+		JOIN payments.cheque_strike s ON s.payment = c.payment
+		WHERE c.drawer = $1 AND c.state = 'dishonoured'
+		  AND s.struck_on >= $2::date`, drawer, since).Scan(&count)
+	return count, err
+}

@@ -42,5 +42,6 @@ func paymentRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock,
 		server.WithRoute(paymentsmodule.PaymentProblemReportPath, handler),
 		server.WithRoute(paymentsmodule.ChequesPath, cheques),
 		server.WithRoute(paymentsmodule.ChequePath, cheques),
+		server.WithRoute(paymentsmodule.ChequeDishonourPath, cheques),
 	}
 }

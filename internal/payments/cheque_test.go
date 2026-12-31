@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -23,6 +25,10 @@ const (
 	chequeTestNumber     = "000123"
 	chequeTestKind       = "crossed"
 	chequeTestMaturity   = "2026-12-20"
+	chequeTestReason     = "insufficient_funds"
+	chequeTestDishonour  = "req-dishonour"
+	chequeBlockDrawer    = "Example taxpayer"
+	chequeStoppedReason  = "payment_stopped"
 )
 
 func counterChequeBody(session, amount, reference, number string) string {
@@ -36,10 +42,10 @@ func counterChequeBodyFor(session, amount, reference, drawerBank, number string)
 		number, chequeTestKind, chequeTestMaturity)
 }
 
-func recordCounterCheque(t *testing.T, h http.Handler, session, amount, reference string) CounterPayment {
+func recordCounterCheque(t *testing.T, h http.Handler, session, reference string) CounterPayment {
 	t.Helper()
 	rec := tillRequest(t, h, tillCashier(tillCashierID), http.MethodPost,
-		CounterPaymentsPath, counterChequeBody(session, amount, reference, chequeTestNumber))
+		CounterPaymentsPath, counterChequeBody(session, chequeTestAmount, reference, chequeTestNumber))
 	return decodeCounterPayment(t, rec)
 }
 
@@ -72,7 +78,7 @@ func TestCounterPaymentChequeRecordsDepositedChequeAndRefusesDuplicate(t *testin
 	_, session := openCounterSession(t, st, pack, c)
 	_, counterHandler := counterPaymentTestService(t, st, pack, c)
 	reference := counterReferenceFor(t, pack, 1)
-	payment := recordCounterCheque(t, counterHandler, session.Reference, chequeTestAmount, reference)
+	payment := recordCounterCheque(t, counterHandler, session.Reference, reference)
 	assertCounterPaymentRecorded(t, st, pack, payment, counterRecordedWant{
 		session: session, reference: reference, mode: "cheque", amount: chequeTestAmount,
 	})
@@ -121,6 +127,21 @@ func assertChequeStoreRefusals(t *testing.T, st *Store, payment, reference strin
 	})
 	if conflictReason(err) != domain.ReasonPaymentReferenceConflict {
 		t.Fatalf("duplicate cheque payment = %v", err)
+	}
+	err = st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return updateDishonouredCheque(ctx, tx, storedCheque{
+			Reference: reference, State: string(ChequeStateDishonoured),
+			DishonourReason: "insufficient_funds", UpdatedAt: historyInstant,
+		}, 99)
+	})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("stale dishonour update = %v, want conflict", err)
+	}
+	err = st.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return recordChequeStrike(ctx, tx, "payment-without-counter", "2026-12-15", historyInstant)
+	})
+	if err != nil {
+		t.Fatalf("strike without counter link = %v", err)
 	}
 }
 
@@ -220,7 +241,7 @@ func TestBankLineClearsDepositedChequeWithBankValueDay(t *testing.T) {
 	_, session := openCounterSession(t, st, pack, c)
 	_, counterHandler := counterPaymentTestService(t, st, pack, c)
 	reference := counterReferenceFor(t, pack, 1)
-	payment := recordCounterCheque(t, counterHandler, session.Reference, chequeTestAmount, reference)
+	payment := recordCounterCheque(t, counterHandler, session.Reference, reference)
 	chequeSvc := NewChequeService(ChequeDeps{Store: st, Pack: pack, Clock: c})
 	cheque := depositedChequeView(t, chequeSvc, payment.Reference, reference)
 	lines := []StatementLine{
@@ -242,7 +263,7 @@ func TestBankLineRefusesAmbiguousDepositedChequeReference(t *testing.T) {
 	_, session := openCounterSession(t, st, pack, c)
 	_, counterHandler := counterPaymentTestService(t, st, pack, c)
 	reference := counterReferenceFor(t, pack, 1)
-	recordCounterCheque(t, counterHandler, session.Reference, chequeTestAmount, reference)
+	recordCounterCheque(t, counterHandler, session.Reference, reference)
 	second := tillRequest(t, counterHandler, tillCashier(tillCashierID), http.MethodPost,
 		CounterPaymentsPath, counterChequeBodyFor(session.Reference, chequeTestAmount,
 			reference, "second_bank", "000124"))
@@ -332,5 +353,269 @@ func assertMatchedBankLine(t *testing.T, st *Store, lineID int64, payment string
 		Scan(&outcome, &paymentReference)
 	if err != nil || outcome != bankMatched || paymentReference != payment {
 		t.Fatalf("bank line = %q %q, %v", outcome, paymentReference, err)
+	}
+}
+
+func chequeOfficerActor() auth.Principal {
+	return auth.Principal{
+		ID: "principal-cheque-officer", Roles: []auth.Role{auth.Role(RolePaymentsOfficer)},
+	}
+}
+
+func latestChequeReference(t *testing.T, st *Store, payment string) string {
+	t.Helper()
+	var reference string
+	if err := st.QueryRow(t.Context(), `SELECT reference FROM payments.cheque
+		WHERE payment = $1`, payment).Scan(&reference); err != nil {
+		t.Fatalf("load cheque for %s: %v", payment, err)
+	}
+	return reference
+}
+
+func TestChequeDishonourDepositedSendsNoLedgerMessage(t *testing.T) {
+	t.Parallel()
+	st, pack, c := counterPaymentTestRuntime(t)
+	_, session := openCounterSession(t, st, pack, c)
+	_, counterHandler := counterPaymentTestService(t, st, pack, c)
+	reference := counterReferenceFor(t, pack, 1)
+	payment := recordCounterCheque(t, counterHandler, session.Reference, reference)
+	chequeRef := latestChequeReference(t, st, payment.Reference)
+	svc := NewChequeService(ChequeDeps{Store: st, Pack: pack, Clock: c})
+	view, err := svc.Dishonour(t.Context(), chequeOfficerActor(), chequeTestDishonour, chequeRef,
+		ChequeDishonourRequest{Reason: chequeTestReason})
+	if err != nil || view.State != string(ChequeStateDishonoured) ||
+		view.Reason != chequeTestReason || view.Revision != 3 {
+		t.Fatalf("dishonoured cheque = %+v, %v", view, err)
+	}
+	assertDepositedDishonourOutbox(t, st, chequeRef)
+	assertChequeHistory(t, st, chequeRef,
+		[]string{chequeReceivedAction, chequeDepositedAction, chequeDishonouredAction})
+	if got := counterPaymentCount(t, st, `SELECT count(*) FROM payments.cheque_strike
+		WHERE payment = $1 AND cashier = $2 AND struck_on = $3::date`,
+		payment.Reference, tillCashierID, counterTestDay); got != 1 {
+		t.Fatalf("cheque strikes = %d, want 1", got)
+	}
+	if row := loadCounterPayment(t, st, payment.Reference); row.State != PaymentStateReceived {
+		t.Fatalf("dishonoured deposited payment state = %q, want received", row.State)
+	}
+	_, err = svc.Dishonour(t.Context(), chequeOfficerActor(), "req-dishonour-again", chequeRef,
+		ChequeDishonourRequest{Reason: chequeTestReason})
+	assertTillConflict(t, err, domain.ReasonInvalidState, chequeStatePointer)
+	if got := (ChequeDishonoured{ChequeReference: chequeRef}).Subject(); got != chequeRef {
+		t.Fatalf("dishonoured subject = %q, want %q", got, chequeRef)
+	}
+}
+
+func assertDepositedDishonourOutbox(t *testing.T, st *Store, chequeRef string) {
+	t.Helper()
+	if got := paymentsOutboxCount(t, st, ChequeDishonouredType, chequeRef); got != 1 {
+		t.Fatalf("cheque dishonoured events = %d, want 1", got)
+	}
+	if got := counterPaymentCount(t, st, `SELECT count(*) FROM payments.instruction`); got != 0 {
+		t.Fatalf("ledger instructions = %d, want 0", got)
+	}
+	if got := counterPaymentCount(t, st, `SELECT count(*) FROM payments.outbox
+		WHERE event_type = $1`, paymentcontractType(paymentProblemReportedAction)); got != 0 {
+		t.Fatalf("problem report events = %d, want 0", got)
+	}
+	if got := counterPaymentCount(t, st, `SELECT count(*) FROM payments.payment_problem_report`); got != 0 {
+		t.Fatalf("problem reports = %d, want 0", got)
+	}
+}
+
+func paymentsOutboxCount(t *testing.T, st *Store, eventType, subject string) int {
+	t.Helper()
+	return counterPaymentCount(t, st, `SELECT count(*) FROM payments.outbox
+		WHERE event_type = $1 AND subject = $2`, eventType, subject)
+}
+
+func TestChequeDishonourServiceRefusals(t *testing.T) {
+	t.Parallel()
+	st, pack, c := counterPaymentTestRuntime(t)
+	svc := NewChequeService(ChequeDeps{Store: st, Pack: pack, Clock: c})
+	if _, err := svc.Dishonour(t.Context(), tillNoRole(), "req", "cheque-1",
+		ChequeDishonourRequest{Reason: chequeTestReason}); conflictReason(err) != domain.ReasonRoleMissing {
+		t.Fatalf("dishonour without manage_payments = %v", err)
+	}
+	var validation *fieldValidationError
+	_, err := svc.Dishonour(t.Context(), chequeOfficerActor(), "req", "cheque-1",
+		ChequeDishonourRequest{Reason: "unknown_reason"})
+	if !errors.As(err, &validation) || len(validation.Issues) != 1 ||
+		validation.Issues[0].Pointer != chequeReasonPointer ||
+		validation.Issues[0].Reason != string(domain.ReasonDishonourReasonUnknown) {
+		t.Fatalf("unknown reason = %v", err)
+	}
+	if _, err := svc.Dishonour(t.Context(), chequeOfficerActor(), "req", " ",
+		ChequeDishonourRequest{Reason: chequeTestReason}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("blank cheque reference = %v", err)
+	}
+	if _, err := svc.Dishonour(t.Context(), chequeOfficerActor(), "req", "cheque-missing",
+		ChequeDishonourRequest{Reason: chequeTestReason}); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("missing cheque = %v", err)
+	}
+}
+
+func TestChequeDishonourHandlerAnswers(t *testing.T) {
+	t.Parallel()
+	st, pack, c := counterPaymentTestRuntime(t)
+	_, session := openCounterSession(t, st, pack, c)
+	_, counterHandler := counterPaymentTestService(t, st, pack, c)
+	payment := recordCounterCheque(t, counterHandler, session.Reference,
+		counterReferenceFor(t, pack, 1))
+	chequeRef := latestChequeReference(t, st, payment.Reference)
+	svc := NewChequeService(ChequeDeps{Store: st, Pack: pack, Clock: c})
+	handler := NewChequeHandler(svc)
+	actorCtx := auth.WithPrincipal(t.Context(), chequeOfficerActor())
+	rec := serveChequeDishonour(actorCtx, handler, chequeRef, `{"reason":`+`"`+chequeTestReason+`"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"dishonoured"`) {
+		t.Fatalf("dishonour answer = %d %s", rec.Code, rec.Body)
+	}
+	bad := serveChequeDishonour(actorCtx, handler, chequeRef, `{`)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("bad dishonour body = %d %s", bad.Code, bad.Body)
+	}
+	unavailable := NewChequeHandler(NewChequeService(ChequeDeps{}))
+	rec = serveChequeDishonour(actorCtx, unavailable, chequeRef, `{"reason":`+`"`+chequeTestReason+`"}`)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unavailable dishonour = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func serveChequeDishonour(ctx context.Context, h http.Handler,
+	reference, body string,
+) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost,
+		tillPath(ChequeDishonourPath, chequePathParam, reference), strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestChequeDishonourClearedReportsProblemAndReversesOnce(t *testing.T) {
+	t.Parallel()
+	st, pack, c := counterPaymentTestRuntime(t)
+	_, session := openCounterSession(t, st, pack, c)
+	_, counterHandler := counterPaymentTestService(t, st, pack, c)
+	reference := counterReferenceFor(t, pack, 1)
+	payment := recordCounterCheque(t, counterHandler, session.Reference, reference)
+	chequeSvc := NewChequeService(ChequeDeps{Store: st, Pack: pack, Clock: c})
+	cheque := depositedChequeView(t, chequeSvc, payment.Reference, reference)
+	line := StatementLine{
+		ID: 1, Kind: "statement", EntryReference: "DEP-1", ValueOn: prefYesterday,
+		AmountMinor: 50000, CreditorReference: reference,
+	}
+	runChequeBankLineJob(t, st, pack, c, chequeLineReader{lines: []StatementLine{line}})
+	assertClearedCheque(t, chequeSvc, cheque)
+	view, err := chequeSvc.Dishonour(t.Context(), chequeOfficerActor(), chequeTestDishonour,
+		cheque.Reference, ChequeDishonourRequest{Reason: chequeStoppedReason})
+	if err != nil || view.State != string(ChequeStateDishonoured) ||
+		view.Reason != chequeStoppedReason || view.Revision != 4 {
+		t.Fatalf("dishonoured cheque = %+v, %v", view, err)
+	}
+	part := payment.Reference + "-1"
+	if state := paymentState(t, st, payment.Reference); state != PaymentStateReturnReported {
+		t.Fatalf("payment state = %q, want return_reported", state)
+	}
+	assertClearedDishonourReport(t, st, payment.Reference, part)
+	if got := paymentsOutboxCount(t, st, ChequeDishonouredType, cheque.Reference); got != 1 {
+		t.Fatalf("cheque dishonoured events = %d, want 1", got)
+	}
+	assertClearedChequeReversedOnce(t, st, pack, c, payment.Reference, part)
+	assertChequeHistory(t, st, cheque.Reference,
+		[]string{chequeReceivedAction, chequeDepositedAction, chequeClearedAction, chequeDishonouredAction})
+}
+
+func paymentState(t *testing.T, st *Store, reference string) string {
+	t.Helper()
+	var state string
+	if err := st.QueryRow(t.Context(), `SELECT state FROM payments.payment
+		WHERE reference = $1`, reference).Scan(&state); err != nil {
+		t.Fatal(err)
+	}
+	return state
+}
+
+func assertClearedDishonourReport(t *testing.T, st *Store, payment, part string) {
+	t.Helper()
+	if got := reportCount(t, st, payment); got != 1 {
+		t.Fatalf("problem reports = %d, want 1", got)
+	}
+	if got := instructionCountFor(t, st, paymentProblemReportedAction, part); got != 1 {
+		t.Fatalf("problem instructions = %d, want 1", got)
+	}
+	var class, source, state string
+	err := st.QueryRow(t.Context(), `SELECT class, source_party, state FROM `+
+		paymentProblemTable+` WHERE payment_reference = $1`, payment).
+		Scan(&class, &source, &state)
+	if err != nil || class != PaymentProblemClassDishonoured ||
+		source != PaymentProblemSourceTaxpayer || state != paymentProblemStateReported {
+		t.Fatalf("problem report = %s/%s/%s, %v", class, source, state, err)
+	}
+}
+
+func assertClearedChequeReversedOnce(t *testing.T, st *Store, pack *countrypack.Pack,
+	c clock.Clock, payment, part string,
+) {
+	t.Helper()
+	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
+	event := reversedProblemEvent(part)
+	consumeOutcome(t, consumer, event)
+	if state := paymentState(t, st, payment); state != PaymentStateReversed {
+		t.Fatalf("reversed payment state = %q", state)
+	}
+	if got := outboxCount(t, st, PaymentReturnNotifiedType, payment); got != 1 {
+		t.Fatalf("return notices = %d, want 1", got)
+	}
+	consumeOutcome(t, consumer, event)
+	if got := outboxCount(t, st, PaymentReturnNotifiedType, payment); got != 1 {
+		t.Fatalf("return notices after replay = %d, want 1", got)
+	}
+}
+
+func chequePersonalBody(session, reference, drawer, kind, number string) string {
+	return fmt.Sprintf(`{"session":%q,"mode":"cheque","amount":%q,"reference":%q,`+
+		`"drawer":%q,"drawer_bank":%q,"cheque_number":%q,"kind":%q,"maturity_day":%q}`,
+		session, chequeTestAmount, reference, drawer, chequeTestDrawerBank,
+		number, kind, chequeTestMaturity)
+}
+
+func recordChequeForBlock(t *testing.T, h http.Handler, session string,
+	pack *countrypack.Pack, number int, drawer, kind string,
+) CounterPayment {
+	t.Helper()
+	body := chequePersonalBody(session, counterReferenceFor(t, pack, int64(number)),
+		drawer, kind, fmt.Sprintf("%06d", number))
+	rec := tillRequest(t, h, tillCashier(tillCashierID), http.MethodPost, CounterPaymentsPath, body)
+	return decodeCounterPayment(t, rec)
+}
+
+func TestChequeDishonourLimitBlocksPersonalChequeAndAcceptsBankCheque(t *testing.T) {
+	t.Parallel()
+	st, pack, c := counterPaymentTestRuntime(t)
+	_, session := openCounterSession(t, st, pack, c)
+	_, h := counterPaymentTestService(t, st, pack, c)
+	chequeSvc := NewChequeService(ChequeDeps{Store: st, Pack: pack, Clock: c})
+	for i := 1; i <= 3; i++ {
+		payment := recordChequeForBlock(t, h, session.Reference, pack, i,
+			chequeBlockDrawer, "personal")
+		chequeRef := latestChequeReference(t, st, payment.Reference)
+		if _, err := chequeSvc.Dishonour(t.Context(), chequeOfficerActor(), chequeTestDishonour,
+			chequeRef, ChequeDishonourRequest{Reason: chequeTestReason}); err != nil {
+			t.Fatalf("dishonour %d: %v", i, err)
+		}
+	}
+	blocked := tillRequest(t, h, tillCashier(tillCashierID), http.MethodPost,
+		CounterPaymentsPath, chequePersonalBody(session.Reference,
+			counterReferenceFor(t, pack, 4), chequeBlockDrawer, "personal", "000004"))
+	assertTillProblem(t, blocked, http.StatusConflict, string(domain.ReasonChequeBlocked),
+		counterPaymentModePointer)
+	if got := counterPaymentCount(t, st, `SELECT count(*) FROM payments.payment`); got != 3 {
+		t.Fatalf("payments after blocked cheque = %d, want 3", got)
+	}
+	bank := recordChequeForBlock(t, h, session.Reference, pack, 5,
+		chequeBlockDrawer, "bank")
+	if bank.State != PaymentStateReceived {
+		t.Fatalf("bank cheque payment = %+v", bank)
 	}
 }
