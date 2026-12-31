@@ -90,11 +90,11 @@ func runBankJob(t *testing.T, jobs *JobService, label string) {
 	}
 }
 
-func setOrderState(t *testing.T, st *Store, reference, state string) {
+func markOrderPaid(t *testing.T, st *Store) {
 	t.Helper()
 	if _, err := st.Exec(t.Context(), `UPDATE payments.payment_order
-		SET state = $2 WHERE reference = $1`, reference, state); err != nil {
-		t.Fatalf("set order %s state: %v", reference, err)
+		SET state = $2 WHERE reference = $1`, clearTestPayRef, PaymentOrderStatePaid); err != nil {
+		t.Fatalf("set order %s paid: %v", clearTestPayRef, err)
 	}
 }
 
@@ -165,6 +165,7 @@ func TestBankReturnReportsProblemAndIsIdempotent(t *testing.T) {
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateReturnReported)
 	assertProblemReports(t, st, cleared.Reference, []string{part.Reference})
 	assertProblemOutbox(t, st, part.Reference, 1)
+	assertProblemOutboxLine(t, st, part.Reference, fmt.Sprintf("%d", problemTestReturnLine))
 	assertInstructionState(t, st, part.Reference, InstructionStateSent)
 	if got := paymentCount(t, st, `SELECT count(*) FROM history_record
 		WHERE target = $1 AND action = $2`, cleared.Reference, paymentReturnReportedAction); got != 1 {
@@ -214,6 +215,34 @@ func assertProblemOutbox(t *testing.T, st *Store, part string, want int) {
 	}
 }
 
+func assertProblemOutboxLine(t *testing.T, st *Store, part, line string) {
+	t.Helper()
+	var version int
+	var gotLine string
+	err := st.QueryRow(t.Context(), `SELECT (data->>'schema_version')::int,
+		coalesce(data->>'statement_line_reference', '')
+		FROM payments.outbox WHERE event_type = $1 AND subject = $2`,
+		paymentcontract.TypePrefix+problemTestProblemEventAction, part).Scan(&version, &gotLine)
+	if err != nil || version != 2 || gotLine != line {
+		t.Fatalf("problem outbox schema = version %d line %q, want version 2 line %q, %v",
+			version, gotLine, line, err)
+	}
+}
+
+func assertManualProblemOutboxV1(t *testing.T, st *Store, part string) {
+	t.Helper()
+	var version int
+	var line string
+	err := st.QueryRow(t.Context(), `SELECT (data->>'schema_version')::int,
+		coalesce(data->>'statement_line_reference', '')
+		FROM payments.outbox WHERE event_type = $1 AND subject = $2`,
+		paymentcontract.TypePrefix+problemTestProblemEventAction, part).Scan(&version, &line)
+	if err != nil || version != 1 || line != "" {
+		t.Fatalf("manual problem outbox schema = version %d line %q, want version 1 without line, %v",
+			version, line, err)
+	}
+}
+
 func assertInstructionState(t *testing.T, st *Store, reference, want string) {
 	t.Helper()
 	var state string
@@ -243,7 +272,7 @@ func TestBankReturnTwoPartsReversesOnlyWhenAllReversed(t *testing.T) {
 	if len(cleared.Parts) != 2 {
 		t.Fatalf("cleared parts = %+v", cleared.Parts)
 	}
-	setOrderState(t, st, clearTestPayRef, PaymentOrderStatePaid)
+	markOrderPaid(t, st)
 	reader := &returnTestReader{account: paymentTestBank,
 		lines: []StatementLine{returnStatementLine(problemTestReturnLine, clearTestBank)}}
 	jobs := problemTestJobs(t, st, pack, c, reader)
@@ -251,6 +280,9 @@ func TestBankReturnTwoPartsReversesOnlyWhenAllReversed(t *testing.T) {
 	parts := []string{cleared.Parts[0].Reference, cleared.Parts[1].Reference}
 	assertPaymentStoredState(t, st, cleared.Reference, PaymentStateReturnReported)
 	assertProblemReports(t, st, cleared.Reference, parts)
+	for _, part := range parts {
+		assertProblemOutboxLine(t, st, part, fmt.Sprintf("%d", problemTestReturnLine))
+	}
 	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
 	consumeOutcome(t, consumer, reversedProblemEvent(parts[0]))
 	if got := reportState(t, st, parts[0]); got != paymentProblemStateReversed {
@@ -309,7 +341,7 @@ func TestPaymentReversedReopensSingleOrderAndNotifiesOnce(t *testing.T) {
 		Currency: pack.Currency, AmountMinor: 12525,
 	})
 	_, cleared := clearTestPayment(t, svc, paymentTestAmount, clearTestPayRef)
-	setOrderState(t, st, clearTestPayRef, PaymentOrderStatePaid)
+	markOrderPaid(t, st)
 	reader := &returnTestReader{account: paymentTestBank,
 		lines: []StatementLine{returnStatementLine(problemTestReturnLine, clearTestBank)}}
 	runBankJob(t, problemTestJobs(t, st, pack, c, reader), "return")
@@ -325,6 +357,61 @@ func TestPaymentReversedReopensSingleOrderAndNotifiesOnce(t *testing.T) {
 	assertReturnNotice(t, st, cleared.Reference, 1)
 }
 
+func TestPaymentReversedReopensOrderFromLatestSettlementFact(t *testing.T) {
+	t.Parallel()
+	st := openHistoryStore(t)
+	svc, pack, c := problemTestService(t, st)
+	insertClearTestOrder(t, st, clearTestOrderSpec{
+		Reference: clearTestPayRef, Kind: PaymentOrderKindLiability,
+		Liability: clearTestLiability, Account: clearTestAccount,
+		Registration: clearTestRegistration, TaxType: clearTestTaxType,
+		Currency: pack.Currency, AmountMinor: 12525,
+	})
+	_, cleared := clearTestPayment(t, svc, paymentTestAmount, clearTestPayRef)
+	markOrderPaid(t, st)
+	if _, err := st.Exec(t.Context(), `UPDATE payments.payment_order
+		SET amount_minor=0, open_by_component='{}'::jsonb WHERE reference=$1`, clearTestPayRef); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec(t.Context(), `INSERT INTO payments.liability_fact
+		(liability_reference, account_reference, registration_reference, tax_type,
+		 currency, origin, period_start, period_end, due_date, settlement,
+		 open_by_component, revision)
+		VALUES ($1,$2,$3,$4,$5,'return','2026-01-01','2026-02-01','2026-02-25',
+		 'open','{"TAXLB":"125.25"}',3)`,
+		clearTestLiability, clearTestAccount, clearTestRegistration, clearTestTaxType, pack.Currency); err != nil {
+		t.Fatal(err)
+	}
+	reader := &returnTestReader{account: paymentTestBank,
+		lines: []StatementLine{returnStatementLine(problemTestReturnLine, clearTestBank)}}
+	runBankJob(t, problemTestJobs(t, st, pack, c, reader), "return")
+	consumer := NewPaymentOutcomeConsumer(st, pack, c, nil, nil)
+	consumeOutcome(t, consumer, reversedProblemEvent(cleared.Parts[0].Reference))
+	var state, open string
+	var amount int64
+	var accountRevision, revision int
+	err := st.QueryRow(t.Context(), `SELECT state, amount_minor, open_by_component->>'TAXLB',
+		account_revision, revision FROM payments.payment_order WHERE reference=$1`, clearTestPayRef).
+		Scan(&state, &amount, &open, &accountRevision, &revision)
+	if err != nil || state != PaymentOrderStateIssued || amount != 12525 || open != "125.25" ||
+		accountRevision != 3 || revision != 2 {
+		t.Fatalf("reopened order = %s/%d/%s account=%d revision=%d, %v",
+			state, amount, open, accountRevision, revision, err)
+	}
+}
+
+func TestReopenOrderSkipsMissingReferencesAndNonLiabilityOrders(t *testing.T) {
+	t.Parallel()
+	if err := reopenPaymentOrders(t.Context(), nil, nil, nil, problemReportCommand{}, " "); err != nil {
+		t.Fatalf("blank order reference = %v", err)
+	}
+	order := storedPaymentOrder{Reference: "RF-ORDER", State: PaymentOrderStatePaid}
+	got, changed, err := reopenOrderFromStoredFact(t.Context(), nil, order, nil, historyInstant)
+	if err != nil || changed || got.Reference != order.Reference || got.State != order.State {
+		t.Fatalf("non-liability reopen = %+v, %t, %v", got, changed, err)
+	}
+}
+
 func TestPaymentProblemClosedWithoutReversalClearsPayment(t *testing.T) {
 	t.Parallel()
 	st := openHistoryStore(t)
@@ -336,7 +423,7 @@ func TestPaymentProblemClosedWithoutReversalClearsPayment(t *testing.T) {
 		Currency: pack.Currency, AmountMinor: 12525,
 	})
 	_, cleared := clearTestPayment(t, svc, paymentTestAmount, clearTestPayRef)
-	setOrderState(t, st, clearTestPayRef, PaymentOrderStatePaid)
+	markOrderPaid(t, st)
 	reader := &returnTestReader{account: paymentTestBank,
 		lines: []StatementLine{returnStatementLine(problemTestReturnLine, clearTestBank)}}
 	runBankJob(t, problemTestJobs(t, st, pack, c, reader), "return")
@@ -389,6 +476,7 @@ func TestManualProblemReportEndpoint(t *testing.T) {
 	assertProblemReports(t, st, cleared.Reference, []string{part})
 	assertInstructionState(t, st, part, InstructionStateSent)
 	assertProblemOutbox(t, st, part, 1)
+	assertManualProblemOutboxV1(t, st, part)
 	assertManualReportRefusals(t, st, svc, handler)
 }
 
@@ -708,7 +796,7 @@ func assertProblemInstructionConflict(t *testing.T, st *Store, svc *PaymentServi
 	t.Helper()
 	conflict := clearedEntryPayment(t, svc, "E-TX-CONFLICT")
 	part := conflict.Parts[0].Reference
-	payload := problemReportPayload(part, PaymentProblemClassDishonoured, "authority")
+	payload := problemReportPayload(part, PaymentProblemClassDishonoured, "authority", "")
 	appendInstructionInTx(t.Context(), t, st, historyInstant, InstructionRequest{
 		Message: paymentProblemReportedAction, Reference: part, Payload: payload,
 	})
