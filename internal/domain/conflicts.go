@@ -267,6 +267,8 @@ const (
 	ReasonOperatorLicenceExpired    Code = "operator_licence_expired"
 	ReasonOperatorBondExpired       Code = "operator_bond_expired"
 	ReasonBatchAlreadyLoaded        Code = "batch_already_loaded"
+	ReasonBatchAlreadyReleased      Code = "batch_already_released"
+	ReasonDigestMismatch            Code = "digest_mismatch"
 	ReasonWorkInFlight              Code = "work_in_flight"
 	ReasonFamilyAlreadyReal         Code = "family_already_real"
 	ReasonFamilyNotSwitched         Code = "family_not_switched"
@@ -294,6 +296,8 @@ const (
 	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 	ReasonOperatorCannotValidate  Code = "operator_cannot_validate"
 	ReasonPreparerIsApprover      Code = "preparer_is_approver"
+	ReasonPreparerIsReleaser      Code = "preparer_is_releaser"
+	ReasonApproverIsReleaser      Code = "approver_is_releaser"
 
 	// Payment reference lookup and bank initiation.
 	ReasonChannelNotInEffect      Code = "channel_not_in_effect"
@@ -388,6 +392,7 @@ func AllConflictReasons() []Code {
 		ReasonPaymentReferenceConflict, ReasonPaymentAlreadyCleared, ReasonReceiptNotReady,
 		ReasonPaymentNotCleared, ReasonBackfillIncomplete,
 		ReasonPaymentReferenceExpired, ReasonOrderClosed, ReasonChannelNotInEffect,
+		ReasonBatchAlreadyReleased, ReasonDigestMismatch,
 	}
 }
 
@@ -399,6 +404,6 @@ func AllForbiddenReasons() []Code {
 		ReasonFamilySwitched, ReasonMakerIsApprover, ReasonApproverIsFunder, ReasonRoleNotInBand,
 		ReasonApprovalLevelMissing, ReasonOwnerOnly,
 		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate,
-		ReasonPreparerIsApprover,
+		ReasonPreparerIsApprover, ReasonPreparerIsReleaser, ReasonApproverIsReleaser,
 		ReasonSignatureInvalid, ReasonCallbackReplayed}
 }

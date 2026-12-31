@@ -492,6 +492,8 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `payment_already_cleared`
 - `payment_not_cleared`
 - `receipt_not_ready`
+- `batch_already_released`
+- `digest_mismatch`
 - `backfill_incomplete`
 - `journal_lock_active`
 - `statement_already_loaded`
@@ -717,6 +719,8 @@ is the `ForbiddenReason` enum in `openapi.yaml`):
 - `supervisor_is_cashier`
 - `operator_cannot_validate`
 - `preparer_is_approver`
+- `preparer_is_releaser`
+- `approver_is_releaser`
 - `signature_invalid`
 - `callback_replayed`
 
@@ -893,6 +897,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payout-batches/{batch}` | `get_api_v1_payout_batches_batch` |
 | GET | `/api/v1/payout-batches/{batch}/file` | `get_api_v1_payout_batches_batch_file` |
 | POST | `/api/v1/payout-batches/{batch}/withdrawal` | `post_api_v1_payout_batches_batch_withdrawal` |
+| POST | `/api/v1/payout-batches/{batch}/signature` | `post_api_v1_payout_batches_batch_signature` |
+| POST | `/api/v1/payout-batches/{batch}/cancellation` | `post_api_v1_payout_batches_batch_cancellation` |
 | POST | `/api/v1/refund-circuit-breakers` | `post_api_v1_refund_circuit_breakers` |
 | GET | `/api/v1/refund-circuit-breakers` | `get_api_v1_refund_circuit_breakers` |
 | POST | `/api/v1/refund-circuit-breakers/{breaker}/lift` | `post_api_v1_refund_circuit_breakers_breaker_lift` |
@@ -2132,9 +2138,28 @@ instructions move to `withdrawn`, and its claims remain `queued` so they can
 join a later batch. Another officer receives `403` with `owner_only`, and a
 batch that is not prepared answers `409` with `invalid_state`.
 
-`GET /api/v1/payout-batches/{batch}` returns one prepared or withdrawn batch
-with its instructions. A caller without the release payout role receives
-`403` with `role_missing`; an unknown batch receives `404`.
+A second treasury officer with `release_payout` releases a prepared batch with
+`POST /api/v1/payout-batches/{batch}/signature`. The stored file's SHA-256
+digest is recomputed and compared with the stored digest; a mismatch answers
+`409` with `digest_mismatch` and nothing is signed or handed over. The preparer
+receives `403` with `preparer_is_releaser`, and an officer who made or approved
+any claim in the batch receives `403` with `approver_is_releaser`. Release
+signs the frozen file, stores the signature and `signing_key_id` with the
+batch, moves the batch to `released` and its instructions to `sent`, and
+commits one pending channel handoff in the same transaction. The handoff is
+repeated until the channel confirms the message id; repeating a handoff does
+not create a second copy. A batch already released answers `409` with
+`batch_already_released`.
+
+A treasury officer with `release_payout` cancels a prepared batch with
+`POST /api/v1/payout-batches/{batch}/cancellation`. The batch moves to
+`cancelled` and its instructions to `withdrawn`, so its claims can join a
+later batch. A released batch answers `409` with `batch_already_released`, and
+another non-prepared state answers `409` with `invalid_state`.
+
+`GET /api/v1/payout-batches/{batch}` returns one prepared, withdrawn, released
+or cancelled batch with its instructions. A caller without the release payout
+role receives `403` with `role_missing`; an unknown batch receives `404`.
 
 `GET /api/v1/payout-batches/{batch}/file` returns the stored payment file bytes
 with `Content-Type: application/xml; charset=utf-8`. The `X-Content-SHA256`

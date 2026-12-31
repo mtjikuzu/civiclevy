@@ -21,18 +21,23 @@ const payoutBatchUniqueLiveClaim = "payout_instruction_live_claim_idx"
 
 // PayoutBatchDeps are the dependencies for the payout batch service.
 type PayoutBatchDeps struct {
-	Store  *Store
-	Pack   *countrypack.Pack
-	Clock  clock.Clock
-	Writer *audit.Writer
+	Store   *Store
+	Pack    *countrypack.Pack
+	Clock   clock.Clock
+	Writer  *audit.Writer
+	Signer  PayoutSigner
+	Channel PayoutChannel
 }
 
-// PayoutBatchService prepares, reads and withdraws payout batches.
+// PayoutBatchService prepares, reads, withdraws, releases and cancels payout
+// batches and repeats pending channel handoffs.
 type PayoutBatchService struct {
-	store  *Store
-	pack   *countrypack.Pack
-	clock  clock.Clock
-	writer *audit.Writer
+	store   *Store
+	pack    *countrypack.Pack
+	clock   clock.Clock
+	writer  *audit.Writer
+	signer  PayoutSigner
+	channel PayoutChannel
 }
 
 // NewPayoutBatchService builds the payout batch service.
@@ -43,11 +48,22 @@ func NewPayoutBatchService(deps PayoutBatchDeps) *PayoutBatchService {
 	}
 	return &PayoutBatchService{
 		store: deps.Store, pack: deps.Pack, clock: deps.Clock, writer: writer,
+		signer: deps.Signer, channel: deps.Channel,
 	}
 }
 
 func (s *PayoutBatchService) available() error {
 	if s == nil || s.store == nil || s.pack == nil || s.clock == nil || s.writer == nil {
+		return domain.ErrUnavailable
+	}
+	return nil
+}
+
+func (s *PayoutBatchService) releaseAvailable() error {
+	if err := s.available(); err != nil {
+		return err
+	}
+	if s.signer == nil || s.channel == nil {
 		return domain.ErrUnavailable
 	}
 	return nil
@@ -447,22 +463,13 @@ func (s *PayoutBatchService) writeWithdrawnHistory(ctx context.Context, tx pgx.T
 		fields: []string{payoutBatchStateField, payoutBatchWithdrawnByField,
 			payoutBatchWithdrawnAtField, payoutBatchRevisionField},
 	}
-	if err := WriteHistory(ctx, tx, s.writer,
-		payoutBatchRecord(withdrawn, s.pack, &before, after)); err != nil {
-		return err
-	}
 	released := payoutHistoryInput{
 		action: payoutInstructionGoneAction, actor: actor, requestID: requestID,
 		previousState: PayoutInstructionStateQueued, fields: []string{payoutBatchStateField},
 	}
-	for i, instruction := range after.Instructions {
-		previous := before.Instructions[i]
-		change := payoutInstructionRecord(released, s.pack, after.Reference, &previous, instruction)
-		if err := WriteHistory(ctx, tx, s.writer, change); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.writeTransitionHistory(ctx, tx, payoutTransitionHistory{
+		before: before, after: after, batch: withdrawn, instruction: released,
+	})
 }
 
 const (

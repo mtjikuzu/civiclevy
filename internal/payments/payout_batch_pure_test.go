@@ -151,7 +151,7 @@ func TestPayoutBatchInstructionViewValidatesRow(t *testing.T) {
 		{"blank claim", func(r *storedPayoutInstruction) { r.ClaimReference = " " }},
 		{"blank account", func(r *storedPayoutInstruction) { r.PayoutAccountReference = "" }},
 		{"blank end to end", func(r *storedPayoutInstruction) { r.EndToEndID = "" }},
-		{"bad state", func(r *storedPayoutInstruction) { r.State = "sent" }},
+		{"bad state", func(r *storedPayoutInstruction) { r.State = "paid" }},
 		{"zero amount", func(r *storedPayoutInstruction) { r.AmountMinor = 0 }},
 	} {
 		bad := row

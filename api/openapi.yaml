@@ -85,6 +85,8 @@ info:
     - `payment_already_cleared`
     - `payment_not_cleared`
     - `receipt_not_ready`
+    - `batch_already_released`
+    - `digest_mismatch`
     - `till_already_open`
     - `cashier_has_open_till`
     - `till_not_open`
@@ -7831,7 +7833,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
       requestBody:
         required: true
         content:
@@ -7875,7 +7877,7 @@ paths:
       operationId: get_api_v1_payout_batches_batch
       tags: [Payments]
       summary: Read a payout batch
-      description: Returns one prepared or withdrawn payout batch with its queued or withdrawn instructions. A caller without the release payout role receives 403 role_missing and an unknown batch receives 404.
+      description: Returns one prepared, withdrawn, released or cancelled payout batch with its queued, withdrawn or sent instructions. A caller without the release payout role receives 403 role_missing and an unknown batch receives 404.
       parameters:
         - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
       x-access-policy:
@@ -7884,7 +7886,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
       responses:
         '200':
           description: Payout batch with instructions
@@ -7929,7 +7931,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
       responses:
         '200':
           description: Payout batch withdrawn
@@ -7962,6 +7964,104 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-batches/{batch}/signature:
+    post:
+      operationId: post_api_v1_payout_batches_batch_signature
+      tags: [Payments]
+      summary: Release and sign a prepared payout batch
+      description: A second treasury officer with release_payout releases a prepared batch. The stored payment file digest is recomputed and compared with the stored digest; a mismatch answers 409 digest_mismatch and hands nothing over. The preparer receives 403 preparer_is_releaser, and an officer who made or approved any claim in the batch receives 403 approver_is_releaser. A batch already released answers 409 batch_already_released and another state answers 409 invalid_state. Release stores the Ed25519 signature and signing key id with the batch, marks its instructions sent and commits one pending channel handoff in the same transaction. The channel handoff is repeated until the channel confirms the message. A missing batch answers 404 and a caller without the release payout role receives 403 role_missing.
+      parameters:
+        - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
+      responses:
+        '200':
+          description: Payout batch released
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutBatch' }
+              example:
+                reference: PBT-1
+                state: released
+                currency: example
+                total: '12500.00'
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                instruction_count: 1
+                control_sum: '12500.00'
+                prepared_by: principal-treasury-officer
+                prepared_at: '2026-12-15T12:00:00Z'
+                released_by: principal-treasury-second
+                released_at: '2026-12-15T12:05:00Z'
+                signature: '7369676e6174757265'
+                signing_key_id: example-payout-key
+                revision: 2
+                instructions:
+                  - line_number: 1
+                    claim_reference: RFC-1
+                    payout_account_reference: payout-example1234
+                    end_to_end_id: RFC-1
+                    amount: '12500.00'
+                    state: sent
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payout-batches/{batch}/cancellation:
+    post:
+      operationId: post_api_v1_payout_batches_batch_cancellation
+      tags: [Payments]
+      summary: Cancel a prepared payout batch
+      description: A treasury officer with release_payout cancels a prepared payout batch before release. The batch moves to cancelled, its instructions move to withdrawn and its claims can join a later batch. A released batch answers 409 batch_already_released, another non-prepared state answers 409 invalid_state, a missing batch answers 404 and a caller without the release payout role receives 403 role_missing.
+      parameters:
+        - { name: batch, in: path, required: true, schema: { type: string }, example: PBT-1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
+      responses:
+        '200':
+          description: Payout batch cancelled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PayoutBatch' }
+              example:
+                reference: PBT-1
+                state: cancelled
+                currency: example
+                total: '12500.00'
+                file_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+                instruction_count: 1
+                control_sum: '12500.00'
+                prepared_by: principal-treasury-officer
+                prepared_at: '2026-12-15T12:00:00Z'
+                cancelled_by: principal-treasury-second
+                cancelled_at: '2026-12-15T12:05:00Z'
+                revision: 2
+                instructions:
+                  - line_number: 1
+                    claim_reference: RFC-1
+                    payout_account_reference: payout-example1234
+                    end_to_end_id: RFC-1
+                    amount: '12500.00'
+                    state: withdrawn
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payout-batches/{batch}/file:
     get:
       operationId: get_api_v1_payout_batches_batch_file
@@ -7976,7 +8076,7 @@ paths:
         office: none
         separation_of_duties: false
         requires_principal: true
-        description: A treasury officer with release_payout prepares, reads and withdraws payout batches.
+        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
       responses:
         '200':
           description: Stored payout payment file
@@ -20924,14 +21024,14 @@ components:
         payout_account_reference: {type: string}
         end_to_end_id: {type: string, description: End to end identifier derived from the claim reference.}
         amount: {type: string, description: Payable residual amount in the batch currency.}
-        state: {type: string, enum: [queued, withdrawn]}
+        state: {type: string, enum: [queued, withdrawn, sent]}
     PayoutBatch:
       type: object
       additionalProperties: false
       required: [reference, state, currency, total, file_sha256, instruction_count, control_sum, prepared_by, prepared_at, revision, instructions]
       properties:
         reference: {type: string}
-        state: {type: string, enum: [prepared, withdrawn]}
+        state: {type: string, enum: [prepared, withdrawn, released, cancelled]}
         currency: {type: string}
         total: {type: string, description: Sum of the instruction amounts.}
         file_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 digest of the stored payment file.}
@@ -20939,6 +21039,12 @@ components:
         control_sum: {type: string, description: Control sum of the stored payment file.}
         prepared_by: {type: string}
         prepared_at: {type: string, format: date-time}
+        released_by: {type: string}
+        released_at: {type: string, format: date-time}
+        signature: {type: string, description: Lowercase hexadecimal Ed25519 signature over the stored payment file bytes.}
+        signing_key_id: {type: string, description: Identifier of the key that produced the stored signature.}
+        cancelled_by: {type: string}
+        cancelled_at: {type: string, format: date-time}
         withdrawn_by: {type: string}
         withdrawn_at: {type: string, format: date-time}
         revision: {type: integer, minimum: 1}
@@ -22206,6 +22312,8 @@ components:
         - operator_licence_expired
         - operator_bond_expired
         - batch_already_loaded
+        - batch_already_released
+        - digest_mismatch
         - payment_reference_expired
         - order_closed
         - channel_not_in_effect
@@ -22439,6 +22547,8 @@ components:
         - supervisor_is_cashier
         - operator_cannot_validate
         - preparer_is_approver
+        - preparer_is_releaser
+        - approver_is_releaser
     Choice:
       type: object
       required: [code, label]

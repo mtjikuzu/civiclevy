@@ -563,6 +563,8 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_payout_batches", "get_api_v1_payout_batches_batch",
 		"post_api_v1_payout_batches_batch_withdrawal",
 		"get_api_v1_payout_batches_batch_file",
+		"post_api_v1_payout_batches_batch_signature",
+		"post_api_v1_payout_batches_batch_cancellation",
 		"post_api_v1_refund_circuit_breakers", "get_api_v1_refund_circuit_breakers",
 		"post_api_v1_refund_circuit_breakers_breaker_lift",
 		"post_api_v1_refund_circuit_breakers_breaker_lift_decision",
@@ -1285,9 +1287,11 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 	})
 	assertEnum(t, spec, "PayoutBatch", "state", []string{
 		paymentsmodule.PayoutBatchStatePrepared, paymentsmodule.PayoutBatchStateWithdrawn,
+		paymentsmodule.PayoutBatchStateReleased, paymentsmodule.PayoutBatchStateCancelled,
 	})
 	assertEnum(t, spec, "PayoutInstruction", "state", []string{
 		paymentsmodule.PayoutInstructionStateQueued, paymentsmodule.PayoutInstructionStateWithdrawn,
+		paymentsmodule.PayoutInstructionStateSent,
 	})
 	assertEnum(t, spec, "RefundInformationRequest", "state", []string{
 		paymentsmodule.RefundInformationRequestStateOpen,

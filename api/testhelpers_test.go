@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -148,8 +149,20 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		paymentsmodule.RefundFundingDeps{Store: paymentsStore, Pack: pack, Clock: c}))
 	circuitBreakers := paymentsmodule.NewCircuitBreakerHandler(paymentsmodule.NewCircuitBreakerService(
 		paymentsmodule.CircuitBreakerDeps{Store: paymentsStore, Pack: pack, Clock: c}))
+	payoutSigner, err := wiring.NewSoftwarePayoutSigner("payout-test-key",
+		make([]byte, ed25519.SeedSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payoutChannel, err := wiring.NewFilePayoutChannel(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	payoutBatches := paymentsmodule.NewPayoutBatchHandler(paymentsmodule.NewPayoutBatchService(
-		paymentsmodule.PayoutBatchDeps{Store: paymentsStore, Pack: pack, Clock: c}))
+		paymentsmodule.PayoutBatchDeps{
+			Store: paymentsStore, Pack: pack, Clock: c,
+			Signer: payoutSigner, Channel: payoutChannel,
+		}))
 	touristClaims := paymentsmodule.NewTouristClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	touristBatches := paymentsmodule.NewTouristClaimBatchHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	borderChecks := paymentsmodule.NewBorderCheckHandler(paymentsStore, pack, c)
@@ -284,6 +297,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PayoutBatchPath, payoutBatches),
 		server.WithRoute(paymentsmodule.PayoutBatchWithdrawalPath, payoutBatches),
 		server.WithRoute(paymentsmodule.PayoutBatchFilePath, payoutBatches),
+		server.WithRoute(paymentsmodule.PayoutBatchSignaturePath, payoutBatches),
+		server.WithRoute(paymentsmodule.PayoutBatchCancellationPath, payoutBatches),
 		server.WithRoute(paymentsmodule.TouristClaimsPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimBatchesPath, touristBatches),

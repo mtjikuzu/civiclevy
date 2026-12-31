@@ -10,14 +10,15 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
-const payoutBatchAccessDescription = "A treasury officer with release_payout prepares, reads and withdraws payout batches."
+const payoutBatchAccessDescription = "A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches."
 
 type payoutBatchHandler struct {
 	svc    *PayoutBatchService
 	access httproute.Access
 }
 
-// NewPayoutBatchHandler exposes payout batch preparation, reads and withdrawal.
+// NewPayoutBatchHandler exposes payout batch preparation, reads, withdrawal,
+// release and cancellation.
 func NewPayoutBatchHandler(svc *PayoutBatchService) http.Handler {
 	access := httproute.Access{
 		Roles: payoutBatchRoles(svc), Ownership: accessNone, Office: accessNone,
@@ -30,6 +31,10 @@ func NewPayoutBatchHandler(svc *PayoutBatchService) http.Handler {
 	mux.Handle(PayoutBatchWithdrawalPath, h.guard(http.MethodPost, h.withdraw),
 		httproute.POST(access))
 	mux.Handle(PayoutBatchFilePath, h.guard(http.MethodGet, h.file), httproute.GET(access))
+	mux.Handle(PayoutBatchSignaturePath, h.guard(http.MethodPost, h.release),
+		httproute.POST(access))
+	mux.Handle(PayoutBatchCancellationPath, h.guard(http.MethodPost, h.cancel),
+		httproute.POST(access))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
 	})
@@ -98,6 +103,30 @@ func (h payoutBatchHandler) withdraw(w http.ResponseWriter, r *http.Request,
 	actor auth.Principal,
 ) {
 	batch, err := h.svc.Withdraw(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("batch"))
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, batch)
+}
+
+func (h payoutBatchHandler) release(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal,
+) {
+	batch, err := h.svc.Release(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("batch"))
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, batch)
+}
+
+func (h payoutBatchHandler) cancel(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal,
+) {
+	batch, err := h.svc.Cancel(r.Context(), actor, api.RequestID(r.Context()),
 		r.PathValue("batch"))
 	if err != nil {
 		writePaymentError(w, r, err)

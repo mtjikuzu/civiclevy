@@ -31,6 +31,7 @@ func newRefundFundingEnv(t *testing.T) (*testEnv, string) {
 		"refund-officer":        {ID: "principal-refund-officer", Roles: []auth.Role{paymentsmodule.RoleRefundOfficer}},
 		"refund-approver":       {ID: "principal-refund-approver", Roles: []auth.Role{paymentsmodule.RoleRefundApprover}},
 		fundingAPITreasuryToken: {ID: "principal-treasury-officer", Roles: []auth.Role{fundingAPITreasuryRole}},
+		"treasury-second":       {ID: "principal-treasury-second", Roles: []auth.Role{fundingAPITreasuryRole}},
 	})
 	seedPaymentTaxpayer(t, env)
 	payout := createPayoutForHistory(t, env, "PAYOUT000001")

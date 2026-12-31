@@ -61,6 +61,7 @@ func Registrations() []JobRegistration {
 		{Kind: JobEnrichmentTimeout, Trigger: TriggerHourly},
 		{Kind: JobProviderSettlementWatch, Trigger: TriggerDaily},
 		{Kind: JobLedgerParity, Trigger: TriggerDaily},
+		{Kind: JobPayoutHandoff, Trigger: TriggerHourly},
 	}
 }
 
@@ -105,10 +106,11 @@ func eventJobKind(eventType string) (string, bool) {
 // JobService runs the registered Payments jobs. Job bodies are added by the
 // job items that own them; registration runs them to completion without work.
 type JobService struct {
-	worker    *JobWorker
-	ledger    LedgerFacts
-	pack      *countrypack.Pack
-	BankLines *BankLineMatching
+	worker         *JobWorker
+	ledger         LedgerFacts
+	pack           *countrypack.Pack
+	BankLines      *BankLineMatching
+	PayoutHandoffs *PayoutBatchService
 }
 
 // NewJobService builds the registered Payments job runner on its bounded pool.
@@ -170,6 +172,14 @@ func (s *JobService) runTrigger(ctx context.Context, kind string, cutoff time.Ti
 		claims := refundClaims{db: s.worker.db, pack: s.pack, clock: s.worker.clock,
 			writer: audit.NewWriter(s.worker.clock)}
 		return s.worker.Run(ctx, kind, run.ID, claims.expireEnrichment)
+	}
+	if kind == JobPayoutHandoff && s.PayoutHandoffs != nil {
+		return s.worker.Run(ctx, kind, run.ID, func(ctx context.Context, _ pgx.Tx, _ JobRun) (string, error) {
+			if err := s.PayoutHandoffs.RetryHandoffs(ctx); err != nil {
+				return "", err
+			}
+			return "", nil
+		})
 	}
 	return s.worker.Run(ctx, kind, run.ID, func(context.Context, pgx.Tx, JobRun) (string, error) {
 		return "", nil
