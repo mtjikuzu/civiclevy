@@ -515,7 +515,7 @@ func tillRecord(row storedTill, actor auth.Principal, requestID, edition string)
 	return audit.HistoryRecord{
 		Target: row.Reference, TargetKind: tillTargetKind, TargetRevision: 1,
 		Action: tillCreatedAction, Actor: actor.ID, Office: string(actor.Office),
-		Outcome: audit.OutcomeSuccess, ChangedFields: []string{"office"},
+		Outcome: audit.OutcomeSuccess, ChangedFields: []string{fieldOffice},
 		Purpose: tillPurpose, BasisReference: edition,
 		Channel: channelForPaymentActor(actor), CorrelationReference: requestID,
 	}

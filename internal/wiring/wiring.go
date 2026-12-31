@@ -511,6 +511,7 @@ func Routes(pack *countrypack.Pack, services *Services) []server.Option {
 	}
 	opts = append(opts, cashOfficeRoutes(pack, services)...)
 	opts = append(opts, counterPaymentRoutes(pack, services)...)
+	opts = append(opts, depositSlipRoutes(pack, services)...)
 	opts = append(opts, agencyClaimRoutes(pack, services)...)
 	if services != nil {
 		opts = append(opts,
