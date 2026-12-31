@@ -25,6 +25,7 @@ const (
 	AccountPaymentOrdersPath = "/api/v1/taxpayer-accounts/{account}/payment-orders"
 
 	paymentOrderReadAction      = "read_account"
+	permissionReadAccount       = paymentOrderReadAction
 	paymentOrderAccessScope     = "owner_or_staff_scoped"
 	paymentOrderReadDescription = "The taxpayer owner, an agent with read_account for this tax type today, or Payments staff may read payment orders."
 	paymentOrderRoleDetail      = "the caller lacks an account read role"

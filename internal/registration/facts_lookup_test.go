@@ -140,6 +140,32 @@ func TestRegistrationDayForService(t *testing.T) {
 	}
 }
 
+func TestTaxpayersByNumberForServiceFindsTaxpayerNumbersInText(t *testing.T) {
+	t.Parallel()
+	s := newTestServer(t)
+	app := approveIndividual(t, s)
+	matches, err := s.svc.TaxpayersByNumberForService(t.Context(),
+		"Payment from TIN "+app.Taxpayer.TIN+" thanks")
+	if err != nil || len(matches) != 1 || matches[0].TaxpayerReference != app.Taxpayer.Reference ||
+		matches[0].TIN != app.Taxpayer.TIN || matches[0].Office != "A" {
+		t.Fatalf("taxpayer matches = %+v, %v", matches, err)
+	}
+	byReference, err := s.svc.TaxpayersByNumberForService(t.Context(),
+		"ref "+app.Taxpayer.Reference)
+	if err != nil || len(byReference) != 1 ||
+		byReference[0].TaxpayerReference != app.Taxpayer.Reference {
+		t.Fatalf("reference matches = %+v, %v", byReference, err)
+	}
+	empty, err := s.svc.TaxpayersByNumberForService(t.Context(), " - / . ")
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty matches = %#v, %v", empty, err)
+	}
+	none, err := s.svc.TaxpayersByNumberForService(t.Context(), "nothing relevant")
+	if err != nil || len(none) != 0 {
+		t.Fatalf("unrelated matches = %+v, %v", none, err)
+	}
+}
+
 func TestOpenClosureRefundRequestsForServiceListsOnlyUnconfirmed(t *testing.T) {
 	t.Parallel()
 	fx := newE4cFixtureWithoutBalance(t, "000000981", "Cleo", "Lake")
@@ -286,6 +312,10 @@ func TestRegistryFactLookupsRejectUnavailableInput(t *testing.T) {
 		}},
 		{"open closure refund requests", func(svc *Service, c context.Context) error {
 			_, err := svc.OpenClosureRefundRequestsForService(c)
+			return err
+		}},
+		{"taxpayer numbers", func(svc *Service, c context.Context) error {
+			_, err := svc.TaxpayersByNumberForService(c, "TP-1")
 			return err
 		}},
 	}

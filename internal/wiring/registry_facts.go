@@ -12,6 +12,7 @@ import (
 )
 
 var _ payments.RegistryFacts = (*RegistryFacts)(nil)
+var _ payments.TaxpayerNumberFacts = (*RegistryFacts)(nil)
 var _ payments.AccountHolderNamesFacts = (*RegistryFacts)(nil)
 var _ payments.RegistrationDayFacts = (*RegistryFacts)(nil)
 var _ payments.TrustedTraderFacts = (*RegistryFacts)(nil)
@@ -138,6 +139,41 @@ func paymentsAccountScope(owner domain.PrincipalID,
 			State:                   mandate.State,
 			EndedAt:                 mandate.EndedAt,
 			Revision:                mandate.Revision,
+		})
+	}
+	return out
+}
+
+type taxpayerNumberSource interface {
+	TaxpayersByNumberForService(ctx context.Context, text string) ([]registration.TaxpayerNumberMatch, error)
+}
+
+// TaxpayersByNumber returns taxpayers whose number appears in remittance text.
+func (f *RegistryFacts) TaxpayersByNumber(ctx context.Context,
+	text string,
+) ([]payments.TaxpayerNumberMatch, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := registryFactsAvailable(f, "taxpayer number"); err != nil {
+		return nil, err
+	}
+	source, ok := f.registry.(taxpayerNumberSource)
+	if !ok {
+		return nil, nil
+	}
+	matches, err := source.TaxpayersByNumberForService(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	return paymentsTaxpayerNumberMatches(matches), nil
+}
+
+func paymentsTaxpayerNumberMatches(matches []registration.TaxpayerNumberMatch) []payments.TaxpayerNumberMatch {
+	out := make([]payments.TaxpayerNumberMatch, 0, len(matches))
+	for _, match := range matches {
+		out = append(out, payments.TaxpayerNumberMatch{
+			TaxpayerReference: match.TaxpayerReference, TIN: match.TIN, Office: match.Office,
 		})
 	}
 	return out

@@ -130,6 +130,9 @@ type fakeRegistryFactsSource struct {
 	trustedTaxpayer   string
 	refunds           []registration.DeregistrationRefundRequest
 	refundsErr        error
+	numberMatches     []registration.TaxpayerNumberMatch
+	numberErr         error
+	numberText        string
 }
 
 func (f *fakeRegistryFactsSource) RegistrationSnapshotForService(_ context.Context,
@@ -185,6 +188,13 @@ func (f *fakeRegistryFactsSource) OpenClosureRefundRequestsForService(
 	_ context.Context,
 ) ([]registration.DeregistrationRefundRequest, error) {
 	return f.refunds, f.refundsErr
+}
+
+func (f *fakeRegistryFactsSource) TaxpayersByNumberForService(_ context.Context,
+	text string,
+) ([]registration.TaxpayerNumberMatch, error) {
+	f.numberText = text
+	return f.numberMatches, f.numberErr
 }
 
 func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
@@ -250,6 +260,25 @@ func TestRegistryFactsAdapterDelegatesAndMaps(t *testing.T) {
 	}
 }
 
+func TestRegistryFactsAdapterTaxpayerNumbers(t *testing.T) {
+	t.Parallel()
+	source := &fakeRegistryFactsSource{
+		numberMatches: []registration.TaxpayerNumberMatch{{
+			TaxpayerReference: "TP-1", TIN: "000000012", Office: "A",
+		}},
+	}
+	facts := NewRegistryFacts(source)
+	matches, err := facts.TaxpayersByNumber(t.Context(), "TIN 000-000-012")
+	if err != nil || !reflect.DeepEqual(matches, []payments.TaxpayerNumberMatch{{
+		TaxpayerReference: "TP-1", TIN: "000000012", Office: "A",
+	}}) || source.numberText != "TIN 000-000-012" {
+		t.Fatalf("taxpayer number matches = %+v, %v; text %q", matches, err, source.numberText)
+	}
+	if empty := paymentsTaxpayerNumberMatches(nil); empty == nil || len(empty) != 0 {
+		t.Fatalf("empty taxpayer number matches = %#v", empty)
+	}
+}
+
 func TestRegistryFactsAdapterTaxpayerKind(t *testing.T) {
 	t.Parallel()
 	source := &fakeRegistryFactsSource{taxpayerKind: "organisation"}
@@ -298,6 +327,10 @@ var registryFactLookups = []registryFactLookup{
 		_, err := f.OpenClosureRefundRequests(c)
 		return err
 	}},
+	{"taxpayer numbers", func(f *RegistryFacts, c context.Context) error {
+		_, err := f.TaxpayersByNumber(c, "TP-1")
+		return err
+	}},
 }
 
 func TestRegistryFactsAdapterRejectsUnavailableInput(t *testing.T) {
@@ -326,7 +359,7 @@ func TestRegistryFactsAdapterPropagatesSourceErrors(t *testing.T) {
 	source := &fakeRegistryFactsSource{
 		snapshotErr: sentinel, scopeErr: sentinel, vatErr: sentinel,
 		displayErr: sentinel, registrationErr: sentinel, trustedTraderErr: sentinel,
-		taxpayerKindErr: sentinel, refundsErr: sentinel,
+		taxpayerKindErr: sentinel, refundsErr: sentinel, numberErr: sentinel,
 	}
 	facts := NewRegistryFacts(source)
 	for _, lookup := range registryFactLookups {

@@ -26,6 +26,19 @@ type RegistryFacts interface {
 	OpenClosureRefundRequests(ctx context.Context) ([]ClosureRefundRequest, error)
 }
 
+// TaxpayerNumberFacts is the optional registry port Payments uses to suggest
+// taxpayers whose number appears in a bank remittance text.
+type TaxpayerNumberFacts interface {
+	TaxpayersByNumber(ctx context.Context, text string) ([]TaxpayerNumberMatch, error)
+}
+
+// TaxpayerNumberMatch is one taxpayer whose number appears in remittance text.
+type TaxpayerNumberMatch struct {
+	TaxpayerReference string
+	TIN               string
+	Office            string
+}
+
 // AccountHolderNamesFacts is the optional registry port Payments uses to
 // compare a payout account holder with the taxpayer's official names.
 type AccountHolderNamesFacts interface {

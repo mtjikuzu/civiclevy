@@ -167,6 +167,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 			Renderer:  wiring.PaymentReceiptDocumentRenderer(signer),
 			Taxpayers: wiring.PaymentReceiptTaxpayers(registryFacts),
 		}))
+	unmatchedBankLinesHandler := paymentsmodule.NewUnmatchedBankLinesHandler(paymentsStore, pack, c,
+		registryFacts)
 	planSimulations := paymentsmodule.NewPlanSimulationService(paymentsmodule.PlanSimulationDeps{
 		Pack: pack, Clock: c, Ledger: wiring.NewLedgerFacts(accountingStore, pack),
 		Filing: wiring.NewFilingFacts(filingStore), Registry: registryFacts,
@@ -304,6 +306,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 			paymentsmodule.NewPaymentChannelHandler(pack, c)),
 		server.WithRoute(paymentsmodule.PaymentReceiptPath, paymentReceiptHandler),
 		server.WithPublicRoute(paymentsmodule.PaymentReceiptVerificationPath, paymentReceiptHandler),
+		server.WithRoute(paymentsmodule.UnmatchedBankLinesPath, unmatchedBankLinesHandler),
 		server.WithRoute(paymentsmodule.PaymentOrderPath, paymentOrderHandler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, paymentOrderHandler),
 		server.WithPublicRoute(paymentsmodule.PaymentReferencePath, paymentReferenceHandler),

@@ -42,6 +42,7 @@ func TestBankCreditOrderValidity(t *testing.T) {
 		state, from, until, currency string
 		want                         domain.Code
 	}{
+		{PaymentOrderStateExpired, "", "", pack.Currency, domain.ReasonPaymentReferenceExpired},
 		{PaymentOrderStateCancelled, "", "", pack.Currency, domain.ReasonOrderClosed},
 		{PaymentOrderStatePartPaid, prefToday, prefTomorrow, pack.Currency, ""},
 		{PaymentOrderStateIssued, "", prefToday, pack.Currency, domain.ReasonPaymentReferenceExpired},
@@ -53,6 +54,50 @@ func TestBankCreditOrderValidity(t *testing.T) {
 		if got := bankOrderRefusal(pack, order, StatementLine{AmountMinor: 1, ValueOn: prefToday}); got != string(tc.want) {
 			t.Errorf("order %+v: refusal = %q, want %q", order, got, tc.want)
 		}
+	}
+}
+
+func TestUnmatchedPayerReference(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, ref, entry, want string }{
+		{"reference wins", prefValidRef, "E-001", prefValidRef},
+		{"entry fallback", "", "E-001", "E-001"},
+		{"blank entry fallback", " ", " ", bankUnmatchedPayer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := unmatchedPayerReference(tc.ref, tc.entry); got != tc.want {
+				t.Fatalf("payer = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStatementLineReferenceReasons(t *testing.T) {
+	t.Parallel()
+	pack, _ := paymentTestPack(t)
+	matcher, err := remittance.New(pack.Payments.Matching)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, structured, text, want string
+	}{
+		{"no reference", "", "", bankReferenceMissing},
+		{"words only", "", "Transfer from payer", bankReferenceMissing},
+		{"damaged structured", prefWrongRef, prefValidRef, reasonPaymentReferenceInvalid},
+		{"damaged free text", "", "Invoice " + prefWrongRef, reasonPaymentReferenceInvalid},
+		{"ambiguous", "", prefValidRef + " RF91EXV17", bankAmbiguousReference},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			line := StatementLine{AmountMinor: 100, CreditorReference: tc.structured,
+				ReferenceText: tc.text}
+			ref, result := line.reference(matcher, false)
+			if ref != "" || result.outcome != bankUnmatched || result.reason != tc.want {
+				t.Fatalf("reference = %q, result = %+v, want %q", ref, result, tc.want)
+			}
+		})
 	}
 }
 

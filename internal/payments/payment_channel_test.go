@@ -105,14 +105,14 @@ func TestBankLineOutOfEffectChannelRecordsUntargetedPayment(t *testing.T) {
 	err = st.QueryRow(ctx, `SELECT p.state, coalesce(p.payment_reference, '')
 		FROM payments.payment p JOIN payments.payment_part pt ON pt.payment_reference = p.reference`).
 		Scan(&state, &paymentRef)
-	if err != nil || state != PaymentStateCleared || paymentRef != prefValidRef {
+	if err != nil || state != PaymentStateCleared || paymentRef != "" {
 		t.Fatalf("payment = %s/%s, %v", state, paymentRef, err)
 	}
-	var outcome, linePayment string
-	if err := st.QueryRow(ctx, `SELECT outcome, coalesce(payment_reference, '')
-		FROM payments.bank_line`).Scan(&outcome, &linePayment); err != nil ||
-		outcome != "matched" || linePayment == "" {
-		t.Fatalf("bank line = %s/%s, %v", outcome, linePayment, err)
+	var outcome, reason, linePayment string
+	if err := st.QueryRow(ctx, `SELECT outcome, coalesce(reason, ''), coalesce(payment_reference, '')
+		FROM payments.bank_line`).Scan(&outcome, &reason, &linePayment); err != nil ||
+		outcome != bankUnmatched || reason != bankChannelNotInEffect || linePayment == "" {
+		t.Fatalf("bank line = %s/%s/%s, %v", outcome, reason, linePayment, err)
 	}
 	evidence := clearTestEvidence(t, st)
 	if len(evidence) != 1 || evidence[0].HasTarget || evidence[0].ValueDate != prefYesterday {
