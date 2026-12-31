@@ -122,8 +122,10 @@ func bankOrderRefusal(pack *countrypack.Pack, order storedPaymentOrder, line Sta
 		return bankCurrencyMismatch
 	}
 	rule, _ := paymentReferenceAmountRule(pack, order.Kind)
+	// A liability order may be overpaid; the extra amount is named to the account on clearance.
 	if rule == AmountRuleOpen || (rule == AmountRuleExact && line.AmountMinor == order.AmountMinor) ||
-		(rule == AmountRulePartialAllowed && line.AmountMinor <= order.AmountMinor) {
+		(rule == AmountRulePartialAllowed &&
+			(order.Kind == PaymentOrderKindLiability || line.AmountMinor <= order.AmountMinor)) {
 		return ""
 	}
 	return bankAmountNotAllowed
