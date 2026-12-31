@@ -169,7 +169,7 @@ func (s refundClaims) save(ctx context.Context, tx pgx.Tx, actor auth.Principal,
 			Target: c.Reference, TargetKind: refundClaimKind, TargetRevision: c.Revision,
 			TaxpayerReference: c.TaxpayerReference, Action: refundClaimOpened, NextState: c.State,
 			BasisReference: s.pack.Edition, Channel: channel, Actor: actor.ID, CorrelationReference: correlation,
-			ChangedFields: []string{fieldState, "account_reference", "amount", "payout_account_reference"},
+			ChangedFields: []string{fieldState, "account_reference", paymentOrderFieldAmount, "payout_account_reference"},
 		}, After: c, JobRun: jobRun,
 	})
 }

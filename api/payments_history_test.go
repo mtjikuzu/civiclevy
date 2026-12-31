@@ -117,6 +117,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/tourist-claim-batches":                             observeTouristClaimBatchHistory,
 		"POST /api/v1/tourist-claims/{}/exit-checks":                     observeTouristExitCheckHistory,
 		"POST /api/v1/tourist-claims/{}/inspection":                      observeTouristInspectionHistory,
+		"POST /api/v1/tourist-claims/{}/payout":                          observeTouristPayoutHistory,
 		"POST /api/v1/payout-accounts":                                   observePayoutAccountRegistrationHistory,
 		"POST /api/v1/payout-accounts/{}/verification":                   observePayoutAccountVerificationHistory,
 		"POST /api/v1/payout-accounts/{}/third-party-approval":           observePayoutAccountThirdPartyApprovalHistory,
@@ -1433,6 +1434,42 @@ func waitTouristClaimBatchStatus(t *testing.T, env *testEnv, token, reference st
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
+}
+
+func observeTouristPayoutHistory(t *testing.T) bool {
+	t.Helper()
+	const payoutToken = "tourist-payout-officer"
+	env := newTestEnv(t, map[string]auth.Principal{
+		historyOperatorToken: {ID: historyOperatorToken, Roles: []auth.Role{"refund_operator"}},
+		historyCustomsToken:  {ID: historyCustomsToken, Roles: []auth.Role{"customs_officer"}},
+		payoutToken:          {ID: payoutToken, Roles: []auth.Role{"payments_officer"}},
+	})
+	seedPaymentTaxpayer(t, env)
+	_, err := env.db.Exec(t.Context(), `INSERT INTO type_registration
+		(reference,taxpayer,type,state,requested_start,effective_start,requester,requested_at,pack_version,revision,created_at,updated_at,fin)
+		VALUES ('seller-type','taxpayer-payout','vat','active','2026-01-01','2026-01-01','principal-owner',$1,$2,1,$1,$1,'VAT-TEST')`,
+		env.clock.Now(), env.pack.Edition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"traveller_document":"SAMPLE","planned_departure":"2026-12-21","payout_mode":"card",
+		"invoices":[{"seller_registration":"VAT-TEST","invoice_number":"HIST-1","invoice_day":"2026-12-14","spend":"240.00","vat":"240.00"}]}`
+	issued := payoutHistoryRequest(t, env, historyOperatorToken, historyClaimPath, body, http.StatusCreated)
+	var claim historyIssuedClaim
+	if json.Unmarshal([]byte(issued), &claim) != nil || claim.Reference == "" || claim.VerificationCode == "" {
+		t.Fatalf("claim issue = %s", issued)
+	}
+	checkPath := historyClaimPath + "/" + claim.Reference + "/exit-checks"
+	payoutHistoryRequest(t, env, historyCustomsToken, checkPath,
+		`{"verification_code":"`+claim.VerificationCode+`","residency_rule":"non_resident"}`, http.StatusOK)
+	payoutBody := `{"evidence_sha256":"` + strings.Repeat("a", 64) + `"}`
+	response := payoutHistoryRequest(t, env, payoutToken, historyClaimPath+"/"+claim.Reference+"/payout",
+		payoutBody, http.StatusOK)
+	if !strings.Contains(response, `"state":"paid"`) {
+		t.Fatalf("payout = %s", response)
+	}
+	countTouristClaimHistory(t, env, `action = 'tourist_claim_paid'`, claim.Reference)
+	return true
 }
 
 func observeTouristInspectionHistory(t *testing.T) bool {

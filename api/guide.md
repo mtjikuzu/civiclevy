@@ -482,6 +482,9 @@ Conflict reason codes (the same list is the `ConflictReason` enum in
 - `operator_licence_expired`
 - `operator_bond_expired`
 - `batch_already_loaded`
+- `exit_not_validated`
+- `cash_cap_exceeded`
+- `claim_already_paid`
 - `payment_reference_expired`
 - `order_closed`
 - `channel_not_in_effect`
@@ -911,6 +914,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/tourist-claims/{claim}` | `get_api_v1_tourist_claims_claim` |
 | POST | `/api/v1/tourist-claims/{claim}/exit-checks` | `post_api_v1_tourist_claims_claim_exit_checks` |
 | POST | `/api/v1/tourist-claims/{claim}/inspection` | `post_api_v1_tourist_claims_claim_inspection` |
+| POST | `/api/v1/tourist-claims/{claim}/payout` | `post_api_v1_tourist_claims_claim_payout` |
 | POST | `/api/v1/tourist-claim-batches` | `post_api_v1_tourist_claim_batches` |
 | GET | `/api/v1/tourist-claim-batches/{batch}` | `get_api_v1_tourist_claim_batches_batch` |
 | POST | `/api/v1/agency-claims` | `post_api_v1_agency_claims` |
@@ -1749,6 +1753,27 @@ another caller receives `403 role_missing`.
 The claim moves from `issued` through `at_border` to its checked state. The
 daily `tourist_expiry` job moves claims whose purchases are past the exit
 window to `expired` while they still await their exit check or inspection.
+
+### Tourist claim payouts
+
+A payments officer records the payout of an exit-validated claim with
+`POST /api/v1/tourist-claims/{claim}/payout`. The claim's configured payout
+mode selects the rail and the refundable amount is the claim's VAT total. A
+claim that has not been exit validated answers `409 exit_not_validated`; a
+claim already paid answers `409 claim_already_paid`.
+
+A `card` credit or `cash_desk` payment supplies the SHA-256 digest of the
+payment evidence in `evidence_sha256` and is confirmed at once. A cash desk
+payout above `payments.touristRefunds.cashCap` answers
+`409 cash_cap_exceeded`. The paying account is the pack bank account whose
+purpose is `refund`.
+
+A `bank_transfer` or `operator` payout supplies a verified
+`payout_account_reference`. The claim moves to `payout_queued` and joins a
+prepared payout batch as an instruction when its reference is listed in
+`POST /api/v1/payout-batches`. Confirmation moves the claim to `paid`, sends
+`tourist_refund_paid` with the claim reference, amount and paying account to
+the ledger, and publishes `tourist_claim_paid`.
 
 ### Bulk claim files
 

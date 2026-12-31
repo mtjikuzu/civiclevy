@@ -101,6 +101,57 @@ func TestPaymentsIntakeAndAccountingDelivery(t *testing.T) {
 	}
 }
 
+func TestTouristPayoutRecordsOneLedgerJournal(t *testing.T) {
+	t.Parallel()
+	base, registry, filing, accounting := openAccountingModuleStores(t)
+	st, err := OpenPaymentsStore(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stores := &Stores{Registry: registry, Filing: filing, Accounting: accounting, Payments: st}
+	t.Cleanup(st.Close)
+	if err := stores.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, pack := wiringPack(t)
+	env := map[string]string{"CIVICLEVY_PAYMENTS_MODE": "simulated"}
+	svc, err := Build(registry, pack, c, func(key string) string { return env[key] },
+		slog.New(slog.DiscardHandler), WithFilingStore(filing), WithAccountingStore(accounting),
+		WithPaymentsStore(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.New(c, registry, nil, auth.NewSyntheticResolver(DemoPrincipals()), Routes(pack, svc)...)
+	issuedAt := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	if _, err := st.Exec(t.Context(), `INSERT INTO payments.tourist_claim
+		(reference,state,traveller_document_cipher,traveller_document_index,planned_departure,
+		 payout_mode,verification_code_hash,invoice_count,currency,fractional_digits,pack_version,issued_at,revision)
+		VALUES ('CLM-1','exit_validated','\\x01','index','2026-12-20','card','hash',1,$1,$2,$3,$4,3)`,
+		pack.Currency, pack.FractionalDigits, pack.Edition, issuedAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec(t.Context(), `INSERT INTO payments.tourist_invoice
+		(claim,line_number,seller_registration,invoice_number,invoice_day,spend_minor,vat_minor)
+		VALUES ('CLM-1',1,'VAT-SHOP','INV-1','2026-12-10',24000,24000)`); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"evidence_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/tourist-claims/CLM-1/payout", strings.NewReader(body))
+	req.Header.Set(auth.SyntheticPrincipalHeader, "payments-maker")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"paid"`) {
+		t.Fatalf("payout = %d %s", rec.Code, rec.Body)
+	}
+	drainPaymentAnswers(t, svc.Dispatcher)
+	assertTouristJournal(t, accounting)
+}
+
 func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {
 	t.Parallel()
 	if _, err := decodePaymentEnvelope([]byte("{")); err == nil {

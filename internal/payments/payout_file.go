@@ -3,6 +3,7 @@ package payments
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
@@ -99,7 +100,7 @@ func payoutFileSpecForBatch(policy countrypack.PayoutsPolicy, row storedPayoutBa
 		items = append(items, payoutFileInstruction{
 			EndToEndID: instruction.EndToEndID, AmountMinor: instruction.AmountMinor,
 			CreditorName: account.HolderName, CreditorAccount: account.Identifier,
-			RemittanceText: "Refund claim " + instruction.ClaimReference,
+			RemittanceText: payoutFileRemittanceText(instruction),
 		})
 	}
 	return payoutFileSpec{
@@ -107,6 +108,13 @@ func payoutFileSpecForBatch(policy countrypack.PayoutsPolicy, row storedPayoutBa
 		PayingAccount: policy.PayingAccount, Currency: policy.FileCurrency,
 		Scale: row.FractionalDigits, Instructions: items,
 	}, nil
+}
+
+func payoutFileRemittanceText(instruction storedPayoutInstruction) string {
+	if strings.TrimSpace(instruction.TouristClaimReference) != "" {
+		return "Tourist refund " + instruction.TouristClaimReference
+	}
+	return "Refund claim " + instruction.ClaimReference
 }
 
 func payoutBatchExceedsLimits(pack *countrypack.Pack, count int, totalMinor int64) (bool, error) {

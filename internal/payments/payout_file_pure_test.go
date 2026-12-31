@@ -176,8 +176,8 @@ func TestPayoutFileViewValidatesStoredMetadata(t *testing.T) {
 
 func TestBuildPayoutInstructionsRejectsBlankClaimReference(t *testing.T) {
 	t.Parallel()
-	claim := RefundClaim{Reference: " ", residualMinor: payoutBatchPointerInt(100)}
-	if _, err := buildPayoutInstructions(payoutBatchRowForTest(), []RefundClaim{claim}, time.Time{}); !errors.Is(err, domain.ErrUnavailable) {
+	claim := batchClaim{kind: batchClaimRefund, reference: " ", payoutAccountRef: "payout-1", amountMinor: 100}
+	if _, err := buildPayoutInstructions(payoutBatchRowForTest(), []batchClaim{claim}, time.Time{}); !errors.Is(err, domain.ErrUnavailable) {
 		t.Fatalf("blank claim reference err = %v", err)
 	}
 }

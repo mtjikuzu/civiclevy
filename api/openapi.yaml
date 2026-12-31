@@ -96,6 +96,9 @@ info:
     - `operator_licence_expired`
     - `operator_bond_expired`
     - `batch_already_loaded`
+    - `exit_not_validated`
+    - `cash_cap_exceeded`
+    - `claim_already_paid`
     - `payment_reference_expired`
     - `order_closed`
     - `channel_not_in_effect`
@@ -8554,6 +8557,58 @@ paths:
                 invoices:
                   - {seller_registration: VAT-SHOP, invoice_number: B12, invoice_day: '2026-12-10', spend: '120.00', vat: '10.00'}
                 revision: 4
+                issued_at: '2026-12-15T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/tourist-claims/{claim}/payout:
+    post:
+      operationId: post_api_v1_tourist_claims_claim_payout
+      tags: [Payments]
+      summary: Pay a tourist claim
+      description: Records the payout of an exit-validated claim by its configured mode. A card credit or cash desk payment supplies the SHA-256 digest of its evidence and is confirmed at once; a cash desk payout above the pack cash cap answers 409 cash_cap_exceeded. A bank transfer or operator payout names a verified payout account and moves the claim to payout_queued so it can join a payout batch as an instruction. A claim whose exit is not validated answers 409 exit_not_validated and a claim already paid answers 409 claim_already_paid. Confirmation sends tourist_refund_paid to the ledger and publishes tourist_claim_paid.
+      parameters:
+        - {name: claim, in: path, required: true, schema: {type: string}, example: touristclaim-example}
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A payments officer with manage_payments records tourist claim payouts.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TouristPayoutRequest' }
+            examples:
+              card:
+                value:
+                  evidence_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+              bank_transfer:
+                value:
+                  payout_account_reference: payout-example1234
+      responses:
+        '200':
+          description: Claim with its state after the payout request
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TouristClaim' }
+              example:
+                reference: touristclaim-example
+                state: paid
+                planned_departure: '2026-12-20'
+                payout_mode: card
+                currency: example
+                invoices:
+                  - {seller_registration: VAT-SHOP, invoice_number: B12, invoice_day: '2026-12-10', spend: '120.00', vat: '10.00'}
+                revision: 5
                 issued_at: '2026-12-15T12:00:00Z'
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -21052,14 +21107,15 @@ components:
           type: array
           minItems: 1
           items: {type: string, minLength: 1}
-          description: References of queued refund claims to include in the batch.
+          description: References of queued refund claims and tourist claims with a queued bank transfer payout to include in the batch.
     PayoutInstruction:
       type: object
       additionalProperties: false
-      required: [line_number, claim_reference, payout_account_reference, end_to_end_id, amount, state]
+      required: [line_number, payout_account_reference, end_to_end_id, amount, state]
       properties:
         line_number: {type: integer, minimum: 1}
-        claim_reference: {type: string}
+        claim_reference: {type: string, description: Refund claim reference for a refund instruction.}
+        tourist_claim_reference: {type: string, description: Tourist claim reference for a tourist payout instruction.}
         payout_account_reference: {type: string}
         end_to_end_id: {type: string, description: End to end identifier derived from the claim reference.}
         amount: {type: string, description: Payable residual amount in the batch currency.}
@@ -21232,6 +21288,12 @@ components:
       properties:
         verification_code: {type: string, minLength: 1}
         residency_rule: {type: string, minLength: 1, description: Residency rule kind the traveller meets; must be one the pack lists.}
+    TouristPayoutRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        evidence_sha256: {type: string, pattern: '^[a-fA-F0-9]{64}$', description: Required for card and cash desk payments; the SHA-256 digest of the recorded payment evidence.}
+        payout_account_reference: {type: string, minLength: 1, description: Verified payout account destination for a bank transfer or operator payout.}
     TouristInspectionRequest:
       type: object
       additionalProperties: false
@@ -21245,7 +21307,7 @@ components:
       required: [reference, state, planned_departure, payout_mode, currency, invoices, issued_at, revision]
       properties:
         reference: {type: string, minLength: 1}
-        state: {type: string, enum: [issued, at_border, exit_validated, inspection_required, rejected_border, expired]}
+        state: {type: string, enum: [issued, at_border, exit_validated, inspection_required, rejected_border, expired, payout_queued, paid]}
         traveller_document: {type: string, description: Returned only by the protected read.}
         planned_departure: {type: string, format: date}
         payout_mode: {type: string}
@@ -22370,6 +22432,9 @@ components:
         - batch_already_loaded
         - batch_already_released
         - digest_mismatch
+        - exit_not_validated
+        - cash_cap_exceeded
+        - claim_already_paid
         - payment_reference_expired
         - order_closed
         - channel_not_in_effect

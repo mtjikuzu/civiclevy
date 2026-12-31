@@ -2,6 +2,7 @@ package payments
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,7 +18,10 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
-const payoutBatchUniqueLiveClaim = "payout_instruction_live_claim_idx"
+const (
+	payoutBatchUniqueLiveClaim        = "payout_instruction_live_claim_idx"
+	payoutBatchUniqueLiveTouristClaim = "payout_instruction_live_tourist_claim_idx"
+)
 
 // PayoutBatchDeps are the dependencies for the payout batch service.
 type PayoutBatchDeps struct {
@@ -136,7 +140,7 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return PayoutBatch{}, false, err
 	}
-	if err := guardPayoutBatchClaims(ctx, tx, refs); err != nil {
+	if err := guardPayoutBatchClaims(ctx, tx, refundClaimReferences(ordered)); err != nil {
 		return PayoutBatch{}, false, err
 	}
 	accounts, err := s.lockPayoutAccounts(ctx, tx, ordered)
@@ -144,7 +148,7 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 		return PayoutBatch{}, false, err
 	}
 	now := s.clock.Now().UTC().Truncate(time.Microsecond)
-	amounts, pending, err := s.resolvePayoutAmounts(ctx, tx, ordered, now)
+	amounts, pending, err := s.resolvePayoutAmounts(ctx, tx, refundClaimsOf(ordered), now)
 	if err != nil || pending {
 		return PayoutBatch{}, pending, err
 	}
@@ -161,7 +165,7 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 type preparedPayoutBatch struct {
 	actor     auth.Principal
 	requestID string
-	claims    []RefundClaim
+	claims    []batchClaim
 	accounts  []storedPayoutAccount
 	amounts   map[string]int64
 	now       time.Time
@@ -204,7 +208,7 @@ func (s *PayoutBatchService) storePreparedBatch(ctx context.Context, tx pgx.Tx,
 	if err := insertPayoutInstructions(ctx, tx, instructions); err != nil {
 		return PayoutBatch{}, err
 	}
-	if err := s.sendRefundDisbursed(ctx, tx, plan.claims, plan.amounts, plan.now); err != nil {
+	if err := s.sendRefundDisbursed(ctx, tx, refundClaimsOf(plan.claims), plan.amounts, plan.now); err != nil {
 		return PayoutBatch{}, err
 	}
 	view, err := payoutBatchView(row, instructions)
@@ -217,13 +221,38 @@ func (s *PayoutBatchService) storePreparedBatch(ctx context.Context, tx pgx.Tx,
 	return view, nil
 }
 
+func refundClaimsOf(claims []batchClaim) []RefundClaim {
+	refunds := make([]RefundClaim, 0, len(claims))
+	for _, claim := range claims {
+		if claim.kind == batchClaimRefund && claim.refund != nil {
+			refunds = append(refunds, *claim.refund)
+		}
+	}
+	return refunds
+}
+
+func refundClaimReferences(claims []batchClaim) []string {
+	refs := make([]string, 0, len(claims))
+	for _, claim := range claims {
+		if claim.kind == batchClaimRefund {
+			refs = append(refs, claim.reference)
+		}
+	}
+	return refs
+}
+
 func (s *PayoutBatchService) lockPayoutAccounts(ctx context.Context, tx pgx.Tx,
-	claims []RefundClaim,
+	claims []batchClaim,
 ) ([]storedPayoutAccount, error) {
 	accounts := make([]storedPayoutAccount, 0, len(claims))
 	for _, claim := range claims {
-		row, _, err := lockRefundDestinationAccount(ctx, tx, claim.TaxpayerReference,
-			claim.PayoutAccountReference)
+		var row storedPayoutAccount
+		var err error
+		if claim.kind == batchClaimRefund {
+			row, _, err = lockRefundDestinationAccount(ctx, tx, claim.taxpayer, claim.payoutAccountRef)
+		} else {
+			row, err = lockTouristPayoutDestinationAccount(ctx, tx, claim.payoutAccountRef)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -261,7 +290,7 @@ func (s *PayoutBatchService) freezePayoutFile(tx pgx.Tx,
 
 func (s *PayoutBatchService) loadPreparedClaims(ctx context.Context, tx pgx.Tx,
 	refs []string,
-) ([]RefundClaim, error) {
+) ([]batchClaim, error) {
 	claims, err := lockRefundClaims(ctx, tx, refs)
 	if err != nil {
 		return nil, err
@@ -270,20 +299,64 @@ func (s *PayoutBatchService) loadPreparedClaims(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return nil, err
 	}
-	ordered := make([]RefundClaim, 0, len(refs))
+	liveTourist, err := liveTouristPayoutBatchClaims(ctx, tx, refs)
+	if err != nil {
+		return nil, err
+	}
+	ordered := make([]batchClaim, 0, len(refs))
 	for i, ref := range refs {
-		claim := claims[ref]
-		if !payoutBatchClaimReady(s.pack, claim) {
-			return nil, newFieldValidationError(payoutBatchIssue(
-				claimPointer(i), payoutBatchClaimDetail))
+		claim, err := s.preparedBatchClaim(ctx, tx, ref, claims[ref], live[ref], liveTourist[ref])
+		if err != nil {
+			return nil, err
 		}
-		if live[ref] {
-			return nil, newFieldValidationError(payoutBatchIssue(
-				claimPointer(i), payoutBatchBatchedDetail))
+		if claim == nil {
+			return nil, newFieldValidationError(payoutBatchIssue(claimPointer(i), payoutBatchClaimDetail))
 		}
-		ordered = append(ordered, claim)
+		ordered = append(ordered, *claim)
 	}
 	return ordered, nil
+}
+
+func (s *PayoutBatchService) preparedBatchClaim(ctx context.Context, tx pgx.Tx,
+	ref string, refund RefundClaim, live, liveTourist bool,
+) (*batchClaim, error) {
+	if refund.Reference != "" {
+		if !payoutBatchClaimReady(s.pack, refund) || live {
+			return nil, nil
+		}
+		refundCopy := refund
+		return &batchClaim{kind: batchClaimRefund, reference: ref,
+			taxpayer: refund.TaxpayerReference, payoutAccountRef: refund.PayoutAccountReference,
+			amountMinor: *refund.residualMinor, refund: &refundCopy}, nil
+	}
+	row, payout, found, err := lockTouristBatchClaim(ctx, tx, ref)
+	if err != nil {
+		return nil, err
+	}
+	if !found || !touristPayoutReady(s.pack, row, payout) || liveTourist {
+		return nil, nil
+	}
+	return &batchClaim{kind: batchClaimTourist, reference: ref,
+		payoutAccountRef: payout.PayoutAccountReference, amountMinor: payout.AmountMinor}, nil
+}
+
+func lockTouristBatchClaim(ctx context.Context, tx pgx.Tx, reference string,
+) (storedTouristClaim, storedTouristPayout, bool, error) {
+	row, err := lockTouristClaim(ctx, tx, reference)
+	if errors.Is(err, domain.ErrNotFound) {
+		return storedTouristClaim{}, storedTouristPayout{}, false, nil
+	}
+	if err != nil {
+		return storedTouristClaim{}, storedTouristPayout{}, false, err
+	}
+	payout, err := lockTouristPayout(ctx, tx, reference)
+	if errors.Is(err, domain.ErrNotFound) {
+		return row, storedTouristPayout{}, true, nil
+	}
+	if err != nil {
+		return storedTouristClaim{}, storedTouristPayout{}, false, err
+	}
+	return row, payout, true, nil
 }
 
 func claimPointer(index int) string {
@@ -292,25 +365,35 @@ func claimPointer(index int) string {
 
 const payoutBatchClaimsPointer = "/claims"
 
-func buildPayoutInstructions(row storedPayoutBatch, claims []RefundClaim,
+func buildPayoutInstructions(row storedPayoutBatch, claims []batchClaim,
 	now time.Time, amounts ...map[string]int64,
 ) ([]storedPayoutInstruction, error) {
 	out := make([]storedPayoutInstruction, 0, len(claims))
 	for i, claim := range claims {
-		endToEndID, err := payoutInstructionEndToEndID(claim.Reference)
+		endReference := claim.reference
+		if claim.kind == batchClaimTourist {
+			endReference = touristPayoutEndToEndID(claim.reference)
+		}
+		endToEndID, err := payoutInstructionEndToEndID(endReference)
 		if err != nil {
 			return nil, err
 		}
-		amount, err := payoutBatchAmount(claim, amounts...)
+		amount, err := batchClaimPayoutAmount(claim, amounts...)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, storedPayoutInstruction{
+		item := storedPayoutInstruction{
 			BatchReference: row.Reference, LineNumber: i + 1,
-			ClaimReference: claim.Reference, PayoutAccountReference: claim.PayoutAccountReference,
-			EndToEndID: endToEndID, AmountMinor: amount,
+			PayoutAccountReference: claim.payoutAccountRef,
+			EndToEndID:             endToEndID, AmountMinor: amount,
 			State: PayoutInstructionStateQueued, CreatedAt: now,
-		})
+		}
+		if claim.kind == batchClaimTourist {
+			item.TouristClaimReference = claim.reference
+		} else {
+			item.ClaimReference = claim.reference
+		}
+		out = append(out, item)
 	}
 	return out, nil
 }
@@ -320,7 +403,8 @@ func insertPayoutInstructions(ctx context.Context, tx pgx.Tx,
 ) error {
 	for i, instruction := range instructions {
 		if err := insertPayoutInstruction(ctx, tx, instruction); err != nil {
-			if isUniqueViolation(err, payoutBatchUniqueLiveClaim) {
+			if isUniqueViolation(err, payoutBatchUniqueLiveClaim) ||
+				isUniqueViolation(err, payoutBatchUniqueLiveTouristClaim) {
 				return newFieldValidationError(payoutBatchIssue(
 					claimPointer(i), payoutBatchBatchedDetail))
 			}
@@ -344,12 +428,16 @@ func (s *PayoutBatchService) writePreparedHistory(ctx context.Context, tx pgx.Tx
 		payoutBatchRecord(prepared, s.pack, nil, view)); err != nil {
 		return err
 	}
-	queued := payoutHistoryInput{
-		action: payoutInstructionQueuedAction, actor: actor, requestID: requestID,
-		fields: []string{payoutBatchStateField, payoutBatchClaimField,
-			payoutBatchAmountField, payoutBatchEndToEndField},
-	}
 	for _, instruction := range view.Instructions {
+		referenceField := payoutBatchClaimField
+		if instruction.TouristClaimReference != "" {
+			referenceField = "tourist_claim_reference"
+		}
+		queued := payoutHistoryInput{
+			action: payoutInstructionQueuedAction, actor: actor, requestID: requestID,
+			fields: []string{payoutBatchStateField, referenceField,
+				payoutBatchAmountField, payoutBatchEndToEndField},
+		}
 		change := payoutInstructionRecord(queued, s.pack, view.Reference, nil, instruction)
 		if err := WriteHistory(ctx, tx, s.writer, change); err != nil {
 			return err

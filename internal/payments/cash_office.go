@@ -184,7 +184,7 @@ func (h cashOfficeHandler) record(ctx context.Context, value cashOfficeValue) (C
 			Record: audit.HistoryRecord{
 				Target: payment.Reference, TargetKind: cashOfficeTargetKind,
 				TargetRevision: 1, Action: cashOfficeRecordAction,
-				NextState: "recorded", ChangedFields: []string{"mode", "amount", "recorded_on"},
+				NextState: "recorded", ChangedFields: []string{"mode", paymentOrderFieldAmount, "recorded_on"},
 			},
 			After: payment,
 		})

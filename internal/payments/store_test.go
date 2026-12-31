@@ -94,6 +94,7 @@ func TestPaymentsMigrations(t *testing.T) {
 		"00110_payment_payer_number.sql",
 		"00111_cheque_dishonour.sql",
 		"00112_payout_release.sql",
+		"00113_tourist_payout.sql",
 	}
 	assertMigrationNames(t, entries, want)
 	if payments.Schema != "payments" || payments.RuntimeRole != "civiclevy_payments_runtime" ||
@@ -129,8 +130,8 @@ func TestPaymentsInitializesWithoutReplayingMigrations(t *testing.T) {
 		if err := st.Init(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if version := schemaVersion(t, st); version != 112 {
-			t.Fatalf("payments version = %d, want 112", version)
+		if version := schemaVersion(t, st); version != 113 {
+			t.Fatalf("payments version = %d, want 113", version)
 		}
 		if after := migrationHistory(t, st); after != before {
 			t.Fatalf("payments migration history changed from %s to %s", before, after)
@@ -325,6 +326,10 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.tourist_claim", "INSERT", true},
 		{"payments.tourist_claim", "UPDATE", false},
 		{"payments.tourist_claim", "DELETE", false},
+		{"payments.tourist_payout", "SELECT", true},
+		{"payments.tourist_payout", "INSERT", true},
+		{"payments.tourist_payout", "UPDATE", false},
+		{"payments.tourist_payout", "DELETE", false},
 		{"payments.refund_operator", "SELECT", true},
 		{"payments.refund_operator", "INSERT", true},
 		{"payments.refund_operator", "UPDATE", true},
@@ -471,6 +476,11 @@ func assertPaymentsTableGrants(t *testing.T, admin *pgx.Conn) {
 		{"payments.tourist_claim", "state", true},
 		{"payments.tourist_claim", "reason", true},
 		{"payments.tourist_claim", "traveller_document_cipher", false},
+		{"payments.tourist_payout", "state", true},
+		{"payments.tourist_payout", "confirmed_at", true},
+		{"payments.tourist_payout", "revision", true},
+		{"payments.tourist_payout", "evidence_sha256", false},
+		{"payments.tourist_payout", "amount_minor", false},
 		{"payments.border_check", "state", true},
 		{"payments.border_check", "inspection_officer", true},
 		{"payments.border_check", "officer", false},
@@ -591,8 +601,8 @@ func TestPaymentsContinuesSimulationMigrationAndKeepsOutbox(t *testing.T) {
 	if err := module.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if version := schemaVersion(t, module); version != 112 {
-		t.Fatalf("module version = %d, want 112", version)
+	if version := schemaVersion(t, module); version != 113 {
+		t.Fatalf("module version = %d, want 113", version)
 	}
 	if after := migrationRow(t, module, 1); after != versionOne {
 		t.Fatalf("migration 1 history changed from %+v to %+v", versionOne, after)

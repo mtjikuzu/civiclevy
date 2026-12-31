@@ -552,6 +552,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 	case "post_api_v1_tourist_claims", "get_api_v1_tourist_claims_claim",
 		"post_api_v1_tourist_claim_batches", "get_api_v1_tourist_claim_batches_batch",
 		"post_api_v1_tourist_claims_claim_exit_checks", "post_api_v1_tourist_claims_claim_inspection",
+		"post_api_v1_tourist_claims_claim_payout",
 		"post_api_v1_taxpayer_accounts_account_refund_claims", refundClaimReadOperation,
 		"get_api_v1_taxpayers_taxpayer_reference_refund_claims",
 		"post_api_v1_refund_claims_claim_withdrawal",
@@ -971,6 +972,7 @@ func assertSchemasMatchDTOs(t *testing.T, spec map[string]any) {
 		"CloseCashOfficeDayRequest":             {reflect.TypeOf(paymentsmodule.CloseCashOfficeDayRequest{}), nil},
 		"TouristExitCheckRequest":               {reflect.TypeOf(paymentsmodule.TouristExitCheckRequest{}), []string{"verification_code", "residency_rule"}},
 		"TouristInspectionRequest":              {reflect.TypeOf(paymentsmodule.TouristInspectionRequest{}), []string{"decision"}},
+		"TouristPayoutRequest":                  {reflect.TypeOf(paymentsmodule.TouristPayoutRequest{}), nil},
 		"CreateRefundOperatorRequest":           {reflect.TypeOf(paymentsmodule.CreateRefundOperatorRequest{}), []string{"principal", "licence_number", "licence_valid_until", "bond_amount", "bond_expires_on", "commission"}},
 		"PaymentSenderFamilyAdoptionRequest":    {reflect.TypeOf(paymentsmodule.SenderFamilyAdoptionRequest{}), []string{"reference"}},
 		"CreatePaymentOrderRequest":             {reflect.TypeOf(paymentsmodule.CreatePaymentOrderRequest{}), []string{"kind"}},
@@ -1379,6 +1381,7 @@ func assertEnumsAndErrorsMatchConstants(t *testing.T, spec map[string]any) {
 		paymentsmodule.TouristClaimStateIssued, paymentsmodule.TouristClaimStateAtBorder,
 		paymentsmodule.TouristClaimStateExitValidated, paymentsmodule.TouristClaimStateInspectionRequired,
 		paymentsmodule.TouristClaimStateRejectedBorder, paymentsmodule.TouristClaimStateExpired,
+		paymentsmodule.TouristClaimStatePayoutQueued, paymentsmodule.TouristClaimStatePaid,
 	})
 	assertEnum(t, spec, "TouristClaimBatch", "state", []string{
 		paymentsmodule.TouristClaimBatchStateQueued, paymentsmodule.TouristClaimBatchStateRunning,
