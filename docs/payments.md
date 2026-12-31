@@ -135,6 +135,64 @@ and settles the account, the gate reads the ledger balance and passes with
 
 The other families have their own switch workflow.
 
+## Scale rehearsal
+
+`cmd/civiclevy-rehearse` measures Payments latency and scale against an
+isolated, migrated and seeded copy of the deployment database. It is an
+operator tool and does not run in CI. Point it at a disposable copy because it
+creates payment records, a statement and its lines.
+
+```sh
+export DATABASE_URL='postgres://.../isolated_copy'
+export CIVICLEVY_PAYMENT_PROVIDER_CALLBACK_KEYS='{"example_bank":"secret"}'
+go run ./cmd/civiclevy-rehearse -schema /path/to/pain.001.001.09.xsd
+```
+
+The database must hold at least one issued payment order. The command measures
+the public reference lookup, a fresh signed provider callback acknowledgement
+and risk scoring at the 99th percentile. It then loads a 100,000-line CSV
+statement through Accounting's statement intake with automatic matching
+enabled, builds a 25,000-instruction payout file, and validates that generated
+file against the operator's ISO 20022 schema with `xmllint`. The sample and
+size flags exist for a short smoke run; the defaults use the full figures.
+Every measure is printed beside its target and the command exits non-zero when
+a target is missed or validation fails.
+
+| Measure | Target |
+| --- | --- |
+| Reference lookup, 99th percentile | at most 200 ms |
+| Provider callback acknowledgement, 99th percentile | at most 500 ms |
+| Risk scoring, 99th percentile | at most 50 ms |
+| Statement intake and matching | 100,000 lines within 5 minutes |
+| Payout file build | 25,000 instructions within 60 seconds |
+| Payout file schema validation | passes against the supplied schema |
+
+### Last result
+
+Recorded on 31 December 2026 from a disposable seeded local copy with a
+structural schema stand-in. Repeat the schema check with the operator's
+official schema before launch.
+
+| Measure | Last result |
+| --- | --- |
+| Reference lookup, 99th percentile | 1.35 ms |
+| Provider callback acknowledgement, 99th percentile | 12.91 ms |
+| Risk scoring, 99th percentile | 18 µs |
+| Statement intake and matching | 100,000 lines, 0 matched, 41.29 s |
+| Payout file build | 25,000 instructions, 201.15 ms |
+| Payout file schema validation | passed |
+
+### Deployment notes
+
+Replication and recovery are deployment properties rather than command
+measures. Run PostgreSQL with synchronous streaming replication to at least
+one standby in a separate failure domain, plus encrypted base backups and WAL
+archiving for point-in-time recovery. The recovery point target is no lost
+committed payment, receipt, ledger fact or outbox event. The recovery time
+target is a ready service within 15 minutes. Rehearse restoration on an
+isolated copy with the same pack edition, deployment settings and migration
+version before launch.
+
 ## Where to read next
 
 - [ADR 0008](adr/0008-payments-model.md) for the module boundary and decisions.
