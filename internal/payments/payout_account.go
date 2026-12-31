@@ -67,10 +67,13 @@ const (
 	payoutAccountStateField           = "state"
 	reasonBasisRequired               = "basis_required"
 
-	payoutVerificationMethodBankLetter = "bank_letter"
-	payoutVerificationMethodProvider   = "provider_check"
-	payoutProviderIdentity             = "payee_verifier"
-	payoutCheckStatePending            = "pending"
+	payoutVerificationMethodBankLetter   = "bank_letter"
+	payoutVerificationMethodProvider     = "provider_check"
+	payoutVerificationMethodMicroDeposit = "micro_deposit"
+	payoutProviderIdentity               = "payee_verifier"
+	payoutCheckStatePending              = "pending"
+	payoutCodeHashKind                   = "payout-account-micro-deposit-code"
+	payoutVerificationDepositPrefix      = "VD-"
 )
 
 var payoutAccountTransitions = map[string][]string{
@@ -86,17 +89,20 @@ func payoutAccountMove(from, state string) bool {
 	return slices.Contains(payoutAccountTransitions[from], state)
 }
 
-// PayoutAccountVerificationRequest records a bank letter or confirms one.
+// PayoutAccountVerificationRequest records a check, confirms one, starts a
+// micro-deposit challenge or answers its code.
 type PayoutAccountVerificationRequest struct {
 	Method         string `json:"method"`
-	EvidenceSHA256 string `json:"evidence_sha256"`
+	EvidenceSHA256 string `json:"evidence_sha256,omitempty"`
 	Decision       string `json:"decision,omitempty"`
+	Code           string `json:"code,omitempty"`
 }
 
 func (req PayoutAccountVerificationRequest) normalized() PayoutAccountVerificationRequest {
 	req.Method = strings.TrimSpace(req.Method)
 	req.EvidenceSHA256 = strings.ToLower(strings.TrimSpace(req.EvidenceSHA256))
 	req.Decision = strings.TrimSpace(req.Decision)
+	req.Code = normalizePayoutCode(req.Code)
 	return req
 }
 

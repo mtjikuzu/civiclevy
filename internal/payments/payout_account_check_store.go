@@ -63,11 +63,23 @@ func updatePayoutAccountState(ctx context.Context, tx pgx.Tx, before storedPayou
 	return row, err
 }
 
-func countPayoutAccountChecks(ctx context.Context, tx pgx.Tx, account string) (int, error) {
+// usedPayoutVerificationAttempts counts recorded checks plus wrong
+// micro-deposit codes. Starting a micro-deposit challenge consumes no attempt
+// until a wrong code is entered.
+func usedPayoutVerificationAttempts(ctx context.Context, tx pgx.Tx, account string) (int, error) {
 	var count int
-	err := tx.QueryRow(ctx,
-		`SELECT count(*) FROM payments.payout_account_check WHERE account = $1`, account).Scan(&count)
+	err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(
+		CASE WHEN method = $2 THEN code_attempts ELSE 1 END), 0)
+		FROM payments.payout_account_check WHERE account = $1`,
+		account, payoutVerificationMethodMicroDeposit).Scan(&count)
 	return count, err
+}
+
+func nextPayoutCheckAttempt(ctx context.Context, tx pgx.Tx, account string) (int, error) {
+	var attempt int
+	err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(attempt), 0) + 1
+		FROM payments.payout_account_check WHERE account = $1`, account).Scan(&attempt)
+	return attempt, err
 }
 
 func insertPayoutAccountCheck(ctx context.Context, tx pgx.Tx, account string, attempt int, cmd payoutVerification) error {

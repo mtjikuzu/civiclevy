@@ -20,6 +20,7 @@ const (
 	file_bytes,COALESCE(file_sha256,''),COALESCE(instruction_count,0),COALESCE(control_sum_minor,0)`
 	payoutInstructionColumns = `batch_reference,line_number,COALESCE(claim_reference,''),
 	COALESCE(tourist_claim_reference,''),COALESCE(operator_reimbursement_reference,''),
+	COALESCE(verification_deposit_reference,''),
 	payout_account_reference,end_to_end_id,amount_minor,state,created_at`
 )
 
@@ -71,7 +72,7 @@ func insertPayoutBatch(ctx context.Context, db store.DBTX, row storedPayoutBatch
 }
 
 func insertPayoutInstruction(ctx context.Context, db store.DBTX, row storedPayoutInstruction) error {
-	var refund, tourist, reimbursement any
+	var refund, tourist, reimbursement, deposit any
 	if row.ClaimReference != "" {
 		refund = row.ClaimReference
 	}
@@ -81,12 +82,15 @@ func insertPayoutInstruction(ctx context.Context, db store.DBTX, row storedPayou
 	if row.OperatorReimbursementReference != "" {
 		reimbursement = row.OperatorReimbursementReference
 	}
+	if row.VerificationDepositReference != "" {
+		deposit = row.VerificationDepositReference
+	}
 	_, err := db.Exec(ctx, `INSERT INTO `+payoutInstructionTable+`
 		(batch_reference,line_number,claim_reference,tourist_claim_reference,
-		 operator_reimbursement_reference,payout_account_reference,end_to_end_id,
-		 amount_minor,state,created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-		row.BatchReference, row.LineNumber, refund, tourist, reimbursement,
+		 operator_reimbursement_reference,verification_deposit_reference,
+		 payout_account_reference,end_to_end_id,amount_minor,state,created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		row.BatchReference, row.LineNumber, refund, tourist, reimbursement, deposit,
 		row.PayoutAccountReference, row.EndToEndID, row.AmountMinor, row.State, row.CreatedAt)
 	return err
 }
@@ -139,6 +143,7 @@ func listPayoutInstructions(ctx context.Context, db store.DBTX,
 		var item storedPayoutInstruction
 		err := row.Scan(&item.BatchReference, &item.LineNumber, &item.ClaimReference,
 			&item.TouristClaimReference, &item.OperatorReimbursementReference,
+			&item.VerificationDepositReference,
 			&item.PayoutAccountReference, &item.EndToEndID,
 			&item.AmountMinor, &item.State, &item.CreatedAt)
 		item.CreatedAt = item.CreatedAt.UTC()

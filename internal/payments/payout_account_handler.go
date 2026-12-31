@@ -28,9 +28,10 @@ var payoutAccountReadAccess = httproute.Access{
 }
 
 var payoutAccountVerifyAccess = httproute.Access{
-	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
+	Roles:     []string{string(auth.RoleApplicant), RolePaymentsOfficer},
+	Ownership: "owner_or_staff", Office: accessNone,
 	SeparationOfDuty: true, RequiresPrincipal: true,
-	Description: "A payments officer records a bank letter and a different payments officer confirms it, or starts and decides a provider check. A caller without the role receives 403 role_missing.",
+	Description: "A payments officer records a bank letter and a different payments officer confirms it, or starts and decides a provider check. The taxpayer owner or a payments officer starts a micro-deposit challenge and enters its code. A caller without an allowed role or ownership receives 403 role_missing or owner_only.",
 }
 
 var payoutAccountThirdPartyApprovalAccess = httproute.Access{
@@ -63,7 +64,8 @@ func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 	mux.Handle(PayoutAccountPath, h.handleGet, httproute.GET(payoutAccountReadAccess))
 	verifyAccess := payoutAccountVerifyAccess
 	if svc != nil && svc.pack != nil {
-		verifyAccess.Roles = svc.pack.Permissions[PermissionManagePayments]
+		verifyAccess.Roles = append([]string{string(auth.RoleApplicant)},
+			svc.pack.Permissions[PermissionManagePayments]...)
 	}
 	mux.Handle(PayoutAccountVerificationPath, h.handleVerification, httproute.POST(verifyAccess))
 	thirdPartyAccess := payoutAccountThirdPartyApprovalAccess
@@ -82,6 +84,10 @@ func NewPayoutAccountHandler(svc *PayoutAccountService) http.Handler {
 	disputeAccess := httproute.Access{Roles: []string{string(auth.RoleApplicant)}, Ownership: "owner", Office: accessNone, RequiresPrincipal: true}
 	disputeAccess.Description = "Only the taxpayer owner may dispute a cooling payout account."
 	liftAccess := verifyAccess
+	if svc != nil && svc.pack != nil {
+		liftAccess.Roles = append([]string(nil), svc.pack.Permissions[PermissionManagePayments]...)
+	}
+	liftAccess.Ownership = accessNone
 	liftAccess.SeparationOfDuty = false
 	liftAccess.Description = "Only a payments officer may lift a payout account suspension."
 	mux.Handle(PayoutAccountDisputePath, h.change(payoutDisputed), httproute.POST(disputeAccess))

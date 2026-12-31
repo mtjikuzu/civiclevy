@@ -3,6 +3,10 @@ package domain
 // ReasonReducedAmountInvalid is a field validation reason (HTTP 422).
 const ReasonReducedAmountInvalid Code = "reduced_amount_invalid"
 
+// ReasonCodeInvalid is a field validation reason (HTTP 422) for a wrong
+// verification code supplied at /code.
+const ReasonCodeInvalid Code = "code_invalid"
+
 // ReasonClaimNotQueued is a field validation reason (HTTP 422).
 const ReasonClaimNotQueued Code = "claim_not_queued"
 
@@ -86,6 +90,7 @@ const (
 	ReasonAccountSequenceExhausted      Code = "account_reference_sequence_exhausted"
 	ReasonAccountSuspended              Code = "account_suspended"
 	ReasonVerificationAttemptsExhausted Code = "verification_attempts_exhausted"
+	ReasonVerificationExpired           Code = "verification_expired"
 
 	// Closure, deregistration and status.
 	ReasonClosureAlreadyPending         Code = "closure_already_pending"
@@ -373,7 +378,7 @@ func AllConflictReasons() []Code {
 		ReasonCompulsoryStateRefused, ReasonSuccessionStateRefused, ReasonSuccessionAlreadyApplied, ReasonNoticeStateRefused,
 		ReasonIssuedDocumentDuplicate, ReasonIssuedDocumentTransition, ReasonTINRangeExhausted, ReasonProtectedReadReplay,
 		ReasonEvidenceConflict, ReasonFieldPacketConflict, ReasonBankAccountInUse, ReasonDuplicateHold,
-		ReasonVerificationAttemptsExhausted, ReasonAccountSuspended,
+		ReasonVerificationAttemptsExhausted, ReasonVerificationExpired, ReasonAccountSuspended,
 		ReasonRegistrationNotEligible, ReasonRegistrationViewNotReady, ReasonRuleMissing,
 		ReasonExtensionAlreadyOpen, ReasonLiabilitySettled, ReasonLiabilityNotOpen, ReasonPlanNotPayable,
 		ReasonExtensionLimitReached, ReasonExtensionAlreadyPending, ReasonObligationAlreadyFiled,

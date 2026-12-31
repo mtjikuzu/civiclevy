@@ -30,6 +30,7 @@ const (
 	batchClaimRefund                = "refund"
 	batchClaimTourist               = "tourist"
 	batchClaimOperatorReimbursement = "operator_reimbursement"
+	batchClaimDeposit               = "deposit"
 
 	// PayoutBatchStatePrepared marks a batch whose instructions are queued.
 	PayoutBatchStatePrepared = "prepared"
@@ -110,6 +111,7 @@ type PayoutInstruction struct {
 	ClaimReference                 string `json:"claim_reference,omitempty"`
 	TouristClaimReference          string `json:"tourist_claim_reference,omitempty"`
 	OperatorReimbursementReference string `json:"operator_reimbursement_reference,omitempty"`
+	VerificationDepositReference   string `json:"verification_deposit_reference,omitempty"`
 	PayoutAccountReference         string `json:"payout_account_reference"`
 	EndToEndID                     string `json:"end_to_end_id"`
 	Amount                         string `json:"amount"`
@@ -169,11 +171,13 @@ type storedPayoutInstruction struct {
 	ClaimReference                 string
 	TouristClaimReference          string
 	OperatorReimbursementReference string
+	VerificationDepositReference   string
 	PayoutAccountReference         string
 	EndToEndID                     string
 	AmountMinor                    int64
 	State                          string
 	CreatedAt                      time.Time
+	RemittanceText                 string
 }
 
 type batchClaim struct {
@@ -183,6 +187,7 @@ type batchClaim struct {
 	payoutAccountRef string
 	amountMinor      int64
 	refund           *RefundClaim
+	remittanceText   string
 }
 
 func (c batchClaim) ready(pack *countrypack.Pack) bool {
@@ -190,7 +195,7 @@ func (c batchClaim) ready(pack *countrypack.Pack) bool {
 		return false
 	}
 	return c.kind == batchClaimRefund || c.kind == batchClaimTourist ||
-		c.kind == batchClaimOperatorReimbursement
+		c.kind == batchClaimOperatorReimbursement || c.kind == batchClaimDeposit
 }
 
 func parsePayoutBatchRequest(req PayoutBatchRequest) ([]string, error) {
@@ -272,25 +277,37 @@ func payoutBatchInstructionView(currency string, digits int,
 	refund := strings.TrimSpace(row.ClaimReference)
 	tourist := strings.TrimSpace(row.TouristClaimReference)
 	reimbursement := strings.TrimSpace(row.OperatorReimbursementReference)
-	references := 0
-	for _, ref := range []string{refund, tourist, reimbursement} {
-		if ref != "" {
-			references++
-		}
-	}
-	if err != nil || row.AmountMinor <= 0 || row.LineNumber <= 0 || references != 1 ||
+	deposit := strings.TrimSpace(row.VerificationDepositReference)
+	if err != nil || row.AmountMinor <= 0 || row.LineNumber <= 0 ||
+		payoutInstructionReferenceCount(refund, tourist, reimbursement, deposit) != 1 ||
 		strings.TrimSpace(row.PayoutAccountReference) == "" || strings.TrimSpace(row.EndToEndID) == "" ||
-		(row.State != PayoutInstructionStateQueued && row.State != PayoutInstructionStateWithdrawn &&
-			row.State != PayoutInstructionStateSent && row.State != PayoutInstructionStateSettled) {
+		!payoutInstructionStateKnown(row.State) {
 		return PayoutInstruction{}, domain.ErrUnavailable
 	}
 	return PayoutInstruction{
 		LineNumber: row.LineNumber, ClaimReference: row.ClaimReference,
 		TouristClaimReference:          row.TouristClaimReference,
 		OperatorReimbursementReference: row.OperatorReimbursementReference,
-		PayoutAccountReference:         row.PayoutAccountReference, EndToEndID: row.EndToEndID,
-		Amount: money.String(), State: row.State,
+		VerificationDepositReference:   row.VerificationDepositReference,
+		PayoutAccountReference:         row.PayoutAccountReference,
+		EndToEndID:                     row.EndToEndID,
+		Amount:                         money.String(), State: row.State,
 	}, nil
+}
+
+func payoutInstructionReferenceCount(refund, tourist, reimbursement, deposit string) int {
+	count := 0
+	for _, reference := range []string{refund, tourist, reimbursement, deposit} {
+		if reference != "" {
+			count++
+		}
+	}
+	return count
+}
+
+func payoutInstructionStateKnown(state string) bool {
+	return state == PayoutInstructionStateQueued || state == PayoutInstructionStateWithdrawn ||
+		state == PayoutInstructionStateSent || state == PayoutInstructionStateSettled
 }
 
 func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
@@ -473,6 +490,9 @@ func payoutInstructionReferenceForView(item PayoutInstruction) string {
 	}
 	if strings.TrimSpace(item.TouristClaimReference) != "" {
 		return item.TouristClaimReference
+	}
+	if strings.TrimSpace(item.VerificationDepositReference) != "" {
+		return item.VerificationDepositReference
 	}
 	return item.ClaimReference
 }

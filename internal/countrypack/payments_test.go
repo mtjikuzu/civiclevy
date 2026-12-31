@@ -38,9 +38,38 @@ func TestReferencePackSetsVerificationDepositLimit(t *testing.T) {
 	if got, err := pack.VerificationDepositMaxMinor(); err != nil || got != 100 {
 		t.Fatalf("VerificationDepositMaxMinor = %d, %v; want 100", got, err)
 	}
+	if got := pack.Payments.VerificationDeposit.VerificationDepositExpiryDays(); got != 7 {
+		t.Fatalf("VerificationDepositExpiryDays = %d, want 7", got)
+	}
 	var missing *Pack
 	if _, err := missing.VerificationDepositMaxMinor(); err == nil {
 		t.Fatal("VerificationDepositMaxMinor on nil pack succeeded")
+	}
+}
+
+func TestVerificationDepositExpiryDaysDefaultsAndValidates(t *testing.T) {
+	t.Parallel()
+	var omitted VerificationDepositPolicy
+	if got := omitted.VerificationDepositExpiryDays(); got != DefaultVerificationDepositExpiryDays {
+		t.Fatalf("omitted expiry days = %d, want %d", got, DefaultVerificationDepositExpiryDays)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"negative", func(m map[string]any) { obj(obj(m, "payments"), "verificationDeposit")["expiryDays"] = -1 }},
+		{"too long", func(m map[string]any) { obj(obj(m, "payments"), "verificationDeposit")["expiryDays"] = 367 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := loadMutated(t, tc.mutate)
+			assertNamedFailure(t, err, "payments.verificationDeposit.expiryDays", "")
+		})
+	}
+	if _, err := loadMutated(t, func(m map[string]any) {
+		delete(obj(obj(m, "payments"), "verificationDeposit"), "expiryDays")
+	}); err != nil {
+		t.Fatalf("absent expiryDays = %v", err)
 	}
 }
 

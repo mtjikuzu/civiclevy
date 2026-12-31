@@ -14,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 	"github.com/mtjikuzu/civiclevy/internal/payments/iso20022"
 )
 
@@ -280,12 +281,19 @@ func (a *statusApplication) settleTransaction(ctx context.Context,
 	if before.State != PayoutInstructionStateSent {
 		return nil
 	}
-	if before.TouristClaimReference != "" {
+	switch {
+	case before.VerificationDepositReference != "":
+		if err := a.svc.emitVerificationDepositPaid(ctx, a.tx, before, a.now); err != nil {
+			return err
+		}
+	case before.TouristClaimReference != "":
 		if err := a.svc.confirmTouristSettlement(ctx, a.tx, before, a.in.actor, a.in.requestID, a.now); err != nil {
 			return err
 		}
-	} else if err := a.svc.emitRefundDisbursed(ctx, a.tx, before, a.now); err != nil {
-		return err
+	default:
+		if err := a.svc.emitRefundDisbursed(ctx, a.tx, before, a.now); err != nil {
+			return err
+		}
 	}
 	if err := settlePayoutInstructionRow(ctx, a.tx, a.batch.Reference, before.LineNumber); err != nil {
 		return err
@@ -307,6 +315,31 @@ func (s *PayoutStatusService) emitRefundDisbursed(ctx context.Context, tx pgx.Tx
 	batchService := &PayoutBatchService{pack: s.pack}
 	return batchService.sendRefundDisbursed(ctx, tx, []RefundClaim{{Reference: claim}},
 		map[string]int64{claim: instruction.AmountMinor}, at)
+}
+
+func (s *PayoutStatusService) emitVerificationDepositPaid(ctx context.Context, tx pgx.Tx,
+	instruction storedPayoutInstruction, at time.Time,
+) error {
+	reference := strings.TrimSpace(instruction.VerificationDepositReference)
+	if reference == "" {
+		return domain.ErrUnavailable
+	}
+	bank, err := payoutRefundBankAccount(s.pack)
+	if err != nil {
+		return err
+	}
+	money, err := domain.NewMoney(s.pack.Currency, s.pack.FractionalDigits, instruction.AmountMinor)
+	if err != nil {
+		return domain.ErrUnavailable
+	}
+	payload := &paymentcontract.VerificationDepositPaid{
+		DepositReference: reference, Amount: money.String(), BankAccount: bank,
+	}
+	*payload.Marker() = domain.VersionOne(paymentcontract.VerificationDepositSchema)
+	_, err = AppendInstruction(ctx, tx, at, InstructionRequest{
+		Message: paymentcontract.VerificationDepositAction, Reference: reference, Payload: payload,
+	})
+	return err
 }
 
 func (s *PayoutStatusService) confirmTouristSettlement(ctx context.Context, tx pgx.Tx,

@@ -6,7 +6,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/store"
 )
 
@@ -17,9 +16,8 @@ func (s *PayoutAccountService) applyProviderCheck(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return PayoutAccount{}, err
 	}
-	if row.ThirdParty && row.ThirdPartyApprovalState != ThirdPartyApprovalApproved {
-		return PayoutAccount{}, domain.NewConflict(domain.ReasonThirdPartyNotAllowed,
-			thirdPartyApprovalPointer, "The third-party account needs two officer approvals before verification.")
+	if err := requireThirdPartyApproved(row); err != nil {
+		return PayoutAccount{}, err
 	}
 	if next != "" {
 		return s.confirmProviderPayoutCheck(ctx, tx, row, cmd, next)
@@ -30,13 +28,16 @@ func (s *PayoutAccountService) applyProviderCheck(ctx context.Context, tx pgx.Tx
 func (s *PayoutAccountService) startProviderPayoutCheck(ctx context.Context, tx pgx.Tx,
 	row storedPayoutAccount, cmd payoutVerification,
 ) (PayoutAccount, error) {
-	count, err := countPayoutAccountChecks(ctx, tx, row.Reference)
+	used, err := usedPayoutVerificationAttempts(ctx, tx, row.Reference)
 	if err != nil {
 		return PayoutAccount{}, err
 	}
-	if count >= s.pack.Payments.PayoutAccounts.VerificationAttemptLimit() {
-		return PayoutAccount{}, domain.NewConflict(domain.ReasonVerificationAttemptsExhausted, "/attempts",
-			"The account has used every verification attempt allowed by the pack.")
+	if used >= s.pack.Payments.PayoutAccounts.VerificationAttemptLimit() {
+		return PayoutAccount{}, payoutVerificationAttemptsExhausted()
+	}
+	attempt, err := nextPayoutCheckAttempt(ctx, tx, row.Reference)
+	if err != nil {
+		return PayoutAccount{}, err
 	}
 	match, verifyErr := s.verifyPayee(ctx, tx, row)
 	decision, err := DecidePayeeCheck(match, verifyErr)
@@ -55,7 +56,7 @@ func (s *PayoutAccountService) startProviderPayoutCheck(ctx context.Context, tx 
 		confirmed = &at
 	}
 	err = insertProviderPayoutCheck(ctx, tx, providerCheckRow{
-		Account: row.Reference, Attempt: count + 1, Match: match, State: checkState,
+		Account: row.Reference, Attempt: attempt, Match: match, State: checkState,
 		Maker: payoutProviderIdentity, Checker: checker,
 		RecordedAt: cmd.at, ConfirmedAt: confirmed,
 	})

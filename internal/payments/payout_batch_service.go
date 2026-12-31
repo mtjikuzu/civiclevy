@@ -22,6 +22,7 @@ const (
 	payoutBatchUniqueLiveClaim                 = "payout_instruction_live_claim_idx"
 	payoutBatchUniqueLiveTouristClaim          = "payout_instruction_live_tourist_claim_idx"
 	payoutBatchUniqueLiveOperatorReimbursement = "payout_instruction_live_operator_reimbursement_idx"
+	payoutBatchUniqueLiveDeposit               = "payout_instruction_live_deposit_idx"
 )
 
 // PayoutBatchDeps are the dependencies for the payout batch service.
@@ -144,11 +145,16 @@ func (s *PayoutBatchService) prepareTx(ctx context.Context, tx pgx.Tx,
 	if err := guardPayoutBatchClaims(ctx, tx, refundClaimReferences(ordered)); err != nil {
 		return PayoutBatch{}, false, err
 	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	deposits, err := s.loadVerificationDepositClaims(ctx, tx, now)
+	if err != nil {
+		return PayoutBatch{}, false, err
+	}
+	ordered = append(ordered, deposits...)
 	accounts, err := s.lockPayoutAccounts(ctx, tx, ordered)
 	if err != nil {
 		return PayoutBatch{}, false, err
 	}
-	now := s.clock.Now().UTC().Truncate(time.Microsecond)
 	amounts, pending, err := s.resolvePayoutAmounts(ctx, tx, refundClaimsOf(ordered), now)
 	if err != nil || pending {
 		return PayoutBatch{}, pending, err
@@ -246,10 +252,13 @@ func (s *PayoutBatchService) lockPayoutAccounts(ctx context.Context, tx pgx.Tx,
 	for _, claim := range claims {
 		var row storedPayoutAccount
 		var err error
-		if claim.kind == batchClaimRefund {
+		switch claim.kind {
+		case batchClaimRefund:
 			row, _, err = lockRefundDestinationAccount(ctx, tx, claim.taxpayer, claim.payoutAccountRef)
-		} else {
+		case batchClaimTourist:
 			row, err = lockTouristPayoutDestinationAccount(ctx, tx, claim.payoutAccountRef)
+		default:
+			row, err = lockPayoutAccount(ctx, tx, claim.payoutAccountRef)
 		}
 		if err != nil {
 			return nil, err
@@ -394,6 +403,9 @@ func buildPayoutInstructions(row storedPayoutBatch, claims []batchClaim,
 			item.TouristClaimReference = claim.reference
 		case batchClaimOperatorReimbursement:
 			item.OperatorReimbursementReference = claim.reference
+		case batchClaimDeposit:
+			item.VerificationDepositReference = claim.reference
+			item.RemittanceText = claim.remittanceText
 		default:
 			item.ClaimReference = claim.reference
 		}
@@ -409,7 +421,8 @@ func insertPayoutInstructions(ctx context.Context, tx pgx.Tx,
 		if err := insertPayoutInstruction(ctx, tx, instruction); err != nil {
 			if isUniqueViolation(err, payoutBatchUniqueLiveClaim) ||
 				isUniqueViolation(err, payoutBatchUniqueLiveTouristClaim) ||
-				isUniqueViolation(err, payoutBatchUniqueLiveOperatorReimbursement) {
+				isUniqueViolation(err, payoutBatchUniqueLiveOperatorReimbursement) ||
+				isUniqueViolation(err, payoutBatchUniqueLiveDeposit) {
 				return newFieldValidationError(payoutBatchIssue(
 					claimPointer(i), payoutBatchBatchedDetail))
 			}
@@ -439,6 +452,9 @@ func (s *PayoutBatchService) writePreparedHistory(ctx context.Context, tx pgx.Tx
 			referenceField = "operator_reimbursement_reference"
 		} else if instruction.TouristClaimReference != "" {
 			referenceField = "tourist_claim_reference"
+		}
+		if instruction.VerificationDepositReference != "" {
+			referenceField = "verification_deposit_reference"
 		}
 		queued := payoutHistoryInput{
 			action: payoutInstructionQueuedAction, actor: actor, requestID: requestID,
