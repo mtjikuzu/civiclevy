@@ -7713,6 +7713,7 @@ paths:
       description: Records one approver decision with a rationale that is stored and never edited. approve counts at the current band level and moves the claim to approved when the last level completes, placing refund_approved in the outbox for the reserved amount. reduce requests a lower reservation and returns the claim in reducing until Accounting replies. The amount must be positive, at least the payout floor and below the current claim amount. An invalid or missing reduction amount answers 422 reduced_amount_invalid at /amount. A confirmed reduction counts as a vote on the pinned review. A refusal restores pending_approval without changing the amount or counting the vote. reject moves the claim to rejected, and return_for_information closes the review and returns the claim to reserved or verifying. A blank rationale answers 422 rationale_required at /rationale. An unknown decision answers 422 decision_unknown at /decision. The maker receives 403 maker_is_approver, a caller outside the current level role receives 403 role_not_in_band, and a caller who already decided receives 409 already_voted.
       parameters:
         - {name: claim, in: path, required: true, schema: {type: string}, example: RFC-1}
+        - $ref: '#/components/parameters/IdempotencyKey'
       x-access-policy:
         roles: [refund_approver, supervisor]
         ownership: none

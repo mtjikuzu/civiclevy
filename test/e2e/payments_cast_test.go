@@ -15,11 +15,13 @@ const (
 	castRoleAccountingSupervisor = "accounting_supervisor"
 	castRoleChiefAccountant      = "chief_accountant"
 	castRoleTreasuryOfficer      = "treasury_officer"
+	castRoleCommissioner         = "commissioner"
 
 	castPaymentsOfficerToken        = "payments-officer-a"
 	castPaymentsOfficer2Token       = "payments-officer-b"
 	castRefundOfficerToken          = "refund-officer-a"
 	castRefundApproverToken         = "refund-approver-a"
+	castCommissionerToken           = "commissioner-a"
 	castTreasuryOfficerToken        = "treasury-officer-a"
 	castCashierToken                = "cashier-a"
 	castTillSupervisorToken         = "till-supervisor-a"
@@ -53,6 +55,7 @@ type paymentsCast struct {
 	PaymentsOfficer2   castMember
 	RefundOfficer      castMember
 	RefundApprover     castMember
+	Commissioner       castMember
 	TreasuryOfficer    castMember
 	TreasuryOfficer2   castMember
 	Cashier            castMember
@@ -96,6 +99,10 @@ var cast = paymentsCast{
 		Role:       paymentsmodule.RoleRefundApprover,
 		ExtraRoles: []string{castRoleTreasuryOfficer},
 		Mandates:   []string{paymentsmodule.PermissionApproveRefund},
+	},
+	Commissioner: castMember{
+		Token: castCommissionerToken,
+		Role:  castRoleCommissioner,
 	},
 	TreasuryOfficer: castMember{
 		Token:    castTreasuryOfficerToken,
@@ -156,7 +163,7 @@ var cast = paymentsCast{
 func paymentsCastMembers() []castMember {
 	return []castMember{
 		cast.Taxpayer, cast.Representative, cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer,
-		cast.RefundApprover, cast.TreasuryOfficer, cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor,
+		cast.RefundApprover, cast.Commissioner, cast.TreasuryOfficer, cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor,
 		cast.CustomsOfficer, cast.RefundOperator, cast.LedgerMaker, cast.LedgerApprover,
 		cast.ChiefAccountant, cast.AccountingOfficerB, cast.Service,
 	}
@@ -165,8 +172,9 @@ func paymentsCastMembers() []castMember {
 func paymentsCastPrincipals() map[string]auth.Principal {
 	office := auth.Office("A")
 	members := []castMember{
-		cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer, cast.RefundApprover, cast.TreasuryOfficer,
-		cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor, cast.CustomsOfficer, cast.RefundOperator,
+		cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer, cast.RefundApprover,
+		cast.Commissioner, cast.TreasuryOfficer, cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor,
+		cast.CustomsOfficer, cast.RefundOperator,
 		cast.AccountingOfficerB,
 	}
 	principals := make(map[string]auth.Principal, len(members))
