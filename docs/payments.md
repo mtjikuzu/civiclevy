@@ -102,6 +102,39 @@ Once the family is `real`, the simulated route answers `403
 family_switched` and appends nothing for `plan_activated` and
 `plan_terminated`.
 
+### The clearing family
+
+The `clearing` family carries `payment_cleared` and `payment_problem_reported`.
+Before it moves to `real`, one `liability_backfill` run must have finished.
+The run walks open liabilities through Accounting's published query and
+writes the same liability facts and payment orders as a live settlement event,
+so liabilities that existed before the module are payable through it. Open
+liabilities and their payment orders do not block takeover; until a backfill
+run is finished, takeover answers `409 backfill_incomplete`.
+
+Takeover also answers `409 work_in_flight` while Accounting holds an
+outstanding problem payment on a receipt from this source. A problem in
+`reported`, `verified` or `reversed` state is outstanding and its problem
+reference appears in the conflict detail. Verify or close the report before
+taking over; a closed problem no longer blocks the switch.
+
+Once the family is `real`, the simulated route refuses `payment_cleared` and
+`payment_problem_reported` with `403 family_switched` and appends nothing. The
+real module records a payment and sends one `payment_cleared` per cleared part
+under the same contract. Adopting a clearing reference records the existing
+reference in Payments without minting a new reference or ledger receipt. The
+same six payments sent on the configured channels through the simulated sender
+and through the module leave equal ledger receipts, allocations and balances.
+
+A receipt exists only after cleared evidence reaches Accounting. A taxpayer
+whose payment is recorded or cleared in the module but whose evidence has not
+yet reached the ledger still shows the assessed tax as owed, so the registry's
+deregistration balance gate does not pass. Once the ledger posts the receipt
+and settles the account, the gate reads the ledger balance and passes with
+`zero_balance`. The registry keeps no balance of its own.
+
+The other families have their own switch workflow.
+
 ## Where to read next
 
 - [ADR 0008](adr/0008-payments-model.md) for the module boundary and decisions.

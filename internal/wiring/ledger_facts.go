@@ -262,8 +262,8 @@ func paymentsRefundLedger(ledger accounting.RefundLedger) payments.RefundLedger 
 	return out
 }
 
-// WorkInFlight lists the open refund references and active plan markers
-// opened by one instruction source.
+// WorkInFlight lists the open refund references, active plan markers and
+// outstanding problem reports held for one instruction source.
 func (f *LedgerFacts) WorkInFlight(ctx context.Context, source string) ([]payments.WorkInFlightItem, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

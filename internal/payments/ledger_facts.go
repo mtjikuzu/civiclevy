@@ -37,8 +37,8 @@ type LedgerFacts interface {
 	// PlanInstalments returns the whole instalment list of one plan reference
 	// with each instalment's current settlement state.
 	PlanInstalments(ctx context.Context, planReference string) ([]PlanInstalmentFact, error)
-	// WorkInFlight lists the open refund references and active plan markers
-	// held by the ledger for one instruction source.
+	// WorkInFlight lists the open refund references, active plan markers and
+	// outstanding problem reports held by the ledger for one instruction source.
 	WorkInFlight(ctx context.Context, source string) ([]WorkInFlightItem, error)
 	// OpenLiabilities returns one page of open liabilities with the fields
 	// the liability settlement event carries.
@@ -152,8 +152,8 @@ type PlanHold struct {
 	EffectiveTo        *time.Time `json:"effective_to,omitempty"`
 }
 
-// WorkInFlightItem is one open refund reference or active plan marker the
-// ledger holds for an instruction source.
+// WorkInFlightItem is one open refund reference, active plan marker or
+// outstanding problem report the ledger holds for an instruction source.
 type WorkInFlightItem struct {
 	Source    string `json:"source"`
 	Kind      string `json:"kind"`

@@ -43,6 +43,7 @@ const (
 	senderFamilyFieldSwitchedAt    = "switched_at"
 	senderFamilyFieldAdoptedAt     = "adopted_at"
 	senderFamilyFieldRevision      = "revision"
+	senderFamilyWorkProblem        = "problem"
 )
 
 // SenderFamily is one message family and its current sender state.
@@ -406,6 +407,8 @@ func workInFlightForFamily(items []WorkInFlightItem, family string) []WorkInFlig
 
 func workInFlightBelongsToFamily(family, kind string) bool {
 	switch family {
+	case paymentcontract.FamilyClearing:
+		return kind == senderFamilyWorkProblem
 	case paymentcontract.FamilyRefund:
 		return kind == paymentcontract.FamilyRefund
 	case paymentcontract.FamilyPlan:

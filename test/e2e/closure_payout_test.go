@@ -17,11 +17,16 @@ func verifyClosurePayout(t *testing.T, a *app, taxpayer string) {
 
 func recordClosurePayout(t *testing.T, a *app, taxpayer, identifier, want string) {
 	t.Helper()
+	recordClosurePayoutBy(t, a, taxpayer, identifier, want, testTokenApplicant1)
+}
+
+func recordClosurePayoutBy(t *testing.T, a *app, taxpayer, identifier, want, owner string) {
+	t.Helper()
 	holder := readJSONString(t, a.store, `SELECT p.display_name FROM party p JOIN taxpayer t ON t.party=p.reference WHERE t.reference=$1`, taxpayer)
 	create := payments.CreatePayoutAccountRequest{
 		TaxpayerReference: taxpayer, AccountIdentifier: identifier, HolderName: holder, StepUpProof: registration.DefaultOneTimeCode,
 	}
-	response := j30Post(t, a, testTokenApplicant1, payments.PayoutAccountsPath, create)
+	response := j30Post(t, a, owner, payments.PayoutAccountsPath, create)
 	account := journeyDecodeResponse[payments.PayoutAccount](t, "create payout account", response, http.StatusCreated)
 	path := payments.PayoutAccountsPath + "/" + account.Reference + "/verification"
 	letter := payments.PayoutAccountVerificationRequest{Method: "bank_letter", EvidenceSHA256: strings.Repeat("a", 64)}
