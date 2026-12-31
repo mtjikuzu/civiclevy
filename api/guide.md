@@ -887,6 +887,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/refund-fundings` | `get_api_v1_refund_fundings` |
 | POST | `/api/v1/payout-batches` | `post_api_v1_payout_batches` |
 | GET | `/api/v1/payout-batches/{batch}` | `get_api_v1_payout_batches_batch` |
+| GET | `/api/v1/payout-batches/{batch}/file` | `get_api_v1_payout_batches_batch_file` |
 | POST | `/api/v1/payout-batches/{batch}/withdrawal` | `post_api_v1_payout_batches_batch_withdrawal` |
 | POST | `/api/v1/refund-circuit-breakers` | `post_api_v1_refund_circuit_breakers` |
 | GET | `/api/v1/refund-circuit-breakers` | `get_api_v1_refund_circuit_breakers` |
@@ -2099,6 +2100,12 @@ instruction's `end_to_end_id` is the claim reference. The batch records its
 total, currency, preparer and preparation instant, and every instruction
 carries its payout account reference and amount.
 
+Preparing a batch also builds its `pain.001.001.09` payment file once and
+stores the bytes with their SHA-256 digest, instruction count and control sum.
+The stored file never changes afterwards. A batch above the pack's payout file
+instruction-count or amount limit answers `422` with `batch_too_large` at
+`/claims`, and no batch is stored.
+
 A claim that is missing, not `queued`, or already in a live batch answers
 `422` with `claim_not_queued` at `/claims/{index}` using zero-based positions,
 and no batch is created. Blank references, repeated references and an empty
@@ -2119,6 +2126,13 @@ batch that is not prepared answers `409` with `invalid_state`.
 `GET /api/v1/payout-batches/{batch}` returns one prepared or withdrawn batch
 with its instructions. A caller without the release payout role receives
 `403` with `role_missing`; an unknown batch receives `404`.
+
+`GET /api/v1/payout-batches/{batch}/file` returns the stored payment file bytes
+with `Content-Type: application/xml; charset=utf-8`. The `X-Content-SHA256`
+header carries the stored SHA-256 digest, `X-Instruction-Count` the stored
+instruction count and `X-Control-Sum` the stored control sum. Reading the file
+twice returns the same bytes and digest. A caller without the release payout
+role receives `403` with `role_missing`; an unknown batch receives `404`.
 
 ## Payout accounts
 

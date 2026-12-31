@@ -1,19 +1,26 @@
 package api
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/mtjikuzu/civiclevy/internal/auth"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 )
 
 const (
-	payoutBatchAPIQueuedClaim  = "RFC-PB1"
-	payoutBatchAPIPath         = "/api/v1/payout-batches"
-	payoutBatchAPIClaimedMinor = int64(2000000)
-	payoutBatchAPIPaidMinor    = int64(1250000)
+	payoutBatchAPIQueuedClaim   = "RFC-PB1"
+	payoutBatchAPIPath          = "/api/v1/payout-batches"
+	payoutBatchAPIClaimedMinor  = int64(2000000)
+	payoutBatchAPIPaidMinor     = int64(1250000)
+	payoutBatchAPITotal         = "12500.00"
+	payoutBatchFileDigestHeader = "X-Content-SHA256"
 )
 
 func seedAPIQueuedClaim(t *testing.T, env *testEnv, payout string) {
@@ -45,6 +52,7 @@ func TestPayoutBatchAPIPreparesFromResidualAndRefusesSecondBatch(t *testing.T) {
 	}
 	assertCreatedPayoutBatch(t, batch, payout)
 	assertReadPayoutBatch(t, env, batch)
+	assertReadPayoutFile(t, env, batch)
 	refused := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
 		`{"claims":["`+payoutBatchAPIQueuedClaim+`"]}`, http.StatusUnprocessableEntity)
 	if !strings.Contains(refused, "claim_not_queued") ||
@@ -58,15 +66,45 @@ func assertCreatedPayoutBatch(t *testing.T, batch paymentsmodule.PayoutBatch, pa
 	t.Helper()
 	if !strings.HasPrefix(batch.Reference, "PBT-") ||
 		batch.State != paymentsmodule.PayoutBatchStatePrepared ||
-		batch.Total != "12500.00" || len(batch.Instructions) != 1 {
+		batch.Total != payoutBatchAPITotal || len(batch.FileSHA256) != 64 ||
+		batch.InstructionCount != 1 || batch.ControlSum != payoutBatchAPITotal ||
+		len(batch.Instructions) != 1 {
 		t.Fatalf("prepared batch = %+v", batch)
 	}
 	item := batch.Instructions[0]
 	if item.LineNumber != 1 || item.ClaimReference != payoutBatchAPIQueuedClaim ||
 		item.PayoutAccountReference != payout || item.EndToEndID != payoutBatchAPIQueuedClaim ||
-		item.Amount != "12500.00" || item.State != paymentsmodule.PayoutInstructionStateQueued {
+		item.Amount != payoutBatchAPITotal || item.State != paymentsmodule.PayoutInstructionStateQueued {
 		t.Fatalf("prepared instruction = %+v", item)
 	}
+}
+
+func assertReadPayoutFile(t *testing.T, env *testEnv, batch paymentsmodule.PayoutBatch) {
+	t.Helper()
+	path := payoutBatchAPIPath + "/" + batch.Reference + "/file"
+	first := payoutFileHTTP(t, env, path)
+	second := payoutFileHTTP(t, env, path)
+	sum := sha256.Sum256(first.Body.Bytes())
+	if !bytes.Equal(first.Body.Bytes(), second.Body.Bytes()) ||
+		first.Header().Get(payoutBatchFileDigestHeader) != hex.EncodeToString(sum[:]) ||
+		first.Header().Get(payoutBatchFileDigestHeader) != second.Header().Get(payoutBatchFileDigestHeader) ||
+		first.Header().Get("X-Instruction-Count") != "1" ||
+		first.Header().Get("X-Control-Sum") != payoutBatchAPITotal ||
+		!strings.Contains(first.Body.String(), "<Document") {
+		t.Fatalf("file response = %d headers %v body %s", first.Code, first.Header(), first.Body)
+	}
+}
+
+func payoutFileHTTP(t *testing.T, env *testEnv, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+	req.Header.Set(auth.SyntheticPrincipalHeader, fundingAPITreasuryToken)
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s = %d %s", path, rec.Code, rec.Body)
+	}
+	return rec
 }
 
 func assertReadPayoutBatch(t *testing.T, env *testEnv, want paymentsmodule.PayoutBatch) {

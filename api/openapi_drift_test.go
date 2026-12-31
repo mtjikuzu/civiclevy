@@ -555,6 +555,7 @@ func assertUnavailableStatus(t *testing.T, item specOperation, statuses map[stri
 		"post_api_v1_refund_fundings", "get_api_v1_refund_fundings",
 		"post_api_v1_payout_batches", "get_api_v1_payout_batches_batch",
 		"post_api_v1_payout_batches_batch_withdrawal",
+		"get_api_v1_payout_batches_batch_file",
 		"post_api_v1_refund_circuit_breakers", "get_api_v1_refund_circuit_breakers",
 		"post_api_v1_refund_circuit_breakers_breaker_lift",
 		"post_api_v1_refund_circuit_breakers_breaker_lift_decision",
