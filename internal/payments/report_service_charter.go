@@ -431,7 +431,7 @@ func serviceCharterAccountsByDay(entries []electronicSharePayment) map[string]ma
 }
 
 func serviceCharterDayReversals(ctx context.Context, ledger LedgerFacts, day string,
-	accounts map[string]bool, reversed map[string]bool,
+	accounts, reversed map[string]bool,
 ) error {
 	for _, account := range sortedServiceCharterKeys(accounts) {
 		err := collectReversedReceipts(ctx, ledger, day, account, reversed)
