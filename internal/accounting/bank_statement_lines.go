@@ -3,6 +3,7 @@ package accounting
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -79,6 +80,45 @@ func (q BankStatementLinesQuery) BookedLines(ctx context.Context, account string
 // when Accounting reused a line for the same sequence and entry.
 func (q BankStatementLinesQuery) ReportedLines(ctx context.Context, account string, after int64) ([]BookedLine, error) {
 	return q.reportPage(ctx, account, after, false)
+}
+
+// OldestLoadedLineAfter returns the load instant of the earliest reported line
+// for one account whose report cursor is after afterLineID. It reports false
+// when every reported line is at or before the cursor.
+func (q BankStatementLinesQuery) OldestLoadedLineAfter(ctx context.Context,
+	bankAccount string, afterLineID int64,
+) (time.Time, bool, error) {
+	account := strings.TrimSpace(bankAccount)
+	if err := q.validate(account, afterLineID); err != nil {
+		return time.Time{}, false, err
+	}
+	var oldest *time.Time
+	err := q.Store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `WITH reports AS (
+			SELECT l.id, e.event_time
+			FROM bank_statement_line l
+			JOIN bank_statement s ON s.id = l.statement_id
+			JOIN outbox e ON e.event_id = 'bank-statement-loaded:' || s.statement_reference
+			WHERE l.bank_account = $1 AND l.id > $2
+			UNION ALL
+			SELECT r.id, e.event_time
+			FROM bank_statement s
+			JOIN outbox e ON e.event_id = 'bank-statement-loaded:' || s.statement_reference
+			CROSS JOIN LATERAL jsonb_to_recordset(
+				CASE WHEN jsonb_typeof(e.data->'repeated_lines') = 'array'
+					THEN e.data->'repeated_lines' ELSE '[]'::jsonb END
+			) AS r(id bigint)
+			WHERE s.bank_account = $1 AND r.id > $2
+		)
+		SELECT min(event_time) FROM reports`, account, afterLineID).Scan(&oldest)
+	})
+	if err != nil {
+		return time.Time{}, false, balanceFailure(err)
+	}
+	if oldest == nil {
+		return time.Time{}, false, nil
+	}
+	return oldest.UTC(), true, nil
 }
 
 func (q BankStatementLinesQuery) reportPage(ctx context.Context, account string, after int64, statementsOnly bool) ([]BookedLine, error) {

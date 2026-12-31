@@ -364,6 +364,8 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc), localPayeeVerifier())...)
 	opts = append(opts, paymentOrderRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
 	opts = append(opts, paymentReferenceRoutes(config.paymentsStore, pack, c, registryFacts)...)
+	opts = append(opts, paymentHealthRoutes(config.paymentsStore, pack, c,
+		NewLedgerFacts(config.accountingStore, pack))...)
 	opts = append(opts, paymentRoutes(config.paymentsStore, pack, c, signer,
 		PaymentReceiptTaxpayers(registryFacts))...)
 	opts = append(opts, unmatchedBankLinesRoutes(config.paymentsStore, pack, c, registryFacts)...)

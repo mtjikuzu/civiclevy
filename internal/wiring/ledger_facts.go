@@ -11,6 +11,7 @@ import (
 )
 
 var _ payments.LedgerFacts = (*LedgerFacts)(nil)
+var _ payments.BankLineBacklog = (*LedgerFacts)(nil)
 
 // LedgerFacts adapts Accounting's published queries for other modules.
 type LedgerFacts struct {
@@ -484,4 +485,15 @@ func (f *LedgerFacts) BookedLines(ctx context.Context, account string, after int
 		lines[i] = payments.StatementLine(line)
 	}
 	return lines, nil
+}
+
+// OldestLoadedLineAfter reports the load instant of the oldest reported bank
+// line after the payment matching cursor for one account.
+func (f *LedgerFacts) OldestLoadedLineAfter(ctx context.Context,
+	bankAccount string, afterLineID int64,
+) (time.Time, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, false, err
+	}
+	return f.lines.OldestLoadedLineAfter(ctx, bankAccount, afterLineID)
 }

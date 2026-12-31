@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mtjikuzu/civiclevy/internal/api"
+	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
@@ -23,6 +24,12 @@ const (
 	paymentReferenceInvalidDetail = "The payment reference is not valid."
 	paymentReferenceExpiredDetail = "The payment reference has expired."
 	paymentReferenceClosedDetail  = "The payment order is closed."
+
+	paymentReferenceLookupTargetKind = "payment_reference_lookup"
+	paymentReferenceLookupPurpose    = "payment_reference_lookup"
+	paymentReferenceAnonymousActor   = "anonymous"
+	paymentReferencePublicOffice     = "public"
+	paymentReferenceReasonLimited    = "rate_limited"
 )
 
 // PaymentReferenceView is the public projection of one payment order. It
@@ -43,6 +50,7 @@ type PaymentReferenceService struct {
 	clock    clock.Clock
 	registry RegistryFacts
 	window   publiclimit.Window
+	writer   *audit.Writer
 }
 
 // NewPaymentReferenceService builds the public reference lookup over a
@@ -50,43 +58,83 @@ type PaymentReferenceService struct {
 func NewPaymentReferenceService(st *Store, pack *countrypack.Pack, c clock.Clock,
 	registry RegistryFacts,
 ) *PaymentReferenceService {
-	return &PaymentReferenceService{store: st, pack: pack, clock: c, registry: registry}
+	var writer *audit.Writer
+	if c != nil {
+		writer = audit.NewWriter(c)
+	}
+	return &PaymentReferenceService{store: st, pack: pack, clock: c, registry: registry, writer: writer}
 }
 
 // Lookup checks one payment reference for the named client. The rate limit
 // runs before reference validation and retrieval, so every attempt counts and
-// an invalid reference never reads an order.
+// an invalid reference never reads an order. Every refusal records its reason
+// in the shared audit log for operational health reads.
 func (s *PaymentReferenceService) Lookup(ctx context.Context, client, reference string,
 ) (PaymentReferenceView, time.Duration, error) {
-	if s == nil || s.store == nil || s.pack == nil || s.clock == nil || s.registry == nil {
+	if s == nil || s.store == nil || s.pack == nil || s.clock == nil ||
+		s.registry == nil || s.writer == nil {
 		return PaymentReferenceView{}, 0, domain.ErrUnavailable
 	}
 	now := s.clock.Now().UTC()
 	if retry := s.window.Admit(client, now, s.pack.PublicLookup); retry > 0 {
+		if err := s.recordRefusal(ctx, paymentReferenceReasonLimited); err != nil {
+			return PaymentReferenceView{}, 0, err
+		}
 		return PaymentReferenceView{}, retry, nil
 	}
 	if !paymentReferenceValid(s.pack, reference) {
-		return PaymentReferenceView{}, 0, newFieldValidationError(api.FieldError{
+		err := newFieldValidationError(api.FieldError{
 			Pointer: paymentReferencePointer,
 			Reason:  reasonPaymentReferenceInvalid,
 			Detail:  paymentReferenceInvalidDetail,
 		})
+		return PaymentReferenceView{}, 0, s.refuseLookup(ctx, reasonPaymentReferenceInvalid, err)
 	}
 	row, found, err := loadPaymentOrderByReference(ctx, s.store, reference)
 	if err != nil {
 		return PaymentReferenceView{}, 0, err
 	}
 	if !found {
-		return PaymentReferenceView{}, 0, domain.ErrNotFound
+		return PaymentReferenceView{}, 0, s.refuseLookup(ctx, string(domain.CodeNotFound),
+			domain.ErrNotFound)
 	}
 	if err := paymentReferenceRefusal(row, countrypack.StatutoryDay(s.pack, now)); err != nil {
-		return PaymentReferenceView{}, 0, err
+		return PaymentReferenceView{}, 0, s.refuseLookup(ctx, paymentReferenceRefusalReason(err), err)
 	}
 	view, err := s.paymentReferenceView(ctx, row)
 	if err != nil {
 		return PaymentReferenceView{}, 0, err
 	}
 	return view, 0, nil
+}
+
+func (s *PaymentReferenceService) refuseLookup(ctx context.Context, reason string,
+	err error,
+) error {
+	if auditErr := s.recordRefusal(ctx, reason); auditErr != nil {
+		return auditErr
+	}
+	return err
+}
+
+func (s *PaymentReferenceService) recordRefusal(ctx context.Context, reason string) error {
+	return s.writer.RecordReadDenied(ctx, s.store, audit.Event{
+		Actor: paymentReferenceAnonymousActor, Office: paymentReferencePublicOffice,
+		Channel: audit.ChannelNone, Purpose: paymentReferenceLookupPurpose,
+		Correlation: api.RequestID(ctx), Target: paymentReferenceLookupTargetKind,
+		TargetKind: paymentReferenceLookupTargetKind, Reason: reason,
+	})
+}
+
+func paymentReferenceRefusalReason(err error) string {
+	if fields, ok := api.ConflictFields(err); ok && len(fields) > 0 {
+		return fields[0].Reason
+	}
+	var validation *fieldValidationError
+	if errors.As(err, &validation) && len(validation.Issues) > 0 {
+		return validation.Issues[0].Reason
+	}
+	return string(domain.CodeConflict)
 }
 
 func paymentReferenceValid(pack *countrypack.Pack, reference string) bool {

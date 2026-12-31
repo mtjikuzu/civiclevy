@@ -177,6 +177,8 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		wiring.NewRegistryFacts(regSvc), paymentsmodule.WithPaymentInitiator(paymentsmodule.LocalPaymentInitiator{}))
 	paymentReferenceHandler := paymentsmodule.NewPaymentReferenceHandler(paymentsStore, pack, c,
 		wiring.NewRegistryFacts(regSvc))
+	paymentHealthHandler := paymentsmodule.NewPaymentHealthHandler(paymentsStore, pack, c,
+		wiring.NewLedgerFacts(accountingStore, pack))
 	paymentHandler := paymentsmodule.NewPaymentHandler(paymentsmodule.NewPaymentService(
 		paymentsmodule.PaymentDeps{Store: paymentsStore, Pack: pack, Clock: c}))
 	paymentReceiptHandler := paymentsmodule.NewPaymentReceiptHandler(
@@ -343,6 +345,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PaymentOrderPath, paymentOrderHandler),
 		server.WithRoute(paymentsmodule.AccountPaymentOrdersPath, paymentOrderHandler),
 		server.WithPublicRoute(paymentsmodule.PaymentReferencePath, paymentReferenceHandler),
+		server.WithRoute(paymentsmodule.PaymentHealthPath, paymentHealthHandler),
 		server.WithRoute(paymentsmodule.PlanSimulationsPath, planSimulationHandler),
 		server.WithRoute(paymentsmodule.RefundOperatorsPath, refundOperatorHandler),
 		server.WithRoute(paymentsmodule.RefundOperatorPath, refundOperatorHandler),
