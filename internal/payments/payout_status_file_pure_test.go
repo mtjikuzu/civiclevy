@@ -32,6 +32,10 @@ func TestPayoutStatusGroupAndTransactionCodes(t *testing.T) {
 			t.Errorf("transaction status %q settled", status)
 		}
 	}
+}
+
+func TestPayoutStatusTransactionRejectedCode(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"RJCT", " rjct "} {
 		if !payoutStatusTransactionRejected(status) {
 			t.Errorf("transaction status %q not rejected", status)
