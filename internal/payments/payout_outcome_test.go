@@ -148,12 +148,12 @@ func returnedOutcomeTestCount(t *testing.T, st *Store, query string, args ...any
 	return count
 }
 
-func loadStatusOutcome(t *testing.T, env payoutReleaseTestEnv, batchRef, messageID, created, status, reason string) {
+func loadStatusOutcome(t *testing.T, env payoutReleaseTestEnv, batchRef, status, reason string) {
 	t.Helper()
-	xml := payoutStatusTestXML(messageID, batchRef, created, payoutResultGroup,
+	xml := payoutStatusTestXML(payoutResultStatusOne, batchRef, payoutResultCreated, payoutResultGroup,
 		payoutStatusTestLine{endToEnd: payoutBatchTestClaimOne, status: status, reason: reason})
 	if _, err := statusServiceForTest(env).Load(t.Context(), fundingOfficer(payoutBatchTestActor),
-		"req-"+messageID, xml); err != nil {
+		"req-"+payoutResultStatusOne, xml); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -192,8 +192,8 @@ func TestStatusFileRejectionReturnsPayoutAndSuspendsAccount(t *testing.T) {
 	t.Parallel()
 	env := newPayoutReleaseTestEnv(t)
 	batch := releasedBatchForStatusTest(t, env)
-	loadStatusOutcome(t, env, batch.Reference, payoutResultStatusOne,
-		payoutResultCreated, payoutStatusRejectedCode, payoutResultReason)
+	loadStatusOutcome(t, env, batch.Reference,
+		payoutStatusRejectedCode, payoutResultReason)
 	assertPayoutOutcomeInstructionState(t, env, batch.Reference, PayoutInstructionStateFailed)
 	assertRefundInstructionSent(t, env, payoutResultRefundType, refundFailedMessage, refundFailedSchema)
 	secondRejection := payoutStatusTestXML("STATUS-RJCT-2", batch.Reference, "2026-12-15T12:06:00Z", payoutResultGroup,
@@ -330,8 +330,8 @@ func TestPayoutOutcomeServiceRecordsUnclaimedAndRefusesRepeat(t *testing.T) {
 	t.Parallel()
 	env := newPayoutReleaseTestEnv(t)
 	batch := releasedBatchForStatusTest(t, env)
-	loadStatusOutcome(t, env, batch.Reference, payoutResultStatusOne,
-		payoutResultCreated, payoutStatusSettledCode, "")
+	loadStatusOutcome(t, env, batch.Reference,
+		payoutStatusSettledCode, "")
 	svc := NewPayoutOutcomeService(PayoutStatusDeps{Store: env.store, Pack: env.pack, Clock: env.clock})
 	actor := fundingOfficer(payoutBatchTestActor)
 	if _, err := svc.RecordOutcome(t.Context(), payoutOwner(), "req-role", payoutBatchTestClaimOne,
@@ -414,8 +414,8 @@ func TestBankLineRecallMovesSettledPayoutToRecalled(t *testing.T) {
 	t.Parallel()
 	env := newPayoutReleaseTestEnv(t)
 	batch := releasedBatchForStatusTest(t, env)
-	loadStatusOutcome(t, env, batch.Reference, payoutResultStatusOne,
-		payoutResultCreated, payoutStatusSettledCode, "")
+	loadStatusOutcome(t, env, batch.Reference,
+		payoutStatusSettledCode, "")
 	reader := &returnTestReader{account: "refunds", lines: []StatementLine{{
 		ID: 1, EntryReference: "RET-1", ValueOn: paymentTestDay, AmountMinor: -1250000,
 		ReturnReasonCode: payoutResultReason, OriginalEntryReference: payoutBatchTestClaimOne,
@@ -451,8 +451,8 @@ func TestPayoutOutcomeHandlerRoutesAndRefusals(t *testing.T) {
 	t.Parallel()
 	env := newPayoutReleaseTestEnv(t)
 	batch := releasedBatchForStatusTest(t, env)
-	loadStatusOutcome(t, env, batch.Reference, payoutResultStatusOne,
-		payoutResultCreated, payoutStatusSettledCode, "")
+	loadStatusOutcome(t, env, batch.Reference,
+		payoutStatusSettledCode, "")
 	handler := NewPayoutOutcomeHandler(NewPayoutOutcomeService(
 		PayoutStatusDeps{Store: env.store, Pack: env.pack, Clock: env.clock}))
 	path := strings.Replace(PayoutInstructionOutcomePath, "{instruction}", payoutBatchTestClaimOne, 1)

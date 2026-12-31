@@ -127,3 +127,27 @@ func observePayoutStatusFileHistory(t *testing.T) bool {
 		WHERE target_kind='payout_status_file' AND action='payout_status_file_loaded'`).Scan(&rows)
 	return err == nil && rows == 1
 }
+
+func observePayoutOutcomeHistory(t *testing.T) bool {
+	t.Helper()
+	env, payout := newRefundFundingEnv(t)
+	batch := prepareReleasedPayoutBatchForStatusAPI(t, env, payout)
+	xml := payoutStatusAPIXML("STATUS-OUTCOME-HIST", batch, "2026-12-15T12:05:00Z",
+		payoutStatusAPILine{endToEnd: payoutBatchAPIQueuedClaim, status: "ACSC"})
+	payoutStatusAPIRequest(t, env, fundingAPITreasuryToken, "application/xml", xml, http.StatusCreated)
+	path := strings.Replace(paymentsmodule.PayoutInstructionOutcomePath,
+		"{instruction}", payoutBatchAPIQueuedClaim, 1)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path,
+		strings.NewReader(`{"outcome":"unclaimed","reason":"AC04"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.SyntheticPrincipalHeader, fundingAPITreasuryToken)
+	rec := httptest.NewRecorder()
+	env.server.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST payout outcome = %d %s", rec.Code, rec.Body)
+	}
+	var rows int
+	err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='payout_instruction' AND action='payout_instruction_unclaimed'`).Scan(&rows)
+	return err == nil && rows == 1
+}

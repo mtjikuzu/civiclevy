@@ -145,6 +145,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/payout-batches/{}/signature":                       observePayoutBatchReleaseHistory,
 		"POST /api/v1/payout-batches/{}/cancellation":                    observePayoutBatchCancellationHistory,
 		"POST /api/v1/payout-status-files":                               observePayoutStatusFileHistory,
+		"POST /api/v1/payout-instructions/{}/outcome":                    observePayoutOutcomeHistory,
 		"POST /api/v1/payout-accounts/{}/dispute":                        changes,
 		"POST /api/v1/payout-accounts/{}/suspension-lift":                changes,
 		"POST /api/v1/tills":                                             tillCreateHistoryScenario,

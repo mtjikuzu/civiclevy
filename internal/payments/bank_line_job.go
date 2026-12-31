@@ -152,8 +152,8 @@ func (j *BankLineMatching) apply(ctx context.Context, tx pgx.Tx, run JobRun, acc
 func (j *BankLineMatching) recallReturn(ctx context.Context, tx pgx.Tx,
 	cmd paymentCommand, account string, line StatementLine,
 ) (bool, error) {
-	paying, err := payoutRefundBankAccount(j.service.pack)
-	if err != nil || account != paying {
+	paying, _ := payoutRefundBankAccount(j.service.pack)
+	if account != paying {
 		return false, nil
 	}
 	references := []string{
