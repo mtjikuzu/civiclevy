@@ -170,7 +170,7 @@ func jp04FileReturnForOrder(f *jp04Fixture, registration string) paymentsmodule.
 func jp04LoadDamagedStatement(f *jp04Fixture) {
 	t := f.t
 	f.damagedRef = jp04DamageReference(f.order.Reference)
-	statement := loadBankFile(t, f.a, cast.TreasuryOfficer.Token, jp04StatementCSV(f))
+	statement := loadBankFile(t, f.a, cast.TreasuryOfficer.Token, bankFileAccount, jp04StatementCSV(f))
 	if len(statement.Lines) != 1 || statement.Lines[0].Amount != jp04Amount ||
 		statement.Lines[0].CreditorReference != f.damagedRef ||
 		statement.Lines[0].ValueOn != jp04ValueDay {
