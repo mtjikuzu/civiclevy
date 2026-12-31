@@ -30,7 +30,8 @@ type clearTestOrderSpec struct {
 type clearEvidenceRow struct {
 	Reference, Amount, ValueDate, Currency string
 	Liability, Registration, TaxType       string
-	Purpose, RevenueCode                   string
+	Purpose, RevenueCode, BankEntry        string
+	SchemaVersion                          int
 	HasTarget                              bool
 }
 
@@ -92,6 +93,8 @@ func clearTestEvidence(t *testing.T, st *Store) []clearEvidenceRow {
 		coalesce(data->'target'->>'tax_type', ''),
 		coalesce(data->'target'->>'purpose', ''),
 		coalesce(data->'target'->>'revenue_code', ''),
+		coalesce(data->>'bank_entry_reference', ''),
+		coalesce((data->>'schema_version')::int, 0),
 		data ? 'target'
 		FROM payments.outbox WHERE event_type = $1 ORDER BY sequence`, PaymentClearedType)
 	if err != nil {
@@ -103,7 +106,7 @@ func clearTestEvidence(t *testing.T, st *Store) []clearEvidenceRow {
 		var row clearEvidenceRow
 		if err := rows.Scan(&row.Reference, &row.Amount, &row.ValueDate, &row.Currency,
 			&row.Liability, &row.Registration, &row.TaxType,
-			&row.Purpose, &row.RevenueCode, &row.HasTarget); err != nil {
+			&row.Purpose, &row.RevenueCode, &row.BankEntry, &row.SchemaVersion, &row.HasTarget); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, row)
@@ -217,6 +220,7 @@ func assertLineEvidence(t *testing.T, created, cleared Payment, evidence []clear
 		if row.Reference != wantRefs[i] || row.Amount != wantAmounts[i] ||
 			row.ValueDate != created.ValueOn || row.Currency != created.Currency ||
 			row.Liability != wantLiabilities[i] || row.Registration != wantRegs[i] ||
+			row.SchemaVersion != 2 || row.BankEntry != created.EntryReference ||
 			!row.HasTarget || row.Purpose != "" || row.RevenueCode != "" {
 			t.Fatalf("evidence %d = %+v", i, row)
 		}

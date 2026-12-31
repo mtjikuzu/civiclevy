@@ -12,9 +12,19 @@ import (
 
 func startPaymentsApp(t *testing.T, label string, adjust func(*countrypack.Pack)) *app {
 	t.Helper()
+	return startPaymentsAppWithEnv(t, label, adjust, nil)
+}
+
+func startPaymentsAppWithEnv(t *testing.T, label string, adjust func(*countrypack.Pack),
+	extra map[string]string,
+) *app {
+	t.Helper()
 	environment := map[string]string{
 		payments.ModeEnv:           payments.ModeSimulated,
 		wiring.PayoutChannelDirEnv: t.TempDir(),
+	}
+	for key, value := range extra {
+		environment[key] = value
 	}
 	return startAppWithClock(t, newTestDatabase(t, label).url, adjust, deliveryStepped,
 		environment, newMutableClock(testInstant))

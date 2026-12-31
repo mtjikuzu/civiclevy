@@ -151,6 +151,27 @@ func TestSplitPaymentPartsRejectsNonPositiveAmount(t *testing.T) {
 	}
 }
 
+func TestClearedEvidenceBankReference(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		part storedPaymentPart
+		want string
+	}{
+		{"provider reference", storedPaymentPart{ProviderReference: "PROV-1", EntryReference: "BANK-1"}, "PROV-1"},
+		{"bank entry reference", storedPaymentPart{EntryReference: "BANK-1"}, "BANK-1"},
+		{"blank", storedPaymentPart{ProviderReference: " ", EntryReference: " "}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := clearedEvidenceBankReference(tc.part); got != tc.want {
+				t.Fatalf("bank reference = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestClearedMessageForPart(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
