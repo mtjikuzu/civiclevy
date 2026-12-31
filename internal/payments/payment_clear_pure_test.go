@@ -161,7 +161,7 @@ func TestClearedMessageForPart(t *testing.T) {
 		Revision: 2, CreatedAt: at, UpdatedAt: at,
 	}
 	target := clearTestTag(clearTestRegistration, clearTestTaxType, clearTestLiability)
-	message, err := clearedMessageForPart(row, paymentClearPart{Number: 1, AmountMinor: 70000, Target: target})
+	message, err := clearedMessageForPart(row, paymentClearPart{Number: 1, AmountMinor: 70000, Target: target}, "")
 	if err != nil || message.Message != ActionPaymentCleared ||
 		message.PaymentReference != clearTestPayRef+"-1" || message.Amount != "700.00" ||
 		message.Currency != clearTestCurrency || message.ValueDate != paymentTestDay ||
@@ -171,7 +171,7 @@ func TestClearedMessageForPart(t *testing.T) {
 	}
 	broken := row
 	broken.Currency = ""
-	if _, err := clearedMessageForPart(broken, paymentClearPart{Number: 1, AmountMinor: 70000}); err == nil {
+	if _, err := clearedMessageForPart(broken, paymentClearPart{Number: 1, AmountMinor: 70000}, ""); err == nil {
 		t.Fatal("blank currency rendered")
 	}
 }

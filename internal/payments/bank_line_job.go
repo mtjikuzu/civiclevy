@@ -226,6 +226,9 @@ func (j *BankLineMatching) newBankCredit(ctx context.Context, tx pgx.Tx, cmd pay
 		}
 		ref = transfer.order
 	}
+	if matched, found, err := j.matchChequeReference(ctx, tx, cmd, line, ref); err != nil || found {
+		return matched, err
+	}
 	pack := j.service.pack
 	channel := transfer.channel
 	if channel == "" {
@@ -301,6 +304,49 @@ func (j *BankLineMatching) unmatchedCredit(ctx context.Context, tx pgx.Tx, cmd p
 	}
 	in.result.payment = paid.Reference
 	return in.result, nil
+}
+
+func (j *BankLineMatching) matchChequeReference(ctx context.Context, tx pgx.Tx,
+	cmd paymentCommand, line StatementLine, ref string,
+) (bankLineResult, bool, error) {
+	cheques, err := lockDepositedChequesByPaymentReference(ctx, tx, ref)
+	if err != nil {
+		return bankLineResult{}, false, err
+	}
+	switch len(cheques) {
+	case 0:
+		return bankLineResult{}, false, nil
+	case 1:
+		return j.clearLockedCheque(ctx, tx, cmd, line, cheques[0])
+	default:
+		return unmatchedLine("ambiguous_reference"), true, nil
+	}
+}
+
+func (j *BankLineMatching) clearLockedCheque(ctx context.Context, tx pgx.Tx,
+	cmd paymentCommand, line StatementLine, cheque storedCheque,
+) (bankLineResult, bool, error) {
+	row, found, err := lockPaymentByReference(ctx, tx, cheque.Payment)
+	if err != nil || !found {
+		if err == nil {
+			err = domain.ErrNotFound
+		}
+		return bankLineResult{}, true, err
+	}
+	result, shouldClear := line.confirm(row, cmd.cleared)
+	if !shouldClear {
+		return result, true, nil
+	}
+	if err := clearChequeStateTx(ctx, tx, j.service.writer, cheque, clearCommand{
+		actor: cmd.actor, requestID: cmd.requestID, jobRun: cmd.jobRun, now: cmd.now,
+	}, j.service.pack.Edition); err != nil {
+		return bankLineResult{}, true, err
+	}
+	_, err = j.service.clearPaymentTx(ctx, tx, row, clearCommand{
+		actor: cmd.actor, requestID: cmd.requestID, jobRun: cmd.jobRun,
+		now: cmd.now, valueOn: line.ValueOn,
+	})
+	return result, true, err
 }
 
 func (j *BankLineMatching) checkBankOrder(ctx context.Context, tx pgx.Tx, line StatementLine, ref string) (string, error) {

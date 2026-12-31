@@ -869,6 +869,8 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | GET | `/api/v1/payment-jobs/{run}` | `get_api_v1_payment_jobs_run` |
 | POST | `/api/v1/cash-office/payments` | `post_api_v1_cash_office_payments` |
 | POST | `/api/v1/counter-payments` | `post_api_v1_counter_payments` |
+| GET | `/api/v1/cheques` | `get_api_v1_cheques` |
+| GET | `/api/v1/cheques/{cheque}` | `get_api_v1_cheques_cheque` |
 | POST | `/api/v1/taxpayer-accounts/{account}/refund-claims` | `post_api_v1_taxpayer_accounts_account_refund_claims` |
 | GET | `/api/v1/refund-claims/{claim}` | `get_api_v1_refund_claims_claim` |
 | GET | `/api/v1/refund-claims/{claim}/risk-score` | `get_api_v1_refund_claims_claim_risk_score` |
@@ -2700,6 +2702,15 @@ missing session reference answers `422` with `required` at `/session`, an
 unknown session answers `404`, and a cashier cannot operate another cashier's
 session.
 
+A cheque payment may also send `drawer`, `drawer_bank`, `cheque_number`, `kind`
+and `maturity_day`. When any are sent, the cheque joins the counter payment's
+deposit slip and starts `deposited`. A malformed or blank cheque number answers
+`422` with `cheque_number_invalid` at `/cheque_number`, a duplicate drawer bank
+and cheque number answers `409` with `payment_reference_conflict` at
+`/cheque_number`, missing cheque fields answer `422` with `required` at their
+pointer, and a malformed maturity day answers `422` with `invalid_date` at
+`/maturity_day`.
+
 ## Blind close and reconciliation
 
 The session's cashier closes an open or suspended session with
@@ -2724,6 +2735,19 @@ with `supervisor_is_cashier`, a caller without the `till_supervisor` role
 receives `403` with `role_missing`, and any state other than `closed_blind`
 answers `409` with `invalid_state` at `/state`. The reconciled answer includes
 the float, the expected cash and the variance.
+
+## Cheques
+
+`GET /api/v1/cheques` lists every registered cheque in stable order.
+`GET /api/v1/cheques/{cheque}` reads one cheque and an unknown reference answers
+`404`. Payments staff roles may read the register; other authenticated callers
+receive `403` with `role_missing`.
+
+A cheque moves from `deposited` to `cleared` only when the bank line matching
+job finds the bank line presenting it. Until then the cheque's payment stays
+`received` and the ledger holds no receipt for it. Clearing the cheque clears
+its payment and sends the cleared-payment evidence with the bank line's value
+day.
 
 ## Payment sender families
 

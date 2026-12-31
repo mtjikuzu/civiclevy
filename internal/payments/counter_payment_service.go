@@ -98,6 +98,11 @@ func (s *CounterPaymentService) recordTx(ctx context.Context, tx pgx.Tx,
 	if err := s.insertCounterPaymentRows(ctx, tx, cmd, session, reference, bankAccount); err != nil {
 		return err
 	}
+	if cmd.value.Mode == countrypack.CashOfficeModeCheque && cmd.value.ChequePresent {
+		if err := recordDepositedChequeTx(ctx, tx, s.writer, cmd, reference); err != nil {
+			return err
+		}
+	}
 	if err := s.raiseExpectedCash(ctx, tx, session, cmd); err != nil {
 		return err
 	}
