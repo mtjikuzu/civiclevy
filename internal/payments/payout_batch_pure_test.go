@@ -274,3 +274,32 @@ func TestPayoutBatchIssueAndConflicts(t *testing.T) {
 		t.Fatalf("role error = %v", roleErr)
 	}
 }
+
+func TestPayoutBatchSummaryViewShowsCountControlSumAndState(t *testing.T) {
+	t.Parallel()
+	row := payoutBatchRowForTest()
+	view, err := payoutBatchSummaryView(row)
+	if err != nil || view.Reference != row.Reference || view.State != row.State ||
+		view.Currency != row.Currency || view.Total != "12500.00" ||
+		view.InstructionCount != 1 || view.ControlSum != "12500.00" ||
+		view.PreparedBy != "treasury" || !view.PreparedAt.Equal(row.PreparedAt) ||
+		view.Revision != 1 {
+		t.Fatalf("summary = %+v, err %v", view, err)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*storedPayoutBatch)
+	}{
+		{"unknown state", func(r *storedPayoutBatch) { r.State = "other" }},
+		{"missing file", func(r *storedPayoutBatch) { r.FileSHA256 = "" }},
+		{"control sum mismatch", func(r *storedPayoutBatch) { r.ControlSumMinor = 1 }},
+		{"zero count", func(r *storedPayoutBatch) { r.InstructionCount = 0 }},
+		{"bad currency", func(r *storedPayoutBatch) { r.Currency = "" }},
+	} {
+		bad := row
+		tc.change(&bad)
+		if _, err := payoutBatchSummaryView(bad); !errors.Is(err, domain.ErrUnavailable) {
+			t.Errorf("%s: err = %v, want unavailable", tc.name, err)
+		}
+	}
+}

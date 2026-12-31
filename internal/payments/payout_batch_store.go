@@ -109,7 +109,25 @@ func loadPayoutBatch(ctx context.Context, db store.DBTX, reference string,
 	return row, err
 }
 
-func scanPayoutBatch(row pgx.Row) (storedPayoutBatch, error) {
+func listPayoutBatches(ctx context.Context, db store.DBTX) ([]storedPayoutBatch, error) {
+	rows, err := db.Query(ctx, `SELECT `+payoutBatchColumns+` FROM `+payoutBatchTable+`
+		ORDER BY prepared_at DESC, reference DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]storedPayoutBatch, 0)
+	for rows.Next() {
+		row, err := scanPayoutBatch(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func scanPayoutBatch(row rowScanner) (storedPayoutBatch, error) {
 	var out storedPayoutBatch
 	err := row.Scan(&out.Reference, &out.State, &out.Currency, &out.FractionalDigits,
 		&out.TotalMinor, &out.PreparedBy, &out.PreparedAt,

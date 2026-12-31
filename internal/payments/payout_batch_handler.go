@@ -26,7 +26,8 @@ func NewPayoutBatchHandler(svc *PayoutBatchService) http.Handler {
 	}
 	h := payoutBatchHandler{svc: svc, access: access}
 	mux := httproute.NewMux()
-	mux.Handle(PayoutBatchesPath, h.guard(http.MethodPost, h.prepare), httproute.POST(access))
+	mux.Handle(PayoutBatchesPath, h.collection,
+		httproute.GET(access), httproute.POST(access))
 	mux.Handle(PayoutBatchPath, h.guard(http.MethodGet, h.get), httproute.GET(access))
 	mux.Handle(PayoutBatchWithdrawalPath, h.guard(http.MethodPost, h.withdraw),
 		httproute.POST(access))
@@ -53,23 +54,53 @@ func (h payoutBatchHandler) guard(method string,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(refundCacheControl, refundCacheControlNoStore)
-		actor, _ := auth.PrincipalFrom(r.Context())
-		switch {
-		case r.Method != method:
+		if r.Method != method {
 			w.Header().Set("Allow", method)
 			api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
-		case actor.ID == "":
-			api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
-		case h.svc.available() != nil:
-			api.WriteErrorProblem(w, r, domain.ErrUnavailable)
-		case !h.svc.permitted(actor):
-			err := domain.NewForbidden(domain.ReasonRoleMissing, payoutBatchRolesPointer,
-				h.access.Description)
-			api.WriteErrorProblem(w, r, err)
-		default:
-			next(w, r, actor)
+			return
 		}
+		actor, ok := h.authorized(w, r)
+		if !ok {
+			return
+		}
+		next(w, r, actor)
 	}
+}
+
+func (h payoutBatchHandler) collection(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(refundCacheControl, refundCacheControlNoStore)
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := h.authorized(w, r)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodGet {
+		h.list(w, r, actor)
+		return
+	}
+	h.prepare(w, r, actor)
+}
+
+func (h payoutBatchHandler) authorized(w http.ResponseWriter, r *http.Request,
+) (auth.Principal, bool) {
+	actor, _ := auth.PrincipalFrom(r.Context())
+	switch {
+	case actor.ID == "":
+		api.WriteErrorProblem(w, r, domain.ErrUnauthorized)
+	case h.svc.available() != nil:
+		api.WriteErrorProblem(w, r, domain.ErrUnavailable)
+	case !h.svc.permitted(actor):
+		err := domain.NewForbidden(domain.ReasonRoleMissing, payoutBatchRolesPointer,
+			h.access.Description)
+		api.WriteErrorProblem(w, r, err)
+	default:
+		return actor, true
+	}
+	return auth.Principal{}, false
 }
 
 func (h payoutBatchHandler) prepare(w http.ResponseWriter, r *http.Request,
@@ -86,6 +117,17 @@ func (h payoutBatchHandler) prepare(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	writePaymentJSON(w, http.StatusCreated, batch)
+}
+
+func (h payoutBatchHandler) list(w http.ResponseWriter, r *http.Request,
+	actor auth.Principal,
+) {
+	batches, err := h.svc.List(r.Context(), actor)
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, batches)
 }
 
 func (h payoutBatchHandler) get(w http.ResponseWriter, r *http.Request,

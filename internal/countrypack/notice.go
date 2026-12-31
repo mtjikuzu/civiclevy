@@ -42,8 +42,17 @@ const NoticePayoutAccountRequired = "payout_account_required"
 // NoticePaymentReceipted names the Payments receipt notice family.
 const NoticePaymentReceipted = "payment_receipted"
 
+// NoticeRefundSetOffNotified names the refund set-off notice family.
+const NoticeRefundSetOffNotified = "refund_set_off_notified"
+
+// NoticeRefundSettledNotified names the refund settlement notice family.
+const NoticeRefundSettledNotified = "refund_settled_notified"
+
+// NoticePaymentReturnNotified names the returned-payment notice family.
+const NoticePaymentReturnNotified = "payment_return_notified"
+
 var noticeAction = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|receipt_number|payment_reference|verification_url|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on|amount|component)\}`)
+var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|receipt_number|payment_reference|verification_url|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on|amount|component|claim_reference|approved_amount|net_residual|interest|voucher_number|amount_paid|class|source_party)\}`)
 
 func noticeIdentifier(name string) bool {
 	return name == "tin" || name == "phone" || name == ContactEmail

@@ -599,8 +599,24 @@ func assertPayoutBatchHandlerGuard(t *testing.T, handler http.Handler, actor aut
 		t.Fatalf("anonymous = %d %s", rec.Code, rec.Body)
 	}
 	rec := payoutHTTP(t, handler, actor, http.MethodPut, PayoutBatchesPath, "")
-	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, POST" {
 		t.Fatalf("method = %d %s allow=%q", rec.Code, rec.Body, rec.Header().Get("Allow"))
+	}
+	if rec := payoutHTTP(t, handler, actor, http.MethodGet, PayoutBatchesPath, ""); rec.Code != http.StatusOK {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body)
+	}
+	if rec := payoutHTTP(t, handler, auth.Principal{}, http.MethodGet,
+		PayoutBatchesPath, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous list = %d %s", rec.Code, rec.Body)
+	}
+	applicant := auth.Principal{ID: "applicant", Roles: []auth.Role{auth.RoleApplicant}}
+	if rec := payoutHTTP(t, handler, applicant, http.MethodGet,
+		PayoutBatchesPath, ""); rec.Code != http.StatusForbidden {
+		t.Fatalf("forbidden list = %d %s", rec.Code, rec.Body)
+	}
+	if rec := payoutHTTP(t, NewPayoutBatchHandler(nil), actor, http.MethodGet,
+		PayoutBatchesPath, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unwired list = %d %s", rec.Code, rec.Body)
 	}
 	if rec := payoutHTTP(t, NewPayoutBatchHandler(nil), actor, http.MethodGet,
 		PayoutBatchesPath+"/PBT-1", ""); rec.Code != http.StatusServiceUnavailable {
@@ -620,38 +636,69 @@ func TestPayoutBatchServiceRequiresWiringAndRole(t *testing.T) {
 	t.Parallel()
 	svc := NewPayoutBatchService(PayoutBatchDeps{})
 	actor := fundingOfficer(payoutBatchTestActor)
-	if _, err := svc.Prepare(t.Context(), actor, "req",
-		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}); !errors.Is(err, domain.ErrUnavailable) {
-		t.Fatalf("unwired prepare = %v", err)
-	}
-	if _, err := svc.Get(t.Context(), actor, "PBT-1"); !errors.Is(err, domain.ErrUnavailable) {
-		t.Fatalf("unwired get = %v", err)
-	}
-	if _, err := svc.File(t.Context(), actor, "PBT-1"); !errors.Is(err, domain.ErrUnavailable) {
-		t.Fatalf("unwired file = %v", err)
-	}
-	if _, err := svc.Withdraw(t.Context(), actor, "req", "PBT-1"); !errors.Is(err, domain.ErrUnavailable) {
-		t.Fatalf("unwired withdraw = %v", err)
-	}
+	assertPayoutBatchUnwiredErrors(t, svc, actor)
 	env := newPayoutBatchTestEnv(t, true)
-	if _, err := env.svc.Prepare(t.Context(), auth.Principal{}, "req",
-		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}); !errors.Is(err, domain.ErrForbidden) {
+	assertPayoutBatchListRefusals(t, env)
+	assertPayoutBatchRoleRefusals(t, env)
+	assertPayoutBatchBlankLookupErrors(t, env, actor)
+	if !env.svc.permitted(actor) || svc.permitted(actor) {
+		t.Fatal("permission check disagreed with the pack")
+	}
+}
+
+func assertPayoutBatchUnwiredErrors(t *testing.T, svc *PayoutBatchService, actor auth.Principal) {
+	t.Helper()
+	claims := PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}
+	for _, tc := range []struct {
+		name string
+		call func() error
+	}{
+		{"prepare", func() error { _, err := svc.Prepare(t.Context(), actor, "req", claims); return err }},
+		{"get", func() error { _, err := svc.Get(t.Context(), actor, "PBT-1"); return err }},
+		{"list", func() error { _, err := svc.List(t.Context(), actor); return err }},
+		{"file", func() error { _, err := svc.File(t.Context(), actor, "PBT-1"); return err }},
+		{"withdraw", func() error { _, err := svc.Withdraw(t.Context(), actor, "req", "PBT-1"); return err }},
+	} {
+		if err := tc.call(); !errors.Is(err, domain.ErrUnavailable) {
+			t.Errorf("unwired %s = %v", tc.name, err)
+		}
+	}
+}
+
+func assertPayoutBatchListRefusals(t *testing.T, env payoutBatchTestEnv) {
+	t.Helper()
+	if _, err := env.svc.List(t.Context(), auth.Principal{}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("unidentified list = %v", err)
+	}
+}
+
+func assertPayoutBatchRoleRefusals(t *testing.T, env payoutBatchTestEnv) {
+	t.Helper()
+	claims := PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}
+	if _, err := env.svc.Prepare(t.Context(), auth.Principal{}, "req", claims); !errors.Is(err, domain.ErrForbidden) {
 		t.Fatalf("missing actor prepare = %v", err)
 	}
 	applicant := auth.Principal{ID: "applicant", Roles: []auth.Role{auth.RoleApplicant}}
-	if _, err := env.svc.Prepare(t.Context(), applicant, "req",
-		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}}); conflictReason(err) != domain.ReasonRoleMissing {
-		t.Fatalf("applicant prepare = %v", err)
+	for _, tc := range []struct {
+		name string
+		call func() error
+	}{
+		{"prepare", func() error { _, err := env.svc.Prepare(t.Context(), applicant, "req", claims); return err }},
+		{"get", func() error { _, err := env.svc.Get(t.Context(), applicant, "PBT-1"); return err }},
+		{"file", func() error { _, err := env.svc.File(t.Context(), applicant, "PBT-1"); return err }},
+		{"withdraw", func() error {
+			_, err := env.svc.Withdraw(t.Context(), applicant, "req", "PBT-1")
+			return err
+		}},
+	} {
+		if err := tc.call(); conflictReason(err) != domain.ReasonRoleMissing {
+			t.Errorf("applicant %s = %v", tc.name, err)
+		}
 	}
-	if _, err := env.svc.Get(t.Context(), applicant, "PBT-1"); conflictReason(err) != domain.ReasonRoleMissing {
-		t.Fatalf("applicant get = %v", err)
-	}
-	if _, err := env.svc.File(t.Context(), applicant, "PBT-1"); conflictReason(err) != domain.ReasonRoleMissing {
-		t.Fatalf("applicant file = %v", err)
-	}
-	if _, err := env.svc.Withdraw(t.Context(), applicant, "req", "PBT-1"); conflictReason(err) != domain.ReasonRoleMissing {
-		t.Fatalf("applicant withdraw = %v", err)
-	}
+}
+
+func assertPayoutBatchBlankLookupErrors(t *testing.T, env payoutBatchTestEnv, actor auth.Principal) {
+	t.Helper()
 	if _, err := env.svc.Get(t.Context(), actor, " "); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("blank get = %v", err)
 	}
@@ -660,9 +707,6 @@ func TestPayoutBatchServiceRequiresWiringAndRole(t *testing.T) {
 	}
 	if _, err := env.svc.Withdraw(t.Context(), actor, "req", " "); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("blank withdraw = %v", err)
-	}
-	if !env.svc.permitted(actor) || svc.permitted(actor) {
-		t.Fatal("permission check disagreed with the pack")
 	}
 }
 

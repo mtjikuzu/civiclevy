@@ -901,6 +901,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/refund-fundings` | `post_api_v1_refund_fundings` |
 | GET | `/api/v1/refund-fundings` | `get_api_v1_refund_fundings` |
 | GET | `/api/v1/refund-interest-statements` | `get_api_v1_refund_interest_statements` |
+| GET | `/api/v1/payout-batches` | `get_api_v1_payout_batches` |
 | POST | `/api/v1/payout-batches` | `post_api_v1_payout_batches` |
 | GET | `/api/v1/payout-batches/{batch}` | `get_api_v1_payout_batches_batch` |
 | GET | `/api/v1/payout-batches/{batch}/file` | `get_api_v1_payout_batches_batch_file` |
@@ -2073,6 +2074,13 @@ and `interest` as its own line for delay interest credited to the payable. If
 Accounting refuses the approval, the claim returns to `pending_approval` with
 a `refusal_reason`. An officer can recommend it again to start a fresh review.
 
+When the ledger settles the refund payable and marks the claim `paid`,
+Payments publishes `refund_settled_notified` with the approved amount, every
+tax set-off, any agency offsets, the credited interest line and the amount
+paid. The signed lines reconcile: approved amount less each set-off plus
+interest equals the amount paid. The set-off and settlement events each render
+one owner notice from the pack's family when an owner can be resolved.
+
 Use `GET /api/v1/refund-interest-statements?taxpayer_reference=TP-EXAMPLE&year=2026`
 to read the yearly statement of refund interest paid to a taxpayer. The reply
 names the taxpayer, year, currency, `total_interest` and each refund's
@@ -2236,6 +2244,11 @@ A treasury officer with `release_payout` cancels a prepared batch with
 `cancelled` and its instructions to `withdrawn`, so its claims can join a
 later batch. A released batch answers `409` with `batch_already_released`, and
 another non-prepared state answers `409` with `invalid_state`.
+
+`GET /api/v1/payout-batches` lists payout batches in reverse preparation
+order. Each entry shows its reference, state, currency, total, instruction
+count, control sum, preparer, preparation instant and revision. A caller
+without the release payout role receives `403` with `role_missing`.
 
 `GET /api/v1/payout-batches/{batch}` returns one prepared, withdrawn, released
 or cancelled batch with its instructions. A caller without the release payout
@@ -2860,7 +2873,8 @@ or closes it; the pack refuses to load when one role holds both
 When the ledger publishes `payment_reversed` for a cleared part, that part's
 report becomes `reversed`. The payment moves to `reversed` only after every
 cleared part has been reversed; its payment order reopens to `issued` and one
-`payment_return_notified` is published. When the ledger instead publishes
+`payment_return_notified` is published and renders one owner notice from the
+pack's return family when an owner is known. When the ledger instead publishes
 `payment_problem_closed` with outcome `no_reversal` and no part was reversed,
 the payment returns to `cleared` and its order is unchanged. A closure after a
 reversal leaves the payment `reversed`.

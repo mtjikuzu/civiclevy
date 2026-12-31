@@ -7866,6 +7866,40 @@ paths:
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /api/v1/payout-batches:
+    get:
+      operationId: get_api_v1_payout_batches
+      tags: [Payments]
+      summary: List payout batches
+      description: Returns payout batches in reverse preparation order. Each batch shows its instruction count, control sum, total and state. A caller without the release payout role receives 403 role_missing.
+      x-access-policy:
+        roles: [treasury_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A treasury officer with release_payout prepares, reads, withdraws, releases and cancels payout batches.
+      responses:
+        '200':
+          description: Payout batches with totals and states
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/PayoutBatchSummary' }
+              example:
+                - reference: PBT-1
+                  state: prepared
+                  currency: example
+                  total: '12500.00'
+                  instruction_count: 1
+                  control_sum: '12500.00'
+                  prepared_by: principal-treasury-officer
+                  prepared_at: '2026-12-15T12:00:00Z'
+                  revision: 1
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/Internal' }
+        '503': { $ref: '#/components/responses/Unavailable' }
     post:
       operationId: post_api_v1_payout_batches
       tags: [Payments]
@@ -21318,6 +21352,20 @@ components:
         loaded_at: {type: string, format: date-time}
         loaded_by: {type: string}
         applied: {type: boolean, description: Whether this report changed a batch or instruction.}
+    PayoutBatchSummary:
+      type: object
+      additionalProperties: false
+      required: [reference, state, currency, total, instruction_count, control_sum, prepared_by, prepared_at, revision]
+      properties:
+        reference: {type: string}
+        state: {type: string, enum: [prepared, withdrawn, released, cancelled, accepted, part_settled, settled]}
+        currency: {type: string}
+        total: {type: string, description: Sum of the instruction amounts.}
+        instruction_count: {type: integer, minimum: 1, description: Number of instructions in the stored payment file.}
+        control_sum: {type: string, description: Control sum of the stored payment file.}
+        prepared_by: {type: string}
+        prepared_at: {type: string, format: date-time}
+        revision: {type: integer, minimum: 1}
     PayoutBatch:
       type: object
       additionalProperties: false

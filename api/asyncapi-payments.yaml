@@ -53,6 +53,8 @@ x-catalogue:
     - '#/channels/payments/messages/refund_claim_decided'
   refund_set_off_notified:
     - '#/channels/payments/messages/refund_set_off_notified'
+  refund_settled_notified:
+    - '#/channels/payments/messages/refund_settled_notified'
   refund_reservation_requested:
     - '#/channels/payment_instructions/messages/refund_reservation_requested'
   refund_reservation_reduced:
@@ -154,6 +156,8 @@ channels:
       payment_return_notified:
         summary: Payments reversed a cleared payment after its returned entry and every part was reversed. The subject is the recorded payment reference.
         x-actions: [payment_return_notified]
+        x-notice-family: payment_return_notified
+        x-notice-fields: [payment_reference, class, source_party]
         payload: {$ref: '#/components/schemas/PaymentReturnNotified'}
       cheque_dishonoured:
         summary: A bank returned a cheque unpaid with a pack reason code. The subject is the cheque reference.
@@ -206,7 +210,15 @@ channels:
       refund_set_off_notified:
         summary: Payments recorded the debts cleared by Accounting, credited delay interest and the amount left to fund.
         x-actions: [refund_set_off_notified]
+        x-notice-family: refund_set_off_notified
+        x-notice-fields: [claim_reference, refund_reference, net_residual, interest, voucher_number]
         payload: {$ref: '#/components/schemas/RefundSetOffNotified'}
+      refund_settled_notified:
+        summary: Payments confirmed the approved amount, each set-off, credited interest and the amount paid for a settled claim.
+        x-actions: [refund_settled_notified]
+        x-notice-family: refund_settled_notified
+        x-notice-fields: [claim_reference, refund_reference, approved_amount, interest, amount_paid]
+        payload: {$ref: '#/components/schemas/RefundSettledNotified'}
   payment_instructions:
     address: payments.instructions
     x-source: urn:civiclevy:payments
@@ -390,6 +402,7 @@ components:
             - {$ref: '#/components/schemas/RefundClaimDecided'}
             - {$ref: '#/components/schemas/PayoutAccountRequired'}
             - {$ref: '#/components/schemas/RefundSetOffNotified'}
+            - {$ref: '#/components/schemas/RefundSettledNotified'}
             - {$ref: '#/components/schemas/RefundReservationRequested'}
             - {$ref: '#/components/schemas/RefundReservationReduced'}
             - {$ref: '#/components/schemas/RefundHoldReleased'}
@@ -809,6 +822,9 @@ components:
         payment_reference: {type: string, minLength: 1}
         class: {type: string, enum: [dishonoured, unclaimed, written_back, fraudulent]}
         source_party: {type: string, enum: [authority, taxpayer]}
+        taxpayer_reference: {type: string, minLength: 1}
+        registration_reference: {type: string, minLength: 1}
+        account_reference: {type: string, minLength: 1}
     ChequeDishonoured:
       type: object
       description: A cheque returned unpaid by the bank with a reason code configured by the pack. The subject is the cheque reference.
@@ -1007,6 +1023,25 @@ components:
         interest: {$ref: '#/components/schemas/InstructionAmount'}
         voucher_number: {type: string, minLength: 1}
         agency_offsets: {type: array, items: {$ref: '#/components/schemas/AgencyOffset'}}
+    RefundSettledNotified:
+      type: object
+      description: The subject is the claim reference. The approved amount less every tax set-off and agency offset plus credited interest equals the amount paid. Set-offs is empty when none applied.
+      required: [schema_id, schema_version, claim_reference, taxpayer_reference, refund_reference, approved_amount, set_offs, interest, amount_paid]
+      properties:
+        schema_id: {type: string, const: RefundSettledNotified}
+        schema_version: {type: integer, const: 1}
+        claim_reference: {type: string, minLength: 1}
+        taxpayer_reference: {type: string, minLength: 1}
+        refund_reference: {type: string, minLength: 1}
+        approved_amount: {$ref: '#/components/schemas/InstructionAmount'}
+        set_offs:
+          type: array
+          items: {$ref: '#/components/schemas/LiabilityAmount'}
+        agency_offsets:
+          type: array
+          items: {$ref: '#/components/schemas/AgencyOffset'}
+        interest: {$ref: '#/components/schemas/InstructionAmount'}
+        amount_paid: {$ref: '#/components/schemas/InstructionAmount'}
     RefundClaimDecided:
       type: object
       description: A refund claim decision, information request or pre-approval closure, with the claim and taxpayer references. A confirmed reduction carries decision reduce and outcome reduced. The subject is the claim reference.
