@@ -2519,6 +2519,17 @@ band in `accounting.reports.refundAgeBands`. Each row carries the stage and
 Awaiting-funding, offsetting and queued claims use the net residual payable,
 while earlier stages use the claim amount.
 
+The `refund_turnaround` report lists refund claims opened on or before its day
+by opening month (`period`, `YYYY-MM`) and tax type. A claim is within target
+when it was paid, settled by set-off or rejected no more than the tax type's
+configured refund limit in calendar days after its opening day. Each row
+carries the total `count` and `value`, the `within_count` and `within_value`,
+the `outside_count` and `outside_value` for the rest, the matching
+`within_share_count`, `within_share_value`, `outside_share_count` and
+`outside_share_value`, the `limit_days` applied, and `paused_days` counted
+beside the measure without subtracting from the calendar days. Shares are
+exact decimal fractions of the row's total.
+
 The `electronic_share` report lists cleared payments for its day by
 `channel_kind`, with the kind's `count` and `value` at the pack currency scale
 and its `share_count` and `share_value` of the day's cleared totals. Each row
