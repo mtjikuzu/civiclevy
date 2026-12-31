@@ -42,45 +42,108 @@ type AssessmentRefunds struct {
 // Name identifies the daily job.
 func (AssessmentRefunds) Name() string { return JobAssessmentRefunds }
 
-// RunDaily shares one ordered scan across all automatically refunded tax types.
-func (j AssessmentRefunds) RunDaily(ctx context.Context, _ string) error {
+// Item returns the ordered scan callback for one job run. A fresh callback
+// resumes from the run checkpoint, and one retained callback keeps its page.
+func (j AssessmentRefunds) Item() (JobItem, error) {
 	if j.Store == nil || j.Pack == nil || j.Clock == nil || j.Ledger == nil {
-		return domain.ErrUnavailable
+		return nil, domain.ErrUnavailable
 	}
 	if !j.Pack.HasAssessmentRefunds() {
-		return nil
+		return nil, nil
 	}
 	scan := assessmentScan{ledger: j.Ledger, claims: refundClaims{
 		pack: j.Pack, ledger: j.Ledger, writer: audit.NewWriter(j.Clock),
 	}}
-	return runDailyItems(ctx, j.Store, j.Clock, j.Name(), scan.next)
+	return scan.next, nil
+}
+
+// RunDaily shares one ordered scan across all automatically refunded tax types.
+func (j AssessmentRefunds) RunDaily(ctx context.Context, _ string) error {
+	item, err := j.Item()
+	if err != nil || item == nil {
+		return err
+	}
+	return runDailyItems(ctx, j.Store, j.Clock, j.Name(), item)
 }
 
 // Keep only one page in memory. Each account commits with its own checkpoint.
 type assessmentScan struct {
-	ledger AssessmentLedger
-	claims refundClaims
-	page   ReservableAccountPage
+	ledger    AssessmentLedger
+	claims    refundClaims
+	page      ReservableAccountPage
+	started   bool
+	after     string
+	exhausted bool
 }
 
 func (s *assessmentScan) next(ctx context.Context, tx pgx.Tx, run JobRun) (string, error) {
 	if len(s.page.Accounts) == 0 {
-		cursor := s.page.NextCursor
-		if run.Checkpoint != "" && cursor == "" {
+		if s.exhausted {
 			return "", nil
 		}
-		page, err := s.ledger.ReservableAccounts(ctx, cursor, 50)
-		if err != nil || len(page.Accounts) == 0 {
+		if err := s.loadPage(ctx, run.Checkpoint); err != nil {
 			return "", err
 		}
-		s.page = page
+		if len(s.page.Accounts) == 0 {
+			s.exhausted = true
+			return "", nil
+		}
 	}
 	a := s.page.Accounts[0]
 	s.page.Accounts = s.page.Accounts[1:]
+	if len(s.page.Accounts) == 0 && s.page.NextCursor == "" {
+		s.exhausted = true
+	}
 	if a.Credit.AccountReference <= run.Checkpoint || a.TaxpayerReference == "" || a.Credit.Currency != s.claims.pack.Currency {
 		return "", domain.ErrUnavailable
 	}
 	return a.Credit.AccountReference, s.claims.assess(ctx, tx, run, a)
+}
+
+// loadPage advances through the opaque cursor until it passes the checkpoint
+// of a fresh scan, then pages normally from the cached cursor.
+func (s *assessmentScan) loadPage(ctx context.Context, checkpoint string) error {
+	cursor := s.page.NextCursor
+	if !s.started {
+		s.started = true
+		s.after = checkpoint
+		cursor = ""
+	}
+	for {
+		page, err := s.ledger.ReservableAccounts(ctx, cursor, 50)
+		if err != nil {
+			return err
+		}
+		var ready bool
+		page, ready = s.filterPage(page)
+		if ready {
+			s.page = page
+			return nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+// filterPage drops accounts at or before the checkpoint. It reports false
+// while more cursor pages may still hold an account after that checkpoint.
+func (s *assessmentScan) filterPage(page ReservableAccountPage) (ReservableAccountPage, bool) {
+	if s.after == "" {
+		return page, true
+	}
+	start := 0
+	for start < len(page.Accounts) && page.Accounts[start].Credit.AccountReference <= s.after {
+		start++
+	}
+	if start == len(page.Accounts) {
+		if page.NextCursor != "" {
+			return page, false
+		}
+		page.Accounts = nil
+		return page, true
+	}
+	page.Accounts = page.Accounts[start:]
+	s.after = ""
+	return page, true
 }
 
 func (s refundClaims) assess(ctx context.Context, tx pgx.Tx, run JobRun, a ReservableAccount) error {
