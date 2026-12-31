@@ -204,7 +204,7 @@ func (c *PaymentOutcomeConsumer) finishPaymentReversal(ctx context.Context, tx p
 	if err != nil {
 		return err
 	}
-	if err := reopenPaymentOrders(ctx, tx, c.writer, command,
+	if err := reopenPaymentOrders(ctx, tx, c.writer, c.pack, command,
 		paymentRow.PaymentReference); err != nil {
 		return err
 	}

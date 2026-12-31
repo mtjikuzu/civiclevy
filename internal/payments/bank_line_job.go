@@ -204,6 +204,7 @@ func (j *BankLineMatching) reportReturn(ctx context.Context, tx pgx.Tx,
 		problem: paymentcontract.Problem{
 			Class: PaymentProblemClassDishonoured, SourceParty: PaymentProblemSourceTaxpayer,
 		},
+		statementLineReference: strconv.FormatInt(line.ID, 10),
 	}
 	return j.service.reportReturnedPayment(ctx, tx, command, row)
 }

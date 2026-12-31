@@ -281,6 +281,31 @@ func applyLiabilityFactToPaymentOrder(existing storedPaymentOrder, fact Liabilit
 	return updated, true, nil
 }
 
+func reopenedOrderFromSettlementFact(existing storedPaymentOrder, fact LiabilityFact,
+	amountMinor int64, at time.Time,
+) (storedPaymentOrder, bool, error) {
+	state, err := paymentOrderStateForSettlement(fact.Settlement)
+	if err != nil {
+		return existing, false, err
+	}
+	if fact.Revision <= existing.AccountRevision || state != PaymentOrderStateIssued {
+		return existing, false, nil
+	}
+	open, err := encodeOpenComponents(fact.LiabilityReference, fact.OpenByComponent)
+	if err != nil {
+		return storedPaymentOrder{}, false, err
+	}
+	updated := existing
+	updated.State = state
+	updated.AmountMinor = amountMinor
+	updated.OpenByComponent = open
+	updated.DueDate = fact.DueDate
+	updated.AccountRevision = fact.Revision
+	updated.Revision++
+	updated.UpdatedAt = at
+	return updated, true, nil
+}
+
 func scanPaymentOrder(scanner rowScanner) (storedPaymentOrder, error) {
 	var out storedPaymentOrder
 	err := scanner.Scan(

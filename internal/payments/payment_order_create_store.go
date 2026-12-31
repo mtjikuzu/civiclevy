@@ -18,7 +18,7 @@ import (
 const (
 	orderLiabilityFactColumns = `liability_reference, account_reference,
 		registration_reference, tax_type, currency, due_date::text,
-		settlement, open_by_component`
+		settlement, open_by_component, revision`
 	paymentOrderLineColumns = `order_reference, line_number, liability_reference,
 		account_reference, registration_reference, tax_type, currency,
 		amount_minor, due_date::text`
@@ -53,7 +53,7 @@ func loadOrderLiabilityFact(ctx context.Context, db store.DBTX,
 	err := db.QueryRow(ctx, `SELECT `+orderLiabilityFactColumns+`
 		FROM payments.liability_fact WHERE liability_reference = $1`, reference).Scan(
 		&fact.LiabilityReference, &fact.AccountReference, &fact.RegistrationReference,
-		&fact.TaxType, &fact.Currency, &fact.DueDate, &fact.Settlement, &open)
+		&fact.TaxType, &fact.Currency, &fact.DueDate, &fact.Settlement, &open, &fact.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LiabilityFact{}, false, nil
 	}

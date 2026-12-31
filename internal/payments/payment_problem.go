@@ -13,6 +13,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
@@ -71,11 +72,12 @@ type storedPaymentProblemReport struct {
 }
 
 type problemReportCommand struct {
-	actor     auth.Principal
-	requestID string
-	jobRun    string
-	now       time.Time
-	problem   paymentcontract.Problem
+	actor                  auth.Principal
+	requestID              string
+	jobRun                 string
+	now                    time.Time
+	problem                paymentcontract.Problem
+	statementLineReference string
 }
 
 func normalizePaymentProblemRequest(req PaymentProblemReportRequest) PaymentProblemReportRequest {
@@ -205,12 +207,16 @@ func newProblemReport(payment string, outcome storedPaymentPartOutcome,
 	}
 }
 
-func problemReportPayload(partReference, class, sourceParty string) *paymentcontract.PaymentProblemReported {
+func problemReportPayload(partReference, class, sourceParty, lineReference string) *paymentcontract.PaymentProblemReported {
 	payload := &paymentcontract.PaymentProblemReported{
 		PaymentReference: partReference,
 		Problem:          paymentcontract.Problem{Class: class, SourceParty: sourceParty},
 	}
 	*payload.Marker() = domain.VersionOne(paymentProblemReportedSchema)
+	if line := strings.TrimSpace(lineReference); line != "" {
+		payload.StatementLineReference = line
+		*payload.Marker() = domain.PayloadSchema{SchemaID: paymentProblemReportedSchema, SchemaVersion: 2}
+	}
 	return payload
 }
 
@@ -292,7 +298,7 @@ func reportPaymentProblemTx(ctx context.Context, tx pgx.Tx, writer *audit.Writer
 			}
 		}
 		payload := problemReportPayload(outcome.Reference,
-			command.problem.Class, command.problem.SourceParty)
+			command.problem.Class, command.problem.SourceParty, command.statementLineReference)
 		if _, err := AppendInstruction(ctx, tx, command.now, InstructionRequest{
 			Message: paymentProblemReportedAction, Reference: outcome.Reference,
 			Payload: payload,
@@ -371,8 +377,25 @@ func (s *PaymentService) reportReturnedPayment(ctx context.Context, tx pgx.Tx,
 	return err
 }
 
+func reopenOrderFromStoredFact(ctx context.Context, tx pgx.Tx, order storedPaymentOrder,
+	pack *countrypack.Pack, at time.Time,
+) (storedPaymentOrder, bool, error) {
+	if order.LiabilityReference == "" {
+		return order, false, nil
+	}
+	fact, found, err := loadOrderLiabilityFact(ctx, tx, order.LiabilityReference)
+	if err != nil || !found {
+		return order, false, err
+	}
+	amountMinor, err := sumOpenComponents(fact.OpenByComponent, pack.FractionalDigits)
+	if err != nil {
+		return order, false, err
+	}
+	return reopenedOrderFromSettlementFact(order, fact, amountMinor, at)
+}
+
 func reopenPaymentOrders(ctx context.Context, tx pgx.Tx, writer *audit.Writer,
-	command problemReportCommand, orderReference string,
+	pack *countrypack.Pack, command problemReportCommand, orderReference string,
 ) error {
 	if strings.TrimSpace(orderReference) == "" {
 		return nil
@@ -381,32 +404,40 @@ func reopenPaymentOrders(ctx context.Context, tx pgx.Tx, writer *audit.Writer,
 	if err != nil || !found {
 		return err
 	}
-	if order.State == PaymentOrderStatePaid || order.State == PaymentOrderStatePartPaid {
-		before := order.State
+	if order.State != PaymentOrderStatePaid && order.State != PaymentOrderStatePartPaid {
+		return nil
+	}
+	before := order.State
+	order, appliedFact, err := reopenOrderFromStoredFact(ctx, tx, order, pack, command.now)
+	if err != nil {
+		return err
+	}
+	if appliedFact {
+		if err := updatePaymentOrderRow(ctx, tx, order); err != nil {
+			return err
+		}
+	} else {
 		order.State = PaymentOrderStateIssued
 		order.Revision++
 		order.UpdatedAt = command.now
 		if err := updatePaymentOrderState(ctx, tx, order); err != nil {
 			return err
 		}
-		if err := WriteHistory(ctx, tx, writer, HistoryChange{
-			Record: audit.HistoryRecord{
-				Target: order.Reference, TargetKind: paymentOrderTargetKind,
-				TargetRevision: order.Revision, PreviousRevision: order.Revision - 1,
-				Action: paymentOrderReopenedAction, Actor: command.actor.ID,
-				Office: string(command.actor.Office), Outcome: audit.OutcomeSuccess,
-				PreviousState: before, NextState: order.State,
-				ChangedFields: []string{paymentOrderFieldState},
-				Purpose:       paymentOrderPurpose, BasisReference: Source,
-				Channel:              channelForPaymentActor(command.actor),
-				CorrelationReference: command.requestID,
-			},
-			JobRun: command.jobRun,
-		}); err != nil {
-			return err
-		}
 	}
-	return nil
+	return WriteHistory(ctx, tx, writer, HistoryChange{
+		Record: audit.HistoryRecord{
+			Target: order.Reference, TargetKind: paymentOrderTargetKind,
+			TargetRevision: order.Revision, PreviousRevision: order.Revision - 1,
+			Action: paymentOrderReopenedAction, Actor: command.actor.ID,
+			Office: string(command.actor.Office), Outcome: audit.OutcomeSuccess,
+			PreviousState: before, NextState: order.State,
+			ChangedFields: []string{paymentOrderFieldState},
+			Purpose:       paymentOrderPurpose, BasisReference: Source,
+			Channel:              channelForPaymentActor(command.actor),
+			CorrelationReference: command.requestID,
+		},
+		JobRun: command.jobRun,
+	})
 }
 
 type returnNoticeOwner struct {

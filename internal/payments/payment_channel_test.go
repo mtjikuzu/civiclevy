@@ -72,7 +72,8 @@ func TestProviderCallbackOutOfEffectChannelRecordsUntargetedPayment(t *testing.T
 		t.Fatalf("payment = %s/%s/%s/%s, %v", state, channel, valueOn, paymentRef, err)
 	}
 	evidence := clearTestEvidence(t, st)
-	if len(evidence) != 1 || evidence[0].HasTarget || evidence[0].ValueDate != paymentTestDay {
+	if len(evidence) != 1 || evidence[0].HasTarget || evidence[0].ValueDate != paymentTestDay ||
+		evidence[0].BankEntry != channelTestRef || evidence[0].SchemaVersion != 2 {
 		t.Fatalf("evidence = %+v", evidence)
 	}
 }
