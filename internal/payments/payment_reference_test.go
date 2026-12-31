@@ -169,6 +169,7 @@ func TestPaymentReferenceLookupRefusesExpiredAndClosed(t *testing.T) {
 		wantReason   domain.Code
 	}{
 		{"expired composed", PaymentOrderKindComposed, PaymentOrderStateIssued, 15, 14, domain.ReasonPaymentReferenceExpired},
+		{"expired state", PaymentOrderKindComposed, PaymentOrderStateExpired, 15, 14, domain.ReasonPaymentReferenceExpired},
 		{"paid", PaymentOrderKindLiability, PaymentOrderStatePaid, 0, 0, domain.ReasonOrderClosed},
 		{"cancelled", PaymentOrderKindLiability, PaymentOrderStateCancelled, 0, 0, domain.ReasonOrderClosed},
 	}
