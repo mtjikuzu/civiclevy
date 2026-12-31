@@ -108,24 +108,31 @@ type SenderFamilyPlanLedger interface {
 	PlanPosition(ctx context.Context, planReference string) (PlanPosition, error)
 }
 
+// SenderFamilyRefundLedger reads a refund reference the ledger already holds.
+type SenderFamilyRefundLedger interface {
+	RefundLedger(ctx context.Context, refundReference string) (RefundLedger, error)
+}
+
 // SenderFamilyDeps are the dependencies for the sender family service.
 type SenderFamilyDeps struct {
-	Store      *Store
-	Clock      clock.Clock
-	Ledger     SenderFamilyLedger
-	PlanLedger SenderFamilyPlanLedger
-	Pack       *countrypack.Pack
-	Writer     *audit.Writer
+	Store        *Store
+	Clock        clock.Clock
+	Ledger       SenderFamilyLedger
+	PlanLedger   SenderFamilyPlanLedger
+	RefundLedger SenderFamilyRefundLedger
+	Pack         *countrypack.Pack
+	Writer       *audit.Writer
 }
 
 // SenderFamilyService lists sender families and performs takeover and adoption.
 type SenderFamilyService struct {
-	store      *Store
-	clock      clock.Clock
-	ledger     SenderFamilyLedger
-	planLedger SenderFamilyPlanLedger
-	pack       *countrypack.Pack
-	writer     *audit.Writer
+	store        *Store
+	clock        clock.Clock
+	ledger       SenderFamilyLedger
+	planLedger   SenderFamilyPlanLedger
+	refundLedger SenderFamilyRefundLedger
+	pack         *countrypack.Pack
+	writer       *audit.Writer
 }
 
 // NewSenderFamilyService builds the sender family service.
@@ -136,13 +143,20 @@ func NewSenderFamilyService(deps SenderFamilyDeps) *SenderFamilyService {
 	}
 	return &SenderFamilyService{
 		store: deps.Store, clock: deps.Clock, ledger: deps.Ledger,
-		planLedger: deps.PlanLedger, pack: deps.Pack, writer: writer,
+		planLedger: deps.PlanLedger, refundLedger: deps.RefundLedger,
+		pack: deps.Pack, writer: writer,
 	}
 }
 
-func (s *SenderFamilyService) planAdoptable(family string) bool {
-	return family != paymentcontract.FamilyPlan ||
-		(s.pack != nil && s.planLedger != nil && s.clock != nil)
+func (s *SenderFamilyService) familyAdoptable(family string) bool {
+	switch family {
+	case paymentcontract.FamilyPlan:
+		return s.pack != nil && s.planLedger != nil && s.clock != nil
+	case paymentcontract.FamilyRefund:
+		return s.pack != nil && s.refundLedger != nil && s.clock != nil
+	default:
+		return true
+	}
 }
 
 func (s *SenderFamilyService) available(needLedger bool) error {
@@ -286,7 +300,7 @@ func (s *SenderFamilyService) Adopt(ctx context.Context, actor auth.Principal,
 	if !FamilyKnown(family) {
 		return SenderFamilyAdoption{}, domain.ErrNotFound
 	}
-	if !s.planAdoptable(family) {
+	if !s.familyAdoptable(family) {
 		return SenderFamilyAdoption{}, domain.ErrUnavailable
 	}
 	var result SenderFamilyAdoption
@@ -331,16 +345,27 @@ func (s *SenderFamilyService) adopt(ctx context.Context, tx pgx.Tx,
 		return SenderFamilyAdoption{}, domain.ErrUnavailable
 	}
 	if inserted {
-		if family == paymentcontract.FamilyPlan {
-			if err := s.adoptPlanInTx(ctx, tx, actor, requestID, reference); err != nil {
-				return SenderFamilyAdoption{}, err
-			}
+		if err := s.adoptFamilyReference(ctx, tx, actor, requestID, family, reference); err != nil {
+			return SenderFamilyAdoption{}, err
 		}
 		if err := s.recordAdoption(ctx, tx, actor, requestID, stored); err != nil {
 			return SenderFamilyAdoption{}, err
 		}
 	}
 	return stored.view(), nil
+}
+
+func (s *SenderFamilyService) adoptFamilyReference(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID, family, reference string,
+) error {
+	switch family {
+	case paymentcontract.FamilyPlan:
+		return s.adoptPlanInTx(ctx, tx, actor, requestID, reference)
+	case paymentcontract.FamilyRefund:
+		return s.adoptRefundInTx(ctx, tx, actor, requestID, reference)
+	default:
+		return nil
+	}
 }
 
 func (s *SenderFamilyService) recordAdoption(ctx context.Context, tx pgx.Tx,
@@ -410,7 +435,9 @@ func workInFlightBelongsToFamily(family, kind string) bool {
 	case paymentcontract.FamilyClearing:
 		return kind == senderFamilyWorkProblem
 	case paymentcontract.FamilyRefund:
-		return kind == paymentcontract.FamilyRefund
+		// Open refund work is handed to the real module by adoption after the
+		// switch, so it does not refuse the refund family takeover.
+		return false
 	case paymentcontract.FamilyPlan:
 		// Active plans are handed to the real module by adoption after the
 		// switch, so they do not refuse the plan family takeover.

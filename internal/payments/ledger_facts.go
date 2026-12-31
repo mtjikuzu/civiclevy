@@ -188,10 +188,16 @@ type RefundableAccount struct {
 
 // RefundLedger is what the ledger holds for one refund reference.
 type RefundLedger struct {
-	RefundReference string                   `json:"refund_reference"`
-	Reservation     *RefundLedgerReservation `json:"reservation,omitempty"`
-	SetOffs         []RefundLedgerSetOff     `json:"set_offs"`
-	Payable         *RefundLedgerPayable     `json:"payable,omitempty"`
+	RefundReference       string                   `json:"refund_reference"`
+	TaxpayerReference     string                   `json:"taxpayer_reference,omitempty"`
+	AccountReference      string                   `json:"account_reference,omitempty"`
+	RegistrationReference string                   `json:"registration_reference,omitempty"`
+	TaxType               string                   `json:"tax_type,omitempty"`
+	Currency              string                   `json:"currency,omitempty"`
+	VoucherNumber         string                   `json:"voucher_number,omitempty"`
+	Reservation           *RefundLedgerReservation `json:"reservation,omitempty"`
+	SetOffs               []RefundLedgerSetOff     `json:"set_offs"`
+	Payable               *RefundLedgerPayable     `json:"payable,omitempty"`
 }
 
 // RefundLedgerReservation is the credit reserved for a refund reference and

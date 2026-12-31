@@ -21,11 +21,17 @@ type RefundLedgerQuery struct {
 
 // RefundLedger is the ledger side of one refund reference.
 type RefundLedger struct {
-	RefundReference string                   `json:"refund_reference"`
-	Reservation     *RefundLedgerReservation `json:"reservation,omitempty"`
-	SetOffs         []RefundLedgerSetOff     `json:"set_offs"`
-	Payable         *RefundLedgerPayable     `json:"payable,omitempty"`
-	JournalLock     JournalLockFacts         `json:"journal_lock"`
+	RefundReference       string                   `json:"refund_reference"`
+	TaxpayerReference     string                   `json:"taxpayer_reference,omitempty"`
+	AccountReference      string                   `json:"account_reference,omitempty"`
+	RegistrationReference string                   `json:"registration_reference,omitempty"`
+	TaxType               string                   `json:"tax_type,omitempty"`
+	Currency              string                   `json:"currency,omitempty"`
+	VoucherNumber         string                   `json:"voucher_number,omitempty"`
+	Reservation           *RefundLedgerReservation `json:"reservation,omitempty"`
+	SetOffs               []RefundLedgerSetOff     `json:"set_offs"`
+	Payable               *RefundLedgerPayable     `json:"payable,omitempty"`
+	JournalLock           JournalLockFacts         `json:"journal_lock"`
 }
 
 // RefundLedgerReservation is the credit reserved for a refund reference,
@@ -86,10 +92,13 @@ func (q RefundLedgerQuery) RefundLedger(ctx context.Context, refundReference str
 }
 
 func (q RefundLedgerQuery) read(ctx context.Context, tx pgx.Tx, reference string) (RefundLedger, error) {
-	var root, taxpayer string
-	err := tx.QueryRow(ctx, `SELECT request_reference,coalesce(taxpayer_reference,'')
-		FROM request WHERE kind=$1 AND parent_request_id IS NULL AND payload->>'refund_reference'=$2`,
-		refundKind, reference).Scan(&root, &taxpayer)
+	var root, taxpayer, account, registration, taxType, currency, voucher string
+	err := tx.QueryRow(ctx, `SELECT r.request_reference,coalesce(r.taxpayer_reference,''),
+			coalesce(a.account_reference,''),coalesce(a.registration_reference,''),
+			coalesce(a.tax_type,''),coalesce(a.currency,''),coalesce(r.voucher_number,'')
+		FROM request r LEFT JOIN taxpayer_account a ON a.account_reference=r.payload->>'account_reference'
+		WHERE r.kind=$1 AND r.parent_request_id IS NULL AND r.payload->>'refund_reference'=$2`,
+		refundKind, reference).Scan(&root, &taxpayer, &account, &registration, &taxType, &currency, &voucher)
 	if err != nil {
 		return RefundLedger{}, err
 	}
@@ -98,8 +107,9 @@ func (q RefundLedgerQuery) read(ctx context.Context, tx pgx.Tx, reference string
 		return RefundLedger{}, err
 	}
 	result := RefundLedger{
-		RefundReference: reference,
-		JournalLock:     JournalLockFacts{Taxpayer: taxpayer, Held: open == root},
+		RefundReference: reference, TaxpayerReference: taxpayer, AccountReference: account,
+		RegistrationReference: registration, TaxType: taxType, Currency: currency, VoucherNumber: voucher,
+		JournalLock: JournalLockFacts{Taxpayer: taxpayer, Held: open == root},
 	}
 	if result.JournalLock.Held {
 		result.JournalLock.Request = root

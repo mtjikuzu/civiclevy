@@ -236,8 +236,10 @@ func (f *LedgerFacts) RefundLedger(ctx context.Context, refundReference string) 
 
 func paymentsRefundLedger(ledger accounting.RefundLedger) payments.RefundLedger {
 	out := payments.RefundLedger{
-		RefundReference: ledger.RefundReference,
-		SetOffs:         make([]payments.RefundLedgerSetOff, 0, len(ledger.SetOffs)),
+		RefundReference: ledger.RefundReference, TaxpayerReference: ledger.TaxpayerReference,
+		AccountReference: ledger.AccountReference, RegistrationReference: ledger.RegistrationReference,
+		TaxType: ledger.TaxType, Currency: ledger.Currency, VoucherNumber: ledger.VoucherNumber,
+		SetOffs: make([]payments.RefundLedgerSetOff, 0, len(ledger.SetOffs)),
 	}
 	if ledger.Reservation != nil {
 		out.Reservation = &payments.RefundLedgerReservation{

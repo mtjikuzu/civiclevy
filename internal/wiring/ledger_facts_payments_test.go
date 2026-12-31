@@ -126,7 +126,8 @@ func TestPaymentsLedgerFactMapping(t *testing.T) {
 		{
 			"refund ledger",
 			paymentsRefundLedger(accounting.RefundLedger{
-				RefundReference: "REF-1",
+				RefundReference: "REF-1", TaxpayerReference: "TP-1", AccountReference: "ACC-1",
+				RegistrationReference: "REG-1", TaxType: "vat", Currency: "example", VoucherNumber: "V-1",
 				Reservation: &accounting.RefundLedgerReservation{
 					Amount: "200.00", State: "active",
 					Credits: []accounting.RefundLedgerCredit{{
@@ -138,7 +139,8 @@ func TestPaymentsLedgerFactMapping(t *testing.T) {
 				Payable: &accounting.RefundLedgerPayable{Amount: "125.00", Interest: "1.50", State: "raised"},
 			}),
 			payments.RefundLedger{
-				RefundReference: "REF-1",
+				RefundReference: "REF-1", TaxpayerReference: "TP-1", AccountReference: "ACC-1",
+				RegistrationReference: "REG-1", TaxType: "vat", Currency: "example", VoucherNumber: "V-1",
 				Reservation: &payments.RefundLedgerReservation{
 					Amount: "200.00", State: "active",
 					Credits: []payments.RefundLedgerCredit{{

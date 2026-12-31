@@ -6,11 +6,15 @@ import (
 
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
+	"github.com/mtjikuzu/civiclevy/internal/wiring"
 )
 
 func startPaymentsApp(t *testing.T, label string, adjust func(*countrypack.Pack)) *app {
 	t.Helper()
-	environment := map[string]string{payments.ModeEnv: payments.ModeSimulated}
+	environment := map[string]string{
+		payments.ModeEnv:           payments.ModeSimulated,
+		wiring.PayoutChannelDirEnv: t.TempDir(),
+	}
 	return startAppWithClock(t, newTestDatabase(t, label).url, adjust, deliveryStepped,
 		environment, newMutableClock(testInstant))
 }

@@ -113,7 +113,7 @@ func TestSenderFamilyListAndGuards(t *testing.T) {
 	}
 }
 
-func TestSenderFamilyTakeoverRefusesWorkInFlightAndListsReference(t *testing.T) {
+func TestSenderFamilyRefundTakeoverIgnoresOpenRefundWork(t *testing.T) {
 	t.Parallel()
 	ledger := &senderFamilyLedgerStub{items: []WorkInFlightItem{
 		{Source: Source, Kind: "plan", Reference: "PLAN-9"},
@@ -122,25 +122,15 @@ func TestSenderFamilyTakeoverRefusesWorkInFlightAndListsReference(t *testing.T) 
 	handler, st, _ := newSenderFamilyHandlerForTest(t, ledger)
 	path := "/api/v1/payment-sender-families/refund/takeover"
 	rec := senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
-	problem := decodeSenderFamilyProblem(t, rec)
-	if rec.Code != http.StatusConflict || len(problem.Errors) != 1 ||
-		problem.Errors[0].Reason != string(domain.ReasonWorkInFlight) ||
-		!strings.Contains(problem.Errors[0].Detail, "REF-9") ||
-		strings.Contains(problem.Errors[0].Detail, "PLAN-9") {
-		t.Fatalf("work in flight = %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("refund takeover with open work = %d %s", rec.Code, rec.Body)
 	}
 	if ledger.source != Source {
 		t.Fatalf("ledger source = %q", ledger.source)
 	}
 	var state string
-	if err := st.QueryRow(t.Context(), `SELECT state FROM payments.sender_family WHERE family='refund'`).Scan(&state); err != nil || state != SenderFamilyStateSimulated {
-		t.Fatalf("family state after refusal = %q, %v", state, err)
-	}
-
-	ledger.items = nil
-	rec = senderFamilyRequest(t, handler, http.MethodPost, path, "", RolePaymentsOfficer)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("takeover = %d %s", rec.Code, rec.Body)
+	if err := st.QueryRow(t.Context(), `SELECT state FROM payments.sender_family WHERE family='refund'`).Scan(&state); err != nil || state != SenderFamilyStateReal {
+		t.Fatalf("family state after takeover = %q, %v", state, err)
 	}
 	var family SenderFamily
 	if err := json.Unmarshal(rec.Body.Bytes(), &family); err != nil ||
@@ -165,7 +155,7 @@ func TestSenderFamilyTakeoverRefusesWorkInFlightAndListsReference(t *testing.T) 
 func TestSenderFamilyAdoptionRequiresRealFamilyAndWrapsReference(t *testing.T) {
 	t.Parallel()
 	handler, st, _ := newSenderFamilyHandlerForTest(t, &senderFamilyLedgerStub{})
-	adoptPath := "/api/v1/payment-sender-families/refund/adoptions"
+	adoptPath := "/api/v1/payment-sender-families/clearing/adoptions"
 	rec := senderFamilyRequest(t, handler, http.MethodPost, adoptPath,
 		`{"reference":"REF-1"}`, RolePaymentsOfficer)
 	problem := decodeSenderFamilyProblem(t, rec)
@@ -173,7 +163,8 @@ func TestSenderFamilyAdoptionRequiresRealFamilyAndWrapsReference(t *testing.T) {
 		t.Fatalf("adopt before switch = %d %s", rec.Code, rec.Body)
 	}
 
-	takeoverPath := "/api/v1/payment-sender-families/refund/takeover"
+	insertSenderFamilyJobRun(t, st, JobLiabilityBackfill, jobStateFinished)
+	takeoverPath := "/api/v1/payment-sender-families/clearing/takeover"
 	if rec := senderFamilyRequest(t, handler, http.MethodPost, takeoverPath, "", RolePaymentsOfficer); rec.Code != http.StatusOK {
 		t.Fatalf("takeover = %d %s", rec.Code, rec.Body)
 	}
@@ -185,7 +176,7 @@ func TestSenderFamilyAdoptionRequiresRealFamilyAndWrapsReference(t *testing.T) {
 	var adoption SenderFamilyAdoption
 	wantInstant, _ := time.Parse(time.RFC3339, senderFamilyInstant)
 	if err := json.Unmarshal(rec.Body.Bytes(), &adoption); err != nil ||
-		adoption.Family != "refund" || adoption.Reference != "REF-1" ||
+		adoption.Family != "clearing" || adoption.Reference != "REF-1" ||
 		adoption.Revision != 1 || !adoption.AdoptedAt.Equal(wantInstant) {
 		t.Fatalf("adoption = %+v, %v", adoption, err)
 	}
@@ -196,10 +187,10 @@ func TestSenderFamilyAdoptionRequiresRealFamilyAndWrapsReference(t *testing.T) {
 	}
 	var count int
 	if err := st.QueryRow(t.Context(), `SELECT count(*) FROM payments.sender_family_adoption
-		WHERE family='refund' AND reference='REF-1'`).Scan(&count); err != nil || count != 1 {
+		WHERE family='clearing' AND reference='REF-1'`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("adoption rows = %d, %v", count, err)
 	}
-	entries, err := audit.ReadHistory(t.Context(), st, "refund:REF-1")
+	entries, err := audit.ReadHistory(t.Context(), st, "clearing:REF-1")
 	if err != nil || len(entries) != 1 || entries[0].Action != senderFamilyAdoptedAction ||
 		entries[0].TargetKind != senderFamilyAdoptionTargetKind {
 		t.Fatalf("adoption history = %+v, %v", entries, err)
@@ -303,6 +294,23 @@ func insertSenderFamilyJobRun(t *testing.T, st *Store, kind, state string) {
 		kind, at, state, finishedAt)
 	if err != nil {
 		t.Fatalf("insert %s job run: %v", kind, err)
+	}
+}
+
+func TestSenderFamilyClearingTakeoverRefusesProblemWorkInFlight(t *testing.T) {
+	t.Parallel()
+	ledger := &senderFamilyLedgerStub{items: []WorkInFlightItem{
+		{Source: Source, Kind: "problem", Reference: "PROB-9"},
+	}}
+	handler, st, _ := newSenderFamilyHandlerForTest(t, ledger)
+	insertSenderFamilyJobRun(t, st, JobLiabilityBackfill, jobStateFinished)
+	rec := senderFamilyRequest(t, handler, http.MethodPost,
+		"/api/v1/payment-sender-families/clearing/takeover", "", RolePaymentsOfficer)
+	problem := decodeSenderFamilyProblem(t, rec)
+	if rec.Code != http.StatusConflict || len(problem.Errors) != 1 ||
+		problem.Errors[0].Reason != string(domain.ReasonWorkInFlight) ||
+		!strings.Contains(problem.Errors[0].Detail, "PROB-9") {
+		t.Fatalf("clearing work in flight = %d %s", rec.Code, rec.Body)
 	}
 }
 
