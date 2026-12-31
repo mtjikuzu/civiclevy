@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,7 +15,8 @@ const (
 	payoutBatchTable       = "payments.payout_batch"
 	payoutInstructionTable = "payments.payout_instruction"
 	payoutBatchColumns     = `reference,state,currency,fractional_digits,total_minor,
-	prepared_by,prepared_at,withdrawn_by,withdrawn_at,revision,
+	prepared_by,prepared_at,released_by,released_at,signature,signing_key_id,
+	cancelled_by,cancelled_at,withdrawn_by,withdrawn_at,revision,
 	file_bytes,COALESCE(file_sha256,''),COALESCE(instruction_count,0),COALESCE(control_sum_minor,0)`
 	payoutInstructionColumns = `batch_reference,line_number,claim_reference,
 	payout_account_reference,end_to_end_id,amount_minor,state,created_at`
@@ -84,15 +86,22 @@ func loadPayoutBatch(ctx context.Context, db store.DBTX, reference string,
 func scanPayoutBatch(row pgx.Row) (storedPayoutBatch, error) {
 	var out storedPayoutBatch
 	err := row.Scan(&out.Reference, &out.State, &out.Currency, &out.FractionalDigits,
-		&out.TotalMinor, &out.PreparedBy, &out.PreparedAt, &out.WithdrawnBy,
-		&out.WithdrawnAt, &out.Revision,
+		&out.TotalMinor, &out.PreparedBy, &out.PreparedAt,
+		&out.ReleasedBy, &out.ReleasedAt, &out.Signature, &out.SigningKeyID,
+		&out.CancelledBy, &out.CancelledAt, &out.WithdrawnBy, &out.WithdrawnAt, &out.Revision,
 		&out.FileBytes, &out.FileSHA256, &out.InstructionCount, &out.ControlSumMinor)
 	out.PreparedAt = out.PreparedAt.UTC()
-	if out.WithdrawnAt != nil {
-		at := out.WithdrawnAt.UTC()
-		out.WithdrawnAt = &at
-	}
+	utcTime(&out.ReleasedAt)
+	utcTime(&out.CancelledAt)
+	utcTime(&out.WithdrawnAt)
 	return out, err
+}
+
+func utcTime(at **time.Time) {
+	if *at != nil {
+		value := (*at).UTC()
+		*at = &value
+	}
 }
 
 func listPayoutInstructions(ctx context.Context, db store.DBTX,

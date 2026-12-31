@@ -211,3 +211,103 @@ func observePayoutBatchWithdrawalHistory(t *testing.T) bool {
 		Scan(&batches, &instructions)
 	return err == nil && batches == 1 && instructions == 1
 }
+
+const (
+	payoutBatchAPIReleaseToken = "treasury-second"
+	payoutBatchAPISignature    = "signature"
+	payoutBatchAPICancellation = "cancellation"
+)
+
+func TestPayoutBatchAPIReleasesPreparedBatch(t *testing.T) {
+	t.Parallel()
+	env, payout := newRefundFundingEnv(t)
+	seedAPIQueuedClaim(t, env, payout)
+	created := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
+		`{"claims":["`+payoutBatchAPIQueuedClaim+`"]}`, http.StatusCreated)
+	var batch paymentsmodule.PayoutBatch
+	if err := json.Unmarshal([]byte(created), &batch); err != nil {
+		t.Fatal(err)
+	}
+	path := payoutBatchAPIPath + "/" + batch.Reference
+	refused := payoutHistoryRequest(t, env, fundingAPITreasuryToken,
+		path+"/"+payoutBatchAPISignature, "{}", http.StatusForbidden)
+	if !strings.Contains(refused, "preparer_is_releaser") {
+		t.Fatalf("preparer release = %s", refused)
+	}
+	releasedBody := payoutHistoryRequest(t, env, payoutBatchAPIReleaseToken,
+		path+"/"+payoutBatchAPISignature, "{}", http.StatusOK)
+	var released paymentsmodule.PayoutBatch
+	if err := json.Unmarshal([]byte(releasedBody), &released); err != nil ||
+		released.State != paymentsmodule.PayoutBatchStateReleased ||
+		released.ReleasedBy != "principal-treasury-second" ||
+		released.Signature == "" || released.SigningKeyID == "" ||
+		released.Instructions[0].State != paymentsmodule.PayoutInstructionStateSent {
+		t.Fatalf("released = %s, %v", releasedBody, err)
+	}
+	repeated := payoutHistoryRequest(t, env, payoutBatchAPIReleaseToken,
+		path+"/"+payoutBatchAPISignature, "{}", http.StatusConflict)
+	if !strings.Contains(repeated, "batch_already_released") {
+		t.Fatalf("repeated release = %s", repeated)
+	}
+}
+
+func TestPayoutBatchAPICancelsPreparedBatch(t *testing.T) {
+	t.Parallel()
+	env, payout := newRefundFundingEnv(t)
+	seedAPIQueuedClaim(t, env, payout)
+	created := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
+		`{"claims":["`+payoutBatchAPIQueuedClaim+`"]}`, http.StatusCreated)
+	var batch paymentsmodule.PayoutBatch
+	if err := json.Unmarshal([]byte(created), &batch); err != nil {
+		t.Fatal(err)
+	}
+	cancelledBody := payoutHistoryRequest(t, env, payoutBatchAPIReleaseToken,
+		payoutBatchAPIPath+"/"+batch.Reference+"/"+payoutBatchAPICancellation, "{}", http.StatusOK)
+	var cancelled paymentsmodule.PayoutBatch
+	if err := json.Unmarshal([]byte(cancelledBody), &cancelled); err != nil ||
+		cancelled.State != paymentsmodule.PayoutBatchStateCancelled ||
+		cancelled.CancelledBy != "principal-treasury-second" ||
+		cancelled.Instructions[0].State != paymentsmodule.PayoutInstructionStateWithdrawn {
+		t.Fatalf("cancelled = %s, %v", cancelledBody, err)
+	}
+}
+
+func observePayoutBatchReleaseHistory(t *testing.T) bool {
+	t.Helper()
+	env, payout := newRefundFundingEnv(t)
+	seedAPIQueuedClaim(t, env, payout)
+	created := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
+		`{"claims":["`+payoutBatchAPIQueuedClaim+`"]}`, http.StatusCreated)
+	var batch paymentsmodule.PayoutBatch
+	if err := json.Unmarshal([]byte(created), &batch); err != nil {
+		t.Fatal(err)
+	}
+	payoutHistoryRequest(t, env, payoutBatchAPIReleaseToken,
+		payoutBatchAPIPath+"/"+batch.Reference+"/"+payoutBatchAPISignature, "{}", http.StatusOK)
+	var batches, instructions int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM history_record WHERE target_kind='payout_batch' AND action='payout_batch_released'),
+		(SELECT count(*) FROM history_record WHERE target_kind='payout_instruction' AND action='payout_instruction_sent')`).
+		Scan(&batches, &instructions)
+	return err == nil && batches == 1 && instructions == 1
+}
+
+func observePayoutBatchCancellationHistory(t *testing.T) bool {
+	t.Helper()
+	env, payout := newRefundFundingEnv(t)
+	seedAPIQueuedClaim(t, env, payout)
+	created := payoutHistoryRequest(t, env, fundingAPITreasuryToken, payoutBatchAPIPath,
+		`{"claims":["`+payoutBatchAPIQueuedClaim+`"]}`, http.StatusCreated)
+	var batch paymentsmodule.PayoutBatch
+	if err := json.Unmarshal([]byte(created), &batch); err != nil {
+		t.Fatal(err)
+	}
+	payoutHistoryRequest(t, env, payoutBatchAPIReleaseToken,
+		payoutBatchAPIPath+"/"+batch.Reference+"/"+payoutBatchAPICancellation, "{}", http.StatusOK)
+	var batches, instructions int
+	err := env.db.QueryRow(t.Context(), `SELECT
+		(SELECT count(*) FROM history_record WHERE target_kind='payout_batch' AND action='payout_batch_cancelled'),
+		(SELECT count(*) FROM history_record WHERE target_kind='payout_instruction' AND action='payout_instruction_withdrawn')`).
+		Scan(&batches, &instructions)
+	return err == nil && batches == 1 && instructions == 1
+}

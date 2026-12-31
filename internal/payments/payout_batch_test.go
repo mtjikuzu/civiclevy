@@ -144,7 +144,7 @@ func TestPayoutBatchPrepareUsesLedgerResidual(t *testing.T) {
 	assertPreparedPayoutBatch(t, env, batch, payoutBatchTestClaimOne, env.account.Reference)
 	assertStoredPayoutInstruction(t, env, batch.Reference)
 	assertQueuedClaimUnchanged(t, env, payoutBatchTestClaimOne)
-	assertPayoutBatchHistoryCounts(t, env, payoutBatchPreparedAction, 1)
+	assertPayoutBatchHistoryCounts(t, env, payoutBatchPreparedAction)
 	got, err := env.svc.Get(t.Context(), actor, batch.Reference)
 	if err != nil || got.Reference != batch.Reference ||
 		len(got.Instructions) != 1 || got.Instructions[0].Amount != "12500.00" {
@@ -176,13 +176,13 @@ func assertQueuedClaimUnchanged(t *testing.T, env payoutBatchTestEnv, reference 
 	}
 }
 
-func assertPayoutBatchHistoryCounts(t *testing.T, env payoutBatchTestEnv, action string, want int) {
+func assertPayoutBatchHistoryCounts(t *testing.T, env payoutBatchTestEnv, action string) {
 	t.Helper()
 	var rows int
 	err := env.store.QueryRow(t.Context(), `SELECT count(*) FROM history_record
 		WHERE action=$1`, action).Scan(&rows)
-	if err != nil || rows != want {
-		t.Fatalf("history %s = %d, want %d, err %v", action, rows, want, err)
+	if err != nil || rows != 1 {
+		t.Fatalf("history %s = %d, want 1, err %v", action, rows, err)
 	}
 }
 
@@ -416,8 +416,8 @@ func TestPayoutBatchWithdrawalReleasesClaimForRebatch(t *testing.T) {
 	}
 	assertWithdrawnPayoutBatch(t, env, withdrawn)
 	assertStoredPayoutBatchWithdrawn(t, env, prepared.Reference)
-	assertPayoutBatchHistoryCounts(t, env, payoutBatchWithdrawnAction, 1)
-	assertPayoutBatchHistoryCounts(t, env, payoutInstructionGoneAction, 1)
+	assertPayoutBatchHistoryCounts(t, env, payoutBatchWithdrawnAction)
+	assertPayoutBatchHistoryCounts(t, env, payoutInstructionGoneAction)
 	rebatched, err := env.svc.Prepare(t.Context(), actor, "req-rebatch",
 		PayoutBatchRequest{Claims: []string{payoutBatchTestClaimOne}})
 	if err != nil || rebatched.Reference == prepared.Reference ||

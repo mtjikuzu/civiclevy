@@ -44,6 +44,7 @@ func fullEnvironment(t *testing.T) map[string]string {
 		"CIVICLEVY_CIVIL_DEATH_DIR":    t.TempDir(),
 		"CIVICLEVY_PRACTICE_DIR":       t.TempDir(),
 		PaymentProviderCallbackKeysEnv: `{"example_bank":"wiring-callback-key","example_open_banking":"wiring-callback-key"}`,
+		PayoutChannelDirEnv:            t.TempDir(),
 	}
 }
 
@@ -123,6 +124,7 @@ func TestBuildRefusesInvalidConfiguration(t *testing.T) {
 		{"invalid delivery attempts", "CIVICLEVY_DELIVERY_MAX_ATTEMPTS", "0", "configure event delivery"},
 		{"invalid bank statement upload limit", BankStatementUploadLimitEnv, "0", "configure accounting bank statements"},
 		{"malformed provider secrets", PaymentProviderCallbackKeysEnv, "not json", "configure Payments provider callbacks"},
+		{"invalid payout signing seed", PayoutSigningSeedEnv, "not-hex", "configure Payments payout signer"},
 	}
 	for _, tc := range cases {
 		services, err := Build(st, pack, c, func(key string) string {

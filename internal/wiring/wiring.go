@@ -117,23 +117,34 @@ func prepareModuleStores(ctx context.Context, config buildOptions, pack *country
 }
 
 func prepareBuild(ctx context.Context, config buildOptions, pack *countrypack.Pack,
-	c clock.Clock,
-) (*paymentsmodule.JobService, error) {
+	c clock.Clock, getenv func(string) string,
+) (*paymentsmodule.JobService, *paymentsmodule.PayoutBatchService, error) {
 	if err := prepareModuleStores(ctx, config, pack, c); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	jobs, err := buildPaymentsJobs(ctx, config.paymentsStore, c)
+	if err != nil {
+		return nil, nil, err
+	}
 	if jobs != nil {
 		jobs.SetPack(pack)
 		facts := NewLedgerFacts(config.accountingStore, pack)
 		jobs.SetRefundLedger(facts)
 		if config.accountingStore != nil && len(pack.Payments.Matching.Patterns) > 0 {
 			if err := jobs.ConfigureBankLines(pack, facts); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
-	return jobs, err
+	payoutSigner, payoutChannel, err := resolvePayoutAdapters(pack, getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	batches := payoutBatchService(config.paymentsStore, pack, c, payoutSigner, payoutChannel)
+	if jobs != nil && batches != nil {
+		jobs.PayoutHandoffs = batches
+	}
+	return jobs, batches, nil
 }
 
 func prepareAccounting(ctx context.Context, config buildOptions, pack *countrypack.Pack, c clock.Clock) error {
@@ -199,7 +210,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	if config.filingStore == nil {
 		return nil, fmt.Errorf("configure Filing: Filing store is required")
 	}
-	paymentsJobs, err := prepareBuild(ctx, config, pack, c)
+	paymentsJobs, payoutBatches, err := prepareBuild(ctx, config, pack, c, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +356,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	registryFacts := NewRegistryFacts(regSvc)
 	opts = append(opts, refundClaimRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
 	opts = append(opts, circuitBreakerRoutes(config.paymentsStore, pack, c)...)
-	opts = append(opts, payoutBatchRoutes(config.paymentsStore, pack, c)...)
+	opts = append(opts, payoutBatchRoutes(payoutBatches)...)
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc), localPayeeVerifier())...)
@@ -439,19 +450,29 @@ func refundClaimRoutes(st, ledger *store.Store, pack *countrypack.Pack, c clock.
 	}
 }
 
-func payoutBatchRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
-	if st == nil {
+func payoutBatchService(st *store.Store, pack *countrypack.Pack, c clock.Clock,
+	signer paymentsmodule.PayoutSigner, channel paymentsmodule.PayoutChannel,
+) *paymentsmodule.PayoutBatchService {
+	if st == nil || pack == nil || c == nil {
 		return nil
 	}
-	svc := paymentsmodule.NewPayoutBatchService(paymentsmodule.PayoutBatchDeps{
-		Store: st, Pack: pack, Clock: c,
+	return paymentsmodule.NewPayoutBatchService(paymentsmodule.PayoutBatchDeps{
+		Store: st, Pack: pack, Clock: c, Signer: signer, Channel: channel,
 	})
+}
+
+func payoutBatchRoutes(svc *paymentsmodule.PayoutBatchService) []server.Option {
+	if svc == nil {
+		return nil
+	}
 	handler := paymentsmodule.NewPayoutBatchHandler(svc)
 	return []server.Option{
 		server.WithRoute(paymentsmodule.PayoutBatchesPath, handler),
 		server.WithRoute(paymentsmodule.PayoutBatchPath, handler),
 		server.WithRoute(paymentsmodule.PayoutBatchWithdrawalPath, handler),
 		server.WithRoute(paymentsmodule.PayoutBatchFilePath, handler),
+		server.WithRoute(paymentsmodule.PayoutBatchSignaturePath, handler),
+		server.WithRoute(paymentsmodule.PayoutBatchCancellationPath, handler),
 	}
 }
 

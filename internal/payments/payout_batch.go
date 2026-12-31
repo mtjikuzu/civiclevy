@@ -22,38 +22,64 @@ const (
 	PayoutBatchWithdrawalPath = PayoutBatchPath + "/withdrawal"
 	// PayoutBatchFilePath reads the frozen payment file of one payout batch.
 	PayoutBatchFilePath = PayoutBatchPath + "/file"
+	// PayoutBatchSignaturePath releases and signs one prepared payout batch.
+	PayoutBatchSignaturePath = PayoutBatchPath + "/signature"
+	// PayoutBatchCancellationPath cancels one prepared payout batch.
+	PayoutBatchCancellationPath = PayoutBatchPath + "/cancellation"
 
 	// PayoutBatchStatePrepared marks a batch whose instructions are queued.
 	PayoutBatchStatePrepared = "prepared"
 	// PayoutBatchStateWithdrawn marks a batch withdrawn by its preparer.
 	PayoutBatchStateWithdrawn = "withdrawn"
+	// PayoutBatchStateReleased marks a batch signed and released for handoff.
+	PayoutBatchStateReleased = "released"
+	// PayoutBatchStateCancelled marks a prepared batch cancelled before release.
+	PayoutBatchStateCancelled = "cancelled"
 
 	// PayoutInstructionStateQueued marks an instruction waiting for release.
 	PayoutInstructionStateQueued = "queued"
 	// PayoutInstructionStateWithdrawn marks an instruction of a withdrawn batch.
 	PayoutInstructionStateWithdrawn = "withdrawn"
+	// PayoutInstructionStateSent marks an instruction handed over for release.
+	PayoutInstructionStateSent = "sent"
 
 	payoutBatchTargetKind            = "payout_batch"
 	payoutInstructionTargetKind      = "payout_instruction"
 	payoutBatchPurpose               = "payout_batch"
 	payoutBatchPreparedAction        = "payout_batch_prepared"
 	payoutBatchWithdrawnAction       = "payout_batch_withdrawn"
+	payoutBatchReleasedAction        = "payout_batch_released"
+	payoutBatchCancelledAction       = "payout_batch_cancelled"
 	payoutInstructionQueuedAction    = "payout_instruction_queued"
 	payoutInstructionGoneAction      = "payout_instruction_withdrawn"
+	payoutInstructionSentAction      = "payout_instruction_sent"
 	payoutBatchRolesPointer          = "/roles"
 	payoutBatchStatePointer          = "/state"
 	payoutBatchWithdrawPointer       = "/prepared_by"
+	payoutBatchReleasePointer        = "/released_by"
 	payoutBatchRoleDetail            = "A treasury officer role is required."
 	payoutBatchClaimDetail           = "The claim is not queued for payout."
 	payoutBatchBatchedDetail         = "The claim is already in a live payout batch."
 	payoutBatchWithdrawDetail        = "Only a prepared payout batch can be withdrawn."
 	payoutBatchPreparerDetail        = "Only the officer who prepared the batch may withdraw it."
+	payoutBatchReleaseDetail         = "Only a prepared payout batch can be released."
+	payoutBatchPreparerReleaseDetail = "The officer who prepared the batch cannot release it."
+	payoutBatchApproverDetail        = "An officer who made or approved a claim in the batch cannot release it."
+	payoutBatchAlreadyReleasedDetail = "The payout batch has already been released."
+	payoutBatchDigestDetail          = "The stored payment file does not match its stored digest."
+	payoutBatchCancelDetail          = "Only a prepared payout batch can be cancelled."
 	payoutBatchStateField            = "state"
 	payoutBatchRevisionField         = "revision"
 	payoutBatchInstructionsField     = "instructions"
 	payoutBatchFileSHA256Field       = "file_sha256"
 	payoutBatchInstructionCountField = "instruction_count"
 	payoutBatchControlSumField       = "control_sum"
+	payoutBatchReleasedByField       = "released_by"
+	payoutBatchReleasedAtField       = "released_at"
+	payoutBatchSignatureField        = "signature"
+	payoutBatchSigningKeyIDField     = "signing_key_id"
+	payoutBatchCancelledByField      = "cancelled_by"
+	payoutBatchCancelledAtField      = "cancelled_at"
 	payoutBatchClaimField            = "claim_reference"
 	payoutBatchAmountField           = "amount"
 	payoutBatchEndToEndField         = "end_to_end_id"
@@ -74,7 +100,8 @@ type PayoutInstruction struct {
 	State                  string `json:"state"`
 }
 
-// PayoutBatch is a prepared or withdrawn batch with one instruction per claim.
+// PayoutBatch is a prepared, withdrawn, released or cancelled batch with one
+// instruction per claim.
 type PayoutBatch struct {
 	Reference        string              `json:"reference"`
 	State            string              `json:"state"`
@@ -85,6 +112,12 @@ type PayoutBatch struct {
 	ControlSum       string              `json:"control_sum"`
 	PreparedBy       domain.PrincipalID  `json:"prepared_by"`
 	PreparedAt       time.Time           `json:"prepared_at"`
+	ReleasedBy       domain.PrincipalID  `json:"released_by,omitempty"`
+	ReleasedAt       *time.Time          `json:"released_at,omitempty"`
+	Signature        string              `json:"signature,omitempty"`
+	SigningKeyID     string              `json:"signing_key_id,omitempty"`
+	CancelledBy      domain.PrincipalID  `json:"cancelled_by,omitempty"`
+	CancelledAt      *time.Time          `json:"cancelled_at,omitempty"`
 	WithdrawnBy      domain.PrincipalID  `json:"withdrawn_by,omitempty"`
 	WithdrawnAt      *time.Time          `json:"withdrawn_at,omitempty"`
 	Revision         int                 `json:"revision"`
@@ -103,6 +136,12 @@ type storedPayoutBatch struct {
 	ControlSumMinor  int64
 	PreparedBy       string
 	PreparedAt       time.Time
+	ReleasedBy       string
+	ReleasedAt       *time.Time
+	Signature        string
+	SigningKeyID     string
+	CancelledBy      string
+	CancelledAt      *time.Time
 	WithdrawnBy      string
 	WithdrawnAt      *time.Time
 	Revision         int
@@ -161,7 +200,8 @@ func payoutBatchInstructionView(currency string, digits int,
 	money, err := domain.NewMoney(currency, digits, row.AmountMinor)
 	if err != nil || row.AmountMinor <= 0 || row.LineNumber <= 0 || strings.TrimSpace(row.ClaimReference) == "" ||
 		strings.TrimSpace(row.PayoutAccountReference) == "" || strings.TrimSpace(row.EndToEndID) == "" ||
-		(row.State != PayoutInstructionStateQueued && row.State != PayoutInstructionStateWithdrawn) {
+		(row.State != PayoutInstructionStateQueued && row.State != PayoutInstructionStateWithdrawn &&
+			row.State != PayoutInstructionStateSent) {
 		return PayoutInstruction{}, domain.ErrUnavailable
 	}
 	return PayoutInstruction{
@@ -174,17 +214,74 @@ func payoutBatchInstructionView(currency string, digits int,
 func payoutBatchRowValid(row storedPayoutBatch, instructionCount int) error {
 	if strings.TrimSpace(row.Reference) == "" || row.Revision < 1 || row.TotalMinor <= 0 ||
 		instructionCount == 0 || strings.TrimSpace(row.PreparedBy) == "" ||
-		(row.State != PayoutBatchStatePrepared && row.State != PayoutBatchStateWithdrawn) {
+		!payoutBatchStateKnown(row.State) {
 		return domain.ErrUnavailable
 	}
 	if err := payoutBatchFileValid(row); err != nil {
 		return err
 	}
-	withdrawn := strings.TrimSpace(row.WithdrawnBy) != "" && row.WithdrawnAt != nil
-	if (row.State == PayoutBatchStateWithdrawn) != withdrawn {
+	if !payoutBatchTerminalFieldsValid(row) {
 		return domain.ErrUnavailable
 	}
 	return nil
+}
+
+func payoutBatchStateKnown(state string) bool {
+	switch state {
+	case PayoutBatchStatePrepared, PayoutBatchStateWithdrawn,
+		PayoutBatchStateReleased, PayoutBatchStateCancelled:
+		return true
+	default:
+		return false
+	}
+}
+
+func payoutBatchTerminalFieldsValid(row storedPayoutBatch) bool {
+	withdrawnSet := payoutWithdrawnSet(row)
+	releasedSet := payoutReleasedSet(row)
+	cancelledSet := payoutCancelledSet(row)
+	switch row.State {
+	case PayoutBatchStatePrepared:
+		return !withdrawnSet && !releasedSet && !cancelledSet
+	case PayoutBatchStateWithdrawn:
+		return payoutWithdrawnComplete(row) && !releasedSet && !cancelledSet
+	case PayoutBatchStateReleased:
+		return payoutReleasedComplete(row) && !withdrawnSet && !cancelledSet
+	case PayoutBatchStateCancelled:
+		return payoutCancelledComplete(row) && !withdrawnSet && !releasedSet
+	default:
+		return false
+	}
+}
+
+func payoutPresent(value string) bool {
+	return strings.TrimSpace(value) != ""
+}
+
+func payoutWithdrawnSet(row storedPayoutBatch) bool {
+	return payoutPresent(row.WithdrawnBy) || row.WithdrawnAt != nil
+}
+
+func payoutWithdrawnComplete(row storedPayoutBatch) bool {
+	return payoutPresent(row.WithdrawnBy) && row.WithdrawnAt != nil
+}
+
+func payoutReleasedSet(row storedPayoutBatch) bool {
+	return payoutPresent(row.ReleasedBy) || row.ReleasedAt != nil ||
+		payoutPresent(row.Signature) || payoutPresent(row.SigningKeyID)
+}
+
+func payoutReleasedComplete(row storedPayoutBatch) bool {
+	return payoutPresent(row.ReleasedBy) && row.ReleasedAt != nil &&
+		payoutPresent(row.Signature) && payoutPresent(row.SigningKeyID)
+}
+
+func payoutCancelledSet(row storedPayoutBatch) bool {
+	return payoutPresent(row.CancelledBy) || row.CancelledAt != nil
+}
+
+func payoutCancelledComplete(row storedPayoutBatch) bool {
+	return payoutPresent(row.CancelledBy) && row.CancelledAt != nil
 }
 
 func payoutInstructionViews(row storedPayoutBatch,
@@ -226,6 +323,24 @@ func payoutBatchView(row storedPayoutBatch, instructions []storedPayoutInstructi
 		ControlSum: total.String(), PreparedBy: domain.PrincipalID(row.PreparedBy),
 		PreparedAt: row.PreparedAt.UTC().Truncate(time.Microsecond),
 		Revision:   row.Revision, Instructions: items,
+	}
+	if row.ReleasedBy != "" {
+		view.ReleasedBy = domain.PrincipalID(row.ReleasedBy)
+	}
+	if row.ReleasedAt != nil {
+		at := row.ReleasedAt.UTC().Truncate(time.Microsecond)
+		view.ReleasedAt = &at
+	}
+	if row.Signature != "" {
+		view.Signature = row.Signature
+		view.SigningKeyID = row.SigningKeyID
+	}
+	if row.CancelledBy != "" {
+		view.CancelledBy = domain.PrincipalID(row.CancelledBy)
+	}
+	if row.CancelledAt != nil {
+		at := row.CancelledAt.UTC().Truncate(time.Microsecond)
+		view.CancelledAt = &at
 	}
 	if row.WithdrawnBy != "" {
 		view.WithdrawnBy = domain.PrincipalID(row.WithdrawnBy)

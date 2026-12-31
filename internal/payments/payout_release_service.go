@@ -1,0 +1,399 @@
+package payments
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/auth"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+// Release signs a prepared batch with a second treasury officer, stores the
+// signature and key id, marks its instructions sent and commits one pending
+// channel handoff in the same transaction. A failed channel attempt leaves
+// the handoff pending for RetryHandoffs.
+func (s *PayoutBatchService) Release(ctx context.Context, actor auth.Principal,
+	requestID, reference string,
+) (PayoutBatch, error) {
+	if err := s.releaseAvailable(); err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := s.authorize(actor); err != nil {
+		return PayoutBatch{}, err
+	}
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return PayoutBatch{}, domain.ErrNotFound
+	}
+	var out PayoutBatch
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := s.releaseTx(ctx, tx, actor, requestID, reference)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		if conflict, ok := errors.AsType[domain.ConflictError](err); ok &&
+			conflict.Conflict().Reason == domain.ReasonBatchAlreadyReleased {
+			_ = s.handOff(ctx, reference)
+		}
+		return PayoutBatch{}, err
+	}
+	_ = s.handOff(ctx, reference)
+	return out, nil
+}
+
+func (s *PayoutBatchService) releaseTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID, reference string,
+) (PayoutBatch, error) {
+	row, instructions, err := s.loadReleasableBatch(ctx, tx, actor, reference)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := s.guardReleaseClaims(ctx, tx, releaseGuardInput{
+		row: row, instructions: instructions, actor: actor,
+	}); err != nil {
+		return PayoutBatch{}, err
+	}
+	signed, err := s.signReleaseFile(ctx, row)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	before, err := payoutBatchView(row, instructions)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	updated := releasedPayoutBatchRow(row, actor, signed, now)
+	if err := updatePayoutBatchReleased(ctx, tx, updated, row.Revision); err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := sentPayoutInstructions(ctx, tx, row.Reference, len(instructions)); err != nil {
+		return PayoutBatch{}, err
+	}
+	after, err := payoutBatchView(updated,
+		payoutInstructionsInState(instructions, PayoutInstructionStateSent))
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	handoff := storedPayoutHandoff{
+		BatchReference: row.Reference, MessageID: row.Reference,
+		State: payoutHandoffStatePending, CreatedAt: now,
+	}
+	if err := insertPayoutHandoff(ctx, tx, handoff); err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := s.writeReleasedHistory(ctx, tx, actor, requestID, before, after); err != nil {
+		return PayoutBatch{}, err
+	}
+	return after, nil
+}
+
+func (s *PayoutBatchService) loadReleasableBatch(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, reference string,
+) (storedPayoutBatch, []storedPayoutInstruction, error) {
+	row, err := loadPayoutBatch(ctx, tx, reference, true)
+	if err != nil {
+		return storedPayoutBatch{}, nil, err
+	}
+	if err := payoutBatchReleaseStateError(row); err != nil {
+		return storedPayoutBatch{}, nil, err
+	}
+	if err := payoutBatchReleaseForbidden(actor, row.PreparedBy); err != nil {
+		return storedPayoutBatch{}, nil, err
+	}
+	instructions, err := listPayoutInstructions(ctx, tx, reference)
+	if err != nil {
+		return storedPayoutBatch{}, nil, err
+	}
+	return row, instructions, nil
+}
+
+type releaseGuardInput struct {
+	row          storedPayoutBatch
+	instructions []storedPayoutInstruction
+	actor        auth.Principal
+}
+
+func (s *PayoutBatchService) guardReleaseClaims(ctx context.Context, tx pgx.Tx,
+	in releaseGuardInput,
+) error {
+	refs := payoutInstructionClaims(in.instructions)
+	decided, err := actorDecidedRefundClaim(ctx, tx, in.actor.ID, refs)
+	if err != nil {
+		return err
+	}
+	if decided {
+		return payoutBatchApproverReleased()
+	}
+	return guardPayoutBatchClaims(ctx, tx, refs)
+}
+
+func (s *PayoutBatchService) signReleaseFile(ctx context.Context,
+	row storedPayoutBatch,
+) (SignedPayoutFile, error) {
+	if !payoutBatchDigestMatches(row) {
+		return SignedPayoutFile{}, payoutBatchDigestMismatch()
+	}
+	signed, err := s.signer.SignPayoutFile(ctx, append([]byte(nil), row.FileBytes...))
+	if err != nil {
+		return SignedPayoutFile{}, fmt.Errorf("%w: %w", domain.ErrUnavailable, err)
+	}
+	if !signedPayoutValid(signed) {
+		return SignedPayoutFile{}, domain.ErrUnavailable
+	}
+	return signed, nil
+}
+
+func payoutInstructionClaims(instructions []storedPayoutInstruction) []string {
+	refs := make([]string, 0, len(instructions))
+	for _, instruction := range instructions {
+		refs = append(refs, instruction.ClaimReference)
+	}
+	return refs
+}
+
+func releasedPayoutBatchRow(row storedPayoutBatch, actor auth.Principal,
+	signed SignedPayoutFile, at time.Time,
+) storedPayoutBatch {
+	releasedAt := at
+	row.State = PayoutBatchStateReleased
+	row.ReleasedBy = string(actor.ID)
+	row.ReleasedAt = &releasedAt
+	row.Signature = hex.EncodeToString(signed.Signature)
+	row.SigningKeyID = strings.TrimSpace(signed.KeyID)
+	row.Revision++
+	return row
+}
+
+func sentPayoutInstructions(ctx context.Context, tx pgx.Tx, reference string, want int) error {
+	affected, err := markPayoutInstructionsSent(ctx, tx, reference)
+	if err != nil {
+		return err
+	}
+	if int(affected) != want {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func payoutInstructionsInState(instructions []storedPayoutInstruction,
+	state string,
+) []storedPayoutInstruction {
+	out := make([]storedPayoutInstruction, len(instructions))
+	for i, instruction := range instructions {
+		out[i] = instruction
+		out[i].State = state
+	}
+	return out
+}
+
+type payoutTransitionHistory struct {
+	before      PayoutBatch
+	after       PayoutBatch
+	batch       payoutHistoryInput
+	instruction payoutHistoryInput
+}
+
+func (s *PayoutBatchService) writeTransitionHistory(ctx context.Context, tx pgx.Tx,
+	in payoutTransitionHistory,
+) error {
+	if err := WriteHistory(ctx, tx, s.writer,
+		payoutBatchRecord(in.batch, s.pack, &in.before, in.after)); err != nil {
+		return err
+	}
+	for i, instruction := range in.after.Instructions {
+		previous := in.before.Instructions[i]
+		change := payoutInstructionRecord(in.instruction, s.pack,
+			in.after.Reference, &previous, instruction)
+		if err := WriteHistory(ctx, tx, s.writer, change); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *PayoutBatchService) writeReleasedHistory(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID string, before, after PayoutBatch,
+) error {
+	released := payoutHistoryInput{
+		action: payoutBatchReleasedAction, actor: actor, requestID: requestID,
+		previousState: PayoutBatchStatePrepared,
+		fields: []string{payoutBatchStateField, payoutBatchReleasedByField,
+			payoutBatchReleasedAtField, payoutBatchSignatureField,
+			payoutBatchSigningKeyIDField, payoutBatchRevisionField},
+	}
+	sent := payoutHistoryInput{
+		action: payoutInstructionSentAction, actor: actor, requestID: requestID,
+		previousState: PayoutInstructionStateQueued,
+		fields:        []string{payoutBatchStateField},
+	}
+	return s.writeTransitionHistory(ctx, tx, payoutTransitionHistory{
+		before: before, after: after, batch: released, instruction: sent,
+	})
+}
+
+// Cancel cancels a prepared batch and withdraws its instructions so its
+// claims can be queued again.
+func (s *PayoutBatchService) Cancel(ctx context.Context, actor auth.Principal,
+	requestID, reference string,
+) (PayoutBatch, error) {
+	if err := s.available(); err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := s.authorize(actor); err != nil {
+		return PayoutBatch{}, err
+	}
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return PayoutBatch{}, domain.ErrNotFound
+	}
+	var out PayoutBatch
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		view, err := s.cancelTx(ctx, tx, actor, requestID, reference)
+		if err != nil {
+			return err
+		}
+		out = view
+		return nil
+	})
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	return out, nil
+}
+
+func (s *PayoutBatchService) cancelTx(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID, reference string,
+) (PayoutBatch, error) {
+	row, err := loadPayoutBatch(ctx, tx, reference, true)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := payoutBatchCancelStateError(row.State); err != nil {
+		return PayoutBatch{}, err
+	}
+	instructions, err := listPayoutInstructions(ctx, tx, reference)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	before, err := payoutBatchView(row, instructions)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	updated := cancelledPayoutBatchRow(row, actor, now)
+	if err := updatePayoutBatchCancelled(ctx, tx, updated, row.Revision); err != nil {
+		return PayoutBatch{}, err
+	}
+	affected, err := withdrawPayoutInstructions(ctx, tx, row.Reference)
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	if int(affected) != len(instructions) {
+		return PayoutBatch{}, domain.ErrConflict
+	}
+	after, err := payoutBatchView(updated,
+		payoutInstructionsInState(instructions, PayoutInstructionStateWithdrawn))
+	if err != nil {
+		return PayoutBatch{}, err
+	}
+	if err := s.writeCancelledHistory(ctx, tx, actor, requestID, before, after); err != nil {
+		return PayoutBatch{}, err
+	}
+	return after, nil
+}
+
+func cancelledPayoutBatchRow(row storedPayoutBatch, actor auth.Principal,
+	at time.Time,
+) storedPayoutBatch {
+	cancelledAt := at
+	row.State = PayoutBatchStateCancelled
+	row.CancelledBy = string(actor.ID)
+	row.CancelledAt = &cancelledAt
+	row.Revision++
+	return row
+}
+
+func (s *PayoutBatchService) writeCancelledHistory(ctx context.Context, tx pgx.Tx,
+	actor auth.Principal, requestID string, before, after PayoutBatch,
+) error {
+	cancelled := payoutHistoryInput{
+		action: payoutBatchCancelledAction, actor: actor, requestID: requestID,
+		previousState: PayoutBatchStatePrepared,
+		fields: []string{payoutBatchStateField, payoutBatchCancelledByField,
+			payoutBatchCancelledAtField, payoutBatchRevisionField},
+	}
+	withdrawn := payoutHistoryInput{
+		action: payoutInstructionGoneAction, actor: actor, requestID: requestID,
+		previousState: PayoutInstructionStateQueued, fields: []string{payoutBatchStateField},
+	}
+	return s.writeTransitionHistory(ctx, tx, payoutTransitionHistory{
+		before: before, after: after, batch: cancelled, instruction: withdrawn,
+	})
+}
+
+// RetryHandoffs asks the channel to confirm every pending released batch
+// handoff, stopping at the first failure so the next attempt can repeat it.
+func (s *PayoutBatchService) RetryHandoffs(ctx context.Context) error {
+	if s == nil || s.store == nil || s.clock == nil {
+		return domain.ErrUnavailable
+	}
+	rows, err := listPendingPayoutHandoffs(ctx, s.store)
+	if err != nil {
+		return err
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	if s.channel == nil {
+		return domain.ErrUnavailable
+	}
+	for _, row := range rows {
+		if err := s.handOff(ctx, row.BatchReference); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *PayoutBatchService) handOff(ctx context.Context, reference string) error {
+	if s == nil || s.store == nil || s.clock == nil || s.channel == nil {
+		return domain.ErrUnavailable
+	}
+	handoff, err := loadPayoutHandoff(ctx, s.store, reference)
+	if err != nil {
+		return err
+	}
+	if handoff.State == payoutHandoffStateConfirmed {
+		return nil
+	}
+	row, err := loadPayoutBatch(ctx, s.store, reference, false)
+	if err != nil {
+		return err
+	}
+	if err := payoutBatchFileValid(row); err != nil {
+		return err
+	}
+	payload := PayoutHandoff{
+		MessageID: handoff.MessageID, BatchReference: row.Reference,
+		File: append([]byte(nil), row.FileBytes...), FileSHA256: row.FileSHA256,
+		KeyID: row.SigningKeyID, Signature: row.Signature,
+	}
+	now := s.clock.Now().UTC().Truncate(time.Microsecond)
+	if err := s.channel.HandOff(ctx, payload); err != nil {
+		bookkeeping := context.WithoutCancel(ctx)
+		_ = recordPayoutHandoffFailure(bookkeeping, s.store, reference,
+			strings.TrimSpace(err.Error()), now)
+		return err
+	}
+	return confirmPayoutHandoff(context.WithoutCancel(ctx), s.store, reference, now)
+}
