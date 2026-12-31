@@ -111,6 +111,9 @@ func payoutFileSpecForBatch(policy countrypack.PayoutsPolicy, row storedPayoutBa
 }
 
 func payoutFileRemittanceText(instruction storedPayoutInstruction) string {
+	if strings.TrimSpace(instruction.OperatorReimbursementReference) != "" {
+		return "Operator reimbursement " + instruction.OperatorReimbursementReference
+	}
 	if strings.TrimSpace(instruction.TouristClaimReference) != "" {
 		return "Tourist refund " + instruction.TouristClaimReference
 	}

@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	payoutBatchUniqueLiveClaim        = "payout_instruction_live_claim_idx"
-	payoutBatchUniqueLiveTouristClaim = "payout_instruction_live_tourist_claim_idx"
+	payoutBatchUniqueLiveClaim                 = "payout_instruction_live_claim_idx"
+	payoutBatchUniqueLiveTouristClaim          = "payout_instruction_live_tourist_claim_idx"
+	payoutBatchUniqueLiveOperatorReimbursement = "payout_instruction_live_operator_reimbursement_idx"
 )
 
 // PayoutBatchDeps are the dependencies for the payout batch service.
@@ -368,8 +369,11 @@ func buildPayoutInstructions(row storedPayoutBatch, claims []batchClaim,
 	out := make([]storedPayoutInstruction, 0, len(claims))
 	for i, claim := range claims {
 		endReference := claim.reference
-		if claim.kind == batchClaimTourist {
+		switch claim.kind {
+		case batchClaimTourist:
 			endReference = touristPayoutEndToEndID(claim.reference)
+		case batchClaimOperatorReimbursement:
+			endReference = operatorReimbursementEndToEndID(claim.reference)
 		}
 		endToEndID, err := payoutInstructionEndToEndID(endReference)
 		if err != nil {
@@ -385,9 +389,12 @@ func buildPayoutInstructions(row storedPayoutBatch, claims []batchClaim,
 			EndToEndID:             endToEndID, AmountMinor: amount,
 			State: PayoutInstructionStateQueued, CreatedAt: now,
 		}
-		if claim.kind == batchClaimTourist {
+		switch claim.kind {
+		case batchClaimTourist:
 			item.TouristClaimReference = claim.reference
-		} else {
+		case batchClaimOperatorReimbursement:
+			item.OperatorReimbursementReference = claim.reference
+		default:
 			item.ClaimReference = claim.reference
 		}
 		out = append(out, item)
@@ -401,7 +408,8 @@ func insertPayoutInstructions(ctx context.Context, tx pgx.Tx,
 	for i, instruction := range instructions {
 		if err := insertPayoutInstruction(ctx, tx, instruction); err != nil {
 			if isUniqueViolation(err, payoutBatchUniqueLiveClaim) ||
-				isUniqueViolation(err, payoutBatchUniqueLiveTouristClaim) {
+				isUniqueViolation(err, payoutBatchUniqueLiveTouristClaim) ||
+				isUniqueViolation(err, payoutBatchUniqueLiveOperatorReimbursement) {
 				return newFieldValidationError(payoutBatchIssue(
 					claimPointer(i), payoutBatchBatchedDetail))
 			}
@@ -427,7 +435,9 @@ func (s *PayoutBatchService) writePreparedHistory(ctx context.Context, tx pgx.Tx
 	}
 	for _, instruction := range view.Instructions {
 		referenceField := payoutBatchClaimField
-		if instruction.TouristClaimReference != "" {
+		if instruction.OperatorReimbursementReference != "" {
+			referenceField = "operator_reimbursement_reference"
+		} else if instruction.TouristClaimReference != "" {
 			referenceField = "tourist_claim_reference"
 		}
 		queued := payoutHistoryInput{

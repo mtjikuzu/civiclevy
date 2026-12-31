@@ -26,6 +26,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/domain"
 	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/payments/payref"
+	"github.com/mtjikuzu/civiclevy/internal/store"
 	"github.com/mtjikuzu/civiclevy/internal/testpack"
 )
 
@@ -118,6 +119,7 @@ func observePaymentsRouteHistory(t *testing.T, routes []specOperation) map[strin
 		"POST /api/v1/tourist-claims/{}/exit-checks":                     observeTouristExitCheckHistory,
 		"POST /api/v1/tourist-claims/{}/inspection":                      observeTouristInspectionHistory,
 		"POST /api/v1/tourist-claims/{}/payout":                          observeTouristPayoutHistory,
+		"POST /api/v1/operator-reimbursements":                           observeOperatorReimbursementHistory,
 		"POST /api/v1/payout-accounts":                                   observePayoutAccountRegistrationHistory,
 		"POST /api/v1/payout-accounts/{}/verification":                   observePayoutAccountVerificationHistory,
 		"POST /api/v1/payout-accounts/{}/third-party-approval":           observePayoutAccountThirdPartyApprovalHistory,
@@ -1471,6 +1473,59 @@ func observeTouristPayoutHistory(t *testing.T) bool {
 	}
 	countTouristClaimHistory(t, env, `action = 'tourist_claim_paid'`, claim.Reference)
 	return true
+}
+
+func observeOperatorReimbursementHistory(t *testing.T) bool {
+	t.Helper()
+	const token = "operator-reimb-history"
+	const principal = "principal-operator-history"
+	env := newTestEnv(t, map[string]auth.Principal{
+		token: {ID: domain.PrincipalID(principal), Roles: []auth.Role{"refund_operator"}},
+	})
+	at := env.clock.Now().UTC()
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.refund_operator
+		(reference,principal,licence_number,licence_valid_until,bond_amount_minor,
+		 bond_expires_on,commission,pack_version,revision,created_at,updated_at)
+		VALUES ('operator-history',$1,'OP-HISTORY','2027-01-01',100000,'2027-01-01',
+		 '0.10',$2,1,$3,$3)`, principal, env.pack.Edition, at); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := store.ProfileKey(env.payments).Seal([]byte("PAYOUTHISTORY0001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.payout_account
+		(reference,taxpayer,holder_name,account_identifier_cipher,account_identifier_index,
+		 account_identifier_last_four,account_identifier_length,state,step_up_reference,
+		 pack_version,revision,created_at,updated_at)
+		VALUES ('payout-history','taxpayer-history','Operator Example',$1,
+		 'index-history','0001',4,'verified','stepup-history',$2,1,$3,$3)`,
+		cipher, env.pack.Edition, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.tourist_claim
+		(reference,state,traveller_document_cipher,traveller_document_index,planned_departure,
+		 payout_mode,verification_code_hash,invoice_count,currency,fractional_digits,
+		 pack_version,issued_at,revision,reason,operator_principal)
+		VALUES ('CLM-REIMB','exit_validated','\x01'::bytea,'doc-index','2026-12-20',
+		 'operator','code-hash',1,$1,$2,$3,$4,3,'',$5)`,
+		env.pack.Currency, env.pack.FractionalDigits, env.pack.Edition, at, principal); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.payments.Exec(t.Context(), `INSERT INTO payments.tourist_invoice
+		(claim,line_number,seller_registration,invoice_number,invoice_day,spend_minor,vat_minor)
+		VALUES ('CLM-REIMB',1,'VAT-HISTORY','INV-HISTORY','2026-12-10',10000,10000)`); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"payout_account_reference":"payout-history","claims":["CLM-REIMB"]}`
+	payoutHistoryRequest(t, env, token, "/api/v1/operator-reimbursements", body, http.StatusCreated)
+	var count int
+	if err := env.db.QueryRow(t.Context(), `SELECT count(*) FROM history_record
+		WHERE target_kind='operator_reimbursement'
+		  AND action='operator_reimbursement_requested' AND actor=$1`, principal).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	return count == 1
 }
 
 func observeTouristInspectionHistory(t *testing.T) bool {

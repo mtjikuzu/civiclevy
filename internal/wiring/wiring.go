@@ -359,6 +359,7 @@ func BuildContext(ctx context.Context, st *store.Store, pack *countrypack.Pack, 
 	opts = append(opts, payoutBatchRoutes(payoutBatches)...)
 	opts = append(opts, payoutStatusFileRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, touristClaimRoutes(config.paymentsStore, pack, c, registryFacts)...)
+	opts = append(opts, operatorReimbursementRoutes(config.paymentsStore, pack, c)...)
 	opts = append(opts, payoutAccountRoutes(config.paymentsStore, pack, c,
 		registryFacts, registration.NewOneTimeStepUpVerifier(regSvc), localPayeeVerifier())...)
 	opts = append(opts, paymentOrderRoutes(config.paymentsStore, config.accountingStore, pack, c, registryFacts)...)
@@ -519,6 +520,17 @@ func touristClaimRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock, 
 		server.WithRoute(paymentsmodule.TouristClaimPayoutPath, payouts),
 		server.WithRoute(paymentsmodule.TouristClaimBatchesPath, batches),
 		server.WithRoute(paymentsmodule.TouristClaimBatchPath, batches),
+	}
+}
+
+func operatorReimbursementRoutes(st *store.Store, pack *countrypack.Pack, c clock.Clock) []server.Option {
+	if st == nil || pack == nil || c == nil {
+		return nil
+	}
+	handler := paymentsmodule.NewOperatorReimbursementHandler(st, pack, c)
+	return []server.Option{
+		server.WithRoute(paymentsmodule.OperatorReimbursementsPath, handler),
+		server.WithRoute(paymentsmodule.OperatorReimbursementPath, handler),
 	}
 }
 

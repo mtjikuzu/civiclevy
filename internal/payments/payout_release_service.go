@@ -156,7 +156,9 @@ func (s *PayoutBatchService) signReleaseFile(ctx context.Context,
 func payoutInstructionClaims(instructions []storedPayoutInstruction) []string {
 	refs := make([]string, 0, len(instructions))
 	for _, instruction := range instructions {
-		refs = append(refs, instruction.ClaimReference)
+		if instruction.ClaimReference != "" {
+			refs = append(refs, instruction.ClaimReference)
+		}
 	}
 	return refs
 }
@@ -395,5 +397,29 @@ func (s *PayoutBatchService) handOff(ctx context.Context, reference string) erro
 			strings.TrimSpace(err.Error()), now)
 		return err
 	}
-	return confirmPayoutHandoff(context.WithoutCancel(ctx), s.store, reference, now)
+	return s.confirmHandoff(context.WithoutCancel(ctx), reference, now)
+}
+
+func (s *PayoutBatchService) confirmHandoff(ctx context.Context, reference string,
+	at time.Time,
+) error {
+	return s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if err := confirmPayoutHandoff(ctx, tx, reference, at); err != nil {
+			return err
+		}
+		instructions, err := listPayoutInstructions(ctx, tx, reference)
+		if err != nil {
+			return err
+		}
+		for _, instruction := range instructions {
+			if instruction.OperatorReimbursementReference == "" {
+				continue
+			}
+			if err := confirmOperatorReimbursement(ctx, tx, s.pack, s.writer,
+				instruction.OperatorReimbursementReference, at); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

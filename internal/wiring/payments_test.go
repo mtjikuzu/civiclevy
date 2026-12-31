@@ -19,6 +19,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/delivery"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	paymentsmodule "github.com/mtjikuzu/civiclevy/internal/payments"
 	"github.com/mtjikuzu/civiclevy/internal/server"
 	"github.com/mtjikuzu/civiclevy/internal/simulated/payments"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -154,6 +155,144 @@ func TestTouristPayoutRecordsOneLedgerJournal(t *testing.T) {
 	}
 	drainPaymentAnswers(t, svc.Dispatcher)
 	assertTouristJournal(t, accounting)
+}
+
+func TestOperatorReimbursementPostsThreeTouristRefundJournals(t *testing.T) {
+	t.Parallel()
+	base, registry, filing, accounting := openAccountingModuleStores(t)
+	st, err := OpenPaymentsStore(t.Context(), base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ApplyRuntimeGrants(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(st.Close)
+	stores := &Stores{Registry: registry, Filing: filing, Accounting: accounting, Payments: st}
+	if err := stores.Ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c, pack := wiringPack(t)
+	env := map[string]string{
+		"CIVICLEVY_PAYMENTS_MODE": "simulated",
+		PayoutChannelDirEnv:       t.TempDir(),
+	}
+	svc, err := Build(registry, pack, c, func(key string) string { return env[key] },
+		slog.New(slog.DiscardHandler), WithFilingStore(filing), WithAccountingStore(accounting),
+		WithPaymentsStore(st))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		operatorToken = "operator-reimb-token"
+		treasuryToken = "treasury-reimb-token"
+		principal     = "principal-operator-reimb"
+	)
+	tokens := map[string]auth.Principal{
+		operatorToken: {
+			ID: domain.PrincipalID(principal), Roles: []auth.Role{"refund_operator"},
+			Office: "A", Offices: []auth.Office{"A"},
+		},
+		treasuryToken: {
+			ID: "principal-treasury-reimb", Roles: []auth.Role{"treasury_officer"},
+			Office: "A", Offices: []auth.Office{"A"},
+		},
+	}
+	h := server.New(c, registry, nil, auth.NewSyntheticResolver(tokens), Routes(pack, svc)...)
+	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	seedOperatorReimbursement(t, st, pack, at, principal)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/operator-reimbursements",
+		strings.NewReader(`{"payout_account_reference":"payout-history","claims":["CLM-R1","CLM-R2","CLM-R3"]}`))
+	req.Header.Set(auth.SyntheticPrincipalHeader, operatorToken)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create reimbursement = %d %s", rec.Code, rec.Body)
+	}
+	var view paymentsmodule.OperatorReimbursement
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil || view.Total != "600.00" {
+		t.Fatalf("reimbursement = %+v, %v", view, err)
+	}
+	release := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/payout-batches/"+view.PayoutBatchReference+"/signature", nil)
+	release.Header.Set(auth.SyntheticPrincipalHeader, treasuryToken)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, release)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("release reimbursement batch = %d %s", rec.Code, rec.Body)
+	}
+	drainPaymentAnswers(t, svc.Dispatcher)
+	var instructions int
+	var amount int64
+	var state string
+	if err := st.QueryRow(t.Context(), `SELECT count(*), min(amount_minor), min(state)
+		FROM payments.payout_instruction WHERE operator_reimbursement_reference = $1`,
+		view.Reference).Scan(&instructions, &amount, &state); err != nil ||
+		instructions != 1 || amount != 60000 || state != paymentsmodule.PayoutInstructionStateSent {
+		t.Fatalf("payout instruction count=%d amount=%d state=%s err=%v",
+			instructions, amount, state, err)
+	}
+	assertThreeTouristJournals(t, accounting)
+}
+
+func seedOperatorReimbursement(t *testing.T, st *store.Store, pack *countrypack.Pack,
+	at time.Time, principal string,
+) {
+	t.Helper()
+	if _, err := st.Exec(t.Context(), `INSERT INTO payments.refund_operator
+		(reference,principal,licence_number,licence_valid_until,bond_amount_minor,
+		 bond_expires_on,commission,pack_version,revision,created_at,updated_at)
+		VALUES ('operator-history',$1,'OP-HISTORY','2027-01-01',100000,'2027-01-01',
+		 '0.10',$2,1,$3,$3)`, principal, pack.Edition, at); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := store.ProfileKey(st).Seal([]byte("PAYOUTHISTORY0001"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Exec(t.Context(), `INSERT INTO payments.payout_account
+		(reference,taxpayer,holder_name,account_identifier_cipher,account_identifier_index,
+		 account_identifier_last_four,account_identifier_length,state,step_up_reference,
+		 pack_version,revision,created_at,updated_at)
+		VALUES ('payout-history','taxpayer-history','Operator Example',$1,
+		 'index-history','0001',4,'verified','stepup-history',$2,1,$3,$3)`,
+		cipher, pack.Edition, at); err != nil {
+		t.Fatal(err)
+	}
+	for i, amount := range []int64{10000, 20000, 30000} {
+		claim := "CLM-R" + string(rune('1'+i))
+		if _, err := st.Exec(t.Context(), `INSERT INTO payments.tourist_claim
+			(reference,state,traveller_document_cipher,traveller_document_index,planned_departure,
+			 payout_mode,verification_code_hash,invoice_count,currency,fractional_digits,
+			 pack_version,issued_at,revision,reason,operator_principal)
+			VALUES ($1,'exit_validated','\x01'::bytea,'doc-'||$1,'2026-12-20',
+			 'operator','code-'||$1,1,$2,$3,$4,$5,3,'',$6)`,
+			claim, pack.Currency, pack.FractionalDigits, pack.Edition, at, principal); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Exec(t.Context(), `INSERT INTO payments.tourist_invoice
+			(claim,line_number,seller_registration,invoice_number,invoice_day,spend_minor,vat_minor)
+			VALUES ($1,1,'VAT-HISTORY','INV-'||$1,'2026-12-10',$2,$2)`, claim, amount); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func assertThreeTouristJournals(t *testing.T, st *store.Store) {
+	t.Helper()
+	var entries int
+	var debit int64
+	err := st.QueryRow(t.Context(), `SELECT count(DISTINCT e.id),
+		COALESCE(sum(CASE WHEN l.side='debit' THEN l.amount_minor ELSE 0 END),0)
+		FROM ledger_entry e JOIN ledger_line l ON l.entry_id=e.id
+		WHERE e.source=$1 AND e.kind='tourist_refund'
+		  AND e.business_reference = ANY($2::text[])`,
+		payments.Source, []string{"CLM-R1", "CLM-R2", "CLM-R3"}).Scan(&entries, &debit)
+	if err != nil || entries != 3 || debit != 60000 {
+		t.Fatalf("tourist refund journals entries=%d debit=%d, err %v", entries, debit, err)
+	}
 }
 
 func TestPaymentsDeliveryRejectsMalformedEvidence(t *testing.T) {

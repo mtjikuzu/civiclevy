@@ -193,7 +193,7 @@ var touristClaimMoves = map[string][]string{
 		TouristClaimStateRejectedBorder, TouristClaimStateExpired,
 	},
 	TouristClaimStateInspectionRequired: {TouristClaimStateExitValidated, TouristClaimStateRejectedBorder, TouristClaimStateExpired},
-	TouristClaimStateExitValidated:      {TouristClaimStatePayoutQueued},
+	TouristClaimStateExitValidated:      {TouristClaimStatePayoutQueued, TouristClaimStatePaid},
 	TouristClaimStatePayoutQueued:       {TouristClaimStatePaid},
 }
 

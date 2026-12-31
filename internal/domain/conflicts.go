@@ -308,6 +308,7 @@ const (
 	ReasonCallbackReplayed        Code = "callback_replayed"
 	ReasonSupervisorIsCashier     Code = "supervisor_is_cashier"
 	ReasonOperatorCannotValidate  Code = "operator_cannot_validate"
+	ReasonNotClaimOperator        Code = "not_claim_operator"
 	ReasonPreparerIsApprover      Code = "preparer_is_approver"
 	ReasonPreparerIsReleaser      Code = "preparer_is_releaser"
 	ReasonApproverIsReleaser      Code = "approver_is_releaser"
@@ -417,7 +418,7 @@ func AllForbiddenReasons() []Code {
 		ReasonMandateActionMissing, ReasonMandateScopeMissing, ReasonSimulatedSenderDisabled,
 		ReasonFamilySwitched, ReasonMakerIsApprover, ReasonApproverIsFunder, ReasonRoleNotInBand,
 		ReasonApprovalLevelMissing, ReasonOwnerOnly,
-		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate,
+		ReasonSupervisorIsCashier, ReasonOperatorCannotValidate, ReasonNotClaimOperator,
 		ReasonPreparerIsApprover, ReasonPreparerIsReleaser, ReasonApproverIsReleaser,
 		ReasonSignatureInvalid, ReasonCallbackReplayed}
 }

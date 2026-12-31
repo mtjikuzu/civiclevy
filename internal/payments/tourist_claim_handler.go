@@ -126,7 +126,7 @@ func (h touristClaimHandler) create(w http.ResponseWriter, r *http.Request) {
 		h.refuse(w, r, err, issues)
 		return
 	}
-	claim, err := h.issue(r.Context(), input)
+	claim, err := h.issue(r.Context(), input, actor)
 	if err != nil {
 		h.refuse(w, r, err, nil)
 		return
