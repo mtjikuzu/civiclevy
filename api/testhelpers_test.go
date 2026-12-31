@@ -163,6 +163,10 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 			Store: paymentsStore, Pack: pack, Clock: c,
 			Signer: payoutSigner, Channel: payoutChannel,
 		}))
+	payoutStatusFiles := paymentsmodule.NewPayoutStatusFileHandler(
+		paymentsmodule.NewPayoutStatusService(paymentsmodule.PayoutStatusDeps{
+			Store: paymentsStore, Pack: pack, Clock: c,
+		}))
 	touristClaims := paymentsmodule.NewTouristClaimHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	touristBatches := paymentsmodule.NewTouristClaimBatchHandler(paymentsStore, pack, c, wiring.NewRegistryFacts(regSvc))
 	borderChecks := paymentsmodule.NewBorderCheckHandler(paymentsStore, pack, c)
@@ -300,6 +304,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PayoutBatchFilePath, payoutBatches),
 		server.WithRoute(paymentsmodule.PayoutBatchSignaturePath, payoutBatches),
 		server.WithRoute(paymentsmodule.PayoutBatchCancellationPath, payoutBatches),
+		server.WithRoute(paymentsmodule.PayoutStatusFilesPath, payoutStatusFiles),
 		server.WithRoute(paymentsmodule.TouristClaimsPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimPath, touristClaims),
 		server.WithRoute(paymentsmodule.TouristClaimBatchesPath, touristBatches),

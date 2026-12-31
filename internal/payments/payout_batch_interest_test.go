@@ -74,7 +74,7 @@ func TestPayoutBatchPrepareWaitsForInterestAnswer(t *testing.T) {
 	}
 }
 
-func TestPayoutBatchPrepareSendsFinalInterestAndDisbursement(t *testing.T) {
+func TestPayoutBatchPrepareFinalisesInterestBeforePayout(t *testing.T) {
 	t.Parallel()
 	env := newPayoutBatchTestEnv(t, true)
 	seedLatePayoutClaim(t, env)
@@ -101,7 +101,11 @@ func TestPayoutBatchPrepareSendsFinalInterestAndDisbursement(t *testing.T) {
 		batch.Instructions[0].Amount != "12517.12" {
 		t.Fatalf("batch after interest = %+v", batch)
 	}
-	assertRefundDisbursedAmount(t, env, "12517.12")
+	var disbursed int
+	if err := env.store.QueryRow(t.Context(), `SELECT count(*) FROM payments.outbox
+		WHERE event_type=$1`, paymentcontractType(payoutRefundDisbursedAction)).Scan(&disbursed); err != nil || disbursed != 0 {
+		t.Fatalf("refund_disbursed before bank settlement = %d, err %v", disbursed, err)
+	}
 }
 
 func assertRefundDisbursedAmount(t *testing.T, env payoutBatchTestEnv, want string) {

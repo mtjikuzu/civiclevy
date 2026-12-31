@@ -1,0 +1,86 @@
+package payments
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/mtjikuzu/civiclevy/internal/audit"
+	"github.com/mtjikuzu/civiclevy/internal/clock"
+	"github.com/mtjikuzu/civiclevy/internal/delivery"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
+)
+
+const refundClaimPaidAction = "refund_claim_paid"
+
+// RefundSettlementConsumer marks a queued refund claim paid once Accounting
+// confirms the refund payable settled.
+type RefundSettlementConsumer struct {
+	db     *Store
+	clock  clock.Clock
+	writer *audit.Writer
+}
+
+// NewRefundSettlementConsumer builds the refund settlement consumer.
+func NewRefundSettlementConsumer(db *Store, c clock.Clock) *RefundSettlementConsumer {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	return &RefundSettlementConsumer{db: db, clock: c, writer: audit.NewWriter(c)}
+}
+
+func (c *RefundSettlementConsumer) ready() error {
+	if c == nil || c.db == nil || c.clock == nil || c.writer == nil {
+		return domain.ErrUnavailable
+	}
+	return nil
+}
+
+// Consume handles one Accounting refund_settled event. A missing or already
+// paid claim is acknowledged without a change.
+func (c *RefundSettlementConsumer) Consume(ctx context.Context, event delivery.Event) error {
+	if err := c.ready(); err != nil {
+		return err
+	}
+	reference, err := decodeRefundSettledEvent(event)
+	if err != nil {
+		return err
+	}
+	return c.db.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return c.apply(ctx, tx, reference, event.ID)
+	})
+}
+
+func (c *RefundSettlementConsumer) apply(ctx context.Context, tx pgx.Tx,
+	reference, eventID string,
+) error {
+	before, err := lockRefundClaim(ctx, tx, reference)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if before.State != RefundClaimStateQueued {
+		return nil
+	}
+	after := before
+	after.State = RefundClaimStatePaid
+	after.Revision++
+	if err := updateRefundClaim(ctx, tx, after); err != nil {
+		return err
+	}
+	record := audit.HistoryRecord{
+		Target: after.Reference, TargetKind: refundClaimKind, TargetRevision: after.Revision,
+		PreviousRevision: before.Revision, Action: refundClaimPaidAction,
+		Actor: domain.PrincipalID(accountingActor), Channel: audit.ChannelService,
+		Outcome: audit.OutcomeSuccess, PreviousState: before.State, NextState: after.State,
+		TaxpayerReference:    after.TaxpayerReference,
+		ChangedFields:        []string{instructionStateField, refundFundingRevision},
+		CorrelationReference: eventID,
+	}
+	return WriteHistory(ctx, tx, c.writer, HistoryChange{
+		Record: record, Before: before, After: after,
+	})
+}
