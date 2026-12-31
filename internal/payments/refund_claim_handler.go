@@ -97,7 +97,8 @@ func NewRefundClaimHandler(db *Store, pack *countrypack.Pack, c clock.Clock, reg
 	mux.Handle(RefundClaimWithdrawalPath, s.guardWithdrawal(withdrawalAccess, s.withdraw), httproute.POST(withdrawalAccess))
 	mux.Handle(RefundClaimRecommendationPath, s.commandGuard(s.handleRecommend),
 		httproute.POST(refundRecommendationAccess(pack)))
-	mux.Handle(RefundClaimDecisionPath, s.commandGuard(s.handleDecision),
+	decision := idempotency.New(s.db).Handler(s.commandGuard(s.handleDecision))
+	mux.Handle(RefundClaimDecisionPath, http.HandlerFunc(decision.ServeHTTP),
 		httproute.POST(refundDecisionAccess(pack)))
 	mux.Handle(RefundClaimInformationRequestsPath, s.guard(http.MethodPost, infoAccess, s.postInformationRequest),
 		httproute.POST(infoAccess))

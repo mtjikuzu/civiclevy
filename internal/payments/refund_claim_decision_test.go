@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/idempotency"
 	"github.com/mtjikuzu/civiclevy/internal/paymentcontract"
 )
 
@@ -248,6 +250,38 @@ func TestRefundDecisionRequiresPendingClaim(t *testing.T) {
 		body:   `{"decision":"approve","rationale":"` + refundApprovalReason + `"}`,
 		status: http.StatusConflict, reason: string(domain.ReasonInvalidState),
 	})
+}
+
+func TestRefundDecisionReplaysOneIdempotentVote(t *testing.T) {
+	t.Parallel()
+	rt := newRefundApprovalRuntime(t, refundApprovalTestAmount, false)
+	claim := rt.reserve(t, rt.open(t, payoutOwner(), refundApprovalTestAmount))
+	rt.recommend(t, refundOfficer("officer-1"), claim.Reference, refundRecommendationWhy)
+	path := refundApprovalRoute(claim.Reference, "decision")
+	body := `{"decision":"approve","rationale":"` + refundApprovalReason + `"}`
+	first := payoutIdempotentHTTP(t, rt.handler, refundApprover("approver-1"), path, body, "approval-vote")
+	second := payoutIdempotentHTTP(t, rt.handler, refundApprover("approver-1"), path, body, "approval-vote")
+	if first.Code != http.StatusOK || second.Code != http.StatusOK || second.Body.String() != first.Body.String() {
+		t.Fatalf("replayed vote = %d %s / %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	var votes int
+	if err := rt.store.QueryRow(t.Context(), `SELECT count(*) FROM payments.refund_claim_decision
+		WHERE claim_reference=$1 AND decision='approve'`, claim.Reference).Scan(&votes); err != nil || votes != 1 {
+		t.Fatalf("approval votes = %d, %v; want 1", votes, err)
+	}
+}
+
+func payoutIdempotentHTTP(t *testing.T, h http.Handler, actor auth.Principal,
+	path, body, key string,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
+	req = req.WithContext(auth.WithPrincipal(req.Context(), actor))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(idempotency.HeaderKey, key)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
 }
 
 func TestRefundDecisionRefusesUnknownDecisionAtPointer(t *testing.T) {

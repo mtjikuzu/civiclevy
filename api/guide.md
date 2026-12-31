@@ -2030,7 +2030,8 @@ decision in an approval round is taken by a principal who holds the current
 level's role and has not already decided on the claim. The maker receives
 `403` with `maker_is_approver`, another role receives `403` with
 `role_not_in_band`, and a second decision by the same principal returns
-`409` with `already_voted`.
+`409` with `already_voted`. Repeating a decision with the same
+`Idempotency-Key` and body replays the stored response and records no second vote.
 
 An `approve` counts towards the current level. When it satisfies the last
 level, the claim becomes `approved` and Payments places `refund_approved` in
