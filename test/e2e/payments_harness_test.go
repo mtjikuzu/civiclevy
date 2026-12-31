@@ -26,19 +26,19 @@ func TestPaymentsHarnessLedgerIntakeAcceptsBuiltFiles(t *testing.T) {
 	t.Parallel()
 	a := startPaymentsApp(t, "paymentsharnesscamt", acceptCamtCollections)
 	statementLines := threeCreditLines()
-	statement := loadBankFile(t, a, cast.TreasuryOfficer.Token, bankFileAccount,
+	statement := loadBankFile(t, a, cast.TreasuryOfficer.Token,
 		camt053Statement(a.pack, camt053Spec{
 			StatementOn: "2026-02-28", OpeningMinor: harnessStatementOpening, Lines: statementLines,
 		}))
 	assertStoredStatement(t, a, statement, statementLines)
 
-	notification := loadBankFile(t, a, cast.TreasuryOfficer.Token, bankFileAccount,
+	notification := loadBankFile(t, a, cast.TreasuryOfficer.Token,
 		camt054Notification(a.pack, camt054Spec{Lines: []paymentFileLine{
 			{Reference: "NTF-H1", ValueOn: "2026-02-13", AmountMinor: 120000, Text: "Notification receipt"},
 		}}))
 	assertLoadedBankFile(t, a, notification, bankfile.KindNotification, 1)
 
-	intraday := loadBankFile(t, a, cast.TreasuryOfficer.Token, bankFileAccount,
+	intraday := loadBankFile(t, a, cast.TreasuryOfficer.Token,
 		camt052Intraday(a.pack, camt052Spec{Lines: []paymentFileLine{
 			{Reference: "INT-H1", ValueOn: "2026-02-15", AmountMinor: 50000, Text: "Intraday receipt"},
 		}}))

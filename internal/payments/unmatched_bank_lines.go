@@ -22,9 +22,10 @@ const UnmatchedBankLinesPath = "/api/v1/unmatched-bank-lines"
 
 const (
 	unmatchedBankLinesReadPermission = permissionReadAccount
+	unmatchedBankLinesPayPermission  = PermissionManagePayments
 	unmatchedBankLinesOfficeScope    = "assigned"
 	unmatchedBankLinesLimit          = 100
-	unmatchedBankLinesGuardDetail    = "A ledger officer with an assigned office reads the unmatched bank line queue."
+	unmatchedBankLinesGuardDetail    = "A ledger or payments officer with an assigned office reads the unmatched bank line queue."
 )
 
 // UnmatchedBankLine is one unmatched bank credit awaiting a suspense clearance.
@@ -93,6 +94,7 @@ func unmatchedBankLinesAccess(pack *countrypack.Pack) httproute.Access {
 	roles := []string(nil)
 	if pack != nil {
 		roles = append(roles, pack.Permissions[unmatchedBankLinesReadPermission]...)
+		roles = append(roles, pack.Permissions[unmatchedBankLinesPayPermission]...)
 	}
 	return httproute.Access{
 		Roles: roles, Ownership: accessNone, Office: unmatchedBankLinesOfficeScope,

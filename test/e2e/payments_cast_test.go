@@ -17,6 +17,7 @@ const (
 	castRoleTreasuryOfficer      = "treasury_officer"
 
 	castPaymentsOfficerToken        = "payments-officer-a"
+	castPaymentsOfficer2Token       = "payments-officer-b"
 	castRefundOfficerToken          = "refund-officer-a"
 	castRefundApproverToken         = "refund-approver-a"
 	castTreasuryOfficerToken        = "treasury-officer-a"
@@ -27,6 +28,7 @@ const (
 	castLedgerMakerToken            = "accounting-a"
 	castLedgerApproverToken         = "accounting-supervisor-a"
 	castChiefAccountantToken        = "chief-accountant-a"
+	castAccountingOfficerBToken     = "accounting-officer-b"
 	mandateMakeAccountingRequest    = "make_accounting_request"
 	mandateApproveAccountingRequest = "approve_accounting_request"
 	mandateReadAccount              = "read_account"
@@ -39,25 +41,28 @@ const (
 type castMember struct {
 	Token    string
 	Role     string
+	Office   string
 	Mandates []string
 }
 
 type paymentsCast struct {
-	Taxpayer         castMember
-	Representative   castMember
-	PaymentsOfficer  castMember
-	RefundOfficer    castMember
-	RefundApprover   castMember
-	TreasuryOfficer  castMember
-	TreasuryOfficer2 castMember
-	Cashier          castMember
-	TillSupervisor   castMember
-	CustomsOfficer   castMember
-	RefundOperator   castMember
-	LedgerMaker      castMember
-	LedgerApprover   castMember
-	ChiefAccountant  castMember
-	Service          castMember
+	Taxpayer           castMember
+	Representative     castMember
+	PaymentsOfficer    castMember
+	PaymentsOfficer2   castMember
+	RefundOfficer      castMember
+	RefundApprover     castMember
+	TreasuryOfficer    castMember
+	TreasuryOfficer2   castMember
+	Cashier            castMember
+	TillSupervisor     castMember
+	CustomsOfficer     castMember
+	RefundOperator     castMember
+	LedgerMaker        castMember
+	LedgerApprover     castMember
+	ChiefAccountant    castMember
+	AccountingOfficerB castMember
+	Service            castMember
 }
 
 var cast = paymentsCast{
@@ -72,6 +77,11 @@ var cast = paymentsCast{
 	},
 	PaymentsOfficer: castMember{
 		Token:    castPaymentsOfficerToken,
+		Role:     paymentsmodule.RolePaymentsOfficer,
+		Mandates: []string{paymentsmodule.PermissionManagePayments},
+	},
+	PaymentsOfficer2: castMember{
+		Token:    castPaymentsOfficer2Token,
 		Role:     paymentsmodule.RolePaymentsOfficer,
 		Mandates: []string{paymentsmodule.PermissionManagePayments},
 	},
@@ -129,6 +139,12 @@ var cast = paymentsCast{
 		Role:     castRoleChiefAccountant,
 		Mandates: []string{mandateApproveAccountingRequest, mandateReadAccount},
 	},
+	AccountingOfficerB: castMember{
+		Token:    castAccountingOfficerBToken,
+		Role:     castRoleAccountingOfficer,
+		Office:   "B",
+		Mandates: []string{mandateReadAccount},
+	},
 	Service: castMember{
 		Token: testTokenService,
 		Role:  string(auth.RoleService),
@@ -137,26 +153,31 @@ var cast = paymentsCast{
 
 func paymentsCastMembers() []castMember {
 	return []castMember{
-		cast.Taxpayer, cast.Representative, cast.PaymentsOfficer, cast.RefundOfficer,
+		cast.Taxpayer, cast.Representative, cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer,
 		cast.RefundApprover, cast.TreasuryOfficer, cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor,
 		cast.CustomsOfficer, cast.RefundOperator, cast.LedgerMaker, cast.LedgerApprover,
-		cast.ChiefAccountant, cast.Service,
+		cast.ChiefAccountant, cast.AccountingOfficerB, cast.Service,
 	}
 }
 
 func paymentsCastPrincipals() map[string]auth.Principal {
 	office := auth.Office("A")
 	members := []castMember{
-		cast.PaymentsOfficer, cast.RefundOfficer, cast.RefundApprover, cast.TreasuryOfficer,
+		cast.PaymentsOfficer, cast.PaymentsOfficer2, cast.RefundOfficer, cast.RefundApprover, cast.TreasuryOfficer,
 		cast.TreasuryOfficer2, cast.Cashier, cast.TillSupervisor, cast.CustomsOfficer, cast.RefundOperator,
+		cast.AccountingOfficerB,
 	}
 	principals := make(map[string]auth.Principal, len(members))
 	for _, member := range members {
+		scoped := office
+		if member.Office != "" {
+			scoped = auth.Office(member.Office)
+		}
 		principals[member.Token] = auth.Principal{
 			ID:      domain.PrincipalID("principal-" + member.Token),
 			Roles:   []auth.Role{auth.Role(member.Role)},
-			Office:  office,
-			Offices: []auth.Office{office},
+			Office:  scoped,
+			Offices: []auth.Office{scoped},
 		}
 	}
 	return principals

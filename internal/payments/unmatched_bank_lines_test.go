@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/mtjikuzu/civiclevy/internal/auth"
@@ -318,7 +319,7 @@ func TestUnmatchedBankLinesHandlerGuards(t *testing.T) {
 		}, officer, http.MethodGet, http.StatusServiceUnavailable, ""},
 		{"role missing", func() http.Handler {
 			return NewUnmatchedBankLinesHandler(new(Store), pack, c, registry)
-		}, queuePrincipal("payments", "A", RolePaymentsOfficer), http.MethodGet,
+		}, queuePrincipal("cashier", "A", RoleCashier), http.MethodGet,
 			http.StatusForbidden, string(domain.ReasonRoleMissing)},
 		{"office scope", func() http.Handler {
 			return NewUnmatchedBankLinesHandler(new(Store), pack, c, registry)
@@ -388,9 +389,15 @@ func TestUnmatchedBankLinesAccessAndOfficeHelpers(t *testing.T) {
 		t.Fatalf("nil pack access roles = %v", access.Roles)
 	}
 	pack, _ := paymentTestPack(t)
-	if access := unmatchedBankLinesAccess(pack); len(access.Roles) == 0 ||
-		access.Office != unmatchedBankLinesOfficeScope {
+	access := unmatchedBankLinesAccess(pack)
+	if len(access.Roles) == 0 || access.Office != unmatchedBankLinesOfficeScope {
 		t.Fatalf("pack access = %+v", access)
+	}
+	for _, role := range append(slices.Clone(pack.Permissions[unmatchedBankLinesReadPermission]),
+		pack.Permissions[unmatchedBankLinesPayPermission]...) {
+		if !slices.Contains(access.Roles, role) {
+			t.Fatalf("pack access roles = %v, missing %q", access.Roles, role)
+		}
 	}
 	officer := queueOfficer("A")
 	if !officeVisible(nil, officer) || !officeVisible(map[string]bool{"A": true}, officer) {

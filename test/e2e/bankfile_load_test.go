@@ -28,11 +28,11 @@ func acceptCamtCollections(pack *countrypack.Pack) {
 	}
 }
 
-func loadBankFile(t *testing.T, a *app, token, bankAccount string, content []byte) accounting.BankStatement {
+func loadBankFile(t *testing.T, a *app, token string, content []byte) accounting.BankStatement {
 	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	if err := writer.WriteField(bankAccountPart, bankAccount); err != nil {
+	if err := writer.WriteField(bankAccountPart, bankFileAccount); err != nil {
 		t.Fatalf("write bank account field: %v", err)
 	}
 	part, err := writer.CreateFormFile(bankFilePart, bankUploadName)
