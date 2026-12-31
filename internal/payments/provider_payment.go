@@ -9,6 +9,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
 	"github.com/mtjikuzu/civiclevy/internal/domain"
+	"github.com/mtjikuzu/civiclevy/internal/protected"
 )
 
 func recordProviderEvent(ctx context.Context, s *PaymentService, event providerEvent) (ProviderCallbackReceipt, error) {
@@ -74,10 +75,7 @@ func callbackPaymentCommand(pack *countrypack.Pack, event providerEvent) (paymen
 	if !paymentReferenceValid(pack, reference) {
 		reference = ""
 	}
-	payer := event.PayerReference
-	if payer == "" {
-		payer = event.ProviderReference
-	}
+	payer, payerNumber := callbackPayer(channel.Kind, event.PayerReference, event.ProviderReference)
 	return paymentCommand{
 		actor:       auth.Principal{ID: Source},
 		now:         event.ReceivedAt,
@@ -85,13 +83,27 @@ func callbackPaymentCommand(pack *countrypack.Pack, event providerEvent) (paymen
 		openBanking: channel.Kind == countrypack.PaymentChannelOpenBanking,
 		value: paymentValue{
 			Channel: channel.Code, BankAccount: channel.BankAccount, ValueOn: day,
-			PayerReference: payer, PaymentReference: reference, AmountMinor: event.AmountMinor,
-			Currency: pack.Currency, FractionalDigits: pack.FractionalDigits, PackVersion: pack.Edition,
+			PayerReference: payer, PayerNumber: payerNumber, PaymentReference: reference,
+			AmountMinor: event.AmountMinor, Currency: pack.Currency,
+			FractionalDigits: pack.FractionalDigits, PackVersion: pack.Edition,
 			Identity: paymentIdentity{
 				Kind: paymentIdentityProvider, Provider: event.Provider, ProviderReference: event.ProviderReference,
 			},
 		},
 	}, nil
+}
+
+// callbackPayer keeps a mobile money paying number out of clear text while
+// preserving the provider reference fallback for other callbacks.
+func callbackPayer(channelKind, payerReference, providerReference string) (string, string) {
+	payer := payerReference
+	if payer == "" {
+		payer = providerReference
+	}
+	if channelKind == countrypack.PaymentChannelMobileMoney && payerReference != "" {
+		return protected.LastFour(payerReference), payerReference
+	}
+	return payer, ""
 }
 
 // callbackChannel finds a provider channel in effect on day. Callbacks without

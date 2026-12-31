@@ -3,6 +3,7 @@ package registration
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
 	"github.com/mtjikuzu/civiclevy/internal/countrypack"
+	"github.com/mtjikuzu/civiclevy/internal/domain"
 	"github.com/mtjikuzu/civiclevy/internal/outbox"
 	"github.com/mtjikuzu/civiclevy/internal/party"
 	"github.com/mtjikuzu/civiclevy/internal/store"
@@ -61,6 +63,8 @@ type noticeInput struct {
 	registryRevision               int
 	fields                         map[string]string
 	forcedChannel                  string
+	explicitRecipient              string
+	recipientCipher                []byte
 	attachment                     []byte
 }
 
@@ -145,9 +149,15 @@ func (r *NoticeReceiver) apply(ctx context.Context, tx pgx.Tx, input noticeInput
 	if !ok {
 		return fmt.Errorf("invalid owner notice event")
 	}
+	if err := openNoticeRecipient(tx, &input); err != nil {
+		return err
+	}
 	owner, err := loadNoticeOwnerForInput(ctx, tx, input)
 	if err != nil {
-		return fmt.Errorf("resolve notice owner: %w", err)
+		if input.explicitRecipient == "" || !errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("resolve notice owner: %w", err)
+		}
+		owner = noticeOwner{}
 	}
 	language, notices := owner.renderNotice(input, family, r.pack.DefaultLanguage, r.pack)
 	batch := noticeBatch{language: language, office: owner.office, recordedAt: r.clock.Now()}
@@ -155,6 +165,21 @@ func (r *NoticeReceiver) apply(ctx context.Context, tx pgx.Tx, input noticeInput
 		if err := saveOwnerNotice(ctx, tx, input, r.pack, batch, n); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func openNoticeRecipient(tx pgx.Tx, input *noticeInput) error {
+	if len(input.recipientCipher) == 0 {
+		return nil
+	}
+	plain, err := store.ProfileKey(tx).Open(input.recipientCipher)
+	if err != nil {
+		return fmt.Errorf("open notice recipient: %w", err)
+	}
+	input.explicitRecipient = strings.TrimSpace(string(plain))
+	if input.explicitRecipient == "" {
+		return domain.ErrMalformedPayload
 	}
 	return nil
 }
@@ -204,35 +229,69 @@ func (o noticeOwner) renderNotice(input noticeInput, family countrypack.NoticeFa
 	if len(templates) == 0 {
 		return language, []renderedNotice{{reason: "no_template"}}
 	}
-	email, phone := stringValue(contact.Email), stringValue(contact.Phone)
-	fields := make(map[string]string, len(input.fields)+3)
-	for key, value := range input.fields {
-		fields[key] = value
-	}
-	// Recipient contact always comes from the registry's taxpayer profile,
-	// never from an event payload.
-	fields["tin"] = o.tin
-	fields["phone"] = phone
-	fields[channelEmail] = email
-	recipients := map[string]string{
-		channelEmail: email, channelSMS: phone, portalChannel: o.owner,
-		letterChannel: noticeAddress(o.profile.Addresses),
-	}
+	fields := o.noticeFields(input, contact)
+	recipients, explicitSMS := o.noticeRecipients(input, contact)
 	if input.forcedChannel != "" {
 		return language, forcedNotice(input, family, templates, recipients, fields)
 	}
-	var notices []renderedNotice
-	for channel, t := range templates {
-		recipient := strings.TrimSpace(recipients[channel])
-		if recipient == "" || !prefersChannel(preference, channel) {
-			continue
-		}
-		notices = append(notices, renderedNotice{channel: channel, recipient: recipient, version: t.Version, body: family.Render(t, fields)})
-	}
+	notices := renderNoticeChannels(input.family, family, templates, recipients, fields, preference, explicitSMS)
 	if len(notices) == 0 {
 		return language, []renderedNotice{{reason: "no_recipient"}}
 	}
 	return language, notices
+}
+
+func (o noticeOwner) noticeFields(input noticeInput, contact *party.Contact) map[string]string {
+	fields := make(map[string]string, len(input.fields)+3)
+	for key, value := range input.fields {
+		fields[key] = value
+	}
+	fields["tin"] = o.tin
+	fields["phone"] = stringValue(contact.Phone)
+	fields[channelEmail] = stringValue(contact.Email)
+	return fields
+}
+
+func (o noticeOwner) noticeRecipients(input noticeInput, contact *party.Contact) (map[string]string, string) {
+	recipients := map[string]string{
+		channelEmail: stringValue(contact.Email), channelSMS: stringValue(contact.Phone),
+		portalChannel: o.owner, letterChannel: noticeAddress(o.profile.Addresses),
+	}
+	explicitSMS := ""
+	if input.family == countrypack.NoticePaymentReceipted {
+		explicitSMS = strings.TrimSpace(input.explicitRecipient)
+		if explicitSMS != "" {
+			recipients[channelSMS] = explicitSMS
+		}
+	}
+	return recipients, explicitSMS
+}
+
+func renderNoticeChannels(familyName string, family countrypack.NoticeFamily,
+	templates map[string]countrypack.NoticeTemplate, recipients, fields map[string]string,
+	preference, explicitSMS string,
+) []renderedNotice {
+	var notices []renderedNotice
+	for channel, t := range templates {
+		if !noticeChannelSelected(familyName, channel, explicitSMS) {
+			continue
+		}
+		recipient := strings.TrimSpace(recipients[channel])
+		if recipient == "" {
+			continue
+		}
+		if (explicitSMS == "" || channel != channelSMS) && !prefersChannel(preference, channel) {
+			continue
+		}
+		notices = append(notices, renderedNotice{channel: channel, recipient: recipient, version: t.Version, body: family.Render(t, fields)})
+	}
+	return notices
+}
+
+// noticeChannelSelected keeps SMS receipt notices bound to an explicit paying
+// number. Other receipt channels still follow the taxpayer's profile.
+func noticeChannelSelected(family, channel, explicitSMS string) bool {
+	return family != countrypack.NoticePaymentReceipted || channel != channelSMS || explicitSMS != ""
 }
 
 func (input noticeInput) templates(family countrypack.NoticeFamily, language, fallback, day string) (string, map[string]countrypack.NoticeTemplate) {

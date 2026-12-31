@@ -3,6 +3,7 @@ package registration
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"time"
@@ -45,6 +46,8 @@ type paymentReceiptedPayload struct {
 	Amount                string `json:"amount"`
 	Currency              string `json:"currency"`
 	ValueDate             string `json:"value_date"`
+	VerificationURL       string `json:"verification_url"`
+	RecipientCipher       string `json:"recipient_cipher"`
 }
 
 // ReceivePaymentNotice renders one owner notice from a Payments event.
@@ -89,22 +92,42 @@ func (r *NoticeReceiver) paymentReceiptedInput(event delivery.Event, family stri
 	receipt := cmp.Or(strings.TrimSpace(data.ReceiptReference), strings.TrimSpace(data.ReceiptNumber))
 	taxpayer := strings.TrimSpace(data.TaxpayerReference)
 	registration := strings.TrimSpace(data.RegistrationReference)
-	if receipt == "" || (taxpayer == "" && registration == "") {
+	verificationURL := strings.TrimSpace(data.VerificationURL)
+	recipientCipher, err := decodeNoticeRecipient(data.RecipientCipher)
+	if err != nil {
+		return noticeInput{}, err
+	}
+	if receipt == "" || (taxpayer == "" && registration == "" && len(recipientCipher) == 0) ||
+		(len(recipientCipher) > 0 && verificationURL == "") {
 		return noticeInput{}, domain.ErrMalformedPayload
 	}
 	return noticeInput{
 		id: event.ID, subject: event.Subject, eventType: event.Type, time: event.Time.UTC(),
 		family: family, taxpayerReference: taxpayer, registrationReference: registration,
+		recipientCipher: recipientCipher,
 		fields: map[string]string{
 			noticeReferenceField:        receipt,
 			noticeFieldReceiptReference: receipt,
 			"payment_reference":         data.PaymentReference,
 			"account_reference":         data.AccountReference,
+			"verification_url":          verificationURL,
 			"amount":                    data.Amount,
 			noticeFieldCurrency:         data.Currency,
 			"value_date":                data.ValueDate,
 		},
 	}, nil
+}
+
+func decodeNoticeRecipient(raw string) ([]byte, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	sealed, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil || len(sealed) == 0 {
+		return nil, domain.ErrMalformedPayload
+	}
+	return sealed, nil
 }
 
 func payoutRequiredNotice(event delivery.Event) (noticeInput, error) {

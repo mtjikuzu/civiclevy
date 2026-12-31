@@ -43,7 +43,7 @@ const NoticePayoutAccountRequired = "payout_account_required"
 const NoticePaymentReceipted = "payment_receipted"
 
 var noticeAction = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|receipt_number|payment_reference|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on|amount|component)\}`)
+var noticeField = regexp.MustCompile(`\{(reference|tin|phone|email|tax_type|effective_date|notice_number|obligation|return_type|period|period_start|period_end|reason|receipt_reference|receipt_number|payment_reference|verification_url|return|version|declared_tax_due|assessed_tax_due|assessment_notice_number|currency|corrections|change_summary|due_date|kind|digest|filed_at|filed_on|amount|component)\}`)
 
 func noticeIdentifier(name string) bool {
 	return name == "tin" || name == "phone" || name == ContactEmail
@@ -66,6 +66,18 @@ func (p *Pack) checkNotices(now time.Time) error {
 		}
 	}
 	day := StatutoryDay(p, now)
+	if err := p.checkConditionalNotices(day); err != nil {
+		return err
+	}
+	for action, family := range p.Notices {
+		if err := p.checkNoticeFamily(action, family, day); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Pack) checkConditionalNotices(day string) error {
 	if p.HasAssessmentRefunds() && p.Notices[NoticePayoutAccountRequired].Active(p.DefaultLanguage, day)["portal"].Version == 0 {
 		return invalid(noticeSetting+"."+NoticePayoutAccountRequired, "missing portal notice")
 	}
@@ -75,10 +87,9 @@ func (p *Pack) checkNotices(now time.Time) error {
 			return invalid(noticeSetting+"."+NoticePayoutAccountChanged, "missing email or SMS alert")
 		}
 	}
-	for action, family := range p.Notices {
-		if err := p.checkNoticeFamily(action, family, day); err != nil {
-			return err
-		}
+	if _, ok := p.Notices[NoticePaymentReceipted]; ok &&
+		p.Notices[NoticePaymentReceipted].Active(p.DefaultLanguage, day)["sms"].Version == 0 {
+		return invalid(noticeSetting+"."+NoticePaymentReceipted, "missing SMS receipt template")
 	}
 	return nil
 }

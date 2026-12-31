@@ -10755,7 +10755,7 @@ paths:
       operationId: post_api_v1_payment_providers_provider_callbacks
       tags: [Payments]
       summary: Receive a signed payment provider callback
-      description: Accepts a signed callback for a payment provider configured in the active country pack's payment channels. An unknown provider answers 404. The signature header carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body using the provider's deployment secret. A missing, malformed or mismatching signature answers 403 signature_invalid and stores nothing. A timestamp outside payments.callbackWindowMinutes of the service clock answers 403 callback_replayed. The whole JSON body is stored once per provider and provider_reference. A repeat with identical content returns the first receipt; the same reference with different content answers 409 payment_reference_conflict. The first delivery records a payment in the same transaction. The channel determines the clearing account and whether to send cleared evidence. A configured channel outside its dates is still recorded and its cleared evidence carries no target so the ledger holds the money in suspense. If no configured channel matches the provider and supplied code, the response is 409 channel_not_allowed. Missing or invalid payment references leave the payment untargeted.
+      description: Accepts a signed callback for a payment provider configured in the active country pack's payment channels. An unknown provider answers 404. The signature header carries the lowercase hex HMAC-SHA256 of the timestamp, a dot and the raw body using the provider's deployment secret. A missing, malformed or mismatching signature answers 403 signature_invalid and stores nothing. A timestamp outside payments.callbackWindowMinutes of the service clock answers 403 callback_replayed. The whole JSON body is stored once per provider and provider_reference. A repeat with identical content returns the first receipt; the same reference with different content answers 409 payment_reference_conflict. The first delivery records a payment in the same transaction. The channel determines the clearing account and whether to send cleared evidence. On a mobile money channel the supplied payer_reference is kept sealed as the paying number, and the issued receipt adds an SMS notice to it with the receipt number, amount, reference number and verification link. A configured channel outside its dates is still recorded and its cleared evidence carries no target so the ledger holds the money in suspense. If no configured channel matches the provider and supplied code, the response is 409 channel_not_allowed. Missing or invalid payment references leave the payment untargeted.
       security: []
       parameters:
         - { name: provider, in: path, required: true, schema: { type: string }, example: example_bank }
@@ -21744,7 +21744,7 @@ components:
         amount: { type: string, description: Positive amount at the pack scale. }
         channel: { type: string, minLength: 1, description: 'A configured channel code for this provider. Defaults to its first channel in effect on the value day, or its first configured channel when none is in effect. A channel outside its dates is still recorded and its cleared evidence carries no target.' }
         payment_reference: { type: string, description: "Order reference. Only verified references can select an order." }
-        payer_reference: { type: string, description: "Payer text. Defaults to the provider transaction reference." }
+        payer_reference: { type: string, description: "Payer text. Defaults to the provider transaction reference. On a mobile money channel this is the paying number, which is kept sealed on the payment." }
     ProviderCallbackReceipt:
       type: object
       required: [provider, provider_reference, state, received_at]
@@ -21811,7 +21811,7 @@ components:
         value_on: { type: string, format: date, description: Bank value day of the payment. }
         amount: { type: string, description: Amount at the pack scale. }
         currency: { type: string }
-        payer_reference: { type: string, description: Payer reference supplied with the payment. }
+        payer_reference: { type: string, description: Payer reference supplied with the payment. For mobile money it shows only a masked paying number. }
         provider: { type: string, description: 'Provider of a provider arrival identity, empty for a bank entry identity.' }
         provider_reference: { type: string, description: 'Provider reference of a provider arrival identity, empty for a bank entry identity.' }
         entry_reference: { type: string, description: 'Entry reference of a bank arrival identity, empty for a provider identity.' }

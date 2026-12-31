@@ -3,6 +3,7 @@ package payments
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -519,12 +520,22 @@ func (i paymentReceiptIssuer) publishReceipted(ctx context.Context, tx pgx.Tx,
 		return err
 	}
 	registration, account := receiptOwnerReferences(row, order, hasOrder)
-	if registration == "" {
+	recipientCipher := ""
+	if len(row.PayerNumberCipher) > 0 {
+		recipientCipher = base64.StdEncoding.EncodeToString(row.PayerNumberCipher)
+	}
+	if registration == "" && recipientCipher == "" {
 		return nil
 	}
-	taxpayer, known := i.receiptTaxpayer(ctx, registration)
-	if !known {
+	taxpayer, known := "", true
+	if registration != "" {
+		taxpayer, known = i.receiptTaxpayer(ctx, registration)
+	}
+	if !known && recipientCipher == "" {
 		return nil
+	}
+	if !known {
+		registration, account = "", ""
 	}
 	payload := PaymentReceipted{
 		SchemaID: SchemaPaymentReceipted, SchemaVersion: 1,
@@ -532,6 +543,8 @@ func (i paymentReceiptIssuer) publishReceipted(ctx context.Context, tx pgx.Tx,
 		TaxpayerReference:     taxpayer,
 		RegistrationReference: registration, AccountReference: account,
 		Amount: document.Amount, Currency: document.Currency, ValueDate: document.ValueDate,
+		VerificationURL: paymentReceiptVerificationLink(i.pack, document.Number),
+		RecipientCipher: recipientCipher,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -645,7 +658,7 @@ func (s *PaymentReceiptService) Document(ctx context.Context, actor auth.Princip
 	if s.renderer == nil {
 		return nil, PaymentReceiptView{}, errors.New("payment receipt document renderer unavailable")
 	}
-	link := s.verificationURL(row.Number)
+	link := paymentReceiptVerificationLink(s.pack, row.Number)
 	pdf, err := s.renderer.PaymentReceiptPDF(PaymentReceiptDocumentInput{
 		Number: row.Number, Serial: row.Serial, Credential: row.Credential,
 		VerificationURL: link,
@@ -714,9 +727,9 @@ func (s *PaymentReceiptService) IssueCopy(ctx context.Context, actor auth.Princi
 	return view, nil
 }
 
-func (s *PaymentReceiptService) verificationURL(number string) string {
+func paymentReceiptVerificationLink(pack *countrypack.Pack, number string) string {
 	path := strings.Replace(paymentReceiptVerificationURL, "{receipt}", url.PathEscape(number), 1)
-	return s.pack.Credential.PublicOrigin() + path
+	return pack.Credential.PublicOrigin() + path
 }
 
 func (s *PaymentReceiptService) readReceipt(ctx context.Context, actor auth.Principal,

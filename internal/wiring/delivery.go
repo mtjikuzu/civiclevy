@@ -474,6 +474,7 @@ func ownerNoticeDestination(st *store.Store, c clock.Clock, pack *countrypack.Pa
 			"/schema_version", "/step", "/target", "/target_kind", "/tax_due_change", "/tax_type",
 			"/taxpayer_reference", "/version",
 			"/account_reference", "/payment_reference", "/value_date", "/registered_at",
+			"/verification_url", "/recipient_cipher",
 		}},
 		Sender: delivery.NewReceiverSender(receiver),
 		EventSender: delivery.EventSenderFunc(func(ctx context.Context, destination string, event delivery.Event) error {

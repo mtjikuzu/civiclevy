@@ -58,6 +58,8 @@ type PaymentReceipted struct {
 	Amount                string `json:"amount,omitempty"`
 	Currency              string `json:"currency,omitempty"`
 	ValueDate             string `json:"value_date,omitempty"`
+	VerificationURL       string `json:"verification_url,omitempty"`
+	RecipientCipher       string `json:"recipient_cipher,omitempty"`
 }
 
 // Subject orders receipt notices by receipt reference.

@@ -122,6 +122,7 @@ type paymentValue struct {
 	BankAccount      string
 	ValueOn          string
 	PayerReference   string
+	PayerNumber      string
 	PaymentReference string
 	Currency         string
 	PackVersion      string

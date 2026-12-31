@@ -1,6 +1,7 @@
 package wiring
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"log/slog"
 	"strings"
@@ -30,23 +31,31 @@ type paymentNoticeWireEvent struct {
 
 func insertPaymentReceiptedEvent(t *testing.T, st *store.Store, at time.Time) string {
 	t.Helper()
+	payload := paymentsmodule.PaymentReceipted{
+		SchemaID: paymentsmodule.SchemaPaymentReceipted, SchemaVersion: 1,
+		ReceiptReference: paymentNoticeReceipt, PaymentReference: "PAY-W1",
+		TaxpayerReference: wiringTaxpayer, Amount: "12.50", Currency: "example",
+	}
+	return insertPaymentNoticeOutbox(t, st, paymentNoticeReceipt, at, payload)
+}
+
+func insertPaymentNoticeOutbox(t *testing.T, st *store.Store, receipt string, at time.Time,
+	payload paymentsmodule.PaymentReceipted,
+) string {
+	t.Helper()
 	ctx := t.Context()
 	var sequence int
 	if err := st.QueryRow(ctx, `SELECT nextval('payments.outbox_sequence_seq')`).Scan(&sequence); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.Marshal(paymentsmodule.PaymentReceipted{
-		SchemaID: paymentsmodule.SchemaPaymentReceipted, SchemaVersion: 1,
-		ReceiptReference: paymentNoticeReceipt, PaymentReference: "PAY-W1",
-		TaxpayerReference: wiringTaxpayer, Amount: "12.50", Currency: "example",
-	})
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
 	event := paymentNoticeWireEvent{
-		SpecVersion: "1.0", ID: "payment-receipted:" + paymentNoticeReceipt,
+		SpecVersion: "1.0", ID: "payment-receipted:" + receipt,
 		Source: paymentsmodule.Source, Type: paymentsmodule.PaymentReceiptedType,
-		Subject: paymentNoticeReceipt, Time: at, Sequence: sequence, Data: payload,
+		Subject: receipt, Time: at, Sequence: sequence, Data: raw,
 	}
 	envelope, err := json.Marshal(event)
 	if err != nil {
@@ -57,7 +66,7 @@ func insertPaymentReceiptedEvent(t *testing.T, st *store.Store, at time.Time) st
 		 event_time, data, envelope)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
 		event.ID, event.SpecVersion, event.Type, event.Source, event.Subject,
-		event.Revision, event.Sequence, event.Time, string(payload), string(envelope))
+		event.Revision, event.Sequence, event.Time, string(raw), string(envelope))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +114,64 @@ func TestPaymentReceiptedEventDeliversOneOwnerNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPaymentReceiptedNotice(t, registry, eventID)
+}
+
+func TestMobilePaymentReceiptedEventDeliversSMSToPayingNumber(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	services, registry, _, _ := paymentNoticeServices(t)
+	const receipt, number = "RCT-MOBILE", "+254712345678"
+	sealed, err := store.ProfileKey(registry).Seal([]byte(number))
+	if err != nil {
+		t.Fatal(err)
+	}
+	verificationURL := "https://registry.example/api/v1/payment-receipts/" + receipt + "/verification"
+	payload := paymentsmodule.PaymentReceipted{
+		SchemaID: paymentsmodule.SchemaPaymentReceipted, SchemaVersion: 1,
+		ReceiptReference: receipt, PaymentReference: "PAY-MOBILE",
+		TaxpayerReference: wiringTaxpayer, Amount: "12.50", Currency: "example",
+		VerificationURL: verificationURL, RecipientCipher: base64.StdEncoding.EncodeToString(sealed),
+	}
+	eventID := insertPaymentNoticeOutbox(t, services.PaymentsStore, receipt, services.Clock.Now(), payload)
+	result, err := services.Dispatcher.DispatchDue(ctx)
+	if err != nil || result.Acknowledged != 1 || result.Failed != 0 {
+		t.Fatalf("DispatchDue = %+v, %v", result, err)
+	}
+	assertMobileWiringSMS(t, registry, eventID, number, receipt, verificationURL, "pending")
+	if err := services.Registration.DispatchNotices(ctx); err != nil {
+		t.Fatal(err)
+	}
+	assertMobileWiringSMS(t, registry, eventID, number, receipt, verificationURL, "sent")
+	assertWiringOutboxHidesNumber(t, services.PaymentsStore, number)
+}
+
+func assertMobileWiringSMS(t *testing.T, registry *store.Store, eventID, recipient, receipt,
+	verificationURL, wantState string,
+) {
+	t.Helper()
+	var channel, gotRecipient, body, state string
+	err := registry.QueryRow(t.Context(), `SELECT coalesce(min(channel),''),
+		coalesce(min(recipient),''), coalesce(min(body),''), coalesce(min(state),'')
+		FROM owner_notice WHERE event_id = $1 AND family = $2 AND channel = 'sms'`,
+		eventID, countrypack.NoticePaymentReceipted).Scan(&channel, &gotRecipient, &body, &state)
+	if err != nil || channel != "sms" || gotRecipient != recipient || state != wantState ||
+		!strings.Contains(body, receipt) || !strings.Contains(body, "12.50") ||
+		!strings.Contains(body, "example") || !strings.Contains(body, "PAY-MOBILE") ||
+		!strings.Contains(body, verificationURL) {
+		t.Fatalf("mobile sms channel=%q recipient=%q state=%q body=%q err=%v",
+			channel, gotRecipient, state, body, err)
+	}
+}
+
+func assertWiringOutboxHidesNumber(t *testing.T, st *store.Store, number string) {
+	t.Helper()
+	var count int
+	err := st.QueryRow(t.Context(), `SELECT count(*) FROM payments.outbox
+		WHERE data::text LIKE '%' || $1 || '%' OR envelope::text LIKE '%' || $1 || '%'`,
+		number).Scan(&count)
+	if err != nil || count != 0 {
+		t.Fatalf("outbox rows exposing paying number = %d, %v", count, err)
+	}
 }
 
 func assertPaymentReceiptedNotice(t *testing.T, registry *store.Store, eventID string) {

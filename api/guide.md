@@ -2628,6 +2628,12 @@ problem verifies as genuine and `reversed` with the day of the reversal. An
 altered stored receipt or invalid proof answers `valid` false with no receipt
 facts. Unknown references answer `404` and the public lookup's limits apply.
 
+When the payment came from a mobile money callback, the receipt notice also
+goes by SMS to the paying number from that callback. The short message carries
+the receipt number, amount, reference number and verification link. The
+payment row keeps the number sealed and never exposes it in clear. The local
+notice simulation delivers the SMS; a real provider is outside this scope.
+
 ## Unmatched bank lines
 
 An unmatched bank credit still becomes a cleared payment with no target, so
@@ -2869,7 +2875,9 @@ evidence carries no target, so the ledger holds the money in suspense. If no
 configured channel matches the provider and supplied code, the route returns
 `409` with `channel_not_allowed` and stores nothing.
 The payment uses the channel's bank account and the supplied `payer_reference`,
-which defaults to `provider_reference`.
+which defaults to `provider_reference`. For a mobile money channel that
+reference is the paying number: the payment keeps the number sealed and stores
+only its masked ending beside the payment.
 
 When `callbackClears` is true, the payment clears immediately and its evidence
 carries `provider_reference` as the bank entry reference. Otherwise it stays
