@@ -156,13 +156,14 @@ func paymentReferenceSchemeKind(pack *countrypack.Pack) string {
 }
 
 func paymentReferenceRefusal(row storedPaymentOrder, today string) error {
+	if row.State == PaymentOrderStateExpired ||
+		(row.State == PaymentOrderStateIssued && row.ValidUntil != "" && today >= row.ValidUntil) {
+		return domain.NewConflict(domain.ReasonPaymentReferenceExpired,
+			paymentReferencePointer, paymentReferenceExpiredDetail)
+	}
 	if row.State != PaymentOrderStateIssued {
 		return domain.NewConflict(domain.ReasonOrderClosed,
 			paymentReferencePointer, paymentReferenceClosedDetail)
-	}
-	if row.ValidUntil != "" && today >= row.ValidUntil {
-		return domain.NewConflict(domain.ReasonPaymentReferenceExpired,
-			paymentReferencePointer, paymentReferenceExpiredDetail)
 	}
 	return nil
 }
