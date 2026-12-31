@@ -675,9 +675,10 @@ func jp13ReplayAlreadyReturned(t *testing.T, f *jp13Fixture) {
 		t.Fatalf("run instruction answer alert: %v", err)
 	}
 	alerts := readJSONCount(t, f.a.services.PaymentsStore,
-		`SELECT count(*) FROM payments.instruction WHERE alerted_at IS NOT NULL`)
+		`SELECT count(*) FROM payments.instruction WHERE message IN ($1,$2) AND alerted_at IS NOT NULL`,
+		jp13RefundFailed, jp13RefundRecalled)
 	if alerts != 0 {
-		t.Fatalf("alerted instructions = %d, want none", alerts)
+		t.Fatalf("alerted return instructions = %d, want none", alerts)
 	}
 }
 

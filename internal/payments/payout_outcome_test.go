@@ -459,7 +459,7 @@ func TestMarkPayoutInstructionAnsweredReportsLookupErrors(t *testing.T) {
 	cancel()
 	err := env.store.WithTx(t.Context(), func(_ context.Context, tx pgx.Tx) error {
 		return markPayoutInstructionAnswered(cancelled, tx, payoutBatchTestClaimOne, "cancelled",
-			env.clock.Now(), payoutRefundDisbursedAction)
+			env.clock.Now(), refundFailedMessage)
 	})
 	if err == nil {
 		t.Fatal("cancelled instruction lookup succeeded")

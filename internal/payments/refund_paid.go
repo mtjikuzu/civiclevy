@@ -88,10 +88,6 @@ func (c *RefundSettlementConsumer) apply(ctx context.Context, tx pgx.Tx,
 	if err := publishRefundSettledNotified(ctx, tx, after, notice, at); err != nil {
 		return err
 	}
-	if err := markPayoutInstructionAnswered(ctx, tx, reference, eventID, at,
-		payoutRefundDisbursedAction); err != nil {
-		return err
-	}
 	record := audit.HistoryRecord{
 		Target: after.Reference, TargetKind: refundClaimKind, TargetRevision: after.Revision,
 		PreviousRevision: before.Revision, Action: refundClaimPaidAction,
