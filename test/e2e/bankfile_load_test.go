@@ -30,6 +30,14 @@ func acceptCamtCollections(pack *countrypack.Pack) {
 
 func loadBankFile(t *testing.T, a *app, token, bankAccount string, content []byte) accounting.BankStatement {
 	t.Helper()
+	result := uploadBankFile(t, a, token, bankAccount, content, http.StatusOK)
+	var loaded accounting.BankStatement
+	journeyDecode(t, "load bank file", result, &loaded)
+	return loaded
+}
+
+func uploadBankFile(t *testing.T, a *app, token, bankAccount string, content []byte, want int) httpResult {
+	t.Helper()
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	if err := writer.WriteField(bankAccountPart, bankAccount); err != nil {
@@ -65,12 +73,10 @@ func loadBankFile(t *testing.T, a *app, token, bankAccount string, content []byt
 		t.Fatalf("close bank upload response: %v", closeErr)
 	}
 	result := httpResult{Status: resp.StatusCode, Header: resp.Header.Clone(), Body: data}
-	if err := expectStatus("load bank file", result, http.StatusOK); err != nil {
+	if err := expectStatus("load bank file", result, want); err != nil {
 		t.Fatal(err)
 	}
-	var loaded accounting.BankStatement
-	journeyDecode(t, "load bank file", result, &loaded)
-	return loaded
+	return result
 }
 
 func storedBankLineCount(t *testing.T, a *app, statementReference string) int64 {
