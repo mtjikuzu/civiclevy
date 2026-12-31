@@ -44,6 +44,16 @@ func depositPureActor() auth.Principal {
 	}
 }
 
+type depositGroupCase struct {
+	name       string
+	actor      auth.Principal
+	request    CreateDepositSlipRequest
+	want       depositSlipGroup
+	wantIssue  string
+	wantPoint  string
+	wantForbid domain.Code
+}
+
 func TestDepositSlipGroupRules(t *testing.T) {
 	t.Parallel()
 	pack := depositPurePack(t)
@@ -54,15 +64,7 @@ func TestDepositSlipGroupRules(t *testing.T) {
 	noOffice := depositPureActor()
 	noOffice.Office = ""
 	noOffice.Offices = nil
-	cases := []struct {
-		name       string
-		actor      auth.Principal
-		request    CreateDepositSlipRequest
-		want       depositSlipGroup
-		wantIssue  string
-		wantPoint  string
-		wantForbid domain.Code
-	}{
+	cases := []depositGroupCase{
 		{"explicit office", actor, CreateDepositSlipRequest{Day: depositPureDay,
 			Office: depositPureOffice, Mode: depositPureCashMode},
 			depositSlipGroup{Day: depositPureDay, Office: depositPureOffice, Mode: depositPureCashMode},
@@ -97,29 +99,29 @@ func TestDepositSlipGroupRules(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got, issues, err := depositSlipGroupFor(pack, tc.actor, tc.request)
-			assertDepositGroupResult(t, got, issues, err, tc.want, tc.wantIssue,
-				tc.wantPoint, tc.wantForbid)
+			assertDepositGroupResult(t, tc, got, issues, err)
 		})
 	}
 }
 
-func assertDepositGroupResult(t *testing.T, got depositSlipGroup, issues []api.FieldError,
-	err error, want depositSlipGroup, wantIssue, wantPoint string, wantForbid domain.Code,
+func assertDepositGroupResult(t *testing.T, tc depositGroupCase, got depositSlipGroup,
+	issues []api.FieldError, err error,
 ) {
 	t.Helper()
-	if wantForbid != "" {
-		assertDepositForbidden(t, err, wantForbid, depositSlipOfficePointer)
+	if tc.wantForbid != "" {
+		assertDepositForbidden(t, err, tc.wantForbid, depositSlipOfficePointer)
 		return
 	}
-	if wantIssue != "" {
-		if err != nil || len(issues) != 1 || issues[0].Reason != wantIssue ||
-			issues[0].Pointer != wantPoint {
-			t.Fatalf("group issues = %+v err=%v, want %s at %s", issues, err, wantIssue, wantPoint)
+	if tc.wantIssue != "" {
+		if err != nil || len(issues) != 1 || issues[0].Reason != tc.wantIssue ||
+			issues[0].Pointer != tc.wantPoint {
+			t.Fatalf("group issues = %+v err=%v, want %s at %s", issues, err,
+				tc.wantIssue, tc.wantPoint)
 		}
 		return
 	}
-	if err != nil || len(issues) != 0 || got != want {
-		t.Fatalf("group = %+v issues=%+v err=%v, want %+v", got, issues, err, want)
+	if err != nil || len(issues) != 0 || got != tc.want {
+		t.Fatalf("group = %+v issues=%+v err=%v, want %+v", got, issues, err, tc.want)
 	}
 }
 
