@@ -10084,6 +10084,7 @@ paths:
                 document_sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
                 issued_at: '2026-12-15T12:05:00Z'
                 credential: header.payload.signature
+                copies: []
             application/pdf:
               schema: { type: string, format: binary }
               example: '%PDF-1.7'
@@ -10093,6 +10094,53 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '500': { $ref: '#/components/responses/Internal' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /api/v1/payment-receipts/{receipt}/copies:
+    parameters:
+      - name: receipt
+        in: path
+        required: true
+        description: Payment reference or the issued payment receipt number.
+        schema: { type: string }
+        example: payment-receipt-000001
+    post:
+      operationId: post_api_v1_payment_receipts_receipt_copies
+      tags: [Payments]
+      summary: Issue a numbered copy of a payment receipt
+      description: A payments officer issues a numbered copy of an issued receipt with a reason code from the pack. The copy is marked as a copy and numbered in sequence for its receipt, and the original receipt never changes. A missing or blank reason answers 422 reason_required at /reason and a reason not configured by the pack answers 422 reason_code_unknown at /reason. A payment whose ledger answer is incomplete answers 409 receipt_not_ready; an unknown receipt answers 404 not_found. A caller without the payments_officer role receives 403 role_missing.
+      x-access-policy:
+        roles: [payments_officer]
+        ownership: none
+        office: none
+        separation_of_duties: false
+        requires_principal: true
+        description: A payments officer issues a numbered copy of an issued payment receipt with a reason code from the pack. A missing or blank reason answers 422 reason_required at /reason and an unknown reason answers 422 reason_code_unknown at /reason.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PaymentReceiptCopyRequest' }
+            example: { reason: taxpayer_request }
+      responses:
+        '200':
+          description: Issued payment receipt copy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaymentReceiptCopy' }
+              example:
+                receipt_number: payment-receipt-000001
+                copy: true
+                copy_number: 1
+                reason: taxpayer_request
+                actor: principal-payments-officer
+                issued_at: '2026-12-15T12:10:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Validation' }
+        '500': { $ref: '#/components/responses/Internal' }
   /api/v1/payment-receipts/{receipt}/verification:
     parameters:
       - name: receipt
@@ -21846,7 +21894,7 @@ components:
         state: { type: string, enum: [in_effect, not_yet_in_effect, ended] }
     PaymentReceipt:
       type: object
-      required: [number, payment_reference, reference_number, channel, value_date, amount, currency, allocated, allocations, state, serial, document_sha256, issued_at, credential]
+      required: [number, payment_reference, reference_number, channel, value_date, amount, currency, allocated, allocations, state, serial, document_sha256, issued_at, credential, copies]
       properties:
         number: { type: string, description: Issued receipt number printed on the receipt and used for verification. }
         payment_reference: { type: string, description: Reference of the recorded payment the receipt covers. }
@@ -21866,6 +21914,26 @@ components:
         document_sha256: { type: string, pattern: '^[0-9a-f]{64}$', description: SHA-256 digest of the signed receipt document. }
         issued_at: { type: string, format: date-time }
         credential: { type: string, description: Compact JOSE proof of the receipt facts. }
+        copies:
+          type: array
+          description: Copies issued from this receipt in copy number order.
+          items: { $ref: '#/components/schemas/PaymentReceiptCopy' }
+    PaymentReceiptCopy:
+      type: object
+      required: [receipt_number, copy, copy_number, reason, actor, issued_at]
+      properties:
+        receipt_number: { type: string, description: Number of the original receipt the copy was issued from. }
+        copy: { type: boolean, description: Always true; marks the record as a copy. }
+        copy_number: { type: integer, minimum: 1, description: Copy number in sequence for its original receipt. }
+        reason: { type: string, description: Reason code from payments.receiptCopyReasons. }
+        actor: { type: string, description: Principal that issued the copy. }
+        issued_at: { type: string, format: date-time }
+    PaymentReceiptCopyRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, description: Reason code from payments.receiptCopyReasons. }
     PaymentReceiptAllocation:
       type: object
       required: [liability_reference, component, amount]

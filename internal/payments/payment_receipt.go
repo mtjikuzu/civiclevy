@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/mtjikuzu/civiclevy/internal/api"
 	"github.com/mtjikuzu/civiclevy/internal/audit"
 	"github.com/mtjikuzu/civiclevy/internal/auth"
 	"github.com/mtjikuzu/civiclevy/internal/clock"
@@ -24,16 +25,29 @@ import (
 // Payment receipt routes and identifiers.
 const (
 	PaymentReceiptPath             = "/api/v1/payment-receipts/{receipt}"
+	PaymentReceiptCopiesPath       = PaymentReceiptPath + "/copies"
 	PaymentReceiptVerificationPath = PaymentReceiptPath + "/verification"
 
-	paymentReceiptPrefix          = "payment-receipt-"
-	paymentReceiptNumberPattern   = "%s%06d"
-	paymentReceiptTable           = "payments.receipt"
-	paymentReceiptNotReadyPointer = "/receipt"
-	paymentReceiptNotReadyDetail  = "The payment receipt is not ready until the ledger answers every part."
-	paymentReceiptReversedAction  = "payment_reversed"
-	paymentReceiptReversedField   = "reversed_on"
-	paymentReceiptVerificationURL = "/api/v1/payment-receipts/{receipt}/verification"
+	paymentReceiptPrefix                 = "payment-receipt-"
+	paymentReceiptNumberPattern          = "%s%06d"
+	paymentReceiptTable                  = "payments.receipt"
+	paymentReceiptCopyTable              = "payments.receipt_copy"
+	paymentReceiptNotReadyPointer        = "/receipt"
+	paymentReceiptNotReadyDetail         = "The payment receipt is not ready until the ledger answers every part."
+	paymentReceiptReversedAction         = "payment_reversed"
+	paymentReceiptReversedField          = "reversed_on"
+	paymentReceiptVerificationURL        = "/api/v1/payment-receipts/{receipt}/verification"
+	paymentReceiptCopyReasonPointer      = "/reason"
+	paymentReceiptCopyReasonRequired     = "reason_required"
+	paymentReceiptCopyReasonUnknown      = "reason_code_unknown"
+	paymentReceiptCopyRequiredDetail     = "Supply a reason for issuing a receipt copy."
+	paymentReceiptCopyUnknownDetail      = "Choose a receipt copy reason configured by the pack."
+	paymentReceiptCopyRoleRequiredDetail = "A payments officer role is required to issue a receipt copy."
+	paymentReceiptCopyColumns            = `receipt, copy_number, reason, actor, issued_at`
+	paymentReceiptTargetKind             = "payment_receipt"
+	paymentReceiptCopyAction             = "payment_receipt_copy_issued"
+	paymentReceiptCopyPurpose            = "payment_receipt_copy"
+	paymentReceiptCopyField              = "copies"
 )
 
 // PaymentReceiptAllocation is one liability component the ledger cleared.
@@ -60,6 +74,22 @@ type PaymentReceiptView struct {
 	DocumentSHA256   string                     `json:"document_sha256"`
 	IssuedAt         time.Time                  `json:"issued_at"`
 	Credential       string                     `json:"credential"`
+	Copies           []PaymentReceiptCopyView   `json:"copies"`
+}
+
+// PaymentReceiptCopyView is one numbered copy issued for an original receipt.
+type PaymentReceiptCopyView struct {
+	ReceiptNumber string    `json:"receipt_number"`
+	Copy          bool      `json:"copy"`
+	CopyNumber    int       `json:"copy_number"`
+	Reason        string    `json:"reason"`
+	Actor         string    `json:"actor"`
+	IssuedAt      time.Time `json:"issued_at"`
+}
+
+// PaymentReceiptCopyRequest asks to issue a copy of an issued receipt.
+type PaymentReceiptCopyRequest struct {
+	Reason string `json:"reason"`
 }
 
 // PaymentReceiptVerification confirms a receipt signature and current payment
@@ -176,6 +206,80 @@ func scanPaymentReceipt(scanner rowScanner) (storedPaymentReceipt, error) {
 
 type paymentReceiptQuerier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+type paymentReceiptRowsQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+func receiptCopyReason(pack *countrypack.Pack, raw string) (string, *api.FieldError) {
+	reason := strings.TrimSpace(raw)
+	if reason == "" {
+		return "", &api.FieldError{
+			Pointer: paymentReceiptCopyReasonPointer,
+			Reason:  paymentReceiptCopyReasonRequired,
+			Detail:  paymentReceiptCopyRequiredDetail,
+		}
+	}
+	if !pack.HasReceiptCopyReason(reason) {
+		return "", &api.FieldError{
+			Pointer: paymentReceiptCopyReasonPointer,
+			Reason:  paymentReceiptCopyReasonUnknown,
+			Detail:  paymentReceiptCopyUnknownDetail,
+		}
+	}
+	return reason, nil
+}
+
+func loadPaymentReceiptCopies(ctx context.Context, db paymentReceiptRowsQuerier, receipt string,
+) ([]PaymentReceiptCopyView, error) {
+	rows, err := db.Query(ctx, `SELECT `+paymentReceiptCopyColumns+` FROM `+
+		paymentReceiptCopyTable+` WHERE receipt = $1 ORDER BY copy_number`, receipt)
+	if err != nil {
+		return nil, fmt.Errorf("load payment receipt copies %s: %w", receipt, err)
+	}
+	defer rows.Close()
+	copies := make([]PaymentReceiptCopyView, 0)
+	for rows.Next() {
+		var view PaymentReceiptCopyView
+		if err := rows.Scan(&view.ReceiptNumber, &view.CopyNumber, &view.Reason,
+			&view.Actor, &view.IssuedAt); err != nil {
+			return nil, fmt.Errorf("scan payment receipt copy %s: %w", receipt, err)
+		}
+		view.Copy = true
+		view.IssuedAt = view.IssuedAt.UTC()
+		copies = append(copies, view)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate payment receipt copies %s: %w", receipt, err)
+	}
+	return copies, nil
+}
+
+func lockAndNextReceiptCopyNumber(ctx context.Context, tx pgx.Tx, receipt string) (int, error) {
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+		"payments.receipt_copy|"+receipt); err != nil {
+		return 0, fmt.Errorf("lock payment receipt copies %s: %w", receipt, err)
+	}
+	var next int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(copy_number), 0) + 1 FROM `+
+		paymentReceiptCopyTable+` WHERE receipt = $1`, receipt).Scan(&next); err != nil {
+		return 0, fmt.Errorf("next payment receipt copy number %s: %w", receipt, err)
+	}
+	return next, nil
+}
+
+func insertPaymentReceiptCopy(ctx context.Context, tx pgx.Tx, view PaymentReceiptCopyView) error {
+	_, err := tx.Exec(ctx, `INSERT INTO `+paymentReceiptCopyTable+`
+		(receipt, copy_number, reason, actor, issued_at)
+		VALUES ($1, $2, $3, $4, $5)`,
+		view.ReceiptNumber, view.CopyNumber, view.Reason, view.Actor, view.IssuedAt)
+	if err != nil {
+		return fmt.Errorf("insert payment receipt copy %s/%d: %w",
+			view.ReceiptNumber, view.CopyNumber, err)
+	}
+	return nil
 }
 
 func loadPaymentReceiptByNumber(ctx context.Context, db paymentReceiptQuerier, number string,
@@ -552,6 +656,64 @@ func (s *PaymentReceiptService) Document(ctx context.Context, actor auth.Princip
 	return pdf, view, nil
 }
 
+// IssueCopy records a numbered copy of an issued receipt with a pack reason.
+// The original receipt row is never changed.
+func (s *PaymentReceiptService) IssueCopy(ctx context.Context, actor auth.Principal,
+	requestID, identifier string, req PaymentReceiptCopyRequest,
+) (PaymentReceiptCopyView, error) {
+	if err := s.available(); err != nil {
+		return PaymentReceiptCopyView{}, err
+	}
+	if actor.ID == "" || !actor.HasRole(auth.Role(RolePaymentsOfficer)) {
+		return PaymentReceiptCopyView{}, domain.NewForbidden(domain.ReasonRoleMissing,
+			paymentRolesPointer, paymentReceiptCopyRoleRequiredDetail)
+	}
+	reason, issue := receiptCopyReason(s.pack, req.Reason)
+	if issue != nil {
+		return PaymentReceiptCopyView{}, newFieldValidationError(*issue)
+	}
+	identifier = strings.TrimSpace(identifier)
+	if identifier == "" {
+		return PaymentReceiptCopyView{}, domain.ErrNotFound
+	}
+	var view PaymentReceiptCopyView
+	err := s.store.WithTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		row, err := s.resolveReceipt(ctx, tx, identifier)
+		if err != nil {
+			return err
+		}
+		number, err := lockAndNextReceiptCopyNumber(ctx, tx, row.Number)
+		if err != nil {
+			return err
+		}
+		view = PaymentReceiptCopyView{
+			ReceiptNumber: row.Number, Copy: true, CopyNumber: number,
+			Reason: reason, Actor: actor.ID.String(), IssuedAt: s.clock.Now().UTC(),
+		}
+		if err := insertPaymentReceiptCopy(ctx, tx, view); err != nil {
+			return err
+		}
+		return WriteHistory(ctx, tx, s.writer, HistoryChange{
+			Record: audit.HistoryRecord{
+				Target: row.Number, TargetKind: paymentReceiptTargetKind,
+				Action: paymentReceiptCopyAction,
+				Actor:  actor.ID, Office: string(actor.Office),
+				ChangedFields:        []string{paymentReceiptCopyField},
+				Reason:               reason,
+				Purpose:              paymentReceiptCopyPurpose,
+				BasisReference:       s.pack.Edition,
+				Channel:              channelForPaymentActor(actor),
+				CorrelationReference: requestID,
+			},
+			After: view,
+		})
+	})
+	if err != nil {
+		return PaymentReceiptCopyView{}, err
+	}
+	return view, nil
+}
+
 func (s *PaymentReceiptService) verificationURL(number string) string {
 	path := strings.Replace(paymentReceiptVerificationURL, "{receipt}", url.PathEscape(number), 1)
 	return s.pack.Credential.PublicOrigin() + path
@@ -586,7 +748,7 @@ func (s *PaymentReceiptService) readReceipt(ctx context.Context, actor auth.Prin
 		return s.writer.RecordRead(ctx, tx, audit.Event{
 			Actor: actor.ID, Office: string(actor.Office),
 			Channel: channelForPaymentActor(actor), Purpose: audit.PurposeReadDetail,
-			Correlation: requestID, Target: loaded.Number, TargetKind: "payment_receipt",
+			Correlation: requestID, Target: loaded.Number, TargetKind: paymentReceiptTargetKind,
 		})
 	})
 	if err != nil {
@@ -632,6 +794,10 @@ func (s *PaymentReceiptService) viewFor(ctx context.Context, tx pgx.Tx,
 	if err != nil {
 		return PaymentReceiptView{}, err
 	}
+	copies, err := loadPaymentReceiptCopies(ctx, tx, row.Number)
+	if err != nil {
+		return PaymentReceiptView{}, err
+	}
 	return PaymentReceiptView{
 		Number: row.Number, PaymentReference: row.Payment,
 		ReferenceNumber: row.ReferenceNumber, Channel: row.Channel,
@@ -639,7 +805,7 @@ func (s *PaymentReceiptService) viewFor(ctx context.Context, tx pgx.Tx,
 		Allocated: row.Allocated, Allocations: document.Allocations,
 		State: state, ReversedOn: reversedOn, Serial: row.Serial,
 		DocumentSHA256: row.Digest, IssuedAt: row.IssuedAt.UTC(),
-		Credential: row.Credential,
+		Credential: row.Credential, Copies: copies,
 	}, nil
 }
 

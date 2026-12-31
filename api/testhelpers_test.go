@@ -309,6 +309,7 @@ func newTestEnvWithPack(t *testing.T, tokens map[string]auth.Principal, pack *co
 		server.WithRoute(paymentsmodule.PaymentChannelsPath,
 			paymentsmodule.NewPaymentChannelHandler(pack, c)),
 		server.WithRoute(paymentsmodule.PaymentReceiptPath, paymentReceiptHandler),
+		server.WithRoute(paymentsmodule.PaymentReceiptCopiesPath, paymentReceiptHandler),
 		server.WithPublicRoute(paymentsmodule.PaymentReceiptVerificationPath, paymentReceiptHandler),
 		server.WithRoute(paymentsmodule.UnmatchedBankLinesPath, unmatchedBankLinesHandler),
 		server.WithRoute(paymentsmodule.ChequesPath, chequeHandler),

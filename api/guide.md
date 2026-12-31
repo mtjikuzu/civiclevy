@@ -940,6 +940,7 @@ separation-of-duties rule, request/response schemas and synthetic examples.
 | POST | `/api/v1/payments/{payment}/cancellation` | `post_api_v1_payments_payment_cancellation` |
 | POST | `/api/v1/payments/{payment}/problem-reports` | `post_api_v1_payments_payment_problem_reports` |
 | GET | `/api/v1/payment-receipts/{receipt}` | `get_api_v1_payment_receipts_receipt` |
+| POST | `/api/v1/payment-receipts/{receipt}/copies` | `post_api_v1_payment_receipts_receipt_copies` |
 | GET | `/api/v1/payment-receipts/{receipt}/verification` | `get_api_v1_payment_receipts_receipt_verification` |
 | GET | `/api/v1/unmatched-bank-lines` | `get_api_v1_unmatched_bank_lines` |
 | GET | `/api/v1/taxpayer-accounts/{account}/payment-orders` | `get_api_v1_taxpayer_accounts_account_payment_orders` |
@@ -2608,6 +2609,16 @@ reference or the issued receipt number and returns the receipt, or its PDF
 document with `Accept: application/pdf`. A payment whose parts are still
 pending answers `409` with `receipt_not_ready`, an unknown reference answers
 `404`, and Payments staff roles may read it.
+
+A payments officer issues a copy with
+`POST /api/v1/payment-receipts/{receipt}/copies` and a body carrying a reason
+code from `payments.receiptCopyReasons`, for example `taxpayer_request`. Each
+copy is marked `copy: true` and gets the next `copy_number` for its receipt.
+Reading the receipt lists its copies with each reason, issuing actor and time;
+the original receipt row never changes. A missing or blank reason answers `422`
+with `reason_required` at `/reason`, an unconfigured reason answers `422` with
+`reason_code_unknown` at `/reason`, and a caller without the `payments_officer`
+role receives `403` with `role_missing`.
 
 `GET /api/v1/payment-receipts/{receipt}/verification` is an anonymous,
 rate-limited check of a receipt number or payment reference. It confirms the

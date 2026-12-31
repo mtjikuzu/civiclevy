@@ -16,10 +16,21 @@ import (
 	"github.com/mtjikuzu/civiclevy/internal/httproute"
 )
 
+const (
+	paymentReceiptCacheControl = "Cache-Control"
+	paymentReceiptNoStore      = "no-store"
+)
+
 var paymentReceiptReadAccess = httproute.Access{
 	Roles: paymentStaffRoles, Ownership: accessNone, Office: accessNone,
 	RequiresPrincipal: true,
 	Description:       "Payments staff roles read a payment receipt and its document.",
+}
+
+var paymentReceiptCopyAccess = httproute.Access{
+	Roles: []string{RolePaymentsOfficer}, Ownership: accessNone, Office: accessNone,
+	RequiresPrincipal: true,
+	Description:       "A payments officer issues a numbered copy of an issued payment receipt with a reason code from the pack. A missing or blank reason answers 422 reason_required at /reason and an unknown reason answers 422 reason_code_unknown at /reason.",
 }
 
 var paymentReceiptVerificationAccess = httproute.Access{
@@ -36,6 +47,7 @@ func NewPaymentReceiptHandler(svc *PaymentReceiptService) http.Handler {
 	h := paymentReceiptHandler{svc: svc}
 	mux := httproute.NewMux()
 	mux.Handle(PaymentReceiptPath, h.handleRead, httproute.GET(paymentReceiptReadAccess))
+	mux.Handle(PaymentReceiptCopiesPath, h.handleCopy, httproute.POST(paymentReceiptCopyAccess))
 	mux.Handle(PaymentReceiptVerificationPath, h.handleVerify, httproute.GET(paymentReceiptVerificationAccess))
 	mux.HandleUnattended("/", func(w http.ResponseWriter, r *http.Request) {
 		api.WriteErrorProblem(w, r, domain.ErrNotFound)
@@ -44,7 +56,7 @@ func NewPaymentReceiptHandler(svc *PaymentReceiptService) http.Handler {
 }
 
 func (h paymentReceiptHandler) handleRead(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(paymentReceiptCacheControl, paymentReceiptNoStore)
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
@@ -81,8 +93,33 @@ func (h paymentReceiptHandler) writeReadDocument(w http.ResponseWriter, r *http.
 	_, _ = w.Write(pdf)
 }
 
+func (h paymentReceiptHandler) handleCopy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set(paymentReceiptCacheControl, paymentReceiptNoStore)
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		api.WriteProblem(w, r, api.Problem{Status: http.StatusMethodNotAllowed})
+		return
+	}
+	actor, ok := paymentPrincipal(w, r)
+	if !ok {
+		return
+	}
+	var req PaymentReceiptCopyRequest
+	if err := api.DecodeJSON(r, &req); err != nil {
+		api.WriteErrorProblem(w, r, err)
+		return
+	}
+	view, err := h.svc.IssueCopy(r.Context(), actor, api.RequestID(r.Context()),
+		r.PathValue("receipt"), req)
+	if err != nil {
+		writePaymentError(w, r, err)
+		return
+	}
+	writePaymentJSON(w, http.StatusOK, view)
+}
+
 func (h paymentReceiptHandler) handleVerify(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(paymentReceiptCacheControl, paymentReceiptNoStore)
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		writePaymentReceiptProblem(w, r, http.StatusMethodNotAllowed)
